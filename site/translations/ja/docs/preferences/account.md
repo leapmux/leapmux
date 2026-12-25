@@ -3,7 +3,7 @@ title: "アカウントと接続済みアプリ"
 description: "LeapMuxへのサインイン、パスキーの追加、パスワードやメールアドレスの変更、アカウントの回復、アカウントを使用できるアプリの管理について説明します。"
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
 ---
 
 このページでは、サインインする方法、アカウントを保護および回復する方法、アカウントを使用できるアプリを管理する方法を説明します。
@@ -20,7 +20,7 @@ source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 
 Hubは、ブラウザーとマシンをつなぐサーバーです。
 
-Soloモードでは、**Preferences → Account**に表示されるのは、**Password**と**Sessions**だけです。このページのメールアドレス、パスキー、回復に関するセクションは、チーム向けのHubに適用されます。`solo`アカウントのパスワードを忘れた場合は、「[アクセスを回復する](/docs/self-hosting/recover/)」を参照してください。
+Soloモードでは、**Preferences → Account**に表示されるのは、**Password**、**Recovery Key**、**Sessions**だけです。このページのメールアドレス、パスキー、アカウントの回復に関するセクションは、チーム向けのHubに適用されます。`solo`アカウントのパスワードを忘れた場合は、「[アクセスを回復する](/docs/self-hosting/recover/)」を参照してください。
 
 ## サインインする {#sign-in}
 
@@ -80,6 +80,36 @@ LeapMuxは、機密性の高い変更の前に、本人確認を求めます。�
 1. LeapMux Desktopでは、アドレスの下にある**Open in Browser**をクリックします。Webブラウザーでは、手順2に進みます。
 2. **Resend Code**をクリックします。Hubが、アドレスにコードを送信します。
 3. **Enter the Code**が表示された場合は、クリックします。その後、コードを入力し、**Verify**をクリックします。
+
+## Recovery Keyを保存する {#save-your-recovery-key}
+
+ワークスペースのタイトルは、自分のデバイスで暗号化されます。Hubが保存するのは、暗号化されたタイトルだけです。新しいデバイスでサインインすると、そのデバイスは、いずれかのWorkerからタイトルの鍵（タイトルを読み取るための鍵）を受け取ります。Recovery Key（回復キー）はタイトルの鍵のコピーで、使えるWorkerがない場合に備えるものです。
+
+1. **Preferences → Account**を開きます。
+2. **Recovery Key**の下にある**Download Recovery Key**をクリックします。ブラウザーが、`leapmux-recovery-key.txt`というファイルを保存します。
+3. ファイルを、パスワードマネージャーなどの安全な場所に保管します。LeapMuxがこのファイルを復元することはできません。
+
+Recovery Keyで読み取れるようになるのは、タイトルだけです。パスワードではないため、Recovery Keyでサインインすることは誰にもできません。[アカウントの回復](#recover-your-account)にも使えません。ただし、このファイルとHubのデータの両方を手に入れた人は、ワークスペースのタイトルを読み取れます。
+
+**Download Recovery Key**は、アカウントにワークスペースができるまで無効です。タイトルの現在の鍵がないデバイスでも無効です。
+
+Workerを削除すると、削除したWorkerが新しいタイトルを読み取れないように、ユーザーのデバイスのいずれかが、タイトルの新しい鍵を作成します。その後、Recovery Keyをダウンロードしたブラウザーでは、ボタンの上に通知が表示されます。Recovery Keyをもう一度ダウンロードし、古いファイルを削除してください。
+
+### デバイスでタイトルを読み取れない場合 {#a-device-cannot-read-the-titles}
+
+デバイスにタイトルの鍵がない場合、サイドバーには、タイトルの代わりに**Locked workspace**と表示され、一覧の上に通知が表示されます。その場合も、これらのワークスペースを開いて、タブを使えます。ただし、このデバイスでは、ワークスペースの作成や名前の変更はできません。
+
+- **Workerを1つ起動する:** デバイスがWorkerからタイトルの鍵を受け取り、タイトルが表示されます。
+- **起動できるWorkerがない場合:** 通知の**Import Recovery Key…**\ をクリックしてください。ファイルに書かれている1行をすべて入力欄にコピーし、**Import**をクリックしてください。
+- **Recovery Keyも失った場合:** **Start Over…**\ をクリックしてください。LeapMuxがタイトルの新しい鍵を作成し、ワークスペースの作成と名前の変更が再びできるようになります。
+
+{{< callout type="warning" >}}
+**Start Over**を実行すると、既存のワークスペースのタイトルは読み取れなくなります。読み取れるようになるのは、タイトルの古い鍵をまだ持っているWorkerが再び接続した場合だけです。ワークスペースとそのタブは残り、ワークスペースの名前は変更できます。
+{{< /callout >}}
+
+通知には、デバイスにあるタイトルの鍵が古いと表示されることもあります。これは、Workerを削除した後などに別のデバイスがタイトルの新しい鍵を作成した場合か、古いRecovery Keyをインポートした場合です。Workerを起動するか、現在のRecovery Keyをインポートしてください。
+
+コマンドラインでは、`leapmux workspace recovery-key export --output <file>`がRecovery Keyをファイルに書き出し、`leapmux workspace recovery-key import <file>`がファイルから読み込みます。`leapmux workspace recovery-key start-over --yes`は、**Start Over…**\ と同じ操作を行います。
 
 ## 別のデバイスをサインアウトさせる {#sign-out-another-device}
 

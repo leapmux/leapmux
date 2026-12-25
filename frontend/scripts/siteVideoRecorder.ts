@@ -1076,6 +1076,11 @@ export class SiteVideoRecorder {
     if (captureSlowdown > 1) {
       // Slow CSS transitions and Web Animations by `captureSlowdown` so
       // Chromium can capture every transition frame even under heavy CPU load.
+      // Let the running transitions end first, such as the one of a tab that the pointer just left. A
+      // transition that is not over when the rate changes stays at its first frame.
+      await page.evaluate(() => Promise.allSettled(document.getAnimations()
+        .filter(animation => animation instanceof CSSTransition)
+        .map(transition => transition.finished)))
       await cdp.send('Animation.enable').catch(() => {})
       await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 / captureSlowdown }).catch(() => {})
     }

@@ -83,6 +83,12 @@ func newWorkerCommand() *cobra.Command {
 			Short:       "Deregister one of your Workers from the Hub",
 			Mutates:     true,
 			Destructive: true,
+			Long: `Remove a Worker from your account. The removed Worker still knows the key of your
+workspace titles. So the command then creates a new key, and gives it to your
+other Workers. The removed Worker cannot read the titles that you write later.
+
+When this computer cannot get the present key, the Worker is removed
+nevertheless, and the command fails with the reason and the next step.`,
 			Examples: []cli.Example{
 				{Command: "leapmux worker deregister name:old-box"},
 			},
@@ -814,13 +820,26 @@ func runWorkerDeregister(inv *cli.Invocation) (any, error) {
 		}
 		workerID = target.ID
 	}
-	if _, err := c.WorkerManagementService().DeregisterWorker(s.ctx, &leapmuxv1.DeregisterWorkerRequest{WorkerId: workerID}); err != nil {
+	titleKey, err := c.RemoveWorker(s.ctx, workerID)
+	if err != nil {
+		return nil, err
+	}
+	if err := reportTitleKey(inv, titleKey); err != nil {
 		return nil, err
 	}
 	return struct {
 		ID           string `json:"id"`
 		Deregistered bool   `json:"deregistered"`
 	}{ID: workerID, Deregistered: true}, nil
+}
+
+// reportTitleKey tells the user why the title key stays after the removal of a Worker. The removal
+// is done, so an error is only about the key.
+func reportTitleKey(inv *cli.Invocation, result control.TitleKeyResult) error {
+	if result.Notice != "" {
+		_ = inv.Printer.Notice("%s", result.Notice)
+	}
+	return result.Err
 }
 
 func runWorkerKeyExtend(inv *cli.Invocation) (any, error) {

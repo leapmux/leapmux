@@ -3,7 +3,7 @@ title: "Berechtigungen und Genehmigungen"
 description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 Ein Agent fragt Sie, bevor er etwas tut, das sein Berechtigungsmodus nicht erlaubt. Diese Seite erklärt, was ein neuer Agent ohne Rückfrage tut, wie Sie das ändern und wie Sie dem Agent antworten.
@@ -61,6 +61,16 @@ Die Anfrage **Permission required** erscheint über dem Composer, zusammen mit d
 Neben diesen Schaltflächen zeigen viele Anfragen ein Minuszeichen, **Smart** und **Bypass**. **Smart** und **Bypass** ändern zusammen mit Ihrer Genehmigung den Modus der Sitzung. Das Minuszeichen (**Unchanged**) behält den Modus bei.
 
 Wenn ein Agent keine Möglichkeit bietet, eine Aktion abzulehnen, zeigt LeapMux **Cancel**. Damit lehnen Sie die Aktion ab und beenden den Durchgang.
+
+### In der Seitenleiste antworten {#answer-from-the-sidebar}
+
+Die [Liste unter **Workspaces**](/docs/workspace/attention/) zeigt die Anfragen aller Ihrer Agents, jeweils mit dem Befehl oder der Datei. Den Tab müssen Sie dafür nicht öffnen.
+
+- **Allow** erlaubt nur diese eine Aktion. Eine Genehmigung, die länger gilt, erteilen Sie damit nie.
+- Der Pfeil neben **Allow** öffnet ein Menü mit **Allow and Use Smart Permissions** und **Allow and Use Bypass Permissions**. Beide Einträge erlauben die Aktion und ändern danach den Modus der Sitzung. Das Menü zeigt nur die Modi, die der Agent hat und noch nicht verwendet.
+- **Deny** lehnt die Aktion ab. Wenn die Ablehnung auch den Durchgang beendet, heißt die Schaltfläche **Cancel**.
+
+Eine Schaltfläche ist deaktiviert, wenn die Anfrage keine solche Antwort anbietet oder wenn Sie für die Entscheidung die vollständige Anfrage lesen müssen. Klicken Sie dann auf den Eintrag und antworten Sie im Chat.
 
 ## Eine Frage beantworten {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+Um eine Aktion zu erlauben und danach den Modus der Sitzung zu ändern, geben Sie zusätzlich die Voreinstellung an:
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 Ein Agent kann seine eigenen Anfragen nicht genehmigen und seine eigenen Berechtigungen nicht ändern. Auch Terminals und Agents, die er geöffnet hat, können dies nicht für ihn tun. Für einen anderen Agent kann er jedoch beides tun, sofern dieser ihn nicht geöffnet hat. Außerdem kann er einen Agent mit weiter reichenden Berechtigungen als seinen eigenen öffnen. Wie Sie das Öffnen eines solchen Agents ablehnen, erklärt die Seite [Vertrauensmodell](/docs/security/trust-model/#what-an-agent-can-reach). Verwenden Sie für Fragen und Secrets [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Dieser Befehl fragt ein Secret mit verdeckter Eingabe ab und akzeptiert kein Secret als Teil des Befehls.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 - **LeapMux sendet Ihre Genehmigung mit „Clear Context“ nicht:** LeapMux konnte den Plan des Agents nicht lesen, und ein neuer Kontext würde den Plan nicht enthalten. Schalten Sie **Clear Context** aus und genehmigen Sie den Plan erneut.
 - **„Smart permissions“ fehlt:** Ihr Agent bietet diese Voreinstellung nicht an, oder Ihr Konto oder dessen Administrator erlaubt sie nicht.
-- **Der Agent arbeitet nicht weiter, und Sie sehen keine Anfrage:** Möglicherweise wartet ein anderer Agent oder ein Subagent auf Sie. Die Seitenleiste zeigt, welcher Tab auf Sie wartet. Siehe [Workspaces](/docs/workspace/workspaces/).
+- **Der Agent arbeitet nicht weiter, und Sie sehen keine Anfrage:** Möglicherweise wartet ein anderer Agent oder ein Subagent auf Sie. Die Seitenleiste listet die Tabs auf, die auf Sie warten. Siehe [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/).
 - **macOS fragt nach dem Zugriff auf einen Ordner:** Diese Frage kommt von macOS und nicht vom Agent. Die Seite [LeapMux installieren](/docs/getting-started/installation/) erklärt, wie Sie diese Frage ein für alle Mal beantworten.
 
 ## Verwandte Seiten {#related}

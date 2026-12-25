@@ -836,22 +836,22 @@ func (m *LocalSshManager) UpdateDisplayName(ctx context.Context, hostID, display
 // linked Worker on the Hub and/or stops the remote Worker daemon.
 // DeregisterWorker runs BEFORE StopRemoteWorker so a connected remote Worker
 // receives Deregister and clears its remote state.json before shutting down.
-func (m *LocalSshManager) Remove(ctx context.Context, host *leapmuxv1.SshHost, deregisterWorker, stopRemoteWorker bool) error {
+// The result says what became of the title key that the Worker knows.
+func (m *LocalSshManager) Remove(ctx context.Context, host *leapmuxv1.SshHost, deregisterWorker, stopRemoteWorker bool) (titleKey TitleKeyResult, err error) {
 	ownerID := m.ownerUserID(ctx)
 	if deregisterWorker && host.GetWorkerId() != "" {
-		if _, err := m.Client.WorkerManagementService().DeregisterWorker(ctx, &leapmuxv1.DeregisterWorkerRequest{
-			WorkerId: host.GetWorkerId(),
-		}); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
-			return err
+		titleKey, err = m.Client.RemoveWorker(ctx, host.GetWorkerId())
+		if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			return titleKey, err
 		}
 	}
 	if stopRemoteWorker {
 		if err := m.StopRemoteWorker(ctx, host); err != nil {
-			return err
+			return titleKey, err
 		}
 	}
-	_, err := m.Store.Delete(m.Client.HubURL, ownerID, host.GetId())
-	return err
+	_, err = m.Store.Delete(m.Client.HubURL, ownerID, host.GetId())
+	return titleKey, err
 }
 
 func (m *LocalSshManager) newRegistrationCallbacks(userID string) sshworker.RegistrationCallbacks {

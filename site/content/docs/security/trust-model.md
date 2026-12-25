@@ -37,7 +37,7 @@ In this table, "the Hub" means everybody who can read its memory, its logs, or i
 | Your username, display name, and email address, and the hash of your password | Your chats with agents: prompts, replies, tool calls, and their results |
 | Your sign-ins: the time, the IP address, and the browser or the app | What you type into a terminal, and its output |
 | Your passkeys (public part), linked sign-in providers, connected apps, and their permissions | The content of files and diffs |
-| The titles of your workspaces | The titles of tabs, and the names, paths, and branches of your repositories |
+| Which of three sizes each encrypted workspace title has | The titles of workspaces and tabs, and the names, paths, and branches of your repositories |
 | Your layout: the type, the place, and the Worker of each tab, and the size of tiles and windows | The pages in your browser tabs |
 | Which view a file tab or an artifact tab shows, such as a diff | Your artifacts and their titles |
 | Your Workers: ID, public keys, IP address, online state, and time of the last connection | The name, the host name, and the operating system of a Worker |
@@ -45,7 +45,16 @@ In this table, "the Hub" means everybody who can read its memory, its logs, or i
 | Your account preferences, and which of your clients is active | Your token usage and costs |
 | The time and the size of each encrypted message | The content of any encrypted message |
 
-Workspace titles can reveal more than you expect. Do not put a secret or the name of a confidential project into a title.
+### How LeapMux protects workspace titles
+
+The Hub stores the titles of your workspaces, because each of your devices needs them. Your devices encrypt each title before they send it. Your devices and your Workers keep the title key, and the Hub gets only the encrypted title. An encrypted title always has 256, 512, or 1,024 bytes, so the Hub learns only which of these three sizes a title needs.
+
+The key protects the titles from a Hub that reads its memory, its database, and its traffic. It has two limits:
+
+- **A Hub that acts against you can get the titles.** It can give your app a false key, as if it belonged to a Worker that the app never saw before. The app then sends the title key to the Hub instead of the Worker. It can also give a Worker a title key that the Hub made. A new device that gets this key from the Worker then encrypts titles in a form that the Hub can read.
+- **A Worker that you removed keeps the old title key.** One of your devices creates a new title key after the removal. The removed Worker cannot read the titles that you write from then on. It can still read older titles that it saved.
+
+[Save your Recovery Key](/docs/preferences/account/#save-your-recovery-key) shows how to keep a copy of the title key.
 
 ## What the encryption does not protect you from
 
@@ -74,7 +83,7 @@ The key has limits:
 An agent is a program on the Worker machine. It runs with the operating system account of the Worker:
 
 - It can read and change every file of that account, also outside the folders that you selected. [Permissions](/docs/agents/permissions/) controls when it asks you first.
-- It can read the credentials of that account: SSH keys, Git tokens, the key file of the Worker, and the saved sign-in of the `leapmux` command.
+- It can read the credentials of that account: SSH keys, Git tokens, the key file of the Worker, the title key of your workspaces, and the saved sign-in of the `leapmux` command.
 - It can become `root` when that account can use `sudo` without a password, or when that account is in the group `docker`.
 - In [solo mode](#solo-mode), it can also connect to the local socket of LeapMux without a sign-in, and is then an administrator.
 
@@ -92,7 +101,7 @@ The first command makes `sudo` forget a password that you typed before. If the s
 In an agent or a terminal tab, the `leapmux` command needs no sign-in. The Worker holds one credential for all its tabs, a delegation token, and uses it for these commands. This token acts for the owner of the Worker:
 
 - **It reaches** all workspaces of the owner, and the agents, terminals, files, and browser tabs on **every** Worker of the owner.
-- **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace.
+- **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace. It also cannot read the key of your workspace titles.
 - **It does not let an agent decide about its own permissions.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. A terminal or an agent that it opened cannot do this for it either, on any Worker. But an agent can decide for every agent except the ones that opened it, directly or through another agent: it can answer the prompts and change the permissions of an agent that it opened, and also of an agent that you opened yourself.
 - **It lets an agent open another agent with wider permissions than its own,** such as **Bypass permissions**. The approval prompt of the `leapmux` command is your only chance to refuse this, so do not choose a permission that runs every `leapmux` command without a prompt.
 - **It ends** when the last agent or terminal on the Worker closes, or {{< duration access-token >}} after the Worker last renewed it. After you deregister this Worker, the token reaches no other Worker, and nobody can renew it.

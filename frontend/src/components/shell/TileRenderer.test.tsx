@@ -19,6 +19,7 @@ import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
@@ -32,8 +33,11 @@ import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
 import { createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
+import { endFocusRequest, requestPromptFocus } from '~/stores/focusRequest.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
+import { createReviewMarksStore } from '~/stores/reviewMarks.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
@@ -275,6 +279,11 @@ const renameAgent = vi.hoisted(() => vi.fn(async () => ({})))
 const getAgentMessages = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ messages: import('~/generated/proto/leapmux/v1/agent_pb').AgentChatMessage[], servedLookups: number }>>(async () => ({ messages: [], servedLookups: 0 })))
 const getAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({ seq: 0n, readAt: '' })))
 const advanceAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({})))
+const { listGitBranchChanges, listReviewMarks, listReviewDraftComments } = vi.hoisted(() => ({
+  listGitBranchChanges: vi.fn(),
+  listReviewMarks: vi.fn(),
+  listReviewDraftComments: vi.fn(),
+}))
 const renameTerminal = vi.hoisted(() => vi.fn(async () => ({})))
 const enqueueAgentInput = vi.hoisted(() => vi.fn(async () => ({ snapshot: undefined })))
 const advanceAgentInputQueue = vi.hoisted(() => vi.fn(async (): Promise<{ snapshot: AgentInputQueueSnapshot | undefined }> => ({ snapshot: undefined })))
@@ -301,6 +310,12 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     workerTerminal: {
       ...actual.workerTerminal,
       renameTerminal,
+    },
+    workerGit: {
+      ...actual.workerGit,
+      listGitBranchChanges,
+      listReviewMarks,
+      listReviewDraftComments,
     },
     workerAgentInput: {
       ...actual.workerAgentInput,
@@ -427,6 +442,7 @@ interface RenderRendererOptions {
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
   return render(() => {
+    const repoGitStore = options.repoGitStore ?? createRepoGitStore()
     const queues = options.agentInputQueueStore ?? createAgentInputQueueStore()
     const signal = new AbortController().signal
     const workerName = (id: string) => id
@@ -468,7 +484,8 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         agentActivityStore: createAgentActivityStore(),
         layoutStore: s.layoutStore,
         agentSessionStore: createAgentSessionStore(),
-        repoGitStore: options.repoGitStore ?? createRepoGitStore(),
+        repoGitStore,
+        reviewMarks: createReviewMarksStore(repoGitStore),
         workerOnline: options.workerOnline ?? createWorkerOnlineStore(),
       },
       // The shell builds this once and shares it with the close guard, so the
@@ -3927,6 +3944,10 @@ describe('StartupPromptDialog', () => {
       })
 
       expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+      requestPromptFocus(editorPanelState.props!.agentId)
+      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+      endFocusRequest()
+      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
       expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
       outlineOpen = true
       expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
@@ -4452,6 +4473,84 @@ describe('StartupPromptDialog', () => {
         }),
       )
     })
+  })
+})
+
+describe('TileRenderer file review', () => {
+  const CHECKOUT = repoKey('worker-1', '/repo')
+
+  async function renderFile(options: Pick<RenderRendererOptions, 'isActiveWorkspaceArchived'> = {}) {
+    resetReviewBases()
+    listGitBranchChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: 'main', files: [{ path: 'docs/readme.md', blobOid: 'b1', linesAdded: 2 }] }))
+    listReviewMarks.mockResolvedValue(create(ListReviewMarksResponseSchema))
+    listReviewDraftComments.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [{ id: 'c1', filePath: 'docs/readme.md' }, { id: 'c2', filePath: 'other.md' }] }))
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    createCanonicalTabPublisher(s.harness).publish(TabType.FILE, 'file-review', { workspaceId: s.workspaceId, tileId, workerId: 'worker-1', position: 'a' })
+    s.metadata.patch('file-review', { title: 'readme.md', filePath: '/repo/docs/readme.md', workingDir: '/repo', gitToplevel: '/repo', fileBaseRef: 'refs/heads/opened' })
+    s.selection.setActiveById(TabType.FILE, 'file-review')
+    const repoGitStore = createRepoGitStore()
+    repoGitStore.upsert(CHECKOUT, { workerId: 'worker-1', toplevel: '/repo', repoRoot: '/repo' })
+    renderRenderer(s, tileId, { repoGitStore, ...options })
+    await screen.findByTestId('file-viewer')
+    const viewer = fileViewerState.props!
+    return { viewer, repoGitStore }
+  }
+
+  it('gives the viewer the review of its file, once the branch is known', async () => {
+    const { viewer, repoGitStore } = await renderFile()
+    expect(viewer.review).toBeUndefined()
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(viewer.review?.drafts().map(({ id }) => id)).toEqual(['c1']))
+    const review = viewer.review!
+    expect(review.change()).toMatchObject({ path: 'docs/readme.md', blobOid: 'b1' })
+    expect(review.draftCount()).toBe(2)
+    expect(review.state()).toBe('unviewed')
+    expect(review.disabledReason()).toBeUndefined()
+
+    // An event of the files loads the branch again, and the viewer keeps its review.
+    await repoGitStore.branches.load(CHECKOUT)
+    expect(viewer.review).toBe(review)
+    review.refresh()
+    await waitFor(() => expect(listGitBranchChanges).toHaveBeenCalledTimes(3))
+  })
+
+  it('turns the review off on a detached HEAD', async () => {
+    const { viewer, repoGitStore } = await renderFile()
+    listGitBranchChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { baseRef: 'main' }))
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(viewer.review?.disabledReason()).toBe('Check out a branch to review it.'))
+  })
+
+  it('uses the base that the tab was opened with only until this browser has a choice, also the default', async () => {
+    const { viewer } = await renderFile()
+    expect(viewer.baseRef).toBe('refs/heads/opened')
+    setReviewBase(CHECKOUT, 'refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+    setReviewBase(CHECKOUT, '')
+    expect(viewer.baseRef).toBeUndefined()
+  })
+
+  it('uses the default base once the base of its opening is gone, and keeps following the choice', async () => {
+    const { viewer } = await renderFile()
+    expect(viewer.baseRef).toBe('refs/heads/opened')
+    viewer.onBaseGone!('refs/heads/opened')
+    expect(viewer.baseRef).toBeUndefined()
+    // The file tab changes no choice, because the other views of the checkout did not fail.
+    expect(reviewBaseOf(CHECKOUT)).toBe('')
+    expect(reviewBases()).toEqual({})
+    setReviewBase(CHECKOUT, 'refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+    // `branchChanges` checks a choice, which can be gone for this file only for a moment.
+    viewer.onBaseGone!('refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+  })
+
+  it('offers no review in an archived workspace', async () => {
+    const { viewer, repoGitStore } = await renderFile({ isActiveWorkspaceArchived: () => true })
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(repoGitStore.branches.get(CHECKOUT)).toBeDefined())
+    expect(viewer.review).toBeUndefined()
   })
 })
 

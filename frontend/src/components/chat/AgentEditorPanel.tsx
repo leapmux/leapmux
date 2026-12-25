@@ -4,7 +4,7 @@ import type { SteerRequest } from './agentInputQueuePolicy'
 import type { FileAttachment, PendingAttachmentFile } from './attachments'
 import type { ControlAnswerGroupHandler, ControlAnswerHandler, EditorContentRef } from './controls/types'
 import type { EditorFocusRequest } from './markdownEditor/MarkdownEditor'
-import type { PermissionPresetController, ProviderSettingChangeHandler } from './providerSettings'
+import type { ProviderSettingChangeHandler } from './providerSettings'
 import type { BeginQueueEdit } from './queueEditSession'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
@@ -65,7 +65,7 @@ import { createControlAnswerState } from './controls/types'
 import { MarkdownEditor } from './markdownEditor/MarkdownEditor'
 import { PendingQuestionsBanner } from './PendingQuestionsBanner'
 import { PromptSuggestionChip } from './PromptSuggestionChip'
-import { activePermissionPreset, permissionPresetsFromProto, usablePresets } from './providerSettings'
+import { permissionPresetController, permissionPresetsFromProto } from './providerSettings'
 import { createQueueEditSession } from './queueEditSession'
 import {
   OPTION_ID_MODEL,
@@ -527,24 +527,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   //
   // The Worker publishes the presets of the agent's provider with the agent.
   const providerPresets = createMemo(() => permissionPresetsFromProto(props.agent?.permissionPresets))
-  const permissionPresets = createMemo<PermissionPresetController | undefined>(() => {
-    const usable = usablePresets(providerPresets(), props.agent?.optionGroups)
-    // The preset the session already has on. A control request's pill group
-    // opens on it, and only this scope holds both halves it needs -- the live
-    // catalog and the confirmed values.
-    const active = activePermissionPreset(usable, props.agent?.optionGroups, currentOptionValues())
-    return Object.keys(usable).length > 0
-      ? {
-          ...usable,
-          ...(props.onSettingChange !== undefined
-            ? { apply: props.onSettingChange }
-            : {}),
-          ...(active !== undefined
-            ? { active }
-            : {}),
-        }
-      : undefined
-  })
+  const permissionPresets = createMemo(() => permissionPresetController(props.agent, props.onSettingChange))
 
   /**
    * Whether `chord` asks to steer the message into the running turn. "Send and

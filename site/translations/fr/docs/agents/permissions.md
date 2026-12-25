@@ -3,7 +3,7 @@ title: "Autorisations et approbations"
 description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 Un agent vous demande votre accord avant d’effectuer une action que son mode d’autorisation ne permet pas. Cette page explique ce qu’un nouvel agent fait sans demander votre accord, comment changer ce comportement et comment répondre à l’agent.
@@ -61,6 +61,16 @@ La demande **Permission required** apparaît au-dessus du composer, avec la comm
 À côté de ces boutons, de nombreuses demandes affichent un signe moins, **Smart** et **Bypass**. **Smart** et **Bypass** changent le mode de la session en même temps que votre approbation. Le signe moins (**Unchanged**) conserve le mode.
 
 Si un agent n’offre aucun moyen de refuser une action, LeapMux affiche **Cancel**. Ce bouton refuse l’action et met fin au tour.
+
+### Répondre depuis la barre latérale {#answer-from-the-sidebar}
+
+La [liste sous **Workspaces**](/docs/workspace/attention/) affiche les demandes de tous vos agents, chacune avec sa commande ou son fichier. Vous n’avez pas besoin d’ouvrir l’onglet.
+
+- **Allow** autorise cette seule action. Ce bouton ne donne jamais d’approbation valable plus longtemps.
+- La flèche à côté de **Allow** ouvre un menu avec **Allow and Use Smart Permissions** et **Allow and Use Bypass Permissions**. Ces deux commandes autorisent l’action, puis changent le mode de la session. Le menu n’affiche que les modes dont l’agent dispose et qu’il n’utilise pas encore.
+- **Deny** refuse l’action. Lorsque le refus met aussi fin au tour, le bouton est **Cancel**.
+
+Un bouton est désactivé lorsque la demande ne propose pas la réponse correspondante, ou lorsque vous devez lire toute la demande pour choisir. Cliquez alors sur l’élément et répondez dans la discussion.
 
 ## Répondre à une question {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+Pour autoriser une action et changer ensuite le mode de la session, ajoutez le préréglage :
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 Un agent ne peut ni approuver ses propres demandes ni modifier ses propres autorisations. Un terminal ou un agent qu’il a ouvert ne peut pas non plus le faire à sa place. En revanche, un agent peut faire l’un et l’autre pour un autre agent, sauf pour celui qui l’a ouvert. Un agent peut aussi en ouvrir un autre avec des autorisations plus étendues que les siennes, et la page [Modèle de confiance](/docs/security/trust-model/#what-an-agent-can-reach) explique comment refuser cette ouverture. Pour les questions et pour les secrets, utilisez [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Cette commande demande un secret au moyen d’une saisie masquée, et elle refuse un secret écrit dans la commande.
 
 ## En cas de problème {#if-something-goes-wrong}
 
 - **LeapMux n’envoie pas votre approbation avec Clear Context :** LeapMux n’a pas pu lire le plan de l’agent, et un nouveau contexte ne contiendrait pas ce plan. Désactivez **Clear Context**, puis approuvez de nouveau le plan.
 - **Smart permissions n’apparaît pas :** votre agent ne propose pas ce mode, ou votre compte ou son administrateur ne l’autorise pas.
-- **L’agent ne continue pas, et vous ne voyez aucune demande :** il est possible qu’un autre agent ou un sous-agent attende votre réponse. La barre latérale indique quel onglet a besoin de vous. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
+- **L’agent ne continue pas, et vous ne voyez aucune demande :** il est possible qu’un autre agent ou un sous-agent attende votre réponse. La barre latérale répertorie les onglets qui ont besoin de vous. Consultez la page [Onglets qui ont besoin de vous](/docs/workspace/attention/).
 - **macOS demande l’accès à un dossier :** cette question provient de macOS et non de l’agent. La page [Installer LeapMux](/docs/getting-started/installation/) explique comment y répondre une fois pour toutes.
 
 ## Pages associées {#related}

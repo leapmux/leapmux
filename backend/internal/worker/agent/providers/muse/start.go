@@ -37,7 +37,7 @@ func launchArgs(opts agent.Options) ([]string, error) {
 	case contracts.MuseWorkspaceTrustAgent:
 		args = append(args, "--trust-workspace")
 	default:
-		return nil, fmt.Errorf("the Muse workspace trust choice is invalid")
+		return nil, fmt.Errorf("the folder trust choice for Muse is invalid")
 	}
 	return args, nil
 }

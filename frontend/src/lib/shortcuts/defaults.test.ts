@@ -72,6 +72,17 @@ describe('default keybindings', () => {
     ])
   })
 
+  it('gives keys to the new workspace, the next tab that needs attention, and the palette', () => {
+    const commands = ['app.newWorkspace', 'app.nextAttentionTab', 'app.commandPalette']
+    expect(commands.map(command => ALL_DEFAULTS.filter(b => b.command === command))).toEqual([
+      [{ key: '$mod+Alt+n', command: 'app.newWorkspace', when: '!dialogOpen' }],
+      [{ key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' }],
+      [{ key: '$mod+Shift+p', command: 'app.commandPalette', when: '!dialogOpen && !browserFocused' }],
+    ])
+    // The two commands for scratch work have no key. The menu of the section and the palette have them.
+    expect(ALL_DEFAULTS.filter(b => b.command.startsWith('app.newScratch'))).toEqual([])
+  })
+
   it('pins the seven chat landmark navigation bindings whole', () => {
     const when = 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen'
     const ids = new Set([

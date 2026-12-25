@@ -3,7 +3,7 @@ title: "在长聊天中定位"
 description: "使用顶栏、大纲、滚动轨道和键盘快捷键，在很长的智能体聊天中找到您的提示词、错误和第一条新消息。"
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 3d67ea2f895d8c462ad28e6a3d4fd191bec24946
 ---
 
 本页介绍如何在长聊天中找到某个位置：您的某条提示词、某个错误，或您尚未看过的第一条消息。所有功能都适用于整个聊天，包括浏览器尚未加载的旧消息。
@@ -71,7 +71,7 @@ LeapMux 会标记聊天中的重要位置。被标记的位置称为“标记点
 
 LeapMux 会记住您在每个智能体标签页中读到的位置。如果您在 10 分钟或更长时间后返回，并且有新消息到达，顶栏会显示 **New since** 和时间。点击它即可跳转到第一条新消息。旁边的 **×** 用于移除该标记。
 
-{{< screenshot src="transcript-read-position" alt="聊天的顶栏中有 New since 17:55 按钮，滚动轨道上有一条青绿色线，第一条新提示词上方有一条带有 New since 17:55 文本的分隔线" caption="顶栏、聊天和滚动轨道上显示相同的标记。" >}}
+{{< screenshot src="transcript-read-position" alt="聊天的顶栏中有一个显示 New since 和时间的按钮，滚动轨道上有一条青绿色线，第一条新提示词上方有一条带有相同文本的分隔线" caption="顶栏、聊天和滚动轨道上显示相同的标记。" >}}
 
 在聊天和大纲中，会有一条带有相同文本的线将旧消息与新消息分隔开。已归档的工作空间不显示这些标记。
 
@@ -83,4 +83,4 @@ LeapMux 会记住您在每个智能体标签页中读到的位置。如果您在
 
 - [与智能体聊天](/docs/agents/chat/)：聊天中的工具调用、图片和子智能体。
 - [Artifact](/docs/workspace/artifacts/)：从已保存的 artifact 回到对应的消息。
-- [管理工作空间](/docs/workspace/workspaces/)：查找需要您处理的标签页。
+- [需要您处理的标签页](/docs/workspace/attention/)：找到任意工作空间中正在等待的智能体。

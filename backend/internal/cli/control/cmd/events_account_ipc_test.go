@@ -184,7 +184,7 @@ func TestAccountCheckpointSharesTheLimitBetweenHubAndWorker(t *testing.T) {
 				Records: []*leapmuxv1.LayoutEventRecord{{
 					Sequence: 1, Cursor: []byte("h1"),
 					Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{Workspace: &leapmuxv1.LayoutWorkspaceChange{
-						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME, Title: "Renamed",
+						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
 					}}},
 				}},
 			},

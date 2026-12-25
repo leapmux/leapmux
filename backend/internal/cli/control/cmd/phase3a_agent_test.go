@@ -325,7 +325,7 @@ func TestPhase3A_AgentOpenTabRefusesNonexistentSubagent(t *testing.T) {
 	hub := &rpcHub{
 		answers: map[string]proto.Message{
 			leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure: &leapmuxv1.ListWorkspacesResponse{
-				Workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Main"}},
+				Workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Main")}},
 			},
 			leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure: &leapmuxv1.GetLayoutSnapshotResponse{
 				Snapshot: newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "").st,

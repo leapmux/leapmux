@@ -21,7 +21,7 @@ export const MUSE_AGENT: ProviderAgent = {
 /**
  * The open overrides of a Muse agent that must start an MCP server. Muse 1.5.0 starts no MCP server in a workspace
  * that it does not trust, not even a server of the user settings. Its startup notice reads "MCP startup withheld 1
- * server: workspace is untrusted." The Workspace trust option trusts the workspace for this agent alone.
+ * server: workspace is untrusted." The Folder trust option trusts the folder for this agent alone.
  */
 export const MUSE_TRUSTED_AGENT_OVERRIDES: AgentOpenOverrides = {
   optionValues: { [MUSE_OPTION_ID.WorkspaceTrust]: MUSE_WORKSPACE_TRUST.Agent },

@@ -3,7 +3,7 @@ title: "快速入门"
 description: "大约 5 分钟即可安装好 LeapMux，并让两个编程智能体在各自的 git worktree 中并排运行。然后审查更改并完成工作。"
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: 28be10180eb182b6663e308e8285a739b4351072
 ---
 
 大约 5 分钟，您就可以安装好 LeapMux，并在同一个仓库中并排运行两个编程智能体。随后，您可以审查一项更改并完成工作。每个智能体都在自己的文件夹和分支中工作，因此两个智能体不会覆盖彼此的文件。
@@ -78,13 +78,13 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
 {{< /tab >}}
 {{< /tabs >}}
 
-现在您会看到标题 **Start a Workspace**，标题下方有一个表单。文档将此表单称为启动器。
+现在您会看到标题 **Start Working**，标题下方有一个表单。文档将此表单称为启动器。
 
 ### 启动第一个智能体 {#start-the-first-agent}
 
 在表单中，保持选中 **Agent**。消息输入框上方的一行显示智能体的工作位置。下方的一行显示您使用哪个智能体。
 
-{{< screenshot src="quick-start-launcher" alt="标题为 Start a Workspace 的表单：已选择仓库 payments-api，分支按钮显示 Create New Worktree，分支名称为 explore，消息输入框中是发给智能体的消息" caption="点击 **Send** 之前的表单" >}}
+{{< screenshot src="quick-start-launcher" alt="标题为 Start Working 的表单：已选择仓库 payments-api，分支按钮显示 Create New Worktree，分支名称为 explore，消息输入框中是发给智能体的消息" caption="点击 **Send** 之前的表单" >}}
 
 1. 点击消息输入框上方的文件夹按钮。该按钮显示您的主目录的名称。
 2. 点击主目录将其打开，然后继续进入您的仓库。也可以在列表上方的输入框中输入路径。然后点击 **Use Folder**。此时会出现一个分支按钮，例如 `main · Use Current State`。
@@ -97,7 +97,7 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-聊天随即打开，智能体开始读取文件。左侧边栏显示一个新的工作空间，其中包含您的标签页。LeapMux 会为工作空间和智能体选择名称，例如 `Agent Gabe`。
+聊天随即打开，智能体开始读取文件。左侧边栏显示一个新的工作空间，其中包含您的标签页。工作空间的标题取自您所发消息的开头。智能体的名称由 LeapMux 选择，例如 `Agent Gabe`。
 
 worktree 是同一仓库的另一个文件夹，使用自己的分支。LeapMux 会在仓库旁边的 `<repository>-worktrees/explore` 中创建它。
 

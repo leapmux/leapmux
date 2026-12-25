@@ -788,6 +788,14 @@ type controlWorker struct {
 	// refuseAnswer, when not empty, is the InvalidArgument message that
 	// AnswerControl sends instead.
 	refuseAnswer string
+	// settings records each UpdateAgentSettings request, and answersBeforeSettings
+	// how many answers the Worker had when it arrived.
+	settings              []*leapmuxv1.UpdateAgentSettingsRequest
+	answersBeforeSettings []int
+	// settlement answers UpdateAgentSettings, and refuseSettings, when not
+	// empty, is the message of the failure that it sends instead.
+	settlement     leapmuxv1.PermissionPresetSettlement
+	refuseSettings string
 }
 
 func (w *controlWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -814,6 +822,16 @@ func (w *controlWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 			response = &leapmuxv1.AnswerControlResponse{State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED}
 		}
 		writeProtoResponse(rw, response)
+	case leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure:
+		var in leapmuxv1.UpdateAgentSettingsRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.settings = append(w.settings, &in)
+		w.answersBeforeSettings = append(w.answersBeforeSettings, len(w.answers))
+		if w.refuseSettings != "" {
+			_ = rw.SendError(int32(codes.FailedPrecondition), w.refuseSettings)
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.UpdateAgentSettingsResponse{PermissionPresetSettlement: w.settlement})
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}

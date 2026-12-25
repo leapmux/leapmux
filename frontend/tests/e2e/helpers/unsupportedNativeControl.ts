@@ -31,7 +31,7 @@ export async function exerciseUnsupportedNativeControl(
       await expect(banner).toBeVisible()
       await expect(context.page.locator('[data-testid="dialog-editor"]:visible')).toHaveCount(0)
       if (options.purpose === 'workspace-trust')
-        await expect(banner).not.toContainText(/Trust the workspace|Do not trust/)
+        await expect(banner).not.toContainText(/Trust the working folder|Do not trust/)
     })
     const frames = watch.controls()
     expect(frames.length).toBeGreaterThan(0)
@@ -44,7 +44,7 @@ export async function exerciseUnsupportedNativeControl(
           expect(options.isQuestionRequest(frame.payload), 'the provider sends no native question request').toBe(false)
       }
       if (control?.kind === 'permission' && options.purpose === 'workspace-trust')
-        expect(control.permission.title ?? '').not.toMatch(/Trust the workspace|Do not trust/)
+        expect(control.permission.title ?? '').not.toMatch(/Trust the working folder|Do not trust/)
     }
     await expect(context.page.locator('[data-testid="dialog-editor"]:visible')).toHaveCount(0)
   }

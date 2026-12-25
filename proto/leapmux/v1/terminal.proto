@@ -88,6 +88,9 @@ message OpenTerminalRequest {
   // request that returns an existing terminal ignores it. Empty runs nothing.
   string initial_command = 10;
   string checkout_pin_id = 11;
+  // Start in a new scratch folder. The Worker refuses it together with quake,
+  // working_dir, shell_start_dir, git_setup or checkout_pin_id.
+  bool scratch = 12;
 }
 
 message OpenTerminalResponse {
@@ -105,6 +108,8 @@ message OpenTerminalResponse {
   // True when a quake open adopted an existing live shell rather than starting
   // a new one (so initial_command was not executed).
   bool adopted = 4;
+  string scratch_id = 5;  // Set when the request asked for a scratch folder.
+  string working_dir = 6; // The folder of the terminal, as the Worker resolved it.
 }
 
 // RestartTerminalRequest starts a new shell in the same tab with the same
@@ -236,6 +241,7 @@ message TerminalInfo {
   string shell_instance_id = 16;
   // Resolved shell binary path that runs in this terminal (for example, "/bin/zsh").
   string shell = 17;
+  string scratch_id = 18; // Set when the terminal started in a scratch folder.
 }
 
 message TerminalData {

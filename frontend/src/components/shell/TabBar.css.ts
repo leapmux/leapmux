@@ -44,26 +44,34 @@ export const tab = style({
   'alignItems': 'center',
   'gap': '6px',
   'padding': 'var(--space-1) var(--space-1) var(--space-1) var(--space-2)',
+  'marginBlock': 'var(--overlay-inset)',
+  'borderRadius': 'var(--radius-pill)',
   'fontSize': 'var(--text-7)',
   'color': 'var(--muted-foreground)',
   'cursor': 'pointer',
   'whiteSpace': 'nowrap',
   'maxWidth': '200px',
   'boxSizing': 'border-box',
-  'borderBottom': '2px solid transparent',
-  'transition': 'border-color 150ms ease',
+  'transition': 'background-color 150ms ease',
   '@media': {
     '(hover: hover)': {
       ':hover': {
         color: 'var(--faint-foreground)',
         backgroundColor: 'var(--lm-bg-translucent)',
       },
+      // The fill is the only mark of the active tab, so it stays below the pointer.
+      'selectors': {
+        '&[data-selected="true"]:hover': {
+          color: 'var(--foreground)',
+          backgroundColor: 'var(--sidebar-selected-hover)',
+        },
+      },
     },
   },
   'selectors': {
     '&[data-selected="true"]': {
       color: 'var(--foreground)',
-      borderBottomColor: 'var(--primary)',
+      backgroundColor: 'var(--sidebar-selected)',
     },
   },
 })
@@ -83,7 +91,6 @@ export const tabTrailingSlot = style({
   flexShrink: 0,
   width: '16px',
   height: '16px',
-  marginTop: '2px',
 })
 
 export const tabTrailingResting = style({
@@ -97,14 +104,7 @@ export const tabClose = style({
   minWidth: '16px',
   borderRadius: '3px',
   color: 'var(--faint-foreground)',
-  marginTop: '2px',
   transition: 'opacity var(--transition)',
-})
-
-// `tabTrailingSlot` carries the 2px vertical offset for the desktop strip's
-// bottom border, so reset `tabClose`'s own offset when inside the slot.
-globalStyle(`${tabTrailingSlot} ${tabClose}`, {
-  marginTop: 0,
 })
 
 // When a desktop strip tab carries a notification dot, center `tabClose` over

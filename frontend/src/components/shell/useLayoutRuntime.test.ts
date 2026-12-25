@@ -1,11 +1,13 @@
+import type { LayoutRuntime } from './useLayoutRuntime'
 import type {
   ExecuteLayoutCommandsRequest,
   ExecuteLayoutCommandsResponse,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createRoot, createSignal } from 'solid-js'
+import { batch, createComputed, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SplitDirection, TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
@@ -29,10 +31,12 @@ import {
   UpdateSplitRatiosCommandSchema,
   WorkspaceLayoutSummarySchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import {
   UserSyncBootstrapSchema,
   UserSyncDeltaSchema,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import {
   KEY_LAYOUT_RELOAD,
   KEY_PENDING_PIN_COMMANDS,
@@ -48,6 +52,8 @@ import {
 } from '~/lib/browserStorage'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { resetTabInstanceIdForTest } from '~/lib/sync/clientId'
+import { createArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
+import { createSectionStore } from '~/stores/section.store'
 import { rejectionLabel, useLayoutRuntime } from './useLayoutRuntime'
 
 const warnToastSpy = vi.fn()
@@ -1071,6 +1077,84 @@ describe('useLayoutRuntime', () => {
       expect(runtime.layoutState()?.tabs['term-1']).toBeUndefined()
       expect(runtime.confirmedLayoutState()?.tabs['term-1']).toBeUndefined()
 
+      dispose()
+    })
+  })
+
+  // The Hub pushes no layout for an archived workspace, so a delta drops it. The archive holds
+  // it from then on. Nothing may see the moment between the two, because a list that loses its
+  // tabs for one computation unmounts every terminal of the workspace.
+  it('keeps the open workspace in the layout when somebody archives it, without a gap', () => {
+    createRoot((dispose) => {
+      const layoutWith = (ids: readonly string[], rev: bigint) => create(LayoutStateSnapshotSchema, {
+        userId: USER_ID,
+        rev,
+        workspaces: ids.map(id => ({ workspaceId: id, rootNodeId: `root-${id}` })),
+        nodes: ids.map(id => ({ nodeId: `root-${id}`, workspaceId: id, kind: NodeKind.LEAF })),
+        tabs: ids.map(id => ({ tab: { tabType: TabType.AGENT, tabId: `tab-${id}` }, workspaceId: id, tileId: `root-${id}`, workerId: 'w-1', position: 'n' })),
+      })
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([
+        create(SectionSchema, { id: 'live', sectionType: SectionType.WORKSPACES_IN_PROGRESS }),
+        create(SectionSchema, { id: 'archive', sectionType: SectionType.WORKSPACES_ARCHIVED }),
+      ])
+      const place = (workspaceId: string, sectionId: string) => create(SectionItemSchema, { workspaceId, sectionId, position: 'n' })
+      const [live, setLive] = createSignal<Workspace[]>([])
+      const [runtime, setRuntime] = createSignal<LayoutRuntime>()
+      const archive = createArchivedWorkspacesStore({
+        userId: () => USER_ID,
+        sectionStore,
+        liveWorkspaces: live,
+        liveLayout: () => runtime()?.liveLayoutState() ?? null,
+        activeWorkspaceId: () => 'open',
+      })
+      const [account] = createSignal(ACCOUNT)
+      const layout = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'open',
+        archivedLayouts: archive.layouts,
+      })
+      setRuntime(layout)
+      const rows = (ids: readonly string[]) => ids.map(id => create(WorkspaceSchema, { id, revision: 1n }))
+      batch(() => {
+        layout.applySyncBootstrap(create(UserSyncBootstrapSchema, { userId: USER_ID, rev: 1n, layout: layoutWith(['open', 'other'], 1n) }))
+        setLive(rows(['open', 'other']))
+        sectionStore.setItems([place('open', 'live'), place('other', 'live')])
+        sectionStore.markLoaded()
+      })
+      const tabs = createMemo(() => [...layout.projection()?.workspaces.keys() ?? []].sort())
+      const seen: string[][] = []
+      createComputed(() => seen.push(tabs()))
+
+      // An archive on another device, as one delta.
+      batch(() => {
+        layout.applySyncDelta(create(UserSyncDeltaSchema, { rev: 2n, layout: layoutWith(['other'], 2n) }))
+        setLive(rows(['other']))
+        sectionStore.setItems([place('open', 'archive'), place('other', 'live')])
+      })
+      // Another delta, while the archived workspace is open.
+      layout.applySyncDelta(create(UserSyncDeltaSchema, { rev: 3n, layout: layoutWith(['other', 'third'], 3n) }))
+      expect(Object.keys(layout.layoutState()!.tabs).sort()).toEqual(['tab-open', 'tab-other', 'tab-third'])
+      expect(Object.keys(layout.liveLayoutState()!.workspaces).sort()).toEqual(['other', 'third'])
+      expect(seen.every(ids => ids.includes('open'))).toBe(true)
+
+      // An Unarchive: the live layout wins as soon as it holds the workspace again.
+      batch(() => {
+        layout.applySyncDelta(create(UserSyncDeltaSchema, { rev: 4n, layout: layoutWith(['open', 'other', 'third'], 4n) }))
+        setLive(rows(['open', 'other', 'third']))
+        sectionStore.setItems([place('open', 'live'), place('other', 'live'), place('third', 'live')])
+      })
+      expect(archive.layouts()).toEqual([])
+      expect(layout.layoutState()).toBe(layout.liveLayoutState())
+
+      // A deletion ends it.
+      batch(() => {
+        layout.applySyncDelta(create(UserSyncDeltaSchema, { rev: 5n, layout: layoutWith(['other'], 5n) }))
+        setLive(rows(['other']))
+        sectionStore.setItems([place('other', 'live')])
+      })
+      expect(Object.keys(layout.layoutState()!.workspaces)).toEqual(['other'])
       dispose()
     })
   })

@@ -99,10 +99,6 @@ func (h *mysqlTestHelper) WithKeystore(ks *keystore.Keystore) store.TestableStor
 	}
 }
 
-func (h *mysqlTestHelper) CopyWorkspaceTitleCiphertext(ctx context.Context, srcWorkspaceID, dstWorkspaceID string) error {
-	return sqlutil.CopyWorkspaceTitleCiphertext(ctx, h.shared.db, h.exec, sqlutil.DialectMySQL, srcWorkspaceID, dstWorkspaceID)
-}
-
 func (h *mysqlTestHelper) SetSettingSecretRaw(ctx context.Context, key string, raw []byte) error {
 	return sqlutil.SetSettingSecretRaw(ctx, h.exec, sqlutil.DialectMySQL, key, raw)
 }

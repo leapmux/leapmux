@@ -78,6 +78,7 @@ describe('createSelectionDestinationResolver', () => {
     ])
     const editor = mountEditor(matching.id)
     const destination = resolve(source)
+    expect(destination).toMatchObject({ agentId: 'matching', workerId: 'worker' })
 
     expect(destination?.title).toBe('matching')
     expect(destination?.formatSourcePath('src/main.ts')).toBe('main.ts')

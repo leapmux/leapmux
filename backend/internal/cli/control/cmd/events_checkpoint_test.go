@@ -540,7 +540,7 @@ func TestLayoutPageConsumerSkipsSourceOnNormalRecordsAndBatchesFilteredSaves(t *
 				Sequence: 1, Cursor: []byte("c1"),
 				Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{
 					Workspace: &leapmuxv1.LayoutWorkspaceChange{
-						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME, Title: "Filtered",
+						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
 					},
 				}},
 			},
@@ -558,7 +558,7 @@ func TestLayoutPageConsumerSkipsSourceOnNormalRecordsAndBatchesFilteredSaves(t *
 				Sequence: 3, Cursor: []byte("c3"),
 				Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{
 					Workspace: &leapmuxv1.LayoutWorkspaceChange{
-						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME, Title: "Filtered2",
+						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
 					},
 				}},
 			},
@@ -731,7 +731,7 @@ func TestRetainedLayoutEvent_LossAndMovedEdgeCases(t *testing.T) {
 
 	lossEv, ok := retainedLayoutEvent(&leapmuxv1.LayoutEventFact{
 		Event: &leapmuxv1.LayoutEventFact_Loss{Loss: &leapmuxv1.LayoutEventLoss{}},
-	}, filter)
+	}, filter, nil)
 	require.True(t, ok)
 	assert.Equal(t, kindStreamGap, lossEv.Kind)
 	assert.Equal(t, "hub", lossEv.Source)
@@ -747,7 +747,7 @@ func TestRetainedLayoutEvent_LossAndMovedEdgeCases(t *testing.T) {
 				After:  nil,
 			},
 		},
-	}, filter)
+	}, filter, nil)
 	require.True(t, ok)
 	assert.Equal(t, kindTabMoved, leftEv.Kind)
 	assert.Equal(t, "w-before", leftEv.WorkerID)
@@ -764,7 +764,7 @@ func TestRetainedLayoutEvent_LossAndMovedEdgeCases(t *testing.T) {
 				After:  &leapmuxv1.LayoutTabPlacement{WorkspaceId: "ws-new", WorkerId: "w-after"},
 			},
 		},
-	}, filter)
+	}, filter, nil)
 	require.True(t, ok)
 	assert.Equal(t, kindTabMoved, enteredEv.Kind)
 	assert.Equal(t, "w-after", enteredEv.WorkerID)

@@ -121,7 +121,10 @@ func enrichWhoamiTab(ctx context.Context, c *control.WorkerIPCClient, resp *leap
 		var wsResp leapmuxv1.GetWorkspaceResponse
 		if err := hubCallUnary(ctx, c, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure,
 			&leapmuxv1.GetWorkspaceRequest{WorkspaceId: wsID}, &wsResp); err == nil {
-			return wsResp.GetWorkspace().GetTitle()
+			workspace := wsResp.GetWorkspace()
+			if titles, err := openWorkspaceTitles(ctx, c, []*leapmuxv1.Workspace{workspace}); err == nil {
+				return titleOrLocked(titles, workspace.GetId())
+			}
 		}
 		return ""
 	}

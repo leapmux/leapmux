@@ -1,20 +1,6 @@
 /// <reference types="vitest/globals" />
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import type {
-  AgentControlsState,
-  AgentInputQueueRevisionLevel,
-  AgentInputReplyEvent,
-  AgentStateLevel,
-  AgentStateRemoved,
-  AgentTurnEndEvent,
-  GitRepoStateLevel,
-  TabAttentionState,
-  TerminalSignalEvent,
-  TerminalStateLevel,
-  TerminalStateRemoved,
-  WorkerBootstrapComplete,
-  WorkerIdentityState,
-} from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -98,6 +84,7 @@ interface OpenedStream {
   onAgentControls: (evt: AgentControlsState, meta?: WorkerPrivateEventMeta) => void
   onTabAttention: (evt: TabAttentionState, meta?: WorkerPrivateEventMeta) => void
   onGitRepo: (evt: GitRepoStateLevel, meta?: WorkerPrivateEventMeta) => void
+  onReviewChanged: (evt: Pick<ReviewChanged, 'repoRoot' | 'branch'>, meta?: WorkerPrivateEventMeta) => void
   onAgentInputQueueRevision: (evt: AgentInputQueueRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentTurnEnd: (evt: AgentTurnEndEvent, meta?: WorkerPrivateEventMeta) => void
   onAgentInputReplyChanged: (evt: AgentInputReplyEvent, meta?: WorkerPrivateEventMeta) => void
@@ -156,6 +143,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onAgentControls: wrapMeta<AgentControlsState>(o.onAgentControls),
     onTabAttention: wrapMeta<TabAttentionState>(o.onTabAttention),
     onGitRepo: wrapMeta<GitRepoStateLevel>(o.onGitRepo),
+    onReviewChanged: wrapMeta<Pick<ReviewChanged, 'repoRoot' | 'branch'>>(o.onReviewChanged),
     onAgentInputQueueRevision: wrapMeta<AgentInputQueueRevisionLevel>(o.onAgentInputQueueRevision),
     onAgentTurnEnd: wrapMeta<AgentTurnEndEvent>(o.onAgentTurnEnd),
     onAgentInputReplyChanged: wrapMeta<AgentInputReplyEvent>(o.onAgentInputReplyChanged),
@@ -227,15 +215,18 @@ describe('useWorkerPrivateStreams', () => {
     const stores = createTestTabStores(WS)
     const quakeStore = createTestQuakeStore(stores.view)
     const revealTab = vi.fn<(tab: Tab) => void>()
+    const reviewMarks = { refresh: vi.fn() }
     return {
       harness,
       ...stores,
       quakeStore,
       revealTab,
+      reviewMarks,
       run: (pins?: NonNullable<Parameters<typeof useWorkerPrivateStreams>[0]['pins']>) => useWorkerPrivateStreams({
         ...(pins
           ? { pins }
           : {}),
+        reviewMarks,
         state: () => getLayoutBridge()?.speculativeState() ?? null,
         view: stores.view,
         metadata: stores.metadata,
@@ -247,6 +238,34 @@ describe('useWorkerPrivateStreams', () => {
       }),
     }
   }
+
+  it('reads a review again after each signal, and after each bootstrap, which replays none', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        s.run({ workerIds: () => new Set(['w1']), reconnectWorker: vi.fn(), disconnectWorker: vi.fn() })
+        await flush()
+        const stream = firstOpened()
+        const { refresh } = s.reviewMarks
+        stream.onSubscribed()
+        expect(refresh).not.toHaveBeenCalled()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(refresh.mock.calls).toEqual([['w1']])
+        const changed = { repoRoot: '/repo', branch: 'feat' }
+        stream.onReviewChanged(changed)
+        expect(refresh).toHaveBeenLastCalledWith('w1', changed)
+
+        // The app missed what happened while the connection was lost.
+        stream.onDisconnected?.()
+        stream.onSubscribed()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(refresh.mock.calls.slice(2)).toEqual([['w1']])
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 
   it('revalidates pin-only Workers on reconnect without opening any tab', async () => {
     await createRoot(async (dispose) => {

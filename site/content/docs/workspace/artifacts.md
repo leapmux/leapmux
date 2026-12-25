@@ -2,7 +2,7 @@
 title: "Artifacts"
 description: "Keep a plan, diagram, report, table, or image that an agent made. Compare its versions, quote a part back to the agent, export it, or publish your own files."
 type: docs
-weight: 10
+weight: 11
 ---
 
 An **artifact** is a result that you keep, such as a plan, a diagram, a table, a report, or a screenshot. It opens in a tab of its own and keeps each version. You can find it again after a long chat, or after the file on disk changed.

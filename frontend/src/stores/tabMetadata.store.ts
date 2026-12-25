@@ -115,6 +115,8 @@ export interface SharedMeta {
   attentionExitCode?: number | null | undefined
   /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
   attentionOccurredAtMs?: bigint | undefined
+  /** Epoch milliseconds until which the user hides the entry. Zero while no snooze runs. */
+  attentionSnoozedUntilMs?: bigint | undefined
 }
 
 export interface AgentMeta {
@@ -180,6 +182,7 @@ export interface TerminalMeta {
   isQuake?: boolean | undefined
   terminalStatus?: TerminalStatus | undefined
   exitCode?: number | null | undefined
+  scratchId?: string | undefined
   shellStartDir?: string | undefined
   shell?: string | undefined
   shellInstanceId?: string | undefined
@@ -248,6 +251,8 @@ export interface FileMeta {
   displayMode?: string | undefined
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
+  /** The base branch of the payload. It is private, so the Worker holds it and not the Hub. */
+  fileBaseRef?: string | undefined
   /**
    * Client-local pending anchor/line navigation target with a monotonic nonce (`null` clears).
    * Read directly from metadata by `TileRenderer` (never by `tabView.assemble`)
@@ -367,6 +372,7 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
     case 'file':
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)
       assignDefined(shared, 'filePath', payload.filePath || undefined)
+      assignDefined(shared, 'fileBaseRef', payload.baseRef || undefined)
       return shared
     case 'image':
       assignDefined(shared, 'title', payload.title || undefined)
@@ -731,6 +737,7 @@ export function terminalStateLevelMetadata(
     ptyTitle: level.ptyTitle,
     workingDir: level.workingDir,
     shellStartDir: level.shellStartDir,
+    scratchId: level.scratchId,
     gitToplevel: level.gitToplevel,
     shell: level.shell,
     startupError: level.startupError,
@@ -757,6 +764,7 @@ export function tabAttentionStateMetadata(attention: TabAttentionState): TabMeta
     attentionKind: attention.kind,
     attentionExitCode: attention.exitCode ?? null,
     attentionOccurredAtMs: attention.occurredAtMs,
+    attentionSnoozedUntilMs: attention.snoozedUntilMs ?? 0n,
   }
 }
 
@@ -766,6 +774,7 @@ const CLEARED_ATTENTION_METADATA: TabMetadata = {
   attentionKind: ProtoTabAttentionKind.UNSPECIFIED,
   attentionExitCode: null,
   attentionOccurredAtMs: 0n,
+  attentionSnoozedUntilMs: 0n,
 }
 
 export interface ReconcileWorkerSnapshotResult {

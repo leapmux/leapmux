@@ -1,10 +1,11 @@
 import type { Component } from 'solid-js'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
+import type { StartWorkspaceArgs } from '~/components/shell/useWorkspaceCreation'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { createMemo, createSignal, For, Show } from 'solid-js'
+import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { SubMenu } from '~/components/common/SubMenu'
@@ -58,7 +59,9 @@ export interface WorkspaceSectionMenuProps {
   onExpandAll: () => void
   /** Show or hide this section's filter box, expanding the section to show it. */
   onToggleFilter: () => void
-  onNewWorkspace: (startPoint: WorkspaceStartPoint) => void
+  onStartWorkspace: (args: StartWorkspaceArgs) => void
+  /** Why this browser cannot create a workspace now, or undefined when it can. */
+  newWorkspaceBlockedReason?: string | undefined
   /**
    * Whether the ARCHIVE holds anything, unfiltered.
    *
@@ -75,8 +78,7 @@ export interface WorkspaceSectionMenuProps {
 }
 
 /**
- * The section header's menu, replacing the `+` that only opened the New
- * workspace dialog.
+ * The section header's menu, which starts new work and sorts the section.
  *
  * The trigger is `moreHorizontalTrigger`, NOT `rowContextMenuTrigger`: the
  * latter adds the `menuTrigger` class, whose `opacity: 0` reveal depends on
@@ -158,17 +160,36 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
       })}
     >
       <Show when={props.canCreate}>
-        <button
-          type="button"
-          role="menuitem"
+        <DisabledReasonMenuItem
+          reason={props.newWorkspaceBlockedReason}
           data-testid="sidebar-new-workspace"
-          onClick={() => props.onNewWorkspace({ kind: 'directory' })}
+          onClick={() => props.onStartWorkspace({})}
         >
           <DropdownMenuItemContent
-            label="New Workspace…"
-            {...optionalProp('detail', getShortcutHintsText('app.newWorkspaceDialog'))}
+            label="New Workspace"
+            {...optionalProp('detail', getShortcutHintsText('app.newWorkspace'))}
           />
-        </button>
+        </DisabledReasonMenuItem>
+        <DisabledReasonMenuItem
+          reason={props.newWorkspaceBlockedReason}
+          data-testid="sidebar-new-scratch-agent"
+          onClick={() => props.onStartWorkspace({ mode: 'agent', scratch: true })}
+        >
+          <DropdownMenuItemContent
+            label="New Scratch Agent"
+            {...optionalProp('detail', getShortcutHintsText('app.newScratchAgent'))}
+          />
+        </DisabledReasonMenuItem>
+        <DisabledReasonMenuItem
+          reason={props.newWorkspaceBlockedReason}
+          data-testid="sidebar-new-scratch-terminal"
+          onClick={() => props.onStartWorkspace({ mode: 'terminal', scratch: true })}
+        >
+          <DropdownMenuItemContent
+            label="New Scratch Terminal"
+            {...optionalProp('detail', getShortcutHintsText('app.newScratchTerminal'))}
+          />
+        </DisabledReasonMenuItem>
 
         {/* The group and its header disappear together when there is no
             repository to offer. An empty group header, or a separator over
@@ -178,18 +199,17 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
             <div class={menuSectionHeader} aria-hidden="true">New Workspace In</div>
             <For each={repos()}>
               {repo => (
-                <button
-                  type="button"
-                  role="menuitem"
+                <DisabledReasonMenuItem
+                  reason={props.newWorkspaceBlockedReason}
                   // One shared test id, not one per repository: the key joins
                   // a worker id and a path with a control byte, which is not
                   // something a CSS selector can carry. Scoped to this
                   // section's popover, `.first()` is unambiguous.
                   data-testid="sidebar-new-workspace-repo"
-                  onClick={() => props.onNewWorkspace(repo.startPoint)}
+                  onClick={() => props.onStartWorkspace({ startPoint: repo.startPoint })}
                 >
                   <DropdownMenuItemContent label={repo.label} detail={repo.detail} />
-                </button>
+                </DisabledReasonMenuItem>
               )}
             </For>
           </div>

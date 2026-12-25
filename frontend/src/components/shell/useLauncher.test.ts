@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
+import { createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
@@ -12,7 +13,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { GitMode } from '~/hooks/useGitModeState'
+import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
@@ -89,6 +90,8 @@ function setup(first: string, tile: string) {
   })
   const browser = vi.fn(async () => true)
   const ensureWorkspace = vi.fn(async () => ({ workspaceId: first, tileId: tile }))
+  const [newWorkspaceBlock, setNewWorkspaceBlock] = createSignal<string>()
+  const [activeWorkspace, setActiveWorkspace] = createSignal<string | null>(first)
   const onDraftClosed = vi.fn()
   const closedTabs = createClosedTabStore()
   const onDismissUndoToast = vi.fn()
@@ -103,7 +106,7 @@ function setup(first: string, tile: string) {
     layout: stores.layoutStore,
     focusTile,
     creation,
-    activeWorkspace: () => first,
+    activeWorkspace,
     writable: id => sectionStore.state.items.some(item => item.workspaceId === id && item.sectionId === 'live'),
     ready: () => sectionStore.state.loaded && !sectionStore.state.loading && !sectionStore.state.error,
     retry: () => void loader.loadSections(),
@@ -113,6 +116,7 @@ function setup(first: string, tile: string) {
     openChildFile: vi.fn(),
     browser,
     ensureWorkspace,
+    newWorkspaceBlock,
     onDraftClosed,
     closedTabs,
     onDismissUndoToast,
@@ -144,6 +148,8 @@ function setup(first: string, tile: string) {
     list,
     browser,
     ensureWorkspace,
+    setNewWorkspaceBlock,
+    setActiveWorkspace,
     onDraftClosed,
     closedTabs,
     onDismissUndoToast,
@@ -629,6 +635,36 @@ describe('launch eligibility', () => {
     )
   }))
 
+  it.each([
+    ['selects the first tab of the workspace that the launch opened', (first: string) => first, true],
+    ['leaves the user in the workspace that they opened during the creation', () => 'other', false],
+    ['leaves the user in the launcher that they opened during the creation', () => null, false],
+  ])('%s', (_label, activeAfter, select) => withLauncher(async ({ first, launcher, drafts, browser, ensureWorkspace, setActiveWorkspace }) => {
+    ensureWorkspace.mockImplementationOnce(async () => {
+      setActiveWorkspace(activeAfter(first))
+      return { workspaceId: first, tileId: 'tile-new' }
+    })
+    const welcome = launcher.welcomeDraft()
+    launcher.changeMode(welcome, 'browser')
+    drafts.edit(welcome.id, { url: 'https://example.org' })
+    expect(await launcher.submit(welcome)).toBe(true)
+    expect(browser).toHaveBeenCalledExactlyOnceWith(welcome, expect.objectContaining({ workspaceId: first, select }))
+  }))
+
+  it('blocks a launch without a workspace while this browser cannot seal a title', () => withLauncher(async ({ a, launcher, drafts, ensureWorkspace, setNewWorkspaceBlock }) => {
+    setNewWorkspaceBlock('No key.')
+    const welcome = launcher.welcomeDraft()
+    launcher.changeMode(welcome, 'browser')
+    drafts.edit(welcome.id, { url: 'https://example.org' })
+    expect(launcher.blocked(welcome)).toBe('No key.')
+    expect(await launcher.submit(welcome)).toBe(false)
+    expect(ensureWorkspace).not.toHaveBeenCalled()
+    // A tab in an open workspace needs no title.
+    expect(launcher.blocked(launcher.open('browser', {}, a.tileId)!)).not.toBe('No key.')
+    setNewWorkspaceBlock(undefined)
+    expect(launcher.blocked(welcome)).toBeUndefined()
+  }))
+
   it('restores the welcome draft for retry when auto-creating a workspace fails', () => withLauncher(async ({ launcher, drafts, browser, ensureWorkspace }) => {
     ensureWorkspace.mockRejectedValueOnce(new Error('Hub unavailable'))
     const welcome = launcher.welcomeDraft()
@@ -640,6 +676,22 @@ describe('launch eligibility', () => {
     expect(welcome.phase).toBe('editing')
     expect(welcome.forms.browser.error).toContain('Hub unavailable')
     expect(browser).not.toHaveBeenCalled()
+  }))
+
+  it('opens a retry in the workspace that the first launch created', () => withLauncher(async ({ first, launcher, drafts, browser, ensureWorkspace }) => {
+    const welcome = launcher.welcomeDraft()
+    browser.mockImplementationOnce(async () => {
+      drafts.fail(welcome.id, 'The Worker refused the tab.', true)
+      return false
+    })
+    launcher.changeMode(welcome, 'browser')
+    drafts.edit(welcome.id, { url: 'https://example.org' })
+    expect(await launcher.submit(welcome)).toBe(false)
+    expect(welcome).toMatchObject({ phase: 'editing', workspaceId: first })
+    expect(await launcher.submit(welcome)).toBe(true)
+    expect(ensureWorkspace).toHaveBeenCalledOnce()
+    expect(browser).toHaveBeenCalledTimes(2)
+    expect(browser).toHaveBeenLastCalledWith(welcome, expect.objectContaining({ workspaceId: first }))
   }))
 
   it('expands a draft into center Full view and auto-dismisses when navigation moves away', () => withLauncher(async ({ a, launcher, drafts, layout, windows }) => {
@@ -1150,18 +1202,21 @@ describe('launch eligibility', () => {
       directoryChoice: 'selected',
     })
 
-    // Scratch folder is Agent-only and must not carry into Terminal, which
-    // keeps the folder that its launcher opened with.
+    // The scratch choice holds for both modes. The Worker refuses a scratch launch with a
+    // folder, so the folder and the Git choice of the other mode disappear.
     const scratchDraft = launcher.open('agent', {}, a.tileId)!
-    drafts.editForm(scratchDraft.id, 'agent', {
-      workerId: 'w-2',
-      workingDir: '',
-      scratch: true,
-    })
+    drafts.editForm(scratchDraft.id, 'agent', { workerId: 'w-2', workingDir: '' })
+    drafts.editForm(scratchDraft.id, 'terminal', { git: initialIntentForMode(GitMode.CreateWorktree) })
+    drafts.update(scratchDraft.id, { scratch: true })
     launcher.changeMode(scratchDraft, 'terminal')
-    expect(scratchDraft.forms.terminal.workingDir).toBe('/srv/project')
+    expect(scratchDraft.scratch).toBe(true)
+    expect(scratchDraft.forms.terminal).toMatchObject({ workerId: 'w-2', workingDir: '', checkoutPinId: '' })
+    expect(scratchDraft.forms.terminal.git).toBeUndefined()
+    launcher.changeMode(scratchDraft, 'agent')
+    expect(scratchDraft.scratch).toBe(true)
+    expect(scratchDraft.forms.agent.workingDir).toBe('')
 
-    // Retained Scratch folder is Agent-only and must not carry into Terminal.
+    // A previous scratch folder is not an ordinary folder, so it does not carry into Terminal.
     const retainedDraft = launcher.open('agent', {}, a.tileId)!
     drafts.editForm(retainedDraft.id, 'agent', {
       workerId: 'w-2',
@@ -1169,7 +1224,7 @@ describe('launch eligibility', () => {
       directoryChoice: 'retained',
     })
     launcher.changeMode(retainedDraft, 'terminal')
-    expect(retainedDraft.forms.terminal.workingDir).toBe('/srv/project')
+    expect(retainedDraft.forms.terminal.workingDir).toBe('')
 
     // Terminal -> Agent carries location when Agent is untouched, and never overwrites a dirty target.
     const termDraft = launcher.open('terminal', {}, a.tileId)!

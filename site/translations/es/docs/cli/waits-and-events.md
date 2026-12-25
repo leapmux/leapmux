@@ -3,7 +3,7 @@ title: "Esperar a agentes, terminales y eventos"
 description: "Continúe un script cuando un agente responda, pregunte o termine, cuando finalice un comando de terminal o cuando ocurra un evento en sus espacios de trabajo."
 type: docs
 weight: 3
-source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
+source_blob: eb3641255f619efecda3ebdbd4c56364c3851453
 ---
 
 A menudo, un script debe esperar: la respuesta de un agente, el final de una compilación o una pregunta. Los comandos de esta página esperan sin un bucle con `sleep`, porque LeapMux avisa al comando cuando ocurre algo.
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` selecciona eventos por nombre o una familia, como `agent` o `terminal`. [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) los enumera todos.
-- `--workspace` o `--tab` limita los eventos a un espacio de trabajo o a una pestaña.
+- `--workspace` limita los eventos a un espacio de trabajo, que también puede estar archivado. `--tab` los limita a una pestaña.
 - `--limit 1` finaliza el comando después del primer evento que selecciona `--kind`, y `--timeout` lo finaliza después de un tiempo.
 - `--json` muestra una línea de JSON por cada evento. Los campos están en `.data`, como `.data.kind`, `.data.tab_id` y `.data.summary`.
 - Los eventos con un nombre como `stream.ready` o `stream.gap` informan sobre la propia conexión. Con `--kind`, se escriben en la salida de error estándar, para que su script lea solo los eventos que seleccionó.

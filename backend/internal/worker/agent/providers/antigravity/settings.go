@@ -17,15 +17,15 @@ import (
 )
 
 var antigravityStaticModes = []agent.OptionDef{
-	{Id: contracts.AntigravityModeDefault, Name: "Default", Description: "Ask before every action that Antigravity does not allow inside the workspace.", Default: true},
-	{Id: contracts.AntigravityModeAcceptEdits, Name: "Accept edits", Description: "Allow writes inside the workspace and ask before every other action."},
+	{Id: contracts.AntigravityModeDefault, Name: "Default", Description: "Ask before every action that Antigravity does not allow inside the working folder.", Default: true},
+	{Id: contracts.AntigravityModeAcceptEdits, Name: "Accept edits", Description: "Allow writes inside the working folder and ask before every other action."},
 	{Id: contracts.AntigravityModePlan, Name: "Plan", Description: "Ask Antigravity to plan before implementation. Plan mode does not block writes."},
 	{Id: contracts.AntigravityModeBypass, Name: "Bypass", Description: "Allow every tool action without asking."},
 }
 
 var antigravityAutoMode = agent.OptionDef{
 	Id: contracts.AntigravityModeAuto, Name: "Auto",
-	Description: "Allow workspace edits and let Antigravity review commands that need to run outside the terminal sandbox.",
+	Description: "Allow edits in the working folder and let Antigravity review commands that need to run outside the terminal sandbox.",
 }
 
 func antigravityModeGroup(current string, autoAvailable bool) *leapmuxv1.AvailableOptionGroup {

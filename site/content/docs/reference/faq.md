@@ -85,7 +85,7 @@ A new worktree holds only the files that you committed, and LeapMux does not cop
 
 ### How do I send comments on a change to the agent?
 
-Open the diff, select the lines, and quote them into your message with a note. [Review a Change and Send Comments](/docs/guides/review-a-change/) shows each step.
+Open the diff, select the lines, click **Comment**, and write your comment. One button sends all your comments to the agent. [Review a Change and Send Comments](/docs/guides/review-a-change/) shows each step.
 
 ### How do I show the agent a broken button?
 
@@ -97,7 +97,7 @@ LeapMux has no pull request feature. Ask the agent to open it, or run a tool suc
 
 ### How do I know that an agent needs me?
 
-The left sidebar lists each tab that waits for you, and `⇧⌘A` / `Ctrl+Shift+A` takes you to the next one. LeapMux also plays a sound when an agent finishes or asks you something. It sends no push message to a phone. See [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+The left sidebar lists each tab that waits for you, and `⇧⌘A` / `Ctrl+Shift+A` takes you to the next one. LeapMux also plays a sound when an agent finishes or asks you something. It sends no push message to a phone. See [Tabs That Need You](/docs/workspace/attention/).
 
 ### How do I remove old worktrees that fill my disk?
 

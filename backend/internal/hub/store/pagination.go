@@ -89,6 +89,36 @@ func ParseCursor(cursor string) (*Cursor, error) {
 	return &Cursor{Time: t, ID: id}, nil
 }
 
+// RankCursor is a decoded cursor of a listing that sorts by a lexorank position with
+// the unique id as the tiebreaker.
+type RankCursor struct {
+	Position string
+	ID       string
+}
+
+// EncodeRankCursor builds the opaque cursor that continues a rank-ordered page after
+// the row identified by (position, id). The query must sort by both columns, ascending.
+func EncodeRankCursor(position, id string) string {
+	return position + cursorDelimiter + id
+}
+
+// ParseRankCursor decodes a cursor of EncodeRankCursor. An empty cursor gives the zero
+// value, which sorts before every row, because no row has an empty id. The id contains
+// no delimiter, so the last one is the split point whatever the position holds.
+func ParseRankCursor(cursor string) (RankCursor, error) {
+	if cursor == "" {
+		return RankCursor{}, nil
+	}
+	split := strings.LastIndex(cursor, cursorDelimiter)
+	if split < 0 {
+		return RankCursor{}, fmt.Errorf("%w: missing %q delimiter", ErrInvalidCursor, cursorDelimiter)
+	}
+	if split+1 == len(cursor) {
+		return RankCursor{}, fmt.Errorf("%w: missing id", ErrInvalidCursor)
+	}
+	return RankCursor{Position: cursor[:split], ID: cursor[split+1:]}, nil
+}
+
 // PageCursorer is implemented by every row type a keyset-paginated listing
 // returns. PageCursor yields the row's keyset position -- the timestamp
 // column the listing's ORDER BY sorts on plus the unique id tiebreaker --

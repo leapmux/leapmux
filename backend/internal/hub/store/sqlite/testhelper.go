@@ -189,10 +189,6 @@ func (h *sqliteTestHelper) WithKeystore(ks *keystore.Keystore) store.TestableSto
 	}
 }
 
-func (h *sqliteTestHelper) CopyWorkspaceTitleCiphertext(ctx context.Context, srcWorkspaceID, dstWorkspaceID string) error {
-	return sqlutil.CopyWorkspaceTitleCiphertext(ctx, h.shared.db, h.exec, sqlutil.DialectSQLite, srcWorkspaceID, dstWorkspaceID)
-}
-
 func (h *sqliteTestHelper) SetSettingSecretRaw(ctx context.Context, key string, raw []byte) error {
 	return sqlutil.SetSettingSecretRaw(ctx, h.exec, sqlutil.DialectSQLite, key, raw)
 }

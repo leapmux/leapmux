@@ -3,7 +3,7 @@ title: "에이전트 시작하기"
 description: "LeapMux에서 코딩 에이전트를 시작하는 방법을 설명합니다. 폴더, Git 워크트리, 모델, 권한을 선택하고 첫 메시지를 보냅니다. 여러 에이전트를 한꺼번에 시작할 수도 있습니다."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 ---
 
 원하는 폴더에서 코딩 에이전트를 시작하세요. 첫 메시지는 함께 보내도 되고, 보내지 않아도 됩니다.
@@ -51,7 +51,7 @@ source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 
 ## 초안 하나로 여러 에이전트 시작하기 {#start-several-agents-from-one-draft}
 
-**Keep Draft**를 사용하려면 워크스페이스가 필요합니다. **Start a Workspace**라는 제목이 있는 첫 런처에는 이 항목이 표시되지 않습니다. [분기](/docs/agents/restart-and-fork/#fork-a-conversation)할 때의 런처에도 표시되지 않습니다.
+**Keep Draft**를 사용하려면 워크스페이스가 필요합니다. 워크스페이스를 만드는 런처(제목이 **Start Working**인 런처)에는 이 항목이 표시되지 않습니다. [분기](/docs/agents/restart-and-fork/#fork-a-conversation)할 때의 런처에도 표시되지 않습니다.
 
 1. 보내기 전에 **Keep Draft**를 선택하세요.
 2. 첫 번째 작업을 입력하고 **Send**를 클릭하세요. 에이전트가 백그라운드의 탭에서 시작됩니다. 런처는 메시지 입력란이 빈 채로 열려 있으며, 폴더, 에이전트, 설정을 유지합니다.
@@ -76,9 +76,11 @@ Hermes, Pi, Grok Build는 한 폴더에서만 작업합니다. 폴더를 추가�
 
 ## 프로젝트 없이 작업하기 {#work-without-a-project}
 
-스크래치 폴더는 LeapMux가 에이전트 하나를 위해 만드는 비어 있는 새 폴더입니다. 런처의 폴더 목록을 열고 **Use Scratch Folder**를 선택하세요. 그러면 앞서 선택한 폴더의 선택이 해제됩니다. 폴더를 추가했거나 Git 모드를 바꾼 상태였다면 메시지에 **Undo**가 표시됩니다.
+스크래치 폴더는 LeapMux가 에이전트 하나 또는 터미널 하나를 위해 만드는 비어 있는 새 폴더입니다. 런처에서 폴더 옆의 **Scratch**를 클릭하세요. 그러면 앞서 선택한 폴더의 선택이 해제됩니다. 폴더를 추가했거나 Git 모드를 바꾼 상태였다면 메시지에 **Undo**가 표시됩니다. 직접 선택한 폴더를 다시 사용하려면 **Scratch**를 한 번 더 클릭하세요.
 
-에이전트를 닫아도, 그 워크스페이스를 삭제해도 파일은 해당 컴퓨터에 남습니다. 파일을 다시 찾으려면 에이전트를 닫을 때 나타나는 메시지에서 **View Folders**를 클릭하거나, 폴더 목록에서 **Previous Scratch Folders**를 선택하세요. LeapMux가 이 파일을 삭제하는 경우는 없습니다. 더 이상 필요하지 않으면 폴더를 직접 삭제하세요.
+탭을 닫아도 파일은 해당 컴퓨터에 남습니다. 파일을 다시 찾으려면 탭을 닫을 때 나타나는 메시지에서 **View Folders**를 클릭하거나, 폴더 목록에서 **Previous Scratch Folders**를 선택하세요. 목록에는 각 폴더가 얼마나 오래되었는지도 표시됩니다.
+
+LeapMux는 사용자가 요청할 때만 스크래치 폴더를 삭제합니다. **Previous Scratch Folders**에서 폴더 옆의 **Delete**를 클릭하거나, [워크스페이스를 삭제할 때](/docs/workspace/workspaces/#archive-or-delete-a-workspace) 확인란을 선택하세요. 두 방법 모두 폴더의 모든 파일을 삭제하며, 되돌릴 수 없습니다.
 
 스크래치 폴더에는 Git 모드가 없으며, 스크래치 폴더로는 대화를 재개하거나 분기할 수 없습니다.
 
@@ -90,7 +92,7 @@ Hermes, Pi, Grok Build는 한 폴더에서만 작업합니다. 폴더를 추가�
 - **Title:** 탭의 이름입니다. LeapMux가 이름을 제안합니다.
 - **Resume an existing session:** 이전 대화를 이어 갑니다. [이전 세션 재개하기](/docs/agents/restart-and-fork/#resume-an-old-session)를 참고하세요.
 
-Muse Code에서는 여기에 **Workspace trust**가 추가됩니다. 이 설정은 Muse Code가 프로젝트의 설정을 불러올지 결정합니다.
+Muse Code에서는 여기에 **Folder trust**가 추가됩니다. 이 설정은 Muse Code가 프로젝트의 설정을 불러올지 결정합니다.
 
 ## 명령줄에서 에이전트 시작하기 {#start-an-agent-from-the-command-line}
 

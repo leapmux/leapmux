@@ -16,10 +16,20 @@ import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 
+/** Acts on every tab of one checkout. */
+export interface CheckoutTabActions {
+  onMoveToNewWorkspace: () => void
+  onArchiveTabs: () => void
+  /** Why this browser cannot create the new workspace now, or undefined when it can. */
+  blockedReason?: string | undefined
+}
+
 interface BranchContextMenuProps extends ContextMenuTargetProps {
   'locationItems'?: JSX.Element
   /** Branch mutations (change / delete), already bound to one branch. */
   'actions': BranchMutationActions
+  /** Absent when the workspace holds nothing but this checkout. */
+  'tabActions'?: CheckoutTabActions | undefined
   /** Location-scoped tab-creation actions bound to this checkout, if wired. */
   'newTabActions'?: NewTabActions | undefined
   /**
@@ -120,9 +130,7 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         ? { contextMenuFor: props.contextMenuFor }
         : {})}
       onToggle={setMenuOpen}
-      {...(props['data-testid'] !== undefined
-        ? { 'data-testid': props['data-testid'] }
-        : {})}
+      data-testid={props['data-testid'] ?? 'branch-context-menu'}
     >
       {/* These children mount eagerly, which is safe even while this menu
           serves as a SUBMENU (the composer's `[+]` branch item):
@@ -161,6 +169,27 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
             testId="branch-mention-button"
             separatorBefore
           />
+        )}
+      </Show>
+      <Show when={props.tabActions}>
+        {tabActions => (
+          <>
+            <hr />
+            <DisabledReasonMenuItem
+              reason={tabActions().blockedReason}
+              data-testid="branch-move-to-new-workspace"
+              onClick={() => tabActions().onMoveToNewWorkspace()}
+            >
+              Move Checkout to New Workspace
+            </DisabledReasonMenuItem>
+            <DisabledReasonMenuItem
+              reason={tabActions().blockedReason}
+              data-testid="branch-archive-tabs"
+              onClick={() => tabActions().onArchiveTabs()}
+            >
+              Archive Checkout Tabs…
+            </DisabledReasonMenuItem>
+          </>
         )}
       </Show>
       <hr />

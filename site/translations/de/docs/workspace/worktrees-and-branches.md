@@ -2,8 +2,8 @@
 title: "Worktrees und Branches"
 description: "Geben Sie jedem Agent einen eigenen Git-Worktree, bereiten Sie ihn vor, wechseln oder erstellen Sie einen Branch und committen und pushen Sie das Ergebnis."
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 Zwei Agents, die im selben Ordner arbeiten, überschreiben sich gegenseitig die Dateien. Diese Seite zeigt, wie Sie jedem Agent einen eigenen Git-Worktree geben, wie Sie den Branch wechseln und wie Sie die Arbeit pushen. Was Sie nach Abschluss der Arbeit tun, beschreibt die Seite [Worktrees schließen und löschen](/docs/workspace/close-and-delete-worktrees/).
@@ -71,7 +71,7 @@ Sie können den Branch eines Ordners wechseln, während dessen Tabs geöffnet si
 2. Wählen Sie **Switch to Branch…**, **Create New Branch…** oder **Create New Worktree…**.
 3. Wählen Sie den Branch aus und klicken Sie auf **Apply**.
 
-{{< screenshot src="branch-context-menu" alt="Menü eines Checkouts in der Seitenleiste mit New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree und Listen von Agents und Shells" caption="Das Menü eines Checkouts öffnet sich in der linken Seitenleiste." >}}
+{{< screenshot src="branch-context-menu" alt="Menü eines Checkouts in der Seitenleiste mit New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Move Checkout to New Workspace, Archive Checkout Tabs, Delete Worktree und Listen von Agents und Shells" caption="Das Menü eines Checkouts öffnet sich in der linken Seitenleiste." >}}
 
 Committen Sie Ihre Änderungen, bevor Sie zu einem anderen Branch wechseln. Andernfalls verweigert Git den Wechsel oder nimmt die Änderungen in den anderen Branch mit.
 

@@ -23,6 +23,7 @@ import {
 import { DeleteWorkspaceResponseSchema } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
 import { isObject } from '../../../src/lib/jsonPick'
 import { sleep } from '../../../src/lib/sleep'
+import { generateId } from '../../../src/lib/sync/id'
 import { solveCaptchaViaAPI } from './altcha'
 import { finishCleanup } from './cleanup'
 import { createTestChannelManager } from './e2e-channel'
@@ -926,16 +927,14 @@ export async function createWorkspaceViaAPI(
   const { getUserEventsSubscription } = await import('./layoutSync')
   await getUserEventsSubscription(hubUrl, cookie)
 
-  const data = await callHub<{ workspaceId?: string, workspace?: { id?: string } }>(
+  const { sealTitleViaAPI } = await import('./accountKey')
+  const workspaceId = generateId()
+  await callHub(
     hubUrl,
     'WorkspaceService/CreateWorkspace',
-    { title },
+    { workspaceId, sealedMeta: await sealTitleViaAPI(hubUrl, cookie, workspaceId, title) },
     { cookie, operation: `createWorkspaceViaAPI(${JSON.stringify(title)})` },
   )
-  const workspaceId = data.workspaceId ?? data.workspace?.id
-  if (!workspaceId) {
-    throw new Error('createWorkspaceViaAPI: no workspace ID in response')
-  }
   return workspaceId
 }
 
@@ -990,14 +989,28 @@ export async function deleteWorkspaceViaAPI(
 export async function listWorkspacesViaAPI(
   hubUrl: string,
   cookie: string,
-): Promise<{ id: string, title: string }[]> {
-  const data = await callHub<{ workspaces?: Array<{ id: string, title: string }> }>(
+): Promise<{ id: string }[]> {
+  const data = await callHub<{ workspaces?: Array<{ id: string }> }>(
     hubUrl,
     'WorkspaceService/ListWorkspaces',
     {},
     { cookie, operation: 'listWorkspacesViaAPI' },
   )
   return data.workspaces ?? []
+}
+
+/**
+ * Watch the workspaces of a user from now on, and list the ones that a test creates.
+ * The Hub holds only a sealed title, so a test cannot find its workspace by the title.
+ */
+export async function trackCreatedWorkspaces(hubUrl: string, cookie: string) {
+  const known = new Set((await listWorkspacesViaAPI(hubUrl, cookie)).map(row => row.id))
+  const created = async () => (await listWorkspacesViaAPI(hubUrl, cookie)).map(row => row.id).filter(id => !known.has(id))
+  return {
+    /** The IDs of the workspaces that exist now and did not exist at the start. */
+    created,
+    deleteAll: async () => finishCleanup((await created()).map(id => deleteWorkspaceViaAPI(hubUrl, cookie, id))),
+  }
 }
 
 /**

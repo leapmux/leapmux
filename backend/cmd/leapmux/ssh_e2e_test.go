@@ -237,9 +237,9 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 	// bundled local gateway Worker to come online.
 	hc, err := control.NewClientOrAnonymous(listenURL)
 	require.NoError(t, err)
-	wsResp, err := hc.WorkspaceService().CreateWorkspace(t.Context(), &leapmuxv1.CreateWorkspaceRequest{Title: "E2E SSH Workspace"})
+	workspace, _, err := hc.CreateWorkspace(t.Context(), "E2E SSH Workspace", "")
 	require.NoError(t, err)
-	require.NotEmpty(t, wsResp.GetWorkspaceId())
+	require.NotEmpty(t, workspace.GetId())
 
 	var localGatewayWorkerID string
 	require.Eventually(t, func() bool {

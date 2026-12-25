@@ -29,7 +29,7 @@ const (
 // the names say that.
 func grokFolderTrustOptions() []*leapmuxv1.PermissionOption {
 	return []*leapmuxv1.PermissionOption{
-		{OptionId: contracts.GrokTrustOutcomeTrust, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this workspace"},
+		{OptionId: contracts.GrokTrustOutcomeTrust, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this working folder"},
 		{OptionId: contracts.GrokTrustOutcomeReject, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Do not trust"},
 	}
 }
@@ -124,9 +124,9 @@ func grokFolderTrustPermission(params map[string]json.RawMessage) *leapmuxv1.Per
 	if workspace == "" {
 		workspace = providerkit.ObjectString(params, "cwd")
 	}
-	title := "Trust this workspace"
+	title := "Trust this working folder"
 	if workspace != "" {
-		title = "Trust the workspace " + workspace
+		title = "Trust the working folder " + workspace
 	}
 	kinds := slices.DeleteFunc(providerkit.RawStrings(params["configKinds"]), func(s string) bool { return s == "" })
 	found := ""
@@ -135,7 +135,7 @@ func grokFolderTrustPermission(params map[string]json.RawMessage) *leapmuxv1.Per
 	}
 	return &leapmuxv1.PermissionPrompt{
 		Title:   title,
-		Reason:  "The repository holds its own Grok Build configuration" + found + ". Grok Build loads it only from a workspace you trust, and it keeps your answer for the workspace.",
+		Reason:  "The repository holds its own Grok Build configuration" + found + ". Grok Build loads it only from a working folder that you trust, and it keeps your answer for that folder.",
 		Options: grokFolderTrustOptions(),
 	}
 }

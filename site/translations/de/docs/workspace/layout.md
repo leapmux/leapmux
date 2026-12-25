@@ -2,8 +2,8 @@
 title: "Kacheln und schwebende Fenster"
 description: "Agent, Diff und Terminal nebeneinander: Teilen Sie eine Kachel, erstellen Sie ein Raster, lassen Sie einen Tab schweben und blenden Sie die Seitenleisten aus."
 type: docs
-weight: 4
-source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
+weight: 5
+source_blob: 25fa0839f238131072900bc358aa393b33304398
 ---
 
 Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Diese Seite zeigt, wie Sie das Fenster in mehrere Kacheln aufteilen und wie Sie einen Tab darüber schweben lassen, sodass Sie mehrere Tabs gleichzeitig sehen.

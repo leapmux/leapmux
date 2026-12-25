@@ -64,7 +64,7 @@ export interface UsageOverviewPaneProps {
 const DIMENSION_OPTIONS = [
   { key: 'model' as const, label: 'Model' },
   { key: 'worker' as const, label: 'Worker' },
-  { key: 'workspace' as const, label: 'Workspace' },
+  { key: 'workspace' as const, label: 'Folder' },
 ] as const
 
 function costBadgeText(badge: UsageCostBadge): string {
@@ -621,7 +621,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                               ? 'Model'
                               : dimension() === 'worker'
                                 ? 'Worker'
-                                : 'Workspace / Project'}
+                                : 'Folder'}
                             <Icon icon={ArrowUpDown} size="xs" />
                           </button>
                         </th>
@@ -672,7 +672,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                           const outRsn = () => row.tokens.nonReasoningOutputTokens + row.tokens.reasoningTokens
                           const displayWorkspace = () => {
                             if (props.redactPii && dimension() === 'workspace' && !row.isUnassigned && row.label !== UNASSIGNED_WORKSPACE_LABEL)
-                              return <span class={styles.piiRedacted}>[redacted workspace]</span>
+                              return <span class={styles.piiRedacted}>[redacted folder]</span>
                             return <strong>{row.label}</strong>
                           }
                           return (

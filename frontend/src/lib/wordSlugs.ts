@@ -16,7 +16,6 @@ function isAsciiVowel(ch: string): boolean {
  * Normalizes a lowercase ASCII word from the slug pools to a coarse stem so
  * generated slugs avoid echoing the same root across slots (for example
  * `Calmly Calm`, `Happily Happy`, `Harmoniously Harmonic`, or `Breezy Breeze`).
- * Keep in sync with `wordStem` in `backend/internal/util/workspacename/name.go`.
  */
 export function wordStem(word: string): string {
   let s = word

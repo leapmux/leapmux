@@ -259,7 +259,10 @@ CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
 CREATE TABLE workspaces (
     id            TEXT COLLATE "C" PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id),
-    title         BYTEA NOT NULL,
+    -- LMXM. The Hub cannot open it.
+    sealed_meta   BYTEA NOT NULL CHECK (octet_length(sealed_meta) IN (256, 512, 1024)),
+    revision      BIGINT NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    pinned        BOOLEAN NOT NULL DEFAULT FALSE,
     root_node_id  TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at    TIMESTAMPTZ,
@@ -271,24 +274,28 @@ CREATE INDEX idx_workspaces_owner_live ON workspaces(owner_user_id) WHERE delete
 CREATE INDEX idx_workspaces_owner_user_id ON workspaces(owner_user_id);
 CREATE INDEX idx_workspaces_deleted_at ON workspaces(deleted_at) WHERE deleted_at IS NOT NULL;
 
-CREATE TABLE workspace_creation_keys (
-    owner_user_id TEXT COLLATE "C" NOT NULL,
-    request_id TEXT COLLATE "C" NOT NULL,
-    PRIMARY KEY (owner_user_id, request_id),
-    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+-- The head of the account metadata key of each user. The Hub holds only the
+-- fingerprint of a key. rotation_required is set when a Worker is removed.
+-- first_epoch is the first epoch since the last Start Over.
+CREATE TABLE account_key_heads (
+    user_id           TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    current_epoch     INTEGER NOT NULL CHECK (current_epoch >= 1),
+    key_fingerprint   TEXT COLLATE "C" NOT NULL CHECK (octet_length(key_fingerprint) = 64),
+    first_epoch       INTEGER NOT NULL CHECK (first_epoch BETWEEN 1 AND current_epoch),
+    rotation_required BOOLEAN NOT NULL DEFAULT FALSE
 );
 
-CREATE TABLE workspace_creation_requests (
-    owner_user_id TEXT COLLATE "C" NOT NULL,
-    request_id TEXT COLLATE "C" NOT NULL,
-    workspace_id TEXT COLLATE "C" NOT NULL,
-    section_id TEXT COLLATE "C" NOT NULL,
-    original_title BYTEA NOT NULL,
-    PRIMARY KEY (owner_user_id, request_id),
-    FOREIGN KEY (owner_user_id, request_id) REFERENCES workspace_creation_keys(owner_user_id, request_id) ON DELETE CASCADE,
-    FOREIGN KEY (workspace_id, owner_user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+-- One sealed keyring for each Worker and epoch. An offline Worker still gets the
+-- envelope of an earlier line of keys after a Start Over.
+CREATE TABLE worker_sealed_account_keys (
+    user_id        TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    worker_id      TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    epoch          INTEGER NOT NULL CHECK (epoch >= 1),
+    -- LMXS. The Hub cannot open it.
+    sealed_keyring BYTEA NOT NULL CHECK (octet_length(sealed_keyring) BETWEEN 1722 AND 65536),
+    PRIMARY KEY (user_id, worker_id, epoch)
 );
-CREATE INDEX idx_workspace_creation_requests_workspace ON workspace_creation_requests(workspace_id, owner_user_id);
+CREATE INDEX idx_worker_sealed_account_keys_worker ON worker_sealed_account_keys(worker_id);
 
 CREATE TABLE checkout_pin_reservations (
     pin_id TEXT COLLATE "C" PRIMARY KEY,
@@ -377,8 +384,8 @@ CREATE TABLE layout_tabs (
     parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     display_mode       SMALLINT CHECK (display_mode BETWEEN 1 AND 3),
-    file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 5),
-    file_diff_base     SMALLINT CHECK (file_diff_base BETWEEN 1 AND 2),
+    file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 6),
+    file_diff_base     SMALLINT CHECK (file_diff_base BETWEEN 1 AND 4),
     artifact_view_mode SMALLINT CHECK (artifact_view_mode BETWEEN 1 AND 4),
     PRIMARY KEY (user_id, tab_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
@@ -789,8 +796,8 @@ DROP TABLE IF EXISTS user_command_receipts;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS checkout_pin_reservations;
-DROP TABLE IF EXISTS workspace_creation_requests;
-DROP TABLE IF EXISTS workspace_creation_keys;
+DROP TABLE IF EXISTS worker_sealed_account_keys;
+DROP TABLE IF EXISTS account_key_heads;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;

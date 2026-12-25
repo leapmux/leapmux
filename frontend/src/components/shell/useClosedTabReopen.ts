@@ -306,20 +306,19 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         : {}),
     }
     if (item.scratch && item.workingDir) {
-      patch.scratch = false
       patch.directoryChoice = 'retained'
       patch.additionalDirs = []
     }
     else if (item.scratch) {
       patch.workingDir = ''
       patch.directoryChoice = 'selected'
-      patch.scratch = true
       patch.additionalDirs = []
     }
     else if (item.additionalDirs && item.additionalDirs.length > 0) {
       patch.additionalDirs = [...item.additionalDirs]
     }
     opts.drafts.editForm(opened.id, 'agent', patch, false)
+    opts.drafts.update(opened.id, { scratch: Boolean(item.scratch && !item.workingDir) })
     return true
   }
 

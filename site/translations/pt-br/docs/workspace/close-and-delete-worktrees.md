@@ -2,8 +2,8 @@
 title: "Fechar e excluir worktrees"
 description: "Decida o que acontece com o trabalho ao fechar a última aba de uma worktree do Git, exclua uma worktree sem perder commits e limpe worktrees antigas."
 type: docs
-weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+weight: 7
+source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
 ---
 
 Esta página mostra o que você pode perder ao fechar ou excluir uma [worktree](/docs/workspace/worktrees-and-branches/) e como encontrar e excluir as worktrees de que você não precisa mais.

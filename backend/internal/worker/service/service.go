@@ -66,6 +66,7 @@ type Service struct {
 	nativeForkMu       sync.Mutex
 	nativeForkReaders  map[nativeSessionKey]int
 	development        *development.Manager
+	tabSnooze          tabSnoozeTimer
 	setupLifecycle     sync.Mutex
 	setupRefresh       drain.Counter
 	setupStartupArmed  atomic.Bool
@@ -101,6 +102,7 @@ type Service struct {
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
 	artifactTransfers   artifactDiscoveryTransfers
+	reviewClaims        reviewClaims
 	skillsMu            sync.Mutex
 	renameMu            sync.Mutex
 	nameMu              sync.RWMutex
@@ -355,6 +357,7 @@ type Service struct {
 	// One field for both, composed at the call site: bootstrap starts the loops
 	// and is therefore the only place that knows what order they must stop in.
 	stopBackgroundLoops func(*drain.Deadline)
+	accountKeyring      accountKeyringSync
 	resumeSchedulerMu   sync.Mutex
 	agentResumer        *AgentResumer
 
@@ -1363,6 +1366,8 @@ func (svc *Service) RestoreState() {
 	} else if endedCount > 0 {
 		slog.Info("marked background tasks interrupted on boot", "count", endedCount)
 	}
+	// A deadline that passed while the Worker was off is due at once.
+	svc.armTabSnooze(0)
 }
 
 // logAutoRetryError logs a failed automatic-retry request from a provider or
@@ -1549,6 +1554,7 @@ func (svc *Service) shutdown() {
 	// what the screen bytes happen to end with. See broadcastTerminalsDisconnected.
 	notified := make(map[string]struct{})
 	svc.broadcastTerminalsDisconnected(notified)
+	svc.tabSnooze.stop()
 	developmentDone := make(chan struct{})
 	go func() {
 		defer close(developmentDone)

@@ -104,26 +104,26 @@ func TestReadControlRequest_GrokPlanApprovalCarriesThePlanThatGrokSent(t *testin
 func TestReadControlRequest_GrokFolderTrustIsAPermissionWithItsTwoAnswers(t *testing.T) {
 	permission := agenttest.ControlPromptOf(grokProvider{}, []byte(grokFolderTrustPayload)).GetPermission()
 	require.NotNil(t, permission)
-	assert.Equal(t, "Trust the workspace /w", permission.GetTitle(), "the workspace wins over the working directory")
-	assert.Equal(t, "The repository holds its own Grok Build configuration (mcp, hooks). Grok Build loads it only from a workspace you trust, and it keeps your answer for the workspace.", permission.GetReason())
+	assert.Equal(t, "Trust the working folder /w", permission.GetTitle(), "the workspace wins over the working directory")
+	assert.Equal(t, "The repository holds its own Grok Build configuration (mcp, hooks). Grok Build loads it only from a working folder that you trust, and it keeps your answer for that folder.", permission.GetReason())
 	require.Len(t, permission.GetOptions(), 2)
-	assert.Equal(t, &leapmuxv1.PermissionOption{OptionId: "trust", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this workspace"}, permission.GetOptions()[0])
+	assert.Equal(t, &leapmuxv1.PermissionOption{OptionId: "trust", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this working folder"}, permission.GetOptions()[0])
 	assert.Equal(t, &leapmuxv1.PermissionOption{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Do not trust"}, permission.GetOptions()[1])
 	assert.Empty(t, permission.GetInputJson())
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{"cwd":"/w","configKinds":[]}}`)).GetPermission()
-	assert.Equal(t, "Trust the workspace /w", permission.GetTitle(), "the working directory titles a request with no workspace")
+	assert.Equal(t, "Trust the working folder /w", permission.GetTitle(), "the working directory titles a request with no workspace")
 	assert.NotContains(t, permission.GetReason(), "(", "a request with no kind lists none")
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{}}`)).GetPermission()
-	assert.Equal(t, "Trust this workspace", permission.GetTitle())
+	assert.Equal(t, "Trust this working folder", permission.GetTitle())
 	assert.Equal(t, []string{"trust", "reject"}, agenttest.PermissionOptionIDs(permission.GetOptions()))
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{"workspace":"/w","configKinds":["mcp","",7,null,"hooks"]}}`)).GetPermission()
 	assert.Contains(t, permission.GetReason(), "(mcp, hooks)", "only the kinds that are words")
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{"workspace":7,"cwd":"/w","configKinds":"mcp"}}`)).GetPermission()
-	assert.Equal(t, "Trust the workspace /w", permission.GetTitle(), "a workspace that is no string reads as absent")
+	assert.Equal(t, "Trust the working folder /w", permission.GetTitle(), "a workspace that is no string reads as absent")
 	assert.NotContains(t, permission.GetReason(), "(", "a kind list that is no list states no kind")
 }
 

@@ -3,15 +3,30 @@ import { diffContainer } from '~/components/chat/diff/diffStyles.css'
 import { codeViewContainer } from '~/components/chat/markdownEditor/codeViewStyles.css'
 import { codeTypography } from '~/styles/codeBlock'
 import { controlReset } from '~/styles/shared.css'
-import { breakpoints, floatingToolbarButtonSize, floatingToolbarClearance, iconButtonHover } from '~/styles/tokens'
+import { breakpoints, floatingToolbarButtonSize, iconButtonHover } from '~/styles/tokens'
 
-const fileViewerTopBarContainer = 'file-viewer-top-bar'
+/** The container of the floating bar, so that its parts can adapt to a narrow tile. */
+export const fileViewerTopBarContainer = 'file-viewer-top-bar'
+
+/** The height of the floating bar, which wraps to two rows in a narrow tile. `FileViewer` measures it. */
+export const topBarHeightVar = '--file-viewer-top-bar-height'
+/** The room that the bar takes above the first line of the file. */
+const topBarClearance = `calc(var(${topBarHeightVar}, ${floatingToolbarButtonSize}) + var(--space-2) * 2)`
 
 export const container = style({
   display: 'flex',
   flexDirection: 'column',
   height: '100%',
   overflow: 'hidden',
+  position: 'relative',
+})
+
+/** The file and its status bar, above the bar of a review. */
+export const body = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minHeight: 0,
   position: 'relative',
 })
 
@@ -38,7 +53,7 @@ export const hasFloatingToolbar = style({})
 
 // Clear the floating top bar when HTML controls render inside FileViewer.
 globalStyle(`${hasFloatingToolbar} ${htmlControls}`, {
-  paddingTop: floatingToolbarClearance,
+  paddingTop: topBarClearance,
 })
 
 // Remove border/margin from diff views when used inside the file viewer.
@@ -50,7 +65,7 @@ globalStyle(`${content} ${diffContainer}`, {
 
 // Add toolbar clearance to diff views when an outer toolbar is present.
 globalStyle(`${hasFloatingToolbar} ${diffContainer}`, {
-  paddingTop: floatingToolbarClearance,
+  paddingTop: topBarClearance,
 })
 
 export const statusBar = style({
@@ -198,7 +213,7 @@ export const textViewContainer = style({
 // Add toolbar clearance to code view when an outer toolbar is present
 // (direct child only — excludes text views nested inside toggleViewContainer).
 globalStyle(`${hasFloatingToolbar} > ${textViewContainer} ${codeViewContainer}`, {
-  paddingTop: floatingToolbarClearance,
+  paddingTop: topBarClearance,
 })
 
 // Container for views that have a render/source toggle (markdown, SVG)
@@ -336,7 +351,7 @@ export const artifactMenuTriggerLabel = style({
 
 export const markdownContainer = style({
   boxSizing: 'border-box',
-  padding: `${floatingToolbarClearance} var(--space-4) var(--space-4)`,
+  padding: `${topBarClearance} var(--space-4) var(--space-4)`,
   overflow: 'auto',
   height: '100%',
   vars: {
@@ -388,13 +403,13 @@ globalStyle(`${textViewContainer} ${codeViewContainer}, ${splitPane} ${codeViewC
 
 // Add toolbar clearance inside toggleViewContainer (ViewToggle always present).
 globalStyle(`${toggleViewContainer} ${splitPaneMarkdown}`, {
-  paddingTop: floatingToolbarClearance,
+  paddingTop: topBarClearance,
 })
 
 globalStyle(`${toggleViewContainer} ${splitPane} ${codeViewContainer}`, {
-  paddingTop: floatingToolbarClearance,
+  paddingTop: topBarClearance,
 })
 
 globalStyle(`${toggleViewContainer} > ${textViewContainer} ${codeViewContainer}`, {
-  paddingTop: floatingToolbarClearance,
+  paddingTop: topBarClearance,
 })

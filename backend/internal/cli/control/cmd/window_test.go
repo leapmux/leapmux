@@ -30,7 +30,7 @@ func startCustomSpawnIPC(t *testing.T, hub controlipc.HubClient, disp controlipc
 		WorkerID:        "worker-A",
 		UserID:          userid.MustNew("u-spawn"),
 		Hub:             hub,
-		LocalDispatcher: disp,
+		LocalDispatcher: titleOpeningDispatcher{next: disp},
 	}
 	sockURL := shortIPCSocket(t)
 	rawToken := controlipc.MintToken()

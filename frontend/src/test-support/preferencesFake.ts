@@ -105,6 +105,8 @@ export function makeFakePrefs() {
     addTrustedLinkDomains: vi.fn(),
     setDesktopNotifications: vi.fn(),
     setShowHiddenMessages: vi.fn(),
+    doubleTapShiftCommandPalette: () => true,
+    setDoubleTapShiftCommandPalette: vi.fn(),
     showSidebarUsageStrip: () => true,
     setShowSidebarUsageStrip: vi.fn(),
     usagePaceMode: () => 'workday' as const,

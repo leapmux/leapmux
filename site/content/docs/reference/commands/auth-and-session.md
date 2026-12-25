@@ -44,7 +44,9 @@ leapmux auth login --hub https://hub.example.com --with-token < token.txt
 
 ### `leapmux auth logout`
 
-Revoke this CLI's credential for a Hub and delete it.
+Revoke this CLI's credential for a Hub and delete it from this computer.
+
+The command also deletes the key of your workspace titles from this computer. After the next sign-in, the CLI gets the key from one of your online Workers, or from your Recovery Key.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -412,6 +414,9 @@ The procedures are the methods of the services in proto/leapmux/v1. A procedure 
 
 Inside a LeapMux tab, the socket of the tab relays these Hub procedures alone:
 
+- leapmux.v1.AccountKeyService/AdvanceAccountKeyEpoch
+- leapmux.v1.AccountKeyService/GetAccountKeyHead
+- leapmux.v1.AccountKeyService/PutWorkerSealedAccountKeys
 - leapmux.v1.LayoutService/CloseArtifactViewer
 - leapmux.v1.LayoutService/ExecuteLayoutCommands
 - leapmux.v1.LayoutService/GetLayoutSnapshot
@@ -421,17 +426,20 @@ Inside a LeapMux tab, the socket of the tab relays these Hub procedures alone:
 - leapmux.v1.SystemService/GetSystemInfo
 - leapmux.v1.WorkerManagementService/GetWorker
 - leapmux.v1.WorkerManagementService/GetWorkerInventory
+- leapmux.v1.WorkerManagementService/GetWorkerPublicKeys
 - leapmux.v1.WorkerManagementService/ListWorkers
 - leapmux.v1.WorkspaceService/CreateWorkspace
 - leapmux.v1.WorkspaceService/DeleteWorkspace
 - leapmux.v1.WorkspaceService/GetWorkspace
+- leapmux.v1.WorkspaceService/ListArchivedWorkspaces
 - leapmux.v1.WorkspaceService/ListTabs
 - leapmux.v1.WorkspaceService/ListWorkspaces
 - leapmux.v1.WorkspaceService/LocateTab
 - leapmux.v1.WorkspaceService/LocateTile
 - leapmux.v1.WorkspaceService/MoveWorkspace
 - leapmux.v1.WorkspaceService/ReadLayoutEvents
-- leapmux.v1.WorkspaceService/RenameWorkspace
+- leapmux.v1.WorkspaceService/SetWorkspacePinned
+- leapmux.v1.WorkspaceService/UpdateWorkspaceMeta
 
 Pass `--hub` &lt;url&gt; to call another Hub procedure with your own login.
 

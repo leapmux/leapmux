@@ -137,6 +137,9 @@ export function fakeLocatorTree<P extends object = object>(options: FakeLocatorT
       log.push(`fill ${path} with ${value}`)
     },
     isVisible: async () => answer('isVisible', path),
+    count: async () => (answer('count', path)
+      ? 1
+      : 0),
     getAttribute: async (name: string) => {
       log.push(`read ${name} ${path}`)
       return options.attribute?.(name, path) ?? null

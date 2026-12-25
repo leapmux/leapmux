@@ -1709,6 +1709,8 @@ describe('launcher lifetime', () => {
     const inlineHeading = screen.getByTestId('launcher-heading')
     expect(inlineHeading).toHaveTextContent('New Tab')
     expect(inlineHeading).toHaveClass(srOnly)
+    // A tab in an open workspace creates no workspace.
+    expect(screen.queryByTestId('launcher-new-workspace-note')).toBeNull()
 
     // Expanding into full-view overlay reveals the contextual heading, and collapsing restores srOnly.
     launcher.expand(draft.id)
@@ -1759,7 +1761,7 @@ describe('launcher lifetime', () => {
     expect(forkHeading).not.toHaveClass(srOnly)
     cleanup()
 
-    // No-workspace welcome screen shows "Start a Workspace" visibly.
+    // No-workspace welcome screen shows "Start Working" visibly.
     const stores = createTestTabStores('ws-welcome')
     const repoGitStore = createRepoGitStore()
     const drafts = createDraftTabStore()
@@ -1796,7 +1798,10 @@ describe('launcher lifetime', () => {
       />
     )))
     const welcomeHeading = screen.getByTestId('launcher-heading')
-    expect(welcomeHeading).toHaveTextContent('Start a Workspace')
+    expect(welcomeHeading).toHaveTextContent('Start Working')
+    expect(screen.getByTestId('launcher-new-workspace-note')).toHaveTextContent(
+      'Opens in a new workspace. It can use any folder or machine. Only your devices and Workers can read its title.',
+    )
     expect(welcomeHeading).toHaveClass(launcherCss.headingRow)
     expect(welcomeHeading).not.toHaveClass(srOnly)
   }))

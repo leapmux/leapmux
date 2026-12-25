@@ -1,3 +1,5 @@
+import type { PlaceActions } from './placeMenus'
+import type { PendingReason } from './workspaceTabTree.model'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
@@ -7,10 +9,12 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { stubWorkspaceStartActions } from '~/test-support/branchMenu'
+import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { checkoutPlaceKey } from './branchKeys'
+import { PlaceActionsContext } from './placeMenus'
 import { isWorkspaceTreeRowCollapsed, workspaceTreeCollapsed } from './workspaceTabTreeCollapse'
+import { createWorkspaceTree } from './workspaceTree'
 
 const copyTextMock = vi.hoisted(() => vi.fn())
 vi.mock('~/lib/clipboard', async importOriginal => ({
@@ -61,7 +65,11 @@ function tabsAndStore(seeds: readonly RepoSeed[]) {
 
 function noop() {}
 
-function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0]> = {}, pins?: CheckoutPinsStore) {
+interface MenuOptions extends Partial<Parameters<typeof WorkspaceContextMenu>[0]>, Partial<Pick<PlaceActions, 'branchActions'>> {
+  resolvePendingReason?: (workerId: string) => PendingReason
+}
+
+function renderMenu({ resolvePendingReason, branchActions, ...overrides }: MenuOptions = {}, pins?: CheckoutPinsStore) {
   const { store, tabs } = tabsAndStore([])
   const props = {
     workspaceId: 'ws-1',
@@ -77,15 +85,41 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0
     onArchive: noop,
     onUnarchive: noop,
     onDelete: noop,
+    isPinned: false,
+    onSetPinned: noop,
     ...overrides,
   }
+  // The row supplies the places and the actions on them, as `WorkspaceSectionContent` does.
+  const Row = () => {
+    const tree = overrides.tree
+      ? () => overrides.tree!
+      : createWorkspaceTree({
+          workspaceId: props.workspaceId,
+          tabs: props.getTabs(),
+          repoGitStore: props.repoGitStore,
+          workerInfoFn: overrides.workerInfoFn,
+          isWorkerKnownOnline: overrides.isWorkerOnline,
+          resolvePendingReason,
+        })
+    const actions: PlaceActions = {
+      workspaceId: () => props.workspaceId,
+      archived: () => props.isArchived,
+      tabs: props.getTabs,
+      repoGitStore: createRepoGitStore(),
+      isLocalWorker: props.isLocalWorkerFn,
+      isWorkerKnownOnline: overrides.isWorkerOnline,
+      startActions: overrides.startActions,
+      branchActions,
+    }
+    return (
+      <PlaceActionsContext.Provider value={actions}>
+        <WorkspaceContextMenu {...props} tree={tree()} />
+      </PlaceActionsContext.Provider>
+    )
+  }
   render(withPreferences(() => pins
-    ? (
-        <CheckoutPinsContext.Provider value={pins}>
-          <WorkspaceContextMenu {...props} />
-        </CheckoutPinsContext.Provider>
-      )
-    : <WorkspaceContextMenu {...props} />))
+    ? <CheckoutPinsContext.Provider value={pins}><Row /></CheckoutPinsContext.Provider>
+    : <Row />))
   return props
 }
 
@@ -140,7 +174,7 @@ describe('WorkspaceContextMenu', () => {
     expect(screen.getByTestId('workspace-info-button')).toBeInTheDocument()
   })
 
-  it('offers rename, move, archive and delete on a live workspace, in that order', () => {
+  it('offers pin, rename, archive and delete on a live workspace, in that order', () => {
     renderMenu()
     openMenu()
 
@@ -148,6 +182,7 @@ describe('WorkspaceContextMenu', () => {
       'New Agent…',
       'New Terminal…',
       'New Browser…',
+      'Pin Workspace',
       'Rename',
       'Archive',
       'Delete',
@@ -175,8 +210,7 @@ describe('WorkspaceContextMenu', () => {
       'New Browser in example.com/o/r…',
       'Copy Repository URL',
       'Copy Repository Path',
-      'Collapse All Groups',
-      'Expand All Groups',
+      'Pin Workspace',
       'Rename',
       'Archive',
       'Delete',
@@ -282,6 +316,7 @@ describe('WorkspaceContextMenu', () => {
           'Collapse All Groups',
           'Delete',
           'Expand All Groups',
+          'Pin Workspace',
           'Rename',
           'alpha',
           'beta',
@@ -727,5 +762,106 @@ describe('WorkspaceContextMenu', () => {
 
     fireEvent.click(screen.getByTestId('workspace-collapse-all-groups'))
     expect(isWorkspaceTreeRowCollapsed('ws-diag-collapse', 'pending\0version_mismatch\0w-outdated')).toBe(true)
+  })
+
+  it.each([
+    [false, 'Pin Workspace', true],
+    [true, 'Unpin Workspace', false],
+  ])('changes the pin of a workspace (pinned: %s)', (isPinned, label, next) => {
+    const onSetPinned = vi.fn()
+    renderMenu({ isPinned, onSetPinned })
+    openMenu()
+    expect(screen.getByTestId('workspace-set-pinned')).toHaveTextContent(label)
+    fireEvent.click(screen.getByTestId('workspace-set-pinned'))
+    expect(onSetPinned).toHaveBeenCalledExactlyOnceWith(next)
+  })
+
+  it('offers no pin in the archive', () => {
+    renderMenu({ isArchived: true })
+    openMenu()
+    expect(screen.queryByTestId('workspace-set-pinned')).toBeNull()
+  })
+
+  describe('a workspace that shares its row with its only place', () => {
+    it('has the whole menu of the checkout in a submenu, and no group items', () => {
+      const { store, tabs } = tabsAndStore([{ toplevel: '/home/me/leapmux' }])
+      const branchActions = stubBranchRefActions()
+      renderMenu({ getTabs: () => tabs, repoGitStore: store, branchActions, startActions: stubWorkspaceStartActions() })
+      expect(screen.queryByTestId('workspace-checkout-menu')).toBeNull()
+      openMenu()
+      expect(screen.queryByTestId('workspace-collapse-all-groups')).toBeNull()
+      expect(screen.queryByTestId('workspace-expand-all-groups')).toBeNull()
+      expect(screen.queryByTestId('workspace-folder-menu')).toBeNull()
+      const labels = itemsOf('workspace-context-menu')
+      const checkout = labels.indexOf('Checkout')
+      expect(checkout).toBeGreaterThan(labels.indexOf('Copy Repository Path'))
+      expect(labels.indexOf('Pin Workspace')).toBeGreaterThan(checkout)
+
+      fireEvent.click(screen.getByTestId('workspace-checkout-menu'))
+      expect(labels).toEqual(expect.arrayContaining(['Switch to Branch…', 'Create New Branch…', 'Create New Worktree…', 'Delete Branch…']))
+      // The checkout is the only place, so there is nothing to move it away from.
+      expect(labels).not.toContain('Move Checkout to New Workspace')
+      fireEvent.click(screen.getByText('Switch to Branch…'))
+      expect(branchActions.onChangeBranch).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1', gitToplevel: '/home/me/leapmux' }), expect.anything())
+    })
+
+    it.each([
+      ['Pin Checkout', undefined],
+      ['Unpin', 'pin-1'],
+    ])('offers %s in the submenu of the checkout, and the repository beside it', (label, pinId) => {
+      const path = '/home/me/leapmux'
+      const { store, tabs } = tabsAndStore([{ toplevel: path }])
+      const preparePin = vi.fn(async () => ({ kind: 'committed' }))
+      const pins = {
+        forWorkspace: () => pinId
+          ? [{ pinId, workerId: 'w1', path, gitToplevel: path, state: 'ready' }]
+          : [],
+        ready: () => true,
+        captureAccount: () => () => true,
+        preparePin,
+      } as unknown as CheckoutPinsStore
+      renderMenu({ getTabs: () => tabs, repoGitStore: store, branchActions: stubBranchRefActions(), startActions: stubWorkspaceStartActions() }, pins)
+      openMenu()
+      fireEvent.click(screen.getByTestId('workspace-checkout-menu'))
+      const labels = itemsOf('workspace-context-menu')
+      expect(labels).toContain(label)
+      expect(labels).toContain('Copy Repository Path')
+      if (!pinId) {
+        fireEvent.click(screen.getByText(label))
+        expect(preparePin).toHaveBeenCalledExactlyOnceWith('ws-1', 'w1', path)
+      }
+    })
+
+    it('has the menu of a pinned checkout without a tab', () => {
+      const path = '/home/me/leapmux'
+      const { store } = tabsAndStore([])
+      const pins = {
+        forWorkspace: () => [{ pinId: 'pin-1', workerId: 'w1', path, gitToplevel: path, branchName: 'main', state: 'ready' }],
+        ready: () => true,
+      } as unknown as CheckoutPinsStore
+      renderMenu({ getTabs: () => [], repoGitStore: store, branchActions: stubBranchRefActions(), startActions: stubWorkspaceStartActions() }, pins)
+      openMenu()
+      fireEvent.click(screen.getByTestId('workspace-checkout-menu'))
+      expect(itemsOf('workspace-context-menu')).toEqual(expect.arrayContaining(['New Tab Here', 'Inspect Changes', 'Unpin', 'Switch to Branch…']))
+    })
+
+    it('has the menu of the folder for a folder without a repository, also in the archive', () => {
+      const folder = [{ id: 'a', type: TabType.AGENT, workspaceId: 'ws-1', workerId: 'w1', workingDir: '/data/scratch/x', scratchId: 'x' } as Tab]
+      renderMenu({ getTabs: () => folder, isArchived: true })
+      openMenu()
+      expect(screen.queryByTestId('workspace-checkout-menu')).toBeNull()
+      fireEvent.click(screen.getByTestId('workspace-folder-menu'))
+      fireEvent.click(screen.getByTestId('folder-copy-path'))
+      expect(copyTextMock).toHaveBeenCalledWith('/data/scratch/x')
+    })
+
+    it('has no submenu with two places', () => {
+      const { store, tabs } = tabsAndStore([{ toplevel: '/home/me/a' }, { toplevel: '/home/me/b' }])
+      renderMenu({ getTabs: () => tabs, repoGitStore: store, branchActions: stubBranchRefActions() })
+      openMenu()
+      expect(screen.queryByTestId('workspace-checkout-menu')).toBeNull()
+      expect(screen.queryByTestId('workspace-folder-menu')).toBeNull()
+      expect(screen.getByTestId('workspace-collapse-all-groups')).toBeInTheDocument()
+    })
   })
 })

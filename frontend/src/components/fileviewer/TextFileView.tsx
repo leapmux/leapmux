@@ -6,7 +6,7 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
-import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
@@ -16,9 +16,9 @@ import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { isCodeGutterEventPath } from './codeGutter'
 import * as styles from './FileViewer.css'
+import { TopBarClearanceContext } from './topBarClearance'
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
@@ -101,6 +101,7 @@ export function TextFileView(props: {
   containerRef?: ((el: HTMLDivElement) => void) | undefined
   onScroll?: ((event: Event) => void) | undefined
 }): JSX.Element {
+  const topBarClearance = useContext(TopBarClearanceContext)
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
   const decodedLines = createMemo((): NumberedFileLine[] => {
@@ -269,7 +270,7 @@ export function TextFileView(props: {
           selectableLines={true}
           onUserSelectLines={handleUserSelectLines}
           scrollToLine={effectiveScrollToLine()}
-          scrollClearancePx={floatingToolbarClearancePx}
+          scrollClearancePx={topBarClearance()}
           onProgrammaticScroll={props.onProgrammaticScroll}
         />
       </SelectionQuotePopover>

@@ -86,7 +86,7 @@ When you return to a chat after 10 minutes or more, click New since in the heade
 
 LeapMux remembers how far you read in each agent tab. When you come back after 10 minutes or more, and new messages arrived, the header shows **New since** with the time. Click it to jump to the first new message. The **×** beside it removes the mark.
 
-{{< screenshot src="transcript-read-position" alt="A chat with the button New since 17:55 in the header, a teal line on the scroll rail, and a divider with the text New since 17:55 above the first new prompt" caption="The same mark is in the header, in the chat, and on the scroll rail." >}}
+{{< screenshot src="transcript-read-position" alt="A chat with a button in the header that shows New since and a time, a teal line on the scroll rail, and a divider with the same text above the first new prompt" caption="The same mark is in the header, in the chat, and on the scroll rail." >}}
 
 A line with the same text divides the old messages from the new ones in the chat and in the outline. An archived workspace does not show these marks.
 
@@ -98,4 +98,4 @@ A line with the same text divides the old messages from the new ones in the chat
 
 - [Chat with an Agent](/docs/agents/chat/): tool calls, images, and subagents in the chat.
 - [Artifacts](/docs/workspace/artifacts/): go from a saved artifact back to its message.
-- [Workspaces](/docs/workspace/workspaces/): find the tab that needs you.
+- [Tabs That Need You](/docs/workspace/attention/): find the agent that waits in any workspace.

@@ -440,6 +440,15 @@ export function unbindAll(slot?: BindingSlot): void {
 }
 
 /**
+ * Whether a key of the command would run it now. A command without a key has no condition, so it is
+ * always available.
+ */
+export function isCommandAvailable(commandId: string): boolean {
+  const own = activeBindings().filter(binding => binding.command === commandId)
+  return own.length === 0 || own.some(binding => evaluateWhen(binding.when))
+}
+
+/**
  * Get all active key strings for a command ID, preferring currently-enabled
  * bindings. Bindings whose `when` clause cannot hold under the static
  * environment values of `fixedContext` are excluded. By default that is the

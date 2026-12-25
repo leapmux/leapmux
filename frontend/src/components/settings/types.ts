@@ -22,6 +22,7 @@ export const CUSTOM_EDITOR_IDS = [
   'accountEmail',
   'accountPassword',
   'accountPasskeys',
+  'accountRecoveryKey',
   'accountLinkedProviders',
   'accountSessions',
   'accountConnectedApps',

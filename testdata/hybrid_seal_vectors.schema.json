@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hybrid_seal_vectors.schema.json",
+  "title": "LMXS hybrid seal vectors",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "vectors"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "vectors": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "$ref": "#/$defs/vector" }
+    }
+  },
+  "$defs": {
+    "vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "workerPrivate", "workerPublic", "workerId", "purpose", "ephemeralScalarHex", "encapsulationSeedHex", "plaintextHex", "envelopeHex"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "workerPrivate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p521_scalar_hex", "mlkemSeedHex", "slhdsaHex"],
+          "properties": {
+            "p521_scalar_hex": { "type": "string", "pattern": "^[0-9a-f]{132}$" },
+            "mlkemSeedHex": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+            "slhdsaHex": { "type": "string", "pattern": "^[0-9a-f]{256}$" }
+          }
+        },
+        "workerPublic": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["p521_hex", "mlkemHex", "slhdsaHex"],
+          "properties": {
+            "p521_hex": { "type": "string", "pattern": "^04[0-9a-f]{264}$" },
+            "mlkemHex": { "type": "string", "pattern": "^[0-9a-f]{3136}$" },
+            "slhdsaHex": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+          }
+        },
+        "workerId": { "type": "string", "minLength": 1 },
+        "purpose": { "type": "string", "minLength": 1 },
+        "ephemeralScalarHex": { "type": "string", "pattern": "^[0-9a-f]{132}$" },
+        "encapsulationSeedHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "plaintextHex": { "type": "string", "pattern": "^([0-9a-f]{2})*$" },
+        "envelopeHex": { "type": "string", "pattern": "^4c4d585301([0-9a-f]{2})+$" }
+      }
+    }
+  }
+}

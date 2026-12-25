@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -51,7 +51,7 @@ source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 
 ## 從同一份草稿啟動多個代理程式 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有工作空間。標題為 **Start a Workspace** 的第一個啟動器不會顯示此選項。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的啟動器也不會顯示。
+**Keep Draft** 需要有工作空間。用來建立工作空間的啟動器（標題為 **Start Working**）不會顯示此選項。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的啟動器也不會顯示。
 
 1. 傳送之前，選取 **Keep Draft**。
 2. 輸入第一項工作，然後按一下 **Send**。代理程式會在背景的分頁中啟動。啟動器會保持開啟，訊息輸入框會清空，資料夾、代理程式與設定則會保留。
@@ -76,9 +76,11 @@ Hermes、Pi 與 Grok Build 只能在一個資料夾中工作。如果您在新�
 
 ## 在沒有專案的情況下工作 {#work-without-a-project}
 
-Scratch 資料夾是 LeapMux 為單一代理程式建立的全新空白資料夾。開啟啟動器的資料夾清單，然後選取 **Use Scratch Folder**。這會清除您先前選取的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。
+Scratch 資料夾是 LeapMux 為單一代理程式或單一終端機建立的全新空白資料夾。在啟動器中，按一下資料夾旁的 **Scratch**。這會取消選取您先前選擇的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。若要改回使用自己的資料夾，請再按一下 **Scratch**。
 
-關閉代理程式後，檔案仍會留在該機器上，即使刪除其工作空間也一樣。若要再次找到這些檔案，請在關閉代理程式時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。LeapMux 絕不會刪除這些檔案。當您不再需要該資料夾時，請自行刪除。
+關閉分頁後，檔案仍會留在該機器上。若要再次找到這些檔案，請在關閉分頁時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。清單會顯示每個資料夾是多久以前建立的。
+
+只有在您要求時，LeapMux 才會刪除 Scratch 資料夾。請在 **Previous Scratch Folders** 中按一下資料夾旁的 **Delete**，或在[刪除工作空間](/docs/workspace/workspaces/#archive-or-delete-a-workspace)時選取核取方塊。這兩種方式都會刪除資料夾中的所有檔案，且無法復原。
 
 Scratch 資料夾沒有 Git 模式，您也無法在 Scratch 資料夾中繼續對話，或將對話分叉到 Scratch 資料夾。
 
@@ -90,7 +92,7 @@ Scratch 資料夾沒有 Git 模式，您也無法在 Scratch 資料夾中繼續�
 - **Title：**\ 分頁的名稱。LeapMux 會建議一個名稱。
 - **Resume an existing session：**\ 繼續先前的對話。請參閱[繼續先前的工作階段](/docs/agents/restart-and-fork/#resume-an-old-session)。
 
-Muse Code 會在此處增加 **Workspace trust**，用來決定是否載入專案的設定。
+Muse Code 會在此處增加 **Folder trust**，用來決定是否載入專案的設定。
 
 ## 從命令列啟動代理程式 {#start-an-agent-from-the-command-line}
 

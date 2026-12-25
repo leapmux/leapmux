@@ -7,7 +7,7 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show, useContext } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
@@ -28,9 +28,9 @@ import {
 } from '~/lib/linkFragments'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
 import { resolveDisplayedLineRange, splitNumberedLines, TextFileView } from './TextFileView'
+import { TopBarClearanceContext } from './topBarClearance'
 
 type MarkdownSelectionOrigin = 'navigation' | 'gutter' | 'anchor' | null
 
@@ -54,6 +54,7 @@ export function MarkdownFileView(props: {
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
+  const topBarClearance = useContext(TopBarClearanceContext)
   const [renderedSelectionActive, setRenderedSelectionActive] = createSignal(false)
   const [selectedLines, setSelectedLines] = createSignal<LineRange | null>(null)
   const [selectionOrigin, setSelectionOrigin] = createSignal<MarkdownSelectionOrigin>(null)
@@ -181,7 +182,7 @@ export function MarkdownFileView(props: {
     get readiness() { return props.viewerReadiness },
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
-    anchorScrollClearancePx: floatingToolbarClearancePx,
+    get anchorScrollClearancePx() { return topBarClearance() },
     getBlockUiState: key => blockUiState().get(key),
     setBlockUiState: (key, value) => {
       setBlockUiState((prev) => {
@@ -319,7 +320,7 @@ export function MarkdownFileView(props: {
           anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
           if (mode === 'split')
             pauseScrollSync()
-          scrollElementIntoViewWithClearance(anchorEl, floatingToolbarClearancePx)
+          scrollElementIntoViewWithClearance(anchorEl, topBarClearance())
           if (mode === 'split') {
             const rawStart = Number(anchorEl.getAttribute(MARKDOWN_LINE_START_ATTRIBUTE))
             const anchorLine = Number.isSafeInteger(rawStart) && rawStart >= 1
@@ -391,7 +392,7 @@ export function MarkdownFileView(props: {
           applyLineSelectionBlocks(root, blocks, clampedRange, currentRevision)
           setSelectionOrigin('navigation')
           setSelectedLines(clampedRange)
-          scrollElementIntoViewWithClearance(blocks[0]!, floatingToolbarClearancePx)
+          scrollElementIntoViewWithClearance(blocks[0]!, topBarClearance())
           finish()
           return
         }
@@ -416,7 +417,7 @@ export function MarkdownFileView(props: {
         setSelectedLines(clampedRange)
         setScrollToLine({ line: clampedRange.startLine, nonce: nextScrollNonce++ })
         if (blocks.length > 0)
-          scrollElementIntoViewWithClearance(blocks[0]!, floatingToolbarClearancePx)
+          scrollElementIntoViewWithClearance(blocks[0]!, topBarClearance())
         finish()
         return
       }

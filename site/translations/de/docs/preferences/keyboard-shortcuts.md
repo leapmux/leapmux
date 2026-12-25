@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -17,6 +17,7 @@ Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie änd
 | Ein neues Terminal öffnen | `⌘T` | `Ctrl+T` |
 | Eine Shell für zwischendurch über einem beliebigen Tab öffnen oder schließen | ``⌃` `` | ``Ctrl+` `` |
 | Zum nächsten Tab springen, der Sie braucht | `⇧⌘A` | `Ctrl+Shift+A` |
+| Tabs, Dateien und Befehle suchen | `⇧⌘P` | `Ctrl+Shift+P` |
 | Eine Nachricht senden, auch während der Agent arbeitet | `⌘Enter` | `Ctrl+Enter` |
 | Die Kachel in zwei Spalten teilen | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ Wenn Sie LeapMux in einem Webbrowser verwenden, reagiert der Browser selbst auf 
 | `⇧⌘N` / `Ctrl+Shift+N` | Öffnet ein privates Fenster | **Reopen Closed Tab** im Kontextmenü eines Tabs |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows und Linux) | Wechselt den Browser-Tab | `Ctrl+[`, `Ctrl+]` |
 
+Firefox verwendet außerdem `⇧⌘P` / `Ctrl+Shift+P` selbst und öffnet damit ein privates Fenster. Drücken Sie dort zweimal `Shift`, um die [Befehlspalette](#find-anything-with-the-command-palette) zu öffnen.
+
 Um alle Tastenkürzel nutzen zu können, wählen Sie eine dieser Möglichkeiten:
 
 - Verwenden Sie LeapMux Desktop.
 - Installieren Sie LeapMux in Chrome oder Edge über das Menü des Browsers als App. Im Fenster einer installierten App gibt der Browser diese Tastenkombinationen an LeapMux weiter.
 - [Weisen Sie dem Befehl ein anderes Tastenkürzel zu](#change-a-shortcut).
+
+## Mit der Befehlspalette alles finden {#find-anything-with-the-command-palette}
+
+Die Befehlspalette ist ein einziges Suchfeld für alles, was Sie öffnen können. Drücken Sie `⇧⌘P` / `Ctrl+Shift+P` oder drücken Sie zweimal schnell hintereinander `Shift`. Das funktioniert auch, während ein Terminal den Fokus hat.
+
+Geben Sie einige Buchstaben ein, wählen Sie einen Eintrag mit `↑` und `↓` aus und drücken Sie `Enter`. Die Palette durchsucht Folgendes:
+
+- Die Genehmigungsanfragen und Fragen, die auf Sie warten, aus allen Workspaces. Ein Eintrag öffnet den Tab und zeigt die Anfrage. Er beantwortet die Anfrage nie.
+- Ihre Workspaces und geöffneten Tabs, auch die Tabs nach dem neunten.
+- Die Dateien, die der aktive Branch ändert.
+- Die Befehle von LeapMux. Ein Eintrag zeigt auch das Tastenkürzel seines Befehls.
+
+Wenn ein anderes Tool auf zweimaliges Drücken von `Shift` reagiert, öffnen Sie **Preferences → Keyboard Shortcuts** und schalten Sie **Open the command palette with Shift Shift** aus. Diese Änderung gilt nur für das Gerät, das Sie gerade verwenden.
 
 ## Eine Nachricht senden {#send-a-message}
 
@@ -82,7 +98,10 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Unter Windows und Linux erhält stattdessen ein fokussiertes Terminal diese Tastenkombination. |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Durchsucht Tabs, Dateien und Befehle](#find-anything-with-the-command-palette). Zweimal `Shift` bewirkt dasselbe. |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Öffnet den Launcher. Der Workspace entsteht mit dem ersten Tab. |
+| New Scratch Agent | Unbound | Unbound | Öffnet den Launcher mit einem [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). |
+| New Scratch Terminal | Unbound | Unbound | Bewirkt dasselbe für ein Terminal. |
 | Ein Menü, eine Suche oder einen Dialog schließen | `Esc` | `Esc` | Schließt immer nur eines davon. Diese Taste können Sie nicht ändern. |
 
 ### Tabs {#tabs}
@@ -273,7 +292,7 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 
 | Gruppe | IDs |
 | --- | --- |
-| App und Workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| App und Workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal` |
 | Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout und Ansicht | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |

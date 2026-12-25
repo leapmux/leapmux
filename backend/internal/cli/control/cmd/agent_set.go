@@ -15,7 +15,7 @@ import (
 )
 
 // permissionsFlag selects a standard permission preset on `agent open`,
-// `agent fork`, and `agent set`.
+// `agent fork`, `agent set`, and `agent approve`.
 const permissionsFlag = "permissions"
 
 // addPermissionsFlag registers --permissions.

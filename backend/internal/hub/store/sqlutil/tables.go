@@ -26,8 +26,9 @@ var SQLTruncateTableOrder = []string{
 	// api_tokens and oauth_authorization_codes -- and
 	// before users, which its own owner and vouch columns point at.
 	"oauth_clients",
-	"workspace_creation_requests", "workspace_creation_keys", "checkout_pin_reservations",
-	"workspaces", "worker_registration_keys", "workers", "worker_enrollment_revisions",
+	"checkout_pin_reservations",
+	"workspaces", "worker_sealed_account_keys", "account_key_heads",
+	"worker_registration_keys", "workers", "worker_enrollment_revisions",
 	"passkey_credentials",
 	"user_client_acks", "user_sync_heads",
 	"user_sessions", "users",

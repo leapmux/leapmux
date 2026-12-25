@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: b87a56af622fc20322b6bd5f5bd60eea4f9d5f31
 ---
 
 Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arquivos e páginas da web. As páginas desta seção descrevem a janela em que você trabalha todos os dias.
@@ -14,6 +14,7 @@ Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arqui
   {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Crie um workspace, encontre uma aba e arquive ou exclua trabalhos antigos." >}}
   {{< card link="/docs/workspace/open-a-tab/" title="Abrir uma aba" icon="document-add" subtitle="Abra um agente, um terminal ou uma página da web na pasta certa." >}}
   {{< card link="/docs/workspace/tabs/" title="Abas" icon="document-duplicate" subtitle="Alterne entre abas e feche, reabra ou mova uma aba." >}}
+  {{< card link="/docs/workspace/attention/" title="Abas que precisam de você" icon="bell" subtitle="Encontre o agente que espera por você, responda a ele ou oculte-o por algum tempo." >}}
   {{< card link="/docs/workspace/layout/" title="Tiles e janelas flutuantes" icon="view-grid" subtitle="Mostre várias abas ao mesmo tempo." >}}
   {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees e branches" icon="code" subtitle="Dê a cada agente uma cópia própria do repositório e faça push do trabalho." >}}
   {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Fechar e excluir worktrees" icon="trash" subtitle="Mantenha ou exclua o trabalho ao fechar uma aba e limpe worktrees antigas." >}}

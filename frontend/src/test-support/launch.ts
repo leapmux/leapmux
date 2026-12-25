@@ -19,6 +19,7 @@ export function testLaunch<M extends FormLaunchMode>(mode: M, workerId = '', wor
     isEditing: () => draft.mode === mode && draft.phase === 'editing',
     shortcutsActive: () => true,
     edit: (patch, user) => store.editForm(draft.id, mode, patch, user),
+    setScratch: scratch => store.update(draft.id, { scratch }),
     pins: [],
     recent: [],
   }

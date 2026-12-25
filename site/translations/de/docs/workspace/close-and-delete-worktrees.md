@@ -2,8 +2,8 @@
 title: "Worktrees schließen und löschen"
 description: "Entscheiden Sie, was mit der Arbeit geschieht, wenn Sie den letzten Tab eines Git-Worktrees schließen, und löschen Sie Worktrees, ohne Commits zu verlieren."
 type: docs
-weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+weight: 7
+source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
 ---
 
 Diese Seite zeigt, was Sie verlieren können, wenn Sie einen [Worktree](/docs/workspace/worktrees-and-branches/) schließen oder löschen, und wie Sie die Worktrees finden und löschen, die Sie nicht mehr benötigen.

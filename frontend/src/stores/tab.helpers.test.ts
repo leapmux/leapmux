@@ -1901,6 +1901,7 @@ describe('withoutClientHeldTerminalFields', () => {
     expect(kept).toEqual({
       workerId: 'w1',
       terminalStatus: TerminalStatus.READY,
+      scratchId: '',
       startupError: '',
       startupMessage: '',
       title: 'zsh',
@@ -1944,6 +1945,7 @@ describe('keepLiveTerminalStatus', () => {
     expect(kept).toEqual({
       workerId: 'w1',
       title: 'zsh',
+      scratchId: '',
       workingDir: '/repo',
       shellStartDir: '/repo',
       cols: 132,

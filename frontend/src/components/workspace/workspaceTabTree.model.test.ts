@@ -1,4 +1,4 @@
-import type { CheckoutPlace, DirectoryPlace, PendingPlace, PendingReason, PlaceGroup, TabTree, ViewersPlace } from './workspaceTabTree.model'
+import type { CheckoutPlace, DirectoryPlace, PendingPlace, PendingReason, PlaceGroup, ScratchPlace, TabTree, ViewersPlace } from './workspaceTabTree.model'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { AgentTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -13,6 +13,7 @@ import {
   buildBranchRef,
   buildTree,
   childContextFor,
+  mergedPlace,
   nestSubagentTabs,
   NO_BRANCH_LABEL,
   sumDiffStatsFromTabs,
@@ -604,6 +605,70 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
   })
 })
 
+describe('scratch places', () => {
+  const FOLDER = '/data/scratch/V1StGXR8Z5jdHi6B'
+  const scratchOf = (tree: TabTree) => tree.places.filter((p): p is ScratchPlace => p.kind === 'scratch')
+  const shape = (tree: TabTree) => tree.places.map(p => [p.kind, p.nodes.map(n => n.tab.id)])
+
+  it('puts an agent and a terminal of one scratch folder in one place, whichever tab knows the scratch ID', () => {
+    const agent = makeAgent({ id: 'a', workerId: 'w1', workingDir: FOLDER, scratchId: 's1' })
+    const own = makeTerminal({ id: 't', workerId: 'w1', workingDir: FOLDER, scratchId: 's1' })
+    // It opened in the folder later, so it is no scratch terminal of its own.
+    const later = makeTerminal({ id: 'u', workerId: 'w1', workingDir: FOLDER, shellStartDir: FOLDER })
+    const file = makeFile({ id: 'f', workerId: 'w1', filePath: `${FOLDER}/data.csv` })
+    expect(shape(buildTree([agent, own, later, file], repoGitStore))).toEqual([['scratch', ['a', 'f', 't', 'u']]])
+    expect(shape(buildTree([own, later], repoGitStore))).toEqual([['scratch', ['t', 'u']]])
+    // No tab of the folder says that it is one.
+    expect(shape(buildTree([later, file], repoGitStore))).toEqual([['directory', ['f', 'u']]])
+  })
+
+  it('makes the place a checkout after `git init`', () => {
+    seedRepo('w1', FOLDER, { branch: 'main' })
+    const agent = makeAgent({ id: 'a', workerId: 'w1', workingDir: FOLDER, scratchId: 's1', gitToplevel: FOLDER })
+    const terminal = makeTerminal({ id: 't', workerId: 'w1', workingDir: FOLDER, scratchId: 's1', gitToplevel: FOLDER })
+    expect(shape(buildTree([agent, terminal], repoGitStore))).toEqual([['checkout', ['a', 't']]])
+  })
+
+  it('separates two scratch folders and two Workers', () => {
+    const other = '/data/scratch/q9uJ0kT4mWcYx7Pa'
+    const tree = buildTree([
+      makeAgent({ id: 'a', workerId: 'w1', workingDir: FOLDER, scratchId: 's1' }),
+      makeAgent({ id: 'b', workerId: 'w1', workingDir: other, scratchId: 's2' }),
+      makeAgent({ id: 'c', workerId: 'w2', workingDir: FOLDER, scratchId: 's1' }),
+    ], repoGitStore, undefined, id => makeWorkerInfo({ name: id === 'w1' ? 'imac' : 'gpu' }))
+    expect(scratchOf(tree).map(p => [p.displayLabel, p.dir])).toEqual([
+      ['Scratch · imac (V1StGX)', FOLDER],
+      ['Scratch · imac (q9uJ0k)', other],
+      ['Scratch · gpu', FOLDER],
+    ])
+    expect(new Set(tree.places.map(p => p.key)).size).toBe(3)
+  })
+
+  it('waits as pending until the folder of the tab is known', () => {
+    expect(shape(buildTree([makeAgent({ id: 'a', workerId: 'w1', scratchId: 's1' })], repoGitStore))).toEqual([['pending', ['a']]])
+  })
+})
+
+describe('mergedPlace', () => {
+  const agent = (id: string, workingDir: string, over: Partial<AgentTab> = {}) => makeAgent({ id, workerId: 'w1', workingDir, ...over })
+  const mergedOf = (...tabs: Tab[]) => mergedPlace(buildTree(tabs, repoGitStore))
+
+  it('is the only checkout, folder, or scratch folder of a workspace', () => {
+    seedRepo('w1', '/repo', { branch: 'main' })
+    expect(mergedOf(agent('a', '/repo', { gitToplevel: '/repo' }), agent('b', '/repo/sub', { gitToplevel: '/repo' }))?.kind).toBe('checkout')
+    expect(mergedOf(agent('a', '/notes'))?.kind).toBe('directory')
+    expect(mergedOf(agent('a', '/data/scratch/x', { scratchId: 'x' }))?.kind).toBe('scratch')
+  })
+
+  it('is absent for no place, for two places, and for a place that is no folder', () => {
+    expect(mergedOf()).toBeUndefined()
+    expect(mergedOf(agent('a', '/notes'), agent('b', '/other'))).toBeUndefined()
+    expect(mergedOf(agent('a', '/notes'), makeArtifact({ id: 'v' }))).toBeUndefined()
+    expect(mergedOf(makeArtifact({ id: 'v' }))).toBeUndefined()
+    expect(mergedOf(makeAgent({ id: 'p', workerId: 'w1' }))).toBeUndefined()
+  })
+})
+
 describe('nestSubagentTabs', () => {
   it('nests native subagents via nativeRootAgentId before parentAgentId hydrates', () => {
     const root = makeAgent({ id: 'root', parentTabId: '' })
@@ -726,6 +791,8 @@ describe('tabBuildKey', () => {
       shellStartDir: '/start',
     })
     expect(tabBuildKey(term, repoGitStore)).not.toBe(tabBuildKey({ ...term, shellStartDir: '/other' }, repoGitStore))
+
+    expect(tabBuildKey(term, repoGitStore)).not.toBe(tabBuildKey({ ...term, scratchId: 's1' }, repoGitStore))
 
     const browser = makeBrowser({ id: 'b1', workerId: 'w1' })
     expect(tabBuildKey(browser, repoGitStore)).not.toBe(

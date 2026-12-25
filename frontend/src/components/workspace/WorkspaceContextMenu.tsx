@@ -1,26 +1,27 @@
 import type { Component } from 'solid-js'
 import type { RepoStartPoint } from './repoStartPoints'
 import type { WorkspaceStartActions, WorkspaceStartAt } from './workspaceStartActions'
-import type { PendingReason } from './workspaceTabTree.model'
+import type { CheckoutPlace, DirectoryPlace, MergeablePlace, ScratchPlace, TabTree } from './workspaceTabTree.model'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
-import { createMemo, createSignal, Show, useContext } from 'solid-js'
+import { createMemo, createSignal, Match, Show, Switch } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
-import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { SubMenuTrigger } from '~/components/common/SubMenu'
 import { repoGitView } from '~/stores/repoGit'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
+import { CheckoutBranchMenu, DirectoryMenu, usePlaceActions } from './placeMenus'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { RepositoryTargetMenu } from './RepositoryTargetMenu'
 import { listRepoStartPoints } from './repoStartPoints'
 import { workspaceInfoJson, workspaceInfoRows } from './workspaceMenuInfo'
 import { menuItem } from './workspaceMenuItem'
-import { buildTree } from './workspaceTabTree.model'
+import { mergedPlace } from './workspaceTabTree.model'
 import { isWorkspaceTreeRowCollapsed, setWorkspaceTreeRowsCollapsed } from './workspaceTabTreeCollapse'
 
 interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
@@ -34,7 +35,8 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   repoGitStore: RepoGitStore
   workerInfoFn?: (id: string) => WorkerInfo | null
   isWorkerOnline?: (workerId: string) => boolean
-  resolvePendingReason?: (workerId: string) => PendingReason
+  /** The places of the workspace, as its row shows them. */
+  tree: TabTree
   /**
    * Whether a worker runs on THIS machine. See `~/lib/workerLocality`.
    *
@@ -47,9 +49,25 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   /** Open a new agent / terminal at one of this workspace's checkouts. */
   startActions?: WorkspaceStartActions
   onRename: () => void
+  /** Why this browser cannot rename the workspace now, or undefined when it can. */
+  renameBlockedReason?: string | undefined
+  isPinned: boolean
+  onSetPinned: (pinned: boolean) => void
   onArchive: () => void
   onUnarchive: () => void
   onDelete: () => void
+}
+
+function checkoutOf(place: MergeablePlace): CheckoutPlace | undefined {
+  return place.kind === 'checkout'
+    ? place
+    : undefined
+}
+
+function folderOf(place: MergeablePlace): DirectoryPlace | ScratchPlace | undefined {
+  return place.kind === 'checkout'
+    ? undefined
+    : place
 }
 
 /**
@@ -57,8 +75,9 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
  *
  * It composes rather than owning: the info projection is pure
  * (`workspaceMenuInfo`), the repository actions are
- * {@link RepositoryMenuItems}, and the "which repository" shape is
- * {@link RepositoryTargetMenu}. What stays here is the menu's own shape:
+ * {@link RepositoryMenuItems}, the "which repository" shape is
+ * {@link RepositoryTargetMenu}, and the menu of a place that shares the row is
+ * the one of `./placeMenus`. What stays here is the menu's own shape:
  * which blocks appear, in what order, and which of them an ARCHIVED workspace
  * keeps.
  *
@@ -69,7 +88,8 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
  * others.
  */
 export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props) => {
-  const pins = useContext(CheckoutPinsContext)
+  const actions = usePlaceActions()
+  const merged = () => mergedPlace(props.tree)
   // Deferred for the same reason `BranchContextMenu` defers its two worker
   // lists, with more force: one of these mounts per workspace ROW, and it
   // serves the right-click menu as well.
@@ -86,26 +106,10 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
     })
   })
 
-  /** Every Depth-1 Place key in this workspace, for Collapse/Expand all groups. */
-  const placeKeys = createMemo((): string[] => {
-    if (!menuOpen())
-      return []
-    const onlineFn = props.isWorkerOnline
-    const reasonFn = props.resolvePendingReason
-      ?? (onlineFn
-        ? (id: string): PendingReason => (onlineFn(id)
-            ? 'loading'
-            : 'offline')
-        : undefined)
-    return buildTree(
-      props.getTabs(),
-      props.repoGitStore,
-      undefined,
-      props.workerInfoFn,
-      reasonFn,
-      pins?.forWorkspace(props.workspaceId),
-    ).places.filter(p => p.nodes.length > 0).map(p => p.key)
-  })
+  /** The key of every group, for Collapse All Groups. A merged row has no group. */
+  const placeKeys = createMemo((): string[] => (menuOpen() && !merged()
+    ? props.tree.places.filter(p => p.nodes.length > 0).map(p => p.key)
+    : []))
   const allGroupsCollapsed = () => placeKeys().length > 0 && placeKeys().every(k => isWorkspaceTreeRowCollapsed(props.workspaceId, k))
   const allGroupsExpanded = () => placeKeys().length > 0 && placeKeys().every(k => !isWorkspaceTreeRowCollapsed(props.workspaceId, k))
 
@@ -285,14 +289,65 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
         </button>
       </Show>
 
+      {/* The whole menu of the place that shares this row. Each one loads its lists when it
+          opens, so it mounts only with this menu. */}
+      <Show when={menuOpen()
+        ? merged()
+        : undefined}
+      >
+        {place => (
+          <Switch>
+            <Match when={checkoutOf(place())}>
+              {checkout => (
+                <Show when={!props.isArchived && actions.branchActions}>
+                  {branchActions => (
+                    <>
+                      <hr />
+                      <CheckoutBranchMenu
+                        checkout={checkout()}
+                        branchActions={branchActions()}
+                        trigger={triggerProps => <SubMenuTrigger label="Checkout" data-testid="workspace-checkout-menu" triggerProps={triggerProps} />}
+                      />
+                    </>
+                  )}
+                </Show>
+              )}
+            </Match>
+            <Match when={folderOf(place())}>
+              {folder => (
+                <>
+                  <hr />
+                  <DirectoryMenu
+                    place={folder()}
+                    trigger={triggerProps => <SubMenuTrigger label="Folder" data-testid="workspace-folder-menu" triggerProps={triggerProps} />}
+                  />
+                </>
+              )}
+            </Match>
+          </Switch>
+        )}
+      </Show>
+
       <hr />
+
+      <Show when={!props.isArchived}>
+        {menuItem(
+          props.isPinned
+            ? 'Unpin Workspace'
+            : 'Pin Workspace',
+          () => props.onSetPinned(!props.isPinned),
+          'workspace-set-pinned',
+        )}
+      </Show>
 
       {/* Renaming an archived workspace is a MUTATION, and the tab bar already
           routes the sibling operation through `canRenameTab(archived, tab)`.
           This row was the one surface ignoring the rule its own predicate
           states. */}
       <Show when={!props.isArchived}>
-        {menuItem('Rename', () => props.onRename())}
+        <DisabledReasonMenuItem reason={props.renameBlockedReason} onClick={() => props.onRename()}>
+          Rename
+        </DisabledReasonMenuItem>
       </Show>
 
       <Show when={!props.isArchived}>

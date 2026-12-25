@@ -24,9 +24,8 @@ leapmux usage [flags]
 | Flag | Description |
 |---|---|
 | `--model string` | filter by model ID (comma-separated) |
-| `--workspace string` | filter by workspace hint or directory name |
 
-_Common: `--worker`, `--scope`, `--provider`, `--range` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--worker`, `--scope`, `--provider`, `--range`, `--folder` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Show aggregated token usage and estimated cost across all online Workers for the last 7 days.
@@ -51,9 +50,8 @@ leapmux usage overview [flags]
 | Flag | Description |
 |---|---|
 | `--model string` | filter by model ID (comma-separated) |
-| `--workspace string` | filter by workspace hint or directory name |
 
-_Common: `--worker`, `--scope`, `--provider`, `--range` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--worker`, `--scope`, `--provider`, `--range`, `--folder` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux usage overview
@@ -143,11 +141,10 @@ leapmux usage sessions [flags]
 | Flag | Description |
 |---|---|
 | `--model string` | filter by model ID (comma-separated) |
-| `--workspace string` | filter by workspace hint or directory name |
-| `--search string` | filter sessions by title, model, workspace, or session ID |
+| `--search string` | filter sessions by title, model, working folder, or session ID |
 | `--limit int` | maximum number of sessions to return (default: 50) |
 
-_Common: `--worker`, `--scope`, `--provider`, `--range` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--worker`, `--scope`, `--provider`, `--range`, `--folder` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux usage sessions
@@ -155,8 +152,8 @@ leapmux usage sessions
 # List the 20 most recent Claude sessions from the last 30 days.
 leapmux usage sessions --provider claude --range 30d --limit 20
 
-# Search sessions in one workspace as JSON.
-leapmux usage sessions --workspace leapmux --search auth --json
+# Search the sessions of one working folder as JSON.
+leapmux usage sessions --folder leapmux --search auth --json
 ```
 
 ## Common arguments and flags
@@ -169,3 +166,4 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--scope string` | activity scope (one of: all, leapmux; default: all) |
 | `--provider string` | filter by agent provider (comma-separated, such as claude, codex) |
 | `--range string` | time range: today, 7d, 30d, 90d, or YYYY-MM-DD..YYYY-MM-DD (default: 7d) |
+| `--folder string` | filter by the name of a repository or a working folder |

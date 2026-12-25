@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -243,6 +244,7 @@ type treeTileKey struct {
 
 type treeSnapshot struct {
 	workspaces     []*leapmuxv1.Workspace
+	titles         map[string]string
 	sections       []*leapmuxv1.Section
 	sectionIdx     *sectionIndex
 	tabs           []*leapmuxv1.WorkspaceTab
@@ -297,6 +299,7 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 	}
 	res := groupTreeSections(
 		snap.workspaces,
+		snap.titles,
 		snap.sections,
 		snap.sectionIdx,
 		assembled,
@@ -315,19 +318,24 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 // mode) floating-window tiles with independent RPCs overlapped.
 func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot, error) {
 	var (
-		wsResp         leapmuxv1.ListWorkspacesResponse
+		allWorkspaces  []*leapmuxv1.Workspace
 		secResp        leapmuxv1.ListSectionsResponse
 		workerFilterID string
 	)
 	g, gctx := errgroup.WithContext(s.ctx)
-	g.Go(func() error {
-		return hubCallUnary(gctx, s.c, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, &leapmuxv1.ListWorkspacesRequest{}, &wsResp)
+	includeArchived := boolFlag(inv, "archived")
+	g.Go(func() (err error) {
+		if includeArchived || inv.Changed("workspace") {
+			allWorkspaces, err = listWorkspacesWithPrefix(gctx, s.c, "")
+		} else {
+			allWorkspaces, err = listActiveWorkspaces(gctx, s.c, "")
+		}
+		return err
 	})
 	g.Go(func() error {
 		err := hubCallUnary(gctx, s.c, leapmuxv1connect.SectionServiceListSectionsProcedure, &leapmuxv1.ListSectionsRequest{}, &secResp)
-		// Match loadArchivedSectionIndex: tolerate PermissionDenied from a
-		// narrow delegation bearer that cannot read sidebar sections, while
-		// propagating every other Hub or transport failure.
+		// Tolerate PermissionDenied from a narrow delegation bearer that cannot read
+		// sidebar sections, while propagating every other Hub or transport failure.
 		if err != nil && connect.CodeOf(err) != connect.CodePermissionDenied {
 			return err
 		}
@@ -351,7 +359,7 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 	if inv.Changed("workspace") {
 		listing := s.listing()
 		listing.Workspaces = func(context.Context) ([]*leapmuxv1.Workspace, error) {
-			return wsResp.GetWorkspaces(), nil
+			return allWorkspaces, nil
 		}
 		listing.WorkspacesByIDPrefix = nil
 		wsInput := stringFlag(inv, "workspace")
@@ -366,18 +374,13 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 	}
 
 	secIdx := indexSections(&secResp)
-	includeArchived := boolFlag(inv, "archived")
-	var workspaces []*leapmuxv1.Workspace
+	workspaces := allWorkspaces
 	archivedHidden := 0
-	for _, ws := range wsResp.GetWorkspaces() {
-		if wsFilterID != "" && ws.GetId() != wsFilterID {
-			continue
-		}
-		if secIdx.isArchived(ws.GetId()) && !includeArchived && wsFilterID == "" {
-			archivedHidden++
-			continue
-		}
-		workspaces = append(workspaces, ws)
+	switch {
+	case wsFilterID != "":
+		workspaces = slices.DeleteFunc(slices.Clone(allWorkspaces), func(ws *leapmuxv1.Workspace) bool { return ws.GetId() != wsFilterID })
+	case !includeArchived:
+		archivedHidden = secIdx.archivedCount()
 	}
 
 	wsIDs := make([]string, 0, len(workspaces))
@@ -389,6 +392,7 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 		tabs          []*leapmuxv1.WorkspaceTab
 		wdata         workerTabData
 		floatingTiles map[string]bool
+		titles        map[string]string
 	)
 	if len(wsIDs) > 0 {
 		g2, g2ctx := errgroup.WithContext(s.ctx)
@@ -411,6 +415,10 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 			return nil
 		})
 		if !flat {
+			g2.Go(func() (err error) {
+				titles, err = openWorkspaceTitles(g2ctx, s.c, workspaces)
+				return err
+			})
 			g2.Go(func() error {
 				// Best-effort layout snapshot to identify floating-window tiles accurately.
 				if bs, berr := layoutBootstrap(g2ctx, s.c, wsIDs); berr == nil && bs != nil && bs.State != nil {
@@ -426,6 +434,7 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 
 	return treeSnapshot{
 		workspaces:     workspaces,
+		titles:         titles,
 		sections:       secResp.GetSections(),
 		sectionIdx:     secIdx,
 		tabs:           tabs,
@@ -746,6 +755,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 // preserving the Hub's sidebar section order from sections.
 func groupTreeSections(
 	workspaces []*leapmuxv1.Workspace,
+	titles map[string]string,
 	sectionOrder []*leapmuxv1.Section,
 	secIdx *sectionIndex,
 	assembled assembledTreeTabs,
@@ -783,7 +793,7 @@ func groupTreeSections(
 		}
 		ts.Workspaces = append(ts.Workspaces, treeWorkspace{
 			ID:       ws.GetId(),
-			Title:    ws.GetTitle(),
+			Title:    titleOrLocked(titles, ws.GetId()),
 			Section:  secName,
 			Archived: secArchived,
 			Tiles:    tiles,

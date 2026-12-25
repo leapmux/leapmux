@@ -29,7 +29,7 @@ import { equals } from '@bufbuild/protobuf'
 import { batch, createSignal } from 'solid-js'
 import { layoutClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
-import { workerAgent, workerGit } from '~/api/workerRpc'
+import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
 import { browserUrlFromInput } from '~/components/browser/browserUrl'
 import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { reportWorktreeRemoval, warnWorktreeUnreachable } from '~/components/shell/closeResultToast'
@@ -45,8 +45,9 @@ import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible
 import { browserTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { closedTabItemFromTab } from '~/stores/closedTabs.store'
+import { contentYieldsFocus, endFocusRequest, keepFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { isPayloadBackedTabType } from '~/stores/tab.types'
+import { isPayloadBackedTabType, tabScratchId } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
 import { closeState, commitTabTopology, refreshCloseState, tabParticipatesInCheckoutClose } from './tabCloseTopology'
@@ -79,6 +80,8 @@ interface UseTabOperationsOpts {
   getActiveWorkspaceId: () => string | undefined
   /** The preferred layout of a diff, which a new file tab starts with. */
   diffView: () => DiffViewPreference
+  /** See `usePayloadTabOpen`. */
+  reviewBaseRef?: ((folder: { workerId: string, workingDir: string }) => string) | undefined
   /**
    * Tri-state liveness for the DESTRUCTIVE close path: `false` only when the
    * worker list positively reports the worker offline, `undefined` when it has
@@ -140,22 +143,34 @@ export type BrowserOpen
 
 const log = createLogger('useTabOperations')
 
-// A close can precede ListAgents hydration after a reload. The extra read
+// A close can precede the hydration of its tab after a reload. The extra read
 // supplies only the retained path and must never affect permission to close.
 async function retainedScratchPath(tab: Tab) {
-  if (tab.type !== TabType.AGENT || !tab.workerId || tab.scratchId !== undefined)
+  if ((tab.type !== TabType.AGENT && tab.type !== TabType.TERMINAL) || !tab.workerId || tab.scratchId !== undefined)
     return undefined
   try {
-    const result = await workerAgent.listAgents(tab.workerId, {
-      tabIds: [tab.id],
-    })
-    const agent = result.agents.find(row => row.id === tab.id && row.workerId === tab.workerId)
-    return agent?.scratchId ? agent.workingDir : undefined
+    const row = tab.type === TabType.AGENT
+      ? (await workerAgent.listAgents(tab.workerId, { tabIds: [tab.id] })).agents.find(agent => agent.id === tab.id && agent.workerId === tab.workerId)
+      : (await workerTerminal.listTerminals(tab.workerId, { tabIds: [tab.id] })).terminals.find(terminal => terminal.terminalId === tab.id)
+    return row?.scratchId ? row.workingDir : undefined
   }
   catch (error) {
-    log.warn('Cannot read the retained Scratch path before closing the agent', error)
+    log.warn('Cannot read the retained Scratch path before closing the tab', error)
     return undefined
   }
+}
+
+export interface TabSelectOptions {
+  /**
+   * Focus the open prompt of the agent and not its composer, where `Enter` answers a permission
+   * prompt. For a selection that the user makes with `Enter`.
+   */
+  focusPrompt?: boolean
+  /**
+   * The caller gives the focus to a place outside the tab. The composer or the terminal of the tab must not
+   * take it, also when it appears later, until the user selects a tab or a workspace.
+   */
+  focusElsewhere?: boolean
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -215,7 +230,13 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       return next
     })
 
-  const handleTabSelect = (tab: Tab) => {
+  const handleTabSelect = (tab: Tab, options: TabSelectOptions = {}) => {
+    if (tab.type === TabType.AGENT && options.focusPrompt)
+      requestPromptFocus(tab.id)
+    else if (options.focusElsewhere)
+      keepFocusElsewhere(tab.id)
+    else
+      endFocusRequest()
     // Read scroll state before any store updates so the DOM measurement
     // happens while the previous tab is still visible. "Active agent"
     // is now derived: if the previously-active tab was an AGENT, use
@@ -276,9 +297,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       chatStore.trimOldestEnd(prevAgentId, MAX_BACKGROUND_CHAT_MESSAGES)
     }
 
+    if (options.focusElsewhere)
+      return
     if (tab.type === TabType.AGENT) {
       requestAnimationFrame(() => {
-        if (isTabEditing())
+        if (isTabEditing() || contentYieldsFocus(tab.id))
           return
         focusEditor()
       })
@@ -633,6 +656,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     getCurrentTabContext,
     getActiveWorkspaceId,
     diffView: opts.diffView,
+    reviewBaseRef: opts.reviewBaseRef,
     isWorkspaceArchived: opts.isWorkspaceArchived,
     workerOnlineState: opts.workerOnlineState,
     onlineWorkerIds: opts.onlineWorkerIds,
@@ -731,7 +755,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // Hoisted out of the try because the outcome report below needs it after
     // the block, and `status` is scoped inside.
     const reportScratch = opts.onScratchClosed && topology
-    let scratchPath = reportScratch && tab.type === TabType.AGENT && tab.scratchId
+    let scratchPath = reportScratch && tabScratchId(tab)
       ? tab.workingDir
       : undefined
     let removalPath: string | undefined

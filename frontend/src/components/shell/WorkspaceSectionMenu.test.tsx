@@ -61,7 +61,7 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceSectionMenu>[0
     hasActiveTab: false,
     onCollapseAll: noop,
     onExpandAll: noop,
-    onNewWorkspace: noop as Parameters<typeof WorkspaceSectionMenu>[0]['onNewWorkspace'],
+    onStartWorkspace: noop as Parameters<typeof WorkspaceSectionMenu>[0]['onStartWorkspace'],
     // The UNFILTERED archive, which is what the two bulk items act on. The
     // default follows `getWorkspaceIds` so a test that overrides one row list
     // still describes a consistent section; the archive tests override it.
@@ -116,7 +116,9 @@ describe('WorkspaceSectionMenu', () => {
     // `Filter workspaces` is a `menuitemcheckbox` and not a `menuitem`, so it
     // is asserted separately below; this is the command order.
     expect(inProgressItems()).toEqual([
-      'New Workspace…',
+      'New Workspace',
+      'New Scratch Agent',
+      'New Scratch Terminal',
       'Sort By',
       'Collapse All',
       'Expand All',
@@ -250,11 +252,11 @@ describe('WorkspaceSectionMenu', () => {
 
     it('offers one row per repository, and reports its start point', () => {
       const { store, tabs } = tabsAndStore(['/home/me/leapmux', '/home/me/api'])
-      const onNewWorkspace = vi.fn()
+      const onStartWorkspace = vi.fn()
       renderMenu({
         getTabs: () => tabs,
         repoGitStore: store,
-        onNewWorkspace,
+        onStartWorkspace,
       })
       openMenu()
 
@@ -262,21 +264,39 @@ describe('WorkspaceSectionMenu', () => {
       expect(screen.getByText('api')).toBeInTheDocument()
 
       fireEvent.click(screen.getByText('leapmux'))
-      expect(onNewWorkspace).toHaveBeenCalledWith({
-        kind: 'repo',
-        workerId: 'w1',
-        gitToplevel: '/home/me/leapmux',
-        isWorktree: false,
-        currentBranch: 'main',
+      expect(onStartWorkspace).toHaveBeenCalledWith({
+        startPoint: {
+          kind: 'repo',
+          workerId: 'w1',
+          gitToplevel: '/home/me/leapmux',
+          isWorktree: false,
+          currentBranch: 'main',
+        },
       })
     })
 
-    it('reports a bare directory start point for the plain New Workspace item', () => {
-      const onNewWorkspace = vi.fn()
-      renderMenu({ onNewWorkspace })
+    it('is off, with the reason, while this browser cannot seal a title', () => {
+      const { store, tabs } = tabsAndStore(['/home/me/leapmux'])
+      const onStartWorkspace = vi.fn()
+      renderMenu({ getTabs: () => tabs, repoGitStore: store, onStartWorkspace, newWorkspaceBlockedReason: 'No key.' })
       openMenu()
-      fireEvent.click(screen.getByTestId('sidebar-new-workspace'))
-      expect(onNewWorkspace).toHaveBeenCalledWith({ kind: 'directory' })
+      for (const id of ['sidebar-new-workspace', 'sidebar-new-scratch-agent', 'sidebar-new-scratch-terminal', 'sidebar-new-workspace-repo']) {
+        expect(screen.getByTestId(id), id).toBeDisabled()
+        fireEvent.click(screen.getByTestId(id))
+      }
+      expect(onStartWorkspace).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['New Workspace', {}],
+      ['New Scratch Agent', { mode: 'agent', scratch: true }],
+      ['New Scratch Terminal', { mode: 'terminal', scratch: true }],
+    ])('starts work for the item %s', (name, args) => {
+      const onStartWorkspace = vi.fn()
+      renderMenu({ onStartWorkspace })
+      openMenu()
+      fireEvent.click(screen.getByRole('menuitem', { name, hidden: true }))
+      expect(onStartWorkspace).toHaveBeenCalledExactlyOnceWith(args)
     })
 
     it('shows the remembered git mode as the row detail, in the dialog vocabulary', () => {

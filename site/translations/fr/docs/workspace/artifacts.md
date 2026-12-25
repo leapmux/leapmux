@@ -2,8 +2,8 @@
 title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
-weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+weight: 11
+source_blob: ed9bbb9ef42da38a298cc83fb51ebbe00423ac3d
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.

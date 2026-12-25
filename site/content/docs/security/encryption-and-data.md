@@ -17,12 +17,19 @@ The Hub stores its data in one database. By default, this is the file `hub.db` i
 
 - Password hashes, public keys of passkeys, and account preferences
 - The IP address and the browser of each session
-- Workspace titles, and the history of layout changes
+- The history of layout changes
 - Sign-in providers with their client secrets, and registered apps
 - The names and permissions of app credentials
 - All settings of the Hub
 
 The Hub hashes a password with Argon2id before it encrypts the hash.
+
+**Encrypted by your devices,** so the Hub cannot decrypt it, also not with `encryption.key`:
+
+- The titles of your workspaces
+- The key of these titles, in one copy for each of your Workers. Only that Worker can open its copy.
+
+[How LeapMux protects workspace titles](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) states the limits of this encryption.
 
 **Stored only as a digest,** so nobody can read the secret back. The digest is HMAC-SHA256 with the pepper from `encryption.key`:
 
@@ -44,7 +51,7 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 
 | Data | File | Protection |
 | --- | --- | --- |
-| Conversations, terminal output, artifacts, worktree records, usage, and the list of SSH machines | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
+| Conversations, terminal output, artifacts, worktree records, usage, the list of SSH machines, and the key of your workspace titles | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
 | The key of the Worker and its Hub credential | `credentials.json` in the data directory | Not encrypted, mode `0600`. Treat it as a password. |
 | The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the registration. |
 
@@ -57,6 +64,7 @@ A machine on which LeapMux started a Worker over SSH stores the same files below
 | Data | Place | Protection |
 | --- | --- | --- |
 | The sign-in of the `leapmux` command | One file for each Hub in the [state directory of the command](/docs/reference/cli-reference/) | Not encrypted, mode `0600`. Treat it as a password. |
+| The key of your workspace titles, for the `leapmux` command | One file for each Hub and account in the folder `account-keys` of the same directory | Not encrypted, mode `0600`. Treat it as a password. |
 | SSH passwords and passphrases that you chose to save in LeapMux Desktop | The password store of the operating system: macOS Keychain, Windows Credential Manager, or Secret Service on Linux | Protected by the operating system. Without such a store, LeapMux saves nothing. |
 | The SSH machines that the `leapmux` command uses without a Hub | `ssh-hosts.json` in the [configuration directory of the command](/docs/reference/cli-reference/) | Not encrypted, mode `0600`. It holds no key and no password. |
 | Settings of LeapMux Desktop, and an index of the saved SSH passwords | Two JSON files with mode `0600` | Not encrypted. They hold no password and no text of an SSH prompt. |
@@ -71,6 +79,7 @@ Your web browser and LeapMux Desktop keep data so that the app opens fast. This 
 | Messages and code that you viewed | 7 days, or until your session ends or another account signs in |
 | Unsent messages | 7 days |
 | Titles of tabs, closed tabs, drafts of new tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
+| The key of your workspace titles | Until you delete the data of your account from this browser |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
 When your session ends or another account signs in, LeapMux deletes the messages and the code that you viewed. The other entries stay until their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer.
@@ -79,7 +88,7 @@ When your session ends or another account signs in, LeapMux deletes the messages
 
 When you choose **Log Out…**, LeapMux asks what happens to the data that stays. Turn on **Also delete this data from this browser** before you leave a shared computer. In LeapMux Desktop, the checkbox is **Also delete this data from this app**.
 
-- **What LeapMux deletes:** every entry of your account in the table, except the last row. You cannot get an unsent message back.
+- **What LeapMux deletes:** every entry of your account in the table, except the last row. You cannot get an unsent message back. When you sign in again, the browser gets the key of your workspace titles from one of your Workers, or from your [Recovery Key](/docs/preferences/account/#save-your-recovery-key).
 - **What stays:** the keys of your Workers, because they protect your next connection, and the settings of this browser. If you pinned or unpinned a checkout and the Hub did not confirm it yet, that change stays too. The data of other accounts and of other Hubs does not change.
 - **Your other browser tabs:** every other tab of this browser with the same account signs out and deletes its data too.
 - **If the deletion fails:** LeapMux signs you out all the same, and a message says that the data is still there.
@@ -88,7 +97,7 @@ With **Don't ask again**, LeapMux applies your choice to every later sign-out on
 
 LeapMux asks only when you choose to sign out. A session that expires, or that you end from another device, deletes only the messages and the code that you viewed.
 
-To delete the keys and the settings too, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
+To delete the keys of your Workers and the settings too, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
 
 ## The key file of the Hub
 

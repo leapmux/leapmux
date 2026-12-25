@@ -3,7 +3,7 @@ title: "Démarrage rapide"
 description: "Installez LeapMux et exécutez deux agents côte à côte dans leurs worktrees Git en cinq minutes environ. Puis relisez une modification et terminez le travail."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: 28be10180eb182b6663e308e8285a739b4351072
 ---
 
 En cinq minutes environ, vous installez LeapMux et exécutez deux agents de programmation côte à côte sur un même dépôt. Vous relisez ensuite une modification et terminez le travail. Chaque agent travaille dans son propre dossier et sur sa propre branche : aucun des deux agents n’écrase donc les fichiers de l’autre.
@@ -78,13 +78,13 @@ Sur un serveur, `sudo` peut demander votre mot de passe à l’étape 4. Avant l
 {{< /tab >}}
 {{< /tabs >}}
 
-Vous voyez maintenant le titre **Start a Workspace**, avec un formulaire en dessous. La documentation appelle ce formulaire le lanceur.
+Vous voyez maintenant le titre **Start Working**, avec un formulaire en dessous. La documentation appelle ce formulaire le lanceur.
 
 ### Démarrer le premier agent {#start-the-first-agent}
 
 Dans le formulaire, laissez **Agent** sélectionné. La ligne située au-dessus de la zone de saisie indique où l’agent travaille. La ligne située en dessous indique quel agent vous utilisez.
 
-{{< screenshot src="quick-start-launcher" alt="Le formulaire avec le titre Start a Workspace : le dépôt payments-api est sélectionné, le bouton de branche affiche Create New Worktree, le nom de la branche est explore, et la zone de saisie contient le message destiné à l’agent" caption="Le formulaire avant que vous ne cliquiez sur **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="Le formulaire avec le titre Start Working : le dépôt payments-api est sélectionné, le bouton de branche affiche Create New Worktree, le nom de la branche est explore, et la zone de saisie contient le message destiné à l’agent" caption="Le formulaire avant que vous ne cliquiez sur **Send**." >}}
 
 1. Cliquez sur le bouton de dossier au-dessus de la zone de saisie. Il affiche le nom de votre dossier personnel.
 2. Cliquez sur votre dossier personnel pour l’ouvrir, puis continuez jusqu’à votre dépôt. Vous pouvez aussi saisir le chemin dans le champ situé au-dessus de la liste. Cliquez ensuite sur **Use Folder**. Un bouton de branche apparaît, par exemple `main · Use Current State`.
@@ -97,7 +97,7 @@ Dans le formulaire, laissez **Agent** sélectionné. La ligne située au-dessus 
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-Une discussion s’ouvre, et l’agent commence à lire des fichiers. La barre latérale gauche affiche un nouvel espace de travail, qui contient vos onglets. LeapMux choisit le nom de l’espace de travail et celui de l’agent, par exemple `Agent Gabe`.
+Une discussion s’ouvre, et l’agent commence à lire des fichiers. La barre latérale gauche affiche un nouvel espace de travail, qui contient vos onglets. Son titre reprend le début de votre message. LeapMux choisit le nom de l’agent, par exemple `Agent Gabe`.
 
 Un worktree est un deuxième dossier du même dépôt, sur sa propre branche. LeapMux le crée à côté de votre dépôt, dans `<repository>-worktrees/explore`.
 

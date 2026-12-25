@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { clippedText } from '~/styles/shared.css'
 import { classSelector } from '~/test-support/composedClass'
 import { dragPreviewTooltip } from './AppShell.css'
-import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX } from './sectionDragUtils'
-import { createEligibleParentDropId, renderSidebarTabOverlay, TabDragProvider, WORKSPACE_DROP_PREFIX } from './TabDragContext'
+import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, WORKSPACE_DROP_PREFIX } from './sectionDragUtils'
+import { createEligibleParentDropId, renderSidebarTabOverlay, TabDragProvider } from './TabDragContext'
 
 let externalStart: ((e: { draggable: { id: string } | null }) => void) | undefined
 let externalEnd: ((e: { draggable: { id: string } | null, droppable: { id: string } | null }) => void) | undefined

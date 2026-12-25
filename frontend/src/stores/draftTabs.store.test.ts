@@ -536,7 +536,7 @@ describe('draftTabs', () => {
   it('treats retained Scratch selection as meaningful for label and dirty state', () => {
     const drafts = createDraftTabStore()
     const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
-    drafts.edit(d.id, { workingDir: '/data/scratch/prev-run', directoryChoice: 'retained', scratch: false })
+    drafts.edit(d.id, { workingDir: '/data/scratch/prev-run', directoryChoice: 'retained' })
     expect(draftTabLabel(drafts.get(d.id)!)).toBe('prev-run')
     expect(isDraftDirty(drafts.get(d.id)!)).toBe(true)
   })
@@ -595,8 +595,8 @@ describe('draftTabs', () => {
       workingDir: '/repo',
       directoryChoice: 'selected',
       options: { effort: 'high' },
-      scratch: true,
     })
+    drafts.update(d.id, { scratch: true })
     expect(hasMeaningfulFormContent(d.forms, d.origin, 'agent')).toBe(true)
     expect(hasAuthoredFormContent(d.forms, d.origin, 'agent')).toBe(false)
 

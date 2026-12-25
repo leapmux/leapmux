@@ -3,7 +3,7 @@ title: "權限與核准"
 description: "了解新的代理程式會在不詢問您的情況下做哪些事、如何增加或減少詢問，以及如何回應代理程式的核准要求、提問與計畫。"
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 如果權限模式不允許某個動作，代理程式在執行之前會先詢問您。本頁說明新的代理程式不經詢問就會做哪些事、如何變更這項行為，以及如何回應代理程式。
@@ -61,6 +61,16 @@ worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
 在這些按鈕旁，許多核准要求還會顯示減號、**Smart** 與 **Bypass**。**Smart** 與 **Bypass** 會在您核准的同時變更工作階段的模式。減號（**Unchanged**）則會維持原有模式。
 
 如果代理程式沒有提供拒絕動作的方式，LeapMux 會顯示 **Cancel**。此按鈕會拒絕該動作並結束回合。
+
+### 從側邊欄回應 {#answer-from-the-sidebar}
+
+[**Workspaces** 下方的清單](/docs/workspace/attention/)會顯示所有代理程式的核准要求，每項要求都附有命令或檔案。您不需要開啟分頁。
+
+- **Allow** 只會允許這一次動作，絕不會給予效期更長的核准。
+- **Allow** 旁的箭頭會開啟選單，其中包含 **Allow and Use Smart Permissions** 與 **Allow and Use Bypass Permissions**。這兩個選項都會允許該動作，接著變更工作階段的模式。選單只會顯示代理程式提供且目前尚未使用的模式。
+- **Deny** 會拒絕該動作。如果拒絕也會結束回合，按鈕則會顯示為 **Cancel**。
+
+如果核准要求沒有提供對應的回應方式，或您必須查看完整的核准要求才能選擇，按鈕會停用。此時請按一下項目，然後在聊天中回應。
 
 ## 回答問題 {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+若要允許動作，並在之後變更工作階段的模式，請加上預設組合：
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 代理程式無法核准自己的要求，也無法變更自己的權限。由該代理程式開啟的終端機與代理程式，也無法代為核准或變更。不過，除了開啟自己的那個代理程式以外，代理程式可以核准其他代理程式的要求，也可以變更其他代理程式的權限。代理程式還可以開啟權限比自己更寬鬆的代理程式。若要了解您可以如何拒絕這項操作，請參閱[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)。若要回答問題或提供機密資訊，請使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。此命令會透過隱藏輸入內容的提示來要求機密資訊，並拒絕直接寫在命令中的機密資訊。
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
 - **啟用 Clear Context 後，LeapMux 沒有傳送您的核准：**\ LeapMux 無法讀取代理程式的計畫。如果以新的脈絡開始工作，其中不會包含該計畫。請停用 **Clear Context**，然後再次核准計畫。
 - **沒有 Smart permissions：**\ 您的代理程式未提供此功能，或是您的帳號或其管理員不允許使用。
-- **代理程式沒有繼續，也沒有顯示核准要求：**\ 可能有其他代理程式或子代理程式正在等待您。側邊欄會顯示哪個分頁需要您處理。請參閱[管理工作空間](/docs/workspace/workspaces/)。
+- **代理程式沒有繼續，也沒有顯示核准要求：**\ 可能有其他代理程式或子代理程式正在等待您。側邊欄會列出需要您處理的分頁。請參閱[需要您處理的分頁](/docs/workspace/attention/)。
 - **macOS 要求存取資料夾：**\ 這項詢問來自 macOS，而不是代理程式。如需一次處理完畢的方法，請參閱[安裝 LeapMux](/docs/getting-started/installation/)。
 
 ## 相關頁面 {#related}

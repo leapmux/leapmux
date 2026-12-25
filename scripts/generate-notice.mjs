@@ -1191,6 +1191,11 @@ code, pre {
 pre code, pre pre, code pre, code code {
   background-color: transparent;
 }
+/* The page has no alert and no toast today, but it holds the rules of Oat, which give both a bar at
+   the start. This sheet has no layer, so it wins. */
+[role="alert"], .toast {
+  border: 1px solid var(--border);
+}
 body {
   max-width: 900px;
   margin: 0 auto;

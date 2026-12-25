@@ -236,6 +236,9 @@ export interface PreferencesState {
    */
   desktopNotifications: () => boolean
   setDesktopNotifications: (value: boolean) => void
+  /** Whether two quick taps of Shift open the command palette (browser-only, default on). */
+  doubleTapShiftCommandPalette: () => boolean
+  setDoubleTapShiftCommandPalette: (value: boolean) => void
   /** Whether the ambient Usage quota strip is shown in the left sidebar footer (browser-only, default on). */
   showSidebarUsageStrip: () => boolean
   setShowSidebarUsageStrip: (value: boolean) => void
@@ -735,6 +738,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
   // --- Browser-only preferences ---
   const [revealAfterDownload, setRevealAfterDownload] = createBrowserToggle('revealAfterDownload', true)
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
+  const [doubleTapShiftCommandPalette, setDoubleTapShiftCommandPalette] = createBrowserToggle('doubleTapShiftCommandPalette', true)
   const [showSidebarUsageStrip, setShowSidebarUsageStrip] = createBrowserToggle('showSidebarUsageStrip', true)
   const [usageRedactPii, setUsageRedactPii] = createBrowserToggle('usageRedactPii', false)
 
@@ -1640,6 +1644,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       addTrustedLinkDomains,
       desktopNotifications,
       setDesktopNotifications,
+      doubleTapShiftCommandPalette,
+      setDoubleTapShiftCommandPalette,
       showSidebarUsageStrip,
       setShowSidebarUsageStrip,
       usagePaceMode,

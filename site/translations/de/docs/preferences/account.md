@@ -3,7 +3,7 @@ title: "Konto und verbundene Apps"
 description: "Bei LeapMux anmelden, einen Passkey hinzufügen, Passwort oder E-Mail-Adresse ändern, ein Konto wiederherstellen und den Zugriff von Apps steuern."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
 ---
 
 Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie festlegen, welche Apps es verwenden dürfen.
@@ -20,7 +20,7 @@ Ein Konto ist privat. Niemand sonst kann Ihre Workspaces, Agents oder Terminals 
 
 Ein Hub ist der Server, der Ihre Browser mit Ihren Rechnern verbindet.
 
-Im Solo-Modus zeigt **Preferences → Account** nur **Password** und **Sessions**. Die Abschnitte dieser Seite über E-Mail, Passkeys und die Wiederherstellung gelten für einen Hub für ein Team. Wenn Sie das Passwort des Kontos `solo` vergessen haben, siehe [Zugriff wiederherstellen](/docs/self-hosting/recover/).
+Im Solo-Modus zeigt **Preferences → Account** nur **Password**, **Recovery Key** und **Sessions**. Die Abschnitte dieser Seite über E-Mail, Passkeys und die Wiederherstellung eines Kontos gelten für einen Hub für ein Team. Wenn Sie das Passwort des Kontos `solo` vergessen haben, siehe [Zugriff wiederherstellen](/docs/self-hosting/recover/).
 
 ## Anmelden {#sign-in}
 
@@ -80,6 +80,36 @@ Sie können Ihr Konto nur über eine bestätigte Adresse wiederherstellen. **Pre
 1. Klicken Sie in LeapMux Desktop unter der Adresse auf **Open in Browser**. In einem Webbrowser fahren Sie mit Schritt 2 fort.
 2. Klicken Sie auf **Resend Code**. Der Hub sendet einen Code an die Adresse.
 3. Wenn Sie **Enter the Code** sehen, klicken Sie darauf. Geben Sie dann den Code ein und klicken Sie auf **Verify**.
+
+## Ihren Recovery Key speichern {#save-your-recovery-key}
+
+Ihre Geräte verschlüsseln die Titel Ihrer Workspaces, und der Hub speichert nur die verschlüsselten Titel. Wenn Sie sich auf einem neuen Gerät anmelden, erhält dieses Gerät von einem Ihrer Worker den Titelschlüssel, mit dem sich die Titel entschlüsseln lassen. Der Recovery Key (Wiederherstellungsschlüssel) ist eine Kopie des Titelschlüssels für den Fall, dass kein Worker verfügbar ist.
+
+1. Öffnen Sie **Preferences → Account**.
+2. Klicken Sie unter **Recovery Key** auf **Download Recovery Key**. Ihr Browser speichert die Datei `leapmux-recovery-key.txt`.
+3. Bewahren Sie die Datei an einem sicheren Ort auf, zum Beispiel in einem Passwortmanager. LeapMux kann sie nicht wiederherstellen.
+
+Mit dem Recovery Key lassen sich nur die Titel entschlüsseln. Er ist kein Passwort, daher kann sich niemand damit anmelden. Auch [Ihr Konto wiederherstellen](#recover-your-account) können Sie damit nicht. Wer jedoch die Datei und die Daten des Hubs hat, kann Ihre Titel lesen.
+
+**Download Recovery Key** ist deaktiviert, bis Ihr Konto einen Workspace hat. Auch auf einem Gerät, das den aktuellen Titelschlüssel nicht hat, ist die Schaltfläche deaktiviert.
+
+Nachdem Sie einen Worker entfernt haben, erstellt eines Ihrer Geräte einen neuen Titelschlüssel, damit dieser Worker neue Titel nicht lesen kann. Der Browser, mit dem Sie den Recovery Key heruntergeladen haben, zeigt dann einen Hinweis über den Schaltflächen. Laden Sie den Recovery Key noch einmal herunter und löschen Sie die alte Datei.
+
+### Ein Gerät kann die Titel nicht lesen {#a-device-cannot-read-the-titles}
+
+Wenn einem Gerät der Titelschlüssel fehlt, zeigt die Seitenleiste **Locked workspace** (gesperrter Workspace) anstelle eines Titels und einen Hinweis über der Liste. Sie können diese Workspaces trotzdem öffnen und ihre Tabs verwenden. Einen Workspace erstellen oder umbenennen können Sie auf diesem Gerät nicht.
+
+- **Starten Sie einen Ihrer Worker.** Das Gerät erhält den Titelschlüssel von ihm, und die Titel erscheinen.
+- **Es lässt sich kein Worker starten:** Klicken Sie in dem Hinweis auf **Import Recovery Key…**. Kopieren Sie die ganze Zeile aus Ihrer Datei in das Feld und klicken Sie auf **Import**.
+- **Sie haben auch den Recovery Key verloren:** Klicken Sie auf **Start Over…**. LeapMux erstellt einen neuen Titelschlüssel, und Sie können wieder Workspaces erstellen und umbenennen.
+
+{{< callout type="warning" >}}
+Nach **Start Over** können Sie die Titel Ihrer bestehenden Workspaces nicht mehr lesen, es sei denn, ein Worker, der den alten Titelschlüssel noch hat, verbindet sich wieder. Die Workspaces und ihre Tabs bleiben erhalten, und Sie können die Workspaces umbenennen.
+{{< /callout >}}
+
+Der Hinweis kann auch besagen, dass Ihr Gerät einen älteren Schlüssel hat. Dann hat ein anderes Gerät einen neuen Titelschlüssel erstellt, zum Beispiel nachdem Sie einen Worker entfernt haben, oder Sie haben einen alten Recovery Key importiert. Starten Sie einen Worker oder importieren Sie Ihren aktuellen Recovery Key.
+
+Auf der Befehlszeile schreibt `leapmux workspace recovery-key export --output <file>` den Recovery Key in eine Datei, und `leapmux workspace recovery-key import <file>` liest ihn ein. `leapmux workspace recovery-key start-over --yes` bewirkt dasselbe wie **Start Over…**.
 
 ## Ein anderes Gerät abmelden {#sign-out-another-device}
 

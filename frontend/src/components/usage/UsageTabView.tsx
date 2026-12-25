@@ -780,7 +780,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     const seen = new Set<string>()
     let hasUnassigned = false
     const opts: SelectMenuOption[] = [
-      { value: ALL_VALUE, label: 'All workspaces' },
+      { value: ALL_VALUE, label: 'All folders' },
     ]
     for (const ws of workspaces) {
       if (!ws.filterValue) {
@@ -793,7 +793,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
       opts.push({
         value: ws.filterValue,
         label: redactPii()
-          ? '[redacted workspace]'
+          ? '[redacted folder]'
           : ws.label,
       })
     }
@@ -964,11 +964,11 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
           />
           <SelectMenu
             variant="chip"
-            ariaLabel="Filter by workspace"
+            ariaLabel="Filter by folder"
             options={workspaceOptions()}
             value={workspaceFilter()}
             onChange={setWorkspaceFilter}
-            emptyLabel="No workspaces"
+            emptyLabel="No folders"
             customized={workspaceFilter() !== ALL_VALUE}
             triggerTestId="usage-filter-workspace"
           />

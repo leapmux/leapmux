@@ -372,7 +372,7 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(true)
     const retainedDraft = h.drafts.all().at(-1)!
     expect(retainedDraft.forms.agent.workingDir).toBe('/tmp/scratch-retained')
-    expect(retainedDraft.forms.agent.scratch).toBe(false)
+    expect(retainedDraft.scratch).toBe(false)
     expect(retainedDraft.forms.agent.directoryChoice).toBe('retained')
     expect(retainedDraft.forms.agent.additionalDirs).toEqual([])
     expect(retainedDraft.forms.agent.lastProvider).toBe(AgentProvider.CLAUDE_CODE)
@@ -395,7 +395,7 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(true)
     const freshDraft = h.drafts.all().at(-1)!
     expect(freshDraft.forms.agent.workingDir).toBe('')
-    expect(freshDraft.forms.agent.scratch).toBe(true)
+    expect(freshDraft.scratch).toBe(true)
     expect(freshDraft.forms.agent.directoryChoice).toBe('selected')
     expect(freshDraft.forms.agent.lastProvider).toBe(AgentProvider.CODEX)
     h.dispose()

@@ -5,6 +5,7 @@ import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
 import ArrowUpRight from 'lucide-solid/icons/arrow-up-right'
+import Lock from 'lucide-solid/icons/lock'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
@@ -129,7 +130,7 @@ export const TabLauncher: Component<{
   const showVisibleHeading = () => isWelcomeScreen() || isOverlay()
   const headingText = () => {
     if (isWelcomeScreen())
-      return 'Start a Workspace'
+      return 'Start Working'
     if (draft.origin.forkId)
       return 'Fork Agent'
     if (draft.origin.parentTabId)
@@ -682,6 +683,12 @@ export const TabLauncher: Component<{
                   </Match>
                 </Switch>
               </fieldset>
+              <Show when={isWelcomeScreen()}>
+                <p class={css.newWorkspaceNote} data-testid="launcher-new-workspace-note">
+                  <Icon icon={Lock} size="xs" class={css.newWorkspaceNoteIcon} aria-hidden="true" />
+                  <span>Opens in a new workspace. It can use any folder or machine. Only your devices and Workers can read its title.</span>
+                </p>
+              </Show>
               <Show when={launcher.restorableDraft(draft)}>
                 {offer => (
                   <div class={css.restoreChipRow} data-testid="launcher-restore-draft">

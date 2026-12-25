@@ -3,7 +3,7 @@ title: "Cómo funciona LeapMux"
 description: "Los tres componentes de LeapMux, los términos de la documentación (Hub, Worker, Frontend, espacio de trabajo, tile, pestaña y checkout) y dónde están sus datos."
 type: docs
 weight: 4
-source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
+source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
 ---
 
 Esta página explica los componentes de LeapMux y los términos que usa el resto de la documentación. No necesita leerla para empezar: en un solo equipo, LeapMux ejecuta todos los componentes por usted.
@@ -47,7 +47,7 @@ Cuatro términos describen cómo se organiza su trabajo:
 
 | Término | Qué es | Cuándo termina |
 | --- | --- | --- |
-| Espacio de trabajo (workspace) | El contenedor de un trabajo concreto, con sus propias pestañas y su propia disposición. | Al archivarlo o eliminarlo. |
+| Espacio de trabajo (workspace) | El contenedor de un trabajo concreto, con sus propias pestañas y su propia disposición. Las pestañas pueden usar cualquier carpeta de cualquier máquina. | Al archivarlo o eliminarlo. |
 | Tile | Un área del centro con su propia barra de pestañas. Puede dividir el tile para ver varias pestañas a la vez. | Al cerrarlo. Sus pestañas pueden pasar a otro tile. |
 | Pestaña | Un agente, una terminal, una página web, un archivo, una imagen o un artefacto (artifact). El panel de uso y la lista de artefactos también son pestañas. | Al cerrarla. |
 | Checkout | Una carpeta con una copia de trabajo de un repositorio: su propia carpeta o un worktree de Git. Cada agente trabaja en un solo checkout. | Al eliminar la carpeta. Si cierra una pestaña, la carpeta se conserva, a menos que elija eliminar el worktree. |
@@ -61,14 +61,14 @@ Un espacio de trabajo pertenece a una sola cuenta. Los demás usuarios del mismo
 ## Dónde se guardan sus datos {#where-your-data-lives}
 
 - **En el Worker:** sus repositorios, las conversaciones con sus agentes, la salida de sus terminales y sus artefactos.
-- **En el Hub:** las cuentas, los títulos de los espacios de trabajo, las disposiciones y las preferencias.
+- **En el Hub:** las cuentas, las disposiciones y las preferencias. El Hub también almacena los títulos de sus espacios de trabajo, pero solo cifrados, por lo que no puede leerlos. Los dispositivos y los Workers de usted guardan la clave de los títulos.
 - **En el navegador o en la aplicación de escritorio:** una copia de los mensajes ya vistos, para que se abran con rapidez.
 
 Si usa LeapMux en un solo equipo, todos estos datos permanecen en él. La página [Cifrado y datos](/docs/security/encryption-and-data/) enumera todos los archivos y explica cómo los protege LeapMux.
 
 ## Qué protege el cifrado {#what-encryption-protects}
 
-El Frontend y el Worker cifran todo lo que se envían entre sí. El Hub retransmite los mensajes cifrados, por lo que un Hub que solo observa no puede leer sus chats, terminales ni archivos. Sin embargo, sí ve nombres y horas, como los títulos de sus espacios de trabajo. El Hub también comprueba quién es usted, de modo que el cifrado no ofrece protección frente a un Hub controlado por un atacante. La página [Modelo de confianza](/docs/security/trust-model/) indica los límites exactos.
+El Frontend y el Worker cifran todo lo que se envían entre sí. El Hub retransmite los mensajes cifrados, por lo que un Hub que solo observa no puede leer sus chats, terminales ni archivos. Tampoco puede leer los títulos de sus espacios de trabajo. Sin embargo, sí ve nombres y horas, como su nombre de usuario y la hora de cada mensaje. El Hub también comprueba quién es usted, de modo que el cifrado no ofrece protección frente a un Hub controlado por un atacante. La página [Modelo de confianza](/docs/security/trust-model/) indica los límites exactos.
 
 ## Qué se conserva tras un reinicio {#what-survives-a-restart}
 

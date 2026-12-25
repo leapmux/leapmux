@@ -74,6 +74,7 @@
  */
 import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
+import { METADATA_SEAL_KEY_SIZE } from '~/generated/contracts/wire'
 import { browserPrefBatchOpen } from './browserPrefBatch'
 import {
   applyKvPendingTransforms,
@@ -126,6 +127,8 @@ export type { KeyInvalidationChange, StorageWrite } from './browserStorageDb'
 export const KEY_BROWSER_PREFS = 'browser-prefs'
 export const KEY_MRU_AGENT_PROVIDERS = 'mru-agent-providers'
 export const KEY_MRU_LAUNCHER_MODELS = 'mru-launcher-models'
+/** The base branch that the user chose for a review, by checkout. See `~/stores/reviewBases`. */
+export const KEY_REVIEW_BASES = 'review-bases'
 export const KEY_KEY_PINS = 'key-pins'
 /**
  * The key pin store's removal revision: a counter that every pin removal
@@ -137,6 +140,12 @@ export const KEY_KEY_PINS = 'key-pins'
  * very check it exists to fail.
  */
 export const KEY_KEY_PINS_REMOVAL_REVISION = 'key-pins-removal-revision'
+/**
+ * The account metadata keys, which seal and open the workspace titles. The Hub never
+ * holds them. Read and changed only through `readAccountKeyring` and
+ * `updateAccountKeyring`.
+ */
+export const KEY_ACCOUNT_KEYRING = 'account-keyring'
 export const KEY_PREFERRED_EXTERNAL_APP = 'preferred-external-app'
 export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
@@ -386,6 +395,13 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: YEAR_MS,
     access: 'sync',
   },
+  // `sync`: each read of a branch review asks for the base inside a memo.
+  [KEY_REVIEW_BASES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
   // The worker key pin map. `async`: the pin gateway (readKeyPinState /
   // updateKeyPinState) reads and writes it in strict transactions -- no
   // mirror, no write-behind queue -- so a value a caller sees is a value that
@@ -411,6 +427,15 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: Number.POSITIVE_INFINITY,
     access: 'async',
     survivesDataDeletion: true,
+  },
+  // The account metadata keys. `async`, and only the keyring gateway reads and
+  // writes the row. Nonexpiring: a lost key locks the titles that it sealed. A
+  // deletion of the data takes it, because the key opens data of the user.
+  [KEY_ACCOUNT_KEYRING]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: Number.POSITIVE_INFINITY,
+    access: 'async',
   },
   // Last selected launch directory per Worker, keyed by `<workerId>`. `sync`
   // so `createWorkerDialogContext` and the launcher read it synchronously on
@@ -845,7 +870,7 @@ export type SyncLocalKey = ExactNamesOf<'sync'> | `${PrefixNamesOf<'sync'>}${str
 type PinGatewayName = typeof KEY_KEY_PINS | typeof KEY_KEY_PINS_REMOVAL_REVISION
 
 /** A name the ASYNCHRONOUS accessors take. See {@link SyncLocalKey}. */
-export type AsyncLocalKey = Exclude<ExactNamesOf<'async'>, PinGatewayName> | `${PrefixNamesOf<'async'>}${string}`
+export type AsyncLocalKey = Exclude<ExactNamesOf<'async'>, PinGatewayName | typeof KEY_ACCOUNT_KEYRING> | `${PrefixNamesOf<'async'>}${string}`
 
 /** Returns the TTL in ms for a registered localStorage name, or null if unknown. */
 export function getTtlForKey(name: string): number | null {
@@ -1223,7 +1248,9 @@ function resolveKey<S extends KeySpec>(
  * The PIN GATEWAY names get their own refusal first: their rows are read and
  * written only by `readKeyPinState` / `updateKeyPinState`, because those are
  * the paths that validate the record and commit atomically. A generic accessor
- * over a pin row would read a failed transaction as an empty pin map.
+ * over a pin row would read a failed transaction as an empty pin map. The row of
+ * the account keyring has the same rule, because a write through the queue can
+ * replace a new key with an old value.
  */
 function resolveLocalKey(name: string, access: KeyAccess): { key: string, ttl: number, spec: LocalKeySpec } {
   if (isPinGatewayName(name)) {
@@ -1231,6 +1258,8 @@ function resolveLocalKey(name: string, access: KeyAccess): { key: string, ttl: n
       `Storage key "${name}" holds key pins. Use readKeyPinState / updateKeyPinState.`,
     )
   }
+  if (name === KEY_ACCOUNT_KEYRING)
+    throw new Error(`Storage key "${name}" holds the account keys. Use readAccountKeyring / updateAccountKeyring.`)
   const resolved = resolveKey(name, LOCAL_INDEX)
   if (resolved.spec.access !== access) {
     const use = resolved.spec.access === 'sync'
@@ -2856,6 +2885,108 @@ export function sessionStorageClearForTests(): void {
     sessionStorage.clear()
   }
   catch { /* ignore errors */ }
+}
+
+// ---------------------------------------------------------------------------
+// The account keyring row
+// ---------------------------------------------------------------------------
+//
+// One row that every tab shares, read and changed in strict transactions, as the
+// pin rows are. The Hub decides which key is current, so a key that a tab created
+// must be on disk before the Hub hears of it, and no tab may lose the key of
+// another one. The write-behind queue gives neither.
+
+/** One account metadata key as the browser stores it. */
+export interface StoredAccountKey {
+  epoch: number
+  material: Uint8Array
+}
+
+export interface AccountKeyringRow {
+  keys: StoredAccountKey[]
+  /** The fingerprint of the head at the last download of the Recovery Key. */
+  downloadedFingerprint?: string
+}
+
+export class CorruptAccountKeyringError extends Error {
+  constructor() {
+    super('The stored keys of your workspace titles are damaged.')
+    this.name = 'CorruptAccountKeyringError'
+  }
+}
+
+export class AccountDataDeletedError extends Error {
+  constructor() {
+    super('The data of this account was deleted from this browser.')
+    this.name = 'AccountDataDeletedError'
+  }
+}
+
+function isAccountKeyringRow(value: unknown): value is AccountKeyringRow {
+  if (typeof value !== 'object' || value === null || !('keys' in value) || !Array.isArray(value.keys))
+    return false
+  if ('downloadedFingerprint' in value && typeof value.downloadedFingerprint !== 'string')
+    return false
+  return value.keys.every((key: unknown) =>
+    typeof key === 'object' && key !== null
+    && 'epoch' in key && typeof key.epoch === 'number' && Number.isSafeInteger(key.epoch) && key.epoch > 0
+    && 'material' in key && key.material instanceof Uint8Array && key.material.length === METADATA_SEAL_KEY_SIZE)
+}
+
+function parseAccountKeyring(row: KvRow | undefined): AccountKeyringRow {
+  if (row === undefined)
+    return { keys: [] }
+  if (!isAccountKeyringRow(row.v))
+    throw new CorruptAccountKeyringError()
+  return row.v
+}
+
+/**
+ * Read the keyring of `account`. A missing row is an empty keyring. It rejects when
+ * storage cannot answer or the row is damaged, because a caller that took either one
+ * for "no keys" would create a key that nobody needs.
+ */
+export async function readAccountKeyring(account: StorageAccount): Promise<AccountKeyringRow> {
+  const { key, spec } = resolveKey(KEY_ACCOUNT_KEYRING, LOCAL_INDEX, account)
+  if (isDeleted(key, spec))
+    return { keys: [] }
+  return parseAccountKeyring(await readKvRowStrict(key))
+}
+
+/**
+ * Change the keyring of `account` in one transaction, and resolve the committed row.
+ * `change` returns the next row, or the row that it received when nothing changes. It
+ * must not wait for anything (see `updateKvTransaction`).
+ *
+ * It refuses the write after somebody deleted the data of the account, in this tab or
+ * in another one, as the fence of the write queue does.
+ */
+export async function updateAccountKeyring(
+  account: StorageAccount,
+  change: (row: AccountKeyringRow) => AccountKeyringRow,
+): Promise<AccountKeyringRow> {
+  const { key, spec } = resolveKey(KEY_ACCOUNT_KEYRING, LOCAL_INDEX, account)
+  if (isDeleted(key, spec))
+    throw new AccountDataDeletedError()
+  const generation = loadedGenerations.get(account)
+  const marker = generation === undefined
+    ? undefined
+    : deletedGenerationKey(account, generation)
+  const { row, refused } = await updateKvTransaction(async (tx) => {
+    if (marker !== undefined && await tx.get(marker) !== undefined)
+      return { row: undefined, refused: true }
+    const current = parseAccountKeyring(await tx.get(key))
+    const next = change(current)
+    if (next !== current)
+      await tx.put({ k: key, v: next, e: Number.POSITIVE_INFINITY })
+    return { row: next, refused: false }
+  })
+  if (refused || row === undefined) {
+    if (marker !== undefined)
+      noticeDeletedGeneration(marker)
+    throw new AccountDataDeletedError()
+  }
+  return row
 }
 
 // ---------------------------------------------------------------------------

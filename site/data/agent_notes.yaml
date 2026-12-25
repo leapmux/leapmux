@@ -203,7 +203,7 @@ grok-build:
     - title: Trust
       text: >-
         Grok Build loads the instructions, the MCP servers, and the hooks of a repository only when you
-        trust it. LeapMux shows this question with the answers **Trust this workspace** and **Do not
+        trust it. LeapMux shows this question with the answers **Trust this working folder** and **Do not
         trust**.
     - title: Updates
       text: >-

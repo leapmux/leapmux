@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/leapmux/leapmux/internal/util/unifieddiff"
 )
 
 // File status values reported in SkillFileDiff.Status.
@@ -329,9 +331,9 @@ func (opts DiffOptions) fileDiff(path, status, from, to, oldText, newText string
 		return file
 	}
 	if opts.ReviewPreview {
-		file.Diff, file.Truncated = ReviewUnifiedDiff(from, to, oldText, newText)
+		file.Diff, file.Truncated = unifieddiff.ReviewUnifiedDiff(from, to, oldText, newText)
 	} else {
-		file.Diff = UnifiedDiff(from, to, oldText, newText)
+		file.Diff = unifieddiff.UnifiedDiff(from, to, oldText, newText)
 	}
 	return file
 }

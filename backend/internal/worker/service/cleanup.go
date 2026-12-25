@@ -26,7 +26,8 @@ const (
 // StartCleanupLoop starts a background goroutine that periodically
 // hard-deletes the agents, the terminals and the worktrees that have been
 // closed or deleted for longer than the retention period, expired unreferenced
-// artifacts, and the rows of the queued inputs that someone removed longer than
+// artifacts, the attention rows of tabs that are not open, and the rows of the
+// queued inputs that someone removed longer than
 // inputqueue.RemovedInputRetention ago. A random jitter of up to
 // cleanupJitter is added before each run. The returned channel closes after
 // the loop stops.
@@ -99,6 +100,14 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 	})
 	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return deleteClosedTerminalsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
+	// No retention: a closed tab never needs attention again. The close clears the
+	// row itself, unless the Worker stops between the two.
+	cleanupStep(ctx, "attention of closed tabs", func() (sql.Result, error) {
+		return queries.DeleteClosedTabAttention(ctx, db.DeleteClosedTabAttentionParams{
+			AgentTabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
+			TerminalTabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+		})
+	})
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.
 	cleanupStep(ctx, "removed agent inputs", func() (sql.Result, error) { return inputs.PurgeRemoved(ctx) })
@@ -137,6 +146,7 @@ func deleteClosedTerminalsBefore(ctx context.Context, queries *db.Queries, cutof
 		Cutoff: cutoff, TabType: int64(leapmuxv1.TabType_TAB_TYPE_TERMINAL), CancelRequestedState: creationCancelRequested,
 	})
 }
+
 func cleanupStep(ctx context.Context, name string, fn func() (sql.Result, error)) {
 	var total int64
 

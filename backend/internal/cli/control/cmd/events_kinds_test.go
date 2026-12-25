@@ -53,7 +53,7 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 func TestEventKinds_TheTableHoldsEveryKindThatTheStreamPrints(t *testing.T) {
 	t.Parallel()
 	printed := []string{
-		kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceDeleted,
+		kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceArchived, kindWorkspaceUnarchived, kindWorkspaceDeleted,
 		kindTabOpened, kindTabClosed, kindTabMoved, kindTabRenamed, kindTabStatus,
 		kindAgentActivity, kindAgentStatus, kindAgentTurnEnd, kindAgentRequest, kindAgentRequestEnded,
 		kindAgentTodos, kindAgentBackgroundTasks, kindAgentGoal, kindAgentQueue,
@@ -137,6 +137,8 @@ func TestKindFlagValues_ListsTheFamiliesThenTheKinds(t *testing.T) {
 
 func TestEventKinds_ReplayJournalCapabilities(t *testing.T) {
 	liveOnly := map[string]bool{
+		kindWorkspaceArchived:   true,
+		kindWorkspaceUnarchived: true,
 		kindTabRenamed:          true,
 		kindTabStatus:           true,
 		kindAgentGoal:           true,

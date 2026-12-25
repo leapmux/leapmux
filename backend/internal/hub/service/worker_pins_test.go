@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -87,9 +88,9 @@ func TestPinReservation(t *testing.T) {
 
 	wsSvc := NewWorkspaceService(st, nil)
 	principal := &auth.UserInfo{ID: owner, Scopes: authscope.UnscopedGrant()}
-	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, principal), &pb.CreateWorkspaceRequest{Title: "project"})
+	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, principal), sealtest.CreateWorkspaceRequest(t, principal.ID.String(), "project"))
 	require.NoError(t, err)
-	ws := created.GetWorkspaceId()
+	ws := created.GetWorkspace().GetId()
 
 	clock := testutil.NewQuartzMock(t)
 	broadcaster := syncbus.NewMemoryBroadcaster()
@@ -282,6 +283,10 @@ func TestWorkspaceMutationRefusesZeroOwner(t *testing.T) {
 		ExpectedArchiveState: pb.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
 	})
 	require.Error(t, err)
-	_, err = svc.replayCreation(ctx, store.WorkspaceCreationRequest{RequestID: id.Generate()})
+	_, err = svc.createdWorkspace(ctx, ws, userid.UserID{})
+	require.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err), "a zero caller owns no workspace")
+	_, err = svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, owner.ID, ws, "hijacked", 1))
+	require.Error(t, err)
+	_, err = svc.SetWorkspacePinned(ctx, &pb.SetWorkspacePinnedRequest{WorkspaceId: ws, Pinned: true})
 	require.Error(t, err)
 }

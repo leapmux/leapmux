@@ -1,15 +1,14 @@
 import type { ControlRequest } from '~/stores/control.store'
 import type { AgentTab, TerminalTab } from '~/stores/tab.types'
-import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { buildAttentionQueue } from './attentionQueue'
+import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
+import { buildAttentionQueue, permissionSubject } from './attentionQueue'
 
 const repoGitStore = createRepoGitStore()
 
@@ -18,7 +17,7 @@ beforeEach(() => {
 })
 
 function makeWorkspace(id: string, title: string) {
-  return create(WorkspaceSchema, { id, title })
+  return titledWorkspace(id, title)
 }
 
 function makeAgent(overrides: Partial<AgentTab> & { id: string }): AgentTab {
@@ -115,6 +114,7 @@ describe('buildAttentionQueue', () => {
     }
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [
@@ -174,6 +174,7 @@ describe('buildAttentionQueue', () => {
       }),
     ]
     const queue = (requests: ControlRequest[]) => buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => tabs,
@@ -220,6 +221,7 @@ describe('buildAttentionQueue', () => {
     }
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [ackedRemotely, pendingLocalAck, newerThanPending],
@@ -263,6 +265,7 @@ describe('buildAttentionQueue', () => {
     })
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [
@@ -323,6 +326,7 @@ describe('buildAttentionQueue', () => {
     })
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [live, archived],
       isWorkspaceArchived: id => id === 'ws-arch',
       getTabsForWorkspace: id => id === 'ws-live'
@@ -372,6 +376,7 @@ describe('buildAttentionQueue', () => {
     })
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [gitAgent, dirTerm],
@@ -393,10 +398,23 @@ describe('buildAttentionQueue', () => {
       ['a-git', 'Failed to start', 'Work · app · feat/ux'],
       ['t-dir', 'New output', 'Work · ~/scripts'],
     ])
+
+    const titled = (title: string) => buildAttentionQueue({
+      titleOf: fakeTitleOf,
+      workspaces: [makeWorkspace('ws-1', title)],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => [gitAgent],
+      getControlRequests: () => [],
+      repoGitStore,
+    }).map(i => i.subtitle)
+    // A title that already says the branch or the repository shows it once.
+    expect(titled('feat/ux')).toEqual(['feat/ux · app'])
+    expect(titled('app')).toEqual(['app · feat/ux'])
   })
 
   it('handles empty input, zero exit code, elicitation/dialog prompts, and pendingCount', () => {
     expect(buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [],
@@ -451,6 +469,7 @@ describe('buildAttentionQueue', () => {
     }
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [
@@ -489,6 +508,7 @@ describe('buildAttentionQueue', () => {
     })
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [exited],
@@ -519,6 +539,7 @@ describe('buildAttentionQueue', () => {
     })
 
     const items = buildAttentionQueue({
+      titleOf: fakeTitleOf,
       workspaces: [ws],
       isWorkspaceArchived: () => false,
       getTabsForWorkspace: () => [floatingError, floatingAction],
@@ -532,5 +553,40 @@ describe('buildAttentionQueue', () => {
     })
 
     expect(items.map(i => i.tab.id)).toEqual(['a-float-act'])
+  })
+
+  it('gives the request that the entry shows, and hides a snoozed tab of each tier until its time', () => {
+    const asked = makeControlRequest({ requestId: 'r1', agentId: 'asks' })
+    const tabs = [
+      makeAgent({ id: 'asks', attentionSeq: 2n, attentionSnoozedUntilMs: 1000n }),
+      makeAgent({ id: 'ready', attentionSeq: 1n, attentionKind: TabAttentionKind.COMPLETED, attentionSnoozedUntilMs: 2000n }),
+      makeAgent({ id: 'error', attentionSeq: 1n, attentionKind: TabAttentionKind.ERROR }),
+    ]
+    const entriesAt = (now: number) => buildAttentionQueue({
+      titleOf: fakeTitleOf,
+      workspaces: [makeWorkspace('ws-1', 'Backend')],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => tabs,
+      getControlRequests: id => id === 'asks'
+        ? [asked]
+        : [],
+      repoGitStore,
+      now,
+    }).map(({ tab, request }) => [tab.id, request?.requestId])
+    expect(entriesAt(999)).toEqual([['error', undefined]])
+    expect(entriesAt(1000)).toEqual([['asks', 'r1'], ['error', undefined]])
+    expect(entriesAt(2000)).toEqual([['asks', 'r1'], ['error', undefined], ['ready', undefined]])
+  })
+})
+
+describe('permissionSubject', () => {
+  it.each([
+    ['the command', { command: ' npm test\n', input: { file_path: '/a' }, text: 'x' }, 'npm test'],
+    ['the path of the arguments', { input: { content: 'x', file_path: '/repo/a.ts' }, text: 'x' }, '/repo/a.ts'],
+    ['another name of a path', { input: { file_path: '', notebook_path: '/repo/a.ipynb' } }, '/repo/a.ipynb'],
+    ['the text', { input: 'not an object', text: 'Deploy the site.' }, 'Deploy the site.'],
+    ['nothing', { input: { path: 7 } }, ''],
+  ])('gives %s', (_, permission, subject) => {
+    expect(permissionSubject({ options: [], ...permission })).toBe(subject)
   })
 })

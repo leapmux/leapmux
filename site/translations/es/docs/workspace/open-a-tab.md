@@ -3,7 +3,7 @@ title: "Abrir una pestaña"
 description: "Abra un agente, una terminal o una página web en una pestaña nueva: use el lanzador, elija la carpeta, agrupe pestañas y recupere un borrador."
 type: docs
 weight: 2
-source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
+source_blob: fec6bd0aad45166545e917a90e7c5a806fd40723
 ---
 
 Un agente, una terminal o una página web nuevos se inician en su propia pestaña. Esta página muestra cómo abrir una pestaña, en qué carpeta se inicia y cómo mantener una pestaña auxiliar debajo de su pestaña padre.
@@ -63,7 +63,7 @@ Para cambiar el grupo de una pestaña abierta, use el mismo menú:
 - **Change Tab Parent…** selecciona otra pestaña padre.
 - **Move to Top Level** separa la pestaña de su pestaña padre.
 
-Solo un agente o una terminal puede ser una pestaña padre. Un agente hijo no emite el sonido de fin de turno. Sus solicitudes y sus errores siguen apareciendo en la [lista de novedades](/docs/workspace/workspaces/#see-which-tabs-need-you). Cuando mueve una pestaña hija a otro espacio de trabajo sin su pestaña padre, la pestaña hija se convierte en una pestaña de nivel superior.
+Solo un agente o una terminal puede ser una pestaña padre. Un agente hijo no emite el sonido de fin de turno. Sus solicitudes y sus errores siguen apareciendo en la [lista de novedades](/docs/workspace/attention/). Cuando mueve una pestaña hija a otro espacio de trabajo sin su pestaña padre, la pestaña hija se convierte en una pestaña de nivel superior.
 
 Cuando cierra una pestaña padre, LeapMux también cierra todas sus pestañas hijas. El cuadro de diálogo **Close Tabs** las enumera antes, junto con el trabajo que se detiene. Para mantener abierta una pestaña hija, muévala al nivel superior antes de cerrar la pestaña padre.
 

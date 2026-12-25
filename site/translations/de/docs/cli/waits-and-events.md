@@ -3,7 +3,7 @@ title: "Auf Agents, Terminals und Ereignisse warten"
 description: "Setzen Sie ein Skript fort, wenn ein Agent antwortet, etwas fragt oder fertig ist, ein Terminalbefehl endet oder ein Ereignis in Ihren Workspaces eintritt."
 type: docs
 weight: 3
-source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
+source_blob: eb3641255f619efecda3ebdbd4c56364c3851453
 ---
 
 Ein Skript muss oft warten: auf die Antwort eines Agents, auf das Ende eines Builds oder auf eine Frage. Die Befehle auf dieser Seite warten ohne eine Schleife mit `sleep`, weil LeapMux dem Befehl mitteilt, wenn etwas geschieht.
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` wählt Ereignisse nach ihrem Namen aus oder eine ganze Gruppe wie `agent` oder `terminal`. [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) führt alle auf.
-- `--workspace` oder `--tab` beschränkt die Ereignisse auf einen einzelnen Workspace oder Tab.
+- `--workspace` beschränkt die Ereignisse auf einen einzelnen Workspace, der auch archiviert sein kann. `--tab` beschränkt sie auf einen einzelnen Tab.
 - `--limit 1` beendet den Befehl nach dem ersten Ereignis, das `--kind` auswählt, und `--timeout` beendet ihn nach einer bestimmten Zeit.
 - `--json` gibt für jedes Ereignis eine Zeile JSON aus. Die Felder stehen in `.data`, zum Beispiel `.data.kind`, `.data.tab_id` und `.data.summary`.
 - Ereignisse mit einem Namen wie `stream.ready` oder `stream.gap` betreffen die Verbindung selbst. Mit `--kind` gehen sie an die Standardfehlerausgabe, sodass Ihr Skript nur die Ereignisse liest, die es ausgewählt hat.

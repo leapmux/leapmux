@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/coder/quartz"
@@ -49,6 +50,29 @@ type layoutPageConsumer struct {
 	replayHigh int64
 	dirty      bool
 	persist    func(*eventHistoryPosition) error
+	// currentTitles returns the title that each workspace has now, and omits a
+	// workspace that is gone or that the Hub did not return. The journal of the Hub
+	// stores no title, because the Hub cannot read one.
+	currentTitles func(ids []string) map[string]string
+}
+
+// titlesOf reads the titles that the workspace records of a page need, all at once.
+func (c *layoutPageConsumer) titlesOf(records []*leapmuxv1.LayoutEventRecord) map[string]string {
+	var ids []string
+	for _, record := range records {
+		workspace := record.GetFact().GetWorkspace()
+		switch workspace.GetOperation() {
+		case leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME:
+			if id := workspace.GetWorkspaceId(); !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		case leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_UNSPECIFIED:
+		}
+	}
+	if len(ids) == 0 || c.currentTitles == nil {
+		return nil
+	}
+	return c.currentTitles(ids)
 }
 
 func (c *layoutPageConsumer) nowClock() quartz.Clock {
@@ -127,9 +151,10 @@ func (c *layoutPageConsumer) consumePage(page *leapmuxv1.ReadLayoutEventsRespons
 		}
 		return false, false, nil
 	}
+	titles := c.titlesOf(page.GetRecords())
 	for _, record := range page.GetRecords() {
 		sequence := record.GetSequence()
-		event, ok := retainedLayoutEvent(record.GetFact(), c.filter)
+		event, ok := retainedLayoutEvent(record.GetFact(), c.filter, titles)
 		if !ok || sequence <= after || sequence > scanned || len(record.GetCursor()) == 0 {
 			return false, false, inconsistentLayoutPage()
 		}
@@ -173,8 +198,10 @@ type layoutEventReplay struct {
 	kinds     []string
 	state     *eventCheckpoint
 	save      func(*eventCheckpoint) error
-	ready     bool
-	consumer  *layoutPageConsumer
+	// currentTitles is layoutPageConsumer.currentTitles.
+	currentTitles func(ids []string) map[string]string
+	ready         bool
+	consumer      *layoutPageConsumer
 }
 
 func (s *session) runLayoutCheckpointedEvents(ctx context.Context, clock quartz.Clock, opts eventsOptions) error {
@@ -210,6 +237,9 @@ func (s *session) runLayoutCheckpointedEvents(ctx context.Context, clock quartz.
 		kinds:     kinds,
 		state:     state,
 		save:      checkpoint.save,
+		currentTitles: func(ids []string) map[string]string {
+			return currentWorkspaceTitles(ctx, s.c, ids)
+		},
 	}
 	return replay.run(ctx, s)
 }
@@ -432,12 +462,13 @@ func (r *layoutEventReplay) acceptPage(page *leapmuxv1.ReadLayoutEventsResponse)
 		}
 		r.ready = true
 		r.consumer = &layoutPageConsumer{
-			workspace:  r.workspace,
-			filter:     r.opts.filter,
-			printer:    r.printer,
-			clock:      r.nowClock(),
-			position:   pos,
-			replayHigh: high,
+			workspace:     r.workspace,
+			filter:        r.opts.filter,
+			printer:       r.printer,
+			clock:         r.nowClock(),
+			position:      pos,
+			replayHigh:    high,
+			currentTitles: r.currentTitles,
 			persist: func(nextPos *eventHistoryPosition) error {
 				layoutCopy := *r.state.Layout
 				layoutCopy.Position = &eventHistoryPosition{
@@ -481,7 +512,9 @@ func inconsistentLayoutPage() error {
 	return cli.Wrap(cli.CodeInternal, errInvalidLayoutHistory, "")
 }
 
-func retainedLayoutEvent(fact *leapmuxv1.LayoutEventFact, filter kindFilter) (streamEvent, bool) {
+// retainedLayoutEvent converts one record of the journal. titles holds the titles that the
+// workspaces have now. A workspace that is gone has none, so its id stands in the text.
+func retainedLayoutEvent(fact *leapmuxv1.LayoutEventFact, filter kindFilter, titles map[string]string) (streamEvent, bool) {
 	if fact.GetLoss() != nil {
 		return streamEvent{
 			Kind:      kindStreamGap,
@@ -492,12 +525,16 @@ func retainedLayoutEvent(fact *leapmuxv1.LayoutEventFact, filter kindFilter) (st
 		}, true
 	}
 	if workspace := fact.GetWorkspace(); workspace != nil {
-		event := streamEvent{WorkspaceID: workspace.GetWorkspaceId(), Title: workspace.GetTitle()}
+		event := streamEvent{WorkspaceID: workspace.GetWorkspaceId(), Title: titles[workspace.GetWorkspaceId()]}
+		shown := event.WorkspaceID
+		if event.Title != "" {
+			shown = fmt.Sprintf("%q", event.Title)
+		}
 		switch workspace.GetOperation() {
 		case leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE:
-			event.Kind, event.Summary = kindWorkspaceCreated, fmt.Sprintf("%q", event.Title)
+			event.Kind, event.Summary = kindWorkspaceCreated, shown
 		case leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME:
-			event.Kind, event.Summary = kindWorkspaceRenamed, fmt.Sprintf("to %q", event.Title)
+			event.Kind, event.Summary = kindWorkspaceRenamed, "now "+shown
 		case leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE:
 			event.Kind, event.Summary = kindWorkspaceDeleted, "deleted"
 		case leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_UNSPECIFIED:

@@ -1,14 +1,14 @@
 import type { WorkspaceSortKey, WorkspaceSortOrder } from './workspaceSort'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { describe, expect, it } from 'vitest'
-import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import {
   canReorderWithin,
   DEFAULT_WORKSPACE_SORT_ORDER,
   filterWorkspaces,
   parseWorkspaceSortOrder,
+  pinnedFirst,
   sortDirectionLabel,
   sortKeyLabel,
   sortWorkspaces,
@@ -18,15 +18,9 @@ import {
 
 /** A workspace; an empty `createdAt` leaves the timestamp absent, as a hub that reported none would. */
 function ws(id: string, title: string, createdAt = ''): Workspace {
-  return create(WorkspaceSchema, {
-    id,
-    title,
-    ...(createdAt
-      ? {
-          createdAt: timestampFromMs(Date.parse(createdAt)),
-        }
-      : {}),
-  })
+  return titledWorkspace(id, title, createdAt
+    ? { createdAt: timestampFromMs(Date.parse(createdAt)) }
+    : {})
 }
 
 function order(key: WorkspaceSortKey, direction: 'asc' | 'desc' = 'asc'): WorkspaceSortOrder {
@@ -104,30 +98,30 @@ describe('sortWorkspaces', () => {
   it('leaves the manual order untouched, in either direction', () => {
     // That order IS the lexorank the caller already assembled; re-deriving it
     // would be a second answer to what the model says.
-    expect(ids(sortWorkspaces(list, order('manual'), NO_RECENCY))).toEqual(['c', 'a', 'b'])
-    expect(ids(sortWorkspaces(list, order('manual', 'desc'), NO_RECENCY))).toEqual(['c', 'a', 'b'])
+    expect(ids(sortWorkspaces(list, order('manual'), NO_RECENCY, fakeTitleOf))).toEqual(['c', 'a', 'b'])
+    expect(ids(sortWorkspaces(list, order('manual', 'desc'), NO_RECENCY, fakeTitleOf))).toEqual(['c', 'a', 'b'])
   })
 
   it('does not mutate its input', () => {
     const input = [...list]
-    sortWorkspaces(input, order('name'), NO_RECENCY)
+    sortWorkspaces(input, order('name'), NO_RECENCY, fakeTitleOf)
     expect(ids(input)).toEqual(['c', 'a', 'b'])
   })
 
   it('sorts by name, case-insensitively, in both directions', () => {
-    expect(ids(sortWorkspaces(list, order('name'), NO_RECENCY))).toEqual(['a', 'b', 'c'])
-    expect(ids(sortWorkspaces(list, order('name', 'desc'), NO_RECENCY))).toEqual(['c', 'b', 'a'])
+    expect(ids(sortWorkspaces(list, order('name'), NO_RECENCY, fakeTitleOf))).toEqual(['a', 'b', 'c'])
+    expect(ids(sortWorkspaces(list, order('name', 'desc'), NO_RECENCY, fakeTitleOf))).toEqual(['c', 'b', 'a'])
   })
 
   it('sorts by creation in both directions', () => {
-    expect(ids(sortWorkspaces(list, order('created'), NO_RECENCY))).toEqual(['a', 'b', 'c'])
-    expect(ids(sortWorkspaces(list, order('created', 'desc'), NO_RECENCY))).toEqual(['c', 'b', 'a'])
+    expect(ids(sortWorkspaces(list, order('created'), NO_RECENCY, fakeTitleOf))).toEqual(['a', 'b', 'c'])
+    expect(ids(sortWorkspaces(list, order('created', 'desc'), NO_RECENCY, fakeTitleOf))).toEqual(['c', 'b', 'a'])
   })
 
   it('sorts by recency in both directions', () => {
     const recency = (id: string) => ({ a: 3, b: 1, c: 2 })[id]
-    expect(ids(sortWorkspaces(list, order('recent'), recency))).toEqual(['b', 'c', 'a'])
-    expect(ids(sortWorkspaces(list, order('recent', 'desc'), recency))).toEqual(['a', 'c', 'b'])
+    expect(ids(sortWorkspaces(list, order('recent'), recency, fakeTitleOf))).toEqual(['b', 'c', 'a'])
+    expect(ids(sortWorkspaces(list, order('recent', 'desc'), recency, fakeTitleOf))).toEqual(['a', 'c', 'b'])
   })
 
   it('pins a workspace with NO recency last under both directions', () => {
@@ -137,13 +131,13 @@ describe('sortWorkspaces', () => {
     const recency = (id: string) => (id === 'b'
       ? undefined
       : 1)
-    expect(ids(sortWorkspaces(list, order('recent'), recency)).at(-1)).toBe('b')
-    expect(ids(sortWorkspaces(list, order('recent', 'desc'), recency)).at(-1)).toBe('b')
+    expect(ids(sortWorkspaces(list, order('recent'), recency, fakeTitleOf)).at(-1)).toBe('b')
+    expect(ids(sortWorkspaces(list, order('recent', 'desc'), recency, fakeTitleOf)).at(-1)).toBe('b')
   })
 
   it('breaks a recency tie by title, so the order is total', () => {
     const recency = () => 5
-    expect(ids(sortWorkspaces(list, order('recent'), recency))).toEqual(['a', 'b', 'c'])
+    expect(ids(sortWorkspaces(list, order('recent'), recency, fakeTitleOf))).toEqual(['a', 'b', 'c'])
   })
 
   it('breaks a creation tie by title', () => {
@@ -151,7 +145,7 @@ describe('sortWorkspaces', () => {
       ws('c', 'Charlie', '2026-01-01'),
       ws('a', 'alpha', '2026-01-01'),
     ]
-    expect(ids(sortWorkspaces(tied, order('created'), NO_RECENCY))).toEqual(['a', 'c'])
+    expect(ids(sortWorkspaces(tied, order('created'), NO_RECENCY, fakeTitleOf))).toEqual(['a', 'c'])
   })
 
   // A timestamp at the epoch reads as zero milliseconds. Zero is a reported
@@ -161,8 +155,8 @@ describe('sortWorkspaces', () => {
       ws('a', 'alpha'),
       ws('b', 'Bravo', '1970-01-01T00:00:00Z'),
     ]
-    expect(ids(sortWorkspaces(partial, order('created'), NO_RECENCY))).toEqual(['b', 'a'])
-    expect(ids(sortWorkspaces(partial, order('created', 'desc'), NO_RECENCY))).toEqual(['b', 'a'])
+    expect(ids(sortWorkspaces(partial, order('created'), NO_RECENCY, fakeTitleOf))).toEqual(['b', 'a'])
+    expect(ids(sortWorkspaces(partial, order('created', 'desc'), NO_RECENCY, fakeTitleOf))).toEqual(['b', 'a'])
   })
 
   // The compare is chronological, not lexicographic, so the time of day and a
@@ -173,8 +167,8 @@ describe('sortWorkspaces', () => {
       ws('earlier', 'bravo', '2026-01-01T09:00:00Z'),
       ws('before-epoch', 'charlie', '1969-12-31T23:59:59Z'),
     ]
-    expect(ids(sortWorkspaces(times, order('created'), NO_RECENCY))).toEqual(['before-epoch', 'earlier', 'later'])
-    expect(ids(sortWorkspaces(times, order('created', 'desc'), NO_RECENCY))).toEqual(['later', 'earlier', 'before-epoch'])
+    expect(ids(sortWorkspaces(times, order('created'), NO_RECENCY, fakeTitleOf))).toEqual(['before-epoch', 'earlier', 'later'])
+    expect(ids(sortWorkspaces(times, order('created', 'desc'), NO_RECENCY, fakeTitleOf))).toEqual(['later', 'earlier', 'before-epoch'])
   })
 
   it('pins a workspace with no creation time last', () => {
@@ -182,15 +176,15 @@ describe('sortWorkspaces', () => {
       ws('a', 'alpha'),
       ws('b', 'Bravo', '2026-01-01'),
     ]
-    expect(ids(sortWorkspaces(partial, order('created'), NO_RECENCY))).toEqual(['b', 'a'])
-    expect(ids(sortWorkspaces(partial, order('created', 'desc'), NO_RECENCY))).toEqual(['b', 'a'])
+    expect(ids(sortWorkspaces(partial, order('created'), NO_RECENCY, fakeTitleOf))).toEqual(['b', 'a'])
+    expect(ids(sortWorkspaces(partial, order('created', 'desc'), NO_RECENCY, fakeTitleOf))).toEqual(['b', 'a'])
   })
 
   it('handles an empty list and a single entry', () => {
-    expect(sortWorkspaces([], order('name'), NO_RECENCY)).toEqual([])
+    expect(sortWorkspaces([], order('name'), NO_RECENCY, fakeTitleOf)).toEqual([])
     expect(ids(sortWorkspaces([
       ws('a', 'alpha'),
-    ], order('recent'), NO_RECENCY))).toEqual(['a'])
+    ], order('recent'), NO_RECENCY, fakeTitleOf))).toEqual(['a'])
   })
 
   it('sorts an untitled workspace without throwing', () => {
@@ -198,7 +192,7 @@ describe('sortWorkspaces', () => {
       ws('b', ''),
       ws('a', 'alpha'),
     ]
-    expect(ids(sortWorkspaces(untitled, order('name'), NO_RECENCY))).toEqual(['b', 'a'])
+    expect(ids(sortWorkspaces(untitled, order('name'), NO_RECENCY, fakeTitleOf))).toEqual(['b', 'a'])
   })
 })
 
@@ -210,25 +204,25 @@ describe('filterWorkspaces', () => {
   ]
 
   it('keeps everything for an empty query', () => {
-    expect(ids(filterWorkspaces(list, ''))).toEqual(['a', 'b', 'c'])
-    expect(ids(filterWorkspaces(list, '   '))).toEqual(['a', 'b', 'c'])
+    expect(ids(filterWorkspaces(list, '', fakeTitleOf))).toEqual(['a', 'b', 'c'])
+    expect(ids(filterWorkspaces(list, '   ', fakeTitleOf))).toEqual(['a', 'b', 'c'])
   })
 
   it('matches a substring, case-insensitively', () => {
-    expect(ids(filterWorkspaces(list, 'AMBER'))).toEqual(['a', 'c'])
+    expect(ids(filterWorkspaces(list, 'AMBER', fakeTitleOf))).toEqual(['a', 'c'])
   })
 
   it('trims the query', () => {
-    expect(ids(filterWorkspaces(list, '  bear  '))).toEqual(['b'])
+    expect(ids(filterWorkspaces(list, '  bear  ', fakeTitleOf))).toEqual(['b'])
   })
 
   it('answers empty when nothing matches', () => {
-    expect(filterWorkspaces(list, 'zzz')).toEqual([])
+    expect(filterWorkspaces(list, 'zzz', fakeTitleOf)).toEqual([])
   })
 
   it('does not mutate its input', () => {
     const input = [...list]
-    filterWorkspaces(input, 'amber')
+    filterWorkspaces(input, 'amber', fakeTitleOf)
     expect(ids(input)).toEqual(['a', 'b', 'c'])
   })
 })
@@ -273,22 +267,38 @@ describe('the identity paths return the input itself', () => {
   ]
 
   it('returns the same array from sortWorkspaces under the manual order', () => {
-    expect(sortWorkspaces(list, { key: 'manual', direction: 'asc' }, () => undefined)).toBe(list)
+    expect(sortWorkspaces(list, { key: 'manual', direction: 'asc' }, () => undefined, fakeTitleOf)).toBe(list)
   })
 
   it('returns the same array from filterWorkspaces for an empty query', () => {
-    expect(filterWorkspaces(list, '')).toBe(list)
-    expect(filterWorkspaces(list, '   ')).toBe(list)
+    expect(filterWorkspaces(list, '', fakeTitleOf)).toBe(list)
+    expect(filterWorkspaces(list, '   ', fakeTitleOf)).toBe(list)
   })
 
   it('still returns a NEW array whenever it does work', () => {
-    expect(sortWorkspaces(list, { key: 'name', direction: 'asc' }, () => undefined)).not.toBe(list)
-    expect(filterWorkspaces(list, 'alpha')).not.toBe(list)
+    expect(sortWorkspaces(list, { key: 'name', direction: 'asc' }, () => undefined, fakeTitleOf)).not.toBe(list)
+    expect(filterWorkspaces(list, 'alpha', fakeTitleOf)).not.toBe(list)
   })
 
   it('never mutates the input', () => {
     const before = list.map(w => w.id)
-    sortWorkspaces(list, { key: 'name', direction: 'desc' }, () => undefined)
+    sortWorkspaces(list, { key: 'name', direction: 'desc' }, () => undefined, fakeTitleOf)
     expect(list.map(w => w.id)).toEqual(before)
+  })
+})
+
+describe('pinnedFirst', () => {
+  const pinned = (id: string) => titledWorkspace(id, id, { pinned: true })
+
+  it('puts the pinned workspaces first, and keeps the order of both groups', () => {
+    const list = [ws('a', 'a'), pinned('b'), ws('c', 'c'), pinned('d')]
+    expect(ids(pinnedFirst(list))).toEqual(['b', 'd', 'a', 'c'])
+    expect(ids(list)).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('returns the input itself when nothing is pinned', () => {
+    const list = [ws('a', 'a')]
+    expect(pinnedFirst(list)).toBe(list)
+    expect(pinnedFirst([])).toEqual([])
   })
 })

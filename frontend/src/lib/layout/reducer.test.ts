@@ -835,7 +835,19 @@ describe('applyLayoutCommand', () => {
     }))!
     // The Hub rejects an unknown diff base, so the speculative state keeps its value.
     expect(setDiffBase(-1)).toBe(state)
-    expect(setDiffBase(3)).toBe(state)
+    expect(setDiffBase(5)).toBe(state)
+    expect(setDiffBase(TabFileDiffBase.MERGE_BASE_VS_HEAD).tabs['t-2']?.fileDiffBase).toBe(TabFileDiffBase.MERGE_BASE_VS_HEAD)
+    const setViewMode = (fileViewMode: number) => applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabPresentation',
+        value: create(SetTabPresentationCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
+          fileViewMode,
+        }),
+      },
+    }))!
+    expect(setViewMode(7)).toBe(state)
+    expect(setViewMode(TabFileViewMode.MERGE_BASE).tabs['t-2']?.fileViewMode).toBe(TabFileViewMode.MERGE_BASE)
     const cleared = setDiffBase(TabFileDiffBase.UNSPECIFIED)
     expect(cleared.tabs['t-2']?.fileDiffBase).toBeUndefined()
     expect(cleared.tabs['t-2']?.fileViewMode).toBe(TabFileViewMode.UNIFIED_DIFF)

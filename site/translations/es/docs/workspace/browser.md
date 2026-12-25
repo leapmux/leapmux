@@ -2,8 +2,8 @@
 title: "Pestañas de navegador"
 description: "Abra una página web en vivo junto a sus agentes, úsela o vea cómo la usa un agente, pregunte sobre un elemento e inicie sesión cuando un agente lo necesite."
 type: docs
-weight: 9
-source_blob: 98df807f401d5841c66f708d970679b044b53505
+weight: 10
+source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 ---
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.

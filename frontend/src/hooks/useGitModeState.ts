@@ -303,7 +303,7 @@ export function useGitModeState(initial: GitModeIntent = { mode: GitMode.Current
   const handleGitModeChange = (next: GitModeIntent) => setIntent(next)
 
   // Project the active GitModeIntent onto the `git_setup` that openAgent /
-  // openTerminal / NewWorkspaceDialog's openAgent send. The per-mode helpers
+  // openTerminal send. The per-mode helpers
   // above build each case; this delegator is for callers that don't switch on
   // mode and just want "whatever's currently selected". Current returns
   // undefined, which leaves `git_setup` absent: the worker then uses the

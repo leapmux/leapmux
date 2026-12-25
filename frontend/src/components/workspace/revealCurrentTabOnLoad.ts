@@ -94,6 +94,9 @@ export function revealCurrentTabOnLoad(options: CurrentTabRevealOptions): void {
 function centerUnlessVisible(scroller: HTMLElement, row: HTMLElement): void {
   const view = scroller.getBoundingClientRect()
   const rect = row.getBoundingClientRect()
-  if (rect.top < view.top || rect.bottom > view.bottom)
-    scroller.scrollTop += rect.top - view.top - (view.height - rect.height) / 2
+  // The header of a group covers this much of the top.
+  const covered = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0
+  const top = view.top + covered
+  if (rect.top < top || rect.bottom > view.bottom)
+    scroller.scrollTop += rect.top - top - (view.height - covered - rect.height) / 2
 }

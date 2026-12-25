@@ -2,8 +2,8 @@
 title: "檔案與差異"
 description: "查看代理程式變更的內容、比較檔案的各個版本、將特定行連同評論傳回給代理程式，以及預覽 Markdown、圖片與 HTML。"
 type: docs
-weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+weight: 8
+source_blob: bd13c10d5de1af76a260e992a79fd6da224aa7ac
 ---
 
 右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
@@ -30,15 +30,26 @@ source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
 | 篩選條件 | 清單中的檔案 | 按一下後開啟的內容 |
 | --- | --- | --- |
 | **All** | 所有檔案 | 磁碟上目前的檔案 |
+| **Branch** | 與基礎分支不同的檔案，包括提交、未提交的變更與新檔案 | 分支起始時的版本與磁碟上檔案的比較 |
 | **Changed** | 有任何變更的檔案，以及新檔案 | `HEAD` 與磁碟上檔案的比較 |
 | **Staged** | 有已暫存變更的檔案 | `HEAD` 與已暫存副本的比較 |
 | **Unstaged** | 有未暫存變更的檔案 | `HEAD` 與磁碟上檔案的比較 |
 
-在分頁中，**HEAD** 會顯示最後提交的版本，**Working** 則會顯示磁碟上的檔案。
+在分頁中，**Base** 會顯示分支起始時的版本，**HEAD** 會顯示最後提交的版本，**Working** 則會顯示磁碟上的檔案。
 
 當檔案同時有已暫存與未暫存的變更時，會多出兩個按鈕。**vs Working** 會比較 `HEAD` 與磁碟上的檔案。**vs Staged** 會比較 `HEAD` 與已暫存的副本，也就是下一個提交會包含的內容。
 
-{{< screenshot src="file-browser-split-diff" alt="Split 檢視中的差異。上方的工具列顯示 HEAD、Working、Unified、Split、vs Working 與 vs Staged。" caption="檔案上方的按鈕可選擇版本、版面配置與比較對象。" >}}
+{{< screenshot src="file-browser-split-diff" alt="Split 檢視中的差異。上方的工具列顯示 Base、HEAD、Working、Unified、Split、vs Working、vs Staged 與 Mark Viewed。" caption="檔案上方的按鈕可選擇版本、版面配置與比較對象。" >}}
+
+### 分支的所有變更 {#everything-that-a-branch-changes}
+
+如果代理程式會提交其工作成果，請選擇 **Branch**。清單上方的文字會顯示檔案數量與基礎分支，例如 **4 changed since main**。按一下該文字，即可[選擇其他基礎分支](/docs/guides/review-a-change/#choose-the-base-branch)。
+
+- 差異上方的 **Mark Viewed** 可用來標記您已讀過的檔案。此標記只對檔案目前的內容有效。檔案再次變更後，其分頁會顯示 **Changed since last review**，而 **Since Last Review** 只會顯示這項變更。
+- 清單會顯示每個檔案在儲存庫中的路徑，不使用資料夾的樹狀結構，並依適合審查的順序排列：先是資料庫 schema 與 API 定義，接著是建置檔案與套件鎖定檔，然後是原始碼、測試與文件。**Tree View** 會顯示資料夾。
+- 選取程式碼行後，工具列中的 **Comment** 可為這些行撰寫評論草稿。檔案下方的按鈕會以一則訊息傳送所有檔案的草稿。
+
+您的標記與草稿屬於分支。您可以在每部裝置上看到這些標記與草稿，`leapmux git review` 使用的也是相同的標記與草稿。在其他裝置上或命令列中所做的變更會立即顯示。審查需要有分支，因此當 checkout 處於 detached HEAD 狀態時，您無法標記檔案，也無法撰寫評論。
 
 ## 將特定行傳送給代理程式 {#send-lines-to-an-agent}
 

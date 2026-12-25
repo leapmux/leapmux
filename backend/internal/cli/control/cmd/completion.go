@@ -775,9 +775,11 @@ func completeTargetMetadata(ctx context.Context, c control.Peer, kind resolve.Ki
 			ids = append(ids, w.GetId())
 		}
 		prefixes := shortestUniquePrefixes(ids)
+		// A locked title completes by its id only.
+		titles, _ := listing.WorkspaceTitles(ctx, workspaces)
 		for _, w := range workspaces {
-			addID(w.GetId(), prefixes[w.GetId()], w.GetTitle())
-			addPrefixed(w.GetId(), "title:", w.GetTitle())
+			addID(w.GetId(), prefixes[w.GetId()], titles[w.GetId()])
+			addPrefixed(w.GetId(), "title:", titles[w.GetId()])
 		}
 	case kind == resolve.KindTile:
 		tiles, err := listing.Tiles(ctx)

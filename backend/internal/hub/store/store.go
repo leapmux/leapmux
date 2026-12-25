@@ -30,6 +30,7 @@ type Store interface {
 	WorkerTabPublications() WorkerTabPublicationStore
 	WorkspaceSections() WorkspaceSectionStore
 	WorkspaceSectionItems() WorkspaceSectionItemStore
+	AccountKeys() AccountKeyStore
 	OAuthProviders() OAuthProviderStore
 	OAuthUserLinks() OAuthUserLinkStore
 	PasskeyCredentials() PasskeyCredentialStore
@@ -297,6 +298,11 @@ type WorkerStore interface {
 	// them for status=WORKER_STATUS_DELETED.
 	GetAdmin(ctx context.Context, id string) (*WorkerWithOwner, error)
 	UpdateLastSeen(ctx context.Context, id string) error
+	// Deregister, ForceDeregister and MarkDeleted remove one worker. Each of them
+	// also deletes the sealed account keys of that worker, and requires a new account
+	// key when the owner has one, in the same transaction: a removed worker can hold
+	// the current key.
+	//
 	// Deregister soft-deletes (sets deleted_at on) an ACTIVE worker the caller
 	// registered and reports the rows it changed: 0 for a worker that is
 	// already deleted. ForceDeregister is the same without the registrant
@@ -366,10 +372,6 @@ type RegistrationKeyStore interface {
 
 type WorkspaceStore interface {
 	Create(ctx context.Context, p CreateWorkspaceParams) error
-	// SaveWorkspaceCreation must run in the transaction that creates the workspace.
-	SaveWorkspaceCreation(ctx context.Context, p WorkspaceCreationRequest) error
-	// WorkspaceCreation returns ErrNotFound for unused keys and an empty workspace ID after purge.
-	WorkspaceCreation(ctx context.Context, owner userid.UserID, requestID string) (*WorkspaceCreationRequest, error)
 	ReservePin(ctx context.Context, p PinReservation) error
 	// ConsumePin removes the reservation only when its expiration exceeds p.ExpiresMS.
 	ConsumePin(ctx context.Context, p PinReservation) (bool, error)
@@ -390,10 +392,19 @@ type WorkspaceStore interface {
 	// requested-workspace paths (`tab list`, `/ws/userevents`
 	// subscribe) use this to verify a batch of refs in a single query.
 	ListByIDs(ctx context.Context, ids []string) ([]Workspace, error)
-	// ListAccessible returns every non-deleted workspace the user owns,
-	// newest first.
+	// ListAccessible returns every non-deleted workspace the user owns, active or
+	// archived, newest first.
 	ListAccessible(ctx context.Context, p ListAccessibleWorkspacesParams) ([]Workspace, error)
-	Rename(ctx context.Context, p RenameWorkspaceParams) (int64, error)
+	// ListActive is ListAccessible without the archived workspaces. With an IDPrefix,
+	// both of them sort by ID instead.
+	ListActive(ctx context.Context, p ListAccessibleWorkspacesParams) ([]Workspace, error)
+	// ListArchived pages the archived workspaces in the order of the sidebar.
+	ListArchived(ctx context.Context, p ListArchivedWorkspacesParams) (ArchivedWorkspacePage, error)
+	// UpdateMeta replaces the sealed metadata of a live workspace, and increases its
+	// revision. It reports 0 rows when the stored revision differs from
+	// ExpectedRevision.
+	UpdateMeta(ctx context.Context, p UpdateWorkspaceMetaParams) (int64, error)
+	SetPinned(ctx context.Context, p SetWorkspacePinnedParams) (int64, error)
 	SoftDelete(ctx context.Context, p SoftDeleteWorkspaceParams) (int64, error)
 	SoftDeleteAllByUser(ctx context.Context, ownerUserID userid.UserID) error
 }
@@ -887,6 +898,26 @@ type WorkspaceSectionItemStore interface {
 	IsInArchivedSection(ctx context.Context, p IsWorkspaceInArchivedSectionParams) (bool, error)
 }
 
+// AccountKeyStore holds the head of the account metadata key of each user, and the
+// sealed keyrings of their Workers. Write through AdvanceAccountKey and
+// PutWorkerAccountKeys, which take the lock of the user and check each Worker.
+type AccountKeyStore interface {
+	// GetHead returns ErrNotFound until a client creates the first key.
+	GetHead(ctx context.Context, userID userid.UserID) (*AccountKeyHead, error)
+	CreateHead(ctx context.Context, head AccountKeyHead) error
+	// AdvanceHead reports 0 rows when the stored head differs from the expected one.
+	AdvanceHead(ctx context.Context, p AdvanceAccountKeyHeadParams) (int64, error)
+	// PutEnvelope replaces the envelope of the same Worker and epoch.
+	PutEnvelope(ctx context.Context, userID userid.UserID, envelope WorkerSealedAccountKey) error
+	// DeleteEnvelopesFrom deletes the envelopes of a Worker from firstEpoch on.
+	DeleteEnvelopesFrom(ctx context.Context, userID userid.UserID, workerID string, firstEpoch uint32) error
+	// ListEnvelopes returns every envelope of a Worker, the oldest epoch first.
+	ListEnvelopes(ctx context.Context, userID userid.UserID, workerID string) ([]WorkerSealedAccountKey, error)
+	// ListWorkerIDsWithoutKey returns the active Workers of the user that have no
+	// envelope of epoch.
+	ListWorkerIDsWithoutKey(ctx context.Context, userID userid.UserID, epoch uint32) ([]string, error)
+}
+
 type OAuthProviderStore interface {
 	Create(ctx context.Context, p CreateOAuthProviderParams) error
 	GetByID(ctx context.Context, id string) (*OAuthProvider, error)
@@ -1117,10 +1148,6 @@ type TestHelper interface {
 	// database/pool with a swapped keystore. Callers must not close the
 	// borrowed handle separately.
 	WithKeystore(ks *keystore.Keystore) TestableStore
-
-	// CopyWorkspaceTitleCiphertext copies the raw encrypted title bytes from
-	// srcWorkspaceID onto dstWorkspaceID so tests can verify AAD rejection.
-	CopyWorkspaceTitleCiphertext(ctx context.Context, srcWorkspaceID, dstWorkspaceID string) error
 
 	// SetSettingSecretRaw overwrites hub_settings.secret with raw ciphertext
 	// bytes for one key so tests can simulate partial-column key skew.

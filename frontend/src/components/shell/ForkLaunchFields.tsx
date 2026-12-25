@@ -177,9 +177,9 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
               props.launch.edit({
                 history: value === 'history',
                 additionalDirs: [],
-                scratch: false,
                 resume: '',
               })
+              props.launch.setScratch(false)
               setCopy(value)
             }}
           />

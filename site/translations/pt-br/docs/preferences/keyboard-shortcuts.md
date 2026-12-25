@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -17,6 +17,7 @@ Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No 
 | Abrir um novo terminal | `⌘T` | `Ctrl+T` |
 | Abrir ou fechar um shell rápido sobre qualquer aba | ``⌃` `` | ``Ctrl+` `` |
 | Ir para a próxima aba que precisa de você | `⇧⌘A` | `Ctrl+Shift+A` |
+| Pesquisar abas, arquivos e comandos | `⇧⌘P` | `Ctrl+Shift+P` |
 | Enviar uma mensagem, mesmo enquanto o agente trabalha | `⌘Enter` | `Ctrl+Enter` |
 | Dividir o tile em duas colunas | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ Quando você usa o LeapMux em um navegador da web, o navegador processa algumas 
 | `⇧⌘N` / `Ctrl+Shift+N` | Abre uma janela anônima | **Reopen Closed Tab** no menu do botão direito de uma aba |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows e Linux) | Muda para outra aba do navegador | `Ctrl+[`, `Ctrl+]` |
 
+O Firefox também reserva `⇧⌘P` / `Ctrl+Shift+P`, que abre uma janela privativa. Nele, pressione `Shift` duas vezes para abrir a [paleta de comandos](#find-anything-with-the-command-palette).
+
 Para ter todos os atalhos, escolha uma destas formas:
 
 - Use o LeapMux Desktop.
 - No Chrome ou no Edge, instale o LeapMux como um aplicativo pelo menu do navegador. O navegador repassa essas teclas ao LeapMux na janela de um aplicativo instalado.
 - [Atribua outra tecla ao comando](#change-a-shortcut).
+
+## Encontrar qualquer coisa com a paleta de comandos {#find-anything-with-the-command-palette}
+
+A paleta de comandos é um único campo de pesquisa para tudo o que você pode abrir. Pressione `⇧⌘P` / `Ctrl+Shift+P` ou pressione `Shift` duas vezes rapidamente. Isso também funciona enquanto um terminal está em foco.
+
+Digite algumas letras, selecione uma entrada com `↑` e `↓` e pressione `Enter`. A paleta pesquisa o seguinte:
+
+- As solicitações de aprovação e as perguntas que esperam por você, em todos os workspaces. Uma entrada abre a aba e mostra a solicitação, mas nunca responde a ela.
+- Os seus workspaces e as suas abas abertas, inclusive as que vêm depois da nona aba.
+- Os arquivos que o branch ativo altera.
+- Os comandos do LeapMux. Uma entrada também mostra o atalho do respectivo comando.
+
+Se outra ferramenta usa dois toques em `Shift`, abra **Preferences → Keyboard Shortcuts** e desative **Open the command palette with Shift Shift**. Essa mudança vale somente para o dispositivo que você usa agora.
 
 ## Enviar uma mensagem {#send-a-message}
 
@@ -82,7 +98,10 @@ As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mes
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | No Windows e no Linux, um terminal em foco recebe essa combinação no lugar do LeapMux. |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Pesquisa abas, arquivos e comandos](#find-anything-with-the-command-palette). `Shift` duas vezes faz o mesmo. |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Abre o launcher. A primeira aba cria o workspace. |
+| New Scratch Agent | Unbound | Unbound | Abre o launcher com uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
+| New Scratch Terminal | Unbound | Unbound | Faz o mesmo para um terminal. |
 | Fechar um menu, uma pesquisa ou uma caixa de diálogo | `Esc` | `Esc` | Fecha um deles por vez. Você não pode mudar esta tecla. |
 
 ### Abas {#tabs}
@@ -273,7 +292,7 @@ Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \
 
 | Grupo | IDs |
 | --- | --- |
-| Aplicativo e workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| Aplicativo e workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal` |
 | Abas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout e visualização | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |

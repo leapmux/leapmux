@@ -1,33 +1,46 @@
 import type { Accessor, Component } from 'solid-js'
 import type { BranchRefActions } from './branchActions'
+import type { PlaceActions } from './placeMenus'
+import type { ReviewDebt, ReviewDebtActions } from './reviewDebt'
 import type { WorkspaceStartActions } from './workspaceStartActions'
 import type { PendingPlaceActions } from './WorkspaceTabTree'
-import type { PendingReason } from './workspaceTabTree.model'
+import type { CheckoutPlace, PendingReason } from './workspaceTabTree.model'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps } from '~/stores/tab.types'
 
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
+import Box from 'lucide-solid/icons/box'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Lock from 'lucide-solid/icons/lock'
+import Pin from 'lucide-solid/icons/pin'
+import Plus from 'lucide-solid/icons/plus'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
-import { WORKSPACE_DROP_PREFIX } from '~/components/shell/TabDragContext'
+import { WORKSPACE_DROP_PREFIX } from '~/components/shell/sectionDragUtils'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
+import { workspaceTitleText } from '~/lib/workspaceTitle'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
-import { sidebarActions } from '../tree/sidebarActions.css'
+import { sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
 import { isWorkspaceExpanded, setWorkspacesExpanded, toggleWorkspaceExpanded } from './expandedWorkspaces'
+import { newTabHere, NewTabHereButton, PlaceActionsContext } from './placeMenus'
 import { revealCurrentTabOnLoad } from './revealCurrentTabOnLoad'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
+import { REVIEW_DEBT_WORKSPACES } from './reviewDebt'
+import { ReviewDebtNotice } from './ReviewDebtNotice'
+import { TitlePlaceholder } from './TitlePlaceholder'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
 import * as styles from './workspaceList.css'
 import {
@@ -37,16 +50,29 @@ import {
   setSectionFilterQuery,
   toggleSectionFilter,
 } from './workspaceListState'
-import { isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
-import { isPendingCandidateTab, sumDiffStatsFromTabs } from './workspaceTabTree.model'
+import { CheckoutTooltipRows, isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
+import { branchText, checkoutPlaceStats, isPendingCandidateTab, mergedPlace, sumDiffStatsFromTabs } from './workspaceTabTree.model'
+import { createWorkspaceTree } from './workspaceTree'
 
 /** solid-dnd directives are callable but typed as objects; this wraps the unsafe cast. */
 function applyDirective(directive: { ref: unknown }, el: HTMLElement) {
   (directive as unknown as (el: HTMLElement) => void)(el)
 }
 
+export interface NewWorkspaceActions {
+  onNewScratch: () => void
+  onNewWorkspace: () => void
+  /** Why this browser cannot create a workspace now, or undefined when it can. */
+  blockedReason?: string | undefined
+}
+
 export interface WorkspaceSectionContentProps {
   workspaces: readonly Workspace[]
+  /** The list still loads, so an empty one says nothing yet. */
+  rowsLoading?: boolean | undefined
+  titleOf: WorkspaceTitleFn
+  /** Why this browser cannot rename a workspace now, or undefined when it can. */
+  renameBlockedReason?: string | undefined
   sectionId: string
   /** The section's display name, for each row menu's info block. */
   sectionName: string
@@ -56,6 +82,12 @@ export interface WorkspaceSectionContentProps {
   onArchive: (workspaceId: string) => void
   onUnarchive: (workspaceId: string) => void
   onDelete: (workspaceId: string) => void
+  onSetPinned: (workspaceId: string, pinned: boolean) => void
+  /** What the buttons beside **In Progress** do. Absent in the archive, which has no groups. */
+  newWorkspaceActions?: NewWorkspaceActions | undefined
+  /** Shows a notice below the header of **In Progress**, when it is large enough. */
+  reviewDebt?: ReviewDebt | undefined
+  reviewDebtActions?: ReviewDebtActions | undefined
   isArchived: (workspaceId: string) => boolean
   renamingWorkspaceId: string | null
   renameValue: string
@@ -99,6 +131,11 @@ export interface WorkspaceSectionContentProps {
   isWorkerStreamOnline: (workerId: string) => boolean
   /** Open a new agent / terminal at one of a workspace's checkouts. */
   startActions?: WorkspaceStartActions
+  /** What a checkout beside other places of its workspace can do with all of its tabs. */
+  checkoutTabActions?: {
+    onMoveToNewWorkspace: (workspaceId: string, place: CheckoutPlace) => void
+    onArchiveTabs: (workspaceId: string, place: CheckoutPlace) => void
+  } | undefined
   /** Branch-menu callbacks, unbound. Each branch row binds them to its own ref. */
   branchActions?: BranchRefActions
   repoGitStore: ReturnType<typeof createRepoGitStore>
@@ -186,7 +223,10 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       && !props.workspaces.some(w => isWorkspaceExpanded(w.id) && rowsLoading(w.id)),
   })
 
-  const workspaceIds = () => props.workspaces.map(w => w.id)
+  // Only the section of the active workspaces has groups, and only it passes the actions.
+  const isPinned = (w: Workspace) => w.pinned && props.newWorkspaceActions !== undefined
+  const pinnedIds = () => props.workspaces.filter(isPinned).map(w => w.id)
+  const otherIds = () => props.workspaces.filter(w => !isPinned(w)).map(w => w.id)
 
   const workspaceById = createMemo(() => {
     const map = new Map<string, Workspace>()
@@ -202,6 +242,458 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
    * See `canReorderWithin`.
    */
   const canReorder = () => canReorderWithinSection(props.sectionId)
+  /** Give the focus to the row of the active workspace, or to the first row. */
+  const focusCurrentRow = () => {
+    const titles = [...listEl()?.querySelectorAll<HTMLElement>('[data-testid="workspace-title"]') ?? []]
+    const current = titles.find(title => title.closest('[data-active="true"]')) ?? titles[0]
+    current?.closest('button')?.focus()
+  }
+
+  const renderRow = (id: string) => {
+    const workspace = () => workspaceById().get(id)!
+
+    const dragRow = createGuardedSortableRow(`ws-${id}`, {
+      sectionId: props.sectionId,
+      workspaceId: id,
+    }, 'y')
+    const wsDroppable = createDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
+    const isActive = () => id === props.activeWorkspaceId
+    const isRenaming = () => props.renamingWorkspaceId === id
+    const isLoading = () => props.isWorkspaceLoading(id)
+    const sealedTitle = createMemo(() => props.titleOf(workspace()))
+    const locked = () => sealedTitle().kind === 'locked'
+    const title = () => workspaceTitleText(sealedTitle())
+    const tabs = () => props.getTabsForWorkspace(id)
+    const tree = createWorkspaceTree({
+      workspaceId: id,
+      repoGitStore: props.repoGitStore,
+      get tabs() { return tabs() },
+      get tileOrder() { return props.getTileOrderForWorkspace(id) },
+      get workerInfoFn() { return props.workerInfoFn },
+      get isWorkerKnownOnline() { return props.isWorkerKnownOnline },
+      get resolvePendingReason() { return props.resolvePendingReason },
+    })
+    // The only place of the workspace, which shares the row of the workspace.
+    const merged = createMemo(() => mergedPlace(tree()))
+    const mergedCheckout = () => {
+      const place = merged()
+      return place?.kind === 'checkout'
+        ? place
+        : undefined
+    }
+    // The tabs of a merged checkout can have child tabs in other checkouts, so the sum over the
+    // tabs counts more than the place.
+    const stats = createMemo(() => {
+      const checkout = mergedCheckout()
+      return checkout && tabs().length === 0
+        ? checkoutPlaceStats(checkout, props.repoGitStore)
+        : sumDiffStatsFromTabs(tabs(), props.repoGitStore)
+    })
+    /** What the row shows after the title: the branch, the folder, or "Scratch". Nothing when the title says the same. */
+    const placeText = () => {
+      const place = merged()
+      if (!place)
+        return undefined
+      const text = place.kind === 'checkout'
+        ? branchText(place.branchName)
+        : place.kind === 'scratch'
+          ? 'Scratch'
+          : place.displayLabel
+      return text === title()
+        ? undefined
+        : text
+    }
+    const mergedFolderPath = () => {
+      const place = merged()
+      return place && place.kind !== 'checkout'
+        ? place.dir
+        : undefined
+    }
+    const placeActions: PlaceActions = {
+      workspaceId: () => id,
+      archived: () => props.isArchived(id),
+      tabs,
+      repoGitStore: props.repoGitStore,
+      isLocalWorker: workerId => props.isLocalWorkerFn(workerId),
+      get isWorkerKnownOnline() { return props.isWorkerKnownOnline },
+      get branchActions() { return props.branchActions },
+      get startActions() { return props.startActions },
+      checkoutTabActions: (place) => {
+        const actions = props.checkoutTabActions
+        if (!actions || tree().places.length < 2 || place.nodes.length === 0)
+          return undefined
+        return {
+          onMoveToNewWorkspace: () => actions.onMoveToNewWorkspace(id, place),
+          onArchiveTabs: () => actions.onArchiveTabs(id, place),
+          blockedReason: props.newWorkspaceActions?.blockedReason,
+        }
+      },
+    }
+
+    const startHere = () => {
+      const place = merged()
+      return place && newTabHere(placeActions, place)
+    }
+
+    // Track whether the item was dragged so we can suppress the click
+    // that fires on mouseup after a drag-and-drop operation.
+    let wasDragging = false
+    createEffect(() => {
+      if (dragRow.isActiveDraggable)
+        wasDragging = true
+    })
+
+    // The row element, for the right-click / long-press menu below.
+    const [rowEl, setRowEl] = createContextMenuAnchor()
+    workspaceRows.set(id, rowEl)
+    onCleanup(() => workspaceRows.delete(id))
+    const expandable = () => {
+      const place = merged()
+      return place
+        ? place.nodes.length > 0
+        : hasChildren(id)
+    }
+    const expanded = () => expandable() && isWorkspaceExpanded(id)
+    createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
+      if (request?.workspaceId === id && !request.tabKey)
+        revealWorkspaceRow(rowEl, request.focus, props.tabItemOps?.onSidebarRevealHandled)
+    }))
+    createEffect(on(expanded, (open) => {
+      const row = rowEl()
+      if (!open && row?.nextElementSibling?.contains(document.activeElement))
+        row.querySelector<HTMLElement>('[aria-expanded]')?.focus()
+    }))
+    const tabCount = () => tabs().length || undefined
+    const tabSummary = createMemo(() => {
+      const count = tabCount()
+      if (count)
+        return String(count)
+      if (!pins?.known(id))
+        return undefined
+      return hasChildren(id)
+        ? 'No tabs'
+        : 'Empty'
+    })
+    const navigate = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        props.onRename(workspace())
+      }
+      else if (e.key === ' ' && expandable()) {
+        if (!e.repeat)
+          toggleWorkspaceExpanded(id)
+      }
+      else if (e.shiftKey && e.key === 'F10') {
+        rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-row-menu-trigger"]')?.click()
+      }
+      else if (isTreeArrow(e) && e.key === 'ArrowRight' && expandable()) {
+        if (expanded())
+          rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex="0"],button')?.focus()
+        else
+          setWorkspacesExpanded([id], true)
+      }
+      else if (isTreeArrow(e) && e.key === 'ArrowLeft' && expanded()) {
+        setWorkspacesExpanded([id], false)
+      }
+      else {
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+    }
+
+    // Mouse-only activation on the row body; the grip carries the
+    // raw handlers, so touch drags start there and nowhere else.
+    attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
+
+    return (
+      <PlaceActionsContext.Provider value={placeActions}>
+        <div
+          ref={(el: HTMLElement) => {
+            setRowEl(el)
+            // Node registration only — activation lives on the
+            // guarded body and the grip, not the whole row.
+            dragRow.ref(el)
+            applyDirective(wsDroppable, el)
+          }}
+          data-place-kind={merged()?.kind}
+          class={styles.item}
+          classList={{
+            [styles.itemActive]: isActive(),
+            [styles.itemDragging]: dragRow.isActiveDraggable,
+            [styles.itemDropTarget]: wsDroppable.isActiveDroppable,
+          }}
+          style={dragRow.style()}
+          onClick={() => {
+            if (wasDragging) {
+              wasDragging = false
+              return
+            }
+            props.onSelect(id)
+          }}
+          onDblClick={() => props.onRename(workspace())}
+          data-testid={`workspace-item-${id}`}
+          // Which workspace is active is no longer in the URL, so this
+          // row is the only place it is observable from outside. E2E
+          // asserts a switch landed on it; the styling still comes
+          // from `itemActive` above.
+          data-active={isActive()
+            ? 'true'
+            : 'false'}
+          // Collapsing only sets `visibility: hidden` on the children
+          // wrapper, so the leaves stay in the DOM and counting them
+          // cannot tell expanded from collapsed. Expose the bit.
+          data-expanded={expanded()
+            ? 'true'
+            : 'false'}
+        >
+          <Show when={expandable()} fallback={<span class={styles.disclosureSpace} />}>
+            <button
+              type="button"
+              class={styles.disclosure}
+              aria-label={`Toggle ${title()}`}
+              aria-expanded={expanded()}
+              data-testid={`workspace-chevron-${id}`}
+              onKeyDown={navigate}
+              onClick={(e) => {
+                e.stopPropagation()
+                toggleWorkspaceExpanded(id)
+              }}
+            >
+              <ChevronRight
+                size={14}
+                class={`${shared.chevron} ${expanded()
+                  ? shared.chevronExpanded
+                  : ''}`}
+              />
+            </button>
+          </Show>
+          <Show
+            when={!isRenaming()}
+            fallback={(
+              <input
+                class={styles.itemRenameInput}
+                value={props.renameValue}
+                onInput={e => props.onRenameInput(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    props.onRenameCommit()
+                  }
+                  if (e.key === 'Escape')
+                    props.onRenameCancel()
+                }}
+                onBlur={() => props.onRenameCommit()}
+                onClick={e => e.stopPropagation()}
+                ref={(el) => {
+                  requestAnimationFrame(() => {
+                    el.focus()
+                    el.select()
+                  })
+                }}
+              />
+            )}
+          >
+            <Tooltip
+              content={(
+                <>
+                  <LabelWithDiffStats label={title()} stats={stats()} />
+                  <Show when={mergedCheckout()} fallback={mergedFolderPath()}>
+                    {checkout => <CheckoutTooltipRows checkout={checkout()} stats={stats()} hideBranch={placeText() === undefined} />}
+                  </Show>
+                </>
+              )}
+              showWhen={merged()
+                ? 'always'
+                : 'clipped'}
+            >
+              <button
+                type="button"
+                data-drag-row-body=""
+                onKeyDown={navigate}
+                aria-current={isActive()
+                  ? 'page'
+                  : undefined}
+                class={styles.itemLabel}
+              >
+                <Show when={isPinned(workspace())}>
+                  <Pin class={styles.pinnedIcon} size={14} aria-label="Pinned" data-testid="workspace-pinned" />
+                </Show>
+                {/* The E2E suite clicks here to select the workspace. A long title makes the row wider than
+                    the sidebar, and the center of such a row lies under the three-dot trigger, which
+                    stays pinned to the visible edge. */}
+                <Show when={locked()}>
+                  <Lock class={styles.lockedIcon} size={14} aria-hidden="true" data-testid="workspace-locked" />
+                </Show>
+                <span class={styles.titleAndPlace}>
+                  <span
+                    class={styles.itemTitle}
+                    classList={{ [styles.lockedTitle]: locked() }}
+                    data-testid="workspace-title"
+                  >
+                    <Show when={sealedTitle().kind !== 'opening'} fallback={<TitlePlaceholder />}>
+                      {title()}
+                    </Show>
+                  </span>
+                  <Show when={placeText()}>
+                    {text => <span class={styles.placeLabel} data-testid="workspace-place">{` · ${text()}`}</span>}
+                  </Show>
+                </span>
+                <Show when={isActive()}>
+                  <Check class={styles.currentCheck} size={14} aria-hidden="true" data-testid="workspace-current" />
+                </Show>
+                <Show when={stats()}>
+                  {counts => <DiffStatsBadge stats={counts()} />}
+                </Show>
+              </button>
+            </Tooltip>
+          </Show>
+          <RolledUpNotificationDot
+            folded={() => !isWorkspaceExpanded(id)}
+            tabs={tabs}
+          />
+          <Show when={pins?.pendingAddition(id)}>
+            <span class={styles.itemHint} role="status">Pin pending</span>
+          </Show>
+          <For each={pins?.retryablePinEdits().filter(edit => edit.workspaceId === id)}>
+            {edit => (
+              <button
+                type="button"
+                class={`outline ${styles.retryPinButton}`}
+                disabled={props.isArchived(id)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (!pins)
+                    return
+                  const accountCurrent = pins.captureAccount()
+                  void pins.retryPinEdit(edit.idempotencyKey).then((outcome) => {
+                    if (accountCurrent() && outcome.kind !== 'committed')
+                      showWarnToast('The Hub did not confirm this pin change.')
+                  })
+                }}
+              >
+                Retry Pin Change
+              </button>
+            )}
+          </For>
+          <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
+
+          <Show when={tabSummary() || isLoading()}>
+            <div class={styles.trailingMeta}>
+              <Show when={tabSummary()}>
+                {summary => (
+                  <span
+                    class={styles.itemHint}
+                    classList={{ 'badge compact': !!tabCount() }}
+                    data-variant={tabCount()
+                      ? 'secondary'
+                      : undefined}
+                    data-tab-count={tabCount()}
+                  >
+                    {summary()}
+                  </span>
+                )}
+              </Show>
+              <Show when={isLoading()}>
+                <Spinner size="xs" />
+              </Show>
+            </div>
+          </Show>
+          <Show when={!isLoading() && !isRenaming()}>
+            <div class={startHere()
+              ? sidebarActionsCluster
+              : sidebarActions}
+            >
+              <Show when={startHere()}>
+                {start => <NewTabHereButton start={start()} />}
+              </Show>
+              <WorkspaceContextMenu
+                contextMenuFor={rowEl}
+                workspaceId={id}
+                workspaceTitle={title()}
+                sectionName={props.sectionName}
+                isArchived={props.isArchived(id)}
+                getTabs={tabs}
+                repoGitStore={props.repoGitStore}
+                {...(props.workerInfoFn !== undefined
+                  ? { workerInfoFn: props.workerInfoFn }
+                  : {})}
+                {...(props.isWorkerKnownOnline !== undefined
+                  ? { isWorkerOnline: props.isWorkerKnownOnline }
+                  : {})}
+                tree={tree()}
+                isLocalWorkerFn={props.isLocalWorkerFn}
+                {...(props.startActions !== undefined
+                  ? { startActions: props.startActions }
+                  : {})}
+                onRename={() => props.onRename(workspace())}
+                renameBlockedReason={props.renameBlockedReason}
+                isPinned={workspace().pinned}
+                onSetPinned={pinned => props.onSetPinned(id, pinned)}
+                onArchive={() => props.onArchive(id)}
+                onUnarchive={() => props.onUnarchive(id)}
+                onDelete={() => props.onDelete(id)}
+              />
+            </div>
+          </Show>
+        </div>
+        <div
+          onKeyDown={(e) => {
+            if (isTreeArrow(e) && e.key === 'ArrowLeft' && e.target instanceof HTMLElement && e.target.matches(merged()
+              ? '[data-tab-key]'
+              : '[data-disclosure], [data-place]')) {
+              e.preventDefault()
+              rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-title"]')?.closest('button')?.focus()
+            }
+          }}
+          class={`${shared.childrenWrapper} ${expanded()
+            ? shared.childrenWrapperExpanded
+            : ''}`}
+          data-testid={`workspace-children-${id}`}
+        >
+          <div class={shared.childrenInner}>
+            <WorkspaceTabTree
+              tree={tree()}
+              merged={merged() !== undefined}
+              tabs={tabs()}
+              activeTabKey={isActive() && expanded()
+                ? props.displayedTabKey
+                : null}
+              onTabClick={(type, tabId) => {
+                // Select first, then switch. Both orders work now —
+                // every workspace's tabs are in the projection, so the
+                // clicked tab is selectable before its workspace is on
+                // screen. This used to hand the choice off through
+                // sessionStorage for the restore path to pick up,
+                // because the tab did not exist in any live store
+                // until the switch had finished loading it.
+                props.onTabClick(type, tabId)
+                if (id !== props.activeWorkspaceId)
+                  props.onSelect(id)
+              }}
+              {...(props.tabItemOps !== undefined
+                ? { tabItemOps: props.tabItemOps }
+                : {})}
+              // Per WORKSPACE, not per sidebar: this section lists
+              // several, and only some of them are archived. The tab
+              // bar derives its own copy the same way, from
+              // `isActiveWorkspaceArchived`, and these are the same
+              // tabs it renders.
+              archived={props.isArchived(id)}
+              workspaceId={id}
+              {...(props.workerInfoFn !== undefined
+                ? { workerInfoFn: props.workerInfoFn }
+                : {})}
+              {...(props.pendingActions !== undefined
+                ? { pendingActions: props.pendingActions }
+                : {})}
+              isWorkerStreamOnline={props.isWorkerStreamOnline}
+              repoGitStore={props.repoGitStore}
+            />
+          </div>
+        </div>
+      </PlaceActionsContext.Provider>
+    )
+  }
 
   return (
     // An EMPTY id list is what suppresses the reorder, and it is enough: with
@@ -256,8 +748,58 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             />
           </div>
         </Show>
+        <Show when={pinnedIds().length > 0}>
+          <div class={styles.groupHeader} data-testid="workspace-group-pinned">Pinned</div>
+          <For each={pinnedIds()}>{id => renderRow(id)}</For>
+        </Show>
+        <Show when={props.newWorkspaceActions}>
+          {actions => (
+            <div class={styles.groupHeader} data-testid="workspace-group-in-progress">
+              <span class={styles.groupTitle}>In Progress</span>
+              <Tooltip text={actions().blockedReason ?? 'New Scratch Agent'} ariaLabel="New Scratch Agent">
+                <button
+                  type="button"
+                  class={`outline ${styles.groupButton}`}
+                  data-testid="workspace-group-new-scratch"
+                  disabled={actions().blockedReason !== undefined}
+                  onClick={() => actions().onNewScratch()}
+                >
+                  <Icon icon={Box} size="xs" />
+                  <span class={styles.groupButtonText}>Scratch</span>
+                </button>
+              </Tooltip>
+              <Tooltip text={actions().blockedReason ?? 'New Workspace'} ariaLabel="New Workspace">
+                <button
+                  type="button"
+                  class={`outline ${styles.groupButton}`}
+                  data-testid="workspace-group-new-workspace"
+                  disabled={actions().blockedReason !== undefined}
+                  onClick={() => actions().onNewWorkspace()}
+                >
+                  <Icon icon={Plus} size="xs" />
+                  <span class={styles.groupButtonText}>New Workspace</span>
+                </button>
+              </Tooltip>
+            </div>
+          )}
+        </Show>
+        <Show when={(props.reviewDebt?.workspaces.length ?? 0) >= REVIEW_DEBT_WORKSPACES
+          ? props.reviewDebt
+          : undefined}
+        >
+          {debt => (
+            <ReviewDebtNotice
+              debt={debt()}
+              titleOf={props.titleOf}
+              order={props.workspaces.map(({ id }) => id)}
+              onChoose={review => props.reviewDebtActions?.open(review)}
+              canChoose={review => props.reviewDebtActions?.canOpen(review) ?? false}
+              onFocusAfterEnd={focusCurrentRow}
+            />
+          )}
+        </Show>
         <Show
-          when={props.workspaces.length > 0}
+          when={props.workspaces.length > 0 || props.rowsLoading}
           fallback={(
             <div class={styles.emptySection}>
               {isSectionFilterShown(props.sectionId) && (sectionFilterQuery(props.sectionId) ?? '') !== ''
@@ -266,346 +808,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             </div>
           )}
         >
-          <For each={workspaceIds()}>
-            {(id) => {
-              const workspace = () => workspaceById().get(id)!
-
-              const dragRow = createGuardedSortableRow(`ws-${id}`, {
-                sectionId: props.sectionId,
-                workspaceId: id,
-              }, 'y')
-              const wsDroppable = createDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
-              const isActive = () => id === props.activeWorkspaceId
-              const isRenaming = () => props.renamingWorkspaceId === id
-              const isLoading = () => props.isWorkspaceLoading(id)
-              const title = () => workspace().title || 'Untitled'
-              const tabs = () => props.getTabsForWorkspace(id)
-              const stats = createMemo(() => sumDiffStatsFromTabs(tabs(), props.repoGitStore))
-
-              // Track whether the item was dragged so we can suppress the click
-              // that fires on mouseup after a drag-and-drop operation.
-              let wasDragging = false
-              createEffect(() => {
-                if (dragRow.isActiveDraggable)
-                  wasDragging = true
-              })
-
-              // The row element, for the right-click / long-press menu below.
-              const [rowEl, setRowEl] = createContextMenuAnchor()
-              workspaceRows.set(id, rowEl)
-              onCleanup(() => workspaceRows.delete(id))
-              const expandable = () => hasChildren(id)
-              const expanded = () => expandable() && isWorkspaceExpanded(id)
-              createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
-                if (request?.workspaceId === id && !request.tabKey)
-                  revealWorkspaceRow(rowEl, request.focus, props.tabItemOps?.onSidebarRevealHandled)
-              }))
-              createEffect(on(expanded, (open) => {
-                const row = rowEl()
-                if (!open && row?.nextElementSibling?.contains(document.activeElement))
-                  row.querySelector<HTMLElement>('[aria-expanded]')?.focus()
-              }))
-              const tabCount = () => tabs().length || undefined
-              const tabSummary = createMemo(() => {
-                const count = tabCount()
-                if (count)
-                  return String(count)
-                if (!pins?.known(id))
-                  return undefined
-                return expandable()
-                  ? 'No tabs'
-                  : 'Empty'
-              })
-              const navigate = (e: KeyboardEvent) => {
-                if (e.key === 'F2') {
-                  props.onRename(workspace())
-                }
-                else if (e.key === ' ' && expandable()) {
-                  if (!e.repeat)
-                    toggleWorkspaceExpanded(id)
-                }
-                else if (e.shiftKey && e.key === 'F10') {
-                  rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-row-menu-trigger"]')?.click()
-                }
-                else if (isTreeArrow(e) && e.key === 'ArrowRight' && expandable()) {
-                  if (expanded())
-                    rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex="0"],button')?.focus()
-                  else
-                    setWorkspacesExpanded([id], true)
-                }
-                else if (isTreeArrow(e) && e.key === 'ArrowLeft' && expanded()) {
-                  setWorkspacesExpanded([id], false)
-                }
-                else {
-                  return
-                }
-                e.preventDefault()
-                e.stopPropagation()
-              }
-
-              // Mouse-only activation on the row body; the grip carries the
-              // raw handlers, so touch drags start there and nowhere else.
-              attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
-
-              return (
-                <>
-                  <div
-                    ref={(el: HTMLElement) => {
-                      setRowEl(el)
-                      // Node registration only — activation lives on the
-                      // guarded body and the grip, not the whole row.
-                      dragRow.ref(el)
-                      applyDirective(wsDroppable, el)
-                    }}
-                    class={styles.item}
-                    classList={{
-                      [styles.itemActive]: isActive(),
-                      [styles.itemDragging]: dragRow.isActiveDraggable,
-                      [styles.itemDropTarget]: wsDroppable.isActiveDroppable,
-                    }}
-                    style={dragRow.style()}
-                    onClick={() => {
-                      if (wasDragging) {
-                        wasDragging = false
-                        return
-                      }
-                      props.onSelect(id)
-                    }}
-                    onDblClick={() => props.onRename(workspace())}
-                    data-testid={`workspace-item-${id}`}
-                    // Which workspace is active is no longer in the URL, so this
-                    // row is the only place it is observable from outside. E2E
-                    // asserts a switch landed on it; the styling still comes
-                    // from `itemActive` above.
-                    data-active={isActive()
-                      ? 'true'
-                      : 'false'}
-                    // Collapsing only sets `visibility: hidden` on the children
-                    // wrapper, so the leaves stay in the DOM and counting them
-                    // cannot tell expanded from collapsed. Expose the bit.
-                    data-expanded={expanded()
-                      ? 'true'
-                      : 'false'}
-                  >
-                    <Show when={expandable()} fallback={<span class={styles.disclosureSpace} />}>
-                      <button
-                        type="button"
-                        class={styles.disclosure}
-                        aria-label={`Toggle ${title()}`}
-                        aria-expanded={expanded()}
-                        data-testid={`workspace-chevron-${id}`}
-                        onKeyDown={navigate}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          toggleWorkspaceExpanded(id)
-                        }}
-                      >
-                        <ChevronRight
-                          size={14}
-                          class={`${shared.chevron} ${expanded()
-                            ? shared.chevronExpanded
-                            : ''}`}
-                        />
-                      </button>
-                    </Show>
-                    <Show
-                      when={!isRenaming()}
-                      fallback={(
-                        <input
-                          class={styles.itemRenameInput}
-                          value={props.renameValue}
-                          onInput={e => props.onRenameInput(e.currentTarget.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              props.onRenameCommit()
-                            }
-                            if (e.key === 'Escape')
-                              props.onRenameCancel()
-                          }}
-                          onBlur={() => props.onRenameCommit()}
-                          onClick={e => e.stopPropagation()}
-                          ref={(el) => {
-                            requestAnimationFrame(() => {
-                              el.focus()
-                              el.select()
-                            })
-                          }}
-                        />
-                      )}
-                    >
-                      <Tooltip content={<LabelWithDiffStats label={title()} stats={stats()} />} showWhen="clipped">
-                        <button
-                          type="button"
-                          data-drag-row-body=""
-                          onKeyDown={navigate}
-                          aria-current={isActive()
-                            ? 'page'
-                            : undefined}
-                          class={styles.itemLabel}
-                        >
-                          {/* The E2E suite clicks here to select the workspace. A long title makes the row wider than
-                              the sidebar, and the center of such a row lies under the three-dot trigger, which
-                              stays pinned to the visible edge. */}
-                          <span class={styles.itemTitle} data-testid="workspace-title">{title()}</span>
-                          <Show when={isActive()}>
-                            <Check class={styles.currentCheck} size={14} aria-hidden="true" data-testid="workspace-current" />
-                          </Show>
-                          <DiffStatsBadge stats={stats()} />
-                        </button>
-                      </Tooltip>
-                    </Show>
-                    <RolledUpNotificationDot
-                      folded={() => !isWorkspaceExpanded(id)}
-                      tabs={tabs}
-                    />
-                    <Show when={pins?.pendingAddition(id)}>
-                      <span class={styles.itemHint} role="status">Pin pending</span>
-                    </Show>
-                    <For each={pins?.retryablePinEdits().filter(edit => edit.workspaceId === id)}>
-                      {edit => (
-                        <button
-                          type="button"
-                          class={`outline ${styles.retryPinButton}`}
-                          disabled={props.isArchived(id)}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (!pins)
-                              return
-                            const accountCurrent = pins.captureAccount()
-                            void pins.retryPinEdit(edit.idempotencyKey).then((outcome) => {
-                              if (accountCurrent() && outcome.kind !== 'committed')
-                                showWarnToast('The Hub did not confirm this pin change.')
-                            })
-                          }}
-                        >
-                          Retry Pin Change
-                        </button>
-                      )}
-                    </For>
-                    <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
-
-                    <Show when={tabSummary() || isLoading()}>
-                      <div class={styles.trailingMeta}>
-                        <Show when={tabSummary()}>
-                          {summary => (
-                            <span
-                              class={styles.itemHint}
-                              classList={{ 'badge compact': !!tabCount() }}
-                              data-variant={tabCount()
-                                ? 'secondary'
-                                : undefined}
-                              data-tab-count={tabCount()}
-                            >
-                              {summary()}
-                            </span>
-                          )}
-                        </Show>
-                        <Show when={isLoading()}>
-                          <Spinner size="xs" />
-                        </Show>
-                      </div>
-                    </Show>
-                    <Show when={!isLoading() && !isRenaming()}>
-                      <div class={sidebarActions}>
-                        <WorkspaceContextMenu
-                          contextMenuFor={rowEl}
-                          workspaceId={id}
-                          workspaceTitle={title()}
-                          sectionName={props.sectionName}
-                          isArchived={props.isArchived(id)}
-                          getTabs={tabs}
-                          repoGitStore={props.repoGitStore}
-                          {...(props.workerInfoFn !== undefined
-                            ? { workerInfoFn: props.workerInfoFn }
-                            : {})}
-                          {...(props.isWorkerKnownOnline !== undefined
-                            ? { isWorkerOnline: props.isWorkerKnownOnline }
-                            : {})}
-                          {...(props.resolvePendingReason !== undefined
-                            ? { resolvePendingReason: props.resolvePendingReason }
-                            : {})}
-                          isLocalWorkerFn={props.isLocalWorkerFn}
-                          {...(props.startActions !== undefined
-                            ? { startActions: props.startActions }
-                            : {})}
-                          onRename={() => props.onRename(workspace())}
-                          onArchive={() => props.onArchive(id)}
-                          onUnarchive={() => props.onUnarchive(id)}
-                          onDelete={() => props.onDelete(id)}
-                        />
-                      </div>
-                    </Show>
-                  </div>
-                  <div
-                    onKeyDown={(e) => {
-                      if (isTreeArrow(e) && e.key === 'ArrowLeft' && e.target instanceof HTMLElement && e.target.matches('[data-disclosure], [data-place]')) {
-                        e.preventDefault()
-                        rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-title"]')?.closest('button')?.focus()
-                      }
-                    }}
-                    class={`${shared.childrenWrapper} ${expanded()
-                      ? shared.childrenWrapperExpanded
-                      : ''}`}
-                    data-testid={`workspace-children-${id}`}
-                  >
-                    <div class={shared.childrenInner}>
-                      <WorkspaceTabTree
-                        tabs={tabs()}
-                        tileOrder={props.getTileOrderForWorkspace(id)}
-                        activeTabKey={isActive() && expanded()
-                          ? props.displayedTabKey
-                          : null}
-                        onTabClick={(type, tabId) => {
-                          // Select first, then switch. Both orders work now —
-                          // every workspace's tabs are in the projection, so the
-                          // clicked tab is selectable before its workspace is on
-                          // screen. This used to hand the choice off through
-                          // sessionStorage for the restore path to pick up,
-                          // because the tab did not exist in any live store
-                          // until the switch had finished loading it.
-                          props.onTabClick(type, tabId)
-                          if (id !== props.activeWorkspaceId)
-                            props.onSelect(id)
-                        }}
-                        {...(props.tabItemOps !== undefined
-                          ? { tabItemOps: props.tabItemOps }
-                          : {})}
-                        // Per WORKSPACE, not per sidebar: this section lists
-                        // several, and only some of them are archived. The tab
-                        // bar derives its own copy the same way, from
-                        // `isActiveWorkspaceArchived`, and these are the same
-                        // tabs it renders.
-                        archived={props.isArchived(id)}
-                        workspaceId={id}
-                        {...(props.workerInfoFn !== undefined
-                          ? { workerInfoFn: props.workerInfoFn }
-                          : {})}
-                        {...(props.isWorkerKnownOnline !== undefined
-                          ? { isWorkerKnownOnline: props.isWorkerKnownOnline }
-                          : {})}
-                        {...(props.resolvePendingReason !== undefined
-                          ? { resolvePendingReason: props.resolvePendingReason }
-                          : {})}
-                        {...(props.pendingActions !== undefined
-                          ? { pendingActions: props.pendingActions }
-                          : {})}
-                        isLocalWorkerFn={props.isLocalWorkerFn}
-                        isWorkerStreamOnline={props.isWorkerStreamOnline}
-                        {...(props.branchActions !== undefined
-                          ? { branchActions: props.branchActions }
-                          : {})}
-                        {...(props.startActions !== undefined
-                          ? { startActions: props.startActions }
-                          : {})}
-                        repoGitStore={props.repoGitStore}
-                      />
-                    </div>
-                  </div>
-                </>
-              )
-            }}
-          </For>
+          <For each={otherIds()}>{id => renderRow(id)}</For>
         </Show>
       </div>
     </SortableProvider>

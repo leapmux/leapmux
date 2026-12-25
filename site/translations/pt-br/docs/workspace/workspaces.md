@@ -1,38 +1,50 @@
 ---
 title: "Workspaces"
-description: "Crie um workspace, encontre a aba que precisa de você, fixe um repositório, arquive ou exclua trabalhos antigos e use um workspace em vários dispositivos."
+description: "Crie um workspace, encontre uma aba na barra lateral, fixe workspaces e pastas, arquive ou exclua trabalhos antigos e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
+source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
 ---
 
-Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. Esta página mostra como criar um workspace, como encontrar uma aba nele e como guardar trabalhos antigos.
+Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Esta página mostra como criar um workspace, como encontrar uma aba nele e como guardar trabalhos antigos.
 
-Você vê um workspace por vez. Os agentes e os terminais dos seus outros workspaces continuam em execução. Um workspace pertence à sua conta, e não é possível compartilhá-lo com outra pessoa.
+Você vê um workspace por vez. Os agentes e os terminais dos seus outros workspaces continuam em execução. Um workspace pertence à sua conta, e não é possível compartilhá-lo com outra pessoa. Somente os seus dispositivos e os seus Workers têm a chave do título dele. A página [Modelo de confiança](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) explica o que isso protege.
 
 ## Criar um workspace {#create-a-workspace}
 
-1. Abra o menu **`⋯`** ao lado de **Workspaces** na barra lateral esquerda.
-2. Escolha **New Workspace…** ou pressione `⌥⌘N` / `Ctrl+Alt+N`.
-3. Mantenha o título sugerido ou digite o seu. O [Hub](/docs/getting-started/how-it-works/) pode ler o título, portanto não inclua nele um segredo nem um caminho privado.
-4. Clique em **Create**.
+Um workspace começa com a primeira aba. O LeapMux cria o workspace quando essa aba é aberta.
 
-O novo workspace é aberto e mostra o launcher. Esse é o formulário em que você [abre a primeira aba](/docs/workspace/open-a-tab/).
+1. Clique em **New Workspace** (**+**) ao lado de **In Progress** na barra lateral esquerda ou pressione `⌥⌘N` / `Ctrl+Alt+N`. O launcher, que é o formulário que abre uma aba, aparece com o título **Start Working**.
+2. Escolha a máquina e a pasta e [abra a primeira aba](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-section-menu" alt="Menu da seção Workspaces com New Workspace, quatro repositórios em New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All e Locate Active Tab" caption="Este é o menu ao lado de Workspaces." >}}
+{{< screenshot src="workspace-launcher" alt="Launcher com o título Start Working, os botões para a máquina, a pasta e Scratch, uma mensagem para o agente e uma observação de que a primeira aba é aberta em um novo workspace" caption="A primeira aba é aberta em um novo workspace." >}}
 
-Há duas formas mais rápidas:
+O novo workspace é aberto, e a barra lateral mostra o título dele. O LeapMux usa como título o primeiro destes itens que existir:
 
-- **Pelo launcher:** Quando você não tem nenhum workspace aberto, o LeapMux mostra o launcher sob o título **Start a Workspace**. Abra uma aba nele. O LeapMux cria o workspace e dá a ele um título de três palavras aleatórias.
-- **Em um repositório:** Escolha um repositório em **New Workspace In**, no mesmo menu, e clique em **Create**. O launcher já começa nessa pasta, com o último [modo do Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que você usou nela. O menu lista até oito repositórios usados pelas suas abas abertas.
+1. O início da sua mensagem para o agente.
+2. O primeiro comando de um terminal.
+3. O branch de uma nova worktree.
+4. O nome da pasta.
+
+Para mudar o título, clique duas vezes nele. Se você for para outro workspace antes de abrir a aba, o LeapMux não cria nenhum workspace. Ele mantém o texto que você digitou no launcher.
+
+O menu **`⋯`** ao lado de **Workspaces** oferece outras formas de começar:
+
+- **Em um repositório:** Escolha um repositório em **New Workspace In**. O launcher já começa nessa pasta, com o último [modo do Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que você usou nela. O menu lista até oito repositórios usados pelas suas abas abertas.
+- **Sem um projeto:** Escolha **New Scratch Agent** ou **New Scratch Terminal**. Nesse caso, o launcher usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). O ícone de caixa ao lado de **In Progress** faz o mesmo que **New Scratch Agent**.
+
+{{< screenshot src="workspace-section-menu" alt="Menu da seção Workspaces com New Workspace, New Scratch Agent, New Scratch Terminal, quatro repositórios em New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All e Locate Active Tab" caption="Este é o menu ao lado de Workspaces." >}}
 
 ## Navegar na barra lateral {#find-your-way-in-the-sidebar}
 
-Abaixo de cada workspace, a barra lateral agrupa as abas por local:
+A barra lateral mostra os seus workspaces fixados em **Pinned** e os outros em **In Progress**. Abaixo de cada workspace, ela agrupa as abas por local:
 
 - Um **checkout** é uma cópia de trabalho de um repositório. A linha dele mostra o repositório e o branch, como `payments-api · main`.
 - Uma **pasta** sem Git mostra o próprio caminho.
+- Uma **pasta Scratch** mostra `Scratch` e o nome da máquina dela.
 - **Viewers** contém as abas que não pertencem a nenhuma pasta, como uma imagem.
+
+Muitos workspaces têm um único local. Nesse caso, a linha do workspace também mostra o local, como `Fix the login · fix-login`, e as abas vêm logo abaixo dela. Quando o local tem o mesmo texto que o título, a linha o mostra uma única vez.
 
 {{< screenshot src="sidebar-workspaces" alt="Barra lateral esquerda com três workspaces, um deles aberto com três checkouts e as abas deles, a seção Archived, dois Workers e a seção Usage" caption="Cada workspace lista as abas abaixo do repositório e do branch que elas usam." >}}
 
@@ -42,30 +54,18 @@ Uma marca de seleção indica a aba que você está vendo. O número no fim da l
 | --- | --- |
 | Ir para um workspace | Clique no título dele |
 | Ir para uma aba em qualquer workspace | Clique na aba |
+| Encontrar um workspace ou uma aba pelo nome | Abra a [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) com `⇧⌘P` / `Ctrl+Shift+P` |
 | Mostrar a aba atual na barra lateral | Clique na mira ao lado de **Workspaces** |
 | Mostrar outra aba da barra de abas na barra lateral | Clique com o botão direito na aba e escolha **Locate in Sidebar** |
 | Renomear um workspace | Clique duas vezes no título dele |
+| Manter um workspace no topo | Escolha **Pin Workspace** no menu dele |
 | Abrir o menu de uma linha | Clique em **`⋯`** ou clique com o botão direito na linha |
 | Ocultar os workspaces de que você não precisa agora | Escolha **Filter Workspaces** no menu de **Workspaces** e digite uma parte do título |
 | Mudar a ordem | Escolha **Sort By** no menu de **Workspaces** |
 
-Para colocar os workspaces na ordem que você quiser, mantenha **Sort By → Manual** e arraste uma linha. Não é possível arrastar uma linha para outra posição enquanto um filtro ou outra ordenação está ativa.
+A lista abaixo do título **Workspaces** reúne, de todos os workspaces, as [abas que precisam de você](/docs/workspace/attention/).
 
-## Ver quais abas precisam de você {#see-which-tabs-need-you}
-
-O LeapMux mostra uma lista de atualizações abaixo do título **Workspaces**. Ela abrange todos os seus workspaces que não estão arquivados, com os itens mais urgentes primeiro:
-
-1. Agentes que esperam por uma permissão, por uma resposta ou pela aprovação de um plano.
-2. Erros e terminais encerrados.
-3. Turnos concluídos e nova atividade em terminais. Um turno é o trabalho de um agente desde a sua mensagem até a última resposta dele.
-
-Clique em um item para ir até a aba dele ou pressione `⇧⌘A` / `Ctrl+Shift+A` para ir até o próximo. A lista mostra dois itens. Para ver o restante, clique em **Show N More**.
-
-Uma solicitação permanece na lista até que você responda a ela ou o agente a cancele. Para remover outro tipo de item, clique em **×**. Quando a lista tem mais de dois itens, **Clear Done** remove todos os itens do terceiro grupo.
-
-A lista não mostra um erro nem uma atualização de uma aba que está na sua tela. Ela também não mostra os turnos concluídos de uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab).
-
-Para ocultar ou mostrar a lista, clique no sino ao lado de **Workspaces**. O sino desaparece quando a lista está vazia. Um sino riscado significa que o som de fim de turno está desativado.
+Para colocar os workspaces na ordem que você quiser, mantenha **Sort By → Manual** e arraste uma linha. Não é possível arrastar uma linha para outra posição enquanto um filtro ou outra ordenação está ativa. Um workspace fixado permanece acima dos outros.
 
 ## Fixar um repositório ou uma pasta {#pin-a-repository-or-a-folder}
 
@@ -84,9 +84,16 @@ O menu de um checkout fixado tem estes comandos:
 
 Um checkout fixado permanece fixado quando você troca o branch dele. Fixar uma pasta não dá aos seus agentes acesso a ela.
 
-Você também pode fixar um repositório ao criar um workspace para ele. Para isso, selecione **Pin this checkout** na caixa de diálogo.
+## Mover um checkout para um workspace próprio {#move-a-checkout-to-its-own-workspace}
 
-{{< screenshot src="new-workspace-dialog" alt="Caixa de diálogo New Workspace com o título Rate limit middleware, o caminho de um repositório e a caixa de seleção Pin this checkout" caption="A caixa de diálogo mostra o caminho e a opção de fixar somente quando você escolheu um repositório no menu." >}}
+Dê a um checkout um workspace próprio quando um mesmo workspace reúne dois trabalhos diferentes. Abra o menu **`⋯`** do checkout na barra lateral e escolha uma destas opções:
+
+- **Move Checkout to New Workspace** move todas as abas do checkout para um novo workspace e abre esse workspace. O título é o nome do branch, ou o nome da pasta do repositório quando o checkout está no branch padrão ou não está em nenhum branch.
+- **Archive Checkout Tabs…** também move as abas e, em seguida, arquiva o novo workspace. Os agentes e os terminais dessas abas são encerrados.
+
+O menu tem esses comandos somente quando o workspace também tem abas em outro local. Se o LeapMux não conseguir mover uma aba, uma mensagem informa quantas abas não foram movidas. Nesse caso, o novo workspace é aberto, e o LeapMux não o arquiva.
+
+Na linha de comando, `leapmux workspace move-checkout <workspace> <path>` move as abas de um checkout. Para arquivar o novo workspace, acrescente `--archive`.
 
 ## Arquivar ou excluir um workspace {#archive-or-delete-a-workspace}
 
@@ -96,7 +103,7 @@ Arquive um workspace quando quiser manter os históricos das conversas dele. Exc
 | --- | --- | --- |
 | Agentes e terminais em execução | São encerrados | São encerrados |
 | Abas, históricos das conversas e layout | São mantidos, somente leitura | São perdidos |
-| Arquivos, branches e worktrees | Permanecem no disco | Permanecem no disco |
+| Arquivos, branches e worktrees | Permanecem no disco | Permanecem no disco, exceto uma pasta Scratch que você opte por excluir |
 | Como reverter | **Unarchive** | Não é possível |
 
 {{< callout type="warning" >}}
@@ -106,6 +113,8 @@ Não é possível desfazer a exclusão de um workspace.
 1. Abra o menu **`⋯`** do workspace.
 2. Escolha **Archive** ou **Delete**.
 3. Confirme na caixa de diálogo.
+
+Quando você exclui um workspace que usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project), a caixa de diálogo tem uma caixa de seleção para excluir também a pasta. Essa opção exclui todos os arquivos da pasta, e não é possível desfazer a exclusão. A caixa de seleção não aparece enquanto a máquina está offline.
 
 Você também pode arrastar o workspace para a seção **Archived**. Isso abre a mesma caixa de diálogo.
 
@@ -132,19 +141,19 @@ Você vê os mesmos workspaces em todos os navegadores e em todas as instalaçõ
 
 Para abrir os workspaces do seu computador no celular ou em outro computador, consulte [Usar um celular ou outro computador](/docs/machines/phone-and-other-devices/).
 
-O LeapMux reproduz o som de fim de turno somente na última janela que você usou. Cada aba do navegador e cada janela do aplicativo para desktop conta como uma janela, qualquer que seja o workspace que ela mostre. Para manter um dispositivo em silêncio, siga estas etapas nesse dispositivo:
-
-1. Abra **Preferences → Notifications**.
-2. Clique em **Account default** ao lado de **Turn-end sound** e escolha **Override on This Device**. Sem essa etapa, a sua próxima escolha se aplica a todos os seus dispositivos.
-3. Escolha **None**.
+Somente a última janela que você usou [reproduz o som de fim de turno](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ## Se algo der errado {#if-something-goes-wrong}
 
 ### O LeapMux não confirmou o novo workspace {#leapmux-did-not-confirm-the-new-workspace}
 
-A conexão com o Hub pode falhar enquanto o LeapMux cria um workspace. O workspace pode existir mesmo que a caixa de diálogo mostre um erro. Clique em **Retry Same Creation**. O LeapMux envia a mesma solicitação novamente, portanto você não fica com um segundo workspace.
+A conexão com o Hub pode falhar enquanto o LeapMux cria um workspace. Nesse caso, o launcher mostra o erro e mantém o seu texto. Abra a aba novamente. Se o workspace já existir, o LeapMux o usa, portanto você não fica com um segundo workspace.
 
 Se o workspace for aberto sem um layout, clique em **Retry Load**.
+
+### Uma linha mostra “Locked workspace” {#a-row-shows-locked-workspace}
+
+Este dispositivo não tem a chave que abre o título. Você ainda pode abrir o workspace e usar as abas dele. A seção [Um dispositivo não consegue ler os títulos](/docs/preferences/account/#a-device-cannot-read-the-titles) mostra como obter a chave.
 
 ### Um local fixado mostra um aviso {#a-pinned-location-shows-a-warning}
 

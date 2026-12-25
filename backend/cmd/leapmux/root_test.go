@@ -297,7 +297,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  tree          Show a hierarchical overview of sections, workspaces, tiles, agents, terminals and files\n" +
 	"  workspace     List, create, organize, export, apply, and delete workspaces\n" +
 	"  section       List and move built-in sidebar sections\n" +
-	"  tab           List, close, rename, move and reveal tabs of every type, and set their status\n" +
+	"  tab           List, close, rename, move, reveal and snooze tabs of every type, and set their status\n" +
 	"  agent         Start, message, watch and configure coding agents\n" +
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +

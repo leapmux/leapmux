@@ -1,9 +1,9 @@
 import type { Accessor } from 'solid-js'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
-import type { NewTabTarget, NewWorkspacePayload } from '~/components/shell/AppShellDialogs'
+import type { NewTabTarget } from '~/components/shell/AppShellDialogs'
 import type { Launcher } from '~/components/shell/useLauncher'
 import type { useTabOperations } from '~/components/shell/useTabOperations'
-import type { DialogState } from '~/hooks/createDialogState'
+import type { StartWorkspaceArgs } from '~/components/shell/useWorkspaceCreation'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { StripItem } from '~/stores/draftStrip'
 import type { createLayoutStore, SplitOrientation } from '~/stores/layout.store'
@@ -20,6 +20,7 @@ import { launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from
 import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
 import { registerCommand } from '~/lib/shortcuts/commands'
 import { getContext, registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
+import { createModifierDoubleTap } from '~/lib/shortcuts/doubleTapShift'
 import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
@@ -42,13 +43,16 @@ export interface UseShortcutsProps {
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
   openBrowserDraft: (target: NewTabTarget) => void
-  newWorkspaceDialog: DialogState<NewWorkspacePayload>
+  startWorkspace: (args?: StartWorkspaceArgs) => void
   hasActiveWorkspace: Accessor<boolean>
   toggleFloatingTab: () => void
   toggleLeftSidebar: () => void
   toggleRightSidebar: () => void
   onLocateActiveTab?: () => void
   onNextAttentionTab?: () => void
+  onOpenCommandPalette?: () => void
+  /** Whether two quick taps of Shift open the command palette. */
+  doubleTapShift?: Accessor<boolean>
   activeTabType: Accessor<TabType | null>
   resolveFocusedTab: () => Tab | null
   /**
@@ -117,7 +121,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     openAgentDraft,
     openTerminalDraft,
     openBrowserDraft,
-    newWorkspaceDialog,
+    startWorkspace,
     hasActiveWorkspace,
     toggleFloatingTab,
     toggleLeftSidebar,
@@ -183,22 +187,15 @@ export function useShortcuts(props: UseShortcutsProps): void {
     return props.launcher.drafts.all().find(d => d.tileId === tileId && d.implicit && !d.hidden)
   }
   const switchWelcomeMode = (mode: 'agent' | 'terminal' | 'browser') => {
-    if (!props.launcher)
-      return false
-    props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
-    return true
+    if (props.launcher)
+      props.launcher.changeMode(props.launcher.welcomeDraft(), mode)
   }
   const openOrSwitchDraft = (
     mode: 'agent' | 'terminal' | 'browser',
     openDraft: (target: NewTabTarget) => void,
-    dialogMode?: 'agent' | 'terminal',
   ) => {
     if (!hasActiveWorkspace()) {
-      if (!switchWelcomeMode(mode)) {
-        newWorkspaceDialog.open(dialogMode
-          ? { mode: dialogMode }
-          : {})
-      }
+      switchWelcomeMode(mode)
       return
     }
     const draft = activeDraftIncludingImplicit()
@@ -207,8 +204,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
     else
       openDraft({})
   }
-  cmd('app.newAgent', 'New Agent', () => openOrSwitchDraft('agent', openAgentDraft, 'agent'), 'App')
-  cmd('app.newTerminal', 'New Terminal', () => openOrSwitchDraft('terminal', openTerminalDraft, 'terminal'), 'App')
+  cmd('app.newAgent', 'New Agent', () => openOrSwitchDraft('agent', openAgentDraft), 'App')
+  cmd('app.newTerminal', 'New Terminal', () => openOrSwitchDraft('terminal', openTerminalDraft), 'App')
   cmd('app.configureBrowserTab', 'Configure Browser Tab', () => openOrSwitchDraft('browser', openBrowserDraft), 'App')
   cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
     const draft = activeDraftIncludingImplicit()
@@ -219,7 +216,10 @@ export function useShortcuts(props: UseShortcutsProps): void {
     else if (props.launcher.canExpand(draft))
       props.launcher.expand(draft.id)
   }, 'View')
-  cmd('app.newWorkspaceDialog', 'New Workspace Dialog', () => newWorkspaceDialog.open({}), 'App')
+  cmd('app.newWorkspace', 'New Workspace', () => startWorkspace(), 'App')
+  // These open the launcher with a scratch folder. Nothing starts before the user submits.
+  cmd('app.newScratchAgent', 'New Scratch Agent', () => startWorkspace({ mode: 'agent', scratch: true }), 'App')
+  cmd('app.newScratchTerminal', 'New Scratch Terminal', () => startWorkspace({ mode: 'terminal', scratch: true }), 'App')
   cmd('app.openUsage', 'Open Usage', () => {
     void props.onOpenUsageTab?.()
   }, 'App')
@@ -262,6 +262,16 @@ export function useShortcuts(props: UseShortcutsProps): void {
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
   cmd('app.locateActiveTab', 'Locate Active Tab', () => props.onLocateActiveTab?.(), 'Tab')
   cmd('app.nextAttentionTab', 'Jump to Next Tab Needing Attention', () => props.onNextAttentionTab?.(), 'Tab')
+  cmd('app.commandPalette', 'Command Palette', () => props.onOpenCommandPalette?.(), 'App')
+  createEffect(() => {
+    if (props.doubleTapShift?.()) {
+      onCleanup(createModifierDoubleTap(() => {
+        // The same condition as the default key of the command.
+        if (!getContext('dialogOpen') && !getContext('browserFocused'))
+          props.onOpenCommandPalette?.()
+      }))
+    }
+  })
   function withFocusedTile(fn: (id: string) => void) {
     const id = layoutStore.focusedTileId()
     if (id)

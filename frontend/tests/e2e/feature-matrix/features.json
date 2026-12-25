@@ -396,8 +396,8 @@
     },
     {
       "id": "workspace-trust",
-      "label": "Workspace trust",
-      "description": "A native workspace trust request prevents project configuration from loading until the user allows it. Denial keeps the configuration unloaded.",
+      "label": "Folder trust",
+      "description": "A native request to trust the working folder prevents project configuration from loading until the user allows it. Denial keeps the configuration unloaded.",
       "showInMatrix": false
     },
     {

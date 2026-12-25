@@ -2,8 +2,8 @@
 title: "Dateien und Diffs"
 description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
-weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+weight: 8
+source_blob: bd13c10d5de1af76a260e992a79fd6da224aa7ac
 ---
 
 Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
@@ -30,15 +30,26 @@ Der Filter, den Sie oben im Abschnitt auswählen, legt fest, was ein Klick öffn
 | Filter | Dateien in der Liste | Ein Klick öffnet |
 | --- | --- | --- |
 | **All** | Jede Datei | Die Datei, wie sie auf dem Datenträger vorliegt |
+| **Branch** | Dateien, die vom Basis-Branch abweichen: Commits, nicht committete Änderungen und neue Dateien | Die Ausgangsversion des Branches im Vergleich mit der Datei auf dem Datenträger |
 | **Changed** | Dateien mit beliebigen Änderungen und neue Dateien | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
 | **Staged** | Dateien mit gestagten Änderungen | `HEAD` im Vergleich mit der gestagten Kopie |
 | **Unstaged** | Dateien mit Änderungen, die nicht gestaged sind | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
 
-Im Tab zeigt **HEAD** die zuletzt committete Version und **Working** die Datei auf dem Datenträger.
+Im Tab zeigt **Base** die Ausgangsversion des Branches, **HEAD** die zuletzt committete Version und **Working** die Datei auf dem Datenträger.
 
 Wenn eine Datei sowohl gestagte als auch nicht gestagte Änderungen enthält, erscheinen zwei weitere Schaltflächen. **vs Working** vergleicht `HEAD` mit der Datei auf dem Datenträger. **vs Staged** vergleicht `HEAD` mit der gestagten Kopie, also mit dem Inhalt des nächsten Commits.
 
-{{< screenshot src="file-browser-split-diff" alt="Ein Diff in der Ansicht Split. Die Symbolleiste darüber zeigt HEAD, Working, Unified, Split, vs Working und vs Staged." caption="Mit den Schaltflächen über einer Datei wählen Sie die Version, das Layout und den Vergleich aus." >}}
+{{< screenshot src="file-browser-split-diff" alt="Ein Diff in der Ansicht Split. Die Symbolleiste darüber zeigt Base, HEAD, Working, Unified, Split, vs Working, vs Staged und Mark Viewed." caption="Mit den Schaltflächen über einer Datei wählen Sie die Version, das Layout und den Vergleich aus." >}}
+
+### Alles, was ein Branch ändert {#everything-that-a-branch-changes}
+
+Wählen Sie **Branch**, wenn ein Agent seine Arbeit committet. Der Text über der Liste zeigt die Anzahl der Dateien und den Basis-Branch, zum Beispiel **4 changed since main**. Klicken Sie darauf, um [einen anderen Basis-Branch zu wählen](/docs/guides/review-a-change/#choose-the-base-branch).
+
+- **Mark Viewed** (als angesehen markieren) über einem Diff markiert eine Datei, die Sie gelesen haben. Die Markierung gilt für den Inhalt, den die Datei jetzt hat. Nach der nächsten Änderung zeigt der Tab der Datei **Changed since last review**, und **Since Last Review** zeigt nur diese Änderung.
+- Die Liste zeigt zu jeder Datei den Pfad innerhalb des Repositorys, ohne Ordnerbaum. Die Reihenfolge ist auf eine Prüfung abgestimmt: zuerst Datenbankschemas und API-Definitionen, dann Build- und Lock-Dateien, danach Quellcode, Tests und Dokumente. **Tree View** zeigt die Ordner.
+- Mit **Comment** in der Symbolleiste einer Auswahl schreiben Sie einen Kommentarentwurf zu den Zeilen. Die Schaltfläche unter der Datei sendet die Entwürfe aller Dateien in einer einzigen Nachricht.
+
+Ihre Markierungen und Entwürfe gehören zum Branch. Sie sehen beides auf jedem Gerät, und `leapmux git review` verwendet dieselben Markierungen und Entwürfe. Eine Änderung auf einem anderen Gerät oder auf der Befehlszeile erscheint sofort. Eine Prüfung setzt einen Branch voraus. Solange der Checkout keinen Branch hat (detached HEAD), können Sie daher keine Datei markieren und keinen Kommentar schreiben.
 
 ## Zeilen an einen Agent senden {#send-lines-to-an-agent}
 

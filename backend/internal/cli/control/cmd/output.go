@@ -24,6 +24,15 @@ func formatTime(ts *timestamppb.Timestamp) string {
 	return timefmt.Format(ts.AsTime())
 }
 
+// formatUnixMillis is formatTime for a time in milliseconds since the Unix epoch. Zero means no
+// time.
+func formatUnixMillis(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	return timefmt.Format(time.UnixMilli(ms))
+}
+
 // formatWallTime is formatTime for a wall-clock time.Time.
 func formatWallTime(ts time.Time) string {
 	if ts.IsZero() {

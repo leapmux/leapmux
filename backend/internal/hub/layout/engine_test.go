@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -92,7 +93,7 @@ func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, op
 		require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 			ID:          ws.id,
 			OwnerUserID: owner,
-			Title:       ws.title,
+			SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), ws.id, ws.title),
 			RootNodeID:  ws.root,
 		}))
 		require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
@@ -1924,16 +1925,45 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 		assert.Equal(t, &unified, view)
 		assert.Equal(t, &working, base)
 
-		// An unknown ordinal changes nothing.
-		rejected := set("four:layout", "base-3", &leapmuxv1.SetTabPresentationCommand{
-			FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD.Enum(),
-			FileDiffBase: leapmuxv1.TabFileDiffBase(3).Enum(),
-		}).GetRejected()
-		require.NotNil(t, rejected)
-		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, rejected.GetReason())
-		view, base = stored()
-		assert.Equal(t, &unified, view)
-		assert.Equal(t, &working, base)
+		// The first unknown ordinal of each register changes nothing, also not the other register.
+		for key, cmd := range map[string]*leapmuxv1.SetTabPresentationCommand{
+			"base-3": {
+				FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD.Enum(),
+				FileDiffBase: leapmuxv1.TabFileDiffBase(5).Enum(),
+			},
+			"view-3": {
+				FileViewMode: leapmuxv1.TabFileViewMode(7).Enum(),
+				FileDiffBase: leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED.Enum(),
+			},
+		} {
+			rejected := set(key+":layout", key, cmd).GetRejected()
+			require.NotNil(t, rejected, key)
+			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, rejected.GetReason(), key)
+			view, base = stored()
+			assert.Equal(t, &unified, view, key)
+			assert.Equal(t, &working, base, key)
+		}
+
+		// Every declared value round-trips.
+		for ordinal := range leapmuxv1.TabFileDiffBase_name {
+			if ordinal == 0 {
+				continue
+			}
+			want := leapmuxv1.TabFileDiffBase(ordinal)
+			require.NotNil(t, set(fmt.Sprintf("diff-%d:layout", ordinal), "each-"+want.String(), &leapmuxv1.SetTabPresentationCommand{FileDiffBase: &want}).GetCommitted(), want)
+			_, base = stored()
+			assert.Equal(t, &want, base)
+		}
+		for ordinal := range leapmuxv1.TabFileViewMode_name {
+			if ordinal == 0 {
+				continue
+			}
+			want := leapmuxv1.TabFileViewMode(ordinal)
+			require.NotNil(t, set(fmt.Sprintf("view-%d:layout", ordinal), "each-"+want.String(), &leapmuxv1.SetTabPresentationCommand{FileViewMode: &want}).GetCommitted(), want)
+			view, _ = stored()
+			assert.Equal(t, &want, view)
+		}
+		require.NotNil(t, set("restore:layout", "restore", &leapmuxv1.SetTabPresentationCommand{FileViewMode: &unified}).GetCommitted())
 
 		// UNSPECIFIED clears the register.
 		require.NotNil(t, set("five:layout", "base-4", &leapmuxv1.SetTabPresentationCommand{
@@ -2070,7 +2100,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          ws.id,
 			OwnerUserID: owner,
-			Title:       ws.title,
+			SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), ws.id, ws.title),
 			RootNodeID:  ws.root,
 		}))
 		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{

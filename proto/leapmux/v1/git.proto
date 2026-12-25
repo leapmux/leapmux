@@ -81,6 +81,38 @@ service WorkerGitService {
   rpc RemoveReviewedWorktree(RemoveReviewedWorktreeRequest) returns (RemoveReviewedWorktreeResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
   }
+  // The committed and the uncommitted changes of the branch since its merge base.
+  rpc ListGitBranchChanges(ListGitBranchChangesRequest) returns (ListGitBranchChangesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  // The files that the user marked as viewed on the branch.
+  rpc ListReviewMarks(ListReviewMarksRequest) returns (ListReviewMarksResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  // Mark a file as viewed, or remove its mark. Refuses an agent, because a mark states what the user saw.
+  rpc MarkFileReviewed(MarkFileReviewedRequest) returns (MarkFileReviewedResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
+  // The review comments of the branch that the user did not send yet.
+  rpc ListReviewDraftComments(ListReviewDraftCommentsRequest) returns (ListReviewDraftCommentsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  // Create or change a draft comment. Refuses an agent.
+  rpc SaveReviewDraftComment(SaveReviewDraftCommentRequest) returns (SaveReviewDraftCommentResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
+  // Reserve draft comments for one message to an agent, so two devices never send the same one. Refuses an agent.
+  rpc ClaimReviewDraftComments(ClaimReviewDraftCommentsRequest) returns (ClaimReviewDraftCommentsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
+  // End a claim whose message did not reach the agent. Refuses an agent.
+  rpc ReleaseReviewDraftComments(ReleaseReviewDraftCommentsRequest) returns (ReleaseReviewDraftCommentsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
+  // Delete draft comments of the user, by ID. Refuses an agent.
+  rpc DeleteReviewDraftComments(DeleteReviewDraftCommentsRequest) returns (DeleteReviewDraftCommentsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
 }
 
 // GitSetup prepares the working directory of a new agent or terminal. Absent
@@ -419,10 +451,13 @@ enum GitFileRef {
   GIT_FILE_REF_UNSPECIFIED = 0;
   GIT_FILE_REF_HEAD = 1;
   GIT_FILE_REF_STAGED = 2;
+  GIT_FILE_REF_MERGE_BASE = 3; // The merge base of HEAD and the base branch.
+  GIT_FILE_REF_REVIEWED = 4;   // The blob of the caller's review mark.
 }
 
 message GetGitFileMetadataRequest {
   string path = 1;
+  string base_ref = 2; // Empty: the response omits merge_base.
 }
 
 message GitFileMetadata {
@@ -431,12 +466,13 @@ message GitFileMetadata {
   int64 total_size = 3;
 }
 
-// Both fields use the same checkout. Git resolves each ref independently.
+// Every field uses the same checkout. Git resolves each ref independently.
 // An omitted field means the lookup failed. A missing file has exists=false.
 // Use expected_blob_oid on subsequent reads to detect a ref change.
 message GetGitFileMetadataResponse {
   GitFileMetadata head = 1;
   GitFileMetadata staged = 2;
+  GitFileMetadata merge_base = 3; // Set only when the request gives base_ref.
 }
 
 message ReadGitFileRequest {
@@ -452,6 +488,7 @@ message ReadGitFileRequest {
   int64 limit = 3;
   int64 offset = 4;
   string expected_blob_oid = 5;
+  string base_ref = 6; // For GIT_FILE_REF_MERGE_BASE. Empty: the default base.
 }
 
 message ReadGitFileResponse {
@@ -691,9 +728,12 @@ message GetBranchDeletionStatusResponse {
 message GetGitDiffRequest {
   string path = 1;
   bool staged = 2;
+  // Compare with the merge base of HEAD and this ref, so that commits which
+  // only the base has do not appear as reverse changes.
   string base_ref = 3;
   repeated string file_paths = 4;
   int64 limit = 5;
+  bool exact_base = 6; // Compare with base_ref itself, not with the merge base.
 }
 
 message GetGitDiffResponse {
@@ -797,3 +837,123 @@ enum ReviewedWorktreeRemovalOutcome {
   REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED = 2;
   REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN = 3;
 }
+
+message ListGitBranchChangesRequest {
+  string path = 1;     // A directory inside the checkout.
+  string base_ref = 2; // Empty: the default base, which is origin/HEAD, main, or master.
+}
+
+message GitBranchChange {
+  string path = 1; // Relative to the checkout root.
+  string old_path = 2; // Of a renamed or copied file.
+  GitFileStatusCode status = 3; // The merge base against the working tree.
+  int32 lines_added = 4;
+  int32 lines_deleted = 5;
+  bool binary = 6;
+  string blob_oid = 7; // Of the content in the working tree. Empty for a deleted file.
+}
+
+message ListGitBranchChangesResponse {
+  string repo_root = 1; // The shared repository root, not the checkout root.
+  string branch = 2;    // Empty for a detached HEAD.
+  string base_ref = 3;  // The base that the Worker used.
+  string merge_base_oid = 4;
+  repeated GitBranchChange files = 5;
+  bool truncated = 6; // The list ends at a limit of the Worker.
+}
+
+message ReviewMark {
+  string file_path = 1;         // Relative to the checkout root.
+  string reviewed_blob_oid = 2; // Empty for a file that was deleted at the review.
+  int64 reviewed_at_ms = 3;
+}
+
+message ListReviewMarksRequest {
+  string path = 1; // A directory inside the checkout.
+}
+
+message ListReviewMarksResponse {
+  repeated ReviewMark marks = 1;
+}
+
+message MarkFileReviewedRequest {
+  string path = 1; // Absolute path to the file.
+  bool reviewed = 2;
+  // The content that the user saw. Empty for a deleted file. The Worker
+  // refuses a mark when the working file differs.
+  string expected_blob_oid = 3;
+}
+
+message MarkFileReviewedResponse {
+  ReviewMark mark = 1; // Absent after reviewed = false.
+}
+
+enum ReviewCommentSide {
+  REVIEW_COMMENT_SIDE_UNSPECIFIED = 0;
+  REVIEW_COMMENT_SIDE_OLD = 1;
+  REVIEW_COMMENT_SIDE_NEW = 2;
+}
+
+message ReviewDraftComment {
+  string id = 1; // Empty in a new comment. The Worker assigns it.
+  string file_path = 2; // Relative to the checkout root.
+  int32 start_line = 3;
+  int32 end_line = 4;
+  ReviewCommentSide side = 5;
+  string quoted_hunk = 6;
+  string body = 7;
+  int64 created_at_ms = 8;
+}
+
+message ListReviewDraftCommentsRequest {
+  string path = 1; // A directory inside the checkout.
+}
+
+message ListReviewDraftCommentsResponse {
+  repeated ReviewDraftComment comments = 1;
+}
+
+message SaveReviewDraftCommentRequest {
+  string path = 1; // A directory inside the checkout.
+  ReviewDraftComment comment = 2;
+}
+
+message SaveReviewDraftCommentResponse {
+  ReviewDraftComment comment = 1;
+}
+
+message ClaimReviewDraftCommentsRequest {
+  string path = 1; // A directory inside the checkout.
+  // The comments that the user sees and sends. The Worker refuses the claim
+  // when one of them is gone, or when another claim holds one of them.
+  repeated string ids = 2;
+  string agent_id = 3; // The agent that gets the message. It can run on another Worker.
+}
+
+message ClaimReviewDraftCommentsResponse {
+  // Deletes the comments after the send, or releases them. The claim also ends
+  // by itself after a minute, because the client can disappear.
+  string claim_id = 1;
+  string branch = 2;
+  repeated ReviewDraftComment comments = 3; // Their present text, for the message.
+  // The input IDs for the message, in the order to try them. They depend on
+  // the comments and the agent, so every device and each retry gets the same
+  // ones. An agent takes an ID only once. So the next ID is only for a message
+  // that somebody removed from the queue of the agent.
+  repeated string input_ids = 4;
+}
+
+message ReleaseReviewDraftCommentsRequest {
+  string claim_id = 1;
+}
+
+message ReleaseReviewDraftCommentsResponse {}
+
+message DeleteReviewDraftCommentsRequest {
+  repeated string ids = 1;
+  // The claim under which the caller sent the comments. Without it, the Worker
+  // refuses to delete a comment that a claim holds.
+  string claim_id = 2;
+}
+
+message DeleteReviewDraftCommentsResponse {}

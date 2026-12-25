@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -12,7 +12,7 @@ source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 
 ### Active client（活跃客户端） {#active-client}
 
-在您的所有设备中，您最后使用的那一个窗口或浏览器标签页。智能体完成轮次时，只有活跃客户端会播放提示音。请参阅[管理工作空间](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
+在您的所有设备中，您最后使用的那一个窗口或浏览器标签页。智能体完成轮次时，只有活跃客户端会播放提示音。请参阅[轮次结束时播放提示音](/docs/workspace/attention/#hear-when-a-turn-ends)。
 
 ### Agent（智能体） {#agent}
 
@@ -126,7 +126,7 @@ LeapMux 中您所看到的部分：浏览器中的网页，或者 LeapMux Deskto
 
 ### Hub {#hub}
 
-将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局，但不保存您的聊天和文件。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
+将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局。对于您的聊天、文件和工作空间标题，它只能看到加密后的形式。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ## R {#r}
 
+### Recovery Key（恢复密钥） {#recovery-key}
+
+标题密钥的副本。标题密钥用于解密工作空间的标题。当您的所有 Worker 都不可用时，新设备需要使用恢复密钥。它不能恢复您的账户。请参阅[账户与已连接的应用](/docs/preferences/account/#save-your-recovery-key)。
+
 ### Registration key（注册密钥） {#registration-key}
 
 使一台机器无需在浏览器中批准即可加入 Hub 的密钥。它供脚本使用。它只能使用一次，有效期为 {{< duration registration-key-ttl >}}。请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
@@ -208,7 +212,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Scratch folder（Scratch 文件夹） {#scratch-folder}
 
-LeapMux 创建的全新空文件夹，用于在仓库之外进行试验。关闭标签页后，其中的文件仍会保留在机器上，LeapMux 绝不会删除它们。请参阅[启动智能体](/docs/agents/start-an-agent/#work-without-a-project)。
+LeapMux 创建的全新空文件夹，用于在仓库之外进行试验。关闭标签页后，其中的文件仍会保留在机器上，直到您选择删除该文件夹。请参阅[启动智能体](/docs/agents/start-an-agent/#work-without-a-project)。
 
 ### Scroll rail（滚动轨道） {#scroll-rail}
 
@@ -280,9 +284,13 @@ tile 中的一项内容，共有八种类型：Agent、Terminal、Browser、File
 
 在机器上运行您的智能体和终端的程序。它保存聊天，并读取该机器上的文件。请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
+### Working folder（工作文件夹） {#working-folder}
+
+智能体或终端工作时所在的文件夹。每个标签页都有自己的工作文件夹，因此一个工作空间可以使用多个工作文件夹。请参阅[打开标签页](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
+
 ### Workspace（工作空间） {#workspace}
 
-一组有名称的标签页，并有自己的布局。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
+用于一项工作的一组标签页，有自己的标题和布局。其中的标签页可以使用您任意机器上的任意文件夹。只有您的设备和您的 Worker 持有工作空间标题的密钥。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

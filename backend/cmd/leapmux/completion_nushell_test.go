@@ -21,6 +21,8 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
@@ -61,21 +63,30 @@ func TestCompletionNushellUsesTheNativeCompleter(t *testing.T) {
 
 	const token = "nushell-completion-test"
 	workspaces, err := proto.Marshal(&leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{
-		{Id: "workspace-1", Title: "Live workspace"},
-		{Id: "other-1", Title: "Other workspace"},
+		{Id: "workspace-1", CreatedBy: "test-owner", SealedMeta: sealtest.WorkspaceMeta(t, "test-owner", "workspace-1", "Live workspace")},
+		{Id: "other-1", CreatedBy: "test-owner", SealedMeta: sealtest.WorkspaceMeta(t, "test-owner", "other-1", "Other workspace")},
 	}})
 	require.NoError(t, err)
 	hub := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
-		assert.Equal(t, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, r.URL.Path)
 		w.Header().Set("Content-Type", "application/proto")
-		_, _ = w.Write(workspaces)
+		switch r.URL.Path {
+		case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
+			_, _ = w.Write(workspaces)
+		case leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure:
+			// No workspace is archived. An empty message has no bytes.
+		default:
+			assert.Fail(t, "unexpected call", r.URL.Path)
+		}
 	}))
 	configDir := filepath.Join(dir, "config")
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", configDir)
 	require.NoError(t, control.SaveCredentials(hub.URL, control.CredentialFile{
 		HubURL: hub.URL, UserID: "test-owner", AccessToken: token, ExpiresAt: time.Now().Add(time.Hour),
 	}))
+	hubHost, err := control.HubHost(hub.URL)
+	require.NoError(t, err)
+	controltest.StoreAccountKey(t, filepath.Join(configDir, "account-keys", hubHost), "test-owner")
 	// Each completion starts a CLI process, so the script needs time for
 	// several child processes to load alongside the rest of the test suite.
 	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))

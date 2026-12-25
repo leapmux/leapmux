@@ -139,7 +139,7 @@ func TestLayoutSetReadsTheLayoutGetEnvelopeFromStdin(t *testing.T) {
 	grid.RowRatios = []float64{0.4, 0.6}
 	grid.ColRatios = []float64{0.5, 0.5}
 	hub := &recordingHub{
-		workspaces:        []*leapmuxv1.Workspace{{Id: workspaceID, Title: "Round Trip"}},
+		workspaces:        []*leapmuxv1.Workspace{{Id: workspaceID, SealedMeta: fakeSealedTitle("Round Trip")}},
 		layout:            b.st,
 		onExecuteCommands: tabCloseHub().onExecuteCommands,
 	}
@@ -303,7 +303,7 @@ func (h *strictWorkspaceHub) CallInner(ctx context.Context, uid userid.UserID, p
 			return nil, connect.NewError(connect.CodeNotFound, "workspace not found")
 		}
 		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-			Workspace: &leapmuxv1.Workspace{Id: req.GetWorkspaceId(), Title: req.GetWorkspaceId()},
+			Workspace: &leapmuxv1.Workspace{Id: req.GetWorkspaceId(), SealedMeta: fakeSealedTitle(req.GetWorkspaceId())},
 		})
 	}
 	if procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure {

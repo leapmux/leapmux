@@ -2,8 +2,8 @@
 title: "文件与差异"
 description: "查看智能体更改了哪些内容，比较文件的不同版本，将代码行连同评论发回给智能体，并预览 Markdown、图片和 HTML。"
 type: docs
-weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+weight: 8
+source_blob: bd13c10d5de1af76a260e992a79fd6da224aa7ac
 ---
 
 右侧边栏的 **Files** 分区显示当前标签页的文件夹，该文件夹位于运行此标签页的机器上。您可以在此查看智能体更改的内容、阅读文件，并将代码行连同评论发回给智能体。
@@ -30,15 +30,26 @@ source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
 | 筛选器 | 列表中的文件 | 点击后打开 |
 | --- | --- | --- |
 | **All** | 所有文件 | 磁盘上的文件 |
+| **Branch** | 与基准分支不同的文件，涵盖提交、未提交的更改和新文件 | 该分支最初所基于的版本与磁盘上文件的比较 |
 | **Changed** | 有任何更改的文件，以及新文件 | `HEAD` 与磁盘上文件的比较 |
 | **Staged** | 有已暂存更改的文件 | `HEAD` 与暂存副本的比较 |
 | **Unstaged** | 有未暂存更改的文件 | `HEAD` 与磁盘上文件的比较 |
 
-在标签页中，**HEAD** 显示上一次提交的版本，**Working** 显示磁盘上的文件。
+在标签页中，**Base** 显示该分支最初所基于的版本，**HEAD** 显示上一次提交的版本，**Working** 显示磁盘上的文件。
 
 如果文件同时有已暂存和未暂存的更改，会另外出现两个按钮。**vs Working** 比较 `HEAD` 与磁盘上的文件。**vs Staged** 比较 `HEAD` 与暂存副本，暂存副本就是下一次提交将包含的内容。
 
-{{< screenshot src="file-browser-split-diff" alt="Split 视图中的差异。上方的工具栏显示 HEAD、Working、Unified、Split、vs Working 和 vs Staged。" caption="文件上方的按钮用于选择版本、布局和比较方式。" >}}
+{{< screenshot src="file-browser-split-diff" alt="Split 视图中的差异。上方的工具栏显示 Base、HEAD、Working、Unified、Split、vs Working、vs Staged 和 Mark Viewed。" caption="文件上方的按钮用于选择版本、布局和比较方式。" >}}
+
+### 分支的所有更改 {#everything-that-a-branch-changes}
+
+如果智能体会提交其工作成果，请选择 **Branch**。列表上方的文字显示文件数量和基准分支，例如 **4 changed since main**。点击该文字可以[选择其他基准分支](/docs/guides/review-a-change/#choose-the-base-branch)。
+
+- 差异上方的 **Mark Viewed** 用于标记您已读过的文件。该标记只对文件当前的内容有效。文件再次更改后，其标签页会显示 **Changed since last review**，点击 **Since Last Review** 则只显示这次更改。
+- 列表显示每个文件在仓库中的路径，不使用文件夹树，并按便于审查的顺序排列：首先是数据库 schema 和 API 定义，其次是构建文件和锁文件，最后是源代码、测试和文档。**Tree View** 会显示文件夹。
+- 选中代码行后，工具栏中的 **Comment** 用于为这些行编写评论草稿。文件下方的按钮会用一条消息发送所有文件的草稿。
+
+您的标记和草稿属于该分支。您可以在所有设备上看到它们，`leapmux git review` 使用的也是同一组标记和草稿。在其他设备上或通过命令行进行的更改会立即显示。审查需要有分支，因此当 checkout 处于 detached HEAD 状态（没有分支）时，无法标记文件或编写评论。
 
 ## 将代码行发送给智能体 {#send-lines-to-an-agent}
 

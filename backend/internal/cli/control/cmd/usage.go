@@ -135,7 +135,7 @@ Shared sessions seen by multiple Workers are deduplicated by provider and sessio
 		Examples: []cli.Example{
 			{Command: "leapmux usage sessions"},
 			{Comment: "List the 20 most recent Claude sessions from the last 30 days.", Command: "leapmux usage sessions --provider claude --range 30d --limit 20"},
-			{Comment: "Search sessions in one workspace as JSON.", Command: "leapmux usage sessions --workspace leapmux --search auth --json"},
+			{Comment: "Search the sessions of one working folder as JSON.", Command: "leapmux usage sessions --folder leapmux --search auth --json"},
 		},
 		Flags:        addUsageSessionsFlags,
 		FlagComplete: usageOverviewFlagCompletions(),
@@ -150,19 +150,19 @@ func addUsageOverviewFlags(fs *pflag.FlagSet) {
 	fs.String("provider", "", "filter by agent provider (comma-separated, such as claude, codex)")
 	fs.String("range", defaultUsageRange, "time range: today, 7d, 30d, 90d, or YYYY-MM-DD..YYYY-MM-DD")
 	fs.String("model", "", "filter by model ID (comma-separated)")
-	fs.String("workspace", "", "filter by workspace hint or directory name")
+	fs.String("folder", "", "filter by the name of a repository or a working folder")
 
 	for _, name := range []string{workerFlag, "scope"} {
 		cli.SetFlagGroup(fs, name, "Scope")
 	}
-	for _, name := range []string{"provider", "range", "model", "workspace"} {
+	for _, name := range []string{"provider", "range", "model", "folder"} {
 		cli.SetFlagGroup(fs, name, "Filter")
 	}
 }
 
 func addUsageSessionsFlags(fs *pflag.FlagSet) {
 	addUsageOverviewFlags(fs)
-	fs.String("search", "", "filter sessions by title, model, workspace, or session ID")
+	fs.String("search", "", "filter sessions by title, model, working folder, or session ID")
 	fs.Int("limit", defaultUsageLimit, "maximum number of sessions to return")
 	cli.SetFlagGroup(fs, "search", "Filter")
 	cli.SetFlagGroup(fs, "limit", "Output")
@@ -327,7 +327,7 @@ func buildUsageFilter(inv *cli.Invocation) (*leapmuxv1.UsageFilter, usageRange, 
 		EndRfc3339:     rng.EndRFC3339,
 		Providers:      providers,
 		ModelIds:       parseUsageCSVFlag(stringFlag(inv, "model")),
-		WorkspaceHints: parseUsageCSVFlag(stringFlag(inv, "workspace")),
+		WorkspaceHints: parseUsageCSVFlag(stringFlag(inv, "folder")),
 		Scope:          scopeEnum,
 	}
 	return filter, rng, scopeLabel, nil

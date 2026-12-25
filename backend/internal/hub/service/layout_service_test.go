@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -54,13 +55,13 @@ func newLayoutServiceEnv(t *testing.T) *layoutServiceEnv {
 	otherRoot := id.Generate()
 
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
-		ID: ws1, OwnerUserID: owner, Title: "Owner WS", RootNodeID: ws1Root,
+		ID: ws1, OwnerUserID: owner, SealedMeta: sealtest.WorkspaceMeta(t, owner.String(), ws1, "Owner WS"), RootNodeID: ws1Root,
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
 		UserID: owner, NodeID: ws1Root, WorkspaceID: ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
 	}))
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
-		ID: otherWS, OwnerUserID: other, Title: "Other WS", RootNodeID: otherRoot,
+		ID: otherWS, OwnerUserID: other, SealedMeta: sealtest.WorkspaceMeta(t, other.String(), otherWS, "Other WS"), RootNodeID: otherRoot,
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
 		UserID: other, NodeID: otherRoot, WorkspaceID: otherWS, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,

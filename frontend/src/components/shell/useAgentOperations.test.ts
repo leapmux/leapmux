@@ -162,6 +162,7 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
   } as any
   const agentActivityStore = createAgentActivityStore()
   const releaseAgentComposerActionState = vi.fn()
+  const forceScrollToBottom = vi.fn()
   const ops = useAgentOperations({
     agentSessionStore,
     agentInputQueueStore,
@@ -186,6 +187,7 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
     isWorkerAvailableForLaunch: () => true,
     openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: vi.fn(),
+    forceScrollToBottom,
     releaseAgentComposerActionState,
   })
 
@@ -198,6 +200,7 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
     agentInputQueueStore,
     agentActivityStore,
     releaseAgentComposerActionState,
+    forceScrollToBottom,
     repoGitStore,
     ops,
     /** Place an agent on the seeded root tile — the only tile that exists. */
@@ -1753,6 +1756,24 @@ describe('useAgentOperations', () => {
           })
           expect(vi.mocked(workerAgent.answerControl).mock.calls[0]?.[1]).not.toHaveProperty('clientSeq')
           expect(workerAgent.recordControlResponse).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('scrolls the open chat for its own answer, and leaves it alone for one from the sidebar', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore, forceScrollToBottom } = setup()
+          const pending = request('r1', 'claim')
+          controlStore.addRequest('a1', pending)
+          await expect(ops.handleControlAnswer(pending, allow, { scrollActiveChat: false })).resolves.toBe(true)
+          expect(controlStore.getRequests('a1')).toEqual([])
+          expect(forceScrollToBottom).not.toHaveBeenCalled()
+          await ops.handleControlAnswer(request('r2'), allow)
+          expect(forceScrollToBottom).toHaveBeenCalledOnce()
         }
         finally {
           dispose()

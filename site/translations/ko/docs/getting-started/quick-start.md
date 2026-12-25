@@ -3,7 +3,7 @@ title: "빠른 시작"
 description: "LeapMux를 설치하고, 약 5분 만에 코딩 에이전트 두 개를 각자의 git 워크트리에서 나란히 실행합니다. 그런 다음 변경 사항을 검토하고 작업을 마무리합니다."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: 28be10180eb182b6663e308e8285a739b4351072
 ---
 
 약 5분 만에 LeapMux를 설치하고, 저장소 하나에서 코딩 에이전트 두 개를 나란히 실행합니다. 그런 다음 변경 사항을 검토하고 작업을 마무리합니다. 각 에이전트는 자신의 폴더와 브랜치에서 작업하므로, 두 에이전트가 서로의 파일을 덮어쓰지 않습니다.
@@ -78,13 +78,13 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
 {{< /tab >}}
 {{< /tabs >}}
 
-이제 **Start a Workspace** 제목과 그 아래의 양식이 보입니다. 문서에서는 이 양식을 런처라고 부릅니다.
+이제 **Start Working** 제목과 그 아래의 양식이 보입니다. 문서에서는 이 양식을 런처라고 부릅니다.
 
 ### 첫 번째 에이전트 시작하기 {#start-the-first-agent}
 
 양식에서 **Agent**를 선택한 상태로 두세요. 메시지 입력란 위의 줄은 에이전트가 작업할 위치를 나타냅니다. 아래의 줄은 사용할 에이전트를 나타냅니다.
 
-{{< screenshot src="quick-start-launcher" alt="Start a Workspace 제목이 있는 양식. payments-api 저장소가 선택되어 있고, 브랜치 버튼에는 Create New Worktree가 표시되며, 브랜치 이름은 explore이고, 메시지 입력란에는 에이전트에 보낼 메시지가 있습니다." caption="**Send**를 클릭하기 전의 양식입니다." >}}
+{{< screenshot src="quick-start-launcher" alt="Start Working 제목이 있는 양식. payments-api 저장소가 선택되어 있고, 브랜치 버튼에는 Create New Worktree가 표시되며, 브랜치 이름은 explore이고, 메시지 입력란에는 에이전트에 보낼 메시지가 있습니다." caption="**Send**를 클릭하기 전의 양식입니다." >}}
 
 1. 메시지 입력란 위의 폴더 버튼을 클릭하세요. 버튼에는 홈 폴더의 이름이 표시됩니다.
 2. 홈 폴더를 클릭해 열고, 저장소까지 이동하세요. 목록 위의 입력란에 경로를 직접 입력해도 됩니다. 그런 다음 **Use Folder**를 클릭하세요. `main · Use Current State` 같은 브랜치 버튼이 나타납니다.
@@ -97,7 +97,7 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-채팅이 열리고 에이전트가 파일을 읽기 시작합니다. 왼쪽 사이드바에는 탭을 담은 새 워크스페이스가 표시됩니다. 워크스페이스와 에이전트의 이름은 `Agent Gabe`처럼 LeapMux가 정합니다.
+채팅이 열리고 에이전트가 파일을 읽기 시작합니다. 왼쪽 사이드바에는 탭을 담은 새 워크스페이스가 표시됩니다. 보낸 메시지의 앞부분이 워크스페이스의 제목이 됩니다. 에이전트의 이름은 `Agent Gabe`처럼 LeapMux가 정합니다.
 
 워크트리는 같은 저장소의 또 다른 폴더이며, 자체 브랜치를 사용합니다. LeapMux는 저장소 옆의 `<repository>-worktrees/explore`에 워크트리를 만듭니다.
 

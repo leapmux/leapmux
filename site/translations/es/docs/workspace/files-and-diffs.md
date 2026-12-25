@@ -2,8 +2,8 @@
 title: "Archivos y diffs"
 description: "Vea qué cambió un agente, compare versiones de un archivo, envíe líneas al agente con un comentario y obtenga una vista previa de Markdown, imágenes y HTML."
 type: docs
-weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+weight: 8
+source_blob: bd13c10d5de1af76a260e992a79fd6da224aa7ac
 ---
 
 La sección **Files** de la barra lateral derecha muestra la carpeta de la pestaña activa, en la máquina donde se ejecuta esa pestaña. Úsela para ver qué cambió un agente, leer un archivo y enviar líneas al agente con un comentario.
@@ -30,15 +30,26 @@ El filtro que selecciona en la parte superior de la sección determina qué abre
 | Filtro | Archivos de la lista | Qué abre un clic |
 | --- | --- | --- |
 | **All** | Todos los archivos | El archivo tal como está en el disco |
+| **Branch** | Archivos que difieren de la rama base: commits, cambios sin confirmar y archivos nuevos | La versión de la que partió la rama, comparada con el archivo en el disco |
 | **Changed** | Archivos con cualquier cambio y archivos nuevos | `HEAD` comparado con el archivo en el disco |
 | **Staged** | Archivos con cambios preparados | `HEAD` comparado con la copia preparada |
 | **Unstaged** | Archivos con cambios sin preparar | `HEAD` comparado con el archivo en el disco |
 
-En la pestaña, **HEAD** muestra la última versión confirmada, y **Working** muestra el archivo en el disco.
+En la pestaña, **Base** muestra la versión de la que partió la rama, **HEAD** muestra la última versión confirmada, y **Working** muestra el archivo en el disco.
 
 Cuando un archivo tiene tanto cambios preparados como cambios sin preparar, aparecen dos botones más. **vs Working** compara `HEAD` con el archivo en el disco. **vs Staged** compara `HEAD` con la copia preparada, que es lo que contendrá el próximo commit.
 
-{{< screenshot src="file-browser-split-diff" alt="Un diff en la vista Split. La barra de herramientas situada encima muestra HEAD, Working, Unified, Split, vs Working y vs Staged." caption="Los botones situados encima de un archivo determinan la versión, la presentación y la comparación." >}}
+{{< screenshot src="file-browser-split-diff" alt="Un diff en la vista Split. La barra de herramientas situada encima muestra Base, HEAD, Working, Unified, Split, vs Working, vs Staged y Mark Viewed." caption="Los botones situados encima de un archivo determinan la versión, la presentación y la comparación." >}}
+
+### Todos los cambios de una rama {#everything-that-a-branch-changes}
+
+Seleccione **Branch** cuando un agente confirma sus cambios con commits. El texto situado encima de la lista muestra el número de archivos y la rama base, como **4 changed since main**. Haga clic en ese texto para [elegir otra rama base](/docs/guides/review-a-change/#choose-the-base-branch).
+
+- **Mark Viewed**, encima de un diff, marca un archivo que usted ha leído. La marca es válida para el contenido que el archivo tiene en ese momento. Después del siguiente cambio, la pestaña del archivo muestra **Changed since last review**, y **Since Last Review** muestra solo ese cambio.
+- La lista muestra la ruta de cada archivo dentro del repositorio, sin un árbol de carpetas, en un orden pensado para la revisión: primero los esquemas de bases de datos y las definiciones de API; después, los archivos de compilación y los lockfiles, y por último, el código fuente, las pruebas y los documentos. **Tree View** muestra las carpetas.
+- **Comment**, en la barra de herramientas de una selección, crea un borrador de comentario sobre las líneas. El botón situado debajo del archivo envía los borradores de todos los archivos en un solo mensaje.
+
+Las marcas y los borradores que usted crea pertenecen a la rama. Los ve en todos sus dispositivos, y `leapmux git review` usa los mismos. Los cambios hechos en otro dispositivo o en la línea de comandos aparecen de inmediato. Una revisión necesita una rama, así que no puede marcar un archivo ni escribir un comentario mientras el checkout está en detached HEAD, es decir, sin ninguna rama.
 
 ## Enviar líneas a un agente {#send-lines-to-an-agent}
 

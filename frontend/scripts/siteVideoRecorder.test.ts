@@ -58,6 +58,54 @@ describe('SiteVideoRecorder clickLocator', () => {
   })
 })
 
+describe('SiteVideoRecorder start', () => {
+  /** Start a recorder on a fake page, and return the calls that reached the page in their order. */
+  async function callsOfStart(captureSlowdown: number): Promise<string[]> {
+    const calls: string[] = []
+    const png = Buffer.alloc(32)
+    png.writeUInt32BE(2560, 16)
+    png.writeUInt32BE(1600, 20)
+    const page = {
+      context: () => ({
+        newCDPSession: async () => ({
+          on: () => {},
+          send: async (method: string) => { calls.push(method) },
+        }),
+      }),
+      evaluate: async () => { calls.push('transitions end') },
+      screenshot: async () => {
+        calls.push('screenshot')
+        return png
+      },
+      mouse: { move: async () => {} },
+    }
+    const tmpRoot = resolve(fileURLToPath(new URL('../../.tmp', import.meta.url)))
+    mkdirSync(tmpRoot, { recursive: true })
+    const workDir = mkdtempSync(join(tmpRoot, 'recorder-test-'))
+    try {
+      await SiteVideoRecorder.start(page as never, { workDir, viewport: VIEWPORT, showCursor: false, captureSlowdown })
+      return calls
+    }
+    finally {
+      rmSync(workDir, { recursive: true, force: true })
+    }
+  }
+
+  // Chromium leaves a transition at its first frame when the rate changes while it runs.
+  it('lets the running transitions end before it slows the page', async () => {
+    expect((await callsOfStart(4)).slice(0, 4)).toEqual([
+      'transitions end',
+      'Animation.enable',
+      'Animation.setPlaybackRate',
+      'screenshot',
+    ])
+  })
+
+  it('waits for no transition when it does not slow the page', async () => {
+    expect((await callsOfStart(1))[0]).toBe('screenshot')
+  })
+})
+
 describe('retimeAfterWaitCuts', () => {
   it('shortens passive waits and preserves the timing of later input', () => {
     const cuts = [
@@ -154,6 +202,7 @@ describe('SiteVideoRecorder nested shortenWait and writeQueue error isolation', 
       context: () => ({
         newCDPSession: async () => cdp,
       }),
+      evaluate: async () => {},
       screenshot: async () => validPng,
       mouse: {
         move: async () => {},
@@ -997,6 +1046,7 @@ describe('SiteVideoRecorder decoupled acks, animation slowdown, and strict smoot
       context: () => ({
         newCDPSession: async () => cdp,
       }),
+      evaluate: async () => {},
       screenshot: async () => validPng,
       waitForTimeout: async (ms: number) => {
         waited.push(ms)

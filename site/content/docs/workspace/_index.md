@@ -13,6 +13,7 @@ A workspace holds the tabs of one piece of work: your agents, terminals, files, 
   {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Create a workspace, find a tab, and archive or delete old work." >}}
   {{< card link="/docs/workspace/open-a-tab/" title="Open a Tab" icon="document-add" subtitle="Start an agent, a terminal, or a web page in the right folder." >}}
   {{< card link="/docs/workspace/tabs/" title="Tabs" icon="document-duplicate" subtitle="Switch, close, reopen, and move a tab." >}}
+  {{< card link="/docs/workspace/attention/" title="Tabs That Need You" icon="bell" subtitle="Find the agent that waits, answer it, or hide it for some time." >}}
   {{< card link="/docs/workspace/layout/" title="Tiles and Floating Windows" icon="view-grid" subtitle="Show several tabs at the same time." >}}
   {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees and Branches" icon="code" subtitle="Give each agent its own copy of the repository, and push the work." >}}
   {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Close and Delete Worktrees" icon="trash" subtitle="Keep or delete the work when you close a tab, and clean up old worktrees." >}}

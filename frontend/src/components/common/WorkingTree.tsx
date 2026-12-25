@@ -219,6 +219,8 @@ export interface WorkingTreeRowsProps extends WorkingTreeInfo {
    * and nested tooltips are unreachable.
    */
   singleLine?: boolean | undefined
+  /** Leave the first row out, because a line above says the same name. */
+  hideName?: boolean | undefined
 }
 
 /**
@@ -242,27 +244,29 @@ export interface WorkingTreeRowsProps extends WorkingTreeInfo {
  */
 export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
   <div class={styles.rows} data-testid="working-tree-rows">
-    <span class={styles.label}>{workingTreeBranchRowLabel(props.isWorktree)}</span>
-    <span class={styles.kindValue}>
-      {/* The icon repeats what the label column already says, on purpose: this
-          is where a reader learns which glyph the row it hovered uses. It
-          needs no `label`, because the column beside it prints the noun. */}
-      <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
-      <Show
-        when={props.singleLine}
-        fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
-      >
-        <PathTail
-          path={props.name}
-          class={styles.nameValue}
-          tooltip
-          data-testid="working-tree-name"
-        />
-      </Show>
-      <Show when={props.stats}>
-        {s => <DiffStatsBadge stats={s()} />}
-      </Show>
-    </span>
+    <Show when={!props.hideName}>
+      <span class={styles.label}>{workingTreeBranchRowLabel(props.isWorktree)}</span>
+      <span class={styles.kindValue}>
+        {/* The icon repeats what the label column already says, on purpose: this
+            is where a reader learns which glyph the row it hovered uses. It
+            needs no `label`, because the column beside it prints the noun. */}
+        <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
+        <Show
+          when={props.singleLine}
+          fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
+        >
+          <PathTail
+            path={props.name}
+            class={styles.nameValue}
+            tooltip
+            data-testid="working-tree-name"
+          />
+        </Show>
+        <Show when={props.stats}>
+          {s => <DiffStatsBadge stats={s()} />}
+        </Show>
+      </span>
+    </Show>
     <span class={styles.label}>Directory</span>
     <Show
       when={props.singleLine}

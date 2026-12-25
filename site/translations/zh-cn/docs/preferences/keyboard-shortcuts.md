@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -17,6 +17,7 @@ source_blob: 13437fa780b297a198219b80723246be3756f94d
 | 打开新的终端 | `⌘T` | `Ctrl+T` |
 | 在任意标签页上方打开或关闭快捷 shell | ``⌃` `` | ``Ctrl+` `` |
 | 跳转到下一个需要您处理的标签页 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 搜索标签页、文件和命令 | `⇧⌘P` | `Ctrl+Shift+P` |
 | 发送消息，智能体工作时也可以使用 | `⌘Enter` | `Ctrl+Enter` |
 | 将 tile 拆分为两列 | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ source_blob: 13437fa780b297a198219b80723246be3756f94d
 | `⇧⌘N` / `Ctrl+Shift+N` | 打开无痕窗口 | 标签页右键菜单中的 **Reopen Closed Tab** |
 | `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 和 Linux） | 切换浏览器标签页 | `Ctrl+[`、`Ctrl+]` |
 
+Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在 Firefox 中，请连按两次 `Shift` 打开[命令面板](#find-anything-with-the-command-palette)。
+
 如需使用所有快捷键，请选择以下任一方式：
 
 - 使用 LeapMux Desktop。
 - 在 Chrome 或 Edge 中，通过浏览器菜单将 LeapMux 安装为应用。在已安装应用的窗口中，浏览器会将这些按键传递给 LeapMux。
 - [为相应命令指定其他按键](#change-a-shortcut)。
+
+## 使用命令面板查找任意内容 {#find-anything-with-the-command-palette}
+
+命令面板是一个搜索框，可以查找您能够打开的所有内容。按 `⇧⌘P` / `Ctrl+Shift+P`，或快速连按两次 `Shift`。终端获得焦点时，也可以使用这些按键。
+
+输入几个字母，使用 `↑` 和 `↓` 选择条目，然后按 `Enter`。命令面板会搜索以下内容：
+
+- 所有工作空间中等待您处理的审批请求和问题。选择条目会打开相应的标签页并显示该请求，但绝不会代您回应。
+- 您的工作空间和已打开的标签页，包括第九个之后的标签页。
+- 当前分支更改的文件。
+- LeapMux 的命令。条目还会显示该命令的快捷键。
+
+如果其他工具也使用连按两次 `Shift` 的操作，请打开 **Preferences → Keyboard Shortcuts**，然后关闭 **Open the command palette with Shift Shift**。此更改只影响您当前使用的设备。
 
 ## 发送消息 {#send-a-message}
 
@@ -82,7 +98,10 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | --- | --- | --- | --- |
 | Open Preferences（打开偏好设置） | `⌘,` | `Ctrl+,` | |
 | Open Usage（打开用量） | `⌘U` | `Ctrl+U` | 在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收此按键。 |
-| New Workspace Dialog（新建工作空间对话框） | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette（命令面板） | `⇧⌘P` | `Ctrl+Shift+P` | [搜索标签页、文件和命令](#find-anything-with-the-command-palette)。连按两次 `Shift` 的作用相同。 |
+| New Workspace（新建工作空间） | `⌥⌘N` | `Ctrl+Alt+N` | 打开启动器。打开第一个标签页时会创建工作空间。 |
+| New Scratch Agent（在 Scratch 文件夹中新建智能体） | Unbound | Unbound | 以 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)打开启动器。 |
+| New Scratch Terminal（在 Scratch 文件夹中新建终端） | Unbound | Unbound | 与上一项相同，但用于新建终端。 |
 | 关闭菜单、搜索或对话框 | `Esc` | `Esc` | 每次关闭其中一个。无法更改此按键。 |
 
 ### 标签页 {#tabs}
@@ -273,7 +292,7 @@ leapmux settings set keybindings '[
 
 | 分组 | ID |
 | --- | --- |
-| 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal` |
 | 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
 | 启动器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |

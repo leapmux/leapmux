@@ -14,6 +14,7 @@ import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { createControlStore } from '~/stores/control.store'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { RepoGitStore } from '~/stores/repoGit'
+import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
 import type { SshHostsStore } from '~/stores/sshHosts.store'
 import type { Tab } from '~/stores/tab.types'
 import type { ConfirmedAttentionSeq } from '~/stores/tabAttentionAck.store'
@@ -104,6 +105,8 @@ export interface UseWorkerPrivateStreamsOpts {
   workerOnline?: WorkerOnlineStore
   /** Repo-keyed git store receiving pushed `GitRepoStateLevel` updates and reconnect pin releases. */
   repoGit?: Pick<RepoGitStore, 'applyWorkerGitRepo' | 'releaseBranchPinsForWorker'>
+  /** The reviews of the followed checkouts. A bootstrap reads them again, because it replays no signal. */
+  reviewMarks?: Pick<ReviewMarksStore, 'refresh'>
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
   agentActivityStore?: AgentActivityStore
   /** Control request store reconciled from `AgentControlsState`. */
@@ -655,6 +658,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             openTabKeys.add(attentionStorageTabKey('agent', agentId))
           for (const terminalId of streamEntry.seenTerminalIds)
             openTabKeys.add(attentionStorageTabKey('terminal', terminalId))
+          opts.reviewMarks?.refresh(workerId)
           opts.onWorkerBootstrapComplete?.(workerId, evt.workerBootId, {
             openTabKeys,
             confirmedAttention: new Map(streamEntry.seenAttentionByStorageKey),
@@ -865,6 +869,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (!isCurrent())
             return
           opts.repoGit?.applyWorkerGitRepo(workerId, evt.toplevel, evt.status)
+        },
+        onReviewChanged: (evt) => {
+          if (isCurrent())
+            opts.reviewMarks?.refresh(workerId, evt)
         },
         onAgentInputQueueRevision: (evt) => {
           if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))

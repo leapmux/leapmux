@@ -348,7 +348,7 @@ leapmux agent watch-requests --notify self
 
 Approve a pending request:
 
-- A permission prompt: its one-time approval. Choose another option, such as an approval for the session, with `agent answer --option`.
+- A permission prompt: its one-time approval. Choose another option, such as an approval for the session, with `agent answer --option`. With `--permissions`, the agent then also gets that permission preset.
 - A plan: the approval. `--permission-mode` and `--clear-context` set how the agent implements it.
 - An MCP elicitation: the accept, with the form's default values. Fill a form with `agent answer --field`.
 - A confirm dialog: the confirmation.
@@ -372,7 +372,7 @@ leapmux agent approve <agent> [request] [flags]
 | `--permission-mode string` | with a plan's approval, the permission mode to implement it in (default: the agent's own) |
 | `--clear-context` | with a plan's approval, implement it in a fresh context |
 
-_Common: `[request]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `[request]`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent approve 87a19d5f 3kQ9xZ1b
@@ -382,6 +382,9 @@ leapmux agent approve 87a19d5f
 
 # Approve a plan, and implement it in a fresh context.
 leapmux agent approve 87a19d5f 3kQ9 --permission-mode acceptEdits --clear-context
+
+# Approve a permission prompt, then switch the agent to its Smart permissions.
+leapmux agent approve 87a19d5f 3kQ9 --permissions smart
 ```
 
 ### `leapmux agent deny`

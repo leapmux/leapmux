@@ -626,7 +626,7 @@ describe('allowScopeLabel', () => {
     expect(allowScopeLabel({
       ...option('k_workspace', 'allow_always', 'Always allow in this workspace'),
       scope: 'workspace',
-    })).toBe('Workspace')
+    })).toBe('Folder')
     expect(allowScopeLabel({
       ...option('k_project', 'allow_always', 'Keep it'),
       scope: 'project',
@@ -646,7 +646,7 @@ describe('allowScopeLabel', () => {
     expect(allowScopeLabel(option('proceed_always_project', 'allow_always', 'Always Allow in project: yarn workspace web build'))).toBe('Project')
   })
 
-  it('reads no workspace keyword, because only a stated scope gives Workspace', () => {
+  it('reads no workspace keyword, because only a stated scope gives Folder', () => {
     expect(allowScopeLabel(option('w_workspace', 'allow_always', 'Always allow in this workspace'))).toBe('Always')
   })
 
@@ -726,7 +726,7 @@ describe('allowScopePillOptions', () => {
     ])).toEqual([
       { key: 'once', label: 'Once' },
       { key: 'session', label: 'Session' },
-      { key: 'workspace', label: 'Workspace' },
+      { key: 'workspace', label: 'Folder' },
       { key: 'user', label: 'Always' },
     ])
   })

@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -12,7 +12,7 @@ Cette page définit les termes employés dans LeapMux et dans sa documentation. 
 
 ### Active client (client actif) {#active-client}
 
-La dernière fenêtre ou le dernier onglet du navigateur que vous avez utilisé, tous appareils confondus. Seul le client actif émet le son lorsqu’un agent termine un tour. Consultez la page [Espaces de travail](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+La dernière fenêtre ou le dernier onglet du navigateur que vous avez utilisé, tous appareils confondus. Seul le client actif émet le son lorsqu’un agent termine un tour. Consultez la section [Entendre un son à la fin d’un tour](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent {#agent}
 
@@ -126,7 +126,7 @@ Une tuile divisée en lignes et en colonnes, jusqu’à 20 × 20. Consultez la p
 
 ### Hub {#hub}
 
-Le serveur qui relie vos navigateurs à vos Workers. Il contient les comptes, les espaces de travail et la disposition, mais ni vos discussions ni vos fichiers. Consultez la page [Fonctionnement de LeapMux](/docs/getting-started/how-it-works/).
+Le serveur qui relie vos navigateurs à vos Workers. Il contient les comptes, les espaces de travail et la disposition. Il ne voit vos discussions, vos fichiers et les titres de vos espaces de travail que sous forme chiffrée. Consultez la page [Fonctionnement de LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ Un shell que vous ouvrez et fermez par-dessus n’importe quel onglet avec ``⌃
 
 ## R {#r}
 
+### Recovery Key (clé de récupération) {#recovery-key}
+
+Une copie de la clé qui donne accès aux titres de vos espaces de travail. Un nouvel appareil a besoin de cette copie lorsqu’aucun de vos Workers n’est disponible. Elle ne permet pas de récupérer votre compte. Consultez la page [Compte et applications connectées](/docs/preferences/account/#save-your-recovery-key).
+
 ### Registration key (clé d’enregistrement) {#registration-key}
 
 Une clé qui permet à une seule machine de rejoindre un Hub sans approbation dans le navigateur. Elle est destinée aux scripts. Elle ne fonctionne qu’une fois et reste valable {{< duration registration-key-ttl >}}. Consultez la section [Enregistrer un Worker à l’aide d’un script](/docs/self-hosting/managing-workers/#register-from-a-script).
@@ -208,7 +212,7 @@ Une clé qui permet à une seule machine de rejoindre un Hub sans approbation da
 
 ### Scratch folder (dossier Scratch) {#scratch-folder}
 
-Un nouveau dossier vide que LeapMux crée pour un essai en dehors d’un dépôt. Ses fichiers restent sur la machine après la fermeture de l’onglet, et LeapMux ne les supprime jamais. Consultez la page [Démarrer un agent](/docs/agents/start-an-agent/#work-without-a-project).
+Un nouveau dossier vide que LeapMux crée pour un essai en dehors d’un dépôt. Ses fichiers restent sur la machine après la fermeture de l’onglet, jusqu’à ce que vous décidiez de supprimer le dossier. Consultez la page [Démarrer un agent](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail (rail de défilement) {#scroll-rail}
 
@@ -280,9 +284,13 @@ Le travail d’un agent, depuis votre message jusqu’à sa dernière réponse. 
 
 Le programme qui exécute vos agents et vos terminaux sur une machine. Il conserve les discussions et lit les fichiers de cette machine. Consultez la page [Vos machines (Workers)](/docs/machines/workers/).
 
+### Working folder (dossier de travail) {#working-folder}
+
+Le dossier dans lequel un agent ou un terminal travaille. Chaque onglet a le sien : un même espace de travail peut donc utiliser plusieurs dossiers. Consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace (espace de travail) {#workspace}
 
-Un ensemble nommé d’onglets, avec sa propre disposition. Vos espaces de travail ont le même aspect sur chaque appareil où vous vous connectez à votre compte. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
+Un ensemble d’onglets consacré à un même travail, avec son propre titre et sa propre disposition. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Seuls vos appareils et vos Workers possèdent la clé de son titre. Vos espaces de travail ont le même aspect sur chaque appareil où vous vous connectez à votre compte. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

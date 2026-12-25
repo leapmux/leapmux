@@ -77,6 +77,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | The permission mode of a new agent, for each agent | `site/data/agent_notes.yaml` |
 | The Hermes gateway | `agents/hermes-gateway.md` |
 | The folder in which a new tab starts | `workspace/tabs.md` |
+| The list of tabs that need the user, the snooze, and the turn-end sound | `workspace/attention.md` |
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
 | Default shortcuts and send keys | `preferences/keyboard-shortcuts.md` |
@@ -160,7 +161,7 @@ of the last column. Run it with `bun test scripts/site-prose.test.mjs`.
 | launcher | The form that opens an agent, a terminal, or a browser tab | |
 | composer | The message box below a chat. Define it where a new reader meets it first | "prompt box", "chat box" |
 | workspace, tab, tile, floating window | The parts of the window | "canvas", "tab kind" |
-| project folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder |
+| working folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder, "project folder" |
 | checkout | A directory with a working copy of a repository: the main checkout or a linked worktree | |
 | turn | The work of an agent from your message to its last reply | |
 | config file | The YAML file of a Hub or a Worker | "configuration file" |

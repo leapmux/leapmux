@@ -3,7 +3,7 @@ title: "Worker verwalten"
 description: "Verwalten Sie LeapMux-Worker: per Skript registrieren, Dateien schützen, Hub wechseln, entfernen, SSH steuern und als Administrator alle Worker auflisten."
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
 ---
 
 Diese Seite richtet sich an Personen, die einen Hub betreiben oder Rechner mit einem Skript vorbereiten. Sie erklärt, wie Sie einen Rechner per Skript registrieren, welche Dateien ein Worker aufbewahrt, wie Sie einen Worker mit einem anderen Hub verbinden oder ihn entfernen und was ein Administrator sehen kann.
@@ -82,12 +82,17 @@ leapmux daemon worker start
 Wenn Sie einen Worker abmelden, beendet der Hub alles, was darauf läuft, und sperrt seinen Zugriff sofort. Sie können dies nicht rückgängig machen. Die Datei `worker.db` bleibt auf dem Rechner.
 
 - **In der App:** Öffnen Sie im Abschnitt **Workers** das Menü des Workers und wählen Sie **Deregister…**.
+- **Auf der Befehlszeile,** für einen Ihrer Worker: Führen Sie `leapmux worker deregister <worker>` aus.
 - **Auf dem Rechner:** Führen Sie `leapmux daemon worker stop` und danach `leapmux daemon worker deregister` aus.
 - **Als Administrator,** für den Worker eines beliebigen Benutzers: Führen Sie `leapmux admin worker deregister <worker>` aus.
 
 Ein Worker, der online ist, löscht seine Registrierung und beendet sich. Ein Worker, der offline ist, tut dasselbe bei seiner nächsten Verbindung, wenn er sich innerhalb von sieben Tagen verbindet. Nach Ablauf dieser Frist kennt der Hub ihn nicht mehr, und der Worker [versucht weiterhin, sich zu verbinden](/docs/troubleshooting/workers-and-network/#http-401-or-http-403), bis Sie ihn stoppen.
 
 Um auch den Hintergrunddienst zu entfernen, führen Sie auf dem Rechner `leapmux daemon worker disable` aus.
+
+Der entfernte Worker kennt den [Titelschlüssel](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) Ihrer Workspaces weiterhin. Deshalb erstellen die App, `leapmux worker deregister` und `leapmux ssh remove` nach dem Entfernen einen neuen Titelschlüssel. Die beiden anderen Befehle haben den Titelschlüssel nicht. Nach diesen Befehlen erstellt die App einen neuen Titelschlüssel, wenn der Besitzer des Workers sie das nächste Mal öffnet.
+
+Wenn ein Befehl meldet, dass sich der Titelschlüssel nicht geändert hat, hat LeapMux den Worker trotzdem entfernt. Importieren Sie Ihren Recovery Key mit `leapmux workspace recovery-key import <file>`, oder öffnen Sie die App auf einem Gerät, das Ihre Titel zeigt. Beides erstellt den neuen Titelschlüssel.
 
 Für zwei Arten von Workern gilt etwas anderes:
 

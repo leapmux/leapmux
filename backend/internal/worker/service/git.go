@@ -457,12 +457,27 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInternalError(sender, err.Error())
 			return
 		}
-		head, staged := gitFileMetadata(ctx, root, relative)
-		if head == nil && staged == nil {
+		specs := []string{"HEAD:" + relative, ":0:" + relative}
+		if r.GetBaseRef() != "" {
+			base, err := resolveMergeBase(ctx, root, r.GetBaseRef())
+			if err != nil {
+				// The caller learns the reason from ListGitBranchChanges. Here, a failed
+				// lookup omits its field, as it does for the other refs.
+				slog.Debug("no merge base for the metadata of a file", "error", err)
+			} else {
+				specs = append(specs, base.oid+":"+relative)
+			}
+		}
+		refs := gitFileMetadata(ctx, root, specs)
+		response := &leapmuxv1.GetGitFileMetadataResponse{Head: refs[0], Staged: refs[1]}
+		if len(refs) > 2 {
+			response.MergeBase = refs[2]
+		}
+		if response.Head == nil && response.Staged == nil && response.MergeBase == nil {
 			sendInternalError(sender, "failed to read Git file metadata")
 			return
 		}
-		sendProtoResponse(sender, &leapmuxv1.GetGitFileMetadataResponse{Head: head, Staged: staged})
+		sendProtoResponse(sender, response)
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ReadGitFileRequest, sender channel.ResponseWriter) {
@@ -491,21 +506,37 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		// Determine the git ref string. Unspecified / unknown values
+		// Determine the object that git reads. Unspecified / unknown values
 		// reject explicitly — falling back to HEAD would mask a future
 		// enum addition that callers haven't been taught about yet.
-		var refStr string
+		var spec string
 		switch r.GetRef() {
 		case leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD:
-			refStr = "HEAD"
+			spec = "HEAD:" + relPath
 		case leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED:
-			refStr = ":0"
+			spec = ":0:" + relPath
+		case leapmuxv1.GitFileRef_GIT_FILE_REF_MERGE_BASE:
+			base, err := resolveMergeBase(ctx, repoRoot, r.GetBaseRef())
+			if err != nil {
+				sendGitBaseError(sender, err)
+				return
+			}
+			spec = base.oid + ":" + relPath
+		case leapmuxv1.GitFileRef_GIT_FILE_REF_REVIEWED:
+			if spec, err = svc.reviewedBlobSpec(ctx, caller, repoRoot, relPath); err != nil {
+				sendInternalError(sender, err.Error())
+				return
+			}
+			if spec == "" {
+				sendProtoResponse(sender, &leapmuxv1.ReadGitFileResponse{Path: absPath})
+				return
+			}
 		default:
 			sendInvalidArgument(sender, "ref is required")
 			return
 		}
 
-		blob, err := readGitBlobRange(ctx, repoRoot, refStr+":"+relPath, gitBlobRange{
+		blob, err := readGitBlobRange(ctx, repoRoot, spec, gitBlobRange{
 			limit: limit, offset: r.GetOffset(), expectedOID: r.GetExpectedBlobOid(),
 		})
 		if errors.Is(err, errGitBlobChanged) {
@@ -941,6 +972,15 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, dispatchTracked, svc.handleDeleteBranch)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure, dispatchPlain, svc.handleGetBranchDeletionStatus)
 
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure, dispatchPlain, svc.handleListGitBranchChanges)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, dispatchPlain, svc.handleListReviewMarks)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, dispatchTracked, svc.handleMarkFileReviewed)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, dispatchPlain, svc.handleListReviewDraftComments)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, dispatchTracked, svc.handleSaveReviewDraftComment)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, dispatchTracked, svc.handleClaimReviewDraftComments)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, dispatchTracked, svc.handleReleaseReviewDraftComments)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, dispatchTracked, svc.handleDeleteReviewDraftComments)
+
 	registerGitOpsHandlers(d, svc)
 }
 
@@ -963,11 +1003,12 @@ func gitFileLocation(ctx context.Context, path string) (root, relative string, e
 
 // Resolve each ref independently. Only object IDs enter Git's line-based
 // batch input. A failed resolution must not look like a deleted file.
-func gitFileMetadata(ctx context.Context, root, relative string) (head, staged *leapmuxv1.GitFileMetadata) {
-	var refs [2]*leapmuxv1.GitFileMetadata
-	var ids [2]string
+// The result has one entry for each spec, which is nil after a failed lookup.
+func gitFileMetadata(ctx context.Context, root string, specs []string) []*leapmuxv1.GitFileMetadata {
+	refs := make([]*leapmuxv1.GitFileMetadata, len(specs))
+	ids := make([]string, len(specs))
 	var group sync.WaitGroup
-	for i, spec := range []string{"HEAD:" + relative, ":0:" + relative} {
+	for i, spec := range specs {
 		group.Go(func() {
 			oid, err := resolveGitBlobOID(ctx, root, spec)
 			switch {
@@ -988,7 +1029,7 @@ func gitFileMetadata(ctx context.Context, root, relative string) (head, staged *
 		}
 	}
 	if input.Len() == 0 {
-		return refs[0], refs[1]
+		return refs
 	}
 	cmd := gitutil.NewGitCmd(ctx, "-C", root, "--no-replace-objects", "cat-file", "--batch-check")
 	cmd.Stdin = strings.NewReader(input.String())
@@ -996,7 +1037,7 @@ func gitFileMetadata(ctx context.Context, root, relative string) (head, staged *
 	if err != nil {
 		// A ref that did not resolve to an object still has a conclusive
 		// absence even when the other ref's metadata could not be read.
-		return refs[0], refs[1]
+		return refs
 	}
 	reader := bufio.NewReader(bytes.NewReader(output))
 	for i, oid := range ids {
@@ -1011,7 +1052,7 @@ func gitFileMetadata(ctx context.Context, root, relative string) (head, staged *
 			refs[i] = &leapmuxv1.GitFileMetadata{Exists: true, BlobOid: blob.oid, TotalSize: blob.totalSize}
 		}
 	}
-	return refs[0], refs[1]
+	return refs
 }
 
 // Git needs an existing working directory even when only the index or HEAD

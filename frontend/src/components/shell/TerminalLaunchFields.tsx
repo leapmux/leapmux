@@ -144,6 +144,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
         : {}),
       workerId: worker.workerId(),
       workingDir: worker.workingDir(),
+      scratch: launch.draft.scratch,
       shell: shell(),
       titleError: title.error(),
       ...(intent !== undefined
@@ -168,7 +169,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     if (!worker.workersLoaded() || worker.workers().length === 0 || shellState.loading())
       return
     const readyToLaunch = !submitDisabled()
-    const needsFolder = !worker.workingDir().trim()
+    const needsFolder = !launch.draft.scratch && !worker.workingDir().trim()
     if (!readyToLaunch && !needsFolder)
       return
     didAutoFocus = true
@@ -211,6 +212,9 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
           cols: DEFAULT_TERMINAL_COLS,
           rows: DEFAULT_TERMINAL_ROWS,
           workingDir: worker.workingDir(),
+          ...(launch.draft.scratch
+            ? { scratch: true }
+            : {}),
           ...(form.checkoutPinId
             ? { checkoutPinId: form.checkoutPinId }
             : {}),

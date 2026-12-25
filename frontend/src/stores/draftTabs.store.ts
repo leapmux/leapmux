@@ -87,10 +87,10 @@ export interface CheckoutWorkerState {
   checkoutPinId: string
   git?: GitModeIntent | undefined
   initialGitMode: GitMode
+  scratch: boolean
 }
 
 export interface AgentWorkerState extends CheckoutWorkerState {
-  scratch: boolean
   additionalDirs: string[]
   provider?: AgentProvider | undefined
   lastProvider?: AgentProvider | undefined
@@ -122,7 +122,6 @@ export interface CheckoutDraftBase {
 
 export interface AgentDraftForm extends CheckoutDraftBase {
   stateByWorker: Record<string, AgentWorkerState | undefined>
-  scratch: boolean
   additionalDirs: string[]
   prompt: string
   provider?: AgentProvider | undefined
@@ -174,6 +173,15 @@ export interface DraftTab extends DraftPlacement {
   forms: DraftForms
   fileError?: string | undefined
   phase: 'editing' | 'sending' | 'pending' | 'published'
+  /** Start the agent or the terminal in a new scratch folder of the Worker. */
+  scratch: boolean
+  /** The sidebar section of the workspace that this draft creates. Empty uses the default section. */
+  targetSectionId?: string | undefined
+  /**
+   * The workspace that a launch of this draft asked the Hub to create. It stays until the
+   * first tile of the workspace arrives, so a retry and a reload continue the same attempt.
+   */
+  pendingWorkspaceId?: string | undefined
   hidden: boolean
   implicit: boolean
   /** True while this draft is a hidden background-launch tracking copy. */
@@ -303,7 +311,6 @@ export function hasMeaningfulFormContent(forms: DraftForms, origin: DraftSeed, m
         || f.additionalDirs.length > 0
         || Object.keys(f.options).length > 0
         || Object.keys(f.startupOptions).length > 0
-        || f.scratch
         || hasMeaningfulCheckoutBase(f, origin)
     }
     case 'terminal': {
@@ -327,7 +334,7 @@ export function isDraftDirty(draft: DraftTab): boolean {
   const baselineSharedParent = draft.origin.parentTabId && !draft.origin.forkId
     ? parentChoiceFromSeed(draft.origin.parentTabId)
     : undefined
-  if (!parentChoiceEquals(draft.sharedParent, baselineSharedParent))
+  if (draft.scratch || !parentChoiceEquals(draft.sharedParent, baselineSharedParent))
     return true
   return FORM_LAUNCH_MODES.some(mode => hasMeaningfulFormContent(draft.forms, draft.origin, mode))
 }
@@ -363,7 +370,6 @@ function agentForm(seed: DraftSeed): AgentDraftForm {
   return {
     ...checkoutBase(seed),
     stateByWorker: {},
-    scratch: false,
     additionalDirs: [],
     provider: seed.provider,
     prompt: '',
@@ -444,6 +450,7 @@ export function newDraft(seed: DraftSeed, generation: number): DraftTab {
     hidden: false,
     implicit: false,
     phase: 'editing',
+    scratch: false,
     review: '',
     forms: {
       agent: agentForm(seed),
@@ -615,6 +622,11 @@ export function createDraftTabStore() {
     set('items', items => [...items, draft])
     return get(draft.id)!
   }
+  /** The draft of the launcher without a workspace. */
+  function welcome(): DraftTab {
+    return selected(NO_WORKSPACE_TILE_ID)
+      ?? untrack(() => empty({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID }))
+  }
   function editForm<M extends FormLaunchMode>(id: string, mode: M, patch: Partial<DraftForms[M]>, user = true) {
     const d = get(id)
     if (d?.phase !== 'editing')
@@ -733,7 +745,10 @@ export function createDraftTabStore() {
     })
   }
   function exportPersisted() {
-    const items = state.items.filter(d => d.phase === 'editing' && !d.detached && (!d.implicit || isDraftDirty(d)))
+    // A draft that waits for its workspace also leaves the phase `editing`. A reload must
+    // return its prompt and the ID of the workspace, which can exist already.
+    const items = state.items.filter(d => (d.phase === 'editing' || d.pendingWorkspaceId !== undefined)
+      && !d.detached && (!d.implicit || isDraftDirty(d)))
     const ids = new Set(items.map(d => d.id))
     const selectedMap: Record<string, string> = {}
     for (const [tileId, draftId] of Object.entries(state.selected)) {
@@ -795,6 +810,8 @@ export function createDraftTabStore() {
         workspaceId,
         tileId,
         implicit: false,
+        pendingWorkspaceId: undefined,
+        targetSectionId: undefined,
         origin: {
           ...d.origin,
           workspaceId,
@@ -1056,6 +1073,7 @@ export function createDraftTabStore() {
     openDraft,
     promote,
     empty,
+    welcome,
     selectReal,
     selectDraft,
     closeDraft,

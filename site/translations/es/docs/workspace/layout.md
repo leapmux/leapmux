@@ -2,8 +2,8 @@
 title: "Tiles y ventanas flotantes"
 description: "Coloque un agente, su diff y una terminal uno junto a otro: divida un tile, cree una cuadrícula, use ventanas flotantes y oculte las barras laterales."
 type: docs
-weight: 4
-source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
+weight: 5
+source_blob: 25fa0839f238131072900bc358aa393b33304398
 ---
 
 Un tile es un área de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Esta página muestra cómo dividir la ventana en varios tiles y cómo mostrar una pestaña en una ventana flotante sobre ellos, para ver varias pestañas a la vez.

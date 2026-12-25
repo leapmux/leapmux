@@ -49,6 +49,14 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
     packages: ['@noble/ciphers', '@noble/curves', '@noble/post-quantum'],
   },
   {
+    // The metadata crypto worker does all browser work with the account metadata
+    // keys. The main thread holds a key only as opaque bytes, and it calls
+    // src/lib/metadataCryptoClient.ts.
+    name: 'the account metadata cryptography',
+    modules: ['src/lib/metadataCrypto.ts', 'src/lib/metadataCryptoWorker.ts'],
+    packages: ['@noble/ciphers', '@noble/curves', '@noble/post-quantum'],
+  },
+  {
     // The diff worker runs the Myers search. jsdiff declares no `sideEffects`,
     // so the bundler keeps the whole library in any chunk that imports it.
     name: 'the diff search',

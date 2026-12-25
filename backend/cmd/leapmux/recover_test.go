@@ -31,6 +31,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/storeopen"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 )
@@ -1108,9 +1109,10 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	// built-in oauth_clients ciphertext (it uses OpenWithoutMigrate).
 	err := runRecover(t, "encryption-key", "remove", "1", "--data-dir", dir)
 	require.Error(t, err)
-	for _, want := range []string{"still encrypts", "users", "workspaces", "OAuth clients", "hub settings"} {
+	for _, want := range []string{"still encrypts", "users", "workspace sections", "OAuth clients", "hub settings"} {
 		assert.Contains(t, err.Error(), want)
 	}
+	assert.NotContains(t, err.Error(), "workspaces", "the key of the Hub never encrypts a workspace title")
 	assert.Equal(t, beforeClientCT, readBuiltInClientCiphertext(t, dir),
 		"remove must not modify built-in oauth_clients ciphertext")
 
@@ -1134,7 +1136,7 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", gotSess.IPAddress)
 	gotWs, err := st2.Workspaces().GetByID(ctx, wsID)
 	require.NoError(t, err)
-	assert.Equal(t, "Encrypted Workspace", gotWs.Title)
+	assert.Equal(t, "Encrypted Workspace", sealtest.Title(t, user.ID, wsID, gotWs.SealedMeta))
 	gotSec, err := st2.WorkspaceSections().GetByID(ctx, secID)
 	require.NoError(t, err)
 	assert.Equal(t, "Encrypted Section", gotSec.Name)

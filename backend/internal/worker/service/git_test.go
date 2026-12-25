@@ -4124,6 +4124,50 @@ func TestCheckoutBranch_RemoteTrackingCreatesLocal(t *testing.T) {
 	assert.Equal(t, "tracked-feature", strings.TrimSpace(branch))
 }
 
+// A diff against the moving tip of the base shows the commits that only the base has as
+// changes of the branch, in reverse.
+func TestGetGitDiff_UsesMergeBaseWhenBaseBranchAdvances(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	commit := func(name string) {
+		require.NoError(t, os.WriteFile(filepath.Join(repo, name), []byte(name+"\n"), 0o600))
+		run(t, repo, "git", "add", name)
+		run(t, repo, "git", "commit", "-m", name)
+	}
+	commit("shared.txt")
+	run(t, repo, "git", "switch", "-c", "feat")
+	commit("feature.go")
+	run(t, repo, "git", "switch", "main")
+	commit("unrelated.txt")
+	run(t, repo, "git", "switch", "feat")
+
+	svc, d, _ := setupTestService(t)
+	_ = svc
+	diff := func(request *leapmuxv1.GetGitDiffRequest) string {
+		w := newTestWriter()
+		request.Path = repo
+		dispatch(d, leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, request, w)
+		return decodeResponse(t, w, &leapmuxv1.GetGitDiffResponse{}).GetDiff()
+	}
+	got := diff(&leapmuxv1.GetGitDiffRequest{BaseRef: "main"})
+	assert.Contains(t, got, "feature.go")
+	assert.NotContains(t, got, "unrelated.txt")
+
+	got = diff(&leapmuxv1.GetGitDiffRequest{BaseRef: "main", ExactBase: true})
+	assert.Contains(t, got, "feature.go")
+	assert.Contains(t, got, "unrelated.txt")
+
+	// The index is the other side of a staged diff.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "staged.txt"), []byte("staged\n"), 0o600))
+	run(t, repo, "git", "add", "staged.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "shared.txt"), []byte("not staged\n"), 0o600))
+	got = diff(&leapmuxv1.GetGitDiffRequest{BaseRef: "main", Staged: true})
+	assert.Contains(t, got, "staged.txt")
+	assert.Contains(t, got, "feature.go")
+	assert.NotContains(t, got, "shared.txt")
+	assert.NotContains(t, got, "unrelated.txt")
+}
+
 func TestGitCommandsPreserveUnicodeRefs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

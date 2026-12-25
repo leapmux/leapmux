@@ -826,6 +826,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ExitCode:        state.exitCode,
 				ShellInstanceId: state.shellInstanceID,
 				Shell:           row.Shell,
+				ScratchId:       row.ScratchID,
 			}
 			terminals = append(terminals, ti)
 		}
@@ -859,6 +860,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ExitCode:        state.exitCode,
 				ShellInstanceId: state.shellInstanceID,
 				Shell:           ts.Shell,
+				ScratchId:       ts.ScratchID,
 			}
 			terminals = append(terminals, ti)
 		}
@@ -1820,6 +1822,7 @@ func (svc *Service) adoptQuakeGeneration(sender channel.ResponseWriter, observed
 		TerminalId: existing.ID,
 		Title:      existing.Title,
 		Adopted:    true,
+		WorkingDir: existing.WorkingDir,
 	})
 	return true
 }

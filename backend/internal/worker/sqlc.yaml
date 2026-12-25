@@ -234,6 +234,10 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "TabAttentionKind"
               pointer: true
+          - column: "review_draft_comments.side"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "ReviewCommentSide"
           - column: "usage_accounts.agent_provider"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

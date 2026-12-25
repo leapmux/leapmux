@@ -601,6 +601,7 @@ func (svc *Service) terminalStateLevel(rec *terminalRecord, generation uint64) *
 		Progress:          liveSig.progress,
 		Generation:        generation,
 		WorkspaceArchived: rec.WorkspaceArchived,
+		ScratchId:         rec.ScratchID,
 	}
 }
 
@@ -826,6 +827,9 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return callerReadsTabType(caller, tabType)
 	case *leapmuxv1.WorkerStateUpdate_GitRepo:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ)
+	case *leapmuxv1.WorkerStateUpdate_ReviewChanged:
+		// The review is the work of the user, so it wakes no agent.
+		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ) && len(caller.Agents) == 0
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
 		tabType, err := tabPayloadType(v.TabPayloadRegistered.GetPayload())
 		if err != nil {

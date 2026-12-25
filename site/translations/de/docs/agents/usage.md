@@ -3,7 +3,7 @@ title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
 weight: 7
-source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
+source_blob: 4403ed86c36a47993b8ba19906aa9644099596e6
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.
@@ -51,7 +51,7 @@ Die Grafik teilt die Tokens in fünf Teile auf:
 
 **Cache read** ist meistens der größte Teil. Klicken Sie unter der Grafik darauf, um ihn auszublenden und die anderen Teile besser zu sehen.
 
-Unter der Grafik folgen **Cache hit rate** und vier weitere Gesamtwerte. Die Tabelle **Breakdown** führt dieselben Tokens für jedes Modell, jeden Rechner oder jeden Projektordner auf, und ein Kalender zeigt die letzten acht Wochen.
+Unter der Grafik folgen **Cache hit rate** und vier weitere Gesamtwerte. Die Tabelle **Breakdown** führt dieselben Tokens für jedes Modell, jeden Rechner oder jeden Arbeitsordner auf, und ein Kalender zeigt die letzten acht Wochen.
 
 ## Eine einzelne Unterhaltung untersuchen {#look-into-one-conversation}
 

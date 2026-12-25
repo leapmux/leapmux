@@ -44,8 +44,9 @@ func newDirectStream(t *testing.T, kinds ...string) *directStream {
 	d := &directStream{feed: &workerFeed{workerID: "worker-A"}}
 	d.cliPrinter = &cli.Printer{Out: &d.out, Err: &d.errOut, Format: cli.FormatJSON}
 	d.eventStream = newEventStream(eventStreamConfig{
-		printer: newEventPrinter(d.cliPrinter, filter, 0),
-		clock:   testutil.NewQuartzMock(t),
+		printer:    newEventPrinter(d.cliPrinter, filter, 0),
+		clock:      testutil.NewQuartzMock(t),
+		openTitles: openFakeTitles,
 	})
 	d.layout = indexLayoutSnapshot(layoutSnapshotFor([]string{"ws-1"},
 		agentTabRecord(directAgent, "ws-1", "worker-A"),
@@ -53,7 +54,7 @@ func newDirectStream(t *testing.T, kinds ...string) *directStream {
 	))
 	d.ready = true
 	d.hub = sourceHealth{live: true, everLive: true}
-	d.workspaces = map[string]string{"ws-1": "First"}
+	d.workspaces = map[string]streamWorkspace{"ws-1": {title: "First"}}
 	d.tabs = map[string]scopedTab{
 		directAgent:    {ID: directAgent, Type: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkspaceID: "ws-1", WorkerID: "worker-A"},
 		directTerminal: {ID: directTerminal, Type: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkspaceID: "ws-1", WorkerID: "worker-A"},
@@ -238,6 +239,9 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 				tabID:   directAgent,
 				tabType: "agent",
 			},
+			"review_changed": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"}}},
+			},
 			"tab_tunnels_changed": {
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TabTunnelsChanged{TabTunnelsChanged: &leapmuxv1.TabTunnelsChanged{}}},
 			},
@@ -394,15 +398,15 @@ func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 	d := newDirectStream(t)
 	d.workspace = ""
 	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", Title: "First"},
-		&leapmuxv1.Workspace{Id: "ws-2", Title: "Backend"},
+		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
+		&leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Backend")},
 	)))
 	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", Title: "First"},
-		&leapmuxv1.Workspace{Id: "ws-2", Title: "Backend API"},
+		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
+		&leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Backend API"), Revision: 2},
 	)))
 	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", Title: "First"},
+		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
 	)))
 	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{ActiveClientId: "client-1"}}}))
 	require.NoError(t, d.onHubEvent(workersChangedEvent()))
@@ -417,7 +421,7 @@ func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 
 	t.Run("a repeated workspace list announces nothing new", func(t *testing.T) {
 		require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-			&leapmuxv1.Workspace{Id: "ws-1", Title: "First"},
+			&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
 		)))
 		assert.Empty(t, d.events(t))
 	})
@@ -430,11 +434,11 @@ func TestEventMapping_AWatchedWorkspaceHidesTheLifecycleOfTheOthers(t *testing.T
 	d := newDirectStream(t)
 	d.workspace = "ws-1"
 	for _, evt := range []*leapmuxv1.WatchUserEvent{
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", Title: "First"}, &leapmuxv1.Workspace{Id: "ws-2", Title: "Other"}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", Title: "First"}, &leapmuxv1.Workspace{Id: "ws-2", Title: "Other API"}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", Title: "First"}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", Title: "First"}, &leapmuxv1.Workspace{Id: "", Title: "No id"}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", Title: "Watched"}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}, &leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Other")}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}, &leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Other API"), Revision: 2}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}, &leapmuxv1.Workspace{Id: "", SealedMeta: fakeSealedTitle("No id")}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("Watched"), Revision: 2}),
 	} {
 		require.NoError(t, d.onHubEvent(evt))
 	}
@@ -443,7 +447,7 @@ func TestEventMapping_AWatchedWorkspaceHidesTheLifecycleOfTheOthers(t *testing.T
 	require.Equal(t, []string{kindWorkspaceRenamed}, kindsOf(got))
 	assert.Equal(t, "ws-1", got[0].WorkspaceID)
 	assert.Equal(t, "Watched", got[0].Title)
-	assert.Equal(t, map[string]string{"ws-1": "Watched"}, d.workspaces, "a workspace outside the scope never joins it")
+	assert.Equal(t, map[string]streamWorkspace{"ws-1": {title: "Watched", revision: 2}}, d.workspaces, "a workspace outside the scope never joins it")
 }
 
 // The fields of each agent event, and the repeats that the stream drops.

@@ -28,6 +28,7 @@ import (
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -105,11 +106,11 @@ func (e *bearerChannelEnv) seedUserWorkspaceWorker(t *testing.T) (userID, wsA, w
 
 	wsA = id.Generate()
 	require.NoError(t, e.store.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: wsA, OwnerUserID: userid.MustNew(userID), Title: "ws-A", RootNodeID: id.Generate(),
+		ID: wsA, OwnerUserID: userid.MustNew(userID), SealedMeta: sealtest.WorkspaceMeta(t, userID, wsA, "ws-A"), RootNodeID: id.Generate(),
 	}))
 	wsB = id.Generate()
 	require.NoError(t, e.store.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: wsB, OwnerUserID: userid.MustNew(userID), Title: "ws-B", RootNodeID: id.Generate(),
+		ID: wsB, OwnerUserID: userid.MustNew(userID), SealedMeta: sealtest.WorkspaceMeta(t, userID, wsB, "ws-B"), RootNodeID: id.Generate(),
 	}))
 
 	workerID = id.Generate()

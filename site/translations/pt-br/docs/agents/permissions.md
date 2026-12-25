@@ -3,7 +3,7 @@ title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.
@@ -61,6 +61,16 @@ A solicitação **Permission required** aparece acima do composer, com o comando
 Ao lado desses botões, muitas solicitações mostram um sinal de menos, **Smart** e **Bypass**. **Smart** e **Bypass** mudam o modo da sessão junto com a sua aprovação. O sinal de menos (**Unchanged**) mantém o modo.
 
 Se um agente não oferece uma forma de recusar uma ação, o LeapMux mostra **Cancel**. Esse botão recusa a ação e encerra o turno.
+
+### Responder pela barra lateral {#answer-from-the-sidebar}
+
+A [lista abaixo de **Workspaces**](/docs/workspace/attention/) mostra as solicitações de todos os seus agentes, cada uma com o respectivo comando ou arquivo. Você não precisa abrir a aba.
+
+- **Allow** permite somente esta ação. O botão nunca concede uma aprovação mais longa.
+- A seta ao lado de **Allow** abre um menu com **Allow and Use Smart Permissions** e **Allow and Use Bypass Permissions**. As duas opções permitem a ação e, em seguida, mudam o modo da sessão. O menu mostra somente os modos que o agente tem e ainda não usa.
+- **Deny** recusa a ação. Quando a recusa também encerra o turno, o botão é **Cancel**.
+
+Um botão fica desativado quando a solicitação não oferece a resposta correspondente ou quando você precisa ler a solicitação completa para escolher. Nesse caso, clique no item e responda no chat.
 
 ## Responder a uma pergunta {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+Para permitir uma ação e, em seguida, mudar o modo da sessão, acrescente a predefinição:
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 Um agente não pode aprovar as próprias solicitações nem alterar as próprias permissões. Um terminal ou um agente que ele abriu também não pode fazer isso por ele. No entanto, um agente pode fazer as duas coisas por outro agente que não o tenha aberto. Ele também pode abrir um agente com permissões mais amplas do que as próprias, e a página [Modelo de confiança](/docs/security/trust-model/#what-an-agent-can-reach) explica como recusar isso. Para perguntas e segredos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). O comando solicita um segredo sem mostrar o que você digita e recusa um segredo incluído na própria linha de comando.
 
 ## Se algo der errado {#if-something-goes-wrong}
 
 - **O LeapMux não envia a sua aprovação com Clear Context:** O LeapMux não conseguiu ler o plano do agente, e um novo contexto não conteria o plano. Desative **Clear Context** e aprove o plano novamente.
 - **Smart permissions não aparece:** O seu agente não oferece esse modo, ou a sua conta ou o administrador dela não o permite.
-- **O agente não continua, e nenhuma solicitação aparece:** Outro agente ou um subagente pode estar à sua espera. A barra lateral mostra qual aba precisa de você. Consulte [Workspaces](/docs/workspace/workspaces/).
+- **O agente não continua, e nenhuma solicitação aparece:** Outro agente ou um subagente pode estar à sua espera. A barra lateral lista as abas que precisam de você. Consulte [Abas que precisam de você](/docs/workspace/attention/).
 - **O macOS pede acesso a uma pasta:** Essa pergunta vem do macOS, e não do agente. A página [Instalar o LeapMux](/docs/getting-started/installation/) explica como responder a ela uma única vez.
 
 ## Páginas relacionadas {#related}

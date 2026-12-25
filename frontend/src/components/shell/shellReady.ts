@@ -20,6 +20,8 @@ export interface ShellReadyArgs {
   centerReady: boolean
   /** The CRDT bootstrap watchdog fired without delivering the workspace. */
   bootstrapTimedOut: boolean
+  /** The launcher without a workspace shows on purpose, although workspaces exist. */
+  startingWorkspace: boolean
 }
 
 /**
@@ -33,6 +35,7 @@ export interface ShellReadyArgs {
  * Returns false until both lists have completed an attempt. After that:
  * - centerReady: active workspace and its tabs are real
  * - bootstrapTimedOut: do not hang forever on a wedged userevents socket
+ * - startingWorkspace: the launcher needs no workspace
  * - zero workspaces and no error: the genuine empty state
  * - list failed and nothing is selected: toast already told the user; show
  *   the shell rather than a permanent splash
@@ -45,7 +48,7 @@ export function isShellReady(args: ShellReadyArgs): boolean {
   if (!args.workspacesLoaded || !args.sectionsLoaded)
     return false
 
-  if (args.centerReady || args.bootstrapTimedOut)
+  if (args.centerReady || args.bootstrapTimedOut || args.startingWorkspace)
     return true
 
   if (args.workspaceError !== null && args.activeWorkspaceId === null)

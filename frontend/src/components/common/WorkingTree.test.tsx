@@ -72,6 +72,15 @@ describe('workingTreeDeleteLabel', () => {
   })
 })
 
+describe('WorkingTreeRows', () => {
+  it('leaves the branch out when the line above says it', () => {
+    render(() => <WorkingTreeRows name="feat/pkce" isWorktree directory="/src/app" hideName />)
+    expect(screen.queryByTestId('working-tree-name')).toBeNull()
+    expect(screen.queryByText('Worktree branch')).toBeNull()
+    expect(screen.getByTestId('working-tree-directory')).toHaveTextContent('/src/app')
+  })
+})
+
 describe('WorkingTreeIcon (WorkingTreeIcon)', () => {
   // The whole point of the component: two glyphs a user can tell apart at a
   // glance. A single shared icon is the defect it exists to remove, so the two

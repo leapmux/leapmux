@@ -1,6 +1,8 @@
 import { execSync } from 'node:child_process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
+import { createTestDirectory } from './helpers/runDirectory'
 import {
   branchGroupRow,
   branchMenuItem,
@@ -56,16 +58,16 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    const checkoutRow = branchGroupRow(workspaceChildren(page, workspaceId))
+    const checkoutRow = branchGroupRow(page, workspaceId)
     await expect(checkoutRow).toBeVisible()
     // Flattened checkout header displays `<shortRepo> / <branch>` with no separate repo header row.
     await expect(checkoutRow).toContainText('repo-menu-branch')
     await expect(workspaceChildren(page, workspaceId).locator('[data-testid="tab-tree-repo-group"]')).toHaveCount(0)
 
     // ── The kebab ───────────────────────────────────────────────────────────
-    await openBranchMenu(page, checkoutRow, 'Copy Repository Path')
+    await openBranchMenu(checkoutRow, 'Copy Repository Path')
 
-    const menu = page.locator('menu[popover]:visible')
+    const menu = checkoutRow.getByTestId('branch-context-menu')
     await expect(menu.getByText('Agents', { exact: true })).toBeVisible()
     await expect(menu.getByText('Terminals', { exact: true })).toBeVisible()
     await expect(menu.getByText('Repository', { exact: true })).toBeVisible()
@@ -77,15 +79,18 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     await expect(branchMenuItem(checkoutRow, 'Reveal in File Manager')).toHaveCount(0)
     await expect(branchMenuItem(checkoutRow, 'Open In…')).toHaveCount(0)
 
-    // Close it, so the right-click below opens rather than dismisses.
+    // Close both levels, so the right-click below opens rather than dismisses.
+    const openMenus = page.locator('menu[popover]:visible')
     await page.keyboard.press('Escape')
-    await expect(menu).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(openMenus).toHaveCount(0)
 
     // ── The right-click ─────────────────────────────────────────────────────
     const box = (await checkoutRow.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.down({ button: 'right' })
     await page.mouse.up({ button: 'right' })
+    await checkoutRow.getByTestId('workspace-checkout-menu').click()
 
     await expect(branchMenuItem(checkoutRow, 'Copy Repository URL')).toBeVisible()
     await expect(branchMenuItem(checkoutRow, 'Copy Repository Path')).toBeVisible()
@@ -106,6 +111,8 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
       repoDir,
       'repo-collapse-branch',
     )
+    // A workspace with one place has no group to collapse.
+    await openAgentViaAPI(leapmuxServer, workspaceId, createTestDirectory('repo-collapse-notes-'))
 
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
@@ -118,6 +125,7 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
 
     // The checkout place header stays visible while its tabs fold away.
     await expect(subtree.locator('[data-testid="tab-tree-branch-group"]:visible')).toHaveCount(1)
+    await expect(subtree.locator('[data-testid="tab-tree-directory-group"]:visible')).toHaveCount(1)
     await expect(leaves).toHaveCount(0)
 
     await openWorkspaceRowMenu(page, workspaceId, 'Collapse All Groups')

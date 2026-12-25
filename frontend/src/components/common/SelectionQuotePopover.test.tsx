@@ -1,5 +1,6 @@
+import type { SelectionComment } from './selectionComment'
 import type { SelectedLineExcerpt } from './SelectionQuotePopover'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { deferred, flush } from '~/test-support/async'
@@ -7,6 +8,7 @@ import { stubRect } from '~/test-support/clipStub'
 import { pointerEvent } from '~/test-support/pointer'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
+import { SelectionCommentContext } from './selectionComment'
 import { SelectionQuotePopover } from './SelectionQuotePopover'
 import { PLATFORM_MENU_BAND_PX } from './selectionToolbarPlacement'
 
@@ -1524,6 +1526,101 @@ describe('selection quote popover', () => {
         requestFrame.mockRestore()
         cancelFrame.mockRestore()
       }
+    })
+  })
+
+  describe('the Comment action', () => {
+    const excerpt = (init: Partial<SelectedLineExcerpt> = {}): SelectedLineExcerpt => ({
+      lines: { startLine: 3, endLine: 4 },
+      getText: () => 'a\nb',
+      language: 'ts',
+      anchorRect: () => new DOMRect(40, 200, 300, 20),
+      onClear: vi.fn(),
+      ...init,
+    })
+
+    function renderWithComment(comment: SelectionComment | undefined, selectedLineExcerpt: SelectedLineExcerpt) {
+      render(() => (
+        <SelectionCommentContext.Provider value={() => comment}>
+          <SelectionQuotePopover destination={destination(vi.fn())} selectedLineExcerpt={selectedLineExcerpt}>
+            <p>text</p>
+          </SelectionQuotePopover>
+        </SelectionCommentContext.Provider>
+      ))
+      return screen.queryByTestId('comment-selection-button')
+    }
+
+    it('starts a comment on the selected lines of a version, and then clears the selection', () => {
+      const start = vi.fn(() => true)
+      const lines = excerpt({ beforeChange: true })
+      fireEvent.click(renderWithComment({ disabledReason: () => undefined, start }, lines)!)
+      expect(start).toHaveBeenCalledExactlyOnceWith({ startLine: 3, endLine: 4 }, true)
+      expect(lines.onClear).toHaveBeenCalledOnce()
+      expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+    })
+
+    it('keeps the selection that the file refuses', () => {
+      const start = vi.fn(() => false)
+      const lines = excerpt({ lines: undefined })
+      fireEvent.click(renderWithComment({ disabledReason: () => undefined, start }, lines)!)
+      expect(start).toHaveBeenCalledExactlyOnceWith(undefined, false)
+      expect(lines.onClear).not.toHaveBeenCalled()
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+    })
+
+    it('takes the lines of a text selection in the source of a file', () => {
+      const start = vi.fn(() => true)
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      try {
+        const { container } = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover sourceFilePath="sample.ts">
+              <pre>
+                <span data-line-num="7">one</span>
+                <span data-line-num="8">two</span>
+              </pre>
+              <p>prose</p>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const select = (element: Element) => {
+          const range = document.createRange()
+          range.selectNodeContents(element)
+          mockSelection({
+            isCollapsed: false,
+            rangeCount: 1,
+            getRangeAt: () => range,
+            toString: () => element.textContent ?? '',
+            removeAllRanges: vi.fn(),
+          })
+          fireEvent.mouseUp(element)
+        }
+        select(container.querySelector('pre')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenLastCalledWith({ startLine: 7, endLine: 8 }, false)
+        select(container.querySelector('p')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenLastCalledWith(undefined, false)
+      }
+      finally {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
+
+    it('states why nobody can comment, and is absent without a review', () => {
+      const start = vi.fn(() => true)
+      const button = renderWithComment({ disabledReason: () => 'Check out a branch to review it.', start }, excerpt())!
+      expect(button).toBeDisabled()
+      expect(button).toHaveAccessibleName('Comment')
+      expect(button).toHaveAccessibleDescription('Check out a branch to review it.')
+      cleanup()
+      expect(renderWithComment(undefined, excerpt())).toBeNull()
+      expect(screen.getByTestId('quote-selection-button')).toBeInTheDocument()
     })
   })
 })

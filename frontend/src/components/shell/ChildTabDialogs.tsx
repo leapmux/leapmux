@@ -62,6 +62,7 @@ export const SetTabParentDialog: Component<{
 
 const fileViews = [
   { key: 'all', label: 'File contents' },
+  { key: 'branch', label: 'Branch diff' },
   { key: 'changed', label: 'Working-tree diff' },
   { key: 'staged', label: 'Staged diff' },
 ] as const satisfies readonly { key: FileOpenSource, label: string }[]

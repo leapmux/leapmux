@@ -1,17 +1,25 @@
 import type { DirectoryRevealRequest } from './directoryReveal'
 import type { FilesSectionHandle } from './FilesSection'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
+import type { GitFilterTab } from '~/stores/repoGit.store'
+import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { workerFile } from '~/api/workerRpc'
+import { createSignal, For } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerFile, workerGit } from '~/api/workerRpc'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { localStorageGet, localStorageSet, PREFIX_FILES_SORT_ORDER } from '~/lib/browserStorage'
 import { DEFAULT_FILE_SORT_ORDER } from '~/lib/fileSort'
+import { repoKey } from '~/stores/repoGit'
+import { createRepoGitStore } from '~/stores/repoGit.store'
+import { createReviewMarksStore, ReviewMarksContext } from '~/stores/reviewMarks.store'
+import { settle } from '~/test-support/async'
 import { pickMenuValue } from '~/test-support/menu'
 import { findTreeRowByName, makeDirFixture } from '~/test-support/treeTestHelpers'
 import { FilesSection, FilesSectionHeaderActions } from './FilesSection'
+import { flatListItemActive } from './FilesSection.css'
 
 vi.mock('~/api/workerRpc', () => ({
   workerFile: {
@@ -28,6 +36,11 @@ vi.mock('~/api/workerRpc', () => ({
     statFile: vi.fn(async () => ({
       info: { modTime: '2026-01-01T00:00:00Z' },
     })),
+  },
+  workerGit: {
+    listGitBranchChanges: vi.fn(),
+    listReviewMarks: vi.fn(),
+    listReviewDraftComments: vi.fn(),
   },
   channelManager: {
     subscribe: () => () => {},
@@ -424,6 +437,114 @@ describe('FilesSection tree root', () => {
   })
 })
 
+describe('FilesSection request for the review of a branch', () => {
+  const CHECKOUT = repoKey(WORKER_ID, WORKING_DIR)
+  const request = { tabId: 'tab-1', checkout: CHECKOUT }
+
+  /** One section for each entry. A hidden one stands in a sidebar that the user does not see. */
+  function renderSections(hidden: boolean[], initial?: typeof request, paths = ['a.ts']) {
+    const [focusedKey, setFocusedKey] = createSignal(CHECKOUT)
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+      return (this.closest('[data-hidden="true"]')
+        ? []
+        : [new DOMRect()]) as unknown as DOMRectList
+    })
+    const [branchReview, setBranchReview] = createSignal(initial)
+    const onBranchReviewHandled = vi.fn(() => setBranchReview(undefined))
+    const store = { ...fakeGitStore(paths.map(path => gitEntry({ path }))), focusedKey, branches: { get: () => undefined } } as unknown as ReturnType<typeof createRepoGitStore>
+    render(() => (
+      <For each={hidden}>
+        {isHidden => (
+          <div data-hidden={isHidden}>
+            <FilesSection
+              workerId={WORKER_ID}
+              workingDir={WORKING_DIR}
+              homeDir="/home/alice"
+              flavor="posix"
+              fileTreePath={WORKING_DIR}
+              onFileSelect={() => {}}
+              gitStatusStore={store}
+              hasActiveFileTab={false}
+              branchReview={branchReview()}
+              onBranchReviewHandled={onBranchReviewHandled}
+            />
+          </div>
+        )}
+      </For>
+    ))
+    return { setBranchReview, onBranchReviewHandled, setFocusedKey }
+  }
+
+  afterEach(() => void vi.restoreAllMocks())
+
+  it('shows Branch and gives its list the focus, once', () => {
+    const { setBranchReview, onBranchReviewHandled } = renderSections([false])
+    expect(screen.getByTestId('files-filter-all')).toHaveAttribute('aria-selected', 'true')
+    setBranchReview(request)
+    expect(onBranchReviewHandled).toHaveBeenCalledExactlyOnceWith(request)
+    expect(screen.getByTestId('files-filter-branch')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveFocus()
+    // Nothing repeats the request when the user chooses another tab.
+    fireEvent.click(screen.getByTestId('files-filter-all'))
+    expect(screen.getByTestId('files-filter-all')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('answers a request that waits when the section mounts', () => {
+    const { onBranchReviewHandled } = renderSections([false], request)
+    expect(onBranchReviewHandled).toHaveBeenCalledOnce()
+    expect(screen.getByRole('tabpanel')).toHaveFocus()
+  })
+
+  it.each([[[true, false], 1], [[false, true], 0]])('leaves the focus to the section that the user sees: hidden %j', (hidden, visible) => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback))
+    const { setBranchReview, onBranchReviewHandled } = renderSections(hidden)
+    setBranchReview(request)
+    for (const frame of frames.splice(0))
+      frame(0)
+    expect(screen.getAllByRole('tabpanel')[visible]).toHaveFocus()
+    expect(onBranchReviewHandled).toHaveBeenCalledOnce()
+  })
+
+  // The choice switches the workspace also, whose tab can load after the request came.
+  it('waits until Files shows the checkout of the request', () => {
+    const { setBranchReview, onBranchReviewHandled, setFocusedKey } = renderSections([false])
+    setFocusedKey(repoKey(WORKER_ID, '/other'))
+    setBranchReview(request)
+    expect(onBranchReviewHandled).not.toHaveBeenCalled()
+    expect(screen.getByTestId('files-filter-all')).toHaveAttribute('aria-selected', 'true')
+    setFocusedKey(CHECKOUT)
+    expect(onBranchReviewHandled).toHaveBeenCalledOnce()
+    expect(screen.getByTestId('files-filter-branch')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveFocus()
+  })
+
+  it('leaves everything as it is when the request ends before Files shows its checkout', () => {
+    const { setBranchReview, onBranchReviewHandled, setFocusedKey } = renderSections([false])
+    setFocusedKey(repoKey(WORKER_ID, '/other'))
+    setBranchReview(request)
+    setBranchReview(undefined)
+    setFocusedKey(CHECKOUT)
+    expect(onBranchReviewHandled).not.toHaveBeenCalled()
+    expect(screen.getByTestId('files-filter-all')).toHaveAttribute('aria-selected', 'true')
+    expect(document.body).toHaveFocus()
+  })
+
+  it('gives the focus to the panel also when the branch changes nothing', () => {
+    const { setBranchReview } = renderSections([false], undefined, [])
+    setBranchReview(request)
+    expect(screen.getByTestId('files-flat-list')).not.toHaveTextContent('a.ts')
+    expect(screen.getByRole('tabpanel')).toHaveFocus()
+  })
+
+  it('ends a request that no visible section answers', () => {
+    const { setBranchReview, onBranchReviewHandled } = renderSections([true])
+    setBranchReview(request)
+    expect(onBranchReviewHandled).toHaveBeenCalledOnce()
+    expect(document.body).toHaveFocus()
+  })
+})
+
 describe('FilesSection directory reveal', () => {
   afterEach(() => {
     vi.mocked(workerFile.listDirectory).mockImplementation(async () => ({
@@ -751,4 +872,138 @@ it('offers only the primary and additional roots of this agent for inspection', 
   ))
   pickMenuValue('files-root', '/other dir')
   expect(choose).toHaveBeenCalledExactlyOnceWith('/other dir')
+})
+
+describe('FilesSection Branch tab', () => {
+  const KEY = repoKey(WORKER_ID, WORKING_DIR)
+  const FILES_OF_BRANCH = [
+    { path: 'README.md', blobOid: 'r1', linesAdded: 1 },
+    { path: 'src/app.ts', blobOid: 'a1', linesAdded: 3, linesDeleted: 1 },
+    { path: 'db/schema.sql', blobOid: 's1', linesAdded: 2 },
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(workerGit.listGitBranchChanges).mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: 'main', files: FILES_OF_BRANCH }))
+    vi.mocked(workerGit.listReviewMarks).mockResolvedValue(create(ListReviewMarksResponseSchema, { marks: [{ filePath: 'src/app.ts', reviewedBlobOid: 'a1' }, { filePath: 'README.md', reviewedBlobOid: 'r0' }] }))
+    vi.mocked(workerGit.listReviewDraftComments).mockResolvedValue(create(ListReviewDraftCommentsResponseSchema))
+  })
+
+  async function renderBranch(props: { activeFilePath?: string } = {}) {
+    let handle!: FilesSectionHandle
+    const onFileOpen = vi.fn()
+    render(() => {
+      const store = createRepoGitStore()
+      const marks = createReviewMarksStore(store)
+      store.upsert(KEY, { workerId: WORKER_ID, toplevel: WORKING_DIR, repoRoot: WORKING_DIR })
+      store.setFocusedKey(KEY)
+      store.branches.watch(new Set([KEY]))
+      return (
+        <ReviewMarksContext.Provider value={marks}>
+          <FilesSection
+            workerId={WORKER_ID}
+            workingDir={WORKING_DIR}
+            homeDir="/home/alice"
+            flavor="posix"
+            fileTreePath={WORKING_DIR}
+            onFileSelect={() => {}}
+            onFileOpen={onFileOpen}
+            gitStatusStore={store}
+            hasActiveFileTab={false}
+            ref={(h) => { handle = h }}
+            {...props}
+          />
+        </ReviewMarksContext.Provider>
+      )
+    })
+    fireEvent.click(screen.getByTestId('files-filter-branch'))
+    return { handle: () => handle, onFileOpen }
+  }
+
+  const rows = () => [...screen.getByTestId('files-flat-list').children]
+
+  it('stands between All and Changed', async () => {
+    await renderBranch()
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All', 'Branch', 'Changed', 'Staged', 'Unstaged'])
+  })
+
+  it('lists the files in the order of a review, and marks only a viewed one', async () => {
+    const { onFileOpen } = await renderBranch({ activeFilePath: '/repo/README.md' })
+    expect(screen.getByTestId('files-flat-list')).toHaveTextContent('Loading changes…')
+    await settle()
+    expect(rows().map(row => row.textContent)).toEqual(['db/schema.sql+2', 'src/app.tsViewed', 'README.md+1'])
+    expect(screen.getAllByTestId('files-viewed')).toHaveLength(1)
+    expect(screen.getByTestId('files-branch-header')).toHaveTextContent('Sorted by review risk')
+    expect(screen.getByTestId('files-branch-viewed')).toHaveTextContent('1 of 3 viewed')
+    expect(screen.getByTestId('files-base-branch')).toHaveTextContent('3 changed since main')
+    expect(rows().map(row => row.classList.contains(flatListItemActive))).toEqual([false, false, true])
+
+    fireEvent.click(rows()[0]!)
+    expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/repo/db/schema.sql', 'branch')
+  })
+
+  it('shows the lines and the viewed mark of a committed file in the tree also', async () => {
+    const file = (path: string, name: string) => ({ ...makeDirFixture(path, name), isDir: false })
+    const folders: Record<string, ReturnType<typeof makeDirFixture>[]> = {
+      '/repo': [makeDirFixture('/repo/src', 'src'), file('/repo/README.md', 'README.md')],
+      '/repo/src': [file('/repo/src/app.ts', 'app.ts')],
+    }
+    vi.mocked(workerFile.listDirectory).mockImplementation((async (_workerId: string, { path }: { path: string }) => {
+      const entries = folders[path] ?? []
+      return { listings: [{ path, entries, truncated: false, totalEntries: entries.length }] }
+    }) as never)
+    const { handle } = await renderBranch()
+    await settle()
+    handle().toggleFlatListMode()
+    await waitFor(() => expect(findTreeRowByName('src')).toBeDefined())
+    fireEvent.click(findTreeRowByName('src')!)
+    await waitFor(() => expect(findTreeRowByName('app.ts')).toBeDefined())
+    const rowOf = (name: string) => findTreeRowByName(name)!
+    expect(rowOf('README.md').querySelector('[data-testid="git-diff-stats"]')).toHaveTextContent('+1')
+    expect(rowOf('README.md').querySelector('[data-testid="files-viewed"]')).toBeNull()
+    expect(rowOf('app.ts').querySelector('[data-testid="git-diff-stats"]')).toBeNull()
+    expect(rowOf('app.ts').querySelector('[data-testid="files-viewed"]')).toHaveTextContent('Viewed')
+    expect(rowOf('src').querySelector('[data-testid="git-diff-stats"]')).toHaveTextContent('+3 -1')
+  })
+
+  it('starts as a list, and keeps the choice of a tree apart from the other tabs', async () => {
+    const { handle } = await renderBranch()
+    await settle()
+    expect(handle().flatListMode()).toBe(true)
+    handle().toggleFlatListMode()
+    expect(screen.queryByTestId('files-flat-list')).toBeNull()
+    expect(screen.getByTestId('files-branch-header')).not.toHaveTextContent('Sorted by review risk')
+    fireEvent.click(screen.getByTestId('files-filter-changed'))
+    expect(handle().flatListMode()).toBe(false)
+    expect(screen.queryByTestId('files-branch-header')).toBeNull()
+    handle().toggleFlatListMode()
+    fireEvent.click(screen.getByTestId('files-filter-branch'))
+    expect(handle().flatListMode()).toBe(false)
+  })
+
+  it('shows why the branch has no list, with a usable menu', async () => {
+    vi.mocked(workerGit.listGitBranchChanges).mockRejectedValue(new ConnectError('This branch and main have no common history.', Code.FailedPrecondition))
+    await renderBranch()
+    await settle()
+    expect(screen.getByTestId('files-branch-error')).toHaveTextContent('This branch and main have no common history.')
+    expect(screen.getByTestId('files-flat-list')).toHaveTextContent('')
+    expect(screen.getByTestId('files-base-branch')).toBeEnabled()
+  })
+
+  it('says that a branch changes nothing, and that the list is cut', async () => {
+    vi.mocked(workerGit.listGitBranchChanges).mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: 'main', truncated: true }))
+    await renderBranch()
+    await settle()
+    expect(screen.getByTestId('files-flat-list')).toHaveTextContent('No changes')
+    expect(screen.getByTestId('files-branch-header')).toHaveTextContent('The branch changes more files than this list can show.')
+  })
+
+  it('counts no viewed files on a detached HEAD', async () => {
+    vi.mocked(workerGit.listGitBranchChanges).mockResolvedValue(create(ListGitBranchChangesResponseSchema, { baseRef: 'main', files: FILES_OF_BRANCH }))
+    vi.mocked(workerGit.listReviewMarks).mockRejectedValue(new ConnectError('Check out a branch to review it.', Code.FailedPrecondition))
+    await renderBranch()
+    await settle()
+    expect(rows()).toHaveLength(3)
+    expect(screen.queryByTestId('files-branch-viewed')).toBeNull()
+  })
 })

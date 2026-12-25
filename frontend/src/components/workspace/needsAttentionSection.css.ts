@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { clippedText } from '~/styles/shared.css'
 import { SLIDE_PANEL_DURATION_MS, SLIDE_PANEL_EASING, slidePanelTransition } from '~/styles/slidePanel'
 import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
@@ -51,15 +52,104 @@ export const list = style({
 export const row = style({
   'position': 'relative',
   'display': 'flex',
+  // The answers of a request stand in a line of their own.
+  'flexWrap': 'wrap',
   'alignItems': 'flex-start',
   'backgroundColor': 'var(--card)',
   'borderRadius': 'var(--radius-pill)',
+  'selectors': {
+    // A divider between two entries, in the gap of the list.
+    '& + &::before': {
+      content: '""',
+      position: 'absolute',
+      insetInline: 0,
+      top: '-1px',
+      height: rowGap,
+      backgroundColor: 'var(--border)',
+      pointerEvents: 'none',
+    },
+  },
   '@media': {
     '(hover: hover)': {
       selectors: {
         '&:hover': { backgroundColor: 'var(--sidebar-hover)' },
       },
     },
+  },
+})
+
+export const request = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  flexBasis: '100%',
+  minWidth: 0,
+  // The left edge of the icon, and the right edge of the age.
+  padding: '0 var(--space-1) var(--space-2)',
+})
+
+export const subject = style({
+  display: '-webkit-box',
+  WebkitBoxOrient: 'vertical',
+  WebkitLineClamp: 2,
+  overflow: 'hidden',
+  overflowWrap: 'anywhere',
+  whiteSpace: 'pre-wrap',
+  padding: '2px var(--space-1)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--foreground)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.45,
+})
+
+globalStyle(`${row}:hover ${subject}`, {
+  '@media': {
+    // The colour of the box would be the one of the hovered row.
+    '(hover: hover)': { backgroundColor: 'var(--sidebar-selected)' },
+  },
+})
+
+export const actions = style([actionsFooter, {
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+}])
+
+export const action = style({
+  'padding': '1px var(--space-2)',
+  'minHeight': '24px',
+  'fontSize': 'var(--text-8)',
+  'whiteSpace': 'nowrap',
+  '@media': {
+    '(pointer: coarse)': { minHeight: '36px' },
+  },
+})
+
+/** A button and the menu of its other forms read as one button. */
+export const split = style({ display: 'inline-flex', flexShrink: 0 })
+/** The snooze is no answer, so it stands at the other end of the row. */
+export const splitStart = style([split, { marginInlineEnd: 'auto' }])
+/** A button that shows an icon and no words. */
+export const iconAction = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  paddingInline: 'var(--space-1)',
+  minWidth: '28px',
+})
+export const splitLabel = style({
+  borderStartEndRadius: 0,
+  borderEndEndRadius: 0,
+})
+export const splitChevron = style({
+  borderStartStartRadius: 0,
+  borderEndStartRadius: 0,
+  paddingInline: 'var(--space-1)',
+  selectors: {
+    // The border of an outlined label already divides the two parts. A filled button has none.
+    '&.outline': { borderInlineStart: 'none' },
+    '&:not(.outline)': { borderInlineStart: '1px solid color-mix(in srgb, var(--primary-foreground) 35%, transparent)' },
   },
 })
 
@@ -132,7 +222,8 @@ export const reason = style([
 export const subtitle = style({
   display: 'flex',
   gap: 'var(--space-1)',
-  gridColumn: 2,
+  // Only the title stands beside the icon. Everything below it starts at the edge of the icon.
+  gridColumn: '1 / -1',
   gridRow: 2,
   fontSize: 'var(--text-8)',
   lineHeight: '16px',

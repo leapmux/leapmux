@@ -494,6 +494,7 @@ func (s *eventStream) applyStateUpdate(fs *feedState, u *leapmuxv1.WorkerStateUp
 	case *leapmuxv1.WorkerStateUpdate_WorkerIdentity,
 		*leapmuxv1.WorkerStateUpdate_TabAttention,
 		*leapmuxv1.WorkerStateUpdate_GitRepo,
+		*leapmuxv1.WorkerStateUpdate_ReviewChanged,
 		*leapmuxv1.WorkerStateUpdate_TabTunnelsChanged,
 		*leapmuxv1.WorkerStateUpdate_SshHostsChanged,
 		*leapmuxv1.WorkerStateUpdate_TabCloseFinished,

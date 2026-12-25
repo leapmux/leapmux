@@ -83,7 +83,7 @@ By default, the tab closes automatically when the remote shell exits, and this c
 
 Press Ctrl-] (ASCII 0x1d, or the key set by `--detach`) to detach cleanly without closing the remote shell. LeapMux prints the command to re-attach later.
 
-Outside a LeapMux tab, `--workspace` defaults to your CLI context workspace, else the first active workspace on the Hub; if you have no active workspaces, LeapMux creates one with a random three-word title.
+Outside a LeapMux tab, `--workspace` defaults to your CLI context workspace, else the first active workspace on the Hub; if you have no active workspaces, LeapMux creates one whose title is the name of the working folder.
 
 _Aliases: `sh` · Does not support `-q` / `--quiet`._
 
@@ -187,7 +187,9 @@ leapmux worker rename ssh:gpu-box "GPU Box"
 
 ### `leapmux worker deregister`
 
-Deregister one of your Workers from the Hub.
+Remove a Worker from your account. The removed Worker still knows the key of your workspace titles. So the command then creates a new key, and gives it to your other Workers. The removed Worker cannot read the titles that you write later.
+
+When this computer cannot get the present key, the Worker is removed nevertheless, and the command fails with the reason and the next step.
 
 _Aliases: `rm` · Mutates state._
 
@@ -488,7 +490,7 @@ leapmux ssh update gpu-box --worker-binary ./leapmux-linux-amd64
 
 ### `leapmux ssh remove`
 
-Remove a saved SSH host and deregister its linked Worker by default.
+Remove a saved SSH host, and deregister its Worker. The removed Worker still knows the key of your workspace titles, so the command then creates a new key, as `leapmux worker deregister` does.
 
 _Aliases: `rm` · Mutates state._
 
@@ -699,6 +701,8 @@ Kinds:
 
 - workspace.created: a workspace was created
 - workspace.renamed: a workspace has a new title
+- workspace.archived: a workspace was archived; its tabs stop, and they print no tab.closed
+- workspace.unarchived: a workspace left the archive
 - workspace.deleted: a workspace was deleted
 - tab.opened: a tab opened, or it moved into the workspace that `--workspace` selects
 - tab.closed: a tab closed
@@ -740,7 +744,7 @@ leapmux events [flags]
 |---|---|
 | `--workspace string` | watch only this workspace: an id, a prefix, "title:&lt;title&gt;" or "self" (default: every workspace) |
 | `--tab string` | watch only this tab: an id, a prefix, "id:&lt;id&gt;", "title:&lt;title&gt;" or "self" |
-| `--kind string` | print only this kind of event, or every kind of this family, such as "agent"; repeat it, or separate the values with commas (default: every kind) (one of: workspace, tab, agent, terminal, notification, stream, workspace.created, workspace.renamed, workspace.deleted, tab.opened, tab.closed, tab.moved, tab.renamed, tab.status, agent.activity, agent.status, agent.turn_end, agent.request, agent.request_ended, agent.todos, agent.background_tasks, agent.goal, agent.queue, terminal.status, terminal.title, terminal.bell, terminal.notification, terminal.progress, terminal.exit, notification.created, notification.cleared, stream.ready, stream.unavailable, stream.gap, stream.heartbeat, stream.retired; repeatable) |
+| `--kind string` | print only this kind of event, or every kind of this family, such as "agent"; repeat it, or separate the values with commas (default: every kind) (one of: workspace, tab, agent, terminal, notification, stream, workspace.created, workspace.renamed, workspace.archived, workspace.unarchived, workspace.deleted, tab.opened, tab.closed, tab.moved, tab.renamed, tab.status, agent.activity, agent.status, agent.turn_end, agent.request, agent.request_ended, agent.todos, agent.background_tasks, agent.goal, agent.queue, terminal.status, terminal.title, terminal.bell, terminal.notification, terminal.progress, terminal.exit, notification.created, notification.cleared, stream.ready, stream.unavailable, stream.gap, stream.heartbeat, stream.retired; repeatable) |
 
 **Stream**
 

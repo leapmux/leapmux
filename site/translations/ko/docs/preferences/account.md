@@ -3,7 +3,7 @@ title: "계정과 연결된 앱"
 description: "LeapMux에 로그인하고, 패스키를 추가하고, 비밀번호나 이메일을 바꾸고, 잃어버린 계정을 복구하고, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
 ---
 
 이 페이지에서는 로그인하는 방법, 계정을 보호하고 복구하는 방법, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다.
@@ -20,7 +20,7 @@ source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 
 Hub는 브라우저와 컴퓨터를 연결하는 서버입니다.
 
-Solo 모드에서는 **Preferences → Account**에 **Password**와 **Sessions**만 표시됩니다. 이 페이지에서 이메일, 패스키, 복구를 다루는 부분은 팀용 Hub에 해당합니다. `solo` 계정의 비밀번호를 잊었으면 [접근 권한 복구하기](/docs/self-hosting/recover/)를 참고하세요.
+Solo 모드에서는 **Preferences → Account**에 **Password**, **Recovery Key**, **Sessions**만 표시됩니다. 이 페이지에서 이메일, 패스키, 계정 복구를 다루는 부분은 팀용 Hub에 해당합니다. `solo` 계정의 비밀번호를 잊었으면 [접근 권한 복구하기](/docs/self-hosting/recover/)를 참고하세요.
 
 ## 로그인하기 {#sign-in}
 
@@ -80,6 +80,36 @@ Hub가 이메일을 보낼 수 있으면 6자로 된 코드를 보냅니다. 코
 1. LeapMux Desktop에서는 주소 아래의 **Open in Browser**를 클릭하세요. 웹 브라우저에서는 2단계부터 진행하세요.
 2. **Resend Code**를 클릭하세요. Hub가 그 주소로 코드를 보냅니다.
 3. **Enter the Code**가 보이면 클릭하세요. 그런 다음 코드를 입력하고 **Verify**를 클릭하세요.
+
+## Recovery Key 저장하기 {#save-your-recovery-key}
+
+워크스페이스의 제목은 사용자의 기기가 암호화하며, Hub에는 암호화된 제목만 저장됩니다. 새 기기에서 로그인하면 그 기기는 제목을 읽는 데 필요한 키인 제목 암호화 키를 사용자의 Worker 중 하나에서 받습니다. Recovery Key(복구 키)는 사용할 수 있는 Worker가 없을 때를 대비해 보관하는 제목 암호화 키의 사본입니다.
+
+1. **Preferences → Account**를 여세요.
+2. **Recovery Key** 아래에서 **Download Recovery Key**를 클릭하세요. 브라우저가 `leapmux-recovery-key.txt` 파일을 저장합니다.
+3. 파일을 비밀번호 관리자 같은 안전한 곳에 보관하세요. LeapMux는 잃어버린 파일을 되살릴 수 없습니다.
+
+Recovery Key로 볼 수 있는 것은 제목뿐입니다. 비밀번호가 아니므로 아무도 이 키로 로그인할 수 없으며, [계정을 복구](#recover-your-account)할 수도 없습니다. 하지만 이 파일과 Hub의 데이터를 모두 가진 사람은 제목을 읽을 수 있습니다.
+
+**Download Recovery Key**는 계정에 워크스페이스가 생길 때까지 비활성화되어 있습니다. 제목 암호화 키가 없거나 이전 키만 있는 기기에서도 비활성화됩니다.
+
+Worker를 제거하면, 그 Worker가 새 제목을 읽지 못하도록 사용자의 기기 중 하나가 제목 암호화 키를 새로 만듭니다. 그러면 Recovery Key를 다운로드했던 브라우저에서 버튼 위에 알림이 표시됩니다. Recovery Key를 다시 다운로드하고 이전 파일을 삭제하세요.
+
+### 기기가 제목을 읽지 못하는 경우 {#a-device-cannot-read-the-titles}
+
+기기에 제목 암호화 키가 없으면 사이드바에 제목 대신 **Locked workspace**(잠긴 워크스페이스)가 표시되고, 목록 위에 알림이 나타납니다. 이때도 워크스페이스를 열고 그 안의 탭을 사용할 수 있습니다. 하지만 이 기기에서 워크스페이스를 만들거나 이름을 바꿀 수는 없습니다.
+
+- **사용자의 Worker 중 하나를 시작하세요.** 기기가 그 Worker에서 제목 암호화 키를 받으면 제목이 나타납니다.
+- **시작할 수 있는 Worker가 없는 경우:** 알림에서 **Import Recovery Key…**\ 를 클릭하세요. 파일에 있는 줄 전체를 복사해 입력란에 붙여 넣고 **Import**를 클릭하세요.
+- **Recovery Key도 잃어버린 경우:** **Start Over…**\ 를 클릭하세요. LeapMux가 제목 암호화 키를 새로 만들면 다시 워크스페이스를 만들고 이름을 바꿀 수 있습니다.
+
+{{< callout type="warning" >}}
+**Start Over**를 실행한 뒤에는 기존 워크스페이스의 제목을 읽을 수 없습니다. 이전에 쓰던 제목 암호화 키가 남아 있는 Worker가 다시 연결되는 경우에만 읽을 수 있습니다. 워크스페이스와 그 탭은 그대로 남으며, 워크스페이스의 이름을 바꿀 수 있습니다.
+{{< /callout >}}
+
+기기에 이전 키가 있다는 알림이 표시될 수도 있습니다. 다른 기기가 제목 암호화 키를 새로 만들었거나(예: Worker를 제거한 뒤), 이전 Recovery Key를 가져온 경우입니다. Worker를 시작하거나 최신 Recovery Key를 가져오세요.
+
+명령줄에서는 `leapmux workspace recovery-key export --output <file>`이 Recovery Key를 파일에 저장하고, `leapmux workspace recovery-key import <file>`이 파일에서 Recovery Key를 읽습니다. `leapmux workspace recovery-key start-over --yes`는 **Start Over…**\ 와 같은 역할을 합니다.
 
 ## 다른 기기 로그아웃하기 {#sign-out-another-device}
 

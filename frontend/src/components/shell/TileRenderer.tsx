@@ -43,6 +43,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
 import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab, UsageTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -74,6 +75,7 @@ import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { Dialog } from '~/components/common/Dialog'
 import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
+import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
@@ -94,7 +96,10 @@ import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
+import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
+import { repoKeyFromTab } from '~/stores/repoGit'
+import { fileTabBaseOf } from '~/stores/reviewBases'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
@@ -155,6 +160,7 @@ interface TileRendererOpts {
     agentSessionStore: ReturnType<typeof createAgentSessionStore>
     agentActivityStore: AgentActivityStore
     repoGitStore: ReturnType<typeof createRepoGitStore>
+    reviewMarks: ReviewMarksStore
     workerOnline: WorkerOnlineStore
   }
   /**
@@ -308,6 +314,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     agentSessionStore,
     agentActivityStore,
     repoGitStore,
+    reviewMarks,
     workerOnline,
   } = opts.stores
   const drafts = layoutStore.drafts
@@ -1931,6 +1938,22 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 const source = selectionSource()
                 return source && resolveSelectionDestination(source)
               })
+              const fileCheckout = createMemo(() => repoKeyFromTab(selectionSource() ?? {}))
+              // Somebody can delete the base that the tab was opened with. The default base replaces it. A deleted
+              // choice of this browser is the task of `branchChanges`, because every view of the checkout has it.
+              const [goneBase, setGoneBase] = createSignal('')
+              const fileBaseRef = createMemo(() => {
+                const openedWith = ft()?.fileBaseRef
+                return fileTabBaseOf(fileCheckout(), openedWith === goneBase()
+                  ? undefined
+                  : openedWith)
+              })
+              const fileReview = createFileReview({
+                marks: reviewMarks,
+                branches: repoGitStore.branches,
+                checkout: fileCheckout,
+                filePath,
+              })
               const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
               const fileLocalLinkContext = buildLocalLinkContext({
                 workerId: () => ft()?.workerId ?? '',
@@ -1952,7 +1975,15 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
               })
               return (
-                <div role="tabpanel" id={`panel-${fileTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}>
+                <div
+                  role="tabpanel"
+                  id={`panel-${fileTabId}`}
+                  // The Files drawer of the phone gives the focus here when it closes over an opened file.
+                  tabIndex={-1}
+                  aria-label={basename(filePath())}
+                  class={styles.tilePane}
+                  classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}
+                >
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
                       workerOnline={workerOnline.isOnline(ft()?.workerId ?? '') && (opts.branch?.isWorkerKnownOnline?.(ft()?.workerId ?? '') ?? true)}
@@ -1995,6 +2026,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       {...optionalProp('fileViewMode', ft()?.fileViewMode)}
                       {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
                       {...optionalProp('gitFileStatus', gitEntry())}
+                      baseRef={fileBaseRef()}
+                      onBaseGone={setGoneBase}
+                      review={isActiveWorkspaceArchived()
+                        ? undefined
+                        : fileReview()}
                       navigationTarget={metadata.get(fileTabId)?.fileTarget ?? undefined}
                       onNavigationConsumed={(nonce) => {
                         if (metadata.get(fileTabId)?.fileTarget?.nonce === nonce)
@@ -2543,7 +2579,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
           restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
-          suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
+          suppressAutoFocus={() => isTabEditing() || contentYieldsFocus(agentId()) || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
           onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.api.noteScrollRange()}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}

@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -12,7 +12,7 @@ source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 
 ### Active client（アクティブなクライアント） {#active-client}
 
-自分のすべてのデバイスの中で、最後に使った1つのウィンドウまたはブラウザーのタブです。エージェントがターンを終えたときに音を鳴らすのは、アクティブなクライアントだけです。「[ワークスペースを管理する](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)」を参照してください。
+自分のすべてのデバイスの中で、最後に使った1つのウィンドウまたはブラウザーのタブです。エージェントがターンを終えたときに音を鳴らすのは、アクティブなクライアントだけです。「[ターンの終了を音で知る](/docs/workspace/attention/#hear-when-a-turn-ends)」を参照してください。
 
 ### Agent（エージェント） {#agent}
 
@@ -126,7 +126,7 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 
 ### Hub {#hub}
 
-ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持しますが、チャットやファイルは保持しません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
+ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持します。チャット、ファイル、ワークスペースのタイトルは、Hubからは暗号化された状態でしか見えません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ## R {#r}
 
+### Recovery Key（回復キー） {#recovery-key}
+
+ワークスペースのタイトルを読み取るための鍵のコピーです。使えるWorkerがないときに、新しいデバイスで必要になります。アカウントの回復には使えません。「[アカウントと接続済みアプリ](/docs/preferences/account/#save-your-recovery-key)」を参照してください。
+
 ### Registration key（登録キー） {#registration-key}
 
 ブラウザーでの承認なしで、1台のマシンがHubに参加することを許可するキーです。スクリプトで使います。使えるのは1回だけで、有効期間は{{< duration registration-key-ttl >}}間です。「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
@@ -208,7 +212,7 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ### Scratch folder（スクラッチフォルダー） {#scratch-folder}
 
-リポジトリの外で何かを試すときのためにLeapMuxが作成する、新しい空のフォルダーです。中のファイルは、タブを閉じた後もマシンに残ります。LeapMuxがこれらのファイルを削除することはありません。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
+リポジトリの外で何かを試すときのためにLeapMuxが作成する、新しい空のフォルダーです。中のファイルは、タブを閉じた後も、フォルダーの削除を選択するまでマシンに残ります。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
 
 ### Scroll rail（スクロールレール） {#scroll-rail}
 
@@ -280,9 +284,13 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 マシンでエージェントとターミナルを実行するプログラムです。チャットを保存し、そのマシンのファイルを読み取ります。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
+### Working folder（作業フォルダー） {#working-folder}
+
+エージェントまたはターミナルが作業するフォルダーです。作業フォルダーはタブごとに決まるため、1つのワークスペースで多数の作業フォルダーを使えます。「[タブを開く](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)」を参照してください。
+
 ### Workspace（ワークスペース） {#workspace}
 
-名前と独自のレイアウトを持つ、タブの集まりです。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
+1つの作業で使うタブの集まりで、独自のタイトルとレイアウトがあります。タブごとに、自分のどのマシンのどのフォルダーでも使えます。タイトルの鍵を持っているのは、自分のデバイスとWorkerだけです。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
 
 ### Worktree {#worktree}
 

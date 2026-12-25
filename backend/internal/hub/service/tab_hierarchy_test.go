@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -276,9 +277,9 @@ func TestChildPublicationAndSetTabParentApplyEndpointReach(t *testing.T) {
 	foreign := storetest.SeedUser(t, f.base, "foreign-minter-owner")
 	foreignWorker, foreignToken := hubtestutil.CreateTestWorker(t, f.base, foreign.ID)
 	foreignWorkspace, err := f.workspaces.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(foreign.ID)}),
-		&leapmuxv1.CreateWorkspaceRequest{Title: "Foreign parent workspace"})
+		sealtest.CreateWorkspaceRequest(t, foreign.ID, "Foreign parent workspace"))
 	require.NoError(t, err)
-	foreignParent := publishFixtureTab(t, f, foreignToken, firstLeafAgentPublication(foreignWorkspace.GetWorkspaceId(), "foreign-parent"))
+	foreignParent := publishFixtureTab(t, f, foreignToken, firstLeafAgentPublication(foreignWorkspace.GetWorkspace().GetId(), "foreign-parent"))
 	ownCtx := publicationConnectorContext(t.Context(), otherToken)
 
 	for _, scenario := range []struct {

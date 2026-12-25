@@ -43,6 +43,7 @@ var workerAuthRoutes = map[string]struct{}{
 	leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure:          {},
 	leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure:     {},
 	leapmuxv1connect.WorkerConnectorServiceCheckArtifactViewerRevocationsProcedure: {},
+	leapmuxv1connect.WorkerConnectorServiceGetMySealedAccountKeyProcedure:          {},
 	channelwire.WSRouteWorker:          {},
 	"/worker/delegation-tokens/mint":   {},
 	"/worker/delegation-tokens/revoke": {},

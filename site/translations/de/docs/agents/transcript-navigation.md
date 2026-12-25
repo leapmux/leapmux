@@ -3,7 +3,7 @@ title: "Eine Stelle in einem langen Chat finden"
 description: "Ihre Prompts, die Fehler und die erste neue Nachricht in einem langen Chat finden: mit der Kopfzeile, der Gliederung, der Scroll-Leiste und Tastenkürzeln."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 3d67ea2f895d8c462ad28e6a3d4fd191bec24946
 ---
 
 Diese Seite zeigt, wie Sie in einem langen Chat eine Stelle finden: einen Ihrer Prompts, einen Fehler oder die erste Nachricht, die für Sie neu ist. Das alles funktioniert für den ganzen Chat, auch für alte Nachrichten, die der Browser noch nicht geladen hat.
@@ -71,7 +71,7 @@ Ziehen Sie den grauen Block, um wie mit einer normalen Bildlaufleiste zu scrolle
 
 LeapMux merkt sich in jedem Agent-Tab, wie weit Sie gelesen haben. Wenn Sie nach mindestens 10 Minuten zurückkehren und neue Nachrichten eingetroffen sind, zeigt die Kopfzeile **New since** mit der Uhrzeit. Klicken Sie darauf, um zur ersten neuen Nachricht zu springen. Das **×** daneben entfernt die Markierung.
 
-{{< screenshot src="transcript-read-position" alt="Ein Chat mit der Schaltfläche New since 17:55 in der Kopfzeile, einer blaugrünen Linie auf der Scroll-Leiste und einer Trennlinie mit dem Text New since 17:55 über dem ersten neuen Prompt" caption="Dieselbe Markierung steht in der Kopfzeile, im Chat und auf der Scroll-Leiste." >}}
+{{< screenshot src="transcript-read-position" alt="Ein Chat mit einer Schaltfläche in der Kopfzeile, die New since und eine Uhrzeit zeigt, einer blaugrünen Linie auf der Scroll-Leiste und einer Trennlinie mit demselben Text über dem ersten neuen Prompt" caption="Dieselbe Markierung steht in der Kopfzeile, im Chat und auf der Scroll-Leiste." >}}
 
 Eine Linie mit demselben Text trennt im Chat und in der Gliederung die alten Nachrichten von den neuen. Ein archivierter Workspace zeigt diese Markierungen nicht.
 
@@ -83,4 +83,4 @@ Eine Linie mit demselben Text trennt im Chat und in der Gliederung die alten Nac
 
 - [Mit einem Agent chatten](/docs/agents/chat/): Tool-Aufrufe, Bilder und Subagents im Chat.
 - [Artefakte](/docs/workspace/artifacts/): Gehen Sie von einem gespeicherten Artefakt zurück zu seiner Nachricht.
-- [Workspaces](/docs/workspace/workspaces/): Finden Sie den Tab, der auf Sie wartet.
+- [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/): Finden Sie den Agent, der auf Sie wartet, gleich in welchem Workspace.

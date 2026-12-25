@@ -16,6 +16,13 @@ export interface SelectionDestination {
   formatSourcePath: (path: string) => string
 }
 
+/** A composer with the agent that it writes to, for a message that goes to the agent without the composer. */
+export interface AgentSelectionDestination extends SelectionDestination {
+  agentId: string
+  /** The Worker of the agent. */
+  workerId: string
+}
+
 export function selectionActionTitle(label: string, destination?: string): string {
   return destination
     ? `${label} → ${destination}`

@@ -2192,3 +2192,49 @@ func TestWire_LifecycleReviewDuringOwnerReconciliation(t *testing.T) {
 	testutil.AssertEventually(t, func() bool { return recovery.Load() > 0 }, "only publication should enter cancellation recovery")
 	require.Zero(t, publication.Load())
 }
+
+type accountKeyHub struct {
+	leapmuxv1connect.UnimplementedWorkerConnectorServiceHandler
+	tokens chan string
+}
+
+func (h *accountKeyHub) GetMySealedAccountKey(ctx context.Context, _ *leapmuxv1.GetMySealedAccountKeyRequest) (*leapmuxv1.GetMySealedAccountKeyResponse, error) {
+	info, _ := connect.CallInfoForServerContext(ctx)
+	h.tokens <- info.RequestHeader().Get("Authorization")
+	return &leapmuxv1.GetMySealedAccountKeyResponse{}, nil
+}
+
+// A new connection and a nudge of the Hub each make the worker read its account keys,
+// with its own token. An identity without an owner does not, because the worker then has
+// no account to store a key for.
+func TestWire_ReadsTheAccountKeysOnAConnectionAndOnANudge(t *testing.T) {
+	handler := &accountKeyHub{tokens: make(chan string, 8)}
+	mux := http.NewServeMux()
+	server := connect.NewServer()
+	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(server, handler)
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
+	client := newTestHubClient(t, hubtransporttest.NewServer(t, mux).URL)
+	t.Cleanup(client.Stop)
+	wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		p.Client = client
+		p.AuthToken = "worker-token"
+	})
+	read := func(what string) {
+		t.Helper()
+		select {
+		case token := <-handler.tokens:
+			assert.Equal(t, "Bearer worker-token", token, what)
+		case <-testutil.DeadlineContext(t).Done():
+			t.Fatalf("%s did not read the account keys", what)
+		}
+	}
+	require.False(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{}))
+	require.True(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-1"}))
+	read("a connection")
+	require.NotNil(t, client.OnAccountKeyNudge)
+	client.OnAccountKeyNudge()
+	read("a nudge")
+	require.True(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-1"}))
+	read("a reconnection of the same owner")
+	assert.Empty(t, handler.tokens, "the identity without an owner started no read")
+}

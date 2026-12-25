@@ -142,13 +142,13 @@ func (a *Agent) verifyRestoredDirectories() error {
 	}
 	reply, err := a.sendControlAndWait(string(request), initializeTimeout)
 	if err != nil {
-		return fmt.Errorf("verify Qoder workspace directories: %w", err)
+		return fmt.Errorf("verify the working folders of Qoder: %w", err)
 	}
 	var roots struct {
 		Directories []string `json:"directories"`
 	}
 	if err := json.Unmarshal(reply.RawResponse, &roots); err != nil {
-		return fmt.Errorf("read Qoder workspace directories: %w", err)
+		return fmt.Errorf("read the working folders of Qoder: %w", err)
 	}
 	selected := map[string]bool{a.opts.WorkingDir: true}
 	for _, dir := range a.opts.AdditionalDirs {
@@ -161,7 +161,7 @@ func (a *Agent) verifyRestoredDirectories() error {
 		delete(selected, dir)
 	}
 	if len(selected) > 0 {
-		return fmt.Errorf("the Qoder session did not confirm all selected workspace directories")
+		return fmt.Errorf("the Qoder session did not confirm all selected working folders")
 	}
 	return nil
 }

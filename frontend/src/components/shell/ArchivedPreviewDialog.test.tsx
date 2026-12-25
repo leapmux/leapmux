@@ -11,6 +11,9 @@ import {
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { repoKey } from '~/stores/repoGit'
+import { createRepoGitStore } from '~/stores/repoGit.store'
+import { resetReviewBases, setReviewBase } from '~/stores/reviewBases'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 
@@ -52,6 +55,33 @@ afterEach(() => {
 })
 
 describe('ArchivedPreviewDialog', () => {
+  it('compares a file of a branch with the chosen base, and offers no review', () => {
+    resetReviewBases()
+    const store = createRepoGitStore()
+    const checkout = repoKey('w-1', '/repo')
+    store.upsert(checkout, { workerId: 'w-1', toplevel: '/repo', repoRoot: '/repo' })
+    render(() => (
+      <ArchivedPreviewDialog
+        repoGitStore={store}
+        preview={{
+          kind: 'file',
+          workerId: 'w-1',
+          workspaceId: 'ws-arch',
+          filePath: '/repo/src/main.ts',
+          workingDir: '/repo',
+          openSource: 'branch',
+        }}
+        onClose={vi.fn()}
+      />
+    ))
+    const viewer = capturedFileViewerProps[0]!
+    expect(viewer.fileDiffBase).toBe('merge-base-vs-working')
+    expect(viewer.baseRef).toBe('')
+    setReviewBase(checkout, 'refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+    expect(viewer.review).toBeUndefined()
+  })
+
   it('renders read-only FileViewer with live-disk notice and staged diff mode', () => {
     const online = createWorkerOnlineStore()
     render(() => (

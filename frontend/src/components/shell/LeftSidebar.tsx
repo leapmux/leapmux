@@ -4,6 +4,7 @@ import type { SidebarCommonProps } from './useSidebarCore'
 import { onCleanup } from 'solid-js'
 import { dragOverlay as wsDragOverlay } from '~/components/workspace/workspaceList.css'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { workspaceTitleText } from '~/lib/workspaceTitle'
 import { CollapsibleSidebar } from './CollapsibleSidebar'
 import { useSectionDrag } from './SectionDragContext'
 import { useSidebarCore } from './useSidebarCore'
@@ -49,7 +50,7 @@ export const LeftSidebar: Component<LeftSidebarProps> = (props) => {
     const wsId = id.slice(3)
     const workspace = props.workspaces.find(w => w.id === wsId)
     return workspace
-      ? <div class={wsDragOverlay}>{workspace.title || 'Untitled'}</div>
+      ? <div class={wsDragOverlay}>{workspaceTitleText(props.keyring.titleOf(workspace))}</div>
       : null
   })
   onCleanup(() => {

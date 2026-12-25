@@ -50,10 +50,6 @@ export const PIERRE_FILE_UNSAFE_CSS = `${PIERRE_SHARED_UNSAFE_CSS}
   background-color: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
-[data-column-number][data-selected-line] {
-  box-shadow: inset 3px 0 0 var(--primary);
-}
-
 [data-interactive-line-numbers] [data-column-number] {
   cursor: pointer;
 }

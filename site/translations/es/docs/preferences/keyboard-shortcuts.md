@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -17,6 +17,7 @@ Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos
 | Abrir una terminal nueva | `⌘T` | `Ctrl+T` |
 | Abrir o cerrar un shell rápido sobre cualquier pestaña | ``⌃` `` | ``Ctrl+` `` |
 | Saltar a la siguiente pestaña que requiere su atención | `⇧⌘A` | `Ctrl+Shift+A` |
+| Buscar pestañas, archivos y comandos | `⇧⌘P` | `Ctrl+Shift+P` |
 | Enviar un mensaje, incluso mientras el agente trabaja | `⌘Enter` | `Ctrl+Enter` |
 | Dividir el tile en dos columnas | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ Cuando usa LeapMux en un navegador web, el navegador responde a algunas teclas y
 | `⇧⌘N` / `Ctrl+Shift+N` | Abre una ventana privada | **Reopen Closed Tab** en el menú contextual de una pestaña |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows y Linux) | Cambia de pestaña en el navegador | `Ctrl+[`, `Ctrl+]` |
 
+Firefox también se reserva `⇧⌘P` / `Ctrl+Shift+P`, que abre una ventana privada. En Firefox, presione `Shift` dos veces para abrir la [paleta de comandos](#find-anything-with-the-command-palette).
+
 Para disponer de todos los atajos, elija una de estas opciones:
 
 - Use LeapMux Desktop.
 - En Chrome o Edge, instale LeapMux como aplicación desde el menú del navegador. El navegador transmite estas teclas a LeapMux en la ventana de una aplicación instalada.
 - [Asigne otra tecla al comando](#change-a-shortcut).
+
+## Buscar cualquier cosa con la paleta de comandos {#find-anything-with-the-command-palette}
+
+La paleta de comandos es un único campo de búsqueda para todo lo que usted puede abrir. Presione `⇧⌘P` / `Ctrl+Shift+P`, o presione `Shift` dos veces con rapidez. Esto también funciona mientras una terminal tiene el foco.
+
+Escriba unas letras, seleccione una entrada con `↑` y `↓`, y presione `Enter`. La paleta busca lo siguiente:
+
+- Las solicitudes de aprobación y las preguntas que esperan su respuesta, en todos los espacios de trabajo. Una entrada abre la pestaña y muestra la solicitud. Nunca responde a la solicitud.
+- Sus espacios de trabajo y sus pestañas abiertas, incluidas las pestañas posteriores a la novena.
+- Los archivos modificados en la rama activa.
+- Los comandos de LeapMux. Una entrada también muestra el atajo de su comando.
+
+Si presionar `Shift` dos veces ya tiene una función en otra herramienta, abra **Preferences → Keyboard Shortcuts** y desactive **Open the command palette with Shift Shift**. Este cambio se aplica solo al dispositivo que usa ahora.
 
 ## Enviar un mensaje {#send-a-message}
 
@@ -82,7 +98,10 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | En Windows y Linux, una terminal que tiene el foco recibe esta combinación en su lugar. |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Busca pestañas, archivos y comandos](#find-anything-with-the-command-palette). Presionar `Shift` dos veces hace lo mismo. |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Abre el lanzador. La primera pestaña crea el espacio de trabajo. |
+| New Scratch Agent | Unbound | Unbound | Abre el lanzador con una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
+| New Scratch Terminal | Unbound | Unbound | Hace lo mismo para una terminal. |
 | Cerrar un menú, una búsqueda o un cuadro de diálogo | `Esc` | `Esc` | Cierra uno de ellos cada vez. No puede cambiar esta tecla. |
 
 ### Pestañas {#tabs}
@@ -273,7 +292,7 @@ Una entrada puede tener una condición en `when`, como `"when": "activeTabType =
 
 | Grupo | ID |
 | --- | --- |
-| Aplicación y espacios de trabajo | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| Aplicación y espacios de trabajo | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal` |
 | Pestañas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
 | Lanzador | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposición y vista | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |

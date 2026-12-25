@@ -160,7 +160,7 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(15)
+    expect(customRows).toHaveLength(16)
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['devtools.setup'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
@@ -202,7 +202,7 @@ describe('browserSettings registry', () => {
     ])
     // Stated separately, because reading it off the list above only says it is
     // absent — not that its absence is the decision rather than an omission.
-    for (const id of ['account.connectedApps', 'account.sessions']) {
+    for (const id of ['account.connectedApps', 'account.sessions', 'account.recoveryKey']) {
       const row = browserSettings.find(d => d.id === id)
       expect(row, id).toBeDefined()
       expect(row?.protoKey, id).toBeUndefined()
@@ -210,15 +210,15 @@ describe('browserSettings registry', () => {
     }
   })
 
-  // The Account section on a solo hub holds TWO rows, whatever the account's
-  // password says.
+  // The Account section on a solo hub holds THREE rows, whatever the account's
+  // password says: the password, the Recovery Key, and the sessions.
   //
   // Their four neighbours stay hidden, because solo refuses the RPCs behind
   // them. ChangePassword is reachable there -- the password is what lets the
   // hub answer on a network address at all -- so the row is where a solo owner
   // sets the first password as well as replaces it. The browsers that sign in
   // with that password hold sessions, and Sessions is where the owner ends one.
-  it('keeps the Account password and sessions rows in solo, with or without a password', () => {
+  it('keeps the Account password, Recovery Key, and sessions rows in solo, with or without a password', () => {
     const hiddenOf = (id: string) => {
       const d = descriptorsOf(makeFakePrefs() as unknown as PreferencesState).find(x => x.id === id)
       return d?.hidden?.() ?? false
@@ -235,6 +235,7 @@ describe('browserSettings registry', () => {
     solo.mockReturnValue(true)
     expect(hiddenOf('account.password'), 'the first password is set here too').toBe(false)
     expect(hiddenOf('account.sessions')).toBe(false)
+    expect(hiddenOf('account.recoveryKey'), 'a solo hub seals its titles also').toBe(false)
     for (const id of neighbours)
       expect(hiddenOf(id), `${id} must stay hidden in solo`).toBe(true)
 
@@ -681,6 +682,7 @@ describe('buildBrowserReset', () => {
     for (const action of buildBrowserReset(fake as unknown as PreferencesState))
       action.reset()
     expect(fake.setRevealAfterDownload).toHaveBeenCalledWith(true)
+    expect(fake.setDoubleTapShiftCommandPalette).toHaveBeenCalledWith(true)
   })
 
   it('resets default-off tiers to false (delete the opt-in key)', () => {

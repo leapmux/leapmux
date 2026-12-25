@@ -3,7 +3,7 @@ title: "Início rápido"
 description: "Instale o LeapMux e rode dois agentes lado a lado, cada um na própria worktree, em cerca de cinco minutos. Depois, revise uma alteração e conclua o trabalho."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: 28be10180eb182b6663e308e8285a739b4351072
 ---
 
 Em cerca de cinco minutos, você instala o LeapMux e roda dois agentes de programação lado a lado em um mesmo repositório. Depois, você revisa uma alteração e conclui o trabalho. Cada agente trabalha na própria pasta e no próprio branch, portanto um não sobrescreve os arquivos do outro.
@@ -78,13 +78,13 @@ Em um servidor, o `sudo` pode pedir a sua senha na etapa 4. Antes da etapa 5, ro
 {{< /tab >}}
 {{< /tabs >}}
 
-Agora você vê o título **Start a Workspace** com um formulário abaixo dele. A documentação chama esse formulário de launcher.
+Agora você vê o título **Start Working** com um formulário abaixo dele. A documentação chama esse formulário de launcher.
 
 ### Iniciar o primeiro agente {#start-the-first-agent}
 
 No formulário, mantenha **Agent** selecionado. A linha acima da caixa de mensagem indica onde o agente trabalha. A linha abaixo dela indica qual agente você usa.
 
-{{< screenshot src="quick-start-launcher" alt="Formulário com o título Start a Workspace: o repositório payments-api está selecionado, o botão do branch mostra Create New Worktree, o nome do branch é explore, e a caixa de mensagem contém a mensagem para o agente" caption="O formulário antes de você clicar em **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="Formulário com o título Start Working: o repositório payments-api está selecionado, o botão do branch mostra Create New Worktree, o nome do branch é explore, e a caixa de mensagem contém a mensagem para o agente" caption="O formulário antes de você clicar em **Send**." >}}
 
 1. Clique no botão de pasta acima da caixa de mensagem. Ele mostra o nome da sua pasta pessoal.
 2. Clique na sua pasta pessoal para abri-la e continue até o seu repositório. Você também pode digitar o caminho na caixa acima da lista. Depois, clique em **Use Folder**. Aparece um botão de branch, como `main · Use Current State`.
@@ -97,7 +97,7 @@ No formulário, mantenha **Agent** selecionado. A linha acima da caixa de mensag
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-Um chat é aberto, e o agente começa a ler arquivos. A barra lateral esquerda mostra um novo workspace, que contém as suas abas. O LeapMux escolhe os nomes do workspace e do agente, como `Agent Gabe`.
+Um chat é aberto, e o agente começa a ler arquivos. A barra lateral esquerda mostra um novo workspace, que contém as suas abas. O título dele é o início da sua mensagem. O LeapMux escolhe o nome do agente, como `Agent Gabe`.
 
 Uma worktree é uma segunda pasta do mesmo repositório, com um branch próprio. O LeapMux a cria ao lado do seu repositório, em `<repository>-worktrees/explore`.
 

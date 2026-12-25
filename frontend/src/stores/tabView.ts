@@ -404,6 +404,7 @@ export function createTabView(opts: CreateTabViewOpts) {
     const attentionOccurredAtMs = m.attentionOccurredAtMs !== undefined && m.attentionOccurredAtMs > 0n
       ? m.attentionOccurredAtMs
       : undefined
+    const attentionSnoozedUntilMs = m.attentionSnoozedUntilMs || undefined
     const pendingAck = r.workerId
       ? (opts.pendingAckSeq?.(r.workerId, r.tabType, r.tabId) ?? 0)
       : 0
@@ -428,6 +429,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       attentionKind,
       attentionExitCode,
       attentionOccurredAtMs,
+      attentionSnoozedUntilMs,
       mru: m.mru,
       workingDir: m.workingDir,
       createdAt: m.createdAt,
@@ -469,6 +471,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.TERMINAL,
           status: m.terminalStatus,
           shellStartDir: m.shellStartDir,
+          scratchId: m.scratchId,
           shell: m.shell,
           screen: m.screen,
           cols: m.cols,
@@ -544,6 +547,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           initialFileViewMode: syncedFileViewMode,
           initialFileDiffBase: syncedFileDiffBase,
           fileOpenSource: m.fileOpenSource,
+          fileBaseRef: m.fileBaseRef,
         } satisfies Complete<FileTab>
       }
       case TabType.BROWSER:

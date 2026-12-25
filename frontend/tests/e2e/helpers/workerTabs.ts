@@ -1,6 +1,7 @@
 import type { JsonValue } from '@bufbuild/protobuf'
 import type { GitCommitComparison } from '../../../src/generated/proto/leapmux/v1/git_pb'
 import type { TabCloseOutcome } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
+import type { WorkspaceTab } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
 import type { AgentServer } from './api'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { create, fromJson, toJson } from '@bufbuild/protobuf'
@@ -332,6 +333,18 @@ function lastFailedRead(reads: AgentListReads): string {
     : String(reads.lastFailure)}`
 }
 
+/** Read the tabs of a workspace from the hub's ListTabs. */
+export async function listTabsForWorkspace(hubUrl: string, token: string, workspaceId: string): Promise<WorkspaceTab[]> {
+  return fromJson(ListTabsResponseSchema, await callHub<JsonValue>(
+    hubUrl,
+    'WorkspaceService/ListTabs',
+    {
+      workspaceIds: [workspaceId],
+    },
+    { cookie: token, operation: `listTabsForWorkspace(${workspaceId})` },
+  )).tabs
+}
+
 /**
  * Read the IDs of the workspace's tabs of one type from the hub's ListTabs.
  * The hub's list is the first half of every Worker read below: a Worker RPC takes tab IDs, not a workspace ID.
@@ -342,15 +355,7 @@ async function workspaceTabIdsViaAPI(
   workspaceId: string,
   tabType: TabType.AGENT | TabType.TERMINAL,
 ): Promise<string[]> {
-  const data = fromJson(ListTabsResponseSchema, await callHub<JsonValue>(
-    hubUrl,
-    'WorkspaceService/ListTabs',
-    {
-      workspaceIds: [workspaceId],
-    },
-    { cookie: token, operation: `workspaceTabIdsViaAPI(${workspaceId})` },
-  ))
-  return data.tabs.flatMap(tab => tab.tab?.tabType === tabType
+  return (await listTabsForWorkspace(hubUrl, token, workspaceId)).flatMap(tab => tab.tab?.tabType === tabType
     ? [tab.tab.tabId]
     : [])
 }
@@ -482,7 +487,7 @@ export async function listTerminalsViaAPI(
   token: string,
   workerId: string,
   workspaceId: string,
-): Promise<Array<{ id: string, title: string, status: number, exited: boolean }>> {
+): Promise<Array<{ id: string, title: string, workingDir: string, status: number, exited: boolean }>> {
   const terminalTabIds = await workspaceTabIdsViaAPI(hubUrl, token, workspaceId, TabType.TERMINAL)
   if (terminalTabIds.length === 0) {
     return []
@@ -497,6 +502,7 @@ export async function listTerminalsViaAPI(
   return resp.terminals.map(t => ({
     id: t.terminalId,
     title: t.title,
+    workingDir: t.workingDir,
     status: t.status,
     exited: t.status === TerminalStatus.EXITED,
   }))

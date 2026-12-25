@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { deleteWorkspaceViaAPI, listWorkspacesViaAPI } from './helpers/api'
+import { trackCreatedWorkspaces } from './helpers/api'
 import { dangerToasts } from './helpers/toast'
-import { activeWorkspaceId, deleteWorkspaceViaUI, fillWorkspaceTitle, launcherPrompt, openAppAs, openNewWorkspaceDialog, PLATFORM_MOD, reopenEmptyWorkspace, visibleLauncher, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, createEmptyWorkspace, deleteWorkspaceViaUI, launcherPrompt, openAppAs, openStartLauncher, PLATFORM_MOD, reopenEmptyWorkspace, setWorkingDir, visibleLauncher, waitForWorker, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 test.describe('workspace navigation', () => {
@@ -13,16 +13,21 @@ test.describe('workspace navigation', () => {
     await expect(workspaceRow(page, emptyWorkspace.workspaceId)).toHaveAttribute('data-active', 'true')
   })
 
-  test('opens the workspace dialog from the section header', async ({ page, leapmuxServer }) => {
-    await openAppAs(page, leapmuxServer.adminToken)
-    await openNewWorkspaceDialog(page)
-    await page.keyboard.press('Escape')
-    await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeHidden()
+  test('shows the launcher without a workspace from the sidebar, and creates nothing before a launch', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+    const { workspaceId } = authenticatedEmptyWorkspace
+    const workspaces = await trackCreatedWorkspaces(leapmuxServer.hubUrl, leapmuxServer.adminToken)
+    const launcher = await openStartLauncher(page)
+    await expect(launcher).toContainText('Opens in a new workspace.')
+    await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'false')
+    await workspaceRowTitle(page, workspaceId).click()
+    await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
+    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeHidden()
+    expect(await workspaces.created()).toEqual([])
   })
 
   test('shows the New Tab launcher with footer links and switches mode via shortcuts when no workspace exists', async ({ page, leapmuxServer }) => {
     const { hubUrl, newuserToken: cookie } = leapmuxServer
-    const title = `Workspace shortcut ${randomUUID()}`
+    const workspaces = await trackCreatedWorkspaces(hubUrl, cookie)
     const createRequests: string[] = []
     const moves: string[] = []
     page.on('request', (request) => {
@@ -74,21 +79,14 @@ test.describe('workspace navigation', () => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog', { name: 'About' })).toBeHidden()
 
-    // Explicit New Workspace shortcut still opens the dialog and creates without moving.
-    const modal = page.getByRole('dialog', { name: 'New Workspace' })
     try {
+      // The shortcut keeps the launcher without a workspace and goes back to its defaults.
       await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
-      await expect(modal.getByRole('textbox', { name: 'Title' })).toBeFocused()
-      await page.keyboard.press('Escape')
-      await expect(modal).toBeHidden()
+      await expect(launcher.getByRole('radio', { name: 'Agent', exact: true })).toBeChecked()
+      await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
       expect(createRequests).toEqual([])
 
-      await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
-      await expect(modal.getByLabel('Title')).toBeFocused()
-      await fillWorkspaceTitle(page, title)
-      await modal.getByRole('button', { name: 'Create', exact: true }).click()
-      await expect(page.getByTestId('tab')).toHaveCount(0)
-      const workspaceId = await activeWorkspaceId(page)
+      const workspaceId = await createEmptyWorkspace(page)
       await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
       // Workspace drafts hide the welcome utility footer while keeping Tip of the Day on roomy tiles.
       await expect(visibleLauncher(page).getByTestId('launcher-footer')).toHaveCount(0)
@@ -100,51 +98,37 @@ test.describe('workspace navigation', () => {
       await expect(visibleLauncher(page).getByTestId('launcher-tip')).toBeHidden()
       await page.setViewportSize({ width: 1280, height: 720 })
 
-      expect(createRequests).toHaveLength(1)
       expect(moves).toEqual([])
       await reopenEmptyWorkspace(page, workspaceId)
+      // The app sent no request to create a workspace. The test created its workspace itself.
+      expect(createRequests).toEqual([])
     }
     finally {
-      for (const row of (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title))
-        await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
+      await workspaces.deleteAll()
     }
   })
 
-  test('auto-creates a workspace with a random three-word slug when launching from the no-workspace New Tab view', async ({ page, leapmuxServer }) => {
-    const { hubUrl, adminToken } = leapmuxServer
-    const before = new Set((await listWorkspacesViaAPI(hubUrl, adminToken)).map(row => row.id))
-    let createdWorkspaceId: string | undefined
+  test('creates a workspace with the name of the folder when the first tab is a terminal', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken, dataDir } = leapmuxServer
+    const workspaces = await trackCreatedWorkspaces(hubUrl, adminToken)
     try {
       await openAppAs(page, adminToken)
       await expect(page.getByTestId('no-workspace-empty-state')).toBeVisible()
       const launcher = visibleLauncher(page)
       await waitForWorker(page)
       await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
-      await launcher.getByTestId('choose-primary').click()
-      const pathInput = launcher.getByPlaceholder('Enter path…')
-      await expect(pathInput).toBeVisible()
-      await pathInput.fill(leapmuxServer.dataDir)
-      await pathInput.press('Enter')
-      const useFolder = launcher.getByRole('button', { name: 'Use Folder', exact: true })
-      await expect(useFolder).toBeEnabled()
-      await useFolder.click()
+      await setWorkingDir(page, dataDir)
       await expect(launcher.getByTestId('launch-terminal')).toBeEnabled()
       await launcher.getByTestId('launch-terminal').click()
 
       await expect(page.getByTestId('tab')).toHaveCount(1)
-      createdWorkspaceId = await activeWorkspaceId(page)
-      expect(before.has(createdWorkspaceId)).toBe(false)
-      const rows = await listWorkspacesViaAPI(hubUrl, adminToken)
-      const created = rows.find(row => row.id === createdWorkspaceId)
-      expect(created).toBeTruthy()
-      // Random three-word title-cased slug (e.g. "Bright Cedar Falcon").
-      expect(created!.title.trim().split(/\s+/)).toHaveLength(3)
-      await expect(workspaceRow(page, createdWorkspaceId)).toHaveAttribute('data-active', 'true')
+      const workspaceId = await activeWorkspaceId(page)
+      expect(await workspaces.created()).toEqual([workspaceId])
+      await expect(workspaceRowTitle(page, workspaceId)).toHaveText(basename(dataDir))
       expect(await dangerToasts(page)).toEqual([])
     }
     finally {
-      if (createdWorkspaceId)
-        await deleteWorkspaceViaAPI(hubUrl, adminToken, createdWorkspaceId)
+      await workspaces.deleteAll()
     }
   })
 

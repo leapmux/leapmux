@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -12,7 +12,7 @@ Esta página define los términos que usan LeapMux y su documentación. Cada ent
 
 ### Active client (cliente activo) {#active-client}
 
-La ventana o la pestaña del navegador que usó por última vez, una sola entre todos sus dispositivos. Solo el cliente activo reproduce el sonido cuando un agente termina un turno. Consulte [Espacios de trabajo](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+La ventana o la pestaña del navegador que usó por última vez, una sola entre todos sus dispositivos. Solo el cliente activo reproduce el sonido cuando un agente termina un turno. Consulte [Oír un sonido cuando termina un turno](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent (agente) {#agent}
 
@@ -126,7 +126,7 @@ Un tile dividido en filas y columnas, hasta un máximo de 20 por 20. Consulte [T
 
 ### Hub {#hub}
 
-El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición, pero no sus chats ni sus archivos. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
+El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición. El Hub ve sus chats, sus archivos y los títulos de sus espacios de trabajo solo en forma cifrada. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ Un shell que se abre y se cierra sobre cualquier pestaña con ``⌃` `` / ``Ctrl
 
 ## R {#r}
 
+### Recovery Key (clave de recuperación) {#recovery-key}
+
+Una copia de la clave que descifra los títulos de sus espacios de trabajo. Un dispositivo nuevo la necesita cuando ninguno de sus Workers está disponible. No sirve para recuperar su cuenta. Consulte [Cuenta y aplicaciones conectadas](/docs/preferences/account/#save-your-recovery-key).
+
 ### Registration key (clave de registro) {#registration-key}
 
 Una clave que permite que una máquina se una a un Hub sin una aprobación en el navegador. Está destinada a los scripts. Funciona una sola vez y es válida durante {{< duration registration-key-ttl >}}. Consulte [Registrar un Worker desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
@@ -208,7 +212,7 @@ Una clave que permite que una máquina se una a un Hub sin una aprobación en el
 
 ### Scratch folder (carpeta Scratch) {#scratch-folder}
 
-Una carpeta nueva y vacía que LeapMux crea para un experimento fuera de un repositorio. Sus archivos permanecen en la máquina después de cerrar la pestaña, y LeapMux nunca los elimina. Consulte [Iniciar un agente](/docs/agents/start-an-agent/#work-without-a-project).
+Una carpeta nueva y vacía que LeapMux crea para un experimento fuera de un repositorio. Sus archivos permanecen en la máquina después de cerrar la pestaña, hasta que usted decida eliminar la carpeta. Consulte [Iniciar un agente](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail (riel de desplazamiento) {#scroll-rail}
 
@@ -280,9 +284,13 @@ El trabajo de un agente, desde el mensaje de usted hasta la última respuesta de
 
 El programa que ejecuta sus agentes y terminales en una máquina. Guarda los chats y lee los archivos de esa máquina. Consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
+### Working folder (carpeta de trabajo) {#working-folder}
+
+La carpeta en la que trabaja un agente o una terminal. Cada pestaña tiene la suya, por lo que un mismo espacio de trabajo puede usar muchas. Consulte [Abrir una pestaña](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace (espacio de trabajo) {#workspace}
 
-Un conjunto de pestañas que tiene un nombre y su propia disposición. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
+Un conjunto de pestañas para un trabajo concreto, con un título y una disposición propios. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Solo sus dispositivos y sus Workers tienen la clave que descifra el título. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

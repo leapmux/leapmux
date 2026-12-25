@@ -51,6 +51,7 @@ interface AgentDialogState extends BaseDialogState {
 }
 
 interface TerminalDialogState extends BaseDialogState {
+  scratch?: boolean
   shell: string
 }
 
@@ -104,7 +105,7 @@ export function isAgentCreateDisabled(state: AgentDialogState): boolean {
 }
 
 export function isTerminalCreateDisabled(state: TerminalDialogState): boolean {
-  return isBaseDialogInvalid(state)
+  return isBaseDialogInvalid(state, state.scratch)
     || !state.shell
 }
 

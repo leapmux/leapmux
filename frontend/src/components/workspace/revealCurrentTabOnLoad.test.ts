@@ -85,6 +85,15 @@ describe('revealCurrentTabOnLoad', () => {
     expect(list.scroller.scrollTop).toBe(centered(500))
   })
 
+  it('puts the current row below the header that covers the top of the list', async () => {
+    const list = mount({ loaded: true, top: 500 })
+    list.scroller.style.scrollPaddingTop = '30px'
+    list.scroller.scrollTop = 490
+    await triggerResizeObservers()
+    // The middle of the 70 pixels below the header.
+    expect(list.scroller.scrollTop).toBe(500 - 30 - (viewHeight - 30 - rowHeight) / 2)
+  })
+
   it('does not move a list that already shows the current row', async () => {
     const list = mount({ loaded: true, top: viewHeight - rowHeight })
     await triggerResizeObservers()

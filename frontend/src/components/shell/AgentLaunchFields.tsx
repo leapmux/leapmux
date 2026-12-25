@@ -328,8 +328,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
       workerId: worker.workerId(),
       workingDir: worker.workingDir(),
       noProviders: noProviders(),
-      scratch: form.scratch,
-      invalidDirectories: (form.additionalDirs.length > 0 && !canLaunchWithAdditionalDirs(additionalDirectoryCapability())) || (!!props.fixedWorkerId?.() && form.scratch),
+      scratch: launch.draft.scratch,
+      invalidDirectories: (form.additionalDirs.length > 0 && !canLaunchWithAdditionalDirs(additionalDirectoryCapability())) || (!!props.fixedWorkerId?.() && launch.draft.scratch),
       sessionIdError: sessionId.error(),
       titleError: title.error(),
       git: gitMode.currentIntent(),
@@ -343,7 +343,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     props.parentOptions && 'parent',
     'title',
     startupGroups().length > 0 && 'startup',
-    !props.forkHeader && !form.scratch && 'resume',
+    !props.forkHeader && !launch.draft.scratch && 'resume',
   ]))
   const optionsOverrides = createMemo(() => {
     const items = baseOptionsOverrides()
@@ -355,7 +355,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         items.push(`${group.label}: ${optionLabel}`)
       }
     }
-    if (!props.forkHeader && !form.scratch && sessionId.trimmed())
+    if (!props.forkHeader && !launch.draft.scratch && sessionId.trimmed())
       items.push('Resuming session')
     return items
   })
@@ -405,7 +405,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
 
   const { triggerSubmit, handleSubmit } = bindSubmit({
     submitDisabled,
-    canStickGitMode: () => !form.scratch && form.directoryChoice !== 'retained',
+    canStickGitMode: () => !launch.draft.scratch && form.directoryChoice !== 'retained',
     submit: async (_background, createOpts) => {
       syncPrompt()
       const provider = agentProvider()
@@ -423,7 +423,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         seedGitFromActiveTab: gitMode.gitMode() === GitMode.Current,
         request: {
           agentProvider: provider,
-          scratch: form.scratch,
+          scratch: launch.draft.scratch,
           additionalDirs: [...form.additionalDirs],
           ...(form.prompt.trim()
             ? { initialMessage: form.prompt }
@@ -543,7 +543,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
               ? { onClose: props.onPickerClose }
               : {})}
           />
-          <Show when={!form.scratch && form.directoryChoice !== 'retained' && worker.workingDir()}>
+          <Show when={!launch.draft.scratch && form.directoryChoice !== 'retained' && worker.workingDir()}>
             <WorkerGitOptionsSection
               worker={worker}
               pathInfo={pathInfo}
@@ -697,7 +697,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             <Show when={props.parentOptions}><TabParentPicker draft={parentDraft} disabled={submitting.loading()} /></Show>
             <TitleInput state={title} />
             <AgentStartupOptions groups={startupGroups()} selected={startupValues()} onChange={setStartupValue} disabled={submitting.loading()} />
-            <Show when={!props.forkHeader && !form.scratch}>
+            <Show when={!props.forkHeader && !launch.draft.scratch}>
               <ResumeSessionField
                 state={sessionId}
                 workerId={worker.workerId()}

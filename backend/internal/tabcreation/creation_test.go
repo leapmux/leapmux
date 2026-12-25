@@ -132,8 +132,8 @@ func TestTabPresentationProtocol(t *testing.T) {
 		members []string
 	}{
 		{1, "display_mode", "TabDisplayMode", "TAB_DISPLAY_MODE_", []string{"UNSPECIFIED", "RENDER", "SOURCE", "SPLIT"}},
-		{2, "file_view_mode", "TabFileViewMode", "TAB_FILE_VIEW_MODE_", []string{"UNSPECIFIED", "WORKING", "HEAD", "STAGED", "UNIFIED_DIFF", "SPLIT_DIFF"}},
-		{3, "file_diff_base", "TabFileDiffBase", "TAB_FILE_DIFF_BASE_", []string{"UNSPECIFIED", "HEAD_VS_WORKING", "HEAD_VS_STAGED"}},
+		{2, "file_view_mode", "TabFileViewMode", "TAB_FILE_VIEW_MODE_", []string{"UNSPECIFIED", "WORKING", "HEAD", "STAGED", "UNIFIED_DIFF", "SPLIT_DIFF", "MERGE_BASE"}},
+		{3, "file_diff_base", "TabFileDiffBase", "TAB_FILE_DIFF_BASE_", []string{"UNSPECIFIED", "HEAD_VS_WORKING", "HEAD_VS_STAGED", "MERGE_BASE_VS_WORKING", "MERGE_BASE_VS_HEAD"}},
 		{4, "artifact_view_mode", "TabArtifactViewMode", "TAB_ARTIFACT_VIEW_MODE_", []string{"UNSPECIFIED", "PREVIEW", "DATA", "SOURCE", "COMPARE"}},
 	} {
 		field := fields.ByName(protoreflect.Name(expected.field))

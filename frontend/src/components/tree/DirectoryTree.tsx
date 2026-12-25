@@ -5,7 +5,8 @@ import type { DirectoryTreeCacheJSON, PersistedTreeState, TreeNodeData } from '.
 import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortOrder } from '~/lib/fileSort'
 import type { PathFlavor } from '~/lib/paths'
-import type { createRepoGitStore, DiffStats } from '~/stores/repoGit.store'
+import type { GitStatusIndex } from '~/stores/gitStatusIndex'
+import type { DiffStats } from '~/stores/repoGit.store'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import File from 'lucide-solid/icons/file'
 import FolderClosed from 'lucide-solid/icons/folder-closed'
@@ -56,7 +57,7 @@ import {
   TREE_SORT_FIELDS,
   visibleSortedChildren,
 } from './directoryTreeState'
-import { getGitFileIconClass, RowLabelWithStats } from './gitStatusUtils'
+import { getGitFileIconClass, RowLabelWithStats, ViewedBadge, ViewedIcon } from './gitStatusUtils'
 import { CHILDREN_TRANSITION_MS } from './sharedTree.css'
 import { menuTrigger, sidebarActionsSticky } from './sidebarActions.css'
 
@@ -134,7 +135,10 @@ export interface DirectoryTreeProps {
    *  best-effort sniff from homeDir/rootPath.
    */
   flavor?: PathFlavor
-  gitStatusStore: ReturnType<typeof createRepoGitStore>
+  /** What each row shows about its Git state. */
+  gitStatusStore: GitStatusIndex
+  /** Whether the user viewed the file in the review of the branch. */
+  isViewed?: ((path: string) => boolean) | undefined
   /**
    * When false, skip git change icons and diff-stat annotations on tree rows.
    * The directory picker passes false: the shared store is keyed to the
@@ -199,7 +203,8 @@ interface TreeContextValue {
   homeDir?: string | undefined
   flavor: () => PathFlavor
   scrollContainer?: HTMLDivElement
-  gitStatusStore: () => ReturnType<typeof createRepoGitStore>
+  gitStatusStore: () => GitStatusIndex
+  isViewed: (path: string) => boolean
   showGitStatus: boolean
   showHiddenFiles: boolean
   /** Comparator for the current sort order, shared by every node. */
@@ -713,6 +718,7 @@ const TreeNode: Component<{
       return null
     return tree.gitStatusStore().getNodeDiffStats(props.node.path, props.node.isDir)
   })
+  const viewed = createMemo(() => !props.node.isDir && tree.isViewed(props.node.path))
 
   return (
     <div ref={wrapperRef}>
@@ -769,7 +775,14 @@ const TreeNode: Component<{
         </Show>
         <Show
           when={props.node.isDir}
-          fallback={<Icon icon={File} size="sm" class={gitIcon().class || styles.fileIcon} data-testid={gitIcon().testId} />}
+          fallback={(
+            <Show
+              when={!viewed()}
+              fallback={<ViewedIcon />}
+            >
+              <Icon icon={File} size="sm" class={gitIcon().class || styles.fileIcon} data-testid={gitIcon().testId} />
+            </Show>
+          )}
         >
           <Show
             when={expanded()}
@@ -783,10 +796,13 @@ const TreeNode: Component<{
           // inside the row, and its items stay mounted after the menu first
           // opens, so they become part of the row's textContent. Anything
           // matching on the name needs this hook.
-          label={<span data-testid="tree-row-name" class={props.node.hidden ? styles.nodeNameMuted : styles.nodeName}>{props.node.displayName}</span>}
+          label={<span data-testid="tree-row-name" class={props.node.hidden || viewed() ? styles.nodeNameMuted : styles.nodeName}>{props.node.displayName}</span>}
           tooltipLabel={props.node.displayName}
-          stats={diffStats()}
+          stats={viewed() ? undefined : diffStats()}
         />
+        <Show when={viewed()}>
+          <ViewedBadge />
+        </Show>
         <div class={sidebarActionsSticky}>
           <TreeContextMenu
             contextMenuFor={nodeEl}
@@ -1587,6 +1603,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     truncationNotice,
     unreadableReason,
     gitStatusStore: () => props.gitStatusStore,
+    isViewed: path => props.isViewed?.(path) ?? false,
     get showGitStatus() { return props.showGitStatus !== false },
     isVisible: () => props.isVisible,
     refreshVersion,

@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -157,34 +158,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Empty(t, gotEmptySess.UserAgent)
 		assert.Empty(t, gotEmptySess.IPAddress)
 
-		// 3. workspaces (1 encrypted column: title)
-		wsID := id.Generate()
-		wsTitleNeedle := addNeedle("workspaces", "title", "needle-06-workspaces-title")
-		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID:          wsID,
-			OwnerUserID: uid,
-			Title:       wsTitleNeedle,
-			RootNodeID:  id.Generate(),
-		}))
-		gotWS, err := st.Workspaces().GetByID(ctx, wsID)
-		require.NoError(t, err)
-		assert.Equal(t, wsTitleNeedle, gotWS.Title)
-		original := addNeedle("workspace_creation_requests", "original_title", "needle-creation-original-title")
-		require.NoError(t, saveCreation(st, store.WorkspaceCreationRequest{OwnerUserID: uid, RequestID: id.Generate(), WorkspaceID: wsID, OriginalTitle: original}))
-
-		// Edge case: empty workspace title "".
-		emptyWSID := id.Generate()
-		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID:          emptyWSID,
-			OwnerUserID: uid,
-			Title:       "",
-			RootNodeID:  id.Generate(),
-		}))
-		gotEmptyWS, err := st.Workspaces().GetByID(ctx, emptyWSID)
-		require.NoError(t, err)
-		assert.Empty(t, gotEmptyWS.Title)
-
-		// 4. workspace_sections (1 encrypted column: name)
+		// 3. workspace_sections (1 encrypted column: name)
 		secID := id.Generate()
 		secNameNeedle := addNeedle("workspace_sections", "name", "needle-07-workspace-sections-name")
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
@@ -199,7 +173,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, secNameNeedle, gotSec.Name)
 
-		// 5. user_command_receipts (1 encrypted column: response_payload)
+		// 4. user_command_receipts (1 encrypted column: response_payload)
 		receiptNeedle := addNeedle("user_command_receipts", "response_payload", "needle-08-user-command-receipt-response")
 		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
 			UserID:          uid,
@@ -213,7 +187,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []byte(receiptNeedle), gotReceiptRow.ResponsePayload)
 
-		// 8. worker_tab_publications (1 encrypted column: response_payload)
+		// 7. worker_tab_publications (1 encrypted column: response_payload)
 		worker := SeedWorker(t, st, userID)
 		pubNeedle := addNeedle("worker_tab_publications", "response_payload", "needle-12-worker-tab-publications-response")
 		pubKey := store.WorkerTabPublicationKey{
@@ -230,7 +204,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []byte(pubNeedle), gotPub.ResponsePayload)
 
-		// 9. oauth_clients (7 encrypted columns: client_name, icon_blob, icon_media_type,
+		// 8. oauth_clients (7 encrypted columns: client_name, icon_blob, icon_media_type,
 		//    client_uri, redirect_uris, scopes, grant_types)
 		// Includes max-size 64 KiB icon_blob regression test (MySQL MEDIUMBLOB).
 		clientID := "app-enc-" + id.Generate()
@@ -309,7 +283,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, gotClearedIcon.HasIcon, "SetIcon with empty IconBlob must clear icon and report HasIcon == false")
 
-		// 10. api_tokens (2 encrypted columns: installation_name, granted_scopes)
+		// 9. api_tokens (2 encrypted columns: installation_name, granted_scopes)
 		apiTokID := id.Generate()
 		apiInstNeedle := addNeedle("api_tokens", "installation_name", "needle-20-api-tokens-installation-name")
 		apiScopesNeedle := addNeedle("api_tokens", "granted_scopes", "needle-21-api-tokens-granted-scopes")
@@ -327,7 +301,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Equal(t, apiInstNeedle, gotAPITok.InstallationName)
 		assert.Equal(t, apiScopesNeedle, gotAPITok.GrantedScopes)
 
-		// 11. delegation_tokens (1 encrypted column: granted_scopes)
+		// 10. delegation_tokens (1 encrypted column: granted_scopes)
 		delTokID := id.Generate()
 		delScopesNeedle := addNeedle("delegation_tokens", "granted_scopes", "needle-22-delegation-tokens-granted-scopes")
 		require.NoError(t, st.DelegationTokens().Create(ctx, store.CreateDelegationTokenParams{
@@ -342,7 +316,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, delScopesNeedle, gotDelTok.GrantedScopes)
 
-		// 12. oauth_providers (5 encrypted columns: name, issuer_url, client_id, client_secret, scopes)
+		// 11. oauth_providers (5 encrypted columns: name, issuer_url, client_id, client_secret, scopes)
 		provID := id.Generate()
 		provNameNeedle := addNeedle("oauth_providers", "name", "needle-23-oauth-providers-name")
 		provIssuerNeedle := addNeedle("oauth_providers", "issuer_url", "https://needle-24-oauth-providers-issuer.example.com")
@@ -368,7 +342,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Equal(t, []byte(provSecretNeedle), gotProv.ClientSecret)
 		assert.Equal(t, provScopesNeedle, gotProv.Scopes)
 
-		// 13. passkey_credentials (4 encrypted columns: public_key, aaguid, transports, friendly_name)
+		// 12. passkey_credentials (4 encrypted columns: public_key, aaguid, transports, friendly_name)
 		pkID := id.Generate()
 		pkPubNeedle := addNeedle("passkey_credentials", "public_key", "needle-31-passkey-public-key")
 		pkAAGUIDNeedle := addNeedle("passkey_credentials", "aaguid", "needle-32-passkey-aaguid")
@@ -410,7 +384,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Empty(t, gotPKNull.Transports)
 		assert.Empty(t, gotPKNull.FriendlyName)
 
-		// 14. hub_settings (2 encrypted columns: value, secret)
+		// 13. hub_settings (2 encrypted columns: value, secret)
 		setValNeedle := addNeedle("hub_settings", "value", `{"v":"needle-35-hub-settings-value"}`)
 		setSecNeedle := addNeedle("hub_settings", "secret", `{"s":"needle-36-hub-settings-secret"}`)
 		require.NoError(t, st.Settings().Upsert(ctx, store.UpsertSettingParams{
@@ -439,7 +413,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Nil(t, gotSecOnly.Value)
 		assert.Equal(t, []byte(`{"only":"secret"}`), gotSecOnly.Secret)
 
-		// 15. oauth_authorization_codes (4 encrypted columns: code_challenge, redirect_uri, granted_scopes, installation_name)
+		// 14. oauth_authorization_codes (4 encrypted columns: code_challenge, redirect_uri, granted_scopes, installation_name)
 		authCodeHash := FixtureSecretHash("enc-auth-code")
 		codeChallengeNeedle := addNeedle("oauth_authorization_codes", "code_challenge", "needle-40-oauth-auth-code-challenge")
 		codeRedirectNeedle := addNeedle("oauth_authorization_codes", "redirect_uri", "https://needle-41-oauth-auth-code-redirect.example.com/cb")
@@ -464,8 +438,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Equal(t, codeScopesNeedle, gotAuthCode.GrantedScopes)
 		assert.Equal(t, codeInstNeedle, gotAuthCode.InstallationName)
 
-		// 16. layout_event_heads (1 encrypted column: cursor_key)
-		// 17. layout_event_entries (1 encrypted column: fact)
+		// 15. layout_event_heads (1 encrypted column: cursor_key)
+		// 16. layout_event_entries (1 encrypted column: fact)
 		cursorKeyNeedle := addNeedle("layout_event_heads", "cursor_key", "needle-44-layout-cursor-key-32by")
 		require.Len(t, cursorKeyNeedle, 32)
 		require.NoError(t, st.LayoutEvents().EnsureHead(ctx, uid, "enc-layout-journal", []byte(cursorKeyNeedle)))
@@ -546,11 +520,9 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, stV1.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          wsID,
 			OwnerUserID: uid,
-			Title:       "rot-workspace",
+			SealedMeta:  sealtest.WorkspaceMeta(t, uid.String(), wsID, "rot-workspace"),
 			RootNodeID:  id.Generate(),
 		}))
-		receipt := store.WorkspaceCreationRequest{OwnerUserID: uid, RequestID: id.Generate(), WorkspaceID: wsID, OriginalTitle: "rot-original"}
-		require.NoError(t, saveCreation(stV1, receipt))
 
 		secID := id.Generate()
 		require.NoError(t, stV1.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
@@ -721,10 +693,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 
 		ws, err := stV2.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
-		assert.Equal(t, "rot-workspace", ws.Title)
-		gotReceipt, err := stV2.Workspaces().WorkspaceCreation(ctx, uid, receipt.RequestID)
-		require.NoError(t, err)
-		assert.Equal(t, &receipt, gotReceipt)
+		assert.Equal(t, "rot-workspace", workspaceTitle(t, ws), "a client sealed the title, so no key of the Hub touches it")
 
 		sec, err := stV2.WorkspaceSections().GetByID(ctx, secID)
 		require.NoError(t, err)
@@ -840,36 +809,6 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Equal(t, `{"theme":"dark","v":2}`, got.Prefs)
 	})
 
-	t.Run("cross-row ciphertext swap rejected by AAD", func(t *testing.T) {
-		st := s.NewStore(t)
-		u := SeedUser(t, st, "aadswapuser")
-		wsA := SeedWorkspace(t, st, u.ID, "Workspace Alpha")
-		const titleB = "Workspace Beta"
-		wsB := SeedWorkspace(t, st, u.ID, titleB)
-
-		t.Run("rejects a title copied from another row", func(t *testing.T) {
-			// A later store can verify the keyring before clearing these rows.
-			t.Cleanup(func() {
-				rows, err := st.Workspaces().Rename(ctx, store.RenameWorkspaceParams{
-					ID: wsB, OwnerUserID: userid.MustNew(u.ID), Title: titleB,
-				})
-				require.NoError(t, err)
-				require.EqualValues(t, 1, rows)
-			})
-			require.NoError(t, st.TestHelper().CopyWorkspaceTitleCiphertext(ctx, wsA, wsB))
-
-			_, err := st.Workspaces().GetByID(ctx, wsB)
-			require.Error(t, err, "swapped ciphertext from workspace A must fail AAD verification on workspace B")
-
-			gotA, err := st.Workspaces().GetByID(ctx, wsA)
-			require.NoError(t, err)
-			assert.Equal(t, "Workspace Alpha", gotA.Title)
-		})
-		gotB, err := st.Workspaces().GetByID(ctx, wsB)
-		require.NoError(t, err)
-		assert.Equal(t, titleB, gotB.Title)
-	})
-
 	t.Run("key maintenance inside caller transaction and borrowed WithKeystore close safety", func(t *testing.T) {
 		st := s.NewStore(t)
 		now := time.Now().UTC().Truncate(time.Second)
@@ -908,7 +847,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		stV2 := st.TestHelper().WithKeystore(ksV2)
 		gotWS, err := stV2.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
-		assert.Equal(t, "InTx Workspace", gotWS.Title)
+		assert.Equal(t, "InTx Workspace", workspaceTitle(t, gotWS))
 	})
 
 	t.Run("plaintext user mutations succeed when encrypted columns cannot decrypt", func(t *testing.T) {

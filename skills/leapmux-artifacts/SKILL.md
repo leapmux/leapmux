@@ -1,6 +1,6 @@
 ---
 name: leapmux-artifacts
-description: Create, publish, and revise LeapMux artifacts for standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Activate whenever the user asks you to write, show, or update one of these. Check whether `$LEAPMUX_CONTROL_SOCK` is set before choosing the output format; if unset, fall back to ordinary Markdown or workspace files without calling `leapmux`. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
+description: Create, publish, and revise LeapMux artifacts for standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Activate whenever the user asks you to write, show, or update one of these. Check whether `$LEAPMUX_CONTROL_SOCK` is set before choosing the output format; if unset, fall back to ordinary Markdown or files in your working folder without calling `leapmux`. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
 user-invocable: true
 argument-hint: "<plan, Markdown document, screenshot, SVG, PDF, UI mockup, visualization, animation, report, interactive HTML, or file to publish>"
 ---
@@ -15,7 +15,7 @@ An artifact is a document, an image, a page, or a file that the user opens in it
 test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 ```
 
-- **The variable is not set:** do not call `leapmux`. Answer with ordinary Markdown, or write a file in the workspace.
+- **The variable is not set:** do not call `leapmux`. Answer with ordinary Markdown, or write a file in your working folder.
 - **The variable is set:** publish during your turn. When the shell does not find `leapmux`, use `"$LEAPMUX_CONTROL_CLI"`. A terminal tab can also publish, but the Quake terminal cannot.
 
 ## 2. Choose the form
@@ -30,7 +30,7 @@ test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 | A data table, or a file to download | Publish the `.csv`, the `.tsv`, or any other file |
 | A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
 
-Publish each plan and each report that you write for the user, also when you saved it as a file in the workspace. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
+Publish each plan and each report that you write for the user, also when you saved it as a file in your working folder. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
 
 A source can hold at most 10 MiB. Before you write HTML, read [references/artifact-authoring.md](references/artifact-authoring.md) (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`). The preview supports only a part of HTML, CSS, and JavaScript.
 
@@ -56,7 +56,7 @@ leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --j
 
 - **Title:** a Markdown document that starts with a `# ` heading has it as its title. Pass `--title` for every other document, such as an HTML page, an image, or a PDF, or the card shows the file name.
 - **Kind:** the extension of the file decides. Pass `--kind` when it does not, and always with `--input -`, which reads from a pipe.
-- **Scratch files:** write a source that the user does not need in the workspace under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
+- **Scratch files:** write a source that the user does not need in your working folder under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 - **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
 
 Keep the `artifactId` of the receipt. Tell the user that the artifact exists only after the receipt arrives. When the command fails, put the useful content into the reply, and state the error.

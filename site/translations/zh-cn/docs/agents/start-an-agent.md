@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -51,7 +51,7 @@ source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 
 ## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有工作空间。标题为 **Start a Workspace** 的首个启动器不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
+**Keep Draft** 需要有工作空间。用于创建工作空间的启动器（标题为 **Start Working**）不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
 
 1. 在发送之前选中 **Keep Draft**。
 2. 输入第一项任务，然后点击 **Send**。智能体会在后台的标签页中启动。启动器保持打开，消息输入框会清空，但文件夹、智能体和设置会保留。
@@ -76,9 +76,11 @@ Hermes、Pi 和 Grok Build 只能在一个文件夹中工作。如果在添加�
 
 ## 没有项目时如何工作 {#work-without-a-project}
 
-Scratch 文件夹是 LeapMux 为一个智能体新建的空文件夹。打开启动器的文件夹列表，然后选择 **Use Scratch Folder**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。
+Scratch 文件夹是 LeapMux 为一个智能体或一个终端新建的空文件夹。点击启动器中文件夹旁边的 **Scratch**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。如需重新使用自己的文件夹，请再次点击 **Scratch**。
 
-关闭智能体后，甚至在删除其工作空间后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭智能体时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。LeapMux 绝不会删除这些文件。不再需要该文件夹时，请自行删除。
+关闭标签页后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭标签页时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。该列表会显示每个文件夹是多久以前创建的。
+
+只有在您要求时，LeapMux 才会删除 Scratch 文件夹。在 **Previous Scratch Folders** 中点击文件夹旁边的 **Delete**，或在[删除工作空间](/docs/workspace/workspaces/#archive-or-delete-a-workspace)时选中相应的复选框。这两种方式都会删除该文件夹中的所有文件，且无法撤销。
 
 Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中。
 
@@ -90,7 +92,7 @@ Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中�
 - **Title：**\ 标签页的名称。LeapMux 会建议一个名称。
 - **Resume an existing session：**\ 继续之前的对话。请参阅[恢复旧会话](/docs/agents/restart-and-fork/#resume-an-old-session)。
 
-Muse Code 还会在此处添加 **Workspace trust**，它决定是否加载项目的配置。
+Muse Code 还会在此处添加 **Folder trust**，它决定是否加载项目的配置。
 
 ## 从命令行启动智能体 {#start-an-agent-from-the-command-line}
 

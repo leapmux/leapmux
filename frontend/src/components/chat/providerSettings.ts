@@ -1,4 +1,4 @@
-import type { AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInfo, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
 // The proto enum shares its name with this module's string kind, `PermissionPresetKind` below.
 import { PermissionPresetKind as ProtoPermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { shallowEqual } from '~/lib/shallowEqual'
@@ -188,4 +188,35 @@ export function usablePresets(
       usable[kind] = preset
   }
   return usable
+}
+
+/**
+ * The presets that an answer to a prompt of `agent` can select, or `undefined` without one.
+ *
+ * The composer and the sidebar both build their controller here, so an approval offers the same
+ * presets in both places. The Worker publishes the presets of the provider with the agent. A preset
+ * counts only when the live catalog has every option that it sets, as {@link usablePresets} says,
+ * so an agent whose catalog has not arrived yet has none. A subagent has none either, because the
+ * Worker refuses each change of its settings.
+ */
+export function permissionPresetController(
+  agent: Pick<AgentInfo, 'optionGroups' | 'parentAgentId' | 'permissionPresets'> | undefined,
+  apply: ProviderSettingChangeHandler | undefined,
+): PermissionPresetController | undefined {
+  if (!agent || agent.parentAgentId)
+    return undefined
+  const usable = usablePresets(permissionPresetsFromProto(agent.permissionPresets), agent.optionGroups)
+  if (Object.keys(usable).length === 0)
+    return undefined
+  // The groups of an agent hold the confirmed values, with the changes on their way on top.
+  const active = activePermissionPreset(usable, agent.optionGroups, undefined)
+  return {
+    ...usable,
+    ...(apply !== undefined
+      ? { apply }
+      : {}),
+    ...(active !== undefined
+      ? { active }
+      : {}),
+  }
 }

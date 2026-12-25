@@ -2,8 +2,8 @@
 title: "Terminals"
 description: "Öffnen Sie eine Shell in einem Tab, blenden Sie das Quake-Terminal per Tastenkürzel ein, starten Sie beendete Shells neu und bestimmen Sie die Shell-Auswahl."
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 In einem Terminal-Tab läuft eine Shell auf demselben Rechner wie Ihre Agents. Diese Seite zeigt, wie Sie ein Terminal öffnen, wie Sie eine Shell mit einem Tastenkürzel über Ihren Tabs anzeigen und was geschieht, wenn eine Shell endet.
@@ -19,7 +19,7 @@ Die Shell liest Ihre Profildateien. Sie hat daher den Prompt, die Aliasse und de
 
 Das Terminal öffnet sich anstelle des Launchers. Wenn Sie einen Befehl eingegeben haben, führt die Shell ihn aus, nachdem sie Ihre Profildateien gelesen hat. Die Shell bleibt geöffnet, wenn der Befehl endet.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher für ein Terminal mit Schaltflächen für den Worker, die Shell, den Ordner, den Git-Modus und Options, dem Befehl git status -sb, dem Kontrollkästchen Keep Draft und der Schaltfläche Run in Terminal" caption="Prüfen Sie die Shell und den Ordner über dem Feld für den ersten Befehl." >}}
+{{< screenshot src="new-terminal-dialog" alt="Launcher für ein Terminal mit Schaltflächen für den Worker, die Shell, den Ordner, Scratch, den Git-Modus und Options, dem Befehl git status -sb, dem Kontrollkästchen Keep Draft und der Schaltfläche Run in Terminal" caption="Prüfen Sie die Shell und den Ordner über dem Feld für den ersten Befehl." >}}
 
 Die Schaltflächen über dem Feld haben diese Funktionen:
 
@@ -28,6 +28,7 @@ Die Schaltflächen über dem Feld haben diese Funktionen:
 | Worker | Der Rechner, auf dem die Shell läuft |
 | Shell | Eine andere Shell, zum Beispiel `bash` |
 | Ordner | Der Ordner, in dem die Shell startet |
+| **Scratch** | [Ein neuer, leerer Ordner](/docs/agents/start-an-agent/#work-without-a-project) für die Shell |
 | Git-Modus | Ein anderer Branch oder [ein Worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | Ein Titel oder ein übergeordneter Tab für einen [untergeordneten Tab](/docs/workspace/open-a-tab/#open-a-child-tab) |
 

@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -17,6 +17,7 @@ source_blob: 13437fa780b297a198219b80723246be3756f94d
 | 開啟新的終端機 | `⌘T` | `Ctrl+T` |
 | 在任何分頁之上開啟或關閉快速 shell | ``⌃` `` | ``Ctrl+` `` |
 | 跳到下一個需要您處理的分頁 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 搜尋分頁、檔案與命令 | `⇧⌘P` | `Ctrl+Shift+P` |
 | 傳送訊息，在代理程式工作時也適用 | `⌘Enter` | `Ctrl+Enter` |
 | 將 tile 分割為兩欄 | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ source_blob: 13437fa780b297a198219b80723246be3756f94d
 | `⇧⌘N` / `Ctrl+Shift+N` | 開啟私密視窗 | 分頁右鍵選單中的 **Reopen Closed Tab** |
 | `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 與 Linux） | 切換瀏覽器分頁 | `Ctrl+[`、`Ctrl+]` |
 
+Firefox 還會保留 `⇧⌘P` / `Ctrl+Shift+P`，用來開啟私密視窗。在 Firefox 中，請連按兩次 `Shift` 來開啟[命令選擇區](#find-anything-with-the-command-palette)。
+
 若要使用所有快速鍵，請選擇下列其中一種方式：
 
 - 使用 LeapMux Desktop。
 - 在 Chrome 或 Edge 中，從瀏覽器的選單將 LeapMux 安裝為應用程式。在已安裝應用程式的視窗中，瀏覽器會將這些按鍵傳遞給 LeapMux。
 - [為命令指定其他按鍵](#change-a-shortcut)。
+
+## 使用命令選擇區尋找任何項目 {#find-anything-with-the-command-palette}
+
+命令選擇區是一個搜尋欄位，可以找到您能開啟的所有項目。按 `⇧⌘P` / `Ctrl+Shift+P`，或快速連按兩次 `Shift`。終端機取得焦點時也適用。
+
+輸入幾個字母，使用 `↑` 與 `↓` 選取項目，然後按 `Enter`。命令選擇區會搜尋下列內容：
+
+- 所有工作空間中等待您回應的核准要求與提問。選取這類項目會開啟分頁並顯示該要求，但絕不會代您回應。
+- 您的工作空間與已開啟的分頁，包括第 9 個之後的分頁。
+- 目前分支變更的檔案。
+- LeapMux 的命令。項目也會顯示其命令的快速鍵。
+
+如果其他工具也使用連按兩次 `Shift` 的操作，請開啟 **Preferences → Keyboard Shortcuts**，然後停用 **Open the command palette with Shift Shift**。這項變更只適用於您目前使用的裝置。
 
 ## 傳送訊息 {#send-a-message}
 
@@ -82,7 +98,10 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | --- | --- | --- | --- |
 | Open Preferences（開啟偏好設定） | `⌘,` | `Ctrl+,` | |
 | Open Usage（開啟用量） | `⌘U` | `Ctrl+U` | 在 Windows 與 Linux 上，如果終端機已取得焦點，則由終端機接收此按鍵。 |
-| New Workspace Dialog（新增工作空間對話方塊） | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette（命令選擇區） | `⇧⌘P` | `Ctrl+Shift+P` | [搜尋分頁、檔案與命令](#find-anything-with-the-command-palette)。連按兩次 `Shift` 的作用相同。 |
+| New Workspace（新增工作空間） | `⌥⌘N` | `Ctrl+Alt+N` | 開啟啟動器。開啟第一個分頁時會建立工作空間。 |
+| New Scratch Agent（新增 Scratch 代理程式） | Unbound | Unbound | 開啟啟動器，並使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。 |
+| New Scratch Terminal（新增 Scratch 終端機） | Unbound | Unbound | 作用相同，但用於終端機。 |
 | 關閉選單、搜尋或對話方塊 | `Esc` | `Esc` | 一次關閉其中一個。您無法變更此按鍵。 |
 
 ### 分頁 {#tabs}
@@ -273,7 +292,7 @@ leapmux settings set keybindings '[
 
 | 群組 | ID |
 | --- | --- |
-| 應用程式與工作空間 | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| 應用程式與工作空間 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal` |
 | 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
 | 啟動器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |

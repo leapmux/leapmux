@@ -111,6 +111,18 @@ service WorkerConnectorService {
       returns (CheckArtifactViewerRevocationsResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
+  // Return every sealed account keyring that a client of the owner stored for the
+  // calling Worker.
+  rpc GetMySealedAccountKey(GetMySealedAccountKeyRequest) returns (GetMySealedAccountKeyResponse) {
+    option (leapmux.v1.access) = { public: {} }; // WorkerAuthToken
+  }
+}
+
+message GetMySealedAccountKeyRequest {}
+
+message GetMySealedAccountKeyResponse {
+  // The oldest epoch first. Empty when no client sealed a key for this Worker.
+  repeated bytes sealed_keyrings = 1;
 }
 
 message CheckArtifactViewerRevocationsRequest {
@@ -305,6 +317,18 @@ service WorkerManagementService {
   rpc DeregisterWorker(DeregisterWorkerRequest) returns (DeregisterWorkerResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
+  // Read the public keys of one active worker. Answers for an offline Worker also.
+  rpc GetWorkerPublicKeys(GetWorkerPublicKeysRequest) returns (GetWorkerPublicKeysResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+}
+
+message GetWorkerPublicKeysRequest {
+  string worker_id = 1;
+}
+
+message GetWorkerPublicKeysResponse {
+  WorkerPublicKeys public_keys = 1;
 }
 
 // --- Registration messages ---
@@ -601,6 +625,8 @@ message ConnectResponse {
     WorkerTabInventoryResponse worker_tab_inventory_resp = 16;
     // Convergence nudge (unsolicited).
     ReconcileNudge reconcile_nudge = 17;
+    // Account key nudge (unsolicited).
+    AccountKeyNudge account_key_nudge = 18;
   }
 }
 
@@ -619,6 +645,11 @@ message ConnectResponse {
 // authoritative owned-tab list on every pass, so a nudge only has to say "now";
 // listing the tabs would add a second, staler source of truth for the same fact.
 message ReconcileNudge {}
+
+// AccountKeyNudge asks a worker to fetch its sealed account keyrings now, with
+// GetMySealedAccountKey. It carries no key and no epoch, because the call reads the
+// authoritative rows.
+message AccountKeyNudge {}
 
 // WorkerIdentity tells a worker who owns it. The Hub enqueues it as the FIRST
 // message on every stream, before publishing the connection in the worker

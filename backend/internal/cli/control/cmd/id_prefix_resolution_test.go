@@ -18,8 +18,8 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsAndWorkers(t *testing.T) {
 		wsB := fullTestID("ws-bravo")
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: wsA, Title: "Release"},
-				{Id: wsB, Title: "Scratch"},
+				{Id: wsA, SealedMeta: fakeSealedTitle("Release")},
+				{Id: wsB, SealedMeta: fakeSealedTitle("Scratch")},
 			},
 		}
 		startSpawnIPC(t, hub, nil)
@@ -36,16 +36,20 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsAndWorkers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, wsB, got.ID)
 
-		calls := hub.recordedListCalls()
-		require.Len(t, calls, 2)
-		assert.Equal(t, recordedListCall{
-			procedure: leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure,
-			idPrefix:  wsA[:8],
-		}, calls[0])
-		assert.Equal(t, recordedListCall{
-			procedure: leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure,
-			idPrefix:  wsB[:8],
-		}, calls[1])
+		// Each lookup reads the active and the archived workspaces at the same time.
+		prefixesOf := func(calls []recordedListCall, procedure string) (prefixes []string) {
+			for _, call := range calls {
+				if call.procedure == procedure {
+					prefixes = append(prefixes, call.idPrefix)
+				}
+			}
+			return prefixes
+		}
+		for _, procedure := range []string{
+			leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+		} {
+			assert.Equal(t, []string{wsA[:8], wsB[:8]}, prefixesOf(hub.recordedListCalls(), procedure), procedure)
+		}
 
 		// Bare title misses id_prefix, then fetches full list (which populates the
 		// session cache so a subsequent prefix lookup needs zero RPCs).
@@ -53,24 +57,25 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsAndWorkers(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, wsA, got.ID)
 
-		callsAfterTitle := hub.recordedListCalls()
-		require.Len(t, callsAfterTitle, 4)
-		assert.Equal(t, "Release", callsAfterTitle[2].idPrefix)
-		assert.Equal(t, "", callsAfterTitle[3].idPrefix)
+		for _, procedure := range []string{
+			leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+		} {
+			assert.Equal(t, []string{wsA[:8], wsB[:8], "Release", ""}, prefixesOf(hub.recordedListCalls(), procedure), procedure)
+		}
 
 		// Now that the session cached the full workspace list, another prefix
 		// query filters in memory with zero additional RPCs.
 		got, err = s.resolveOne(resolve.KindWorkspace, wsB[:8])
 		require.NoError(t, err)
 		assert.Equal(t, wsB, got.ID)
-		assert.Len(t, hub.recordedListCalls(), 4, "cached full workspace list must satisfy subsequent prefix lookups in memory")
+		assert.Len(t, hub.recordedListCalls(), 8, "cached full workspace list must satisfy subsequent prefix lookups in memory")
 	})
 
 	t.Run("tab prefix sends ListTabs with IdPrefix and respects --workspace scope", func(t *testing.T) {
 		wsID := fullTestID("ws-scope")
 		tabID := fullTestID("tab-pref")
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Scoped"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Scoped")}},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{
 					Tab:         &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},

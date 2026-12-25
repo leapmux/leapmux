@@ -2,8 +2,8 @@
 title: "파일과 diff"
 description: "에이전트가 바꾼 내용을 보고, 파일의 버전을 비교하고, 원하는 줄에 의견을 달아 에이전트에 보내고, Markdown, 이미지, HTML을 미리 봅니다."
 type: docs
-weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+weight: 8
+source_blob: bd13c10d5de1af76a260e992a79fd6da224aa7ac
 ---
 
 오른쪽 사이드바의 **Files** 섹션에는 활성 탭의 폴더가 표시됩니다. 이 폴더는 그 탭이 실행되는 컴퓨터에 있습니다. 이 섹션에서 에이전트가 바꾼 내용을 보고, 파일을 읽고, 원하는 줄에 의견을 달아 에이전트에 보낼 수 있습니다.
@@ -30,15 +30,26 @@ diff에는 파일의 최신 내용이 계속 반영됩니다. 에이전트가 �
 | 필터 | 목록에 있는 파일 | 클릭하면 열리는 내용 |
 | --- | --- | --- |
 | **All** | 모든 파일 | 디스크에 있는 그대로의 파일 |
+| **Branch** | 기준 브랜치와 달라진 파일: 커밋, 커밋하지 않은 변경 사항, 새 파일 | 브랜치가 갈라져 나온 시점의 버전과 디스크에 있는 파일의 비교 |
 | **Changed** | 변경 사항이 있는 파일과 새 파일 | `HEAD`와 디스크에 있는 파일의 비교 |
 | **Staged** | 스테이징된 변경 사항이 있는 파일 | `HEAD`와 스테이징된 사본의 비교 |
 | **Unstaged** | 스테이징되지 않은 변경 사항이 있는 파일 | `HEAD`와 디스크에 있는 파일의 비교 |
 
-탭에서 **HEAD**는 마지막으로 커밋한 버전을 보여 주고, **Working**은 디스크에 있는 파일을 보여 줍니다.
+탭에서 **Base**는 브랜치가 갈라져 나온 시점의 버전을, **HEAD**는 마지막으로 커밋한 버전을, **Working**은 디스크에 있는 파일을 보여 줍니다.
 
 파일에 스테이징된 변경 사항과 스테이징되지 않은 변경 사항이 모두 있으면 버튼이 두 개 더 나타납니다. **vs Working**은 `HEAD`를 디스크에 있는 파일과 비교합니다. **vs Staged**는 `HEAD`를 스테이징된 사본, 즉 다음 커밋에 들어갈 내용과 비교합니다.
 
-{{< screenshot src="file-browser-split-diff" alt="Split 보기로 표시한 diff. 위의 도구 모음에 HEAD, Working, Unified, Split, vs Working, vs Staged가 있습니다." caption="파일 위의 버튼으로 버전, 레이아웃, 비교 대상을 선택합니다." >}}
+{{< screenshot src="file-browser-split-diff" alt="Split 보기로 표시한 diff. 위의 도구 모음에 Base, HEAD, Working, Unified, Split, vs Working, vs Staged, Mark Viewed가 있습니다." caption="파일 위의 버튼으로 버전, 레이아웃, 비교 대상을 선택합니다." >}}
+
+### 브랜치의 모든 변경 사항 보기 {#everything-that-a-branch-changes}
+
+에이전트가 작업을 커밋한다면 **Branch**를 선택하세요. 목록 위의 텍스트에는 **4 changed since main**처럼 파일의 개수와 기준 브랜치가 표시됩니다. 이 텍스트를 클릭하면 [다른 기준 브랜치를 선택](/docs/guides/review-a-change/#choose-the-base-branch)할 수 있습니다.
+
+- diff 위의 **Mark Viewed**는 읽은 파일을 확인한 것으로 표시합니다. 이 표시는 파일의 현재 내용에만 유효합니다. 파일이 다시 바뀌면 파일의 탭에 **Changed since last review**가 표시되고, **Since Last Review**는 그 변경 사항만 보여 줍니다.
+- 목록은 폴더 트리 없이 각 파일의 저장소 내 경로를 검토하기 좋은 순서로 보여 줍니다. 데이터베이스 스키마와 API 정의가 먼저 나오고, 빌드 파일과 lock 파일, 소스 코드, 테스트, 문서가 차례로 이어집니다. 폴더 구조를 보려면 **Tree View**를 선택하세요.
+- 줄을 선택하면 나타나는 도구 모음에서 **Comment**를 클릭해 그 줄에 의견 초안을 쓸 수 있습니다. 파일 아래의 버튼은 모든 파일의 초안을 메시지 하나로 보냅니다.
+
+확인한 파일의 표시와 의견 초안은 브랜치별로 저장됩니다. 모든 기기에서 볼 수 있으며, `leapmux git review`도 같은 표시와 초안을 사용합니다. 다른 기기나 명령줄에서 변경한 내용은 바로 나타납니다. 검토에는 브랜치가 필요하므로, 체크아웃이 브랜치 없는 상태(detached HEAD)인 동안에는 파일을 확인한 것으로 표시하거나 의견을 쓸 수 없습니다.
 
 ## 특정 줄을 에이전트에 보내기 {#send-lines-to-an-agent}
 

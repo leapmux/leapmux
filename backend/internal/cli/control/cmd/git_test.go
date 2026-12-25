@@ -175,6 +175,7 @@ type gitTestDispatcher struct {
 	deleteReqs   []*leapmuxv1.DeleteBranchRequest
 	pushReqs     []*leapmuxv1.PushBranchRequest
 	commitReqs   []*leapmuxv1.GitCommitRequest
+	diffReqs     []*leapmuxv1.GetGitDiffRequest
 	statusPaths  []string
 	infoArrived  chan struct{}
 	filesArrived chan struct{}
@@ -243,6 +244,11 @@ func (d *gitTestDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, 
 		d.mu.Unlock()
 		writeProtoResponse(w, &leapmuxv1.GitCommitResponse{Hash: "abc1234", Subject: in.GetMessage()})
 	case leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure:
+		in := &leapmuxv1.GetGitDiffRequest{}
+		_ = proto.Unmarshal(req.GetPayload(), in)
+		d.mu.Lock()
+		d.diffReqs = append(d.diffReqs, in)
+		d.mu.Unlock()
 		writeProtoResponse(w, &leapmuxv1.GetGitDiffResponse{
 			Diff:      "+line\n",
 			Truncated: false,
@@ -610,4 +616,37 @@ func TestGitDiffResult_RenderText(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "+line\n", buf.String())
 	})
+}
+
+func TestRunGitRead_ReadsTheMergeBase(t *testing.T) {
+	disp := &gitReadDispatcher{}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	runControl(t, "git", "read", "/repo/main.go", "--ref", "merge_base", "--worker", "worker-A").Data(t)
+	runControl(t, "git", "read", "/repo/main.go", "--ref", "merge_base", "--base", " release/1.4 ", "--worker", "worker-A").Data(t)
+	requests := disp.received()
+	require.Len(t, requests, 2)
+	assert.Equal(t, leapmuxv1.GitFileRef_GIT_FILE_REF_MERGE_BASE, requests[0].GetRef())
+	assert.Empty(t, requests[0].GetBaseRef(), "the Worker chooses the default base")
+	assert.Equal(t, "release/1.4", requests[1].GetBaseRef())
+
+	for _, args := range [][]string{{"--base", "main"}, {"--ref", "head", "--base", "main"}, {"--ref", "merge_base", "--base", " "}, {"--ref", "merge-base"}} {
+		runControl(t, append([]string{"git", "read", "/repo/main.go", "--worker", "worker-A"}, args...)...).requireFailure(t, cli.CodeUsage)
+	}
+	assert.Len(t, disp.received(), 2)
+}
+
+func TestGitDiff_ComparesWithTheMergeBaseUnlessTheBaseIsExact(t *testing.T) {
+	disp := &gitTestDispatcher{}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	diff := func(args ...string) cliOutcome {
+		return runControl(t, append([]string{"git", "diff", "--dir", "/repo", "--worker", "worker-A"}, args...)...)
+	}
+	diff("--base", "main").Data(t)
+	diff("--base", "main", "--exact-base").Data(t)
+	f := diff("--exact-base").requireFailure(t, cli.CodeUsage)
+	assert.Equal(t, "--exact-base needs --base", f.Message)
+	require.Len(t, disp.diffReqs, 2)
+	assert.False(t, disp.diffReqs[0].GetExactBase())
+	assert.True(t, disp.diffReqs[1].GetExactBase())
+	assert.Equal(t, "main", disp.diffReqs[1].GetBaseRef())
 }

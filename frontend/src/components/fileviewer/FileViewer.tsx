@@ -1,14 +1,16 @@
 import type { Component } from 'solid-js'
+import type { FileReview, NewFileComment } from './fileReview'
 import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
-import type { SelectionDestination } from '~/components/common/selectionDestination'
+import type { SelectionComment } from '~/components/common/selectionComment'
+import type { AgentSelectionDestination } from '~/components/common/selectionDestination'
 import type { ScrollOffset, ViewerPosition } from '~/components/common/viewerPosition'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
@@ -26,6 +28,7 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { Icon } from '~/components/common/Icon'
+import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
@@ -35,6 +38,7 @@ import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileRef, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { isHtmlExt, isSvgExt } from '~/lib/fileType'
@@ -44,14 +48,17 @@ import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
+import { quotedLines } from '~/lib/reviewMessage'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
+import { isDiffSourceMode, isRefMode, leftRefOf, showsWorkingFile, statWorkingFile } from './fileViewerSource'
 import { HexView } from './HexView'
 import { effectiveHtmlMode, HtmlFileView } from './HtmlFileView'
 import { createImageViewport, ImageFileView } from './ImageFileView'
 import { MarkdownFileView } from './MarkdownFileView'
+import { ReviewCommentsBar } from './ReviewCommentsBar'
 import { TextFileView } from './TextFileView'
+import { createTopBarHeight, TopBarClearanceContext } from './topBarClearance'
 import { UnsupportedFileView } from './UnsupportedFileView'
 import { useFileViewerSource } from './useFileViewerSource'
 import { shownVersionDiff } from './versionDiff'
@@ -82,7 +89,8 @@ function sameViewerDiff(a: ViewerDiff, b: ViewerDiff): boolean {
 }
 
 /**
- * Build the binary-file diff message from the file's git-status entry.
+ * Build the binary-file diff message from what git reports about the file: its
+ * status entry, or the change of the branch for a diff against the merge base.
  *
  * We can't byte-compare directly — `readFile` only delivers the first
  * `FILE_READ_LIMIT_BYTES` (1 MiB) of the working copy and we'd report a
@@ -90,49 +98,41 @@ function sameViewerDiff(a: ViewerDiff, b: ViewerDiff): boolean {
  * this comparison accurately for the index/working tree and is the
  * authoritative source.
  *
- * Returns `null` when there's no status entry (file is not in the
- * repo, or unchanged from HEAD) — callers treat that as "no diff to
- * render". Otherwise returns a sentence describing the change in
- * terms of the diff base.
+ * Returns `null` when the staged diff has no staged change to show. Otherwise
+ * returns a sentence describing the change in terms of the diff base.
  */
 function binaryDiffMessageFromGit(
-  entry: GitFileStatusEntry | undefined,
-  diffBase: FileDiffBase | undefined,
+  entry: GitFileStatusEntry,
+  diffBase: FileDiffBase,
   name: string,
 ): string | null {
-  if (!entry)
-    return null
-  const newSide = diffBase === 'head-vs-staged'
-    ? 'staged copy'
-    : 'working copy'
-
   if (diffBase === 'head-vs-staged') {
     // HEAD vs INDEX: only the staged-side codes matter.
-    switch (entry.stagedStatus) {
-      case GitFileStatusCode.UNSPECIFIED:
-        return null
-      case GitFileStatusCode.ADDED:
-        return `Binary file ${name} was added in the ${newSide}.`
-      case GitFileStatusCode.DELETED:
-        return `Binary file ${name} was deleted in the ${newSide}.`
-      default:
-        return `Binary file ${name} differs in the ${newSide}.`
-    }
+    return entry.stagedStatus === GitFileStatusCode.UNSPECIFIED
+      ? null
+      : binaryChangeMessage(entry.stagedStatus, 'staged copy', name)
   }
-  // head-vs-working (default): HEAD vs the on-disk file. Combine both
-  // status sides — staged-ADDED means the file is newly created in
-  // INDEX (and thus working), unstaged-DELETED means the working file
-  // is gone even if INDEX still has it.
-  if (entry.unstagedStatus === GitFileStatusCode.UNTRACKED
-    || entry.stagedStatus === GitFileStatusCode.ADDED) {
-    return `Binary file ${name} was added in the ${newSide}.`
+  // HEAD vs the on-disk file. Combine both status sides — staged-ADDED means
+  // the file is newly created in INDEX (and thus working), unstaged-DELETED
+  // means the working file is gone even if INDEX still has it.
+  const { stagedStatus: staged, unstagedStatus: unstaged } = entry
+  if (staged === GitFileStatusCode.ADDED)
+    return binaryChangeMessage(staged, 'working copy', name)
+  return binaryChangeMessage(unstaged === GitFileStatusCode.UNSPECIFIED
+    ? staged
+    : unstaged, 'working copy', name)
+}
+
+function binaryChangeMessage(status: GitFileStatusCode, newSide: string, name: string): string {
+  switch (status) {
+    case GitFileStatusCode.ADDED:
+    case GitFileStatusCode.UNTRACKED:
+      return `Binary file ${name} was added in the ${newSide}.`
+    case GitFileStatusCode.DELETED:
+      return `Binary file ${name} was deleted in the ${newSide}.`
+    default:
+      return `Binary file ${name} differs in the ${newSide}.`
   }
-  if (entry.unstagedStatus === GitFileStatusCode.DELETED
-    || (entry.stagedStatus === GitFileStatusCode.DELETED
-      && entry.unstagedStatus === GitFileStatusCode.UNSPECIFIED)) {
-    return `Binary file ${name} was deleted in the ${newSide}.`
-  }
-  return `Binary file ${name} differs in the ${newSide}.`
 }
 
 /** Map a file extension (with or without leading dot) to the matching ArtifactKind from the shared contract. */
@@ -163,7 +163,7 @@ interface FileViewerProps {
   visible?: boolean
   displayMode?: string
   onDisplayModeChange?: (mode: string) => void
-  selectionDestination?: SelectionDestination | undefined
+  selectionDestination?: AgentSelectionDestination | undefined
   selectionCheckout?: string | undefined
   allowMention?: boolean | undefined
   /**
@@ -186,6 +186,12 @@ interface FileViewerProps {
    *     comparison (our readFile only sees the first FILE_READ_LIMIT_BYTES).
    */
   gitFileStatus?: GitFileStatusEntry
+  /** The base branch of a merge base. Empty or absent means the default base. */
+  baseRef?: string | undefined
+  /** The Worker does not find the branch `baseRef`. Without another `baseRef`, the viewer shows the reason. */
+  onBaseGone?: ((baseRef: string) => void) | undefined
+  /** The review of the branch that holds the file. Absent where nobody can review, as in an archived workspace. */
+  review?: FileReview | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   onFileViewModeChange?: (mode: TabFileViewMode) => void
@@ -261,22 +267,49 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     { defer: true },
   ))
 
+  // **Since Last Review** compares the version that the user viewed with the
+  // working file. It lasts while the file is changed since that review, and no
+  // tab stores it.
+  const changedSinceReview = () => props.review?.state() === 'changed'
+  const [sinceReviewChosen, setSinceReviewChosen] = createSignal(false)
+  createComputed(on(
+    () => [
+      workerIdValue(),
+      filePathValue(),
+      changedSinceReview(),
+    ] as const,
+    () => setSinceReviewChosen(false),
+    { defer: true },
+  ))
+  const sinceReview = createMemo(() => sinceReviewChosen() && changedSinceReview())
+
+  // A commit leaves the file without a git status, and the branch then holds its change.
+  const diffBase = createMemo<FileDiffBase>(() => props.fileDiffBase
+    ?? (!props.gitFileStatus && props.review?.change()
+      ? 'merge-base-vs-working'
+      : 'head-vs-working'))
+
   // Diff source mode — collapses `unified-diff` / `split-diff` into a
-  // single value keyed by `fileDiffBase` so toggling the view (unified
+  // single value keyed by the diff base so toggling the view (unified
   // vs. split) doesn't re-fire the fetch effect. The diff bytes only
   // depend on workerId / filePath / diffBase; the view choice is
   // render-only.
   const diffSourceMode = createMemo<DiffSourceMode>(() => {
+    if (sinceReview())
+      return 'diff:reviewed-vs-working'
     const fv = fileViewModeValue()
-    if (!fv || fv === 'working')
+    if (!fv)
       return 'working'
-    if (fv === 'head' || fv === 'staged')
-      return fv
-    const base = props.fileDiffBase === 'head-vs-staged'
-      ? 'head-vs-staged'
-      : 'head-vs-working'
-    return `diff:${base}`
+    return fv === 'unified-diff' || fv === 'split-diff'
+      ? `diff:${diffBase()}`
+      : fv
   })
+  const baseRef = createMemo(() => leftRefOf(diffSourceMode()) === GitFileRef.MERGE_BASE
+    ? props.baseRef ?? ''
+    : '')
+  const reviewedBlobOid = createMemo(() => sinceReview()
+    ? props.review?.viewedBlob() ?? ''
+    : '')
   /** Whether the view shows the working copy as it is, with no git version. */
   const isWorkingMode = () => diffSourceMode() === 'working'
 
@@ -289,10 +322,13 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     workerId: workerIdValue(),
     filePath: filePathValue(),
     mode: diffSourceMode(),
+    baseRef: baseRef(),
+    reviewedBlobOid: reviewedBlobOid(),
   }))
   const {
     working,
     comparedWorking,
+    comparedLeft,
     content,
     totalSize,
     viewMode,
@@ -308,6 +344,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     active,
     transferActive,
     beforeReplacement,
+    onBaseGone: ref => props.onBaseGone?.(ref),
   })
 
   // Derived: an image file (by extension or magic-byte sniffing) too large to
@@ -316,11 +353,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   // chunk already fetched for a sniffed extensionless image).
 
   const oversizeImage = createMemo(() => viewMode() === 'image' && totalSize() > MAX_FILE_IMAGE_BYTES)
-  const isDiffMode = () => fileViewModeValue() === 'unified-diff' || fileViewModeValue() === 'split-diff'
+  const isDiffMode = () => isDiffSourceMode(diffSourceMode())
 
   // The selected diff can read Git versions before the status list arrives.
   // Keep its controls available even if the file is clean.
-  const diffAvailable = () => Boolean(props.gitFileStatus) || isDiffMode()
+  const diffAvailable = () => Boolean(props.gitFileStatus) || props.review?.change() !== undefined || isDiffMode()
 
   // The binary diff shows Git’s comparison without decoding file contents.
   // An absent status entry leaves its comparison unavailable; a staged diff
@@ -328,13 +365,23 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const binaryDiffMessage = createMemo<string | null>(() => {
     if (!isDiffMode() || gitModeContent()?.kind !== 'binary')
       return null
+    const name = basename(props.filePath, flavor())
+    if (leftRefOf(diffSourceMode()) !== GitFileRef.HEAD) {
+      const change = props.review?.change()
+      if (!change)
+        return 'The changes of this branch are unavailable for this file.'
+      if (!showsWorkingFile(diffSourceMode()))
+        return `Binary file ${name} has no text to compare.`
+      if (!sinceReview() || change.status === GitFileStatusCode.DELETED)
+        return binaryChangeMessage(change.status, 'working copy', name)
+      return binaryChangeMessage(reviewedBlobOid() === ''
+        ? GitFileStatusCode.ADDED
+        : GitFileStatusCode.MODIFIED, 'working copy', name)
+    }
     if (!props.gitFileStatus)
       return 'Git status for this file is unavailable.'
-    return binaryDiffMessageFromGit(
-      props.gitFileStatus,
-      props.fileDiffBase,
-      basename(props.filePath, flavor()),
-    ) ?? 'No staged changes for this binary file.'
+    return binaryDiffMessageFromGit(props.gitFileStatus, diffBase(), name)
+      ?? 'No staged changes for this binary file.'
   })
 
   /** Whether a ref or diff mode waits for its versions. */
@@ -350,10 +397,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       workerIdValue(),
       filePathValue(),
       diffSourceMode(),
+      baseRef(),
     ]),
     selectedVersionReader: () => {
       const mode = diffSourceMode()
-      if (!isHtmlExt(ext()) || (mode !== 'head' && mode !== 'staged'))
+      if (!isHtmlExt(ext()) || !isRefMode(mode))
         return undefined
       const loaded = gitModeContent()
       const selected = loaded?.kind === 'ref'
@@ -513,10 +561,26 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       ? loaded
       : undefined
   }
-  const diffViewPref = (): DiffViewPreference =>
-    fileViewModeValue() === 'split-diff'
-      ? 'split'
-      : 'unified'
+  const diffViewPref = (): DiffViewPreference => {
+    switch (fileViewModeValue()) {
+      case 'split-diff':
+        return 'split'
+      case 'unified-diff':
+        return 'unified'
+      default:
+        // **Since Last Review** is the one diff that starts from a mode without a layout.
+        return prefs.diffView()
+    }
+  }
+
+  /** The mode that the toolbar marks: the layout of the diff during **Since Last Review**. */
+  const toolbarMode = (): TabFileViewMode => {
+    if (!sinceReview())
+      return fileViewModeValue()!
+    return diffViewPref() === 'split'
+      ? 'split-diff'
+      : 'unified-diff'
+  }
 
   // Artifact promotion state: detect an existing family for this file's working-copy
   // path so the user can append v(N+1) in one click, or open the revision picker.
@@ -684,6 +748,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   }
 
   let contentRef: HTMLDivElement | undefined
+  const topBar = createTopBarHeight()
 
   const [staticRegion, setStaticRegion] = createSignal<HTMLElement>()
   const imageViewport = createMemo(on([workerIdValue, filePathValue], createImageViewport))
@@ -721,6 +786,86 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       ? Number(ref.selection.totalSize)
       : totalSize())
   })
+  const [newComment, setNewComment] = createSignal<Omit<NewFileComment, 'body'>>()
+  createComputed(on([workerIdValue, filePathValue], () => setNewComment(undefined), { defer: true }))
+
+  /** The version that a comment can point at, among those that the current mode shows. */
+  function commentedVersion(beforeChange: boolean): { side: ReviewCommentSide, bytes: Uint8Array | null | undefined } | undefined {
+    const mode = diffSourceMode()
+    if (beforeChange || isRefMode(mode)) {
+      return leftRefOf(mode) === GitFileRef.MERGE_BASE
+        ? { side: ReviewCommentSide.OLD, bytes: isRefMode(mode)
+            ? refVersion()?.version?.bytes
+            : comparedLeft()?.bytes }
+        : undefined
+    }
+    return showsWorkingFile(mode)
+      ? { side: ReviewCommentSide.NEW, bytes: isWorkingMode()
+          ? content()
+          : comparedWorking()?.bytes }
+      : undefined
+  }
+
+  function startComment(lines: LineRange | undefined, beforeChange: boolean): boolean {
+    if (!lines) {
+      showWarnToast('Select lines of one version of the file to comment on them.')
+      return false
+    }
+    const version = commentedVersion(beforeChange)
+    if (!version) {
+      showWarnToast('A comment points at the working file or at the base. Select lines there.')
+      return false
+    }
+    const { startLine, endLine } = lines
+    const quotedHunk = version.bytes && quotedLines(version.bytes, startLine, endLine)
+    if (quotedHunk === undefined || quotedHunk === null) {
+      showWarnToast('The file no longer has these lines. Select them again.')
+      return false
+    }
+    setNewComment({ startLine, endLine, side: version.side, quotedHunk })
+    return true
+  }
+
+  // Only a presentation of the source text has line numbers.
+  const selectionComment = createMemo((): SelectionComment | undefined => {
+    const role = presentation()
+    const { review } = props
+    return review && role && ['text', 'source', 'split', 'diff'].includes(role)
+      ? { disabledReason: review.disabledReason, start: startComment }
+      : undefined
+  })
+
+  /** The review of the branch, while it has something to say about this file. */
+  const shownReview = createMemo(() => props.review && (props.review.change() || props.review.drafts().length > 0 || newComment())
+    ? props.review
+    : undefined)
+
+  /** The working file as the view shows it, on its own or beside a git version. */
+  const shownWorking = () => isWorkingMode()
+    ? working()
+    : comparedWorking()
+
+  /**
+   * Whether the view shows the file as it is on the disk. The view checks the file every two
+   * seconds, and the list of the branch, whose blob **Mark Viewed** confirms, can be newer.
+   */
+  async function showsPresentFile(): Promise<boolean> {
+    const shown = shownWorking()
+    if (!shown)
+      return true
+    const present = await statWorkingFile(source(), new AbortController().signal)
+    return present.modTime === shown.modTime && present.totalSize === shown.totalSize
+  }
+
+  // The branch lists the blob that **Mark Viewed** confirms, so read it again when the file differs.
+  createEffect(on(
+    () => [filePathValue(), shownWorking()?.modTime] as const,
+    ([path, modTime], last) => {
+      if (last?.[1] && modTime && last[0] === path && last[1] !== modTime)
+        props.review?.refresh()
+    },
+  ))
+
   const scrollStorageKey = createMemo(() => {
     const role = presentation()
     if (!workerIdValue() || !filePathValue() || !role)
@@ -822,21 +967,31 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   })
 
   return (
-    <div class={styles.container}>
+    <div class={styles.container} style={{ [styles.topBarHeightVar]: `${topBar.height()}px` }}>
       <Show when={hasTopChrome()}>
-        <div class={styles.floatingTopBar} data-testid="file-viewer-top-bar">
+        <div class={styles.floatingTopBar} data-testid="file-viewer-top-bar" ref={topBar.observe}>
           <Show when={showToolbar()}>
             <DiffModeToolbar
-              mode={fileViewModeValue()!}
-              {...(props.fileDiffBase !== undefined
-                ? { diffBase: props.fileDiffBase }
-                : {})}
+              mode={toolbarMode()}
+              {...(sinceReview()
+                ? {}
+                : { diffBase: diffBase() })}
               {...(props.hasStagedAndUnstaged !== undefined
                 ? { hasStagedAndUnstaged: props.hasStagedAndUnstaged }
                 : {})}
               diffAvailable={diffAvailable()}
-              onModeChange={mode => props.onFileViewModeChange?.(mode)}
-              onDiffBaseChange={base => props.onFileDiffBaseChange?.(base)}
+              review={props.review}
+              showsPresentFile={showsPresentFile}
+              onModeChange={(mode) => {
+                // Unified and Split change the layout of the diff that the viewer shows.
+                if (mode !== 'unified-diff' && mode !== 'split-diff')
+                  setSinceReviewChosen(false)
+                props.onFileViewModeChange?.(mode)
+              }}
+              onDiffBaseChange={(base) => {
+                setSinceReviewChosen(false)
+                props.onFileDiffBaseChange?.(base)
+              }}
             />
           </Show>
           <Show when={showFloatingActions()}>
@@ -941,232 +1096,250 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           </Show>
         </div>
       </Show>
-      <div
-        class={styles.content}
-        classList={{
-          [styles.hasFloatingToolbar]: hasTopChrome(),
-        }}
-        data-testid="file-viewer-content"
-        ref={contentRef}
-      >
-        <Show when={isWorkingMode()
-          ? loading()
-          : gitModePending()}
-        >
-          <div class={styles.loadingState} data-testid="file-viewer-loading" role="status">
-            {props.workerOnline === false
-              ? 'The Worker is offline.'
-              : 'Loading…'}
-          </div>
-        </Show>
-        <Show when={isWorkingMode() && error()}>
-          <div class={styles.errorState}>{error()}</div>
-        </Show>
-        <Show when={!isWorkingMode() || (!loading() && !error())}>
-          {/* Ref mode shows the selected Git content. */}
-          <Show when={refVersion()}>
-            {ref => (
-              <Show
-                when={ref().version}
-                fallback={<div class={styles.errorState}>File does not exist at this ref</div>}
+      <TopBarClearanceContext.Provider value={topBar.clearance}>
+        <SelectionCommentContext.Provider value={selectionComment}>
+          <div class={styles.body}>
+            <div
+              class={styles.content}
+              classList={{
+                [styles.hasFloatingToolbar]: hasTopChrome(),
+              }}
+              data-testid="file-viewer-content"
+              ref={contentRef}
+            >
+              <Show when={isWorkingMode()
+                ? loading()
+                : gitModePending()}
               >
-                {version => (
-                  <Show
-                    when={isHtmlExt(ext())}
-                    fallback={<TextFileView position={position} viewerReadiness={viewerReadiness} content={version().bytes} filePath={filePathValue()} totalSize={version().bytes.length} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
-                  >
-                    <Show when={version()} keyed>
-                      {selected => (
-                        <HtmlFileView
-                          position={position}
-                          onStaticMount={setStaticRegion}
-                          filePreview={selected.filePreview}
-                          bytes={selected.bytes}
-                          totalSize={Number(selected.selection.totalSize)}
-                          filePath={filePathValue()}
-                          visible={props.visible !== false}
-                          mode={htmlMode()}
-                          onModeChange={setHtmlMode}
-                          onOpenInOfflineBrowserTab={openHtmlOffline()}
-                          readiness={viewerReadiness}
-                          selectionDestination={props.selectionDestination}
-                        />
+                <div class={styles.loadingState} data-testid="file-viewer-loading" role="status">
+                  {props.workerOnline === false
+                    ? 'The Worker is offline.'
+                    : 'Loading…'}
+                </div>
+              </Show>
+              <Show when={isWorkingMode() && error()}>
+                <div class={styles.errorState}>{error()}</div>
+              </Show>
+              <Show when={!isWorkingMode() || (!loading() && !error())}>
+                {/* Ref mode shows the selected Git content. */}
+                <Show when={refVersion()}>
+                  {ref => (
+                    <Show
+                      when={ref().version}
+                      fallback={<div class={styles.errorState}>File does not exist at this ref</div>}
+                    >
+                      {version => (
+                        <Show
+                          when={isHtmlExt(ext())}
+                          fallback={<TextFileView position={position} viewerReadiness={viewerReadiness} content={version().bytes} filePath={filePathValue()} totalSize={version().bytes.length} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
+                        >
+                          <Show when={version()} keyed>
+                            {selected => (
+                              <HtmlFileView
+                                position={position}
+                                onStaticMount={setStaticRegion}
+                                filePreview={selected.filePreview}
+                                bytes={selected.bytes}
+                                totalSize={Number(selected.selection.totalSize)}
+                                filePath={filePathValue()}
+                                visible={props.visible !== false}
+                                mode={htmlMode()}
+                                onModeChange={setHtmlMode}
+                                onOpenInOfflineBrowserTab={openHtmlOffline()}
+                                readiness={viewerReadiness}
+                                selectionDestination={props.selectionDestination}
+                              />
+                            )}
+                          </Show>
+                        </Show>
                       )}
+                    </Show>
+                  )}
+                </Show>
+
+                {/* Diff mode: binary indicator OR unified/split text diff. */}
+                <Show when={isDiffMode() && !diffLoading() && binaryDiffMessage() !== null}>
+                  <div class={styles.errorState} data-testid="binary-diff-indicator">
+                    {binaryDiffMessage()}
+                  </div>
+                </Show>
+                <Show when={gitReadFailure()}>
+                  {message => <div class={styles.errorState}>{message()}</div>}
+                </Show>
+                <Show when={shownDiff()}>
+                  {shown => (
+                    <VersionDiffView
+                      shown={shown()}
+                      view={diffViewPref()}
+                      filePath={filePathValue()}
+                      readLimit={FILE_READ_LIMIT_BYTES}
+                      readiness={diffReadiness}
+                      selectionDestination={props.selectionDestination}
+                    />
+                  )}
+                </Show>
+
+                {/* Working mode or no mode: show normal file content. */}
+                <Show when={isWorkingMode()}>
+                  <Show
+                    when={showAnyway()}
+                    fallback={(
+                      <Switch>
+                        <Match when={shouldShowUnsupported()}>
+                          <UnsupportedFileView
+                            filePath={filePathValue()}
+                            flavor={flavor()}
+                            totalSize={totalSize()}
+                            reason={cardReason()!}
+                            op={saveActions.op()}
+                            loadingAnyway={loadingAnyway()}
+                            canShowAnyway={totalSize() > 0}
+                            onDownload={saveActions.handleDownload}
+                            onShowAnyway={handleShowAnyway}
+                            {...(isDesktop
+                              ? {
+                                  desktop: {
+                                    onSaveAs: saveActions.handleSaveAs,
+                                    onSaveToDownloads: saveActions.handleSaveToDownloads,
+                                    revealAfterDownload: prefs.revealAfterDownload(),
+                                    onRevealAfterDownloadChange: prefs.setRevealAfterDownload,
+                                  },
+                                }
+                              : {})}
+                          />
+                        </Match>
+                        <Match when={viewMode() === 'text' && content()}>
+                          <TextFileView
+                            position={position}
+                            viewerReadiness={viewerReadiness}
+                            content={content()!}
+                            filePath={filePathValue()}
+                            totalSize={totalSize()}
+                            visible={props.visible !== false}
+                            isTruncated={isTruncated()}
+                            navigationTarget={pendingNavigationTarget()}
+                            onNavigationConsumed={handleNavigationConsumed}
+                            selectionDestination={props.selectionDestination}
+                          />
+                        </Match>
+                        <Match when={viewMode() === 'html' && content()} keyed>
+                          {bytes => (
+                            <HtmlFileView
+                              position={position}
+                              onStaticMount={setStaticRegion}
+                              filePreview={working()?.filePreview}
+                              bytes={bytes}
+                              totalSize={totalSize()}
+                              filePath={filePathValue()}
+                              visible={props.visible !== false}
+                              mode={htmlMode()}
+                              onModeChange={setHtmlMode}
+                              onOpenInOfflineBrowserTab={openHtmlOffline()}
+                              readiness={viewerReadiness}
+                              isTruncated={isTruncated()}
+                              navigationTarget={pendingNavigationTarget()}
+                              onNavigationConsumed={handleNavigationConsumed}
+                              selectionDestination={props.selectionDestination}
+                            />
+                          )}
+                        </Match>
+                        <Match when={viewMode() === 'markdown' && content()}>
+                          <MarkdownFileView
+                            position={position}
+                            viewerReadiness={viewerReadiness}
+                            content={content()!}
+                            filePath={filePathValue()}
+                            totalSize={totalSize()}
+                            mode={displayMode()}
+                            visible={props.visible !== false}
+                            isTruncated={isTruncated()}
+                            navigationTarget={pendingNavigationTarget()}
+                            onRequestDisplayMode={props.onDisplayModeChange}
+                            onNavigationConsumed={handleNavigationConsumed}
+                            selectionDestination={props.selectionDestination}
+                          />
+                        </Match>
+                        <Match when={viewMode() === 'image' && content()}>
+                          <Show when={imageViewport()} keyed>
+                            {viewport => (
+                              <ImageFileView
+                                imageViewport={viewport}
+                                position={position}
+                                viewerReadiness={viewerReadiness}
+                                content={content()!}
+                                filePath={filePathValue()}
+                                totalSize={totalSize()}
+                                mode={displayMode()}
+                                visible={props.visible !== false}
+                                isTruncated={isTruncated()}
+                                navigationTarget={pendingNavigationTarget()}
+                                onRequestDisplayMode={props.onDisplayModeChange}
+                                onNavigationConsumed={handleNavigationConsumed}
+                                selectionDestination={props.selectionDestination}
+                              />
+                            )}
+                          </Show>
+                        </Match>
+                      </Switch>
+                    )}
+                  >
+                    <Show when={cardReason() !== null && content()}>
+                      <HexView
+                        position={position}
+                        content={content()!}
+                        totalSize={totalSize()}
+                        topOffset={hasTopChrome()
+                          ? topBar.clearance()
+                          : 0}
+                      />
                     </Show>
                   </Show>
-                )}
+                </Show>
               </Show>
-            )}
-          </Show>
-
-          {/* Diff mode: binary indicator OR unified/split text diff. */}
-          <Show when={isDiffMode() && !diffLoading() && binaryDiffMessage() !== null}>
-            <div class={styles.errorState} data-testid="binary-diff-indicator">
-              {binaryDiffMessage()}
             </div>
-          </Show>
-          <Show when={gitReadFailure()}>
-            {message => <div class={styles.errorState}>{message()}</div>}
-          </Show>
-          <Show when={shownDiff()}>
-            {shown => (
-              <VersionDiffView
-                shown={shown()}
-                view={diffViewPref()}
-                filePath={filePathValue()}
-                readLimit={FILE_READ_LIMIT_BYTES}
-                readiness={diffReadiness}
-                selectionDestination={props.selectionDestination}
-              />
-            )}
-          </Show>
-
-          {/* Working mode or no mode: show normal file content. */}
-          <Show when={isWorkingMode()}>
-            <Show
-              when={showAnyway()}
-              fallback={(
-                <Switch>
-                  <Match when={shouldShowUnsupported()}>
-                    <UnsupportedFileView
-                      filePath={filePathValue()}
-                      flavor={flavor()}
-                      totalSize={totalSize()}
-                      reason={cardReason()!}
-                      op={saveActions.op()}
-                      loadingAnyway={loadingAnyway()}
-                      canShowAnyway={totalSize() > 0}
-                      onDownload={saveActions.handleDownload}
-                      onShowAnyway={handleShowAnyway}
-                      {...(isDesktop
-                        ? {
-                            desktop: {
-                              onSaveAs: saveActions.handleSaveAs,
-                              onSaveToDownloads: saveActions.handleSaveToDownloads,
-                              revealAfterDownload: prefs.revealAfterDownload(),
-                              onRevealAfterDownloadChange: prefs.setRevealAfterDownload,
-                            },
-                          }
-                        : {})}
-                    />
-                  </Match>
-                  <Match when={viewMode() === 'text' && content()}>
-                    <TextFileView
-                      position={position}
-                      viewerReadiness={viewerReadiness}
-                      content={content()!}
-                      filePath={filePathValue()}
-                      totalSize={totalSize()}
-                      visible={props.visible !== false}
-                      isTruncated={isTruncated()}
-                      navigationTarget={pendingNavigationTarget()}
-                      onNavigationConsumed={handleNavigationConsumed}
-                      selectionDestination={props.selectionDestination}
-                    />
-                  </Match>
-                  <Match when={viewMode() === 'html' && content()} keyed>
-                    {bytes => (
-                      <HtmlFileView
-                        position={position}
-                        onStaticMount={setStaticRegion}
-                        filePreview={working()?.filePreview}
-                        bytes={bytes}
-                        totalSize={totalSize()}
-                        filePath={filePathValue()}
-                        visible={props.visible !== false}
-                        mode={htmlMode()}
-                        onModeChange={setHtmlMode}
-                        onOpenInOfflineBrowserTab={openHtmlOffline()}
-                        readiness={viewerReadiness}
-                        isTruncated={isTruncated()}
-                        navigationTarget={pendingNavigationTarget()}
-                        onNavigationConsumed={handleNavigationConsumed}
-                        selectionDestination={props.selectionDestination}
-                      />
-                    )}
-                  </Match>
-                  <Match when={viewMode() === 'markdown' && content()}>
-                    <MarkdownFileView
-                      position={position}
-                      viewerReadiness={viewerReadiness}
-                      content={content()!}
-                      filePath={filePathValue()}
-                      totalSize={totalSize()}
-                      mode={displayMode()}
-                      visible={props.visible !== false}
-                      isTruncated={isTruncated()}
-                      navigationTarget={pendingNavigationTarget()}
-                      onRequestDisplayMode={props.onDisplayModeChange}
-                      onNavigationConsumed={handleNavigationConsumed}
-                      selectionDestination={props.selectionDestination}
-                    />
-                  </Match>
-                  <Match when={viewMode() === 'image' && content()}>
-                    <Show when={imageViewport()} keyed>
-                      {viewport => (
-                        <ImageFileView
-                          imageViewport={viewport}
-                          position={position}
-                          viewerReadiness={viewerReadiness}
-                          content={content()!}
-                          filePath={filePathValue()}
-                          totalSize={totalSize()}
-                          mode={displayMode()}
-                          visible={props.visible !== false}
-                          isTruncated={isTruncated()}
-                          navigationTarget={pendingNavigationTarget()}
-                          onRequestDisplayMode={props.onDisplayModeChange}
-                          onNavigationConsumed={handleNavigationConsumed}
-                          selectionDestination={props.selectionDestination}
-                        />
-                      )}
-                    </Show>
-                  </Match>
-                </Switch>
-              )}
-            >
-              <Show when={cardReason() !== null && content()}>
-                <HexView
-                  position={position}
-                  content={content()!}
-                  totalSize={totalSize()}
-                  topOffset={hasTopChrome()
-                    ? floatingToolbarClearancePx
-                    : 0}
-                />
-              </Show>
+            <Show when={statusBarShown()}>
+              <div
+                class={styles.statusBar}
+                classList={{
+                  [styles.statusBarInteractive]: downloadViewReturnShown(),
+                }}
+              >
+                <Show when={downloadViewReturnShown()}>
+                  <button
+                    type="button"
+                    class={styles.statusActionButton}
+                    data-testid="file-show-download-view-button"
+                    aria-label={`Return to the File Download View for ${basename(props.filePath, flavor())}`}
+                    onClick={showDownloadView}
+                  >
+                    Show Download View
+                  </button>
+                </Show>
+                <Show when={shownVersionTruncated()}>
+                  <span class={styles.truncationWarning}>
+                    {`Truncated at ${formatBytes(FILE_READ_LIMIT_BYTES)}`}
+                  </span>
+                </Show>
+                {/* The size of the working copy, which only working mode shows. */}
+                <Show when={isWorkingMode() && totalSize() > 0}>
+                  <span class={styles.statusMeta}>{formatBytes(totalSize())}</span>
+                </Show>
+              </div>
             </Show>
-          </Show>
-        </Show>
-      </div>
-      <Show when={statusBarShown()}>
-        <div
-          class={styles.statusBar}
-          classList={{
-            [styles.statusBarInteractive]: downloadViewReturnShown(),
-          }}
-        >
-          <Show when={downloadViewReturnShown()}>
-            <button
-              type="button"
-              class={styles.statusActionButton}
-              data-testid="file-show-download-view-button"
-              aria-label={`Return to the File Download View for ${basename(props.filePath, flavor())}`}
-              onClick={showDownloadView}
-            >
-              Show Download View
-            </button>
-          </Show>
-          <Show when={shownVersionTruncated()}>
-            <span class={styles.truncationWarning}>
-              {`Truncated at ${formatBytes(FILE_READ_LIMIT_BYTES)}`}
-            </span>
-          </Show>
-          {/* The size of the working copy, which only working mode shows. */}
-          <Show when={isWorkingMode() && totalSize() > 0}>
-            <span class={styles.statusMeta}>{formatBytes(totalSize())}</span>
-          </Show>
-        </div>
+          </div>
+        </SelectionCommentContext.Provider>
+      </TopBarClearanceContext.Provider>
+      <Show when={shownReview()}>
+        {review => (
+          <ReviewCommentsBar
+            review={review()}
+            destination={props.selectionDestination}
+            sinceLastReview={sinceReview()}
+            onSinceLastReviewChange={setSinceReviewChosen}
+            newComment={newComment()}
+            onNewCommentClose={() => setNewComment(undefined)}
+          />
+        )}
       </Show>
       <Show when={revisionPickerOpen()}>
         <ArtifactRevisionPicker

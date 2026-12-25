@@ -20,6 +20,18 @@ func tabAttentionEntityKey(tabType leapmuxv1.TabType, tabID string) string {
 	return fmt.Sprintf("%d:%s", tabType, tabID)
 }
 
+// lockTabAttention orders the changes of the attention of one tab with their publications. The
+// caller runs the returned function after the publication.
+func (svc *Service) lockTabAttention(tabType leapmuxv1.TabType, tabID string) (unlock func()) {
+	if svc.PrivateEvents == nil {
+		return func() {}
+	}
+	return svc.PrivateEvents.LockEntityPublish(
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION,
+		tabAttentionEntityKey(tabType, tabID),
+	)
+}
+
 func isAttentionTabType(tabType leapmuxv1.TabType) bool {
 	return tabType == leapmuxv1.TabType_TAB_TYPE_AGENT || tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL
 }
@@ -55,6 +67,9 @@ func tabAttentionProto(row db.TabAttention) *leapmuxv1.TabAttentionState {
 	if row.OccurredAt.Valid {
 		state.OccurredAtMs = row.OccurredAt.Time.UnixMilli()
 	}
+	if row.SnoozedUntil.Valid {
+		state.SnoozedUntilMs = new(row.SnoozedUntil.Time.UnixMilli())
+	}
 	return state
 }
 
@@ -75,13 +90,7 @@ func (svc *Service) RecordTabAttention(
 	if tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL && svc.QuakeTerminals != nil && svc.QuakeTerminals.Has(tabID) {
 		return
 	}
-	if svc.PrivateEvents != nil {
-		unlock := svc.PrivateEvents.LockEntityPublish(
-			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION,
-			tabAttentionEntityKey(tabType, tabID),
-		)
-		defer unlock()
-	}
+	defer svc.lockTabAttention(tabType, tabID)()
 	now := svc.Clock.Now()
 	var nullExitCode sql.NullInt64
 	if exitCode != nil {
@@ -114,13 +123,7 @@ func (svc *Service) ClearTabAttention(ctx context.Context, tabType leapmuxv1.Tab
 	if svc == nil || svc.Queries == nil || tabID == "" || !isAttentionTabType(tabType) {
 		return
 	}
-	if svc.PrivateEvents != nil {
-		unlock := svc.PrivateEvents.LockEntityPublish(
-			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION,
-			tabAttentionEntityKey(tabType, tabID),
-		)
-		defer unlock()
-	}
+	defer svc.lockTabAttention(tabType, tabID)()
 	existing, err := svc.Queries.DeleteTabAttentionReturning(ctx, db.DeleteTabAttentionReturningParams{
 		TabID:   tabID,
 		TabType: tabType,
@@ -213,6 +216,62 @@ func (svc *Service) SnapshotTabAttention(
 	return items, nil
 }
 
+// mayChangeTabAttention reports whether the caller may acknowledge or snooze the attention of a
+// tab through throughSeq. It answers the refusal itself.
+func (svc *Service) mayChangeTabAttention(
+	ctx context.Context,
+	caller channel.Caller,
+	tab *leapmuxv1.TabIdent,
+	throughSeq uint64,
+	sender channel.ResponseWriter,
+) bool {
+	tabType := tab.GetTabType()
+	tabID := tab.GetTabId()
+	if tabID == "" {
+		sendInvalidArgument(sender, "tab is required")
+		return false
+	}
+	if !isAttentionTabType(tabType) {
+		sendInvalidArgument(sender, "tab_type must be AGENT or TERMINAL")
+		return false
+	}
+	if throughSeq == 0 || throughSeq > math.MaxInt64 {
+		sendInvalidArgument(sender, "through_seq must be between 1 and math.MaxInt64")
+		return false
+	}
+
+	kind, scope := "agent", leapmuxv1.Scope_SCOPE_AGENT_WRITE
+	if tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
+		kind, scope = "terminal", leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
+	}
+	if !caller.Allows(scope) {
+		sendPermissionDenied(sender, fmt.Sprintf("changing the attention of %s tabs requires %s:write", kind, kind))
+		return false
+	}
+	var closed sqltime.SQLiteNullTime
+	var archived bool
+	var err error
+	if tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
+		var row db.Terminal
+		row, err = svc.Queries.GetTerminal(ctx, tabID)
+		closed, archived = row.ClosedAt, row.WorkspaceArchived
+	} else {
+		var row db.Agent
+		row, err = svc.Queries.GetAgentByID(ctx, tabID)
+		closed, archived = row.ClosedAt, row.WorkspaceArchived
+	}
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && closed.Valid) {
+		sendNotFoundError(sender, kind+" not found")
+		return false
+	}
+	if err != nil {
+		slog.Error("failed to look up the tab of an attention change", "tab_type", tabType, "tab_id", tabID, "error", err)
+		sendInternalError(sender, "failed to look up "+kind)
+		return false
+	}
+	return !refuseArchivedWrite(sender, scope, archived, kind)
+}
+
 // handleAckTabAttention acknowledges Needs Attention through through_seq for an
 // open, non-archived agent or terminal tab and broadcasts the updated
 // TabAttentionState to PrivateEvents.
@@ -222,78 +281,13 @@ func (svc *Service) handleAckTabAttention(
 	r *leapmuxv1.AckTabAttentionRequest,
 	sender channel.ResponseWriter,
 ) {
-	tab := r.GetTab()
-	tabType := tab.GetTabType()
-	tabID := tab.GetTabId()
-	if tab == nil || tabID == "" {
-		sendInvalidArgument(sender, "tab is required")
-		return
-	}
-	if !isAttentionTabType(tabType) {
-		sendInvalidArgument(sender, "tab_type must be AGENT or TERMINAL")
-		return
-	}
+	tabType, tabID := r.GetTab().GetTabType(), r.GetTab().GetTabId()
 	throughSeq := r.GetThroughSeq()
-	if throughSeq == 0 || throughSeq > math.MaxInt64 {
-		sendInvalidArgument(sender, "through_seq must be between 1 and math.MaxInt64")
+	if !svc.mayChangeTabAttention(ctx, caller, r.GetTab(), throughSeq, sender) {
 		return
 	}
 
-	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
-		if !caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_WRITE) {
-			sendPermissionDenied(sender, "acknowledging agent attention requires agent:write")
-			return
-		}
-		agentRow, err := svc.Queries.GetAgentByID(ctx, tabID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && agentRow.ClosedAt.Valid) {
-			sendNotFoundError(sender, "agent not found")
-			return
-		}
-		if err != nil {
-			slog.Error("failed to look up agent for attention ack", "agent_id", tabID, "error", err)
-			sendInternalError(sender, "failed to look up agent")
-			return
-		}
-		if refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_AGENT_WRITE, agentRow.WorkspaceArchived, "agent") {
-			return
-		}
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		if !caller.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE) {
-			sendPermissionDenied(sender, "acknowledging terminal attention requires terminal:write")
-			return
-		}
-		termRow, err := svc.Queries.GetTerminal(ctx, tabID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && termRow.ClosedAt.Valid) {
-			sendNotFoundError(sender, "terminal not found")
-			return
-		}
-		if err != nil {
-			slog.Error("failed to look up terminal for attention ack", "terminal_id", tabID, "error", err)
-			sendInternalError(sender, "failed to look up terminal")
-			return
-		}
-		if refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, termRow.WorkspaceArchived, "terminal") {
-			return
-		}
-	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
-		leapmuxv1.TabType_TAB_TYPE_FILE,
-		leapmuxv1.TabType_TAB_TYPE_IMAGE,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-		leapmuxv1.TabType_TAB_TYPE_BROWSER,
-		leapmuxv1.TabType_TAB_TYPE_USAGE:
-		sendInvalidArgument(sender, "tab_type must be AGENT or TERMINAL")
-		return
-	}
-
-	if svc.PrivateEvents != nil {
-		unlock := svc.PrivateEvents.LockEntityPublish(
-			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION,
-			tabAttentionEntityKey(tabType, tabID),
-		)
-		defer unlock()
-	}
+	defer svc.lockTabAttention(tabType, tabID)()
 
 	updated, err := svc.Queries.AckTabAttention(ctx, db.AckTabAttentionParams{
 		ThroughSeq: int64(throughSeq),

@@ -39,6 +39,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -2151,7 +2152,7 @@ func seedDelegationFixtures(t *testing.T, env *apiAuthEnv) (workerID, workspaceI
 	require.NoError(t, env.store.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
-		Title:       "ws",
+		SealedMeta:  sealtest.WorkspaceMeta(t, env.userID, workspaceID, "ws"),
 		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID

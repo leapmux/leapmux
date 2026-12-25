@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 
@@ -245,25 +246,52 @@ func (s *workerStore) Deregister(ctx context.Context, p store.DeregisterWorkerPa
 		// blank-owner row rather than none. See userid.OwnerFilter.
 		return 0, nil
 	}
-	return rowsAffected(s.conn.q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
-		Now:          pgtime.NullOf(time.Now().UTC()),
-		ID:           p.ID,
-		RegisteredBy: owner,
-	}))
+	return s.remove(ctx, p.ID, func(q *gendb.Queries) (pgconn.CommandTag, error) {
+		return q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
+			Now:          pgtime.NullOf(time.Now().UTC()),
+			ID:           p.ID,
+			RegisteredBy: owner,
+		})
+	})
 }
 
 func (s *workerStore) ForceDeregister(ctx context.Context, id string) (int64, error) {
-	return rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
-		Now: pgtime.NullOf(time.Now().UTC()),
-		ID:  id,
-	}))
+	return s.remove(ctx, id, func(q *gendb.Queries) (pgconn.CommandTag, error) {
+		return q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
+			Now: pgtime.NullOf(time.Now().UTC()),
+			ID:  id,
+		})
+	})
 }
 
 func (s *workerStore) MarkDeleted(ctx context.Context, id string) error {
-	return mapErr(s.conn.q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
-		Now: pgtime.NullOf(time.Now().UTC()),
-		ID:  id,
-	}))
+	_, err := s.remove(ctx, id, func(q *gendb.Queries) (pgconn.CommandTag, error) {
+		return q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
+			Now: pgtime.NullOf(time.Now().UTC()),
+			ID:  id,
+		})
+	})
+	return err
+}
+
+// remove runs one statement that soft-deletes the worker id. When the statement
+// changed the row, the same transaction deletes the sealed account keys of the worker
+// and requires a new account key; see store.WorkerStore.Deregister.
+func (s *workerStore) remove(ctx context.Context, id string, softDelete func(q *gendb.Queries) (pgconn.CommandTag, error)) (int64, error) {
+	var removed int64
+	err := (&pgStore{conn: s.conn}).RunInTransaction(ctx, func(tx store.Store) error {
+		conn := tx.(*pgStore).conn
+		n, err := rowsAffected(softDelete(conn.q))
+		removed = n
+		if err != nil || n == 0 {
+			return err
+		}
+		if err := conn.q.RequireAccountKeyRotationForWorker(ctx, id); err != nil {
+			return mapErr(err)
+		}
+		return mapErr(conn.q.DeleteWorkerSealedAccountKeys(ctx, id))
+	})
+	return removed, err
 }
 
 func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error {

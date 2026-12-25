@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 )
@@ -432,7 +433,7 @@ func TestSectionService_ListSectionsReportsAMovedWorkspace(t *testing.T) {
 	err := env.store.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
-		Title:       "test workspace",
+		SealedMeta:  sealtest.WorkspaceMeta(t, env.userID, workspaceID, "test workspace"),
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
@@ -476,7 +477,7 @@ func TestSectionService_IsWorkspaceInArchivedSection(t *testing.T) {
 	err := env.store.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
-		Title:       "test workspace",
+		SealedMeta:  sealtest.WorkspaceMeta(t, env.userID, workspaceID, "test workspace"),
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)

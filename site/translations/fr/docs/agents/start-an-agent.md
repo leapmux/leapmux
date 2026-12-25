@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -51,7 +51,7 @@ Vous pouvez modifier tous ces éléments plus tard dans la discussion, sauf l’
 
 ## Démarrer plusieurs agents à partir d’un même brouillon {#start-several-agents-from-one-draft}
 
-**Keep Draft** nécessite un espace de travail. Le premier lanceur, qui a pour titre **Start a Workspace**, n’affiche pas cette option. Le lanceur d’un [fork](/docs/agents/restart-and-fork/#fork-a-conversation) ne l’affiche pas non plus.
+**Keep Draft** nécessite un espace de travail. Le lanceur intitulé **Start Working**, qui crée un espace de travail, n’affiche pas cette option. Le lanceur d’un [fork](/docs/agents/restart-and-fork/#fork-a-conversation) ne l’affiche pas non plus.
 
 1. Sélectionnez **Keep Draft** avant l’envoi.
 2. Saisissez la première tâche, puis cliquez sur **Send**. L’agent démarre dans un onglet en arrière-plan. Le lanceur reste ouvert avec une zone de saisie vide, et il conserve le dossier, l’agent et les paramètres.
@@ -76,9 +76,11 @@ Hermes, Pi et Grok Build ne travaillent que dans un seul dossier. Lorsque vous s
 
 ## Travailler sans projet {#work-without-a-project}
 
-Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul agent. Ouvrez la liste des dossiers du lanceur et choisissez **Use Scratch Folder**. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**.
+Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul agent ou un seul terminal. Cliquez sur **Scratch** à côté du dossier dans le lanceur. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**. Pour utiliser de nouveau l’un de vos propres dossiers, cliquez une seconde fois sur **Scratch**.
 
-Les fichiers restent sur cette machine après la fermeture de l’agent, et même après la suppression de son espace de travail. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’agent, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. LeapMux ne supprime jamais ces fichiers. Supprimez vous-même le dossier lorsque vous n’en avez plus besoin.
+Les fichiers restent sur cette machine après la fermeture de l’onglet. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’onglet, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. La liste affiche l’ancienneté de chaque dossier.
+
+LeapMux ne supprime un dossier Scratch que lorsque vous le demandez. Cliquez sur **Delete** à côté du dossier dans **Previous Scratch Folders**, ou cochez la case prévue à cet effet lorsque vous [supprimez l’espace de travail](/docs/workspace/workspaces/#archive-or-delete-a-workspace). Dans les deux cas, tous les fichiers du dossier sont supprimés, et vous ne pouvez pas annuler cette suppression.
 
 Un dossier Scratch n’a pas de mode Git, et vous ne pouvez pas y reprendre une conversation ni y créer un fork.
 
@@ -90,7 +92,7 @@ Cliquez sur **Options** dans la rangée au-dessus de la zone de saisie pour acc�
 - **Title :** le nom de l’onglet. LeapMux en propose un.
 - **Resume an existing session :** poursuivre une conversation antérieure. Consultez la section [Reprendre une ancienne session](/docs/agents/restart-and-fork/#resume-an-old-session).
 
-Muse Code ajoute ici **Workspace trust**, qui détermine s’il charge la configuration du projet.
+Muse Code ajoute ici **Folder trust**, qui détermine s’il charge la configuration du projet.
 
 ## Démarrer un agent depuis la ligne de commande {#start-an-agent-from-the-command-line}
 

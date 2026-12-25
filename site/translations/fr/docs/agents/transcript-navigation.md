@@ -3,7 +3,7 @@ title: "Se repérer dans une longue discussion"
 description: "Retrouvez vos prompts, les erreurs et le premier nouveau message d’une longue discussion : en-tête, plan, rail de défilement et raccourcis clavier."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 3d67ea2f895d8c462ad28e6a3d4fd191bec24946
 ---
 
 Cette page explique comment trouver un endroit précis dans une longue discussion : l’un de vos prompts, une erreur ou le premier message que vous n’avez pas encore lu. Toutes ces méthodes fonctionnent pour l’ensemble de la discussion, y compris pour les anciens messages que le navigateur n’a pas encore chargés.
@@ -71,7 +71,7 @@ Faites glisser le bloc gris pour faire défiler la discussion comme avec une bar
 
 LeapMux mémorise jusqu’où vous avez lu dans chaque onglet d’agent. Lorsque vous revenez après 10 minutes ou plus et que de nouveaux messages sont arrivés, l’en-tête affiche **New since** suivi de l’heure. Cliquez dessus pour accéder au premier nouveau message. Le **×** à côté supprime la marque.
 
-{{< screenshot src="transcript-read-position" alt="Une discussion avec le bouton New since 17:55 dans l’en-tête, un trait bleu-vert sur le rail de défilement et un séparateur avec le texte New since 17:55 au-dessus du premier nouveau prompt" caption="La même marque dans l’en-tête, dans la discussion et sur le rail de défilement." >}}
+{{< screenshot src="transcript-read-position" alt="Une discussion avec un bouton dans l’en-tête qui affiche New since suivi de l’heure, un trait bleu-vert sur le rail de défilement et un séparateur avec le même texte au-dessus du premier nouveau prompt" caption="La même marque dans l’en-tête, dans la discussion et sur le rail de défilement." >}}
 
 Une ligne avec le même texte sépare les anciens messages des nouveaux, dans la discussion et dans le plan. Un espace de travail archivé n’affiche pas ces marques.
 
@@ -83,4 +83,4 @@ Une ligne avec le même texte sépare les anciens messages des nouveaux, dans la
 
 - [Discuter avec un agent](/docs/agents/chat/) : les appels d’outils, les images et les sous-agents dans la discussion.
 - [Artefacts](/docs/workspace/artifacts/) : revenez d’un artefact enregistré au message correspondant.
-- [Espaces de travail](/docs/workspace/workspaces/) : trouvez l’onglet qui a besoin de vous.
+- [Onglets qui ont besoin de vous](/docs/workspace/attention/) : trouvez l’agent qui attend, quel que soit l’espace de travail.

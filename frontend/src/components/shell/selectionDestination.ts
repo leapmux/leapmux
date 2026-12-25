@@ -1,5 +1,5 @@
 import type { MruAgentEditorDeps } from './mruAgentEditorDeps'
-import type { SelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
+import type { AgentSelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -13,7 +13,7 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
   visibleAgentIds: () => ReadonlySet<string>
   checkout: (source: SelectionSource) => string
   homeDir: (workerId: string) => string
-}): (source?: SelectionSource) => SelectionDestination | undefined {
+}): (source?: SelectionSource) => AgentSelectionDestination | undefined {
   const isWritableAgent = (tab: Tab): tab is AgentTab =>
     tab.type === TabType.AGENT && isSteerableAgentTab(tab)
     && deps.acceptsChat(tab.id) && getEditorRef(tab.id)?.writable() !== false
@@ -51,6 +51,8 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
     const title = target.title?.trim() || agentProviderLabel(target.agentProvider)
     const unavailable = () => deps.notify?.(`The composer for ${title} no longer accepts this insertion.`)
     return {
+      agentId: target.id,
+      workerId: target.workerId ?? '',
       title,
       formatSourcePath: (path) => {
         if (!workerId)

@@ -3,7 +3,7 @@ import type { ContextMenuPress } from './contextMenuGesture'
 import type { PopoverAnchor, PopoverPositionOptions } from '~/lib/popoverPosition'
 import type { VisualViewportChange } from '~/lib/visualViewport'
 import Check from 'lucide-solid/icons/check'
-import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, useContext } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { createStableContext } from '~/lib/createStableContext'
 import { calcPopoverPosition } from '~/lib/popoverPosition'
@@ -20,6 +20,9 @@ import { dismissActiveTooltip, focusWithoutTooltip } from './Tooltip'
 
 export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefined>('common/DropdownMenuOpen')
 export const DropdownMenuClose = createStableContext<(() => void) | undefined>('common/DropdownMenuClose')
+
+/** Ends the menu that encloses a nested one, after a command of the nested menu ran. */
+const DropdownMenuEnd = createStableContext<(() => void) | undefined>('common/DropdownMenuEnd')
 
 /**
  * Marks a dropdown's trigger element. An enclosing popover's dismiss handler
@@ -348,6 +351,8 @@ export interface DropdownMenuCheckableItemProps {
   'highlighted'?: boolean | undefined
   /** Optional mouse-enter handler to sync keyboard highlight with pointer hover. */
   'onMouseEnter'?: (() => void) | undefined
+  /** The same for a pointer that moves. A row that appears below a pointer that rests gets `mouseenter`, but no `mousemove`. */
+  'onMouseMove'?: (() => void) | undefined
   /** Optional focus handler to sync keyboard highlight when DOM focus moves onto this row. */
   'onFocus'?: (() => void) | undefined
   /**
@@ -460,6 +465,7 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
         ? 'true'
         : undefined}
       onMouseEnter={() => props.onMouseEnter?.()}
+      onMouseMove={() => props.onMouseMove?.()}
       onFocus={() => props.onFocus?.()}
       // The guard is unreachable while the button carries the native `disabled`
       // attribute above -- no engine dispatches a click on a disabled element,
@@ -548,6 +554,8 @@ export interface DropdownMenuHeaderProps {
     'inputRef'?: ((el: HTMLInputElement) => void) | undefined
     'data-testid'?: string | undefined
   } | undefined
+  /** Optional mark before the search input, such as a search icon. */
+  leading?: JSXElement | undefined
   /** Optional trailing header actions (such as a RefreshButton). */
   actions?: JSXElement | undefined
   class?: string | undefined
@@ -568,6 +576,7 @@ export function DropdownMenuHeader(props: DropdownMenuHeaderProps) {
         : menuStyles.menuHeader}
       onClick={e => e.stopPropagation()}
     >
+      {props.leading}
       <Show
         when={props.search}
         fallback={(
@@ -1165,6 +1174,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
       popoverEl.hidePopover()
   }
 
+  const endEnclosing = useContext(DropdownMenuEnd)
+  const dismissesOnClick = () => props.dismissOnClick ?? (props.as === undefined || props.as === 'menu')
+  const end = () => {
+    // A card, or a menu that stays open after a click, also stays open around a menu inside it.
+    if (!dismissesOnClick())
+      return
+    close()
+    endEnclosing?.()
+  }
+
   const handleToggle = (_e: Event) => {
     // Read the post-transition state from the popover element rather than
     // ToggleEvent.newState. Spec-wise both are equivalent (the toggle event
@@ -1552,24 +1571,30 @@ export function DropdownMenu(props: DropdownMenuProps) {
         onKeyDown={handleMenuKeyDown}
         onClick={(e: MouseEvent) => {
           e.stopPropagation()
-          const shouldDismiss = props.dismissOnClick ?? (props.as === undefined || props.as === 'menu')
-          if (!shouldDismiss)
+          if (!dismissesOnClick())
             return
           // A click on a nested dropdown's trigger opens that submenu; it must
           // not also dismiss this popover, which would close the submenu with
           // it. Every other click inside a menu is an activation, so it closes
           // the menu as usual.
-          if ((e.target as Element | null)?.closest?.(`[${TRIGGER_ATTR}]`))
+          const target = e.target as Element | null
+          if (target?.closest?.(`[${TRIGGER_ATTR}]`))
             return
           // The item's own handler runs first and may have closed this popover
           // already. `hidePopover()` on a popover that is not showing throws
           // InvalidStateError, so read the native state before the call.
           close()
+          // A command ends the whole menu. A choice, such as a radio item, keeps the
+          // enclosing menu open, so the user can change another setting there.
+          if (target?.closest?.('[role="menuitem"]'))
+            endEnclosing?.()
         }}
       >
         <DropdownMenuOpen.Provider value={isOpen}>
           <DropdownMenuClose.Provider value={close}>
-            {props.children}
+            <DropdownMenuEnd.Provider value={end}>
+              {props.children}
+            </DropdownMenuEnd.Provider>
           </DropdownMenuClose.Provider>
         </DropdownMenuOpen.Provider>
       </Dynamic>

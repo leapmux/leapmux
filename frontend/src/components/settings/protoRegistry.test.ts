@@ -9,6 +9,7 @@ import { makeFakePrefs } from '~/test-support/preferencesFake'
 import { AccountEmail } from './account/AccountEmail'
 import { AccountPasskeys } from './account/AccountPasskeys'
 import { AccountProfile } from './account/AccountProfile'
+import { AccountRecoveryKey } from './account/AccountRecoveryKey'
 import { AccountSessions } from './account/AccountSessions'
 import { CUSTOM_EDITORS } from './controls/customEditors'
 import { NAV_GROUPS } from './navGroups'
@@ -880,6 +881,7 @@ describe('custom editors', () => {
     expect(CUSTOM_EDITORS.accountProfile).toBe(AccountProfile)
     expect(CUSTOM_EDITORS.accountEmail).toBe(AccountEmail)
     expect(CUSTOM_EDITORS.accountPasskeys).toBe(AccountPasskeys)
+    expect(CUSTOM_EDITORS.accountRecoveryKey).toBe(AccountRecoveryKey)
     expect(CUSTOM_EDITORS.accountSessions).toBe(AccountSessions)
   })
 

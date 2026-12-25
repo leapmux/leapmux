@@ -31,6 +31,7 @@ import {
   chatScrollTop,
   chatText,
   chooseSettingsOption,
+  clickBranchMenuItem,
   collapseWorkspaceRow,
   COMPOSER_EDITOR_SELECTOR,
   composerEditor,
@@ -60,6 +61,7 @@ import {
   offeredSettingsOptions,
   openAgentInfoCard,
   openAppAs,
+  openBranchMenu,
   openFileInDiffMode,
   openTerminalViaUI,
   openWorkspace,
@@ -2111,13 +2113,60 @@ describe('sidebar subtree locators', () => {
       .toBe(`${row} >> xpath=following-sibling::*[1][@data-testid="workspace-children-ws-1"] >> [data-testid="tab-tree-leaf"]`)
   })
 
-  it('scopes a branch group row below the root that the caller passes', () => {
+  it('finds the checkout or the folder in a row of its own, or in the row of its workspace', () => {
     const { root } = fakeTree()
-    const subtree = workspaceChildren(root, 'ws-1')
-    expect((branchGroupRow(subtree) as unknown as { path: string }).path)
-      .toBe(`${row} >> xpath=following-sibling::*[1][@data-testid="workspace-children-ws-1"] >> [data-testid="tab-tree-branch-group"]:visible.first`)
     expect((branchGroupRow(root) as unknown as { path: string }).path)
-      .toBe('page >> [data-testid="tab-tree-branch-group"]:visible.first')
+      .toBe('page >> [data-testid="tab-tree-branch-group"]:visible, [data-testid^="workspace-item-"][data-place-kind="checkout"]:visible.first')
+    expect((branchGroupRow(root, 'ws-1') as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="workspace-children-ws-1"] [data-testid="tab-tree-branch-group"]:visible, [data-testid="workspace-item-ws-1"][data-place-kind="checkout"]:visible.first')
+    expect((directoryGroupRow(root, 'ws-1') as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="workspace-children-ws-1"] [data-testid="tab-tree-directory-group"]:visible, [data-testid="workspace-item-ws-1"][data-place-kind="directory"]:visible.first')
+  })
+})
+
+describe('the menu of a checkout or a folder', () => {
+  const place = '[data-testid="branch-context-menu"], [data-testid="folder-context-menu"]'
+  const submenu = '[data-testid="workspace-checkout-menu"], [data-testid="workspace-folder-menu"]'
+  const row = 'page >> row'
+  const item = `${row} >> ${place} >> role=menuitem[name=Unpin exact]`
+
+  it('looks for an item inside the menu of the place only', () => {
+    const { root } = fakeTree()
+    expect((branchMenuItem(root.locator('row'), 'Unpin') as unknown as { path: string }).path).toBe(item)
+  })
+
+  it('opens the menu of a row of its own through its trigger', async () => {
+    const { root, log } = fakeTree((expression, path) => !(expression === 'isVisible' && path === item)
+      && !(expression === 'count' && path.endsWith('testid=workspace-row-menu-trigger')))
+    await openBranchMenu(root.locator('row'), 'Unpin')
+    expect(log).toEqual([
+      `hover ${row}`,
+      `click ${row} >> [data-dropdown-trigger].first`,
+      `to.be.visible ${item}`,
+    ])
+  })
+
+  it('opens the submenu of a workspace row that shares its row with its only place', async () => {
+    const { root, log } = fakeTree(expression => expression !== 'isVisible')
+    await openBranchMenu(root.locator('row'), 'Unpin')
+    expect(log).toEqual([
+      `hover ${row}`,
+      `click ${row} >> testid=workspace-row-menu-trigger`,
+      `click ${row} >> ${submenu}`,
+      `to.be.visible ${item}`,
+    ])
+  })
+
+  it('does not close an open workspace menu with a second click on its trigger', async () => {
+    const { root, log } = fakeTree((expression, path) => !(expression === 'isVisible' && path === item))
+    await openBranchMenu(root.locator('row'), 'Unpin')
+    expect(log).toEqual([`click ${row} >> ${submenu}`, `to.be.visible ${item}`])
+  })
+
+  it('clicks nothing but the item while the menu is open', async () => {
+    const { root, log } = fakeTree()
+    await clickBranchMenuItem(root.locator('row'), 'Unpin')
+    expect(log).toEqual([`to.be.visible ${item}`, `click ${item}`])
   })
 })
 
@@ -2453,7 +2502,7 @@ describe('flat place and needs attention locators', () => {
   it('queries visible directory, viewers, and needs-attention selectors', () => {
     const { root } = fakeTree()
     expect((directoryGroupRow(root) as unknown as { path: string }).path)
-      .toBe('page >> [data-testid="tab-tree-directory-group"]:visible.first')
+      .toBe('page >> [data-testid="tab-tree-directory-group"]:visible, [data-testid^="workspace-item-"][data-place-kind="directory"]:visible.first')
     expect((viewersGroupRow(root) as unknown as { path: string }).path)
       .toBe('page >> [data-testid="tab-tree-viewers-group"]:visible.first')
     expect((attentionToggle(root) as unknown as { path: string }).path)

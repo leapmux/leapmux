@@ -359,6 +359,12 @@ func withClock(clock quartz.Clock) setupOption {
 	return func(c *setupConfig) { c.clock = clock }
 }
 
+// withDatabasePath stores the Worker database in a file, so a second service can open it after
+// the first one stopped.
+func withDatabasePath(path string) setupOption {
+	return func(c *setupConfig) { c.databasePath = path }
+}
+
 // withRemoteIPC wires the worker's RemoteIPC factory before handlers are
 // registered so tests can assert mint/release semantics for the
 // LEAPMUX_CONTROL_* token without poking svc.ControlIPC directly.
@@ -484,6 +490,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	// one. Cleanups run last-in first-out, so this stop runs before the
 	// database close registered above.
 	t.Cleanup(svc.InputQueue.StopAndWait)
+	t.Cleanup(svc.tabSnooze.stop)
 	svc.ControlIPC = cfg.remoteIPC
 	svc.beforeArtifactDiscoveryWriteFn = cfg.beforeArtifactDiscoveryWrite
 	svc.BrowserEgress = cfg.browserEgress

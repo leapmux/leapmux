@@ -34,7 +34,9 @@ leapmux git status --dir '~/src/app' --worker name:build-box
 
 ### `leapmux git read`
 
-Print a file as the last commit or the index holds it. The path is the file's absolute path on the Worker; the Worker finds its repository.
+Print a file as the last commit, the index, or the merge base holds it. The path is the file's absolute path on the Worker; the Worker finds its repository.
+
+The merge base is the last commit that the branch and its base branch share. It holds the file as it was before the changes of the branch.
 
 _Aliases: `cat` · Does not support `-q` / `--quiet`._
 
@@ -44,13 +46,14 @@ leapmux git read <path> [flags]
 
 | Flag | Description |
 |---|---|
-| `--ref string` | the version to read (one of: head, staged; default: head) |
+| `--ref string` | the version to read (one of: head, staged, merge_base; default: head) |
 
-_Common: `--limit`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--base`, `--limit`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux git read ~/src/app/main.go
 leapmux git read ~/src/app/main.go --ref staged
+leapmux git read ~/src/app/main.go --ref merge_base --base release/1.4
 ```
 
 ### `leapmux git checkout`
@@ -181,7 +184,9 @@ leapmux git push
 
 ### `leapmux git diff`
 
-Show unstaged, staged, or base-ref git diff for a working tree.
+Show the unstaged changes of a working tree. `--staged` shows the staged changes.
+
+`--base` shows every change of the branch, committed or not. It compares with the merge base, which is the last commit that the branch and the base share. So a commit that only the base has does not appear as a change that the branch undoes. `--exact-base` compares with the base itself.
 
 _Does not support `-q` / `--quiet`._
 
@@ -192,7 +197,8 @@ leapmux git diff [path]... [flags]
 | Flag | Description |
 |---|---|
 | `--staged` | show staged changes (`--cached`) |
-| `--base string` | diff against this base ref (such as main or HEAD~1) |
+| `--base string` | compare with the merge base of the branch and this ref (such as main or HEAD~1) |
+| `--exact-base` | compare with `--base` itself, not with the merge base |
 
 _Common: `--dir`, `--worker`, `--limit` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -200,6 +206,178 @@ _Common: `--dir`, `--worker`, `--limit` (see [common arguments and flags](#commo
 leapmux git diff
 leapmux git diff --staged
 leapmux git diff --base main backend/cmd/leapmux
+```
+
+### `leapmux git review`
+
+Review the changes of a branch, and send comments to an agent.
+
+#### `leapmux git review status`
+
+List every file that differs between the branch and its base: committed changes, uncommitted changes, and untracked files. The column VIEWED says "viewed" for a file that you marked and that did not change after it, "changed" for a file that changed after the mark, and "no" for every other file.
+
+The unreviewed lines are the added and deleted lines of the files that are not viewed.
+
+_Does not support `-q` / `--quiet`._
+
+```text
+leapmux git review status [flags]
+```
+
+_Common: `--dir`, `--worker`, `--base` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review status
+leapmux git review status --base release/1.4
+```
+
+#### `leapmux git review mark`
+
+Mark changed files as viewed. A mark holds for the content that the file has now: after the next change, "git review status" shows the file as "changed", and "git review diff" shows what changed.
+
+_Mutates state._
+
+```text
+leapmux git review mark <path>... [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<path>...` | The file's path on the Worker: absolute, or relative to `--dir`. |
+
+_Common: `--dir`, `--worker`, `--base` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review mark src/login.ts src/session.ts
+```
+
+#### `leapmux git review unmark`
+
+Remove the viewed mark of files.
+
+_Mutates state._
+
+```text
+leapmux git review unmark <path>... [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<path>...` | The file's path on the Worker: absolute, or relative to `--dir`. |
+
+_Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review unmark src/login.ts
+```
+
+#### `leapmux git review diff`
+
+Show what changed in files after you viewed them.
+
+_Does not support `-q` / `--quiet`._
+
+```text
+leapmux git review diff [path]... [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `[path]...` | The file's path on the Worker: absolute, or relative to `--dir`. Without a path, the command takes each viewed file that changed. |
+
+_Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review diff
+leapmux git review diff src/login.ts
+```
+
+#### `leapmux git review comment`
+
+Write, list and delete the review comments that you did not send yet.
+
+##### `leapmux git review comment create`
+
+Write a comment on lines of a file, to send it later.
+
+_Mutates state._
+
+```text
+leapmux git review comment create <location> <text> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<location>` | The lines: "&lt;path&gt;:&lt;line&gt;" or "&lt;path&gt;:&lt;line&gt;-&lt;line&gt;". The path is absolute on the Worker, or relative to `--dir`. |
+| `<text>` | The comment, or "-" to read standard input. |
+
+| Flag | Description |
+|---|---|
+| `--side string` | the version that has these lines: the working file ("new") or the merge base ("old") (one of: old, new; default: new) |
+
+_Common: `--dir`, `--worker`, `--base` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review comment create src/login.ts:42-44 "Check the state parameter first."
+
+# Comment on a line that the branch deleted.
+leapmux git review comment create src/login.ts:17 "Why is this gone?" --side old
+```
+
+##### `leapmux git review comment list`
+
+List the comments that you did not send yet.
+
+_Aliases: `ls`._
+
+```text
+leapmux git review comment list [flags]
+```
+
+_Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review comment list
+```
+
+##### `leapmux git review comment delete`
+
+Delete comments that you did not send yet.
+
+_Aliases: `rm` · Mutates state._
+
+```text
+leapmux git review comment delete <comment>... [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<comment>...` | The comment's id, as "git review comment list" prints it, or a unique prefix of it. |
+
+_Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review comment delete 7Hq2mXc9
+```
+
+#### `leapmux git review send`
+
+Send every comment that you wrote on the branch to an agent, in one message, and then delete the comments. The agent reads the message during its present turn when its provider allows that, and after the turn otherwise.
+
+_Mutates state._
+
+```text
+leapmux git review send <agent> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
+
+_Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux git review send 87a19d5f
 ```
 
 ### `leapmux git log`
@@ -626,8 +804,8 @@ leapmux file open <path> [flags]
 | Flag | Description |
 |---|---|
 | `--display-mode string` | how a document shows at first (one of: render, source, split) |
-| `--view-mode string` | which version of the file shows at first (one of: working, head, staged, unified_diff, split_diff) |
-| `--diff-base string` | which versions a diff view compares at first (one of: head_vs_working, head_vs_staged) |
+| `--view-mode string` | which version of the file shows at first (one of: working, head, staged, unified_diff, split_diff, merge_base) |
+| `--diff-base string` | which versions a diff view compares at first (one of: head_vs_working, head_vs_staged, merge_base_vs_working, merge_base_vs_head) |
 
 **Git &amp; Directory**
 
@@ -680,8 +858,8 @@ leapmux file set <tab> [flags]
 | Flag | Description |
 |---|---|
 | `--display-mode string` | how the document renders (one of: render, source, split) |
-| `--view-mode string` | which version or diff view of the file shows (one of: working, head, staged, unified_diff, split_diff) |
-| `--diff-base string` | which versions a diff view compares (one of: head_vs_working, head_vs_staged) |
+| `--view-mode string` | which version or diff view of the file shows (one of: working, head, staged, unified_diff, split_diff, merge_base) |
+| `--diff-base string` | which versions a diff view compares (one of: head_vs_working, head_vs_staged, merge_base_vs_working, merge_base_vs_head) |
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 
 ```sh
@@ -802,4 +980,5 @@ Several commands on this page take these arguments and flags. The section of eac
 |---|---|
 | `--dir string` | a directory inside the git working tree: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--base string` | the base branch (default: the default branch of origin, else main or master) |
 | `--limit int` | the most bytes to read (0 reads the default of 1024 KiB) |

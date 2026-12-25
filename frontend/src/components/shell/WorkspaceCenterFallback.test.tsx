@@ -78,7 +78,7 @@ describe('WorkspaceCenterFallback', () => {
 
     expect(screen.getByTestId('no-workspace-empty-state')).toBeInTheDocument()
     expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Start a Workspace' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Start Working' })).toBeInTheDocument()
     expect(screen.getByTestId('launcher-footer')).toBeInTheDocument()
     expect(screen.getByTestId('theme-chooser')).toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'Theme mode' })).toBeInTheDocument()

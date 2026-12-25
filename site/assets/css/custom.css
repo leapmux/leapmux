@@ -435,17 +435,15 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 
 /*
   Warm semantic callouts (.lm-callout) and GitHub-style alerts (.hextra-alert):
-  1px neutral border + 3px semantic start rule + subtle semantic surface,
+  the same 1px neutral border on each side + subtle semantic surface,
   matching the app's unified [role="alert"] grammar.
 */
 .lm-callout,
 .hextra-alert,
 .hextra-alert[data-alert] {
   --lm-callout-bg: var(--lm-theme-card);
-  --lm-callout-accent: var(--lm-theme-primary);
   --lm-callout-icon: var(--lm-theme-primary);
   border: 1px solid var(--lm-theme-border);
-  border-inline-start: 3px solid var(--lm-callout-accent);
   border-radius: var(--lm-radius-medium);
   background: var(--lm-callout-bg);
   color: var(--lm-theme-foreground);
@@ -492,35 +490,30 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 .lm-callout[data-callout="info"],
 .hextra-alert[data-alert="note"] {
   --lm-callout-bg: var(--lm-theme-card);
-  --lm-callout-accent: var(--lm-theme-primary);
   --lm-callout-icon: var(--lm-theme-primary);
 }
 
 .lm-callout[data-callout="warning"],
 .hextra-alert[data-alert="warning"] {
   --lm-callout-bg: var(--lm-theme-warning-subtle);
-  --lm-callout-accent: var(--lm-theme-warning);
   --lm-callout-icon: var(--lm-warning-text);
 }
 
 .lm-callout[data-callout="error"],
 .hextra-alert[data-alert="caution"] {
   --lm-callout-bg: var(--lm-theme-danger-subtle);
-  --lm-callout-accent: var(--lm-theme-danger);
   --lm-callout-icon: var(--lm-danger-text);
 }
 
 .lm-callout[data-callout="tip"],
 .hextra-alert[data-alert="tip"] {
   --lm-callout-bg: var(--lm-theme-success-subtle);
-  --lm-callout-accent: var(--lm-theme-success);
   --lm-callout-icon: var(--lm-success-text);
 }
 
 .lm-callout[data-callout="important"],
 .hextra-alert[data-alert="important"] {
   --lm-callout-bg: var(--lm-theme-accent);
-  --lm-callout-accent: var(--lm-theme-primary);
   --lm-callout-icon: var(--lm-theme-primary);
 }
 

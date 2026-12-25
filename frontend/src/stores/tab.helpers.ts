@@ -69,6 +69,8 @@ export function protoToTerminalTabFields(workerId: string, term: ProtoTerminal):
   assignDefined(fields, 'title', term.title || undefined)
   assignDefined(fields, 'workingDir', term.workingDir || undefined)
   assignDefined(fields, 'shellStartDir', term.shellStartDir || undefined)
+  // The reply knows that the terminal has no scratch folder, so the empty value stays.
+  fields.scratchId = term.scratchId
   assignDefined(fields, 'shell', term.shell || undefined)
   assignDefined(fields, 'screen', term.screen.length > 0
     ? term.screen

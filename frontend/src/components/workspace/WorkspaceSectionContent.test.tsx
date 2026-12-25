@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { CurrentTabRevealOptions } from './revealCurrentTabOnLoad'
+import type { ReviewDebt } from './reviewDebt'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
@@ -10,12 +11,13 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
-import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_EXPANDED_WORKSPACES, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import * as listStyles from './workspaceList.css'
@@ -72,22 +74,21 @@ interface RenderOptions {
   displayedTabKey?: string
   isSynced?: () => boolean
   resolvePendingReason?: (workerId: string) => PendingReason
+  reviewDebt?: ReviewDebt
 }
 
 function renderContent(options: RenderOptions = {}) {
   const workspaces = (options.workspaceIds ?? ['ws-1']).map((id, index) =>
-    create(WorkspaceSchema, {
-      id,
-      title: index === 0
-        ? 'Workspace One'
-        : `Workspace ${id}`,
-    }))
+    titledWorkspace(id, index === 0
+      ? 'Workspace One'
+      : `Workspace ${id}`))
   const activeWorkspaceId = options.activeWorkspaceId ?? (() => null)
   const getTabsForWorkspace = options.getTabsForWorkspace ?? (() => [])
 
   const content = () => (
     <WorkspaceSectionContent
       workspaces={workspaces}
+      titleOf={fakeTitleOf}
       sectionId="section-1"
       sectionName="Workspaces"
       activeWorkspaceId={activeWorkspaceId()}
@@ -96,6 +97,7 @@ function renderContent(options: RenderOptions = {}) {
       onArchive={noop}
       onUnarchive={noop}
       onDelete={noop}
+      onSetPinned={noop}
       isArchived={() => false}
       renamingWorkspaceId={options.renamingWorkspaceId ?? null}
       renameValue="Renamed workspace"
@@ -106,6 +108,7 @@ function renderContent(options: RenderOptions = {}) {
       getTabsForWorkspace={getTabsForWorkspace}
       displayedTabKey={options.displayedTabKey ?? null}
       isSynced={options.isSynced?.() ?? true}
+      reviewDebt={options.reviewDebt}
       {...(options.resolvePendingReason !== undefined
         ? { resolvePendingReason: options.resolvePendingReason }
         : {})}
@@ -159,6 +162,15 @@ describe('WorkspaceSectionContent', () => {
     expect(retryPinEdit).toHaveBeenCalledExactlyOnceWith('retained')
     expect(onSelect).not.toHaveBeenCalled()
   }))
+
+  it('says from three workspaces on that changes wait for a review', () => {
+    const debt = (ids: string[], lines: number): ReviewDebt => ({ lines, workspaces: ids.map(id => ({ workspace: titledWorkspace(id, id), lines: 1, checkout: repoKey('w1', id) })) })
+    renderContent({ reviewDebt: debt(['a', 'b'], 500) })
+    expect(screen.queryByTestId('workspace-review-debt')).toBeNull()
+    renderContent({ reviewDebt: debt(['a', 'b', 'c'], 318) })
+    expect(screen.getByTestId('workspace-review-debt')).toHaveTextContent('318 unreviewed lines in 3 workspaces')
+    expect(screen.getByText('318 unreviewed lines').tagName).toBe('STRONG')
+  })
 
   it('reports a current pin retry failure but drops the last account’s warning', () => withTestLayoutBridge(async () => {
     setStorageAccountForTests('retry-owner')
@@ -235,12 +247,9 @@ describe('WorkspaceSectionContent', () => {
     expect(noTabs).toBeInTheDocument()
     expect(noTabs.closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
     expect(noTabs.closest(`.${sidebarActions}`)).toBeNull()
-    expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'false')
-    const title = screen.getByTestId('workspace-title').closest('button')!
-    title.focus()
-    title.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
-    expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'true')
-    expect(title).toHaveFocus()
+    // The only pinned folder shares the row, so nothing is left to disclose.
+    expect(screen.getByTestId('workspace-place')).toHaveTextContent('· /checkout')
+    expect(screen.queryByTestId(`workspace-chevron-${workspaceId}`)).not.toBeInTheDocument()
   })
 
   it('counts all tabs per workspace even when collapsed and clears the count on last close', () => {

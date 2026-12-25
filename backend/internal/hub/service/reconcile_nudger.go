@@ -42,6 +42,25 @@ func NewReconcileNudger(workers *workermgr.Manager, logger *slog.Logger) *Reconc
 // a swallowed send error leaks no liveness. The signature carries no principal
 // for the same reason.
 func (n *ReconcileNudger) NudgeReconcile(workerID string) {
+	n.send(workerID, "reconcile", &leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_ReconcileNudge{
+			ReconcileNudge: &leapmuxv1.ReconcileNudge{},
+		},
+	})
+}
+
+// NudgeAccountKey tells workerID to fetch its sealed account keyrings now, if it is
+// connected. A worker that misses the nudge fetches them at its next connection. The
+// caller verified in the store that workerID is a Worker of the user.
+func (n *ReconcileNudger) NudgeAccountKey(workerID string) {
+	n.send(workerID, "account key", &leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_AccountKeyNudge{
+			AccountKeyNudge: &leapmuxv1.AccountKeyNudge{},
+		},
+	})
+}
+
+func (n *ReconcileNudger) send(workerID, kind string, message *leapmuxv1.ConnectResponse) {
 	if n == nil || n.workers == nil || workerID == "" {
 		return
 	}
@@ -49,14 +68,9 @@ func (n *ReconcileNudger) NudgeReconcile(workerID string) {
 	if conn == nil {
 		return
 	}
-	err := conn.SendControl(&leapmuxv1.ConnectResponse{
-		Payload: &leapmuxv1.ConnectResponse_ReconcileNudge{
-			ReconcileNudge: &leapmuxv1.ReconcileNudge{},
-		},
-	})
-	if err != nil {
+	if err := conn.SendControl(message); err != nil {
 		// Debug, not Warn: a racing disconnect is the ordinary case here, and
-		// nothing is lost -- the reconciler converges regardless.
-		n.logger.Debug("reconcile nudge not delivered", "worker_id", workerID, "error", err)
+		// nothing is lost -- the worker converges regardless.
+		n.logger.Debug("nudge not delivered", "kind", kind, "worker_id", workerID, "error", err)
 	}
 }

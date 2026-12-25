@@ -2,8 +2,8 @@
 title: "Tile 與浮動視窗"
 description: "並排顯示代理程式、其變更的差異與終端機：分割 tile、建立網格、讓分頁浮動在其他分頁上方，以及隱藏側邊欄。"
 type: docs
-weight: 4
-source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
+weight: 5
+source_blob: 25fa0839f238131072900bc358aa393b33304398
 ---
 
 tile 是視窗中的一個區域，有自己的分頁列，一次顯示一個分頁。本頁說明如何將視窗劃分為多個 tile，以及如何讓分頁浮動在 tile 上方，以便同時查看多個分頁。

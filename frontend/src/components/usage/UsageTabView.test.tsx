@@ -523,6 +523,14 @@ describe('UsageTabView', () => {
     })
   })
 
+  it('calls the place of a session a folder', async () => {
+    const { store, workers } = setupHarness()
+    render(withPreferences(() => <UsageTabView tabId="usage-tab-1" visible workers={workers} store={store} now={() => FIXED_NOW} />))
+    const filter = await screen.findByTestId('usage-filter-workspace')
+    expect(filter).toHaveAccessibleName('Filter by folder')
+    expect(filter).toHaveTextContent('All folders')
+  })
+
   it('switches time ranges including custom date inputs and primary metric', async () => {
     const { store, workers } = setupHarness()
     render(withPreferences(() => (
@@ -582,8 +590,8 @@ describe('UsageTabView', () => {
       expect(lastCall?.[1]?.filter?.scope).toBe(UsageScopeFilter.LEAPMUX_ONLY)
     })
 
-    // Switch Breakdown to Workspace and verify PII redaction hides workspace labels.
-    fireEvent.click(screen.getByRole('radio', { name: 'Workspace' }))
+    // Switch Breakdown to Folder and verify PII redaction hides folder labels.
+    fireEvent.click(screen.getByRole('radio', { name: 'Folder' }))
     await waitFor(() => {
       expect(screen.getByTestId('usage-breakdown-workspace').textContent).toContain('leapmux/leapmux')
     })
@@ -591,7 +599,7 @@ describe('UsageTabView', () => {
     fireEvent.click(screen.getByTestId('usage-redact-toggle'))
     await waitFor(() => {
       expect(screen.getByTestId('usage-breakdown-workspace').textContent).not.toContain('leapmux/leapmux')
-      expect(screen.getByTestId('usage-breakdown-workspace').textContent).toContain('[redacted workspace]')
+      expect(screen.getByTestId('usage-breakdown-workspace').textContent).toContain('[redacted folder]')
     })
   })
 

@@ -10,6 +10,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/stretchr/testify/require"
@@ -198,7 +199,7 @@ func SeedWorkspace(t *testing.T, st store.Store, ownerID, title string) string {
 	err := st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
-		Title:       title,
+		SealedMeta:  sealtest.WorkspaceMeta(t, ownerID, wsID, title),
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)

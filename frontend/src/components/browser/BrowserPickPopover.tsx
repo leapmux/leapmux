@@ -1,8 +1,8 @@
 import type { Component } from 'solid-js'
 import type { BrowserAgentDirectory, BrowserBindSuggestion } from './BrowserBindMenu'
 import type { PaneRect, Size } from './browserGeometry'
-import type { PickDeliveryMode } from './browserPick'
 import type { BrowserPick, BrowserSourceLocation } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { AgentInputDeliveryMode } from '~/lib/sendAgentInput'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import X from 'lucide-solid/icons/x'
@@ -24,7 +24,7 @@ const GAP_PX = 8
 export interface PickSend {
   agentId: string
   note: string
-  mode: PickDeliveryMode | 'send'
+  mode: AgentInputDeliveryMode | 'send'
 }
 
 /** Why a pick popover cannot bind or send in an archived workspace. */

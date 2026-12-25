@@ -1,24 +1,11 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ProviderPlugin } from '~/components/chat/providers/registry'
 import { create } from '@bufbuild/protobuf'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
-import { AgentInputKind, AgentInputQueueSnapshotSchema, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BrowserPickSchema } from '~/generated/proto/leapmux/v1/browser_pb'
-
-const rpc = vi.hoisted(() => ({
-  enqueueAgentInput: vi.fn(),
-  steerQueuedAgentInput: vi.fn(),
-}))
-
-vi.mock('~/api/workerRpc', () => ({
-  workerAgentInput: {
-    enqueueAgentInput: rpc.enqueueAgentInput,
-    steerQueuedAgentInput: rpc.steerQueuedAgentInput,
-  },
-}))
-
-const { formatPickMessage, pickAttachments, sendPick } = await import('./browserPick')
+import { formatPickMessage, pickAttachments } from './browserPick'
 
 const BLOCK = [
   '```leapmux-browser-pick',
@@ -63,18 +50,10 @@ function pluginWithImages(image: boolean): ProviderPlugin {
   }
 }
 
-function snapshot(init: MessageInitShape<typeof AgentInputQueueSnapshotSchema>) {
-  return create(AgentInputQueueSnapshotSchema, init)
-}
-
 beforeEach(() => {
   __resetProviderRegistryForTest()
   registerProvider(AgentProvider.CLAUDE_CODE, pluginWithImages(true))
   registerProvider(AgentProvider.DEVIN, pluginWithImages(false))
-})
-
-afterEach(() => {
-  vi.clearAllMocks()
 })
 
 describe('formatPickMessage', () => {
@@ -128,227 +107,5 @@ describe('pickAttachments', () => {
   it('keeps a file name of word characters whatever the ref holds', () => {
     expect(pickAttachments(pick({ ref: '../e 1' }), AgentProvider.CLAUDE_CODE)[0]?.filename).toBe('pick-___e_1.png')
     expect(pickAttachments(pick({ ref: '' }), AgentProvider.CLAUDE_CODE)[0]?.filename).toBe('pick-element.png')
-  })
-})
-
-describe('sendPick', () => {
-  const attachment = {
-    filename: 'pick-e42.png',
-    mimeType: 'image/png',
-    data: new Uint8Array([1]),
-  }
-
-  it('enqueues a user message for the explicit agent, and steers nothing in queue mode', async () => {
-    rpc.enqueueAgentInput.mockResolvedValue({
-      snapshot: snapshot({
-        activeTurn: true,
-        items: [
-          { id: 'in-1', canSteer: true },
-        ],
-      }),
-    })
-    const result = await sendPick({
-      agentId: 'agent-2',
-      workerId: 'w-1',
-      message: 'hello',
-      attachments: [attachment],
-      mode: 'queue',
-      inputId: 'in-1',
-    })
-    expect(rpc.enqueueAgentInput).toHaveBeenCalledExactlyOnceWith('w-1', {
-      agentId: 'agent-2',
-      inputId: 'in-1',
-      kind: AgentInputKind.USER_MESSAGE,
-      text: 'hello',
-      attachments: [attachment],
-    })
-    expect(rpc.steerQueuedAgentInput).not.toHaveBeenCalled()
-    expect(result).toEqual({ inputId: 'in-1', steered: false })
-  })
-
-  it('mints a new input id when the caller gives none', async () => {
-    rpc.enqueueAgentInput.mockResolvedValue({
-      snapshot: snapshot({}),
-    })
-    const first = await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'queue',
-    })
-    const second = await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'queue',
-    })
-    expect(first.inputId).not.toBe('')
-    expect(second.inputId).not.toBe(first.inputId)
-    expect(rpc.enqueueAgentInput.mock.calls[0]?.[1]).toMatchObject({ inputId: first.inputId })
-  })
-
-  it('steers the queued item when it reports can_steer', async () => {
-    rpc.enqueueAgentInput.mockResolvedValue({
-      snapshot: snapshot({
-        activeTurn: true,
-        items: [
-          { id: 'other', canSteer: false },
-          { id: 'in-1', canSteer: true },
-        ],
-      }),
-    })
-    rpc.steerQueuedAgentInput.mockResolvedValue({
-      snapshot: snapshot({}),
-    })
-    const result = await sendPick({
-      agentId: 'agent-2',
-      workerId: 'w-1',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-      inputId: 'in-1',
-    })
-    expect(rpc.steerQueuedAgentInput).toHaveBeenCalledExactlyOnceWith('w-1', { agentId: 'agent-2', inputId: 'in-1' })
-    expect(result).toEqual({ inputId: 'in-1', steered: true })
-  })
-
-  it('leaves the pick queued when the queued item reports can_steer false', async () => {
-    rpc.enqueueAgentInput.mockResolvedValue({
-      snapshot: snapshot({
-        activeTurn: true,
-        items: [
-          { id: 'in-1', canSteer: false },
-        ],
-      }),
-    })
-    const result = await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-      inputId: 'in-1',
-    })
-    expect(rpc.steerQueuedAgentInput).not.toHaveBeenCalled()
-    expect(result).toEqual({ inputId: 'in-1', steered: false })
-  })
-
-  it('steers nothing when the queue already delivered the pick, or answered no snapshot', async () => {
-    rpc.enqueueAgentInput.mockResolvedValueOnce({
-      snapshot: snapshot({
-        items: [
-          { id: 'someone-else', canSteer: true },
-        ],
-      }),
-    })
-    rpc.enqueueAgentInput.mockResolvedValueOnce({ snapshot: undefined })
-    const delivered = await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-      inputId: 'in-1',
-    })
-    const unanswered = await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-      inputId: 'in-2',
-    })
-    expect(rpc.steerQueuedAgentInput).not.toHaveBeenCalled()
-    expect(delivered).toEqual({ inputId: 'in-1', steered: false })
-    expect(unanswered).toEqual({ inputId: 'in-2', steered: false })
-  })
-
-  // The Worker's snapshot holds the id that this call minted, so the steer must
-  // find the item by that id, not by one that the caller gave.
-  it('steers the queued item under the id that it minted', async () => {
-    rpc.enqueueAgentInput.mockImplementation(async (_workerId: string, request: { inputId: string }) => ({
-      snapshot: snapshot({
-        activeTurn: true,
-        items: [
-          { id: request.inputId, canSteer: true },
-        ],
-      }),
-    }))
-    rpc.steerQueuedAgentInput.mockResolvedValue({
-      snapshot: snapshot({}),
-    })
-    const result = await sendPick({
-      agentId: 'agent-2',
-      workerId: 'w-1',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-    })
-    const minted = rpc.enqueueAgentInput.mock.calls[0]?.[1].inputId
-    expect(minted).toEqual(expect.any(String))
-    expect(minted).not.toBe('')
-    expect(rpc.steerQueuedAgentInput).toHaveBeenCalledExactlyOnceWith('w-1', { agentId: 'agent-2', inputId: minted })
-    expect(result).toEqual({ inputId: minted, steered: true })
-  })
-
-  // The request holds a read-only list; the RPC receives its own copy.
-  it('sends a copy of the attachments, in their order', async () => {
-    rpc.enqueueAgentInput.mockResolvedValue({
-      snapshot: snapshot({}),
-    })
-    const second = {
-      filename: 'b.png',
-      mimeType: 'image/png',
-      data: new Uint8Array([2]),
-    }
-    const attachments = Object.freeze([attachment, second])
-    await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments,
-      mode: 'queue',
-      inputId: 'in-1',
-    })
-    const sent = rpc.enqueueAgentInput.mock.calls[0]?.[1].attachments
-    expect(sent).toEqual([attachment, second])
-    expect(sent).not.toBe(attachments)
-  })
-
-  it('resolves with the steer error, because the enqueue already holds the pick', async () => {
-    const refusal = new Error('a ZCode steer carries text only, so "pick-e42.png" goes in the next turn')
-    rpc.enqueueAgentInput.mockResolvedValue({
-      snapshot: snapshot({
-        items: [
-          { id: 'in-1', canSteer: true },
-        ],
-      }),
-    })
-    rpc.steerQueuedAgentInput.mockRejectedValue(refusal)
-    const result = await sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-      inputId: 'in-1',
-    })
-    expect(result).toEqual({ inputId: 'in-1', steered: false, steerError: refusal })
-  })
-
-  it('rejects when the enqueue fails, and steers nothing', async () => {
-    const failure = new Error('the channel closed')
-    rpc.enqueueAgentInput.mockRejectedValue(failure)
-    await expect(sendPick({
-      agentId: 'a',
-      workerId: 'w',
-      message: 'm',
-      attachments: [],
-      mode: 'steer',
-    })).rejects.toBe(failure)
-    expect(rpc.enqueueAgentInput).toHaveBeenCalledOnce()
-    expect(rpc.steerQueuedAgentInput).not.toHaveBeenCalled()
   })
 })

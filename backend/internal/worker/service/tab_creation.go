@@ -583,7 +583,10 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			sendInternalError(sender, err.Error())
 			return
 		}
-		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
+		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{
+			TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished(),
+			ScratchId: row.ScratchID, WorkingDir: row.WorkingDir,
+		})
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {

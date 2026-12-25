@@ -42,9 +42,9 @@ function createKeySet() {
  *
  * 1. `FILE` / `BROWSER` checkout roots (`readFileCheckoutRoot`), coalesced per
  *    `(workerId, workingDir)` once the tab payload has hydrated `workingDir`.
- * 2. `AGENT` `optionGroups` (`ListAgents`), loaded lazily only when an agent
- *    composer is visible (`isAgentOnScreen`) and `optionGroups` has not yet
- *    been populated by `AgentOptionGroupsChanged` on `FULL` `WatchEvents`.
+ * 2. `AGENT` `optionGroups` (`ListAgents`), loaded lazily only when something
+ *    on the screen needs them (`needsOptionCatalog`) and `optionGroups` has not
+ *    yet been populated by `AgentOptionGroupsChanged` on `FULL` `WatchEvents`.
  *
  * Agent metadata, terminal metadata, and file/image/artifact/browser payloads
  * are bootstrapped and maintained by `WatchWorkerPrivateEvents` (`M1-24`), so
@@ -66,10 +66,11 @@ export interface UseTabHydratorsOpts {
    */
   onlineWorkerIds?: () => ReadonlySet<string>
   /**
-   * Whether an agent tab is currently visible in a composer (`FULL`).
-   * When provided, lazy `optionGroups` loading runs only for visible agents.
+   * Whether something on the screen needs the option catalog of an agent: its
+   * composer, or an entry of the sidebar that offers its permission presets.
+   * When provided, lazy `optionGroups` loading runs only for these agents.
    */
-  isAgentOnScreen?: (tab: AgentTab) => boolean
+  needsOptionCatalog?: (tab: AgentTab) => boolean
   /**
    * In-flight settings axes for an agent, so a lazy `ListAgents` reply cannot
    * overwrite an optimistic edit the user made while the reply was in flight.
@@ -349,16 +350,16 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
     },
   })
 
-  // Lazy option_groups loader for visible agent composers that have not yet
-  // received optionGroups via FULL WatchEvents OptionGroupsChanged.
+  // Lazy option_groups loader for the agents that need their catalog and have not
+  // yet received optionGroups via FULL WatchEvents OptionGroupsChanged.
   createTabHydration({
     kind: 'batched',
     predicate: tab => tab.type === TabType.AGENT
       && Boolean(tab.workerId)
       && opts.metadata.get(tab.id)?.optionGroups === undefined
       && !optionGroupsResolved.has(hydrationKey(tab))
-      && (opts.isAgentOnScreen
-        ? opts.isAgentOnScreen(tab)
+      && (opts.needsOptionCatalog
+        ? opts.needsOptionCatalog(tab)
         : true),
     fetchBatch: async (workerId, tabs) => {
       const landed = watchTabWrites(opts.metadata, tabs.map(t => t.id))

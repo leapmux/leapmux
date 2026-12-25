@@ -66,12 +66,11 @@ func AppendLayoutEvents(ctx context.Context, events store.LayoutEventStore, owne
 }
 
 // WorkspaceLayoutFact builds a workspace lifecycle layout event fact.
-func WorkspaceLayoutFact(workspaceID, title string, op leapmuxv1.WorkspaceLifecycleOp) *leapmuxv1.LayoutEventFact {
+func WorkspaceLayoutFact(workspaceID string, op leapmuxv1.WorkspaceLifecycleOp) *leapmuxv1.LayoutEventFact {
 	return &leapmuxv1.LayoutEventFact{
 		Event: &leapmuxv1.LayoutEventFact_Workspace{
 			Workspace: &leapmuxv1.LayoutWorkspaceChange{
 				WorkspaceId: workspaceID,
-				Title:       title,
 				Operation:   op,
 			},
 		},

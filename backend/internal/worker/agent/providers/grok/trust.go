@@ -29,10 +29,10 @@ import (
 const (
 	// grokTrustWaitText tells the reader that the trusted configuration loads
 	// when the work of the session ends.
-	grokTrustWaitText = "Grok Build loads the configuration of the trusted workspace, such as its MCP servers, after the running turn and background tasks end."
+	grokTrustWaitText = "Grok Build loads the configuration of the trusted working folder, such as its MCP servers, after the running turn and background tasks end."
 	// grokTrustLoadedText tells the reader that the configuration that
 	// grokTrustWaitText announced loaded.
-	grokTrustLoadedText = "Grok Build loaded the configuration of the trusted workspace."
+	grokTrustLoadedText = "Grok Build loaded the configuration of the trusted working folder."
 )
 
 // trustState follows the repository trust of the current session. Guarded by
@@ -239,5 +239,5 @@ func grokTrustReopenFailure(err error) string {
 	if errors.Is(err, acp.ErrSessionNotResumed) {
 		state = "Restart the agent before sending another message."
 	}
-	return fmt.Sprintf("Grok Build could not load the configuration of the trusted workspace: %v. %s", err, state)
+	return fmt.Sprintf("Grok Build could not load the configuration of the trusted working folder: %v. %s", err, state)
 }

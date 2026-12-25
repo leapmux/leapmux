@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -17,6 +17,7 @@ source_blob: 13437fa780b297a198219b80723246be3756f94d
 | 새 터미널 열기 | `⌘T` | `Ctrl+T` |
 | 어느 탭에서든 바로 쓸 수 있는 셸 열기 또는 닫기 | ``⌃` `` | ``Ctrl+` `` |
 | 응답이 필요한 다음 탭으로 이동하기 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 탭, 파일, 명령 검색하기 | `⇧⌘P` | `Ctrl+Shift+P` |
 | 메시지 보내기(에이전트가 작업하는 동안에도 가능) | `⌘Enter` | `Ctrl+Enter` |
 | 타일을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | `⇧⌘N` / `Ctrl+Shift+N` | 시크릿 창을 엽니다. | 탭을 마우스 오른쪽 버튼으로 클릭하면 나오는 메뉴의 **Reopen Closed Tab** |
 | `Ctrl+PageUp`, `Ctrl+PageDown`(Windows와 Linux) | 브라우저 탭을 전환합니다. | `Ctrl+[`, `Ctrl+]` |
 
+Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽니다. Firefox에서는 `Shift`를 두 번 눌러 [명령 팔레트](#find-anything-with-the-command-palette)를 여세요.
+
 모든 단축키를 사용하려면 다음 방법 중 하나를 선택하세요.
 
 - LeapMux Desktop을 사용하세요.
 - Chrome이나 Edge에서는 브라우저의 메뉴에서 LeapMux를 앱으로 설치하세요. 설치한 앱의 창에서는 브라우저가 이 키를 LeapMux에 전달합니다.
 - [명령에 다른 키를 지정하세요](#change-a-shortcut).
+
+## 명령 팔레트로 무엇이든 찾기 {#find-anything-with-the-command-palette}
+
+명령 팔레트는 열 수 있는 모든 것을 한곳에서 찾는 검색란입니다. `⇧⌘P` / `Ctrl+Shift+P`를 누르거나, `Shift`를 빠르게 두 번 누르세요. 터미널에 포커스가 있을 때도 작동합니다.
+
+몇 글자를 입력하고, `↑`와 `↓`로 항목을 선택한 다음, `Enter`를 누르세요. 명령 팔레트는 다음 항목을 검색합니다.
+
+- 모든 워크스페이스에서 응답을 기다리는 승인 요청과 질문. 항목을 선택하면 탭이 열리고 요청이 표시됩니다. 항목을 선택하는 것만으로 응답이 전송되는 경우는 없습니다.
+- 워크스페이스와 열려 있는 탭. 열 번째 이후의 탭도 찾을 수 있습니다.
+- 활성 브랜치에서 변경된 파일
+- LeapMux의 명령. 항목에는 명령의 단축키도 표시됩니다.
+
+다른 도구가 `Shift`를 두 번 누르는 동작을 사용한다면, **Preferences → Keyboard Shortcuts**를 열고 **Open the command palette with Shift Shift**를 끄세요. 이 설정은 지금 사용하는 기기에만 적용됩니다.
 
 ## 메시지 보내기 {#send-a-message}
 
@@ -82,7 +98,10 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 이 키를 대신 받습니다. |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [탭, 파일, 명령을 검색합니다](#find-anything-with-the-command-palette). `Shift`를 두 번 눌러도 됩니다. |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | 런처를 엽니다. 첫 탭을 열면 워크스페이스가 만들어집니다. |
+| New Scratch Agent | Unbound | Unbound | [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)가 선택된 상태로 런처를 엽니다. |
+| New Scratch Terminal | Unbound | Unbound | 같은 방식으로 터미널용 런처를 엽니다. |
 | 메뉴, 검색, 대화 상자 닫기 | `Esc` | `Esc` | 한 번에 하나씩 닫습니다. 이 키는 바꿀 수 없습니다. |
 
 ### 탭 {#tabs}
@@ -273,7 +292,7 @@ leapmux settings set keybindings '[
 
 | 그룹 | ID |
 | --- | --- |
-| 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal` |
 | 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
 | 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |

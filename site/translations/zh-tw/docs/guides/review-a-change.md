@@ -1,37 +1,47 @@
 ---
 title: "審查變更並傳送評論"
-description: "檢視代理程式所做變更的差異，將個別程式碼行連同評論傳回，查看代理程式的修正結果，然後提交、推送並建立 pull request。"
+description: "查看代理程式在分支上的變更、對個別程式碼行加上評論、以一則訊息傳送所有評論，然後提交、推送並建立 pull request。"
 type: docs
 weight: 2
-source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
+source_blob: 58ee48b97c1760c0676cbc6d7cc28d49961152bf
 ---
 
 本指南說明如何像審查同事的工作一樣審查代理程式的工作：查看差異、對程式碼行加上評論、檢查修正內容，並推送結果。
 
-{{< video-clip src="review-and-fix" alt="變更的差異顯示在聊天旁。審查者在 3 行的行號上向下拖曳，將這些程式碼行連同備註引用到代理程式的 composer 中，代理程式隨後修正比較邏輯，差異也隨著檔案更新。" caption="在行號上向下拖曳，將選取的程式碼行連同備註一起引用，即可看到差異隨著修正同步更新。" >}}
+{{< video-clip src="review-and-fix" alt="變更的差異顯示在聊天旁。審查者在 3 行的行號上向下拖曳，將這些程式碼行連同備註引用到代理程式的 composer 中，代理程式隨後修正比較邏輯，差異也隨著檔案更新。" caption="只有一則評論時的簡便方式：將程式碼行引用到訊息中，即可看到差異隨著修正同步更新。" >}}
 
 ## 開始之前 {#before-you-begin}
 
-- 代理程式已變更 Git 儲存庫中的檔案，並完成其回合。
-- 變更尚未提交。LeapMux 會將檔案與最後一個提交比較，因此已提交的變更不會顯示差異。如果遇到這種情況，請參閱[代理程式已經提交](#the-agent-already-committed)。
+- 代理程式已變更 Git 儲存庫某個分支上的檔案，並完成其回合。無論代理程式是否已提交變更，都可以進行審查。
 
 ## 在應用程式中審查變更 {#review-the-change-in-the-app}
 
 1. 選取代理程式的分頁。右側的 **Files** 區段會顯示該代理程式的資料夾。如果右側邊欄已隱藏，請按 `⇧⌘]` / `Ctrl+Shift+]`。
-2. 選擇 **Changed**。清單會顯示每個已變更的檔案與每個新檔案。
+2. 選擇 **Branch**。清單會顯示與基礎分支（例如 `main`）不同的每個檔案，包括該分支的提交、未提交的變更與新檔案。
 3. 按一下檔案。其差異會在分頁中開啟。若要同時查看聊天，請按一下分頁列上的 **Split Vertically**，然後將檔案的分頁拖曳到新 tile 的分頁列上。
-4. 在要討論的程式碼行的行號上向下拖曳，然後按一下 **Quote**。路徑、行號與程式碼會加入 composer，也就是代理程式的訊息輸入框。
-5. 在引用的程式碼行下方撰寫評論，例如：
+4. 在要討論的程式碼行的行號上向下拖曳，然後按一下小型工具列中的 **Comment**。在檔案下方撰寫評論，然後按一下 **Add Comment**。例如：
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-6. 對其他程式碼行重複步驟 3 到步驟 5。然後按一下 **Send**。
-7. 查看差異。差異會隨檔案更新，因此代理程式一儲存修正內容，您就會看到。
-8. 按一下 **New Terminal**，在同一個資料夾中開啟終端機，然後執行專案的檢查，例如 `npm test`。
+   此評論是草稿，代理程式還不會收到。
+5. 讀完整個檔案之後，啟用差異上方的 **Mark Viewed**。清單隨即會顯示您已檢視的檔案數量。
+6. 對其他檔案重複步驟 3 到步驟 5。
+7. 按一下檔案下方顯示草稿數量的按鈕，例如 **Send 3 Review Comments**。代理程式會收到一則包含所有評論的訊息，每則評論都附有路徑、行號與程式碼。
+8. 查看差異。差異會隨檔案更新，因此代理程式一儲存修正內容，您就會看到。
+9. 如果檔案在您標記之後又有變更，清單中該檔案的 **Viewed** 徽章就會消失。再次開啟該檔案，然後按一下檔案下方的 **Since Last Review**。差異隨即只會顯示您標記之後的變更。
+10. 按一下 **New Terminal**，在同一個資料夾中開啟終端機，然後執行專案的檢查，例如 `npm test`。
 
-重複上述步驟，直到您認可變更為止。
+重複上述步驟，直到您認可變更為止。若要改為自行撰寫一則訊息並附上程式碼行，請按一下 **Quote**，而不是 **Comment**。如需相關說明，請參閱[檔案與差異](/docs/workspace/files-and-diffs/#send-lines-to-an-agent)。
+
+當有 3 個或更多工作空間等待您審查時，左側邊欄會顯示一則通知，例如 **127 unreviewed lines in 4 workspaces**。按一下該通知可查看每個工作空間中尚未審查的行數，選擇一個工作空間即可在 **Branch** 中開啟其已變更檔案的清單。請參閱[查看尚未審查的變更](/docs/workspace/attention/#see-what-you-did-not-review)。
+
+## 選擇基礎分支 {#choose-the-base-branch}
+
+LeapMux 比較分支時，會以該分支從基礎分支分出時的提交作為基準。因此，其他人之後在 `main` 上所做的變更不會顯示。
+
+基礎分支是 `origin` 的預設分支。如果沒有遠端儲存庫，則是 `main` 或 `master`。若要選擇其他分支，請按一下清單上方的文字（例如 **4 changed since main**），然後選取分支。LeapMux 會在此裝置上為此 checkout 保留您的選擇。
 
 ## 提交、推送並建立 pull request {#commit-push-and-open-a-pull-request}
 
@@ -49,29 +59,32 @@ gh pr create --fill
 
 關閉 worktree 的最後一個分頁時，LeapMux 會詢問如何處理資料夾與分支。如需每個選項的說明，請參閱[關閉與刪除 worktree](/docs/workspace/close-and-delete-worktrees/)。
 
-## 代理程式已經提交 {#the-agent-already-committed}
-
-此時 **Changed** 清單沒有任何項目。請在代理程式的資料夾中開啟終端機分頁，並將分支與 `main` 比較：
-
-```sh
-leapmux git diff --base main
-```
-
-輸出也包含尚未提交的變更。傳送評論時，請附上路徑與行號。若要讓下一次變更顯示在 **Changed** 清單中，請告訴代理程式在您審查之前不要提交。
-
 ## 從命令列操作 {#from-the-command-line}
 
-在代理程式的資料夾中開啟 LeapMux 的終端機分頁。查看差異，並列出您的代理程式：
+在代理程式的資料夾中開啟 LeapMux 的終端機分頁。列出分支的檔案，並查看差異。`--base` 用來選取基礎分支：
 
 ```sh
+leapmux git review status --base main
 leapmux git diff --base main
-leapmux agent list
 ```
 
-傳送評論。請將 `rate-limit` 替換為您代理程式的標題。使用 `--wait` 時，命令會在代理程式完成後顯示回答：
+對檔案的第 12 至 14 行撰寫評論，並將另一個檔案標記為已檢視。應用程式與命令列使用相同的評論與標記：
 
 ```sh
-leapmux agent send title:rate-limit "In src/login.js, use a comparison in constant time, and add a test." --wait
+leapmux git review comment create src/login.js:12-14 "Use a comparison in constant time, and add a test."
+leapmux git review mark src/session.js
+```
+
+傳送所有評論。請將 `rate-limit` 替換為您代理程式的標題：
+
+```sh
+leapmux git review send title:rate-limit
+```
+
+如果檔案在您標記之後又有變更，此命令只會顯示之後的變更：
+
+```sh
+leapmux git review diff
 ```
 
 檢查結果、提交變更，然後推送分支：
@@ -86,4 +99,5 @@ leapmux git push
 
 - [取得第二意見](/docs/guides/second-opinion-review/)：在您審查之前，先讓另一個代理程式審查變更。
 - [檔案與差異](/docs/workspace/files-and-diffs/)：已暫存的變更、並排檢視，以及其他檔案類型。
+- [Git 命令](/docs/reference/commands/git-and-files/#leapmux-git-review)：`leapmux git review` 的所有選項。
 - [合併前驗證平行工作](/docs/guides/verify-parallel-work/)：一併檢查多個代理程式的變更。

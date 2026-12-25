@@ -369,8 +369,8 @@ func TestReadAgentOpenMessage_FileStdinAndAttach(t *testing.T) {
 func TestWorkspaceList_FiltersArchivedByDefault(t *testing.T) {
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: "ws-active", Title: "Active"},
-			{Id: "ws-old", Title: "Old"},
+			{Id: "ws-active", SealedMeta: fakeSealedTitle("Active")},
+			{Id: "ws-old", SealedMeta: fakeSealedTitle("Old")},
 		},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{
@@ -479,9 +479,10 @@ func TestResolve_BareTitleAndNameFallback(t *testing.T) {
 		},
 		Workspaces: func(context.Context) ([]*leapmuxv1.Workspace, error) {
 			return []*leapmuxv1.Workspace{
-				{Id: "ws-1111", Title: "Release 1.4"},
+				{Id: "ws-1111", SealedMeta: fakeSealedTitle("Release 1.4")},
 			}, nil
 		},
+		WorkspaceTitles: openFakeTitles,
 		Workers: func(context.Context) ([]*leapmuxv1.Worker, error) {
 			return []*leapmuxv1.Worker{
 				{Id: "wk-1111", Online: true},

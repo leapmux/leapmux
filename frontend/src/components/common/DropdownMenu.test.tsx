@@ -431,6 +431,52 @@ describe('DropdownMenu nested-submenu dismiss', () => {
   })
 })
 
+describe('DropdownMenu activation inside a nested menu', () => {
+  function renderNested(role: 'menuitem' | 'menuitemradio', outer: { as?: 'card', dismissOnClick?: boolean } = {}) {
+    render(() => (
+      <DropdownMenu
+        id="outer-menu"
+        data-testid="outer-popover"
+        {...outer}
+        trigger={triggerProps => <button data-testid="outer-trigger" {...triggerProps}>Open</button>}
+      >
+        <DropdownMenu
+          id="middle-menu"
+          data-testid="middle-popover"
+          trigger={triggerProps => <button data-testid="middle-trigger" {...triggerProps}>More</button>}
+        >
+          <DropdownMenu
+            id="inner-menu"
+            data-testid="inner-popover"
+            trigger={triggerProps => <button data-testid="inner-trigger" {...triggerProps}>Even more</button>}
+          >
+            <button role={role} data-testid="inner-item">Item</button>
+          </DropdownMenu>
+        </DropdownMenu>
+      </DropdownMenu>
+    ))
+    for (const level of ['outer', 'middle', 'inner'])
+      fireEvent.click(screen.getByTestId(`${level}-trigger`))
+    fireEvent.click(screen.getByTestId('inner-item'))
+    return ['outer', 'middle', 'inner'].filter(level => screen.getByTestId(`${level}-popover`).matches(':popover-open'))
+  }
+
+  it('closes every level after a command', () => {
+    expect(renderNested('menuitem')).toEqual([])
+  })
+
+  it('keeps the enclosing menus after a choice, so the user can change another setting', () => {
+    expect(renderNested('menuitemradio')).toEqual(['outer', 'middle'])
+  })
+
+  it.each([
+    ['a card', { as: 'card' }],
+    ['a menu that stays open after a click', { dismissOnClick: false }],
+  ] as const)('leaves %s open that holds the menus', (_label, outer) => {
+    expect(renderNested('menuitem', outer)).toEqual(['outer'])
+  })
+})
+
 describe('DropdownMenu content-click dismiss', () => {
   it('does not dismiss a div popover on a click inside its content', async () => {
     // A `div` popover is a panel of content. Dismissing on a click would make

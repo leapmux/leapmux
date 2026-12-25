@@ -669,7 +669,7 @@ func TestTerminalPS_AllWorkspaceDefaultsTruncationAndQuiet(t *testing.T) {
 		})
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", CreatedBy: "u-spawn", Title: "Alpha"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", CreatedBy: "u-spawn", SealedMeta: fakeSealedTitle("Alpha")}},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: t1}, WorkerId: "worker-A", WorkspaceId: "ws-1"},
 			},

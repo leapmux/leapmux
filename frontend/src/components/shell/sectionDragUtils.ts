@@ -10,6 +10,8 @@ export const SIDEBAR_PARENT_PREFIX = 'sidebar-parent:'
 export const SIDEBAR_TOP_LEVEL_PREFIX = 'sidebar-top-level:'
 export const SIDEBAR_TAB_PREFIX = 'sidebar-tab:'
 export const TABBAR_ZONE_PREFIX = 'tabbar-zone:'
+/** Prefix for the droppable of a workspace row. */
+export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
 
 /** Horizontal tolerance so the indicator still activates over the resize handle. */
 export const X_TOLERANCE = 4
@@ -37,6 +39,34 @@ export interface DroppableLayout {
 export interface Droppable {
   id: string | number
   layout: DroppableLayout
+}
+
+/** Whether a droppable makes a tab the child of a tab, or a tab of the top level. */
+export function isParentZone(id: string): boolean {
+  return id.startsWith(SIDEBAR_PARENT_PREFIX) || id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
+}
+
+/**
+ * Find the row of the sidebar, or the tab bar for a tab of the sidebar, that the pointer is on.
+ *
+ * The distance between two centers cannot decide here. The dragged row is wide, so its center is
+ * far from a pointer that holds its start, and a tab in the tab bar can then be the nearest one.
+ */
+export function findTabDroppableUnderPointer<Drop extends Droppable>(
+  dragId: string,
+  droppables: readonly Drop[],
+  pointer: { x: number, y: number },
+): Drop | null {
+  const under = (matches: (id: string) => boolean) => droppables.find(({ id, layout }) =>
+    matches(String(id))
+    && pointer.x >= layout.left && pointer.x <= layout.right
+    && pointer.y >= layout.top && pointer.y <= layout.bottom)
+  return under(isParentZone)
+    ?? under(id => id.startsWith(WORKSPACE_DROP_PREFIX))
+    ?? (dragId.startsWith(SIDEBAR_TAB_PREFIX)
+      ? under(id => id.startsWith(TABBAR_ZONE_PREFIX))
+      : undefined)
+    ?? null
 }
 
 /**

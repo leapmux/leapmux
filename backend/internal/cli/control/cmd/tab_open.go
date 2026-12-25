@@ -960,6 +960,10 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	scratch := boolFlag(inv, "scratch")
+	if scratch && (inv.Changed("dir") || inv.Changed("start-dir") || setup != nil) {
+		return nil, cli.Usagef("--scratch cannot be combined with --dir, --start-dir or Git setup")
+	}
 	initialCommand, err := initialCommandOf(inv)
 	if err != nil {
 		return nil, err
@@ -982,6 +986,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 			WorkerID:       p.WorkerID,
 			TileID:         p.TileID,
 			WorkingDir:     dir,
+			Scratch:        scratch,
 			Shell:          stringFlag(inv, "shell"),
 			ShellStartDir:  stringFlag(inv, "start-dir"),
 			Title:          stringFlag(inv, "title"),

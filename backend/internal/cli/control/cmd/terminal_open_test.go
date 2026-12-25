@@ -443,3 +443,27 @@ func TestTerminalQuakeGet_MissingQuakeReturnsNotFoundWithStartupHint(t *testing.
 	require.NotEmpty(t, f.Hints)
 	assert.Contains(t, f.Hints[0], `leapmux terminal quake open --dir /src/app`)
 }
+
+func TestTerminalOpen_Scratch(t *testing.T) {
+	for _, transport := range tabOpenTransports {
+		t.Run(transport.name, func(t *testing.T) {
+			hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+			dispatcher := &creationPublicationDispatcher{}
+			hubFlag := transport.start(t, hub, dispatcher)
+			base := append([]string{"terminal", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--json"}, testHubArgs(hubFlag)...)
+
+			runControl(t, append(base, "--scratch")...).ok(t)
+			req := requireOpenTerminalRequest(t, dispatcher.recorded())
+			assert.True(t, req.GetScratch())
+			assert.Empty(t, req.GetWorkingDir(), "the folder of the calling tab must not reach the Worker, which refuses both")
+			assert.Empty(t, req.GetShellStartDir())
+			assert.Nil(t, req.GetGitSetup())
+
+			for _, conflict := range [][]string{{"--dir", "/src"}, {"--start-dir", "/src"}, {"--worktree", "topic"}} {
+				failure := runControl(t, append(append(base, "--scratch"), conflict...)...).requireFailure(t, cli.CodeUsage)
+				assert.Contains(t, failure.Message, "--scratch", conflict)
+			}
+			assert.Len(t, dispatcher.recorded(), 1, "a refused command opens no terminal")
+		})
+	}
+}

@@ -3,7 +3,7 @@ title: "Encontrar um ponto em um chat longo"
 description: "Encontre os seus prompts, os erros e a primeira mensagem nova em um chat longo com o cabeçalho, a estrutura de tópicos, o trilho de rolagem e os atalhos."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 3d67ea2f895d8c462ad28e6a3d4fd191bec24946
 ---
 
 Esta página mostra como encontrar um ponto em um chat longo: um dos seus prompts, um erro ou a primeira mensagem que é nova para você. Tudo isso funciona no chat inteiro, inclusive nas mensagens antigas que o navegador ainda não carregou.
@@ -71,7 +71,7 @@ Arraste o bloco cinza para rolar como em uma barra de rolagem normal.
 
 O LeapMux se lembra de até onde você leu em cada aba de agente. Quando você volta depois de 10 minutos ou mais e há mensagens novas, o cabeçalho mostra o botão **New since** com o horário. Clique nesse botão para ir até a primeira mensagem nova. O **×** ao lado remove a marca.
 
-{{< screenshot src="transcript-read-position" alt="Chat com o botão New since 17:55 no cabeçalho, uma linha verde-azulada no trilho de rolagem e um divisor com o texto New since 17:55 acima do primeiro prompt novo" caption="A mesma marca está no cabeçalho, no chat e no trilho de rolagem." >}}
+{{< screenshot src="transcript-read-position" alt="Chat com um botão no cabeçalho que mostra New since e um horário, uma linha verde-azulada no trilho de rolagem e um divisor com o mesmo texto acima do primeiro prompt novo" caption="A mesma marca está no cabeçalho, no chat e no trilho de rolagem." >}}
 
 Uma linha com o mesmo texto separa as mensagens antigas das novas no chat e na estrutura de tópicos. Um workspace arquivado não mostra essas marcas.
 
@@ -83,4 +83,4 @@ Uma linha com o mesmo texto separa as mensagens antigas das novas no chat e na e
 
 - [Conversar com um agente](/docs/agents/chat/): chamadas de ferramentas, imagens e subagentes no chat.
 - [Artefatos](/docs/workspace/artifacts/): volte de um artefato salvo para a mensagem dele.
-- [Workspaces](/docs/workspace/workspaces/): encontre a aba que precisa de você.
+- [Abas que precisam de você](/docs/workspace/attention/): encontre, em qualquer workspace, o agente que está à sua espera.

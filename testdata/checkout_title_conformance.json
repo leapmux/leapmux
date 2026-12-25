@@ -1,0 +1,21 @@
+{
+  "_readme": "The title of the workspace that gets the tabs of a checkout. The app (frontend/src/lib/workspaceTitle.ts, titleFromCheckout) and `leapmux workspace move-checkout` (backend/internal/cli/control/cmd/workspace_move_checkout.go) must give the same one. defaultBase is the base that the Worker uses when nobody chooses one.",
+  "cases": [
+    { "name": "the default branch of a clone", "repoRoot": "/src/payments-api", "branch": "main", "defaultBase": "origin/main", "title": "payments-api" },
+    { "name": "the default branch without a remote", "repoRoot": "/src/payments-api", "branch": "master", "defaultBase": "master", "title": "payments-api" },
+    { "name": "a default branch with a slash", "repoRoot": "/src/payments-api", "branch": "release/next", "defaultBase": "origin/release/next", "title": "payments-api" },
+    { "name": "another branch", "repoRoot": "/src/payments-api", "branch": "feat/retry-jitter", "defaultBase": "origin/main", "title": "feat/retry-jitter" },
+    { "name": "a branch that only ends like the default one", "repoRoot": "/src/payments-api", "branch": "old/main", "defaultBase": "origin/main", "title": "old/main" },
+    { "name": "a local branch with the prefix of a remote", "repoRoot": "/src/payments-api", "branch": "origin/main", "defaultBase": "origin/main", "title": "origin/main" },
+    { "name": "a detached HEAD", "repoRoot": "/src/payments-api", "branch": "", "defaultBase": "origin/main", "title": "payments-api" },
+    { "name": "a repository without a default base", "repoRoot": "/src/payments-api", "branch": "trunk", "defaultBase": "", "title": "trunk" },
+    { "name": "a detached HEAD without a default base", "repoRoot": "/src/payments-api", "branch": "", "defaultBase": "", "title": "payments-api" },
+    { "name": "a bare repository", "repoRoot": "/srv/git/payments-api.git", "branch": "main", "defaultBase": "main", "title": "payments-api" },
+    { "name": "a bare repository in a hidden folder", "repoRoot": "/src/payments-api/.git", "branch": "main", "defaultBase": "main", "title": "payments-api" },
+    { "name": "a folder on Windows", "repoRoot": "C:\\src\\payments-api\\", "branch": "main", "defaultBase": "origin/main", "title": "payments-api" },
+    { "name": "a branch with characters that no title has", "repoRoot": "/src/payments-api", "branch": "feat/\u200bretry", "defaultBase": "origin/main", "title": "feat/retry" },
+    { "name": "a repository at the root of the disk", "repoRoot": "/", "branch": "main", "defaultBase": "origin/main", "title": "main" },
+    { "name": "a repository at the root of a drive", "repoRoot": "C:\\", "branch": "main", "defaultBase": "origin/main", "title": "main" },
+    { "name": "nothing that says a name", "repoRoot": "/", "branch": "", "defaultBase": "", "title": "New workspace" }
+  ]
+}

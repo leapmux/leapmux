@@ -2,8 +2,8 @@
 title: "Arquivos e diffs"
 description: "Veja o que um agente alterou, compare versões de um arquivo, envie linhas ao agente com um comentário e pré-visualize Markdown, imagens e HTML."
 type: docs
-weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+weight: 8
+source_blob: bd13c10d5de1af76a260e992a79fd6da224aa7ac
 ---
 
 A seção **Files** da barra lateral direita mostra a pasta da aba ativa, na máquina em que essa aba roda. Use-a para ver o que um agente alterou, ler um arquivo e enviar linhas de volta ao agente com um comentário.
@@ -30,15 +30,26 @@ O filtro que você escolhe na parte superior da seção define o que um clique a
 | Filtro | Arquivos na lista | Um clique abre |
 | --- | --- | --- |
 | **All** | Todos os arquivos | O arquivo como está no disco |
+| **Branch** | Arquivos que diferem do branch base: commits, alterações sem commit e arquivos novos | A versão da qual o branch partiu, comparada com o arquivo no disco |
 | **Changed** | Arquivos com qualquer alteração e arquivos novos | `HEAD` comparado com o arquivo no disco |
 | **Staged** | Arquivos com alterações preparadas | `HEAD` comparado com a cópia preparada |
 | **Unstaged** | Arquivos com alterações não preparadas | `HEAD` comparado com o arquivo no disco |
 
-Na aba, **HEAD** mostra a versão do último commit, e **Working** mostra o arquivo no disco.
+Na aba, **Base** mostra a versão da qual o branch partiu, **HEAD** mostra a versão do último commit, e **Working** mostra o arquivo no disco.
 
 Quando um arquivo tem alterações preparadas e não preparadas, mais dois botões aparecem. **vs Working** compara `HEAD` com o arquivo no disco. **vs Staged** compara `HEAD` com a cópia preparada, que é o que o próximo commit contém.
 
-{{< screenshot src="file-browser-split-diff" alt="Diff na visualização Split. A barra de ferramentas acima dele mostra HEAD, Working, Unified, Split, vs Working e vs Staged." caption="Os botões acima de um arquivo definem a versão, o layout e a comparação." >}}
+{{< screenshot src="file-browser-split-diff" alt="Diff na visualização Split. A barra de ferramentas acima dele mostra Base, HEAD, Working, Unified, Split, vs Working, vs Staged e Mark Viewed." caption="Os botões acima de um arquivo definem a versão, o layout e a comparação." >}}
+
+### Tudo o que um branch altera {#everything-that-a-branch-changes}
+
+Escolha **Branch** quando um agente faz commit do próprio trabalho. O texto acima da lista mostra o número de arquivos e o branch base, como **4 changed since main**. Clique nele para [escolher outro branch base](/docs/guides/review-a-change/#choose-the-base-branch).
+
+- **Mark Viewed**, acima de um diff, marca um arquivo que você leu. A marcação vale para o conteúdo que o arquivo tem nesse momento. Depois da próxima alteração, a aba do arquivo mostra **Changed since last review**, e **Since Last Review** mostra somente essa alteração.
+- A lista mostra cada arquivo com o caminho dele dentro do repositório, sem uma árvore de pastas, em uma ordem própria para a revisão: primeiro, os esquemas de banco de dados e as definições de API; depois, os arquivos de build e os arquivos de lock; por fim, o código-fonte, os testes e os documentos. **Tree View** mostra as pastas.
+- **Comment**, na barra de ferramentas de uma seleção, cria um rascunho de comentário sobre as linhas. O botão abaixo do arquivo envia os rascunhos de todos os arquivos em uma única mensagem.
+
+As suas marcações e os seus rascunhos pertencem ao branch. Você os vê em todos os dispositivos, e `leapmux git review` usa os mesmos. Uma alteração feita em outro dispositivo ou na linha de comando aparece imediatamente. Uma revisão precisa de um branch, portanto não é possível marcar um arquivo nem escrever um comentário enquanto o checkout está sem branch (detached HEAD).
 
 ## Enviar linhas a um agente {#send-lines-to-an-agent}
 

@@ -2,8 +2,8 @@
 title: "Terminais"
 description: "Abra um shell em uma aba, mostre o terminal Quake sobre as suas abas com uma tecla, reinicie um shell encerrado e escolha os shells que o LeapMux oferece."
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 Uma aba de terminal roda um shell na mesma máquina que os seus agentes. Esta página mostra como abrir uma aba de terminal, como mostrar um shell sobre as suas abas com uma única tecla e o que acontece quando um shell termina.
@@ -19,7 +19,7 @@ O shell lê seus arquivos de perfil, portanto tem o prompt, os aliases e o `PATH
 
 O terminal é aberto no lugar do launcher. Se você digitou um comando, o shell roda esse comando depois de ler seus arquivos de perfil. O shell permanece aberto quando o comando termina.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher de um terminal com botões para o Worker, o shell, a pasta, o modo do Git e Options, o comando git status -sb, a caixa de seleção Keep Draft e o botão Run in Terminal" caption="Verifique o shell e a pasta acima da caixa do primeiro comando." >}}
+{{< screenshot src="new-terminal-dialog" alt="Launcher de um terminal com botões para o Worker, o shell, a pasta, Scratch, o modo do Git e Options, o comando git status -sb, a caixa de seleção Keep Draft e o botão Run in Terminal" caption="Verifique o shell e a pasta acima da caixa do primeiro comando." >}}
 
 Os botões acima da caixa têm estas funções:
 
@@ -28,6 +28,7 @@ Os botões acima da caixa têm estas funções:
 | Worker | A máquina que roda o shell |
 | Shell | Outro shell, como `bash` |
 | Pasta | A pasta em que o shell é iniciado |
+| **Scratch** | [Uma pasta nova e vazia](/docs/agents/start-an-agent/#work-without-a-project) para o shell |
 | Modo do Git | Outro branch ou [uma worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | Um título ou uma aba pai para uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab) |
 

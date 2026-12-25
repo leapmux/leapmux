@@ -83,6 +83,15 @@ func (ck *CompositeKeypair) P521PrivateKeyBytes() []byte {
 	return ck.p521PrivateKey.Bytes()
 }
 
+// ECDH returns the raw P-521 x-coordinate that the keypair shares with remote. The
+// caller clears it after use. The scalar itself stays inside the keypair.
+func (ck *CompositeKeypair) ECDH(remote *ecdh.PublicKey) ([]byte, error) {
+	if ck == nil || ck.p521PrivateKey == nil {
+		return nil, errors.New("noise: the keypair has no P-521 private key")
+	}
+	return ck.p521PrivateKey.ECDH(remote)
+}
+
 // MlkemPublicKeyBytes returns the ML-KEM-1024 encapsulation key bytes.
 func (ck *CompositeKeypair) MlkemPublicKeyBytes() []byte {
 	return ck.MlkemDecapsulationKey.EncapsulationKey().Bytes()
@@ -871,10 +880,7 @@ func responderHandshake(rnd entropy, compositeKey *CompositeKeypair, workerID st
 
 	offset := modeLen + dhLen
 	ss.mixHash(initiatorEphemeral)
-	if compositeKey.p521PrivateKey == nil {
-		return nil, nil, errors.New("noise: responder has no P-521 private key")
-	}
-	dhES, err := compositeKey.p521PrivateKey.ECDH(initiatorKey)
+	dhES, err := compositeKey.ECDH(initiatorKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("noise: es DH(responder static, initiator ephemeral): %w", err)
 	}

@@ -81,12 +81,17 @@ leapmux daemon worker start
 When you deregister a Worker, the Hub ends everything that runs on it and closes its access immediately. You cannot undo this. The file `worker.db` stays on the machine.
 
 - **In the app:** Open the menu of the Worker in the **Workers** section, and choose **Deregister…**.
+- **On the command line,** for one of your Workers: Run `leapmux worker deregister <worker>`.
 - **On the machine:** Run `leapmux daemon worker stop`, and then `leapmux daemon worker deregister`.
 - **As an administrator,** for the Worker of any user: Run `leapmux admin worker deregister <worker>`.
 
 A Worker that is online deletes its registration and ends. A Worker that is offline does the same at its next connection, if it connects within seven days. After that, the Hub does not know it any more, and the Worker [keeps trying to connect](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) until you stop it.
 
 To remove the background service too, run `leapmux daemon worker disable` on the machine.
+
+The removed Worker still knows the [title key](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) of your workspaces. So the app, `leapmux worker deregister`, and `leapmux ssh remove` create a new title key after the removal. The other two commands do not have the title key. After them, the app creates a new title key when the owner of the Worker opens it the next time.
+
+When a command says that the title key did not change, LeapMux removed the Worker anyway. Import your Recovery Key with `leapmux workspace recovery-key import <file>`, or open the app on a device that shows your titles. Both create the new title key.
 
 Two kinds of Workers are different:
 

@@ -2,8 +2,8 @@
 title: "Artefactos"
 description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
-weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+weight: 11
+source_blob: ed9bbb9ef42da38a298cc83fb51ebbe00423ac3d
 ---
 
 Un **artefacto** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.

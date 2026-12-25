@@ -6,23 +6,40 @@ import "leapmux/v1/access.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/storage.proto";
 
+// Sealed in Workspace.sealed_meta (LMXM). The Hub never sees it.
+message WorkspacePrivateMeta {
+  string title = 1;
+}
+
 // WorkspaceService manages workspace metadata + read-only tab views.
-// Layout / tab mutations live on LayoutService (see layout.proto). The
-// WorkspaceCreated / WorkspaceRenamed / WorkspaceDeleted lifecycle
-// events are broadcast on the `/ws/userevents` WebSocket subscription
+// Layout / tab mutations live on LayoutService (see layout.proto). A change
+// of a workspace reaches each client as a WorkspacesDelta on the
+// `/ws/userevents` WebSocket subscription
 // (see backend/internal/hub/service/ws_userevents.go).
 service WorkspaceService {
   option (leapmux.v1.host) = SERVICE_HOST_HUB;
   rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
+  // ListWorkspaces returns the active workspaces.
   rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
+  // ListArchivedWorkspaces returns the archived workspaces, page by page, in the
+  // order of their positions in the archived section.
+  rpc ListArchivedWorkspaces(ListArchivedWorkspacesRequest) returns (ListArchivedWorkspacesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
+  }
+  // GetWorkspace returns one workspace of the caller, active or archived.
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
-  rpc RenameWorkspace(RenameWorkspaceRequest) returns (RenameWorkspaceResponse) {
+  // UpdateWorkspaceMeta replaces the sealed metadata of a workspace. The Hub refuses the
+  // call with Aborted when the stored revision differs from expected_revision.
+  rpc UpdateWorkspaceMeta(UpdateWorkspaceMetaRequest) returns (UpdateWorkspaceMetaResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
+  rpc SetWorkspacePinned(SetWorkspacePinnedRequest) returns (SetWorkspacePinnedResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
   // MoveWorkspace reorders a workspace or changes its section. The section's
@@ -141,24 +158,26 @@ message LayoutTabPlacement {
   string worker_id = 3;
 }
 
+// It holds no title, because the Hub cannot read one.
 message LayoutWorkspaceChange {
   string workspace_id = 1;
   WorkspaceLifecycleOp operation = 2;
-  string title = 3;
 }
 
 // --- Workspace CRUD ---
 
 message CreateWorkspaceRequest {
-  string title = 1;
-  string section_id = 2;
-  string request_id = 3;
-  string client_id = 4;
-  uint64 client_seq = 5;
+  // The client generates it. A repeated call with this ID returns the same workspace.
+  string workspace_id = 1;
+  bytes sealed_meta = 2;
+  bool pinned = 3;
+  string section_id = 4;
+  string client_id = 5;
+  uint64 client_seq = 6;
 }
 
 message CreateWorkspaceResponse {
-  string workspace_id = 1;
+  Workspace workspace = 1;
 }
 
 message ListWorkspacesRequest {
@@ -168,6 +187,17 @@ message ListWorkspacesRequest {
 
 message ListWorkspacesResponse {
   repeated Workspace workspaces = 1;
+}
+
+message ListArchivedWorkspacesRequest {
+  // Narrow to workspaces whose id starts with this prefix (exact match when a full id).
+  string id_prefix = 1;
+  PageRequest page = 2;
+}
+
+message ListArchivedWorkspacesResponse {
+  repeated Workspace workspaces = 1;
+  PageResponse page = 2;
 }
 
 message GetWorkspaceRequest {
@@ -181,20 +211,35 @@ message GetWorkspaceResponse {
 message Workspace {
   string id = 1;
   string created_by = 2;
-  string title = 3;
-  google.protobuf.Timestamp created_at = 4;
+  bytes sealed_meta = 3; // WorkspacePrivateMeta, sealed with a key that the Hub does not hold.
+  bool pinned = 4;
+  WorkspaceArchiveState archive_state = 5;
+  google.protobuf.Timestamp created_at = 6;
+  uint64 revision = 7; // Increases with each change of sealed_meta.
 }
 
-// --- Workspace Rename & Delete ---
+// --- Workspace Update, Move & Delete ---
 
-message RenameWorkspaceRequest {
+message UpdateWorkspaceMetaRequest {
   string workspace_id = 1;
-  string title = 2;
+  bytes sealed_meta = 2;
+  uint64 expected_revision = 3;
+  string client_id = 4;
+  uint64 client_seq = 5;
+}
+
+message UpdateWorkspaceMetaResponse {
+  Workspace workspace = 1;
+}
+
+message SetWorkspacePinnedRequest {
+  string workspace_id = 1;
+  bool pinned = 2;
   string client_id = 3;
   uint64 client_seq = 4;
 }
 
-message RenameWorkspaceResponse {}
+message SetWorkspacePinnedResponse {}
 
 message MoveWorkspaceRequest {
   string workspace_id = 1;

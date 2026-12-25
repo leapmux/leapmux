@@ -279,7 +279,10 @@ CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
 CREATE TABLE workspaces (
     id            TEXT PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT NOT NULL REFERENCES users(id),
-    title         BLOB NOT NULL,
+    -- LMXM. The Hub cannot open it.
+    sealed_meta   BLOB NOT NULL CHECK (typeof(sealed_meta) = 'blob' AND length(sealed_meta) IN (256, 512, 1024)),
+    revision      BIGINT NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    pinned        INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
     root_node_id  TEXT NOT NULL CHECK (root_node_id <> ''),
     created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     deleted_at    DATETIME,
@@ -291,24 +294,28 @@ CREATE INDEX idx_workspaces_owner_live ON workspaces(owner_user_id) WHERE delete
 CREATE INDEX idx_workspaces_owner_user_id ON workspaces(owner_user_id);
 CREATE INDEX idx_workspaces_deleted_at ON workspaces(deleted_at) WHERE deleted_at IS NOT NULL;
 
-CREATE TABLE workspace_creation_keys (
-    owner_user_id TEXT NOT NULL,
-    request_id TEXT NOT NULL,
-    PRIMARY KEY (owner_user_id, request_id),
-    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+-- The head of the account metadata key of each user. The Hub holds only the
+-- fingerprint of a key. rotation_required is set when a Worker is removed.
+-- first_epoch is the first epoch since the last Start Over.
+CREATE TABLE account_key_heads (
+    user_id           TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    current_epoch     INTEGER NOT NULL CHECK (typeof(current_epoch) = 'integer' AND current_epoch >= 1),
+    key_fingerprint   TEXT NOT NULL CHECK (length(key_fingerprint) = 64),
+    first_epoch       INTEGER NOT NULL CHECK (typeof(first_epoch) = 'integer' AND first_epoch BETWEEN 1 AND current_epoch),
+    rotation_required INTEGER NOT NULL DEFAULT 0 CHECK (rotation_required IN (0, 1))
 );
 
-CREATE TABLE workspace_creation_requests (
-    owner_user_id TEXT NOT NULL,
-    request_id TEXT NOT NULL,
-    workspace_id TEXT NOT NULL,
-    section_id TEXT NOT NULL,
-    original_title BLOB NOT NULL,
-    PRIMARY KEY (owner_user_id, request_id),
-    FOREIGN KEY (owner_user_id, request_id) REFERENCES workspace_creation_keys(owner_user_id, request_id) ON DELETE CASCADE,
-    FOREIGN KEY (workspace_id, owner_user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+-- One sealed keyring for each Worker and epoch. An offline Worker still gets the
+-- envelope of an earlier line of keys after a Start Over.
+CREATE TABLE worker_sealed_account_keys (
+    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    worker_id      TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    epoch          INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch >= 1),
+    -- LMXS. The Hub cannot open it.
+    sealed_keyring BLOB NOT NULL CHECK (typeof(sealed_keyring) = 'blob' AND length(sealed_keyring) BETWEEN 1722 AND 65536),
+    PRIMARY KEY (user_id, worker_id, epoch)
 );
-CREATE INDEX idx_workspace_creation_requests_workspace ON workspace_creation_requests(workspace_id, owner_user_id);
+CREATE INDEX idx_worker_sealed_account_keys_worker ON worker_sealed_account_keys(worker_id);
 
 CREATE TABLE checkout_pin_reservations (
     pin_id TEXT PRIMARY KEY,
@@ -404,10 +411,10 @@ CREATE TABLE layout_tabs (
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     -- TabDisplayMode ordinal (1..3, FILE only).
     display_mode       INTEGER CHECK (display_mode IS NULL OR typeof(display_mode) = 'integer') CHECK (display_mode BETWEEN 1 AND 3),
-    -- TabFileViewMode ordinal (1..5, FILE only).
-    file_view_mode     INTEGER CHECK (file_view_mode IS NULL OR typeof(file_view_mode) = 'integer') CHECK (file_view_mode BETWEEN 1 AND 5),
-    -- TabFileDiffBase ordinal (1..2, FILE only).
-    file_diff_base     INTEGER CHECK (file_diff_base IS NULL OR typeof(file_diff_base) = 'integer') CHECK (file_diff_base BETWEEN 1 AND 2),
+    -- TabFileViewMode ordinal (1..6, FILE only).
+    file_view_mode     INTEGER CHECK (file_view_mode IS NULL OR typeof(file_view_mode) = 'integer') CHECK (file_view_mode BETWEEN 1 AND 6),
+    -- TabFileDiffBase ordinal (1..4, FILE only).
+    file_diff_base     INTEGER CHECK (file_diff_base IS NULL OR typeof(file_diff_base) = 'integer') CHECK (file_diff_base BETWEEN 1 AND 4),
     -- TabArtifactViewMode ordinal (1..4, ARTIFACT only).
     artifact_view_mode INTEGER CHECK (artifact_view_mode IS NULL OR typeof(artifact_view_mode) = 'integer') CHECK (artifact_view_mode BETWEEN 1 AND 4),
     PRIMARY KEY (user_id, tab_id),
@@ -925,8 +932,8 @@ DROP TABLE IF EXISTS user_command_receipts;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS checkout_pin_reservations;
-DROP TABLE IF EXISTS workspace_creation_requests;
-DROP TABLE IF EXISTS workspace_creation_keys;
+DROP TABLE IF EXISTS worker_sealed_account_keys;
+DROP TABLE IF EXISTS account_key_heads;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;

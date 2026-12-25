@@ -72,6 +72,23 @@ func (s *WorkerConnectorService) CheckArtifactViewerRevocations(
 	}, nil
 }
 
+// GetMySealedAccountKey returns every keyring that a client of the owner sealed to the
+// calling Worker, the oldest epoch first. The Worker cannot ask for the envelopes of
+// another Worker, because its token identifies it.
+func (s *WorkerConnectorService) GetMySealedAccountKey(ctx context.Context, _ *leapmuxv1.GetMySealedAccountKeyRequest) (*leapmuxv1.GetMySealedAccountKeyResponse, error) {
+	worker, owner, err := s.authenticateWorkerOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	envelopes, err := s.store.AccountKeys().ListEnvelopes(ctx, owner, worker.ID)
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	return &leapmuxv1.GetMySealedAccountKeyResponse{
+		SealedKeyrings: store.MapSlice(envelopes, func(e store.WorkerSealedAccountKey) []byte { return e.SealedKeyring }),
+	}, nil
+}
+
 func (s *WorkerConnectorService) CheckTabRetirement(ctx context.Context, request *leapmuxv1.CheckTabRetirementRequest) (*leapmuxv1.CheckTabRetirementResponse, error) {
 	worker, owner, err := s.authenticateWorkerOwner(ctx)
 	if err != nil {

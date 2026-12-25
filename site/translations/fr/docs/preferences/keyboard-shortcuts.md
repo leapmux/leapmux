@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -17,6 +17,7 @@ Cette page répertorie les raccourcis clavier de LeapMux et explique comment les
 | Ouvrir un nouveau terminal | `⌘T` | `Ctrl+T` |
 | Ouvrir ou fermer un shell rapide par-dessus n’importe quel onglet | ``⌃` `` | ``Ctrl+` `` |
 | Passer au prochain onglet qui requiert votre attention | `⇧⌘A` | `Ctrl+Shift+A` |
+| Rechercher des onglets, des fichiers et des commandes | `⇧⌘P` | `Ctrl+Shift+P` |
 | Envoyer un message, même pendant que l’agent travaille | `⌘Enter` | `Ctrl+Enter` |
 | Diviser la tuile en deux colonnes | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ Lorsque vous utilisez LeapMux dans un navigateur web, celui-ci traite lui-même 
 | `⇧⌘N` / `Ctrl+Shift+N` | Ouvre une fenêtre privée | **Reopen Closed Tab** dans le menu contextuel d’un onglet |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows et Linux) | Change d’onglet dans le navigateur | `Ctrl+[`, `Ctrl+]` |
 
+Firefox se réserve aussi `⇧⌘P` / `Ctrl+Shift+P`, qui ouvre une fenêtre privée. Dans Firefox, appuyez deux fois sur `Shift` pour ouvrir la [palette de commandes](#find-anything-with-the-command-palette).
+
 Pour disposer de tous les raccourcis, choisissez l’une des solutions suivantes :
 
 - Utilisez LeapMux Desktop.
 - Dans Chrome ou Edge, installez LeapMux en tant qu’application depuis le menu du navigateur. Le navigateur transmet ces raccourcis à LeapMux dans la fenêtre d’une application installée.
 - [Attribuez un autre raccourci à la commande](#change-a-shortcut).
+
+## Tout trouver avec la palette de commandes {#find-anything-with-the-command-palette}
+
+La palette de commandes est un champ de recherche unique pour tout ce que vous pouvez ouvrir. Appuyez sur `⇧⌘P` / `Ctrl+Shift+P`, ou appuyez rapidement deux fois sur `Shift`. Ces raccourcis fonctionnent aussi lorsqu’un terminal a le focus.
+
+Saisissez quelques lettres, sélectionnez un résultat avec `↑` et `↓`, puis appuyez sur `Enter`. La palette recherche parmi les éléments suivants :
+
+- Les demandes d’approbation et les questions qui attendent votre réponse, dans tous les espaces de travail. Un tel résultat ouvre l’onglet et affiche la demande, sans jamais y répondre.
+- Vos espaces de travail et vos onglets ouverts, y compris les onglets au-delà du neuvième.
+- Les fichiers que la branche active modifie.
+- Les commandes de LeapMux. Le résultat affiche aussi le raccourci de la commande.
+
+Si un autre outil utilise un double appui sur `Shift`, ouvrez **Preferences → Keyboard Shortcuts** et désactivez **Open the command palette with Shift Shift**. Ce changement ne concerne que l’appareil que vous utilisez.
 
 ## Envoyer un message {#send-a-message}
 
@@ -82,7 +98,10 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Sous Windows et Linux, un terminal qui a le focus reçoit ce raccourci à la place. |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Recherche des onglets, des fichiers et des commandes](#find-anything-with-the-command-palette). Un double appui sur `Shift` a le même effet. |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Ouvre le lanceur. Le premier onglet crée l’espace de travail. |
+| New Scratch Agent | Unbound | Unbound | Ouvre le lanceur avec un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
+| New Scratch Terminal | Unbound | Unbound | Fait de même pour un terminal. |
 | Fermer un menu, une recherche ou une boîte de dialogue | `Esc` | `Esc` | Ferme un seul de ces éléments à la fois. Vous ne pouvez pas modifier cette touche. |
 
 ### Onglets {#tabs}
@@ -273,7 +292,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 
 | Groupe | ID |
 | --- | --- |
-| Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal` |
 | Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |

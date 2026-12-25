@@ -2,7 +2,7 @@
 title: "Files and Diffs"
 description: "See what an agent changed, compare versions of a file, send lines back to the agent with a comment, and preview Markdown, images, and HTML."
 type: docs
-weight: 7
+weight: 8
 ---
 
 The **Files** section of the right sidebar shows the folder of the active tab, on the machine where that tab runs. Use it to see what an agent changed, to read a file, and to send lines back to the agent with a comment.
@@ -33,11 +33,12 @@ The filter that you choose at the top of the section sets what a click opens:
 | Filter | Files in the list | A click opens |
 | --- | --- | --- |
 | **All** | Every file | The file as it is on disk |
+| **Branch** | Files that differ from the base branch: commits, changes without a commit, and new files | The version that the branch started from, compared with the file on disk |
 | **Changed** | Files with any change, and new files | `HEAD` compared with the file on disk |
 | **Staged** | Files with staged changes | `HEAD` compared with the staged copy |
 | **Unstaged** | Files with changes that are not staged | `HEAD` compared with the file on disk |
 
-In the tab, **HEAD** shows the last committed version, and **Working** shows the file on disk.
+In the tab, **Base** shows the version that the branch started from, **HEAD** shows the last committed version, and **Working** shows the file on disk.
 
 {{< tip-of-the-day >}}
 When a file has staged and unstaged changes, choose vs Staged in the diff to see exactly what the next commit holds.
@@ -45,7 +46,21 @@ When a file has staged and unstaged changes, choose vs Staged in the diff to see
 
 When a file has both staged and unstaged changes, two more buttons appear. **vs Working** compares `HEAD` with the file on disk. **vs Staged** compares `HEAD` with the staged copy, which is what the next commit holds.
 
-{{< screenshot src="file-browser-split-diff" alt="A diff in the Split view. The toolbar above it shows HEAD, Working, Unified, Split, vs Working, and vs Staged." caption="The buttons above a file choose the version, the layout, and the comparison." >}}
+{{< screenshot src="file-browser-split-diff" alt="A diff in the Split view. The toolbar above it shows Base, HEAD, Working, Unified, Split, vs Working, vs Staged, and Mark Viewed." caption="The buttons above a file choose the version, the layout, and the comparison." >}}
+
+### Everything that a branch changes
+
+{{< tip-of-the-day >}}
+Choose Branch in the Files section to see the commits of an agent and its changes without a commit in one list.
+{{< /tip-of-the-day >}}
+
+Choose **Branch** when an agent commits its work. The text above the list shows the number of files and the base branch, such as **4 changed since main**. Click it to [choose another base branch](/docs/guides/review-a-change/#choose-the-base-branch).
+
+- **Mark Viewed** above a diff marks a file that you read. The mark holds for the content that the file has now. After the next change, the tab of the file says **Changed since last review**, and **Since Last Review** shows only that change.
+- The list shows each file with its path in the repository, without a folder tree, in an order for a review: first database schemas and API definitions, then build files and lock files, then source code, tests, and documents. **Tree View** shows the folders.
+- **Comment** in the toolbar of a selection writes a draft comment on the lines. The button below the file sends the drafts of all files in one message.
+
+Your marks and your drafts belong to the branch. You see them on every device, and `leapmux git review` uses the same ones. A change on another device or on the command line shows immediately. A review needs a branch, so you cannot mark a file or write a comment while the checkout has a detached HEAD.
 
 ## Send lines to an agent
 

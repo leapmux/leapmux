@@ -90,8 +90,17 @@ func (svc *Service) handleGetGitDiff(ctx context.Context, _ channel.Caller, r *l
 	if r.GetStaged() {
 		args = append(args, "--cached")
 	}
-	if baseRef != "" {
+	switch {
+	case baseRef == "":
+	case r.GetExactBase():
 		args = append(args, baseRef)
+	default:
+		base, err := resolveMergeBase(ctx, dirPath, baseRef)
+		if err != nil {
+			sendGitBaseError(sender, err)
+			return
+		}
+		args = append(args, base.oid)
 	}
 	args = append(args, "--")
 	args = append(args, filePaths...)

@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 5e70dbfbc38040caad01c81cfff0505b9691e1d7
+source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -38,7 +38,7 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Ihren Benutzernamen, Ihren Anzeigenamen, Ihre E-Mail-Adresse und den Hash Ihres Passworts | Ihre Chats mit Agents: Prompts, Antworten, Tool-Aufrufe und deren Ergebnisse |
 | Ihre Anmeldungen: den Zeitpunkt, die IP-Adresse und den Browser oder die App | Was Sie in ein Terminal eingeben, und dessen Ausgabe |
 | Ihre Passkeys (öffentlicher Teil), verknüpfte Anmeldeanbieter, verbundene Apps und deren Berechtigungen | Den Inhalt von Dateien und Diffs |
-| Die Titel Ihrer Workspaces | Die Titel von Tabs sowie die Namen, Pfade und Branches Ihrer Repositorys |
+| Welche von drei Größen der verschlüsselte Titel jedes Workspaces hat | Die Titel von Workspaces und Tabs sowie die Namen, Pfade und Branches Ihrer Repositorys |
 | Ihr Layout: den Typ, die Position und den Worker jedes Tabs sowie die Größe von Kacheln und Fenstern | Die Seiten in Ihren Browser-Tabs |
 | Welche Ansicht ein Datei-Tab oder ein Artefakt-Tab zeigt, zum Beispiel einen Diff | Ihre Artefakte und deren Titel |
 | Ihre Worker: ID, öffentliche Schlüssel, IP-Adresse, Online-Status und Zeitpunkt der letzten Verbindung | Den Namen, den Hostnamen und das Betriebssystem eines Workers |
@@ -46,7 +46,16 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Ihre Kontoeinstellungen und welcher Ihrer Clients aktiv ist | Ihren Tokenverbrauch und Ihre Kosten |
 | Den Zeitpunkt und die Größe jeder verschlüsselten Nachricht | Den Inhalt verschlüsselter Nachrichten |
 
-Die Titel von Workspaces können mehr verraten, als Sie erwarten. Schreiben Sie kein Secret und keinen Namen eines vertraulichen Projekts in einen Titel.
+### Wie LeapMux die Titel von Workspaces schützt {#how-leapmux-protects-workspace-titles}
+
+Der Hub speichert die Titel Ihrer Workspaces, weil jedes Ihrer Geräte sie benötigt. Ihre Geräte verschlüsseln jeden Titel, bevor sie ihn senden. Den Titelschlüssel bewahren Ihre Geräte und Ihre Worker auf, und der Hub erhält nur den verschlüsselten Titel. Ein verschlüsselter Titel ist immer 256, 512 oder 1.024 Byte groß. Der Hub erfährt daher nur, welche dieser drei Größen ein Titel benötigt.
+
+Der Schlüssel schützt die Titel vor einem Hub, der seinen Arbeitsspeicher, seine Datenbank und seinen Datenverkehr liest. Dieser Schutz hat zwei Grenzen:
+
+- **Ein Hub, der gegen Sie arbeitet, kann an die Titel gelangen.** Er kann Ihrer App einen falschen Schlüssel geben, der angeblich zu einem Worker gehört, den die App noch nie gesehen hat. Die App sendet den Titelschlüssel dann an den Hub statt an den Worker. Der Hub kann auch einem Worker einen Titelschlüssel geben, den der Hub selbst erstellt hat. Ein neues Gerät, das diesen Schlüssel vom Worker erhält, verschlüsselt Titel dann in einer Form, die der Hub lesen kann.
+- **Ein Worker, den Sie entfernt haben, behält den alten Titelschlüssel.** Nach dem Entfernen erstellt eines Ihrer Geräte einen neuen Titelschlüssel. Titel, die Sie von da an schreiben, kann der entfernte Worker nicht lesen. Ältere Titel, die er gespeichert hat, kann er weiterhin lesen.
+
+Der Abschnitt [Ihren Recovery Key speichern](/docs/preferences/account/#save-your-recovery-key) zeigt, wie Sie eine Kopie des Titelschlüssels aufbewahren.
 
 ## Wovor die Verschlüsselung Sie nicht schützt {#what-the-encryption-does-not-protect-you-from}
 
@@ -75,7 +84,7 @@ Der Schlüssel hat Grenzen:
 Ein Agent ist ein Programm auf dem Rechner des Workers. Er läuft unter dem Betriebssystemkonto des Workers:
 
 - Er kann jede Datei dieses Kontos lesen und ändern, auch außerhalb der Ordner, die Sie ausgewählt haben. Die [Berechtigungen](/docs/agents/permissions/) bestimmen, wann er Sie vorher fragt.
-- Er kann die Zugangsdaten dieses Kontos lesen: SSH-Schlüssel, Git-Token, die Schlüsseldatei des Workers und die gespeicherte Anmeldung des Befehls `leapmux`.
+- Er kann die Zugangsdaten dieses Kontos lesen: SSH-Schlüssel, Git-Token, die Schlüsseldatei des Workers, den Titelschlüssel Ihrer Workspaces und die gespeicherte Anmeldung des Befehls `leapmux`.
 - Er kann zu `root` werden, wenn dieses Konto `sudo` ohne Passwort verwenden kann oder zur Gruppe `docker` gehört.
 - Im [Solo-Modus](#solo-mode) kann er sich außerdem ohne Anmeldung mit dem lokalen Socket von LeapMux verbinden und ist dann ein Administrator.
 
@@ -93,7 +102,7 @@ Der erste Befehl sorgt dafür, dass `sudo` ein zuvor eingegebenes Passwort vergi
 In einem Agent- oder Terminal-Tab benötigt der Befehl `leapmux` keine Anmeldung. Der Worker besitzt ein einziges Delegierungstoken für alle seine Tabs und verwendet es für diese Befehle. Dieses Token handelt für den Besitzer des Workers:
 
 - **Es erreicht** alle Workspaces des Besitzers sowie die Agents, Terminals, Dateien und Browser-Tabs auf **jedem** Worker des Besitzers.
-- **Es kann Folgendes nicht:** den Hub verwalten, das Passwort oder das Profil des Kontos ändern, einen Worker registrieren oder abmelden, Entwicklertools einrichten oder einen Workspace erstellen, umbenennen, archivieren oder löschen.
+- **Es kann Folgendes nicht:** den Hub verwalten, das Passwort oder das Profil des Kontos ändern, einen Worker registrieren oder abmelden, Entwicklertools einrichten oder einen Workspace erstellen, umbenennen, archivieren oder löschen. Auch den Schlüssel für die Titel Ihrer Workspaces kann es nicht lesen.
 - **Es erlaubt keinem Agent, über seine eigenen Berechtigungen zu entscheiden.** Ein Agent kann seine eigenen Anfragen nicht beantworten, seine Berechtigungen nicht ändern und sich selbst keinen Slash-Befehl senden, den sein Anbieter ausführt. Auch Terminals und Agents, die er geöffnet hat, können dies auf keinem Worker für ihn tun. Ein Agent kann jedoch für jeden Agent entscheiden, außer für die Agents, die ihn direkt oder über einen anderen Agent geöffnet haben: Er kann die Anfragen eines Agents beantworten, den er geöffnet hat, und dessen Berechtigungen ändern. Dasselbe kann er bei einem Agent tun, den Sie selbst geöffnet haben.
 - **Es erlaubt einem Agent, einen anderen Agent mit weiter reichenden Berechtigungen als seinen eigenen zu öffnen,** zum Beispiel mit **Bypass permissions**. Die Genehmigungsanfrage für den Befehl `leapmux` ist Ihre einzige Gelegenheit, dies abzulehnen. Wählen Sie deshalb keine Berechtigung aus, mit der jeder `leapmux`-Befehl ohne Rückfrage läuft.
 - **Es wird ungültig,** wenn der letzte Agent oder das letzte Terminal auf dem Worker geschlossen wird, oder {{< duration access-token >}}, nachdem der Worker es zuletzt erneuert hat. Nachdem Sie diesen Worker abgemeldet haben, erreicht das Token keinen anderen Worker, und niemand kann es erneuern.

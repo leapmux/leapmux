@@ -28,13 +28,12 @@ package audit
 // unexported, and taking a bare `userID string`. They are the sites where
 // getting it wrong is worst: see the eviction-polarity block below.
 var identityComparisonSites = map[string]string{
-	"internal/hub/service.(*WorkspaceService).RenameWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
-	"internal/hub/service.(*WorkspaceService).MoveWorkspace":   "TestWorkspaceMutationRefusesZeroOwner",
-	"internal/hub/service.(*WorkspaceService).replayCreation":  "TestWorkspaceMutationRefusesZeroOwner",
 	"internal/worker/service.(*Service).prepareCheckoutPin":    "TestPrivateLocationRefusesZeroOwner",
 	"internal/worker/service.(*Service).ReconcileCheckoutPins": "TestPrivateLocationRefusesZeroOwner",
 	// Recovery accepts only a nonzero row owner matching the delivered Worker identity.
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
+	// The Worker keeps the account keys only for the owner whose token read them.
+	"internal/worker/service.(*Service).syncAccountKeyring": "TestAccountKeyringRefusesAnOwnerChangeDuringTheRead",
 	// Browser call cancellation requires a matching, nonzero owner.
 	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
 	// The interactive-input fast path validates the cached row owner before it
@@ -54,9 +53,12 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.issuedByAnotherPerson": "TestIssuedByAnotherPerson_BlankIdKeepsTheAlarm",
 	// The package's other resource-ownership predicate.
 	"internal/hub/service.requireOwnedSection": "TestMoveSectionDeniesZeroCallerOnBlankOwnedSection",
-	// Deletion locks the workspace row for the artifact viewer revocation and
-	// checks its owner inside that lock, so it does not use the loader above.
-	"internal/hub/service.(*WorkspaceService).DeleteWorkspace": "TestDeleteWorkspaceRefusesZeroAndForeignCallers",
+	// Every change of a workspace locks its row and checks the owner inside that lock,
+	// so it does not use the loader above. TestDeleteWorkspaceRefusesZeroAndForeignCallers
+	// pins the same denial for the deletion.
+	"internal/hub/service.lockOwnedWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
+	// A repeated create returns the workspace of the first call only to its owner.
+	"internal/hub/service.(*WorkspaceService).createdWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
 	// Decides whether a request may see one registered app. A PRIVATE app is
 	// visible to its owner alone, so a zero caller must resolve none: an
 	// unauthenticated stage (the device-code first hop) reaches hub-wide apps

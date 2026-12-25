@@ -1170,11 +1170,12 @@ describe('PreferencesDialog load failure', () => {
 
     // The browser-only row of this group survives; its two account rows do
     // not, and Appearance holds account rows ONLY, so that group drops out.
+    // Keyboard shortcuts keeps its group for the setting of the command palette.
     expect(screen.getByText('Desktop notifications')).toBeTruthy()
     expect(screen.queryByText('Turn-end sound')).toBeNull()
     expect(screen.queryByText('Turn-end volume')).toBeNull()
     expect(screen.queryByTestId('preferences-nav-appearance')).toBeNull()
-    expect(screen.queryByTestId('preferences-nav-shortcuts')).toBeNull()
+    expect(screen.queryByTestId('preferences-nav-shortcuts')).not.toBeNull()
   })
 
   // The context loads once, at PROVIDER mount. A load that failed with no

@@ -3,7 +3,7 @@ title: "Questions fréquentes"
 description: "Des réponses courtes sur LeapMux : coût, abonnements, télémétrie, ordinateurs et agents pris en charge, worktrees, téléphones, autres machines et données."
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 Cette page donne des réponses courtes aux questions courantes. Chaque réponse renvoie à la page qui donne les détails.
@@ -86,7 +86,7 @@ Un nouveau worktree ne contient que les fichiers que vous avez validés dans un 
 
 ### Comment envoyer à l’agent des commentaires sur une modification ? {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-Ouvrez le diff, sélectionnez les lignes et citez-les dans votre message avec une remarque. La page [Relire une modification et envoyer des commentaires](/docs/guides/review-a-change/) décrit chaque étape.
+Ouvrez le diff, sélectionnez les lignes, cliquez sur **Comment** et écrivez votre commentaire. Un seul bouton envoie tous vos commentaires à l’agent. La page [Relire une modification et envoyer des commentaires](/docs/guides/review-a-change/) décrit chaque étape.
 
 ### Comment montrer à l’agent un bouton qui ne fonctionne pas ? {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ LeapMux n’a pas de fonctionnalité de pull request. Demandez à l’agent de l
 
 ### Comment savoir qu’un agent a besoin de moi ? {#how-do-i-know-that-an-agent-needs-me}
 
-La barre latérale gauche répertorie chaque onglet qui vous attend, et `⇧⌘A` / `Ctrl+Shift+A` vous amène au suivant. LeapMux émet aussi un son lorsqu’un agent termine son tour ou vous pose une question. Il n’envoie aucune notification push sur téléphone. Consultez la page [Espaces de travail](/docs/workspace/workspaces/#see-which-tabs-need-you).
+La barre latérale gauche répertorie chaque onglet qui vous attend, et `⇧⌘A` / `Ctrl+Shift+A` vous amène au suivant. LeapMux émet aussi un son lorsqu’un agent termine son tour ou vous pose une question. Il n’envoie aucune notification push sur téléphone. Consultez la page [Onglets qui ont besoin de vous](/docs/workspace/attention/).
 
 ### Comment supprimer les anciens worktrees qui remplissent mon disque ? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

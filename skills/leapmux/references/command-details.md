@@ -49,7 +49,7 @@ Your tab gives each command its own credentials. They do not cover everything:
 
 - **Account and Workers:** `settings`, `auth`, `worker key`, `worker email-instructions`, `worker rename`, `worker deregister`, and `artifact close-view` do not use these credentials. They need `leapmux auth login` from the user, or LeapMux in solo mode on the same machine.
 - **SSH hosts:** in a tab, only `ssh list` and `ssh get` work.
-- **Workspaces:** a tab cannot create, rename, archive, or delete a workspace.
+- **Workspaces:** a tab cannot create, rename, pin, archive, or delete a workspace. It also cannot run `workspace move-checkout`, `workspace recovery-key`, or `workspace scratch delete`.
 - **Administration:** `admin` commands never run in a tab.
 
 Do not unset `$LEAPMUX_CONTROL_SOCK` to run one of them. Ask the user to run it in a shell outside LeapMux.
@@ -144,6 +144,19 @@ leapmux git commit -a -m "Fix the timeout"
 leapmux worktree create feat/cli
 leapmux worktree list
 ```
+
+`leapmux git review` is the branch review of the user, and the app shows the same marks and comments. You can read it, but you cannot change it:
+
+```sh
+leapmux git review status --base main
+leapmux git review diff
+leapmux git review comment list
+```
+
+- `status` lists each file that differs from the base branch, and whether the user viewed it.
+- `diff` shows what changed in a file after the user viewed it.
+- `comment list` shows the comments that the user did not send yet. Do not act on them before the user sends them.
+- `mark`, `unmark`, `comment create`, `comment delete`, and `send` belong to the user. The Worker refuses them from an agent.
 
 A new worktree is at `<parent>/<repository>-worktrees/<branch>`, beside the main checkout. `leapmux worktree remove` refuses a worktree with an open tab and a locked worktree, also with `--force`. Close the tab first, or run `git worktree unlock`.
 

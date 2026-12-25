@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: b87a56af622fc20322b6bd5f5bd60eea4f9d5f31
 ---
 
 一個工作空間包含一項工作的所有分頁：您的代理程式、終端機、檔案與網頁。本區段的頁面說明您每天工作時使用的視窗。
@@ -14,6 +14,7 @@ source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
   {{< card link="/docs/workspace/workspaces/" title="管理工作空間" icon="collection" subtitle="建立工作空間、尋找分頁，以及封存或刪除舊的工作。" >}}
   {{< card link="/docs/workspace/open-a-tab/" title="開啟分頁" icon="document-add" subtitle="在正確的資料夾中開啟代理程式、終端機或網頁。" >}}
   {{< card link="/docs/workspace/tabs/" title="分頁" icon="document-duplicate" subtitle="切換、關閉、重新開啟與移動分頁。" >}}
+  {{< card link="/docs/workspace/attention/" title="需要您處理的分頁" icon="bell" subtitle="找到等待您的代理程式，然後回應或暫時隱藏。" >}}
   {{< card link="/docs/workspace/layout/" title="Tile 與浮動視窗" icon="view-grid" subtitle="同時顯示多個分頁。" >}}
   {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktree 與分支" icon="code" subtitle="為每個代理程式提供專屬的儲存庫副本，並推送其工作成果。" >}}
   {{< card link="/docs/workspace/close-and-delete-worktrees/" title="關閉與刪除 worktree" icon="trash" subtitle="關閉分頁時保留或刪除工作成果，並清理舊的 worktree。" >}}

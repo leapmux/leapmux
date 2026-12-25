@@ -1365,6 +1365,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerCheckoutPinHandlers(d, svc)
 	registerScratchHandlers(d, svc)
+	registerAccountKeyringHandlers(d, svc)
 
 	// GetTabPayload is a synchronous read-only handler: the response is
 	// the only side effect, so the inbound dispatcher ctx is threaded

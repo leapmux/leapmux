@@ -378,6 +378,7 @@ type sshGatewayHarness struct {
 	onExtendKey    func(ctx context.Context, req *leapmuxv1.ExtendRegistrationKeyRequest) (*leapmuxv1.ExtendRegistrationKeyResponse, error)
 	onRevokeKey    func(ctx context.Context, req *leapmuxv1.RevokeRegistrationKeyRequest) (*leapmuxv1.RevokeRegistrationKeyResponse, error)
 	onGetWorker    func(ctx context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error)
+	accountKey     accountKeyHead
 	onDeregister   func(ctx context.Context, req *leapmuxv1.DeregisterWorkerRequest) (*leapmuxv1.DeregisterWorkerResponse, error)
 	deregisterErr  error
 	omitDateHeader bool
@@ -424,6 +425,7 @@ func startSshGatewayHarness(t *testing.T, gateways []*fakeGatewayWorker, extraWo
 	leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
 	leapmuxv1connect.RegisterAuthServiceHandler(cs, h)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
+	leapmuxv1connect.RegisterAccountKeyServiceHandler(cs, &h.accountKey)
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(cs, h)
 	leapmuxv1connect.RegisterSectionServiceHandler(cs, h)
 
@@ -859,6 +861,41 @@ func TestSshRemove_HubFirstDeregisterOrderAndNotFoundTolerance(t *testing.T) {
 	rmRetry := runControl(t, "ssh", "remove", "rm-box", "--hub", h.url).Data(t)
 	assert.Equal(t, true, rmRetry["removed"])
 	assert.Equal(t, []string{"hub.DeregisterWorker(NotFound)", "worker.DeleteSshHost"}, order)
+}
+
+// The Worker of the host knows the title key also. This computer lacks the key, so the command says
+// that it stays, after it removed the host.
+// The Worker is gone when the gateway refuses the rest, so nothing else would tell the user about the key.
+func TestSshRemove_SaysThatTheTitleKeyStaysAlsoWhenTheHostStays(t *testing.T) {
+	gw := newDefaultGateway("gw-1", "Gateway 1", true, &leapmuxv1.SshHost{
+		Id: "ssh-rm-1", WorkerId: "wrk-rm-1", Config: &leapmuxv1.SshHostConfig{Target: "rm-box"},
+	})
+	gw.onDelete = func(context.Context, *leapmuxv1.DeleteSshHostRequest) (*leapmuxv1.DeleteSshHostResponse, error) {
+		return nil, connect.NewError(connect.CodeUnavailable, "the remote host does not answer")
+	}
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+	h.accountKey.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: 1, KeyFingerprint: "a key of another device", RotationRequired: true}
+	out := runControl(t, "ssh", "remove", "rm-box", "--hub", h.url)
+	assert.NotEqual(t, cli.ExitOK, out.Code)
+	assert.Contains(t, out.Stderr, "the remote host does not answer")
+	assert.Contains(t, out.Stderr, "The Worker was removed, but the title key did not change")
+}
+
+func TestSshRemove_SaysWhenTheTitleKeyStays(t *testing.T) {
+	gw := newDefaultGateway("gw-1", "Gateway 1", true, &leapmuxv1.SshHost{
+		Id: "ssh-rm-1", WorkerId: "wrk-rm-1", Config: &leapmuxv1.SshHostConfig{Target: "rm-box"},
+	})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+	h.accountKey.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: 1, KeyFingerprint: "a key of another device", RotationRequired: true}
+
+	f := runControl(t, "ssh", "remove", "rm-box", "--hub", h.url).requireFailure(t, cli.CodeInternal)
+	assert.Equal(t, "The Worker was removed, but the title key did not change, because this computer does not have it.", f.Message)
+	assert.Equal(t, []string{"wrk-rm-1"}, h.deregistered)
+	require.NotNil(t, gw.lastDeleteReq, "the host is gone")
+
+	gw.lastDeleteReq = nil
+	runControl(t, "ssh", "remove", "rm-box", "--keep-worker", "--hub", h.url).ok(t)
+	assert.Len(t, h.deregistered, 1, "without a removal, the key stays without a word")
 }
 
 func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {

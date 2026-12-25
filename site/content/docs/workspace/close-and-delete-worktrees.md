@@ -2,7 +2,7 @@
 title: "Close and Delete Worktrees"
 description: "Decide what happens to the work when you close the last tab of a Git worktree, delete a worktree without losing commits, and clean up old worktrees."
 type: docs
-weight: 6
+weight: 7
 ---
 
 This page shows what you can lose when you close or delete a [worktree](/docs/workspace/worktrees-and-branches/), and how to find and delete the ones that you do not need any more.

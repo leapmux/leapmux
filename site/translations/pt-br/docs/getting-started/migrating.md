@@ -3,7 +3,7 @@ title: "Migrar do tmux ou de outra ferramenta"
 description: "Leve agentes, shells e scripts do tmux para o LeapMux em seis etapas, consulte suas tarefas diárias do tmux e traga worktrees do Orca, do Herdr ou do Paseo."
 type: docs
 weight: 6
-source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
+source_blob: e99221bac2aa90e69f218f0da55d19c5b92cd210
 ---
 
 Esta página mostra como levar para o LeapMux o trabalho que você faz no `tmux`, uma sessão por vez. Você pode manter o `tmux` aberto durante esse processo. Se você usa o Orca, o Herdr, o cmux, o T3 Code ou o Paseo, vá para [Migrar de outra ferramenta](#move-from-another-tool).
@@ -28,9 +28,9 @@ O que mais muda é a forma como você vê um agente. No `tmux`, você vê o term
 
 {{% steps %}}
 
-### Criar um workspace {#create-a-workspace}
+### Abrir o launcher {#open-the-launcher}
 
-Pressione `⌥⌘N` / `Ctrl+Alt+N`, ou abra o menu **`⋯`** ao lado de **Workspaces** na barra lateral esquerda e selecione **New Workspace…**. Digite o nome da sua sessão do `tmux` e clique em **Create**. O workspace é aberto com um tile vazio. O tile mostra o launcher, que é o formulário que abre uma aba.
+Pressione `⌥⌘N` / `Ctrl+Alt+N` ou clique em **New Workspace** (**+**) ao lado de **In Progress** na barra lateral esquerda. Com isso, aparece o launcher, que é o formulário que abre uma aba. O LeapMux cria um workspace para a primeira aba que você abrir nele.
 
 ### Encerrar o agente no tmux {#end-the-agent-in-tmux}
 
@@ -45,6 +45,8 @@ Deixe o agente terminar o turno e, depois, encerre-o no `tmux`. O agente mantém
 5. Digite uma mensagem como `What did we do last?` e clique em **Send**.
 
 O agente responde com base na conversa anterior. O chat pode começar sem as mensagens antigas, mas o agente ainda se lembra delas.
+
+A barra lateral esquerda mostra o novo workspace. Clique duas vezes no título dele e digite o nome da sua sessão do `tmux`.
 
 ### Abrir seus shells {#open-your-shells}
 

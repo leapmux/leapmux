@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -338,8 +339,13 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 }
 
 func agentInfoOnChannel(ctx context.Context, w workerCall, agentID string) (*leapmuxv1.AgentInfo, error) {
+	return readAgentInfo(func(method string, in, out proto.Message) error { return w.Call(ctx, method, in, out) }, agentID)
+}
+
+// readAgentInfo reads the Worker's record of the agent agentID through call.
+func readAgentInfo(call workerCaller, agentID string) (*leapmuxv1.AgentInfo, error) {
 	var resp leapmuxv1.ListAgentsResponse
-	if err := w.Call(ctx, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, &resp); err != nil {
+	if err := call(leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentID}}, &resp); err != nil {
 		return nil, err
 	}
 	for _, a := range resp.GetAgents() {

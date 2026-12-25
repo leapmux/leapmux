@@ -98,7 +98,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'tab-bar-more-menu',
     'composer-plus-menu',
     'workspace-section-menu',
-    'new-workspace-dialog',
+    'workspace-launcher',
     'launcher-model-picker',
     'new-agent-dialog',
     'launcher-git-options',

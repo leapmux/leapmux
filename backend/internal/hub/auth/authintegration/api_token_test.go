@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -85,7 +86,7 @@ func seedWorkerAndWorkspace(t *testing.T, st store.Store, userID string) (worker
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "test-ws",
+		SealedMeta:  sealtest.WorkspaceMeta(t, userID, workspaceID, "test-ws"),
 		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID

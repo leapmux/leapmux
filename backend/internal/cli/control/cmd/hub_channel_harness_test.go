@@ -24,6 +24,8 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/seal"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -50,6 +52,7 @@ type hubChannelHarness struct {
 	leapmuxv1connect.UnimplementedLayoutServiceHandler
 	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
 	leapmuxv1connect.UnimplementedSectionServiceHandler
+	leapmuxv1connect.UnimplementedAccountKeyServiceHandler
 
 	url string
 
@@ -142,6 +145,7 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	leapmuxv1connect.RegisterLayoutServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterSectionServiceHandler(connectServer, h)
+	leapmuxv1connect.RegisterAccountKeyServiceHandler(connectServer, h)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	mux.HandleFunc(contracts.WSRouteChannel, h.relayFrames)
@@ -158,6 +162,7 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	require.NoError(t, control.SaveCredentials(h.url, control.CredentialFile{
 		HubURL: h.url, AccessToken: "lmx_test_secret", UserID: hubChannelUser,
 	}))
+	storeAccountKey(t, h.url, hubChannelUser)
 	return h
 }
 
@@ -173,6 +178,8 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure,
 	leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 	leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure,
+	leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
+	leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure,
 	leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
 	leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure,
 	leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure,
@@ -400,6 +407,23 @@ func (h *hubChannelHarness) GetWorkspace(ctx context.Context, req *leapmuxv1.Get
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, req, &leapmuxv1.GetWorkspaceResponse{})
 }
 
+// GetAccountKeyHead states that the key of sealtest is current, and that every Worker has
+// it. The computer of the harness holds that key also.
+func (h *hubChannelHarness) GetAccountKeyHead(context.Context, *leapmuxv1.GetAccountKeyHeadRequest) (*leapmuxv1.GetAccountKeyHeadResponse, error) {
+	key := sealtest.Key()
+	return &leapmuxv1.GetAccountKeyHeadResponse{Head: &leapmuxv1.AccountKeyHead{
+		CurrentEpoch: key.GetEpoch(), KeyFingerprint: seal.KeyFingerprint(key),
+	}}, nil
+}
+
+func (h *hubChannelHarness) CreateWorkspace(ctx context.Context, req *leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure, req, &leapmuxv1.CreateWorkspaceResponse{})
+}
+
+func (h *hubChannelHarness) MoveWorkspace(ctx context.Context, req *leapmuxv1.MoveWorkspaceRequest) (*leapmuxv1.MoveWorkspaceResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure, req, &leapmuxv1.MoveWorkspaceResponse{})
+}
+
 func (h *hubChannelHarness) DeleteWorkspace(ctx context.Context, req *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, req, &leapmuxv1.DeleteWorkspaceResponse{})
 }
@@ -444,6 +468,10 @@ func (h *hubChannelHarness) GetWorker(ctx context.Context, req *leapmuxv1.GetWor
 
 func (h *hubChannelHarness) ListWorkspaces(ctx context.Context, req *leapmuxv1.ListWorkspacesRequest) (*leapmuxv1.ListWorkspacesResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, req, &leapmuxv1.ListWorkspacesResponse{})
+}
+
+func (h *hubChannelHarness) ListArchivedWorkspaces(ctx context.Context, req *leapmuxv1.ListArchivedWorkspacesRequest) (*leapmuxv1.ListArchivedWorkspacesResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure, req, &leapmuxv1.ListArchivedWorkspacesResponse{})
 }
 
 func (h *hubChannelHarness) ListTabs(ctx context.Context, req *leapmuxv1.ListTabsRequest) (*leapmuxv1.ListTabsResponse, error) {

@@ -9,6 +9,8 @@ export interface SelectedGitBlob {
   workerId: string
   path: string
   ref: GitFileRef
+  /** The base branch of `MERGE_BASE`. Empty means the default base. */
+  baseRef?: string
   oid: string
   totalSize: bigint
 }
@@ -41,6 +43,7 @@ export async function readSelectedGitBlob(options: {
     const reply = await workerGit.readGitFile(selection.workerId, {
       path: selection.path,
       ref: selection.ref,
+      baseRef: selection.baseRef ?? '',
       offset: BigInt(offset),
       limit: BigInt(limit),
       expectedBlobOid: selection.oid,

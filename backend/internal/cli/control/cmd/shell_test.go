@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"regexp"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,8 +25,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
-var shellWorkspaceTitleRe = regexp.MustCompile(`^[A-Z][a-z]+ [A-Z][a-z]+ [A-Z][a-z]+$`)
-
 func newShellInvocation(t *testing.T, args ...string) *cli.Invocation {
 	t.Helper()
 	cmd := newShellCommand()
@@ -39,71 +36,61 @@ func newShellInvocation(t *testing.T, args ...string) *cli.Invocation {
 }
 
 func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
-	t.Run("zero workspaces auto-creates a three-word Title Case workspace", func(t *testing.T) {
-		var createdTitle string
-		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{},
-			sections:   &leapmuxv1.ListSectionsResponse{},
-			createWorkspace: func(req *leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
-				createdTitle = req.GetTitle()
-				return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: "ws-auto-1"}, nil
-			},
-		}
-		startSpawnIPC(t, hub, funcDispatcher(func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, _ channel.ResponseWriter) {}))
-		// Clear ambient tab env so placement uses outside-tab resolution.
-		t.Setenv(controlenv.TabIDVariable, "")
-		t.Setenv(controlenv.TerminalIDVariable, "")
-		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for name, tc := range map[string]struct {
+		archived bool
+		args     []string
+		want     string
+	}{
+		"no workspace":                           {want: "New workspace"},
+		"every workspace is archived":            {archived: true, args: []string{"--dir", "/src/api/"}, want: "api"},
+		"the home folder has no name of its own": {args: []string{"--dir", "~"}, want: "New workspace"},
+		"a folder of a Worker on Windows":        {args: []string{"--dir", `C:\src\web app`}, want: "web app"},
+	} {
+		t.Run("creates a workspace with the name of the working folder: "+name, func(t *testing.T) {
+			signInToAccountHub(t)
+			if tc.archived {
+				old := runControl(t, "workspace", "create", "Old").Data(t)["id"].(string)
+				runControl(t, "workspace", "archive", old).ok(t)
+			}
+			peer, err := newClient(&cli.Invocation{Command: &cobra.Command{}})
+			require.NoError(t, err)
+			inv := newShellInvocation(t, tc.args...)
+			s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
 
+			wsID, tileID, err := resolveShellPlacement(s, inv)
+			require.NoError(t, err)
+			assert.Empty(t, tileID)
+			row := runControl(t, "workspace", "get", "id:"+wsID).Data(t)
+			assert.Equal(t, tc.want, row["title"])
+
+			again, _, err := resolveShellPlacement(s, inv)
+			require.NoError(t, err)
+			assert.Equal(t, wsID, again, "a second shell uses the workspace that the first one created")
+		})
+	}
+
+	t.Run("a process in a tab cannot create the workspace", func(t *testing.T) {
+		hub := &recordingHub{workspaces: []*leapmuxv1.Workspace{}, sections: &leapmuxv1.ListSectionsResponse{}}
+		startSpawnIPC(t, hub, nil)
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		peer, err := newClient(&cli.Invocation{Command: &cobra.Command{}})
 		require.NoError(t, err)
 		inv := newShellInvocation(t)
 		s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
 
-		wsID, tileID, err := resolveShellPlacement(s, inv)
-		require.NoError(t, err)
-		assert.Equal(t, "ws-auto-1", wsID)
-		assert.Empty(t, tileID)
-		assert.Regexp(t, shellWorkspaceTitleRe, createdTitle)
-	})
-
-	t.Run("all workspaces archived auto-creates a new active workspace", func(t *testing.T) {
-		var createdTitle string
-		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-old", Title: "Old"}},
-			sections: &leapmuxv1.ListSectionsResponse{
-				Sections: []*leapmuxv1.Section{{Id: "sec-arch", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED}},
-				Items:    []*leapmuxv1.SectionItem{{SectionId: "sec-arch", WorkspaceId: "ws-old"}},
-			},
-			createWorkspace: func(req *leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
-				createdTitle = req.GetTitle()
-				return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: "ws-fresh"}, nil
-			},
-		}
-		startSpawnIPC(t, hub, funcDispatcher(func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, _ channel.ResponseWriter) {}))
-		t.Setenv(controlenv.TabIDVariable, "")
-		t.Setenv(controlenv.TerminalIDVariable, "")
-		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-
-		peer, err := newClient(&cli.Invocation{Command: &cobra.Command{}})
-		require.NoError(t, err)
-		inv := newShellInvocation(t)
-		s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
-
-		wsID, tileID, err := resolveShellPlacement(s, inv)
-		require.NoError(t, err)
-		assert.Equal(t, "ws-fresh", wsID)
-		assert.Empty(t, tileID)
-		assert.Regexp(t, shellWorkspaceTitleRe, createdTitle)
+		_, _, err = resolveShellPlacement(s, inv)
+		require.Error(t, err)
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(err).Code)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure)
 	})
 
 	t.Run("multiple active workspaces picks the first active workspace deterministically", func(t *testing.T) {
 		createCalled := false
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-archived", Title: "Archived"},
-				{Id: "ws-first-active", Title: "First Active"},
-				{Id: "ws-second-active", Title: "Second Active"},
+				{Id: "ws-archived", SealedMeta: fakeSealedTitle("Archived")},
+				{Id: "ws-first-active", SealedMeta: fakeSealedTitle("First Active")},
+				{Id: "ws-second-active", SealedMeta: fakeSealedTitle("Second Active")},
 			},
 			sections: &leapmuxv1.ListSectionsResponse{
 				Sections: []*leapmuxv1.Section{{Id: "sec-arch", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED}},
@@ -111,7 +98,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 			},
 			createWorkspace: func(_ *leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
 				createCalled = true
-				return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: "unexpected"}, nil
+				return &leapmuxv1.CreateWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: "unexpected"}}, nil
 			},
 		}
 		startSpawnIPC(t, hub, funcDispatcher(func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, _ channel.ResponseWriter) {}))
@@ -140,8 +127,8 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-other", Title: "Other"},
-				{Id: "ws-ctx-1", Title: "Context"},
+				{Id: "ws-other", SealedMeta: fakeSealedTitle("Other")},
+				{Id: "ws-ctx-1", SealedMeta: fakeSealedTitle("Context")},
 			},
 			layout:             newStateBuilder().workspace("ws-ctx-1", "root-ctx").leafNode("root-ctx", "", "m").st,
 			canonicalPlacement: true,
@@ -162,8 +149,8 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 	t.Run("explicit --workspace and --tile resolve directly", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-1", Title: "One"},
-				{Id: "ws-2", Title: "Two"},
+				{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
+				{Id: "ws-2", SealedMeta: fakeSealedTitle("Two")},
 			},
 			layout: newStateBuilder().
 				workspace("ws-1", "root-1").leafNode("root-1", "", "m").
@@ -195,7 +182,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 
 	t.Run("inside an ordinary tab uses calling tab workspace and tile", func(t *testing.T) {
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-tab", Title: "Tab WS"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-tab", SealedMeta: fakeSealedTitle("Tab WS")}},
 			layout: newStateBuilder().
 				workspace("ws-tab", "root-tab").leafNode("root-tab", "", "m").
 				tabOnWorker("tab-self", "root-tab", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st,

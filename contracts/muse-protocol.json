@@ -113,19 +113,19 @@
     "WorkspaceTrust": {
       "id": "WorkspaceTrust",
       "valuesTable": "workspaceTrust",
-      "label": "Workspace trust",
+      "label": "Folder trust",
       "defaultValue": "Native",
-      "readOnlyReason": "Choose workspace trust before you create the agent",
+      "readOnlyReason": "Choose folder trust before you create the agent",
       "options": [
         {
           "value": "Native",
           "label": "Use native trust",
-          "description": "Use the trust decisions that Muse stores for this workspace"
+          "description": "Use the trust decisions that Muse stores for this folder"
         },
         {
           "value": "Agent",
           "label": "Trust for this agent",
-          "description": "Load this workspace's project configuration and start MCP servers for this agent"
+          "description": "Load the project configuration of this folder and start MCP servers for this agent"
         }
       ]
     }

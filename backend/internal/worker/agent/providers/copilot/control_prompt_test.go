@@ -623,7 +623,7 @@ func TestCopilotReadControlRequest_APathQuestionDiffersFromTheCommandQuestion(t 
 
 func TestCopilotPathQuestionTitle(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "Allow access outside the workspace", copilotPathQuestionTitle(nil))
+	assert.Equal(t, "Allow access outside the working folder", copilotPathQuestionTitle(nil))
 	assert.Equal(t, "Allow access to /a", copilotPathQuestionTitle([]string{"/a"}))
 	assert.Equal(t, "Allow access to these paths: /a, /b", copilotPathQuestionTitle([]string{"/a", "/b"}))
 }

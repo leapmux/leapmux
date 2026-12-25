@@ -3,7 +3,7 @@ title: "Fonctionnement de LeapMux"
 description: "Les trois composants de LeapMux, les termes de la documentation (Hub, Worker, Frontend, espace de travail, tuile, onglet, checkout) et où vont vos données."
 type: docs
 weight: 4
-source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
+source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
 ---
 
 Cette page présente les composants de LeapMux et les termes employés dans le reste de la documentation. Vous n’en avez pas besoin pour commencer : sur un seul ordinateur, LeapMux se charge d’exécuter tous les composants.
@@ -47,7 +47,7 @@ Quatre termes décrivent l’organisation de votre travail :
 
 | Terme | Définition | Ce qui y met fin |
 | --- | --- | --- |
-| Espace de travail (workspace) | Un ensemble d’onglets consacré à un même travail, avec sa propre disposition. | Son archivage ou sa suppression. |
+| Espace de travail (workspace) | Un ensemble d’onglets consacré à un même travail, avec sa propre disposition. Les onglets peuvent utiliser n’importe quel dossier, sur n’importe quelle machine. | Son archivage ou sa suppression. |
 | Tuile (tile) | Une partie de la zone centrale, avec sa propre barre d’onglets. Divisez une tuile pour voir plusieurs onglets à la fois. | Sa fermeture. Ses onglets peuvent être déplacés vers une autre tuile. |
 | Onglet | Un agent, un terminal, une page web, un fichier, une image ou un artefact (artifact). Le tableau de bord d’utilisation et la liste des artefacts sont aussi des onglets. | Sa fermeture. |
 | Checkout | Un dossier qui contient une copie de travail d’un dépôt : votre propre dossier ou un worktree Git. Chaque agent travaille dans un seul checkout. | La suppression du dossier. La fermeture d’un onglet ne le supprime pas, sauf si vous choisissez de supprimer le worktree. |
@@ -61,14 +61,14 @@ Un espace de travail appartient à un seul compte. Les autres utilisateurs du m�
 ## Emplacement de vos données {#where-your-data-lives}
 
 - **Sur le Worker :** vos dépôts, vos conversations avec les agents, la sortie de vos terminaux et vos artefacts.
-- **Sur le Hub :** les comptes, les titres des espaces de travail, les dispositions et les préférences.
+- **Sur le Hub :** les comptes, les dispositions et les préférences. Le Hub stocke aussi les titres de vos espaces de travail, mais uniquement sous une forme qu’il ne peut pas lire. Vos appareils et vos Workers conservent la clé.
 - **Dans votre navigateur ou dans l’application de bureau :** une copie des messages que vous avez consultés, afin qu’ils s’ouvrent rapidement.
 
 Lorsque vous utilisez LeapMux sur un seul ordinateur, toutes ces données y restent. La page [Chiffrement et données](/docs/security/encryption-and-data/) répertorie chaque fichier et décrit comment LeapMux le protège.
 
 ## Ce que le chiffrement protège {#what-encryption-protects}
 
-Le Frontend et le Worker chiffrent tout ce qu’ils s’envoient. Le Hub transmet les messages chiffrés : un Hub qui se contente d’observer ne peut donc lire ni vos discussions, ni vos terminaux, ni vos fichiers. Il voit tout de même des noms, comme les titres de vos espaces de travail, ainsi que des horodatages. Le Hub vérifie aussi votre identité : le chiffrement ne vous protège donc pas contre un Hub contrôlé par un attaquant. La page [Modèle de confiance](/docs/security/trust-model/) indique les limites exactes.
+Le Frontend et le Worker chiffrent tout ce qu’ils s’envoient. Le Hub transmet les messages chiffrés : un Hub qui se contente d’observer ne peut donc lire ni vos discussions, ni vos terminaux, ni vos fichiers. Il ne peut pas non plus lire les titres de vos espaces de travail. Il voit tout de même des noms et des horodatages, comme votre nom d’utilisateur et l’heure de chaque message. Le Hub vérifie aussi votre identité : le chiffrement ne vous protège donc pas contre un Hub contrôlé par un attaquant. La page [Modèle de confiance](/docs/security/trust-model/) indique les limites exactes.
 
 ## Ce qui est conservé après un redémarrage {#what-survives-a-restart}
 

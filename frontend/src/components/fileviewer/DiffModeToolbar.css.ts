@@ -1,26 +1,40 @@
 import { style } from '@vanilla-extract/css'
 import { floatingToolbarButtonSize } from '~/styles/tokens'
+import { fileViewerTopBarContainer } from './FileViewer.css'
+
+/** Below this width, the modes, the review, and the actions do not fit in one row. */
+const NARROW_BAR_PX = 480
 
 // Flex item centered inside `FileViewer`'s coordinated `floatingTopBar` so it
 // never overlaps the top-right actions when a tile narrows.
 export const toolbarWrapper = style({
-  display: 'flex',
-  justifyContent: 'center',
-  marginInline: 'auto',
-  maxWidth: '100%',
-  pointerEvents: 'none',
+  'display': 'flex',
+  'flexWrap': 'wrap',
+  'alignItems': 'center',
+  'justifyContent': 'center',
+  'gap': 'var(--space-2)',
+  'marginInline': 'auto',
+  'maxWidth': '100%',
+  'pointerEvents': 'none',
+  '@container': {
+    // The parts wrap beside the actions of the file then, so the bar has two rows and not three.
+    [`${fileViewerTopBarContainer} (max-width: ${NARROW_BAR_PX}px)`]: { display: 'contents' },
+  },
 })
 
 export const toolbar = style({
-  display: 'flex',
-  gap: '1px',
-  maxWidth: '100%',
-  overflowX: 'auto',
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
-  boxShadow: 'var(--shadow-small)',
-  pointerEvents: 'auto',
+  'display': 'flex',
+  'gap': '1px',
+  'maxWidth': '100%',
+  'overflowX': 'auto',
+  'borderRadius': 'var(--radius-medium)',
+  'border': '1px solid var(--border)',
+  'backgroundColor': 'var(--card)',
+  'boxShadow': 'var(--shadow-small)',
+  'pointerEvents': 'auto',
+  '@container': {
+    [`${fileViewerTopBarContainer} (max-width: ${NARROW_BAR_PX}px)`]: { marginInline: 'auto' },
+  },
 })
 
 export const toolbarButton = style({
@@ -65,4 +79,25 @@ export const separator = style({
   alignSelf: 'stretch',
   backgroundColor: 'var(--border)',
   flexShrink: 0,
+})
+
+export const markViewed = style({
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'gap': 'var(--space-1)',
+  'boxSizing': 'border-box',
+  'height': floatingToolbarButtonSize,
+  'margin': 0,
+  'paddingInline': 'var(--space-2)',
+  'borderRadius': 'var(--radius-medium)',
+  'border': '1px solid var(--border)',
+  'backgroundColor': 'var(--card)',
+  'boxShadow': 'var(--shadow-small)',
+  'fontSize': 'var(--text-8)',
+  'whiteSpace': 'nowrap',
+  'cursor': 'pointer',
+  'pointerEvents': 'auto',
+  '@container': {
+    [`${fileViewerTopBarContainer} (max-width: ${NARROW_BAR_PX}px)`]: { marginInlineEnd: 'auto' },
+  },
 })

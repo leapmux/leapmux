@@ -1,38 +1,50 @@
 ---
 title: "Espacios de trabajo"
-description: "Cree un espacio de trabajo y úselo en varios dispositivos, encuentre la pestaña que le necesita, ancle un repositorio y archive o elimine trabajo antiguo."
+description: "Cree, ancle, archive o elimine un espacio de trabajo, úselo en varios dispositivos, ancle carpetas y encuentre una pestaña en la barra lateral."
 type: docs
 weight: 1
-source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
+source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
 ---
 
-Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo apartar el trabajo antiguo.
+Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo apartar el trabajo antiguo.
 
-Usted ve un espacio de trabajo a la vez. Los agentes y las terminales de sus demás espacios de trabajo siguen en ejecución. Un espacio de trabajo pertenece a su cuenta, y no puede compartirlo con otra persona.
+Usted ve un espacio de trabajo a la vez. Los agentes y las terminales de sus demás espacios de trabajo siguen en ejecución. Un espacio de trabajo pertenece a su cuenta, y no puede compartirlo con otra persona. Solo sus dispositivos y sus Workers tienen la clave que descifra el título. La página [Modelo de confianza](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) indica qué protección ofrece esta clave.
 
 ## Crear un espacio de trabajo {#create-a-workspace}
 
-1. Abra el menú **`⋯`** situado junto a **Workspaces** en la barra lateral izquierda.
-2. Seleccione **New Workspace…**, o presione `⌥⌘N` / `Ctrl+Alt+N`.
-3. Conserve el título sugerido o escriba uno propio. El [Hub](/docs/getting-started/how-it-works/) puede leer el título, así que no incluya en él un secreto ni una ruta privada.
-4. Haga clic en **Create**.
+Un espacio de trabajo empieza con su primera pestaña. LeapMux crea el espacio de trabajo cuando se abre esa pestaña.
 
-El espacio de trabajo nuevo se abre y muestra el lanzador. Este es el formulario en el que [abre la primera pestaña](/docs/workspace/open-a-tab/).
+1. Haga clic en **New Workspace** (**+**), junto a **In Progress**, en la barra lateral izquierda, o presione `⌥⌘N` / `Ctrl+Alt+N`. El lanzador se abre bajo el encabezado **Start Working**. El lanzador es el formulario para abrir una pestaña.
+2. Elija la máquina y la carpeta, y [abra la primera pestaña](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-section-menu" alt="Menú de la sección Workspaces con New Workspace, cuatro repositorios bajo New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All y Locate Active Tab" caption="El menú situado junto a Workspaces." >}}
+{{< screenshot src="workspace-launcher" alt="El lanzador bajo el encabezado Start Working, con los botones para la máquina, la carpeta y Scratch, un mensaje para el agente y una nota que indica que la primera pestaña se abre en un espacio de trabajo nuevo" caption="La primera pestaña se abre en un espacio de trabajo nuevo." >}}
 
-Hay dos formas más rápidas:
+El espacio de trabajo nuevo se abre, y la barra lateral muestra su título. LeapMux usa como título el primero de estos elementos que exista:
 
-- **Desde el lanzador:** Cuando no tiene ningún espacio de trabajo abierto, LeapMux muestra el lanzador bajo el encabezado **Start a Workspace**. Abra allí una pestaña. LeapMux crea el espacio de trabajo y le asigna un título de tres palabras aleatorias.
-- **En un repositorio:** Seleccione un repositorio bajo **New Workspace In** en el mismo menú y haga clic en **Create**. El lanzador se abre en esa carpeta, con el último [modo de Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que usó en ella. El menú enumera hasta ocho de los repositorios en uso en sus pestañas abiertas.
+1. El comienzo de su mensaje al agente.
+2. El primer comando de una terminal.
+3. La rama de un worktree nuevo.
+4. El nombre de la carpeta.
+
+Para cambiar el título, haga doble clic en él. Si va a otro espacio de trabajo antes de abrir la pestaña, LeapMux no crea ningún espacio de trabajo. El texto que escribió en el lanzador se conserva.
+
+El menú **`⋯`** situado junto a **Workspaces** ofrece más formas de empezar:
+
+- **En un repositorio:** Seleccione un repositorio bajo **New Workspace In**. El lanzador se abre en esa carpeta, con el último [modo de Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que usó en ella. El menú enumera hasta ocho de los repositorios en uso en sus pestañas abiertas.
+- **Sin un proyecto:** Seleccione **New Scratch Agent** o **New Scratch Terminal**. En ese caso, el lanzador usa una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project). El icono de la caja, junto a **In Progress**, hace lo mismo que **New Scratch Agent**.
+
+{{< screenshot src="workspace-section-menu" alt="Menú de la sección Workspaces con New Workspace, New Scratch Agent, New Scratch Terminal, cuatro repositorios bajo New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All y Locate Active Tab" caption="El menú situado junto a Workspaces." >}}
 
 ## Orientarse en la barra lateral {#find-your-way-in-the-sidebar}
 
-Debajo de cada espacio de trabajo, la barra lateral agrupa las pestañas por ubicación:
+En la barra lateral, los espacios de trabajo anclados aparecen bajo **Pinned**, y los demás, bajo **In Progress**. Debajo de cada espacio de trabajo, la barra lateral agrupa las pestañas por ubicación:
 
 - Un **checkout** es una copia de trabajo de un repositorio. Su fila muestra el repositorio y la rama, como `payments-api · main`.
 - Una **carpeta** sin Git muestra su ruta.
+- Una **carpeta Scratch** muestra `Scratch` y el nombre de la máquina en la que está.
 - **Viewers** contiene las pestañas que no pertenecen a ninguna carpeta, como una imagen.
+
+Muchos espacios de trabajo tienen una sola ubicación. En ese caso, la fila del espacio de trabajo muestra también la ubicación, como `Fix the login · fix-login`, y las pestañas aparecen directamente debajo. Si la ubicación tiene el mismo texto que el título, la fila lo muestra una sola vez.
 
 {{< screenshot src="sidebar-workspaces" alt="Barra lateral izquierda con tres espacios de trabajo, uno de ellos abierto con tres checkouts y sus pestañas, la sección Archived, dos Workers y la sección Usage" caption="Cada espacio de trabajo enumera sus pestañas debajo del repositorio y la rama que usan." >}}
 
@@ -42,30 +54,18 @@ Una marca de verificación indica la pestaña que está viendo. El número situa
 | --- | --- |
 | Ir a un espacio de trabajo | Haga clic en su título |
 | Ir a una pestaña de cualquier espacio de trabajo | Haga clic en la pestaña |
+| Encontrar un espacio de trabajo o una pestaña por su nombre | Abra la [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) con `⇧⌘P` / `Ctrl+Shift+P` |
 | Mostrar la pestaña actual en la barra lateral | Haga clic en el punto de mira situado junto a **Workspaces** |
 | Mostrar otra pestaña de la barra de pestañas en la barra lateral | Haga clic con el botón derecho en la pestaña y seleccione **Locate in Sidebar** |
 | Cambiar el nombre de un espacio de trabajo | Haga doble clic en su título |
+| Mantener un espacio de trabajo en la parte superior | Seleccione **Pin Workspace** en su menú |
 | Abrir el menú de una fila | Haga clic en **`⋯`**, o haga clic con el botón derecho en la fila |
 | Ocultar los espacios de trabajo que no necesita ahora | Seleccione **Filter Workspaces** en el menú de **Workspaces** y escriba una parte del título |
 | Cambiar el orden | Seleccione **Sort By** en el menú de **Workspaces** |
 
-Para ordenar los espacios de trabajo a su gusto, deje seleccionado **Sort By → Manual** y arrastre una fila. No puede arrastrar una fila a otra posición mientras hay un filtro u otro criterio de orden activo.
+La lista situada debajo del encabezado **Workspaces** contiene las [pestañas que requieren su atención](/docs/workspace/attention/) de todos los espacios de trabajo.
 
-## Ver qué pestañas requieren su atención {#see-which-tabs-need-you}
-
-LeapMux muestra una lista de novedades debajo del encabezado **Workspaces**. Abarca todos sus espacios de trabajo que no están archivados, con los elementos más urgentes al principio:
-
-1. Agentes que esperan un permiso, una respuesta o la aprobación de un plan.
-2. Errores, y terminales que finalizaron.
-3. Turnos completados, y actividad nueva en las terminales. Un turno es el trabajo de un agente desde que usted envía un mensaje hasta la última respuesta del agente.
-
-Haga clic en un elemento para ir a su pestaña, o presione `⇧⌘A` / `Ctrl+Shift+A` para ir al siguiente. La lista muestra dos elementos. Haga clic en **Show N More** para ver el resto.
-
-Una solicitud permanece en la lista hasta que usted la responda o el agente la cancele. Para quitar cualquier otro elemento, haga clic en **×**. Cuando la lista tiene más de dos elementos, **Clear Done** quita todos los elementos del tercer grupo.
-
-La lista no muestra los errores ni las novedades de una pestaña que está en su pantalla. Tampoco muestra los turnos completados de una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab).
-
-Haga clic en la campana situada junto a **Workspaces** para ocultar o mostrar la lista. La campana desaparece cuando la lista está vacía. Una campana tachada significa que el sonido de fin de turno está desactivado.
+Para ordenar los espacios de trabajo a su gusto, deje seleccionado **Sort By → Manual** y arrastre una fila. No puede arrastrar una fila a otra posición mientras hay un filtro u otro criterio de orden activo. Un espacio de trabajo anclado permanece por encima de los demás.
 
 ## Anclar un repositorio o una carpeta {#pin-a-repository-or-a-folder}
 
@@ -84,9 +84,16 @@ El menú de un checkout anclado tiene estos comandos:
 
 Un checkout anclado permanece anclado cuando usted cambia de rama en él. Un anclaje no da a sus agentes acceso a la carpeta.
 
-También puede anclar un repositorio cuando crea un espacio de trabajo para él. Marque **Pin this checkout** en el cuadro de diálogo.
+## Mover un checkout a su propio espacio de trabajo {#move-a-checkout-to-its-own-workspace}
 
-{{< screenshot src="new-workspace-dialog" alt="Cuadro de diálogo New Workspace con el título Rate limit middleware, la ruta de un repositorio y la casilla Pin this checkout" caption="El cuadro de diálogo muestra la ruta y el anclaje solo cuando eligió un repositorio en el menú." >}}
+Asigne a un checkout su propio espacio de trabajo cuando un mismo espacio de trabajo contenga dos trabajos distintos. Abra el menú **`⋯`** del checkout en la barra lateral y seleccione una de estas opciones:
+
+- **Move Checkout to New Workspace** mueve todas las pestañas del checkout a un espacio de trabajo nuevo y lo abre. El título es el nombre de la rama, o el de la carpeta del repositorio si el checkout está en la rama predeterminada o no está en ninguna rama.
+- **Archive Checkout Tabs…** también mueve las pestañas y, después, archiva el espacio de trabajo nuevo. Los agentes y las terminales de esas pestañas se detienen.
+
+El menú tiene estos comandos solo cuando el espacio de trabajo tiene también pestañas en otra ubicación. Si LeapMux no puede mover una pestaña, un mensaje indica cuántas pestañas no se movieron. En ese caso, el espacio de trabajo nuevo se abre, y LeapMux no lo archiva.
+
+En la línea de comandos, `leapmux workspace move-checkout <workspace> <path>` mueve las pestañas de un checkout. Añada `--archive` para archivar el espacio de trabajo nuevo.
 
 ## Archivar o eliminar un espacio de trabajo {#archive-or-delete-a-workspace}
 
@@ -96,7 +103,7 @@ Archive un espacio de trabajo cuando quiera conservar sus historiales. Elimínel
 | --- | --- | --- |
 | Agentes y terminales en ejecución | Se detienen | Se detienen |
 | Pestañas, historiales y disposición | Se conservan en modo de solo lectura | Se pierden |
-| Archivos, ramas y worktrees | Permanecen en el disco | Permanecen en el disco |
+| Archivos, ramas y worktrees | Permanecen en el disco | Permanecen en el disco, excepto una carpeta Scratch que usted decida eliminar |
 | Forma de recuperarlo | **Unarchive** | Ninguna |
 
 {{< callout type="warning" >}}
@@ -106,6 +113,8 @@ La eliminación de un espacio de trabajo no se puede deshacer.
 1. Abra el menú **`⋯`** del espacio de trabajo.
 2. Seleccione **Archive** o **Delete**.
 3. Confirme la acción en el cuadro de diálogo.
+
+Cuando elimina un espacio de trabajo que usa una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project), el cuadro de diálogo tiene una casilla para eliminar también la carpeta. Esta opción elimina todos los archivos de la carpeta, y la acción no se puede deshacer. La casilla no aparece mientras la máquina está sin conexión.
 
 También puede arrastrar el espacio de trabajo a la sección **Archived**. Se abre el mismo cuadro de diálogo.
 
@@ -132,19 +141,19 @@ Verá los mismos espacios de trabajo en todos los navegadores y en todas las ins
 
 Para abrir los espacios de trabajo de su equipo en un teléfono o en otro equipo, consulte [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/).
 
-LeapMux reproduce el sonido de fin de turno solo en la última ventana que usted usó. Cada pestaña de su navegador web y cada ventana de escritorio cuentan como una ventana, sin importar qué espacio de trabajo muestre. Para silenciar un dispositivo, siga estos pasos en ese dispositivo:
-
-1. Abra **Preferences → Notifications**.
-2. Haga clic en **Account default** junto a **Turn-end sound** y seleccione **Override on This Device**. Sin este paso, la opción que elija a continuación se aplica a todos sus dispositivos.
-3. Seleccione **None**.
+Solo la última ventana que usted usó [reproduce el sonido de fin de turno](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
 ### LeapMux no confirmó el espacio de trabajo nuevo {#leapmux-did-not-confirm-the-new-workspace}
 
-La conexión con el Hub puede fallar mientras LeapMux crea un espacio de trabajo. El espacio de trabajo puede existir aunque el cuadro de diálogo muestre un error. Haga clic en **Retry Same Creation**. LeapMux envía de nuevo la misma solicitud, por lo que no se crea un segundo espacio de trabajo.
+La conexión con el Hub puede fallar mientras LeapMux crea un espacio de trabajo. En ese caso, el lanzador muestra el error y conserva el texto que escribió. Vuelva a iniciar la pestaña. Si el espacio de trabajo ya existe, LeapMux lo usa, por lo que no se crea un segundo espacio de trabajo.
 
 Si el espacio de trabajo se abre sin una disposición, haga clic en **Retry Load**.
+
+### Una fila muestra “Locked workspace” {#a-row-shows-locked-workspace}
+
+Este dispositivo no tiene la clave que descifra el título. Aun así, puede abrir el espacio de trabajo y usar sus pestañas. La sección [Un dispositivo no puede leer los títulos](/docs/preferences/account/#a-device-cannot-read-the-titles) muestra cómo obtener la clave.
 
 ### Una ubicación anclada muestra una advertencia {#a-pinned-location-shows-a-warning}
 

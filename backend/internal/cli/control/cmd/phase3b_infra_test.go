@@ -33,6 +33,10 @@ type phase3bHub struct {
 }
 
 func (h *phase3bHub) CallInner(_ context.Context, _ userid.UserID, procedure string, payload []byte) ([]byte, error) {
+	if procedure == leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure {
+		// Every lookup of a workspace asks for this list, and no test of this hub archives one.
+		return proto.Marshal(&leapmuxv1.ListArchivedWorkspacesResponse{})
+	}
 	msg, err := h.fn(procedure, payload)
 	if err != nil {
 		return nil, err
@@ -180,7 +184,7 @@ func TestSectionAndWorkspaceArchiveMove(t *testing.T) {
 			return &leapmuxv1.MoveSectionResponse{}, nil
 		case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 			return &leapmuxv1.ListWorkspacesResponse{
-				Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", Title: "Alpha"}},
+				Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", SealedMeta: fakeSealedTitle("Alpha")}},
 			}, nil
 		case leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:
 			var req leapmuxv1.MoveWorkspaceRequest
@@ -243,7 +247,7 @@ func TestWindowLifecycleAndFileSet(t *testing.T) {
 	startPhase3BIPC(t, func(method string, body []byte) (proto.Message, error) {
 		switch method {
 		case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
-			return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", Title: "Main"}}}, nil
+			return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", SealedMeta: fakeSealedTitle("Main")}}}, nil
 		case leapmuxv1connect.WorkspaceServiceListTabsProcedure:
 			return &leapmuxv1.ListTabsResponse{
 				Tabs: []*leapmuxv1.WorkspaceTab{
@@ -366,9 +370,9 @@ func TestSettingsWorkerPingQuakePSAndGitStatus(t *testing.T) {
 			case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
 				return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: "worker-A", Online: true}}, nil
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
-				return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", Title: "Main"}}}, nil
+				return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", SealedMeta: fakeSealedTitle("Main")}}}, nil
 			case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
-				return &leapmuxv1.GetWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: "ws-11111111", Title: "Main"}}, nil
+				return &leapmuxv1.GetWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: "ws-11111111", SealedMeta: fakeSealedTitle("Main")}}, nil
 			case leapmuxv1connect.WorkspaceServiceListTabsProcedure:
 				return &leapmuxv1.ListTabsResponse{
 					Tabs: []*leapmuxv1.WorkspaceTab{
@@ -629,6 +633,7 @@ func TestAdminNetworkAuthChangePasswordAndWorkerKeys(t *testing.T) {
 	leapmuxv1connect.RegisterAdminNetworkServiceHandler(cs, h)
 	leapmuxv1connect.RegisterUserServiceHandler(cs, h)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
+	leapmuxv1connect.RegisterAccountKeyServiceHandler(cs, &accountKeyHead{})
 	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

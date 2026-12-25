@@ -3,7 +3,7 @@ title: "Conta e aplicativos conectados"
 description: "Faça login no LeapMux, adicione uma chave de acesso, mude a senha ou o e-mail, recupere a sua conta e controle quais aplicativos podem usá-la."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
 ---
 
 Esta página mostra como fazer login, como proteger e recuperar a sua conta e como controlar os aplicativos que podem usá-la.
@@ -20,7 +20,7 @@ Uma conta é privada. Ninguém mais pode abrir os seus workspaces, agentes ou te
 
 Um Hub é o servidor que conecta os seus navegadores às suas máquinas.
 
-No modo Solo, **Preferences → Account** mostra somente **Password** e **Sessions**. As seções desta página sobre e-mail, chaves de acesso e recuperação se aplicam a um Hub para uma equipe. Se você esquecer a senha da conta `solo`, consulte [Recuperar o acesso](/docs/self-hosting/recover/).
+No modo Solo, **Preferences → Account** mostra somente **Password**, **Recovery Key** e **Sessions**. As seções desta página sobre e-mail, chaves de acesso e recuperação de uma conta se aplicam a um Hub para uma equipe. Se você esquecer a senha da conta `solo`, consulte [Recuperar o acesso](/docs/self-hosting/recover/).
 
 ## Fazer login {#sign-in}
 
@@ -80,6 +80,36 @@ Você pode recuperar a sua conta somente por meio de um endereço confirmado. **
 1. No LeapMux Desktop, clique em **Open in Browser** abaixo do endereço. Em um navegador da web, continue na etapa 2.
 2. Clique em **Resend Code**. O Hub envia um código para o endereço.
 3. Se **Enter the Code** aparecer, clique nele. Depois, digite o código e clique em **Verify**.
+
+## Salvar a sua Recovery Key {#save-your-recovery-key}
+
+Os seus dispositivos criptografam os títulos dos seus workspaces, e o Hub armazena somente os títulos criptografados. Quando você faz login em um novo dispositivo, ele recebe de um dos seus Workers a chave dos títulos, que permite abri-los. A Recovery Key (chave de recuperação) é uma cópia da chave dos títulos para o caso de nenhum Worker estar disponível.
+
+1. Abra **Preferences → Account**.
+2. Em **Recovery Key**, clique em **Download Recovery Key**. O seu navegador salva o arquivo `leapmux-recovery-key.txt`.
+3. Guarde o arquivo em um lugar seguro, por exemplo, em um gerenciador de senhas. O LeapMux não pode restaurá-lo.
+
+A Recovery Key abre somente os títulos. Ela não é uma senha, portanto ninguém pode fazer login com ela, e ela também não [recupera a sua conta](#recover-your-account). No entanto, quem tem o arquivo e os dados do Hub pode ler os seus títulos.
+
+**Download Recovery Key** fica desativado até que a sua conta tenha um workspace. O botão também fica desativado em um dispositivo que não tem a chave atual dos títulos.
+
+Depois que você remove um Worker, um dos seus dispositivos cria uma nova chave dos títulos, para que o Worker removido não consiga ler novos títulos. O navegador com o qual você baixou a Recovery Key passa a mostrar um aviso acima dos botões. Baixe a Recovery Key novamente e exclua o arquivo antigo.
+
+### Um dispositivo não consegue ler os títulos {#a-device-cannot-read-the-titles}
+
+Quando um dispositivo não tem a chave dos títulos, a barra lateral mostra **Locked workspace** (workspace bloqueado) no lugar de um título, além de um aviso acima da lista. Você ainda pode abrir esses workspaces e usar as abas deles. Não é possível criar nem renomear um workspace nesse dispositivo.
+
+- **Inicie um dos seus Workers.** Esse Worker envia a chave dos títulos ao dispositivo, e os títulos aparecem.
+- **Nenhum Worker pode ser iniciado:** Clique em **Import Recovery Key…** no aviso. Copie a linha inteira do seu arquivo para a caixa e clique em **Import**.
+- **Você também perdeu a Recovery Key:** Clique em **Start Over…**. O LeapMux cria uma nova chave dos títulos, e você pode criar e renomear workspaces novamente.
+
+{{< callout type="warning" >}}
+Depois de **Start Over**, você não consegue ler os títulos dos seus workspaces existentes, a menos que um Worker que ainda tenha a chave antiga dos títulos se conecte novamente. Os workspaces e as abas deles são mantidos, e você pode renomear os workspaces.
+{{< /callout >}}
+
+O aviso também pode informar que o seu dispositivo tem uma chave mais antiga. Isso acontece quando outro dispositivo criou uma nova chave dos títulos (por exemplo, depois que você removeu um Worker) ou quando você importou uma Recovery Key antiga. Inicie um Worker ou importe a sua Recovery Key atual.
+
+Na linha de comando, `leapmux workspace recovery-key export --output <file>` grava a Recovery Key em um arquivo, e `leapmux workspace recovery-key import <file>` a lê. `leapmux workspace recovery-key start-over --yes` faz o mesmo que **Start Over…**.
 
 ## Encerrar a sessão de outro dispositivo {#sign-out-another-device}
 

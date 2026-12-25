@@ -291,6 +291,9 @@ func (s *mysqlStore) WorkspaceSections() store.WorkspaceSectionStore {
 func (s *mysqlStore) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
 	return &workspaceSectionItemStore{conn: s.conn}
 }
+func (s *mysqlStore) AccountKeys() store.AccountKeyStore {
+	return &accountKeyStore{conn: s.conn}
+}
 func (s *mysqlStore) OAuthProviders() store.OAuthProviderStore {
 	return &oauthProviderStore{conn: s.conn}
 }

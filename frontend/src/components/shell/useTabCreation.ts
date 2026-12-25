@@ -993,8 +993,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
             const publication = validatePublication(prepared, response.publication)
             if (response.terminalId !== prepared.creation.tabId)
               throw new Error('The Worker returned a different terminal identity.')
-            if (preparedIsCurrent(prepared) && !attemptEnded(prepared) && options.metadata.get(prepared.creation.tabId)?.title === undefined)
-              options.metadata.patch(prepared.creation.tabId, { title: response.title })
+            if (preparedIsCurrent(prepared) && !attemptEnded(prepared)) {
+              options.metadata.patch(prepared.creation.tabId, {
+                scratchId: response.scratchId,
+                ...(options.metadata.get(prepared.creation.tabId)?.title === undefined
+                  ? { title: response.title }
+                  : {}),
+              })
+            }
             return publication
           }
         },

@@ -2,6 +2,7 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
+import "leapmux/v1/account_key.proto";
 import "leapmux/v1/agent.proto";
 import "leapmux/v1/artifact.proto";
 import "leapmux/v1/common.proto";
@@ -12,6 +13,7 @@ import "leapmux/v1/terminal.proto";
 import "leapmux/v1/usage.proto";
 import "leapmux/v1/watch.proto";
 import "leapmux/v1/worker_tab.proto";
+import "leapmux/v1/workspace.proto";
 
 // WorkerPrivateService is a worker-side service whose RPCs travel
 // only over an E2EE channel. It carries content the hub deliberately
@@ -28,6 +30,22 @@ service WorkerPrivateService {
   }
   rpc ListScratchFolders(ListScratchFoldersRequest) returns (ListScratchFoldersResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
+  // DeleteScratchFolder deletes one scratch folder with every file in it. It waits
+  // for the tabs that still stop, and it refuses a folder that a tab uses, also an
+  // archived one.
+  rpc DeleteScratchFolder(DeleteScratchFolderRequest) returns (DeleteScratchFolderResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_WRITE };
+  }
+  // GetAccountKeyring returns every account metadata key that this worker holds. The
+  // delegation ceiling excludes account:write, so no process in a tab can read a key.
+  rpc GetAccountKeyring(GetAccountKeyringRequest) returns (GetAccountKeyringResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
+  }
+  // OpenWorkspaceMeta opens sealed workspace metadata with the keys of this worker,
+  // so that a process in a tab can read titles without a key.
+  rpc OpenWorkspaceMeta(OpenWorkspaceMetaRequest) returns (OpenWorkspaceMetaResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
   // WatchWorkerPrivateEvents streams the calling user's private events
   // from this worker.
@@ -134,6 +152,12 @@ service WorkerPrivateService {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 
+  // Hide the attention of an agent or terminal tab until a time, unless a newer event arrives.
+  // Requires agent:write (AGENT) or terminal:write (TERMINAL) and refuses archived workspaces.
+  rpc SnoozeTabAttention(SnoozeTabAttentionRequest) returns (SnoozeTabAttentionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+
   // Return current tab_attention rows for open tabs visible to the caller's read scopes.
   rpc ListTabAttention(ListTabAttentionRequest) returns (ListTabAttentionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
@@ -233,6 +257,24 @@ message ScratchFolder {
   string path = 2;
   string created_at = 3;
 }
+message DeleteScratchFolderRequest { string scratch_id = 1; }
+message DeleteScratchFolderResponse {}
+
+message GetAccountKeyringRequest {}
+message GetAccountKeyringResponse {
+  AccountMetadataKeyring keyring = 1; // Absent when the Worker holds no key.
+  bool syncing = 2; // A pass runs or waits for its retry, so a key can still arrive.
+}
+message SealedWorkspaceMeta {
+  string workspace_id = 1;
+  bytes sealed_meta = 2;
+}
+message OpenWorkspaceMetaRequest { repeated SealedWorkspaceMeta workspaces = 1; }
+message OpenedWorkspaceMeta {
+  string workspace_id = 1;
+  WorkspacePrivateMeta meta = 2; // Absent when the Worker cannot open it.
+}
+message OpenWorkspaceMetaResponse { repeated OpenedWorkspaceMeta workspaces = 1; }
 
 message WorkerPrivateEvent {
   // Monotonic per-boot state revision and caller ack watermark for "<tabInstanceId>:worker-meta".
@@ -266,6 +308,7 @@ message WorkerStateUpdate {
     AgentInputQueueRevisionLevel agent_input_queue_revision = 18;
     UsageQuotaStateLevel usage_quota = 19;
     UsageLiveActivityLevel usage_live_activity = 20;
+    ReviewChanged review_changed = 21;
   }
 }
 
@@ -311,6 +354,8 @@ message TabAttentionState {
   TabAttentionKind kind = 4;
   optional int32 exit_code = 5;
   int64 occurred_at_ms = 6;
+  // Present while the user snoozes the entry. A new event, an acknowledgement, and the time itself clear it.
+  optional int64 snoozed_until_ms = 7;
 }
 
 message AckTabAttentionRequest {
@@ -319,6 +364,18 @@ message AckTabAttentionRequest {
 }
 
 message AckTabAttentionResponse {
+  TabAttentionState state = 1;
+}
+
+message SnoozeTabAttentionRequest {
+  TabIdent tab = 1;
+  // The newest event that the user saw. The Worker changes nothing when a newer one exists.
+  uint64 through_seq = 2;
+  // In the future, and at most 7 days ahead.
+  int64 snoozed_until_ms = 3;
+}
+
+message SnoozeTabAttentionResponse {
   TabAttentionState state = 1;
 }
 
@@ -407,6 +464,7 @@ message TerminalStateLevel {
   TerminalProgress progress = 14;
   uint64 generation = 15;
   bool workspace_archived = 16;
+  string scratch_id = 17; // Set when the terminal started in a scratch folder.
 }
 
 message TerminalStateRemoved {
@@ -426,6 +484,14 @@ message AgentControlsState {
 message GitRepoStateLevel {
   string toplevel = 1;
   GitRepoStatus status = 2;
+}
+
+// ReviewChanged says that a review mark or a draft comment of a branch changed.
+// It carries no data, so the client reads the review again. A bootstrap does
+// not replay it, so the client also reads the review after each bootstrap.
+message ReviewChanged {
+  string repo_root = 1; // The shared repository root, not the checkout root.
+  string branch = 2;
 }
 
 message AgentInputQueueRevisionLevel {
@@ -536,6 +602,9 @@ message FileTabPayload {
   // the worker's own CWD is the only base available and it is never the
   // client's.
   string file_path = 1;
+  // The base branch of a diff base that uses the merge base. Empty means the
+  // default base. The Worker holds it, so the Hub never sees a branch name.
+  string base_ref = 2;
 }
 
 // ImageTabPayload addresses an image the agent returned inside one chat

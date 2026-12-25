@@ -34,10 +34,10 @@ export interface PersistedCheckoutWorkerState {
   checkoutPinId: string
   git?: PersistedGitModeIntent | undefined
   initialGitMode: GitModeToken
+  scratch: boolean
 }
 
 export interface PersistedAgentWorkerState extends PersistedCheckoutWorkerState {
-  scratch: boolean
   additionalDirs: string[]
   provider?: AgentProvider | undefined
   lastProvider?: AgentProvider | undefined
@@ -70,7 +70,6 @@ export interface PersistedCheckoutDraftBase {
 
 export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
   stateByWorker: Record<string, PersistedAgentWorkerState | undefined>
-  scratch: boolean
   additionalDirs: string[]
   prompt: string
   provider?: AgentProvider | undefined
@@ -114,6 +113,9 @@ export interface PersistedDraftRecord {
   forms: PersistedDraftForms
   implicit: boolean
   review: string
+  scratch: boolean
+  targetSectionId?: string | undefined
+  pendingWorkspaceId?: string | undefined
   updatedAt: number
 }
 
@@ -257,6 +259,7 @@ function serializeCheckoutWorkerState(entry: CheckoutWorkerState): PersistedChec
     directoryChoice: entry.directoryChoice,
     checkoutPinId: entry.checkoutPinId,
     initialGitMode: gitModeToken(entry.initialGitMode),
+    scratch: entry.scratch,
   }
   const git = serializeGitIntent(entry.git)
   if (git !== undefined)
@@ -301,7 +304,6 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
       entryStartupOptions[k] = v
     stateByWorker[workerId] = {
       ...serializeCheckoutWorkerState(entry),
-      scratch: entry.scratch,
       additionalDirs: [...entry.additionalDirs],
       ...(entry.provider !== undefined
         ? { provider: entry.provider }
@@ -317,7 +319,6 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
   return {
     ...serializeCheckoutBase(form),
     stateByWorker,
-    scratch: form.scratch,
     additionalDirs: [...form.additionalDirs],
     prompt: form.prompt,
     ...(form.provider !== undefined
@@ -392,6 +393,7 @@ function deserializeCheckoutWorkerState(entry: Record<string, unknown>): Checkou
       : '',
     git: deserializeGitIntent(entry.git),
     initialGitMode: gitModeFromToken(entry.initialGitMode) ?? GitMode.Current,
+    scratch: entry.scratch === true,
   }
 }
 
@@ -443,7 +445,6 @@ function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
         continue
       stateByWorker[workerId] = {
         ...base,
-        scratch: entry.scratch === true,
         additionalDirs: Array.isArray(entry.additionalDirs)
           ? entry.additionalDirs.filter((d): d is string => typeof d === 'string')
           : [],
@@ -464,7 +465,6 @@ function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
   return {
     ...deserializeCheckoutBase(rec, origin),
     stateByWorker,
-    scratch: rec.scratch === true,
     additionalDirs: Array.isArray(rec.additionalDirs)
       ? rec.additionalDirs.filter((d): d is string => typeof d === 'string')
       : [],
@@ -674,6 +674,13 @@ export function serializeDraftRecord(d: DraftTab, now = Date.now()): PersistedDr
     },
     implicit: d.implicit,
     review: d.review,
+    scratch: d.scratch,
+    ...(d.targetSectionId !== undefined
+      ? { targetSectionId: d.targetSectionId }
+      : {}),
+    ...(d.pendingWorkspaceId !== undefined
+      ? { pendingWorkspaceId: d.pendingWorkspaceId }
+      : {}),
     updatedAt: now,
   }
 }
@@ -718,6 +725,13 @@ export function deserializeDraftRecord(raw: unknown): DraftTab | undefined {
     phase: 'editing',
     hidden: false,
     implicit: raw.implicit === true,
+    scratch: raw.scratch === true,
+    ...(typeof raw.targetSectionId === 'string'
+      ? { targetSectionId: raw.targetSectionId }
+      : {}),
+    ...(typeof raw.pendingWorkspaceId === 'string'
+      ? { pendingWorkspaceId: raw.pendingWorkspaceId }
+      : {}),
     review: typeof raw.review === 'string'
       ? raw.review
       : '',
@@ -778,8 +792,9 @@ export interface DraftTabsPersistenceOptions {
   debounceMs?: number
 }
 
-export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTabsPersistenceOptions): void {
-  createAccountSnapshotPersistence<PersistedDraftTabsSnapshot, ReturnType<typeof deserializeDraftTabs>>({
+/** Returns whether the saved drafts of the present account are loaded. */
+export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTabsPersistenceOptions): () => boolean {
+  return createAccountSnapshotPersistence<PersistedDraftTabsSnapshot, ReturnType<typeof deserializeDraftTabs>>({
     storageKey: KEY_DRAFT_TABS,
     debounceMs: opts.debounceMs ?? PERSIST_DEBOUNCE_MS,
     onAccountEnd: opts.onAccountEnd,

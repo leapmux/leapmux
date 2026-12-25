@@ -58,6 +58,7 @@ func newTerminalCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Comment: "Open a terminal beside this tab and keep its id.", Command: "T=$(leapmux terminal open -q)"},
 				{Comment: "Open a terminal in a new git worktree.", Command: "leapmux terminal open --worktree try-fix --dir ~/src/app"},
+				{Comment: "Open a terminal in a new scratch folder.", Command: "leapmux terminal open --scratch"},
 				{Comment: "Run the tests in a new terminal and wait until its shell exits.", Command: `leapmux terminal open --command 'make test; exit' --wait --exit`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
@@ -72,6 +73,7 @@ func newTerminalCommand() *cobra.Command {
 				cli.SetFlagGroup(fs, "wait", "Wait")
 				terminalOpenWaitFlags.register(fs)
 				addWorkingDirFlag(fs, "working directory of the terminal")
+				addScratchFlag(fs)
 				cli.SetFlagGroup(fs, "dir", "Git & Directory")
 				addGitSetupFlags(fs)
 				addPlacementFlags(fs)

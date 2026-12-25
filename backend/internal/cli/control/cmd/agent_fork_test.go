@@ -378,8 +378,8 @@ func TestAgentFork_RejectsMismatchedWorkspaceAndTile(t *testing.T) {
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 				return &leapmuxv1.ListWorkspacesResponse{
 					Workspaces: []*leapmuxv1.Workspace{
-						{Id: ws1, Title: "WS 1"},
-						{Id: ws2, Title: "WS 2"},
+						{Id: ws1, SealedMeta: fakeSealedTitle("WS 1")},
+						{Id: ws2, SealedMeta: fakeSealedTitle("WS 2")},
 					},
 				}, nil
 			case leapmuxv1connect.WorkspaceServiceLocateTileProcedure:
@@ -846,9 +846,9 @@ func TestAgentFork_PlacementOverridesAndAmbientIsolation(t *testing.T) {
 				case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 					return &leapmuxv1.ListWorkspacesResponse{
 						Workspaces: []*leapmuxv1.Workspace{
-							{Id: wsSrc, Title: "Src"},
-							{Id: wsOther, Title: "Other"},
-							{Id: wsRef, Title: "Ref"},
+							{Id: wsSrc, SealedMeta: fakeSealedTitle("Src")},
+							{Id: wsOther, SealedMeta: fakeSealedTitle("Other")},
+							{Id: wsRef, SealedMeta: fakeSealedTitle("Ref")},
 						},
 					}, nil
 				case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:

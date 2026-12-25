@@ -363,8 +363,8 @@ func TestAgentOpenTabOverIPC_FindsSubagentOutsideDestinationWorkspaceAndUsesWork
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: "ws-src", Title: "Source"},
-			{Id: "ws-dest", Title: "Dest"},
+			{Id: "ws-src", SealedMeta: fakeSealedTitle("Source")},
+			{Id: "ws-dest", SealedMeta: fakeSealedTitle("Dest")},
 		},
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{
@@ -465,8 +465,8 @@ func TestAgentOpenTabOverIPC_RejectsMismatchedTileAndWorkspace(t *testing.T) {
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: "ws-1", Title: "One"},
-			{Id: "ws-2", Title: "Two"},
+			{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
+			{Id: "ws-2", SealedMeta: fakeSealedTitle("Two")},
 		},
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "tile-ws1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
@@ -521,7 +521,7 @@ func TestAgentOpenTabOverIPC_RejectsNonAgentExistingTab(t *testing.T) {
 
 	hub := &recordingHub{
 		workers:    workerRows("worker-A"),
-		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("One")}},
 		tabs:       []*leapmuxv1.WorkspaceTab{},
 		layout:     state,
 	}
@@ -551,7 +551,7 @@ func TestAgentOpenTabOverIPC_RejectsLongNonUUIDMissAndPropagatesListError(t *tes
 	t.Run("36-char non-UUID miss returns not_found instead of falling through as a full ID", func(t *testing.T) {
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("One")}},
 			tabs:       []*leapmuxv1.WorkspaceTab{},
 		}
 		startSpawnIPC(t, hub, &treeAgentDispatcher{})
@@ -564,7 +564,7 @@ func TestAgentOpenTabOverIPC_RejectsLongNonUUIDMissAndPropagatesListError(t *tes
 	t.Run("ListTabs Unavailable error propagates for 36-char non-UUID", func(t *testing.T) {
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("One")}},
 		}
 		startSpawnIPC(t, hub, &treeAgentDispatcher{}, func(r *controlipc.Router) {
 			base := r.Hub
@@ -742,7 +742,7 @@ func TestAgentOpenTabOverIPC_NestedSplitLayoutAndEmptyWorkspace(t *testing.T) {
 		hub := &recordingHub{
 			workers: workerRows("worker-A"),
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-nested", Title: "Nested"},
+				{Id: "ws-nested", SealedMeta: fakeSealedTitle("Nested")},
 			},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "leaf-far-right", WorkerId: "worker-A", WorkspaceId: "ws-nested"},
@@ -782,7 +782,7 @@ func TestAgentOpenTabOverIPC_NestedSplitLayoutAndEmptyWorkspace(t *testing.T) {
 
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-dead", Title: "Dead"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-dead", SealedMeta: fakeSealedTitle("Dead")}},
 			tabs:       []*leapmuxv1.WorkspaceTab{{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "t1", WorkerId: "worker-A", WorkspaceId: "ws-src"}},
 			layout:     state,
 		}
@@ -810,7 +810,7 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 	t.Run("absent full id fails verification on worker without submitting commands", func(t *testing.T) {
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("One")}},
 			tabs:       []*leapmuxv1.WorkspaceTab{},
 			layout:     state,
 		}
@@ -836,7 +836,7 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 	t.Run("invalid empty id: and short prefix fail with usage", func(t *testing.T) {
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("One")}},
 			tabs:       []*leapmuxv1.WorkspaceTab{},
 		}
 		startSpawnIPC(t, hub, &treeAgentDispatcher{})
@@ -856,7 +856,7 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 		targetID := fullTestID("7f8e9d0c-sub")
 		hub := &recordingHub{
 			workers:    workerRows("worker-A"),
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("One")}},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
 			},
@@ -996,8 +996,8 @@ func TestResolveChildAgents_WorkspaceScopeFiltersSpawnedChildren(t *testing.T) {
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: ws1, Title: "WS A"},
-			{Id: ws2, Title: "WS B"},
+			{Id: ws1, SealedMeta: fakeSealedTitle("WS A")},
+			{Id: ws2, SealedMeta: fakeSealedTitle("WS B")},
 		},
 		tabs: allTabs,
 	}

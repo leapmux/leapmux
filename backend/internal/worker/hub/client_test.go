@@ -600,6 +600,16 @@ func TestHandleMessage_ReconcileNudge_InvokesCallback(t *testing.T) {
 	assert.Equal(t, 1, nudges, "OnReconcileNudge should be invoked")
 }
 
+func TestHandleMessage_AccountKeyNudge_InvokesCallback(t *testing.T) {
+	c := newTestClient(t, "http://localhost:0")
+	nudge := &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_AccountKeyNudge{AccountKeyNudge: &leapmuxv1.AccountKeyNudge{}}}
+	c.handleMessage(nudge) // Without a callback, the message is ignored.
+	var nudges int
+	c.OnAccountKeyNudge = func() { nudges++ }
+	c.handleMessage(nudge)
+	assert.Equal(t, 1, nudges)
+}
+
 // A nil callback must be tolerated: the nudge is advisory, and a worker wired
 // without a reconciler still has to survive the message.
 func TestHandleMessage_ReconcileNudge_NilCallbackIsSafe(t *testing.T) {

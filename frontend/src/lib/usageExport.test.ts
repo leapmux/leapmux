@@ -19,6 +19,13 @@ import {
   neutralizeCsvFormula,
 } from '~/lib/usageExport'
 
+/** Require the column of the folder in the header line. `workspace` is the word for a group of tabs. */
+function expectFolderColumn(csv: string) {
+  const columns = csv.split('\r\n', 1)[0]!.split(',')
+  expect(columns).toContain('folder')
+  expect(columns).not.toContain('workspace')
+}
+
 describe('neutralizeCsvFormula and formatCsvCell', () => {
   it('prefixes spreadsheet formula starters =, +, -, and @ with a single quote', () => {
     expect(neutralizeCsvFormula('=CMD("calc")')).toBe('\'=CMD("calc")')
@@ -101,6 +108,7 @@ describe('exportUsageOverviewToCsv', () => {
     expect(csv).toContain('catalog_estimate')
     expect(csv).toContain(',overage_tokens,')
     expect(csv).toContain(',120,0\r\n')
+    expectFolderColumn(csv)
 
     const redacted = exportUsageOverviewToCsv(overview, { redactPii: true })
     expect(redacted).not.toContain('@my-org')
@@ -142,6 +150,7 @@ describe('exportUsageSessionsToCsv and exportUsageToJson', () => {
     expect(csv).toContain('0.750000')
     expect(csv).toContain(',overage_tokens,')
     expect(csv).toContain(',50,450,0.750000,')
+    expectFolderColumn(csv)
 
     const json = exportUsageToJson({
       totalTokens: 1800n,
@@ -242,7 +251,7 @@ describe('exportUsageSessionsToCsv and exportUsageToJson', () => {
     expect(json).not.toContain('secret-repo')
     expect(json).not.toContain('payroll')
     expect(json).not.toContain('sess-secret-1')
-    expect(json).toContain('[redacted workspace]')
+    expect(json).toContain('[redacted folder]')
     expect(json).toContain('Unassigned')
     // Original object remains unmutated.
     expect(original.sessions[0]?.session.title).toBe('Fix payroll bug')

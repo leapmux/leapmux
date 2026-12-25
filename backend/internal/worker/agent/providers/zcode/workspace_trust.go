@@ -474,7 +474,7 @@ func (a *Agent) trustZCodeHooks(sessionID string, admission zcodeAdmission) erro
 		return err
 	}
 	if review.SessionID != sessionID || admission.Identity != "" && review.WorkspaceIdentity != admission.Identity {
-		return errors.New("ZCode returned a hook review for another workspace or session")
+		return errors.New("ZCode returned a hook review for another folder or session")
 	}
 	if ids := review.pendingItemIDs(); len(ids) > 0 {
 		ack, err = a.sendZCodeCommand(zcodeCommandEnvelope{

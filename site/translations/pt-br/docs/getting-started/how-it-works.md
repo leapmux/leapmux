@@ -3,7 +3,7 @@ title: "Como o LeapMux funciona"
 description: "Conheça as três partes do LeapMux, os termos usados na documentação (Hub, Worker, Frontend, workspace, tile, aba e checkout) e onde ficam os seus dados."
 type: docs
 weight: 4
-source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
+source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
 ---
 
 Esta página explica as partes do LeapMux e os termos usados no restante da documentação. Você não precisa dela para começar: em um único computador, o LeapMux roda todas as partes para você.
@@ -47,7 +47,7 @@ Quatro termos descrevem a organização do seu trabalho:
 
 | Termo | O que é | Quando termina |
 | --- | --- | --- |
-| Workspace | Reúne tudo o que faz parte de um mesmo trabalho, com abas e layout próprios. | Quando você o arquiva ou exclui. |
+| Workspace | Reúne tudo o que faz parte de um mesmo trabalho, com abas e layout próprios. As abas podem usar qualquer pasta em qualquer máquina. | Quando você o arquiva ou exclui. |
 | Tile | Uma área do centro com a própria barra de abas. Divida os tiles para ver várias abas. | Quando você o fecha. As abas dele podem ir para outro tile. |
 | Aba | Um agente, um terminal, uma página da web, um arquivo, uma imagem ou um artefato (artifact). O painel de uso e a lista de artefatos também são abas. | Quando você a fecha. |
 | Checkout | Uma pasta com uma cópia de trabalho de um repositório: a sua própria pasta ou uma worktree do Git. Cada agente trabalha em um checkout. | Quando você exclui a pasta. Fechar uma aba não exclui a pasta, a menos que você opte por excluir a worktree. |
@@ -61,14 +61,14 @@ Um workspace pertence a uma única conta. As outras pessoas que usam o mesmo Hub
 ## Onde ficam os seus dados {#where-your-data-lives}
 
 - **No Worker:** seus repositórios, as conversas com seus agentes, a saída dos seus terminais e seus artefatos.
-- **No Hub:** contas, títulos dos workspaces, layouts e preferências.
+- **No Hub:** contas, layouts e preferências. O Hub também armazena os títulos dos seus workspaces, mas somente em um formato que ele não consegue ler. A chave fica nos seus dispositivos e nos seus Workers.
 - **No navegador ou no aplicativo para desktop:** uma cópia das mensagens que você já visualizou, para que elas abram rapidamente.
 
 Quando você usa o LeapMux em um único computador, tudo isso permanece nele. A página [Criptografia e dados](/docs/security/encryption-and-data/) lista todos os arquivos e explica como o LeapMux protege cada um deles.
 
 ## O que a criptografia protege {#what-encryption-protects}
 
-O Frontend e o Worker criptografam tudo o que enviam um ao outro. O Hub retransmite as mensagens criptografadas, portanto um Hub que apenas observa não consegue ler seus chats, terminais ou arquivos. Mesmo assim, ele vê nomes e horários, como os títulos dos seus workspaces. O Hub também verifica a sua identidade; por isso, a criptografia não protege você de um Hub controlado por um invasor. A página [Modelo de confiança](/docs/security/trust-model/) define os limites exatos.
+O Frontend e o Worker criptografam tudo o que enviam um ao outro. O Hub retransmite as mensagens criptografadas, portanto um Hub que apenas observa não consegue ler seus chats, terminais ou arquivos. Também não consegue ler os títulos dos seus workspaces. Mesmo assim, ele vê nomes e horários, como o seu nome de usuário e o horário de cada mensagem. O Hub também verifica a sua identidade; por isso, a criptografia não protege você de um Hub controlado por um invasor. A página [Modelo de confiança](/docs/security/trust-model/) define os limites exatos.
 
 ## O que é mantido após uma reinicialização {#what-survives-a-restart}
 

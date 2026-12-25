@@ -183,6 +183,15 @@ describe('browserStorage', () => {
         .rejects
         .toThrow(/key pins/)
     })
+
+    // A write through the queue can replace a new account key with an old value.
+    it('refuses the row of the account keyring in both generic tiers', async () => {
+      const name = 'account-keyring'
+      expect(() => localStorageGet(name as unknown as SyncLocalKey)).toThrow(/readAccountKeyring/)
+      expect(() => localStorageSet(name as unknown as SyncLocalKey, {})).toThrow(/updateAccountKeyring/)
+      expect(() => localStorageStore(name as unknown as AsyncLocalKey, {})).toThrow(/updateAccountKeyring/)
+      await expect(localStorageLoad(name as unknown as AsyncLocalKey)).rejects.toThrow(/readAccountKeyring/)
+    })
   })
 
   describe('localStorageHas', () => {

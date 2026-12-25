@@ -50,6 +50,7 @@ var captchaExemptRationale = map[string]string{
 	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:             "caller is an authenticated Worker proving that its own tab retired, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceReserveCheckoutPinProcedure:             "The handler authenticates the Worker bearer and checks its owner.",
 	leapmuxv1connect.WorkerConnectorServiceCheckPinRetirementProcedure:             "The handler authenticates the Worker bearer and checks its owner.",
+	leapmuxv1connect.WorkerConnectorServiceGetMySealedAccountKeyProcedure:          "caller is an authenticated Worker reading the envelopes that are sealed to it, not a human form",
 	leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure:            "caller is an authenticated Worker placing a native transcript, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure:          "caller is an authenticated Worker retiring native transcripts for its tab, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure:     "An authenticated Worker checks a workspace under its owner.",

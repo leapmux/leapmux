@@ -15,6 +15,7 @@ import { attachWebgl, detachWebgl, terminalThemeFor } from '~/lib/terminal'
 import { createTerminalResizer } from '~/lib/terminalResizer'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
+import { endFocusRequest, keepFocusElsewhere } from '~/stores/focusRequest.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { compositionPreview } from '~/test-support/compositionPreview'
 import { createManualFrames } from '~/test-support/manualFrames'
@@ -1931,6 +1932,27 @@ describe('TerminalView focus while a tab is being renamed', () => {
   it('takes the keyboard when no rename is open', async () => {
     const instance = renderWith(() => false)
     await waitFor(() => expect(instance.terminal.focus).toHaveBeenCalled())
+  })
+
+  // The choice of a workspace in the notice about unreviewed lines gives the focus to the list of files.
+  it('leaves the keyboard to a place elsewhere until the user selects a tab', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      endFocusRequest()
+      vi.unstubAllGlobals()
+    })
+    const [tileFocused, setTileFocused] = createSignal(true)
+    keepFocusElsewhere('focus-guard')
+    const instance = untrack(() => renderWith(() => false, tileFocused))
+    frames.runFrames()
+    expect(instance.terminal.focus).not.toHaveBeenCalled()
+    endFocusRequest()
+    setTileFocused(false)
+    setTileFocused(true)
+    frames.runFrames()
+    expect(instance.terminal.focus).toHaveBeenCalled()
   })
 
   it('leaves the keyboard alone while a rename is open', () => {

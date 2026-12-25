@@ -4,10 +4,7 @@ import { createStableContext } from '~/lib/createStableContext'
 import { clippedText } from '~/styles/shared.css'
 import { dragPreviewTooltip } from './AppShell.css'
 import { useOptionalSectionDrag } from './SectionDragContext'
-import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX, TABBAR_ZONE_PREFIX } from './sectionDragUtils'
-
-/** Prefix used for workspace drop target IDs in sidebar. */
-export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
+import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX, TABBAR_ZONE_PREFIX, WORKSPACE_DROP_PREFIX } from './sectionDragUtils'
 
 function parentDropTarget(id: string): { workspaceId: string, parentId: string } | null {
   if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {

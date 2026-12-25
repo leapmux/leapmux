@@ -119,6 +119,12 @@ product_terms:
       ja: ["成果物"]
       zh-cn: ["工件", "制品"]
       zh-tw: ["工件", "成品"]
+  - term: Recovery Key
+    means: "A copy of the key that opens the titles of the workspaces. It is no password, and it does not recover an account."
+    zh-cn: "恢复密钥"
+    zh-tw: "復原金鑰"
+    es: "clave de recuperación"
+    fr: "clé de récupération"
 
 terms:
   - en: agent
@@ -393,16 +399,16 @@ terms:
     pt-br: "chave de host"
     fr: "clé d’hôte"
     de: "Host-Schlüssel"
-  - en: project folder
+  - en: working folder
     means: "The folder in which an agent works. Some vendors call it a workspace, but a workspace of LeapMux is no folder."
-    ko: "프로젝트 폴더"
-    ja: "プロジェクトフォルダー"
-    zh-cn: "项目文件夹"
-    zh-tw: "專案資料夾"
-    es: "carpeta del proyecto"
-    pt-br: "pasta do projeto"
-    fr: "dossier du projet"
-    de: "Projektordner"
+    ko: "작업 폴더"
+    ja: "作業フォルダー"
+    zh-cn: "工作文件夹"
+    zh-tw: "工作資料夾"
+    es: "carpeta de trabajo"
+    pt-br: "pasta de trabalho"
+    fr: "dossier de travail"
+    de: "Arbeitsordner"
   - en: config file
     means: "The YAML file of a Hub or a Worker."
     ko: "설정 파일"
@@ -769,6 +775,46 @@ terms:
     pt-br: "rascunho"
     fr: "brouillon"
     de: "Entwurf"
+  - en: command palette
+    means: "The search field that opens with a shortcut and finds tabs, files, and commands."
+    ko: "명령 팔레트"
+    ja: "コマンドパレット"
+    zh-cn: "命令面板"
+    zh-tw: "命令選擇區"
+    es: "paleta de comandos"
+    pt-br: "paleta de comandos"
+    fr: "palette de commandes"
+    de: "Befehlspalette"
+  - en: base branch
+    means: "The branch of Git that a review compares the current branch with, such as `main`."
+    ko: "기준 브랜치"
+    ja: "ベースブランチ"
+    zh-cn: "基准分支"
+    zh-tw: "基礎分支"
+    es: "rama base"
+    pt-br: "branch base"
+    fr: "branche de base"
+    de: "Basis-Branch"
+  - en: snooze
+    means: "To hide an item of the list of tabs that need the user, until a time. The button is an alarm clock with the name **Snooze for 30 Minutes**."
+    ko: "다시 알림"
+    ja: "スヌーズ"
+    zh-cn: "延后"
+    zh-tw: "延後"
+    es: "posponer"
+    pt-br: "adiar"
+    fr: "reporter"
+    de: "zurückstellen"
+  - en: title key
+    means: "The key that opens the titles of the workspaces of a user. It is neither the key of a Worker nor the Recovery Key, which is a copy of it."
+    ko: "제목 암호화 키"
+    ja: "タイトルの鍵"
+    zh-cn: "标题密钥"
+    zh-tw: "標題金鑰"
+    es: "clave de los títulos"
+    pt-br: "chave dos títulos"
+    fr: "clé des titres"
+    de: "Titelschlüssel"
   - en: transcript
     means: "Everything that a chat shows, from the first message to the last."
     ko: "대화 기록"

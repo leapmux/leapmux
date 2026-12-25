@@ -198,7 +198,7 @@ func normalizeTabPresentation(
 		v := *fileViewMode
 		if v == leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
 			out.fileViewMode = nil
-		} else if v < leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_WORKING || v > leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF {
+		} else if v < leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_WORKING || v > leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_MERGE_BASE {
 			return tabPresentationFields{}, errors.New("invalid file_view_mode")
 		} else {
 			out.fileViewMode = &v
@@ -208,7 +208,7 @@ func normalizeTabPresentation(
 		v := *fileDiffBase
 		if v == leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED {
 			out.fileDiffBase = nil
-		} else if v < leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING || v > leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED {
+		} else if v < leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING || v > leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_MERGE_BASE_VS_HEAD {
 			return tabPresentationFields{}, errors.New("invalid file_diff_base")
 		} else {
 			out.fileDiffBase = &v

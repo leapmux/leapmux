@@ -2,8 +2,8 @@
 title: "Worktreeを閉じる・削除する"
 description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
 type: docs
-weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+weight: 7
+source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
 ---
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。

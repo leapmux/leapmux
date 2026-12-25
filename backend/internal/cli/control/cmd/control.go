@@ -2586,35 +2586,26 @@ func (idx *sectionIndex) isArchived(wsID string) bool {
 	return sec != nil && sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED
 }
 
+// archivedCount returns the number of archived workspaces. The Hub keeps their items in the
+// sidebar, so the count needs no listing of the workspaces themselves.
+func (idx *sectionIndex) archivedCount() int {
+	if idx == nil {
+		return 0
+	}
+	count := 0
+	for _, section := range idx.workspaceSection {
+		if section.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			count++
+		}
+	}
+	return count
+}
+
 func (idx *sectionIndex) archiveState(wsID string) leapmuxv1.WorkspaceArchiveState {
 	if idx.isArchived(wsID) {
 		return leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED
 	}
 	return leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE
-}
-
-// loadSectionIndex fetches sidebar sections from the Hub and indexes them.
-func (s *session) loadSectionIndex() (*sectionIndex, error) {
-	var resp leapmuxv1.ListSectionsResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceListSectionsProcedure, &leapmuxv1.ListSectionsRequest{}, &resp); err != nil {
-		return nil, err
-	}
-	return indexSections(&resp), nil
-}
-
-// loadArchivedSectionIndex loads sidebar sections to classify archived
-// workspaces. It tolerates PermissionDenied from a narrow delegation bearer
-// that can list workspaces without reading sidebar sections, and propagates
-// every other failure (such as Unavailable or Unauthenticated).
-func (s *session) loadArchivedSectionIndex() (*sectionIndex, error) {
-	idx, err := s.loadSectionIndex()
-	if err != nil {
-		if connect.CodeOf(err) == connect.CodePermissionDenied {
-			return &sectionIndex{}, nil
-		}
-		return nil, err
-	}
-	return idx, nil
 }
 
 // defaultWorkspaceID resolves a default workspace outside a LeapMux tab:
@@ -2631,19 +2622,9 @@ func (s *session) defaultWorkspaceID() (string, error) {
 		}
 		return ws.ID, nil
 	}
-	var resp leapmuxv1.ListWorkspacesResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, &leapmuxv1.ListWorkspacesRequest{}, &resp); err != nil {
-		return "", err
-	}
-	sections, err := s.loadArchivedSectionIndex()
+	active, err := listActiveWorkspaces(s.ctx, s.c, "")
 	if err != nil {
 		return "", err
-	}
-	var active []*leapmuxv1.Workspace
-	for _, w := range resp.GetWorkspaces() {
-		if !sections.isArchived(w.GetId()) {
-			active = append(active, w)
-		}
 	}
 	if len(active) == 1 {
 		return active[0].GetId(), nil

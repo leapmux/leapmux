@@ -928,6 +928,7 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
       isEditing: () => true,
       shortcutsActive: () => true,
       edit: (patch: Parameters<typeof welcomeStore.edit>[1], user?: boolean) => welcomeStore.edit(welcomeDraft.id, patch, user),
+      setScratch: (scratch: boolean) => welcomeStore.update(welcomeDraft.id, { scratch }),
       pins: [],
       recent: [],
       confirm: (_: string, accept: () => void) => accept(),

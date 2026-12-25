@@ -1,16 +1,22 @@
+import type { Accessor } from 'solid-js'
 import type { WorkerReconnect } from './createWorkerReconnect'
 import type { LocalLinkActivationSource } from './localLinkActivation'
+import type { StartWorkspaceArgs } from './useWorkspaceCreation'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
+import type { useCheckoutTabMove } from '~/components/shell/useCheckoutTabMove'
 import type { WorkerLifecycleMenu } from '~/components/shell/workerLifecycle'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
+import type { BranchReviewRequest } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
 import type { WorkerRenameTarget } from '~/components/workers/WorkerSectionContent'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
+import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
+import type { AttentionQueueActions } from '~/components/workspace/NeedsAttentionSection'
+import type { ReviewDebt, ReviewDebtActions } from '~/components/workspace/reviewDebt'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { PendingPlaceActions } from '~/components/workspace/WorkspaceTabTree'
 import type { PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -19,6 +25,8 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { TodoItem } from '~/models/todo'
+import type { AccountKeyringStore } from '~/stores/accountKeyring.store'
+import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { GoalSurface } from '~/stores/chatGoal'
 import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
@@ -43,8 +51,8 @@ export interface SidebarSharedRequiredProps {
   sectionStore: ReturnType<typeof createSectionStore>
   activeWorkspaceId: string | null
   onSelectWorkspace: (id: string) => void
-  /** Open the New Workspace dialog, into `sectionId` and from `startPoint`. */
-  onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => void
+  /** Show the launcher without a workspace. Its first tab creates the workspace. */
+  onStartWorkspace: (args?: StartWorkspaceArgs) => void
   fileTreePath: string
   onFileSelect: (path: string) => void
   gitStatusStore: ReturnType<typeof createRepoGitStore>
@@ -59,6 +67,9 @@ export interface SidebarSharedRequiredProps {
   /** The worker could not answer for this root's registry. */
   activeBackgroundTasksFailed: boolean
   attentionItems: readonly AttentionItem[]
+  attentionActions: AttentionQueueActions
+  /** What the user still has to review, over every live workspace. */
+  reviewDebt: Accessor<ReviewDebt>
   showArtifacts: boolean
   /** Whether the Usage section is visible: the `showSidebarUsageStrip` preference. */
   showUsage: boolean
@@ -98,6 +109,10 @@ export interface SidebarSharedOptionalProps {
   branchActions?: BranchRefActions | undefined
   /** Open a new agent / terminal at one of a workspace's checkouts or folders. */
   workspaceStartActions?: WorkspaceStartActions | undefined
+  reviewDebtActions?: ReviewDebtActions | undefined
+  /** A request to show the **Branch** tab of Files and give its list the focus. */
+  branchReview?: BranchReviewRequest | undefined
+  onBranchReviewHandled?: ((request: BranchReviewRequest) => void) | undefined
   /** Imperative request to expand, focus, and cue a directory in the Files tree. */
   directoryReveal?: DirectoryRevealRequest | undefined
   /** Called once DirectoryTree handles or cancels a directory reveal request. */
@@ -162,13 +177,19 @@ export interface SidebarDerivedTabContextProps {
 
 /** Workspace list & lifecycle props shared by `SidebarElementsOpts` and `SidebarCommonProps`. */
 export interface SidebarWorkspaceListProps {
-  workspaces: Workspace[]
+  workspaces: readonly Workspace[]
+  /** Loads the archived workspaces, which the Hub does not push. */
+  archive: ArchivedWorkspacesStore
+  /** The account keys, which open and seal the titles of the workspaces. */
+  keyring: AccountKeyringStore
   loadSections: () => Promise<void>
   onRefreshWorkspaces: () => void | Promise<void>
   onDeleteWorkspace: (deletedId: string) => void
   onPostArchiveWorkspace?: (workspaceId: string) => void
   onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
   onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
+  /** Move the tabs of a checkout to a new workspace. See `useCheckoutTabMove`. */
+  moveCheckout?: ReturnType<typeof useCheckoutTabMove>['moveCheckout'] | undefined
   isSyncConnected?: () => boolean
   /** Register/unregister each sidebar's section-expand function with AppShell. */
   onExpandSectionRef?: ((side: Sidebar, fn: (sectionId: string) => void) => (() => void) | void) | undefined
@@ -176,7 +197,8 @@ export interface SidebarWorkspaceListProps {
 
 /** Workspace confirmation callbacks required from `AppShell` and optional on `SidebarCommonProps`. */
 export interface SidebarWorkspaceConfirmProps {
-  onConfirmDelete: (workspaceId: string) => Promise<boolean>
+  onConfirmDelete: (workspaceId: string) => Promise<WorkspaceDeletion | undefined>
   onConfirmArchive: (workspaceId: string) => Promise<boolean>
   onConfirmEmptyArchive: (count: number) => Promise<boolean>
+  onConfirmArchiveCheckout: () => Promise<boolean>
 }

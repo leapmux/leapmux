@@ -10,10 +10,11 @@ import { frontendRoot } from '~/test-support/sourceTree'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus, WorkerTerminalService } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
-import { getTestChannel } from './helpers/api'
+import { getTestChannel, openAgentViaAPI } from './helpers/api'
 import { retryUntilPass } from './helpers/retryUntilPass'
+import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createWorkspaceAndOpenLauncherAt, expandWorkspaceRow, expectPrimaryDirectory, openAgentLauncher, openTerminalLauncher, openWorkspace, setWorkingDir, waitForActiveTabContext, waitForWorker, workspaceChildren } from './helpers/ui'
+import { branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createWorkspaceAndOpenLauncherAt, expandWorkspaceRow, expectPrimaryDirectory, openAgentLauncher, openTerminalLauncher, openWorkspace, setWorkingDir, waitForActiveTabContext, waitForWorker } from './helpers/ui'
 import { listTerminalsViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { addWorktree, createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
@@ -120,7 +121,7 @@ test.describe('Worktree Detection', () => {
     await expect(dialog).not.toBeVisible()
   })
 
-  test('non-git directory hides git options in new workspace dialog', async ({
+  test('non-git directory hides git options in the launcher', async ({
     page,
     leapmuxServer,
   }) => {
@@ -137,7 +138,7 @@ test.describe('Worktree Detection', () => {
     await closeDraftTab(page)
   })
 
-  test('subdirectory of git repo hides git options in new workspace dialog', async ({
+  test('subdirectory of git repo hides git options in the launcher', async ({
     page,
     leapmuxServer,
   }) => {
@@ -156,7 +157,7 @@ test.describe('Worktree Detection', () => {
     await closeDraftTab(page)
   })
 
-  test('five git mode radio options appear for git repo directory in new workspace dialog', async ({
+  test('five git mode radio options appear for a git repo directory in the launcher', async ({
     page,
     leapmuxServer,
   }) => {
@@ -195,7 +196,7 @@ test.describe('Worktree Detection', () => {
     await closeDraftTab(page)
   })
 
-  test('git mode radio options appear in new agent dialog for git repo', async ({
+  test('git mode radio options appear in the launcher of a new agent for a git repo', async ({
     page,
     authenticatedWorkspace,
     leapmuxServer,
@@ -218,7 +219,7 @@ test.describe('Worktree Detection', () => {
     await closeDraftTab(page)
   })
 
-  test('git mode radio options appear in new terminal dialog for git repo', async ({
+  test('git mode radio options appear in the launcher of a new terminal for a git repo', async ({
     page,
     authenticatedWorkspace,
     leapmuxServer,
@@ -281,7 +282,14 @@ test.describe('Worktree Detection', () => {
 
     // Each branch row is read inside its own workspace's subtree, because both
     // workspaces stay expanded after the switch below.
-    const branchRow = branchGroupRow(workspaceChildren(page, branchWs))
+    const branchRow = branchGroupRow(page, branchWs)
+    // The checkout is the only place of the workspace, so it shares the workspace row, which
+    // has no icon for it. The tooltip states the kind.
+    await branchRow.getByTestId('workspace-place').hover()
+    await expect(page.getByRole('tooltip')).toContainText('Branch')
+
+    // With a second place, the checkout has a row of its own.
+    await openAgentViaAPI(leapmuxServer, branchWs, createTestDirectory('row-icons-notes-'))
     await expect(branchRow.getByTestId('branch-icon')).toBeVisible()
     await expect(branchRow.getByTestId('worktree-icon')).toHaveCount(0)
 
@@ -305,7 +313,12 @@ test.describe('Worktree Detection', () => {
     )
     await openWorkspace(page, worktreeWs)
 
-    const worktreeRow = branchGroupRow(workspaceChildren(page, worktreeWs))
+    const worktreeRow = branchGroupRow(page, worktreeWs)
+    // `openWorkspace` clicked this row, and a click hides the tooltip until the pointer comes back.
+    await page.mouse.move(0, 0)
+    await worktreeRow.getByTestId('workspace-place').hover()
+    await expect(page.getByRole('tooltip')).toContainText('Worktree')
+    await openAgentViaAPI(leapmuxServer, worktreeWs, createTestDirectory('row-icons-notes-'))
     await expect(worktreeRow.getByTestId('worktree-icon')).toBeVisible()
     await expect(worktreeRow.getByTestId('branch-icon')).toHaveCount(0)
 
@@ -440,8 +453,8 @@ test.describe('git checkout metadata', () => {
       await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', checkout)
 
       await expandWorkspaceRow(page, workspaceId)
-      const branchRow = branchGroupRow(workspaceChildren(page, workspaceId))
-      await clickBranchMenuItem(page, branchRow, kind === 'agent'
+      const branchRow = branchGroupRow(page, workspaceId)
+      await clickBranchMenuItem(branchRow, kind === 'agent'
         ? 'New Agent…'
         : 'New Terminal…')
       await waitForWorker(page)

@@ -3,7 +3,7 @@ title: "Abrir uma aba"
 description: "Abra um agente, um terminal ou uma página da web em uma nova aba: use o launcher, escolha a pasta, coloque uma aba abaixo da aba pai e recupere um rascunho."
 type: docs
 weight: 2
-source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
+source_blob: fec6bd0aad45166545e917a90e7c5a806fd40723
 ---
 
 Um novo agente, um novo terminal ou uma nova página da web abre em uma aba própria. Esta página mostra como abrir uma aba, em qual pasta ela é iniciada e como manter uma aba auxiliar abaixo da aba pai.
@@ -63,7 +63,7 @@ Para mudar o grupo de uma aba aberta, use o mesmo menu:
 - **Change Tab Parent…** seleciona outra aba pai.
 - **Move to Top Level** desvincula a aba da aba pai.
 
-Somente um agente ou um terminal pode ser uma aba pai. Um agente filho não emite o som de fim de turno. As solicitações e os erros dele ainda aparecem na [lista de atualizações](/docs/workspace/workspaces/#see-which-tabs-need-you). Quando você move uma aba filha para outro workspace sem a aba pai, ela se torna uma aba de nível superior.
+Somente um agente ou um terminal pode ser uma aba pai. Um agente filho não emite o som de fim de turno. As solicitações e os erros dele ainda aparecem na [lista de atualizações](/docs/workspace/attention/). Quando você move uma aba filha para outro workspace sem a aba pai, ela se torna uma aba de nível superior.
 
 Quando você fecha uma aba pai, o LeapMux também fecha todas as abas filhas dela. Antes disso, a caixa de diálogo **Close Tabs** mostra quais são elas e o trabalho que será interrompido. Para manter uma aba filha aberta, mova-a para o nível superior antes de fechar a aba pai.
 

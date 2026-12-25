@@ -3,7 +3,7 @@ title: "Modelo de confianza"
 description: "Qué puede ver y qué no un Hub de LeapMux, por qué el cifrado no protege de un Hub comprometido y a qué pueden acceder un agente, una pestaña y una máquina SSH."
 type: docs
 weight: 1
-source_blob: 5e70dbfbc38040caad01c81cfff0505b9691e1d7
+source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
 ---
 
 Esta página indica qué puede ver el Hub, frente a qué no protege el cifrado y a qué puede acceder un agente. El Hub es el servidor situado entre su aplicación y sus máquinas. La página de inicio de LeapMux lo llama servidor de retransmisión.
@@ -38,7 +38,7 @@ En esta tabla, “el Hub” se refiere a cualquiera que pueda leer su memoria, s
 | Su nombre de usuario, su nombre para mostrar y su dirección de correo electrónico, y el hash de su contraseña | Sus chats con agentes: los prompts, las respuestas, las llamadas a herramientas y sus resultados |
 | Sus inicios de sesión: la hora, la dirección IP y el navegador o la aplicación | Lo que escribe en una terminal y la salida de esta |
 | Sus llaves de acceso (la parte pública), los proveedores de inicio de sesión vinculados, las aplicaciones conectadas y sus permisos | El contenido de los archivos y los diffs |
-| Los títulos de sus espacios de trabajo | Los títulos de las pestañas, y los nombres, las rutas y las ramas de sus repositorios |
+| Cuál de tres tamaños posibles tiene cada título cifrado de sus espacios de trabajo | Los títulos de los espacios de trabajo y de las pestañas, y los nombres, las rutas y las ramas de sus repositorios |
 | La disposición de sus espacios de trabajo: el tipo, la posición y el Worker de cada pestaña, y el tamaño de los tiles y las ventanas | Las páginas de sus pestañas de navegador |
 | Qué vista muestra una pestaña de archivo o de artefacto, como un diff | Sus artefactos y los títulos de estos |
 | Sus Workers: el ID, las claves públicas, la dirección IP, el estado de conexión y la hora de la última conexión | El nombre, el nombre de host y el sistema operativo de un Worker |
@@ -46,7 +46,16 @@ En esta tabla, “el Hub” se refiere a cualquiera que pueda leer su memoria, s
 | Las preferencias de su cuenta y cuál de sus clientes está activo | Su uso de tokens y sus costos |
 | La hora y el tamaño de cada mensaje cifrado | El contenido de cualquier mensaje cifrado |
 
-Los títulos de los espacios de trabajo pueden revelar más de lo que espera. No incluya en un título un secreto ni el nombre de un proyecto confidencial.
+### Cómo protege LeapMux los títulos de los espacios de trabajo {#how-leapmux-protects-workspace-titles}
+
+El Hub almacena los títulos de sus espacios de trabajo, porque cada uno de sus dispositivos los necesita. Sus dispositivos cifran cada título antes de enviarlo. Sus dispositivos y sus Workers guardan la clave de los títulos, y el Hub recibe solo el título cifrado. Un título cifrado tiene siempre 256, 512 o 1024 bytes, de modo que el Hub sabe solo cuál de estos tres tamaños necesita un título.
+
+La clave protege los títulos frente a un Hub que lee su propia memoria, su base de datos y su tráfico. Esta protección tiene dos límites:
+
+- **Un Hub que actúa en contra de usted puede obtener los títulos.** Puede dar a la aplicación una clave falsa como si fuera la de un Worker que la aplicación nunca ha visto. En ese caso, la aplicación envía la clave de los títulos al Hub, y no al Worker. El Hub también puede dar a un Worker una clave de los títulos creada por el propio Hub. Si ese Worker entrega esta clave a un dispositivo nuevo, el dispositivo cifra los títulos de una forma que el Hub puede leer.
+- **Un Worker que usted eliminó conserva la antigua clave de los títulos.** Después de la eliminación, uno de sus dispositivos crea una nueva clave de los títulos. El Worker eliminado no puede leer los títulos que usted escriba a partir de ese momento. Todavía puede leer los títulos anteriores que guardó.
+
+La sección [Guardar su clave de recuperación](/docs/preferences/account/#save-your-recovery-key) muestra cómo conservar una copia de la clave de los títulos.
 
 ## Frente a qué no protege el cifrado {#what-the-encryption-does-not-protect-you-from}
 
@@ -75,7 +84,7 @@ La clave tiene límites:
 Un agente es un programa de la máquina del Worker. Se ejecuta con la cuenta del sistema operativo del Worker:
 
 - Puede leer y modificar todos los archivos de esa cuenta, incluso fuera de las carpetas que usted seleccionó. Los [permisos](/docs/agents/permissions/) determinan cuándo le pregunta antes de actuar.
-- Puede leer las credenciales de esa cuenta: las claves SSH, los tokens de Git, el archivo de claves del Worker y el inicio de sesión guardado del comando `leapmux`.
+- Puede leer las credenciales de esa cuenta: las claves SSH, los tokens de Git, el archivo de claves del Worker, la clave de los títulos de sus espacios de trabajo y el inicio de sesión guardado del comando `leapmux`.
 - Puede convertirse en `root` cuando esa cuenta puede usar `sudo` sin contraseña o cuando pertenece al grupo `docker`.
 - En el [modo Solo](#solo-mode), también puede conectarse al socket local de LeapMux sin iniciar sesión, en cuyo caso es administrador.
 
@@ -93,7 +102,7 @@ El primer comando hace que `sudo` olvide una contraseña que usted haya escrito 
 En una pestaña de agente o de terminal, el comando `leapmux` no necesita iniciar sesión. El Worker tiene una sola credencial para todas sus pestañas, un token de delegación, y la usa para estos comandos. Este token actúa en nombre del propietario del Worker:
 
 - **Da acceso** a todos los espacios de trabajo del propietario, y a los agentes, las terminales, los archivos y las pestañas de navegador de **todos** los Workers del propietario.
-- **No puede** administrar el Hub, cambiar la contraseña ni el perfil de la cuenta, registrar un Worker ni anular su registro, configurar las herramientas de desarrollo, ni crear, renombrar, archivar o eliminar un espacio de trabajo.
+- **No puede** administrar el Hub, cambiar la contraseña ni el perfil de la cuenta, registrar un Worker ni anular su registro, configurar las herramientas de desarrollo, ni crear, renombrar, archivar o eliminar un espacio de trabajo. Tampoco puede leer la clave de los títulos de los espacios de trabajo.
 - **No deja que un agente decida sobre sus propios permisos.** Un agente no puede responder a sus propias solicitudes, cambiar sus permisos ni enviarse a sí mismo un comando de barra (slash command) que ejecute su proveedor. Tampoco pueden hacerlo por él las terminales ni los agentes que ese agente haya abierto, en ningún Worker. En cambio, un agente sí puede decidir por cualquier otro agente, excepto los que lo abrieron, ya sea directamente o a través de otro agente: puede responder a las solicitudes y cambiar los permisos de un agente que él mismo haya abierto, y también de un agente que haya abierto usted.
 - **Deja que un agente abra otro agente con permisos más amplios que los propios,** como **Bypass permissions**. La solicitud de aprobación del comando `leapmux` es la única oportunidad que usted tiene de rechazarlo, así que no elija un permiso con el que se ejecuten todos los comandos `leapmux` sin una solicitud.
 - **Deja de ser válido** cuando ya no queda ningún agente ni ninguna terminal abiertos en el Worker, o {{< duration access-token >}} después de la última vez que el Worker lo renovó. Después de anular el registro de este Worker, el token no da acceso a ningún otro Worker, y nadie puede renovarlo.

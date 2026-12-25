@@ -146,9 +146,9 @@ vi.mock('~/components/terminal/TerminalView', () => ({
 
 function makeDialogs(): AppShellDialogStates {
   return {
-    newWorkspace: createDialogState(),
     confirmDeleteWs: createDialogState(),
     confirmArchiveWs: createDialogState(),
+    confirmArchiveCheckout: createDialogState(),
     confirmEmptyArchive: createDialogState(),
     confirmLink: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),

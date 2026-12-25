@@ -183,3 +183,41 @@ export function layoutStateFromSnapshot(snapshot: LayoutStateSnapshot): LayoutSt
     tabs,
   }
 }
+
+function ofWorkspace<T extends { readonly workspaceId: string }>(records: Readonly<Record<string, T>>, workspaceId: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(records).filter(([, record]) => record.workspaceId === workspaceId))
+}
+
+/** The part of a layout that belongs to one workspace. */
+export function sliceLayoutState(state: LayoutState, workspaceId: string): LayoutState {
+  return {
+    userId: state.userId,
+    rev: state.rev,
+    workspaces: ofWorkspace(state.workspaces, workspaceId),
+    nodes: ofWorkspace(state.nodes, workspaceId),
+    floatingWindows: ofWorkspace(state.floatingWindows, workspaceId),
+    tabs: ofWorkspace(state.tabs, workspaceId),
+  }
+}
+
+/**
+ * The live layout with the layouts of archived workspaces, which the Hub does not push. The
+ * live layout wins for a workspace that both hold. Without an archived layout, the result is
+ * the live layout itself.
+ */
+export function withArchivedLayouts(live: LayoutState | null, archived: readonly LayoutState[]): LayoutState | null {
+  const added = live === null
+    ? []
+    : archived.filter(layout => layout.userId === live.userId && !Object.keys(layout.workspaces).some(id => live.workspaces[id]))
+  if (live === null || added.length === 0)
+    return live
+  const all = [...added, live]
+  return {
+    userId: live.userId,
+    rev: live.rev,
+    workspaces: Object.assign({}, ...all.map(layout => layout.workspaces)),
+    nodes: Object.assign({}, ...all.map(layout => layout.nodes)),
+    floatingWindows: Object.assign({}, ...all.map(layout => layout.floatingWindows)),
+    tabs: Object.assign({}, ...all.map(layout => layout.tabs)),
+  }
+}

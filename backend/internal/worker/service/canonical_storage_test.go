@@ -283,6 +283,25 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		TabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
 	})
 	require.NoError(t, err)
+	// snoozed_until is Go-bound also. An acknowledgement clears it, so the snooze comes last.
+	_, err = queries.SnoozeTabAttention(ctx, gendb.SnoozeTabAttentionParams{
+		SnoozedUntil: sqltime.SQLiteNullTimeOf(now.Add(time.Hour)),
+		UpdatedAt:    sqltime.NewSQLiteTime(now),
+		TabID:        "agent-1",
+		TabType:      leapmuxv1.TabType_TAB_TYPE_AGENT,
+		ThroughSeq:   1,
+	})
+	require.NoError(t, err)
+
+	// review_marks.reviewed_at and review_draft_comments.created_at are Go-bound.
+	require.NoError(t, queries.PutReviewMark(ctx, gendb.PutReviewMarkParams{
+		UserID: "user", RepoRoot: "/repo", BranchName: "main", FilePath: "a.go", ReviewedAt: sqltime.NewSQLiteTime(now),
+	}))
+	_, err = queries.CreateReviewDraftComment(ctx, gendb.CreateReviewDraftCommentParams{
+		ID: "draft", UserID: "user", RepoRoot: "/repo", BranchName: "main", FilePath: "a.go", StartLine: 1, EndLine: 1,
+		Side: leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, Body: "comment", CreatedAt: sqltime.NewSQLiteTime(now),
+	})
+	require.NoError(t, err)
 
 	// Usage tables: exercise every DATETIME column via sqlc queries so canonical UTC layout is verified.
 	require.NoError(t, queries.SetUsageRetentionDays(ctx, gendb.SetUsageRetentionDaysParams{

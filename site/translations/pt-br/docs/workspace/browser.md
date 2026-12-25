@@ -2,8 +2,8 @@
 title: "Abas de navegador"
 description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
-weight: 9
-source_blob: 98df807f401d5841c66f708d970679b044b53505
+weight: 10
+source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 ---
 
 Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.

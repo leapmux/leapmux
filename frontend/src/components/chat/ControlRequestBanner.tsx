@@ -6,7 +6,7 @@ import Braces from 'lucide-solid/icons/braces'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Square from 'lucide-solid/icons/square'
-import { Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, Match, onCleanup, Show, Switch } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -15,6 +15,7 @@ import { useCopyButton } from '~/hooks/useCopyButton'
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { getTabInstanceId } from '~/lib/sync/clientId'
+import { endFocusRequest, promptTookFocus, wantsPromptFocus } from '~/stores/focusRequest.store'
 import * as styles from './ControlRequestBanner.css'
 import { AskUserQuestionActions, AskUserQuestionContent } from './controls/AskUserQuestionControl'
 import { actionButtonClass, ControlActionRow } from './controls/ControlActionRow'
@@ -93,10 +94,33 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
       .catch(() => formatRawControlPayload(req.originalPayload, req.payload))
   })
 
+  let banner: HTMLDivElement | undefined
+  createEffect(() => {
+    if (!wantsPromptFocus(props.request?.agentId))
+      return
+    // The tab can still be hidden, or behind a dialog that closes in this frame.
+    const frame = requestAnimationFrame(() => {
+      banner?.focus()
+      if (banner && document.activeElement === banner)
+        promptTookFocus(banner)
+      // A dialog covers the prompt, and it gives the focus back where it was.
+      else if (banner?.getClientRects().length)
+        endFocusRequest()
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
+
   return (
     <Show when={props.request}>
       {request => (
-        <div class={styles.controlBanner} data-testid="control-banner">
+        <div
+          ref={banner}
+          class={styles.controlBanner}
+          data-testid="control-banner"
+          role="group"
+          aria-label="Request from the agent"
+          tabIndex={-1}
+        >
           <div class={styles.controlBannerActions} data-testid="control-banner-actions">
             <Show when={props.onAnswerLater}>
               {answerLater => (

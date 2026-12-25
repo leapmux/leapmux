@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -95,14 +96,14 @@ func TestReadLayoutEventsReadsAtomicCreateRenameAndDelete(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: owner})
 
 	svc := NewWorkspaceService(st, nil)
-	created, err := svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: "Before"})
+	created, err := svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, owner.String(), "Before"))
 	require.NoError(t, err)
-	workspaceID := created.GetWorkspaceId()
+	workspaceID := created.GetWorkspace().GetId()
 	start, err := svc.ReadLayoutEvents(ctx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: workspaceID})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), start.GetAfterSequence())
 
-	_, err = svc.RenameWorkspace(ctx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: workspaceID, Title: "After"})
+	_, err = svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, owner.String(), workspaceID, "After", 1))
 	require.NoError(t, err)
 	_, err = svc.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspaceID})
 	require.NoError(t, err)
@@ -114,7 +115,7 @@ func TestReadLayoutEventsReadsAtomicCreateRenameAndDelete(t *testing.T) {
 	require.Len(t, page.GetRecords(), 2)
 	rename, deleted := page.GetRecords()[0].GetFact().GetWorkspace(), page.GetRecords()[1].GetFact().GetWorkspace()
 	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME, rename.GetOperation())
-	assert.Equal(t, "After", rename.GetTitle())
+	assert.Equal(t, workspaceID, rename.GetWorkspaceId())
 	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE, deleted.GetOperation())
 	assert.Equal(t, workspaceID, deleted.GetWorkspaceId())
 
@@ -126,7 +127,7 @@ func TestReadLayoutEventsReadsAtomicCreateRenameAndDelete(t *testing.T) {
 	require.NotNil(t, next.GetEnd())
 	assert.Equal(t, int64(3), next.GetEnd().GetFinalSequence())
 
-	_, err = svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: "Unrelated"})
+	_, err = svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, owner.String(), "Unrelated"))
 	require.NoError(t, err)
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 		return tx.LayoutEvents().PruneThrough(ctx, owner, 4)

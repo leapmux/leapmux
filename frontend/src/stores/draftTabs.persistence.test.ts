@@ -10,7 +10,7 @@ import {
   serializeDraftTabs,
   useDraftBeforeUnloadGuard,
 } from './draftTabs.persistence'
-import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty } from './draftTabs.store'
+import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -483,6 +483,7 @@ describe('draftTabs.persistence', () => {
           workingDir: '/term-a',
           directoryChoice: 'selected',
           checkoutPinId: '',
+          scratch: false,
           initialGitMode: GitMode.Current,
           shell: '/bin/zsh',
           initialShell: '/bin/zsh',
@@ -539,6 +540,7 @@ describe('draftTabs.persistence', () => {
           workingDir: '/term-custom',
           directoryChoice: 'selected',
           checkoutPinId: '',
+          scratch: false,
           initialGitMode: GitMode.Current,
           shell: '/bin/fish',
           initialShell: '/bin/zsh',
@@ -579,5 +581,41 @@ describe('draftTabs.persistence', () => {
       directoryChoice: 'suggested',
       shell: '/bin/sh',
     })
+  })
+
+  it('round-trips the scratch choice, the pending workspace, and the target section', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID, mode: 'agent' })
+    store.editForm(d.id, 'agent', { prompt: 'Prompt' })
+    store.update(d.id, { scratch: true, pendingWorkspaceId: 'ws-new', targetSectionId: 'section', phase: 'sending' })
+    const plain = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(plain.id, 'agent', { prompt: 'Other' })
+
+    const [restored, other] = deserializeDraftTabs(serializeDraftTabs(store)).items
+    expect(restored).toMatchObject({ scratch: true, pendingWorkspaceId: 'ws-new', targetSectionId: 'section' })
+    expect(restored!.forms.agent.prompt).toBe('Prompt')
+    expect(other).toMatchObject({ scratch: false })
+    expect(other!.pendingWorkspaceId).toBeUndefined()
+    expect(other!.targetSectionId).toBeUndefined()
+  })
+
+  it('saves no draft whose launch does not wait for a workspace', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(d.id, 'agent', { prompt: 'Prompt' })
+    store.update(d.id, { phase: 'sending' })
+    expect(serializeDraftTabs(store).items).toEqual([])
+  })
+
+  it('ignores a pending workspace, a target section, and a scratch choice of the wrong type', () => {
+    const store = createDraftTabStore()
+    const d = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(d.id, 'agent', { prompt: 'Prompt' })
+    const raw = structuredClone(serializeDraftTabs(store)) as unknown as { items: Record<string, unknown>[] }
+    Object.assign(raw.items[0]!, { scratch: 'yes', pendingWorkspaceId: 3, targetSectionId: null })
+    const restored = deserializeDraftTabs(raw).items[0]!
+    expect(restored.scratch).toBe(false)
+    expect(restored.pendingWorkspaceId).toBeUndefined()
+    expect(restored.targetSectionId).toBeUndefined()
   })
 })

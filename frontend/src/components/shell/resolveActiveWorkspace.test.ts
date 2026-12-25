@@ -8,7 +8,7 @@ import { createWorkspaceStore } from '~/stores/workspace.store'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 
 function ws(id: string): Workspace {
-  return create(WorkspaceSchema, { id, title: id })
+  return create(WorkspaceSchema, { id })
 }
 
 // Defaults to loaded: every case below describes a state AFTER a load attempt
@@ -23,11 +23,12 @@ function stateOf(init: { workspaces?: Workspace[], loading?: boolean, error?: st
   return store.state
 }
 
-function resolve(args: Partial<ResolveActiveWorkspaceArgs> & { workspaceState: ResolveActiveWorkspaceArgs['workspaceState'] }) {
+function resolve(args: Partial<ResolveActiveWorkspaceArgs> & { workspaceState: ReturnType<typeof stateOf> }) {
   return resolveActiveWorkspace({
     activeWorkspaceId: args.activeWorkspaceId ?? null,
     userId: args.userId ?? 'u1',
     savedWorkspaceIds: args.savedWorkspaceIds ?? [],
+    workspaces: args.workspaceState.workspaces,
     workspaceState: args.workspaceState,
     ...(args.archivedWorkspaceIds !== undefined
       ? { archivedWorkspaceIds: args.archivedWorkspaceIds }
@@ -178,6 +179,7 @@ describe('resolveActiveWorkspace', () => {
       expect(resolve({
         activeWorkspaceId: 'w-missing',
         savedWorkspaceIds: ['w1'],
+        workspaces: [ws('w1')],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -192,6 +194,7 @@ describe('resolveActiveWorkspace', () => {
         activeWorkspaceId: 'w-missing',
         userId: undefined,
         savedWorkspaceIds: ['w1'],
+        workspaces: [ws('w1')],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),

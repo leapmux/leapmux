@@ -2,8 +2,8 @@
 title: "關閉與刪除 worktree"
 description: "決定關閉 Git worktree 的最後一個分頁時如何處理工作成果、在不遺失提交的情況下刪除 worktree，以及清理舊的 worktree。"
 type: docs
-weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+weight: 7
+source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
 ---
 
 本頁說明關閉或刪除 [worktree](/docs/workspace/worktrees-and-branches/) 時可能遺失的內容，以及如何尋找並刪除不再需要的 worktree。

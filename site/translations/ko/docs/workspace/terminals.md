@@ -2,8 +2,8 @@
 title: "터미널"
 description: "탭에서 셸을 열고, 키 하나로 탭 위에 Quake 터미널을 표시하고, 종료된 셸을 다시 시작하고, LeapMux가 제공할 셸을 선택하는 방법을 설명합니다."
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 터미널 탭은 에이전트와 같은 컴퓨터에서 셸을 실행합니다. 이 페이지에서는 터미널을 여는 방법, 키 하나로 탭 위에 셸을 표시하는 방법, 셸이 종료되면 일어나는 일을 설명합니다.
@@ -19,7 +19,7 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 
 런처가 있던 자리에 터미널이 열립니다. 명령을 입력했으면, 셸이 프로필 파일을 읽은 뒤에 그 명령을 실행합니다. 명령이 끝나도 셸은 열려 있습니다.
 
-{{< screenshot src="new-terminal-dialog" alt="터미널용 런처. Worker, 셸, 폴더, Git 모드, Options 버튼과 git status -sb 명령, Keep Draft 확인란, Run in Terminal 버튼이 있습니다." caption="첫 명령 입력란 위에서 셸과 폴더를 확인하세요." >}}
+{{< screenshot src="new-terminal-dialog" alt="터미널용 런처. Worker, 셸, 폴더, Scratch, Git 모드, Options 버튼과 git status -sb 명령, Keep Draft 확인란, Run in Terminal 버튼이 있습니다." caption="첫 명령 입력란 위에서 셸과 폴더를 확인하세요." >}}
 
 입력란 위의 버튼은 다음과 같이 사용합니다.
 
@@ -28,6 +28,7 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 | Worker | 셸을 실행할 컴퓨터 |
 | 셸 | `bash` 같은 다른 셸 |
 | 폴더 | 셸이 시작되는 폴더 |
+| **Scratch** | 셸을 위한 [비어 있는 새 폴더](/docs/agents/start-an-agent/#work-without-a-project) |
 | Git 모드 | 다른 브랜치 또는 [워크트리](/docs/workspace/worktrees-and-branches/) |
 | **Options** | 제목, 또는 [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)의 상위 탭 |
 

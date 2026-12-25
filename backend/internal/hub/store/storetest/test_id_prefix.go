@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -182,7 +183,7 @@ func seedPrefixedWorkspace(t *testing.T, st store.Store, wsID, ownerID, title st
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
-		Title:       title,
+		SealedMeta:  sealtest.WorkspaceMeta(t, ownerID, wsID, title),
 		RootNodeID:  id.Generate(),
 	}))
 }

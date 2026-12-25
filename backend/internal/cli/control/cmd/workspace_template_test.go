@@ -8,6 +8,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -31,7 +33,7 @@ func TestWorkspaceTemplateDirectories(t *testing.T) {
 		_, err := parseWorkspaceTemplate([]byte("tabs: [{type: agent}, {type: agent, " + fields + "}]"))
 		require.Error(t, err, fields)
 	}
-	for _, bad := range []string{"{type: terminal, scratch: false}", "{type: file, path: /a, additional_dirs: []}"} {
+	for _, bad := range []string{"{type: file, path: /a, scratch: true}", "{type: file, path: /a, additional_dirs: []}", "{type: terminal, additional_dirs: []}", "{type: terminal, scratch: true, working_dir: /a}", "{type: terminal, scratch: true, worktree: topic}"} {
 		_, err := parseWorkspaceTemplate([]byte("tabs: [" + bad + "]"))
 		require.Error(t, err)
 	}
@@ -497,7 +499,7 @@ func TestWorkspaceApplyRejectsDirectoryAliasesOnWorkerOverride(t *testing.T) {
 				case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
 					return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: "worker-A"}}, nil
 				case leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure,
-					leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure,
+					leapmuxv1connect.WorkspaceServiceUpdateWorkspaceMetaProcedure,
 					leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
 					mutations = append(mutations, method)
 					return nil, errors.New("unexpected workspace mutation")
@@ -626,7 +628,7 @@ func TestWorkspaceApplyUsesTheOverrideWorkersDirectoryCatalog(t *testing.T) {
 
 func TestWorkspaceApplyReportsDirectoryStartupRefusalAfterPublication(t *testing.T) {
 	const workspaceID = "ws-1"
-	const refusal = "codex thread/start returned different workspace roots"
+	const refusal = "codex thread/start returned different working folders"
 	const initialMessage = "Read both directories"
 	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
 	hub := &recordingHub{
@@ -721,4 +723,64 @@ func TestWorkspaceApplyReportsDirectoryStartupRefusalAfterPublication(t *testing
 	assert.Contains(t, failure.Message, "workspace "+workspaceID+" applied layout and opened 1/3 tab(s), but tabs[1] failed")
 	assert.Contains(t, failure.Message, "agent "+refusedID+" failed to start: "+refusal)
 	assert.Contains(t, failure.Hints, `inspect workspace with "leapmux tab list --workspace `+workspaceID+`"`)
+}
+
+// A scratch folder has a new path on each Worker and each application, so an export says
+// "scratch" and not the path, and an application asks for a new folder.
+func TestWorkspaceTemplateCarriesAScratchTerminal(t *testing.T) {
+	const workspaceID = "ws-1"
+	plain, scratch := fullTestID("tm-plain"), fullTestID("tm-scratch")
+	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(plain, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(scratch, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
+	var mu sync.Mutex
+	var opened []*leapmuxv1.OpenTerminalRequest
+	startSpawnIPC(t, &recordingHub{
+		workers: workerRows("worker-A"), layout: state,
+		onExecuteCommand: func(*leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+			return &leapmuxv1.LayoutCommandResult{}, nil
+		},
+	}, &phase3bWorker{fn: func(method string, body []byte) (proto.Message, error) {
+		switch method {
+		case leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure:
+			return &leapmuxv1.ListTerminalsResponse{Terminals: []*leapmuxv1.TerminalInfo{
+				{TerminalId: plain, WorkingDir: "/src"},
+				{TerminalId: scratch, WorkingDir: "/data/scratch/abc", ScratchId: "abc"},
+			}}, nil
+		case leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:
+			var req leapmuxv1.OpenTerminalRequest
+			if err := proto.Unmarshal(body, &req); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			opened = append(opened, &req)
+			mu.Unlock()
+			return &leapmuxv1.OpenTerminalResponse{
+				TerminalId: req.GetCreation().GetTabId(),
+				Publication: &leapmuxv1.PublishedTab{
+					Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+					WorkspaceId: workspaceID, TileId: "root-1", Position: "z",
+				},
+			}, nil
+		default:
+			return nil, fmt.Errorf("unexpected Worker method %s", method)
+		}
+	}})
+	t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+
+	exported := runControlText(t, "workspace", "export", "id:"+workspaceID)
+	require.Equal(t, cli.ExitOK, exported.Code, exported.Stderr)
+	assert.Contains(t, exported.Stdout, "working_dir: /src")
+	assert.Contains(t, exported.Stdout, "scratch: true")
+	assert.NotContains(t, exported.Stdout, "/data/scratch")
+
+	runControlIn(t, exported.Stdout, "workspace", "apply", "-", "--workspace", "id:"+workspaceID, "--json").ok(t)
+	require.Len(t, opened, 2)
+	slices.SortFunc(opened, func(a, b *leapmuxv1.OpenTerminalRequest) int {
+		return strings.Compare(b.GetWorkingDir(), a.GetWorkingDir())
+	})
+	assert.Equal(t, "/src", opened[0].GetWorkingDir())
+	assert.False(t, opened[0].GetScratch())
+	assert.True(t, opened[1].GetScratch())
+	assert.Empty(t, opened[1].GetWorkingDir())
 }

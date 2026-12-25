@@ -50,12 +50,17 @@ func runGitDiff(inv *cli.Invocation) (any, error) {
 	if limit < 0 {
 		return nil, cli.Usagef("--limit must not be negative")
 	}
+	base, exactBase := stringFlag(inv, "base"), boolFlag(inv, "exact-base")
+	if exactBase && base == "" {
+		return nil, cli.Usagef("--exact-base needs --base")
+	}
 	var resp leapmuxv1.GetGitDiffResponse
 	if err := callOnWorkerWithDir(inv, leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, func(dir string) proto.Message {
 		return &leapmuxv1.GetGitDiffRequest{
 			Path:      dir,
 			Staged:    boolFlag(inv, "staged"),
-			BaseRef:   stringFlag(inv, "base"),
+			BaseRef:   base,
+			ExactBase: exactBase,
 			FilePaths: inv.Variadic("path"),
 			Limit:     limit,
 		}

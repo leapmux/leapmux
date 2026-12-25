@@ -1,7 +1,9 @@
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { WorkspaceTitle } from '~/stores/accountKeyring.store'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { assertNever } from '~/lib/assertNever'
 import { compareNames, compareOptionalValue } from '~/lib/fileSort'
+import { searchableWorkspaceTitle } from '~/lib/workspaceTitle'
 
 /**
  * The value the workspace list is ordered by.
@@ -82,6 +84,9 @@ export function parseWorkspaceSortOrder(raw: unknown): WorkspaceSortOrder {
  */
 export type WorkspaceRecencyFn = (workspaceId: string) => number | undefined
 
+/** The title of a workspace, which only a key of this browser opens. See `accountKeyring.store.ts`. */
+export type WorkspaceTitleFn = (workspace: Workspace) => WorkspaceTitle
+
 /**
  * Order one section's workspaces.
  *
@@ -102,6 +107,7 @@ export function sortWorkspaces(
   workspaces: readonly Workspace[],
   order: WorkspaceSortOrder,
   recencyOf: WorkspaceRecencyFn,
+  titleOf: WorkspaceTitleFn,
 ): readonly Workspace[] {
   if (order.key === 'manual')
     return workspaces
@@ -109,7 +115,7 @@ export function sortWorkspaces(
   const flip = order.direction === 'desc'
     ? -1
     : 1
-  const byTitle = (a: Workspace, b: Workspace) => compareNames(a.title || '', b.title || '')
+  const byTitle = (a: Workspace, b: Workspace) => compareNames(searchableWorkspaceTitle(titleOf(a)), searchableWorkspaceTitle(titleOf(b)))
 
   // Resolved ONCE per workspace, not once per comparison. `recencyOf` scans
   // every tab of a workspace to find its highest activation counter, and a
@@ -144,17 +150,25 @@ export function sortWorkspaces(
   })
 }
 
+/** The pinned workspaces, then the others. Both groups keep their order. Never mutates the input. */
+export function pinnedFirst(workspaces: readonly Workspace[]): readonly Workspace[] {
+  const pinned = workspaces.filter(w => w.pinned)
+  return pinned.length === 0
+    ? workspaces
+    : [...pinned, ...workspaces.filter(w => !w.pinned)]
+}
+
 /**
  * Keep the workspaces whose title matches `query`, case-insensitively.
  *
  * Returns the input ITSELF for an empty query, for the same reason
  * {@link sortWorkspaces} does. Never mutates it.
  */
-export function filterWorkspaces(workspaces: readonly Workspace[], query: string): readonly Workspace[] {
+export function filterWorkspaces(workspaces: readonly Workspace[], query: string, titleOf: WorkspaceTitleFn): readonly Workspace[] {
   const needle = query.trim().toLowerCase()
   if (!needle)
     return workspaces
-  return workspaces.filter(w => (w.title || '').toLowerCase().includes(needle))
+  return workspaces.filter(w => searchableWorkspaceTitle(titleOf(w)).toLowerCase().includes(needle))
 }
 
 /**

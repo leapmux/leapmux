@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,7 +217,15 @@ func TestRetireLocalWorkerDeletesOnlyAnAutoRegisteredWorker(t *testing.T) {
 		credentials, err := server.RegisterWorker(ctx, owner.ID, workerkeystest.Keys(0x31))
 		require.NoError(t, err)
 
+		uid := userid.MustNew(owner.ID)
+		require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+			_, err := store.AdvanceAccountKey(ctx, tx, store.AccountKeyAdvance{UserID: uid, KeyFingerprint: strings.Repeat("1", 64)})
+			return err
+		}))
 		require.NoError(t, server.RetireLocalWorker(ctx, credentials.WorkerID))
+		head, err := st.AccountKeys().GetHead(ctx, uid)
+		require.NoError(t, err)
+		assert.True(t, head.RotationRequired, "the retired Worker can hold the current account key")
 		_, err = st.Workers().GetByID(ctx, credentials.WorkerID)
 		assert.ErrorIs(t, err, store.ErrNotFound, "the row must be gone")
 		assert.Equal(t, []string{owner.ID}, *owners, "the effects run for the worker's owner")

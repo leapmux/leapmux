@@ -172,6 +172,10 @@ export interface BrowserPreferences {
    */
   trustedLinkDomains?: string[]
   /**
+   * Whether two quick taps of Shift open the command palette. Default on.
+   */
+  doubleTapShiftCommandPalette?: boolean
+  /**
    * Whether the ambient Usage quota strip is shown in the left sidebar footer.
    * Default on.
    */

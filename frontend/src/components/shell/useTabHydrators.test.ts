@@ -5,6 +5,7 @@ import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
 import { batch, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { takesPermissionPreset } from '~/components/workspace/permissionAnswers'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, ListAgentsResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { AgentOptionGroupsChangedSchema } from '~/generated/proto/leapmux/v1/watch_pb'
@@ -12,7 +13,9 @@ import { handleAgentOptionGroupsChanged } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearSettingsLabelCache, getCachedSettingsLabel } from '~/lib/settingsLabelCache'
+import { createControlStore } from '~/stores/control.store'
 import { deferred, settle } from '~/test-support/async'
+import { ALLOW_DENY_OPTIONS } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
@@ -101,7 +104,7 @@ afterEach(() => {
 
 interface MountOpts {
   onlineWorkerIds?: () => ReadonlySet<string>
-  isAgentOnScreen?: (tab: { id: string }) => boolean
+  needsOptionCatalog?: (tab: { id: string }) => boolean
   settingsPendingAxes?: (agentId: string) => ReadonlySet<string>
 }
 
@@ -119,8 +122,8 @@ function mount(opts: MountOpts = {}) {
       ...(opts.onlineWorkerIds
         ? { onlineWorkerIds: opts.onlineWorkerIds }
         : {}),
-      ...(opts.isAgentOnScreen
-        ? { isAgentOnScreen: opts.isAgentOnScreen }
+      ...(opts.needsOptionCatalog
+        ? { needsOptionCatalog: opts.needsOptionCatalog }
         : {}),
       ...(opts.settingsPendingAxes
         ? { settingsPendingAxes: opts.settingsPendingAxes }
@@ -139,7 +142,7 @@ describe('useTabHydrators', () => {
   describe('no redundant Option 1b hydration loops', () => {
     it('never calls ListTerminals or GetTabPayload for terminal, file, image, artifact, or browser tabs', async () => {
       const { harness } = mount({
-        isAgentOnScreen: () => false,
+        needsOptionCatalog: () => false,
       })
       addTestTab({
         type: TabType.TERMINAL,
@@ -196,7 +199,7 @@ describe('useTabHydrators', () => {
     it('loads optionGroups only when an agent tab becomes visible and primes settingsLabelCache', async () => {
       const [visibleId, setVisibleId] = createSignal<string | null>(null)
       const { harness, stores } = mount({
-        isAgentOnScreen: tab => tab.id === visibleId(),
+        needsOptionCatalog: tab => tab.id === visibleId(),
       })
       mockListAgents.mockResolvedValueOnce(listAgentsResp([
         agentInfo('a1', {
@@ -234,6 +237,33 @@ describe('useTabHydrators', () => {
       expect(tab?.title).toBe('Authoritative Title')
       expect(tab?.agentStatus).toBe(AgentStatus.ACTIVE)
       expect(getCachedSettingsLabel(AgentProvider.CLAUDE_CODE, 'model', 'claude-opus-4-6')).toBe('Opus 4.6')
+    })
+
+    it('loads the catalog of an agent whose permission prompt waits in the sidebar, without a visible composer', async () => {
+      const controlStore = createControlStore()
+      const { harness, stores } = mount({
+        needsOptionCatalog: tab => controlStore.getRequests(tab.id).some(takesPermissionPreset),
+      })
+      for (const [index, id] of ['a-prompt', 'a-independent', 'a-quiet'].entries())
+        addTestTab({ type: TabType.AGENT, id, tileId: harness.rootTileId, position: String(index), workerId: 'w1' })
+      await settle()
+      expect(mockListAgents).not.toHaveBeenCalled()
+
+      mockListAgents.mockResolvedValueOnce(listAgentsResp([agentInfo('a-prompt')]))
+      const prompt = (agentId: string, independentOptions: boolean) => controlStore.addRequest(agentId, {
+        requestId: 'r1',
+        agentId,
+        claimToken: `${agentId}-token`,
+        prompt: { kind: 'permission', permission: { options: [...ALLOW_DENY_OPTIONS], independentOptions } },
+        editorRole: 'none',
+        payload: {},
+      })
+      prompt('a-independent', true)
+      prompt('a-prompt', false)
+      await settle()
+      expect(mockListAgents).toHaveBeenCalledExactlyOnceWith('w1', { tabIds: ['a-prompt'] })
+      expect(stores.view.getAgentTab('a-prompt')?.optionGroups).toHaveLength(2)
+      expect(stores.view.getAgentTab('a-quiet')?.optionGroups).toBeUndefined()
     })
 
     it('hydrates when metadata account is composed around the raw Hub user ID', async () => {

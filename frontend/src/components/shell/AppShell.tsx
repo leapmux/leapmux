@@ -1,25 +1,30 @@
 import type { Component } from 'solid-js'
-import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildArtifactState, OpenChildFileState, WorkspaceConfirmPayload } from './AppShellDialogs'
+import type { AppShellDialogStates, ChangeBranchState, CommandPaletteState, ConfirmPayload, DeleteBranchState, DeleteWorkspacePayload, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, OpenChildArtifactState, OpenChildFileState, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ClosedTabReopener } from './useClosedTabReopen'
-import type { AutoWorkspaceCreationRequest, WorkspacePinIntent } from './useWorkspaceCreation'
+import type { TabSelectOptions } from './useTabOperations'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
+import type { BranchReviewRequest } from '~/components/tree/FilesSection'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
+import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
+import type { AttentionQueueActions } from '~/components/workspace/NeedsAttentionSection'
+import type { ReviewDebtActions, WorkspaceReviewDebt } from '~/components/workspace/reviewDebt'
 import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/workspace/workspaceStartActions'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { LayoutState } from '~/lib/layout'
 import type { UntrustedLinkHandler } from '~/lib/untrustedLinks'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
@@ -29,7 +34,7 @@ import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab, Us
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
-import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
@@ -38,13 +43,15 @@ import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, par
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
+import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { pluginFor } from '~/components/chat/providers/registry'
+import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { Dialog } from '~/components/common/Dialog'
-import { dismissNotificationToast, showInfoToast, showNotificationToast, showStickyWarnToast, showWarningNotificationToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { dismissNotificationToast, showInfoToast, showNotificationToast, showStickyWarnToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
@@ -53,9 +60,13 @@ import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
 import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
+import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
 import { isWorkspaceExpanded, setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
+import { takesPermissionPreset } from '~/components/workspace/permissionAnswers'
+import { reviewDebt } from '~/components/workspace/reviewDebt'
+import { reviewScratchFolders } from '~/components/workspace/scratchFolders'
+import { createSnoozeClock } from '~/components/workspace/snoozeClock'
 import { sectionFilterQuery, setSectionFilterQuery } from '~/components/workspace/workspaceListState'
-import { startPointDialogSetup } from '~/components/workspace/workspaceStartPoint'
 import { evictWorkspaceTreeCollapse } from '~/components/workspace/workspaceTabTreeCollapse'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -65,6 +76,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
@@ -85,7 +97,6 @@ import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
-import { formatErrorMessage } from '~/lib/errors'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
@@ -93,26 +104,28 @@ import { readWorkerKeyPin } from '~/lib/keyPinStore'
 import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
-import { setDashboardTitle, setWorkspaceTitle } from '~/lib/pageTitle'
+import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
 import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
 import { stringParam } from '~/lib/searchParam'
-import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
-import { generateId } from '~/lib/sync/id'
+import { executeCommand } from '~/lib/shortcuts/commands'
+import { emitAccountStateChanged, emitUserSettingsPush, useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
-import { generateSlug } from '~/lib/wordSlugs'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
 import { isLocalWorker } from '~/lib/workerLocality'
 import { filterWorkspaces } from '~/lib/workspaceSort'
+import { NO_CURRENT_KEY_REASON, workspaceTitleText } from '~/lib/workspaceTitle'
+import { createAccountKeyringStore, provideAccountKeyring } from '~/stores/accountKeyring.store'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
+import { createArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import { browserStore } from '~/stores/browser.store'
 import { createChatStore } from '~/stores/chat.store'
 import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
@@ -124,10 +137,13 @@ import { createControlStore } from '~/stores/control.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
+import { endFocusRequest, endFocusRequestOfOtherTab, keepsFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
-import { focusedRepoKeyFromTab, gitStatusProbePath, repoKey } from '~/stores/repoGit'
+import { focusedRepoKeyFromTab, gitStatusProbePath, repoKey, repoKeyFromTab } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { reviewBaseOf } from '~/stores/reviewBases'
+import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -148,10 +164,12 @@ import { createAgentRestart } from './agentRestart'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
+import { paletteContent } from './commandPalette'
 import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
 import { DesktopLayout } from './DesktopLayout'
+import { createDrawerFileOpen } from './drawerFileOpen'
 import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
 import { GridPopoverHostProvider } from './GridPopoverHost'
@@ -177,12 +195,14 @@ import { createTileRenderer } from './TileRenderer'
 import { createTurnEndRefreshGate } from './turnEndRefresh'
 import { useAgentOperations } from './useAgentOperations'
 import { useAgentSettled } from './useAgentSettled'
+import { useCheckoutTabMove } from './useCheckoutTabMove'
 import { useClosedTabReopen } from './useClosedTabReopen'
 import { useCrossWorkspaceMove } from './useCrossWorkspaceMove'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
 import { useFocusInvariant } from './useFocusInvariant'
 import { useLauncher } from './useLauncher'
 import { useLayoutRuntime } from './useLayoutRuntime'
+import { reviewedCheckouts, useReviewedCheckouts } from './useReviewedCheckouts'
 import { useTabCreation } from './useTabCreation'
 import { useTabHydrators } from './useTabHydrators'
 import { useTabOperations } from './useTabOperations'
@@ -193,7 +213,8 @@ import { useUserEvents } from './useUserEvents'
 import { useVisibleFocusedAttentionAutoAck } from './useVisibleFocusedAttentionAutoAck'
 import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
-import { isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
+import { useWorkspaceCreation } from './useWorkspaceCreation'
+import { useWorkspaceDraftSweep } from './useWorkspaceDraftSweep'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 import { createWorkerLifecycle } from './workerLifecycle'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
@@ -295,6 +316,47 @@ export const AppShell: Component = () => {
       void workerSection.refetchWorkers()
   }))
 
+  // The Hub pushes the active workspaces only. The archive loads when the user opens it. It
+  // reads the live layout, and the runtime reads its layouts, so a signal joins the two.
+  const [liveLayoutState, setLiveLayoutState] = createSignal<() => LayoutState | null>(() => null)
+  const archivedWorkspaces = createArchivedWorkspacesStore({
+    userId: hubUserId,
+    sectionStore,
+    liveWorkspaces: () => workspaceStore.state.workspaces,
+    liveLayout: () => liveLayoutState()(),
+    activeWorkspaceId: () => workspace.activeWorkspaceId(),
+  })
+  /** Every workspace that this browser holds: the live ones, then the archived ones. */
+  const allWorkspaces = createMemo<readonly Workspace[]>(() => (archivedWorkspaces.rows().length === 0
+    ? workspaceStore.state.workspaces
+    : [...workspaceStore.state.workspaces, ...archivedWorkspaces.rows()]))
+
+  // Opens and seals the workspace titles, which the Hub cannot read.
+  const keyring = createAccountKeyringStore({
+    storageAccount: auth.storageAccount,
+    userId: hubUserId,
+    workers: workerSection.workers,
+    workersLoaded: workerSection.workersLoaded,
+    workspaces: allWorkspaces,
+  })
+  provideAccountKeyring(keyring)
+  const newWorkspaceBlock = () => (keyring.canSeal()
+    ? undefined
+    : NO_CURRENT_KEY_REASON)
+  useAccountStateChanged([AccountStateDomain.KEYRING], auth.storageAccount, () => void keyring.refresh())
+  const workspaceTitle = (id: string): string | undefined => {
+    const row = allWorkspaces().find(w => w.id === id)
+    return row && workspaceTitleText(keyring.titleOf(row))
+  }
+
+  const layoutRuntime = useLayoutRuntime({
+    storageAccount: auth.storageAccount,
+    onAccountEnd: auth.onAccountEnd,
+    getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
+    canWriteWorkspace: isWorkspaceMutatableById,
+    archivedLayouts: archivedWorkspaces.layouts,
+  })
+  setLiveLayoutState(() => layoutRuntime.liveLayoutState)
   const {
     layoutState,
     projection,
@@ -305,12 +367,7 @@ export const AppShell: Component = () => {
     retryablePinEdits,
     retryPinEdit,
     ownClientId,
-  } = useLayoutRuntime({
-    storageAccount: auth.storageAccount,
-    onAccountEnd: auth.onAccountEnd,
-    getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
-    canWriteWorkspace: isWorkspaceMutatableById,
-  })
+  } = layoutRuntime
 
   const announceFatalClose = (info: FatalCloseInfo) => {
     showStickyWarnToast(fatalCloseMessage(info))
@@ -348,6 +405,8 @@ export const AppShell: Component = () => {
         applySyncBootstrap(msg)
         applyAccountSync(msg)
       })
+      // A key can have changed while the socket was closed, and nobody announces it again.
+      void keyring.refresh()
     },
     onSyncDelta: (msg) => {
       batch(() => {
@@ -456,7 +515,7 @@ export const AppShell: Component = () => {
   // deliberately unsynced; survives a workspace switch in memory and a reload
   // via useTabPersistence.
   const drafts = createDraftTabStore()
-  createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
+  const draftsLoaded = createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
   useDraftBeforeUnloadGuard(drafts)
   const closedTabs = createClosedTabStore()
   createClosedTabsPersistence(closedTabs, { onAccountEnd: auth.onAccountEnd })
@@ -482,6 +541,8 @@ export const AppShell: Component = () => {
   const repoGitStore = createRepoGitStore()
   onCleanup(auth.onAccountEnd(repoGitStore.clearAll))
   onCleanup(onStorageAccountChange(repoGitStore.clearAll))
+  const reviewMarks = createReviewMarksStore(repoGitStore)
+  useReviewedCheckouts({ tabs: () => tabView.all(), isWorkspaceArchived, repoGit: repoGitStore })
   const pins = createCheckoutPinsStore({
     repoGit: repoGitStore,
     retryablePinEdits,
@@ -514,9 +575,10 @@ export const AppShell: Component = () => {
   const openChildFileDialog = createDialogState<OpenChildFileState>()
   const openChildArtifactDialog = createDialogState<OpenChildArtifactState>()
   const archivedPreviewDialog = createDialogState<ArchivedPreviewState>()
-  const newWorkspaceDialog = createDialogState<NewWorkspacePayload>()
-  const confirmDeleteWsDialog = createDialogState<WorkspaceConfirmPayload>()
+  const commandPaletteDialog = createDialogState<CommandPaletteState>()
+  const confirmDeleteWsDialog = createDialogState<DeleteWorkspacePayload>()
   const confirmArchiveWsDialog = createDialogState<WorkspaceConfirmPayload>()
+  const confirmArchiveCheckoutDialog = createDialogState<ConfirmPayload>()
   const confirmEmptyArchiveDialog = createDialogState<EmptyArchiveConfirmPayload>()
   const confirmLinkDialog = createDialogState<LinkConfirmState>()
   // ONE prompt for every untrusted link, whoever wrote it: an OSC 8 hyperlink
@@ -613,15 +675,19 @@ export const AppShell: Component = () => {
   // tab to them, so the routine make-grid race is gone; see `tabView.ts` for
   // what genuinely remains.
 
-  // Lazy hydrators for checkoutRoot on FILE/BROWSER tabs and optionGroups on
-  // visible agent composers; Option 1b WatchWorkerPrivateEvents owns all other
-  // tab metadata.
+  // Lazy hydrators for checkoutRoot on FILE/BROWSER tabs and for the optionGroups
+  // of the agents whose composer is visible or whose permission prompt waits in the
+  // sidebar; Option 1b WatchWorkerPrivateEvents owns all other tab metadata.
   useTabHydrators({
     hubUserId,
     view: tabView,
     metadata: tabMetadata,
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
-    isAgentOnScreen: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId)),
+    // An entry of the sidebar offers the permission presets of its agent, whose tab is often not
+    // on the screen. A prompt below the preview of the list counts also: one call reads all agents
+    // of a Worker, and the menu is then complete when the list expands.
+    needsOptionCatalog: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId))
+      || controlStore.getRequests(tab.id).some(takesPermissionPreset),
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
   })
 
@@ -747,6 +813,7 @@ export const AppShell: Component = () => {
     agentSessionStore,
     workerOnline,
     repoGit: repoGitStore,
+    reviewMarks,
     agentActivityStore,
     controlStore,
     sshGatewayWorkerIds,
@@ -833,22 +900,6 @@ export const AppShell: Component = () => {
     privateStreams.reconnectNow(workerId)
   }
 
-  // Auto-open new workspace dialog from URL search params
-  createEffect(() => {
-    if (searchParams.newWorkspace === 'true') {
-      newWorkspaceDialog.open({
-        // A worker and no directory: the URL identifies a machine, not a repository.
-        startPoint: {
-          kind: 'directory',
-          ...(searchParams.workerId !== undefined
-            ? { workerId: searchParams.workerId as string }
-            : {}),
-        },
-      })
-      setSearchParams({ newWorkspace: undefined, workerId: undefined }, { replace: true })
-    }
-  })
-
   // The code of the link that `leapmux daemon worker register` printed. It stays in the
   // address until the user closes the dialog. An account that proves its identity at a
   // provider leaves the app for that, and returns to this address.
@@ -900,73 +951,13 @@ export const AppShell: Component = () => {
   const selectableWorkspaceCount = createMemo(() => {
     const archived = archivedWorkspaceIds()
     if (archived.size === 0)
-      return workspaceStore.state.workspaces.length
+      return allWorkspaces().length
     let count = 0
-    for (const ws of workspaceStore.state.workspaces) {
+    for (const ws of allWorkspaces()) {
       if (!archived.has(ws.id))
         count++
     }
     return count
-  })
-
-  // Keep the active workspace pointed at one this user actually has. Runs on
-  // load (nothing selected yet -> reopen where they left off) and whenever the
-  // list changes underneath the selection (a delete locally or from another
-  // device -> fall back to the next non-archived MRU sibling, or to nothing
-  // when only archived or zero workspaces remain). Since the URL no longer
-  // carries a workspace id, this effect is the whole of that policy;
-  // `resolveActiveWorkspace` holds the reasoning, including why an incomplete
-  // or failed load must never move the user.
-  //
-  // This serializes a cold load behind `listWorkspaces` and `listSections`:
-  // nothing activates until both lists prove which non-archived workspaces
-  // belong to this user. Adopting the saved id optimistically would recover
-  // that wait and is deliberately not done — a stale id would address a
-  // workspace the user no longer has, turning a silent fallback into a
-  // permission-denied toast on every cold start.
-  createEffect(() => {
-    if (!isWorkspaceRoute())
-      return
-    // The lifecycle event can arrive before the create reply. Let the
-    // initiating dialog select the new workspace before fallback selection.
-    if (newWorkspaceDialog.value())
-      return
-    if (!storageAligned())
-      return
-    const uid = hubUserId()
-    const sectionsReady = sectionStore.state.loaded && !sectionStore.state.loading
-    const archived = archivedWorkspaceIds()
-    const active = workspace.activeWorkspaceId()
-    const needsFallback = Boolean(uid)
-      && workspaceStore.state.loaded
-      && !workspaceStore.state.loading
-      && !workspaceStore.state.error
-      && sectionsReady
-      && (!active || !workspaceStore.state.workspaces.some(w => w.id === active))
-    const decision = resolveActiveWorkspace({
-      activeWorkspaceId: active,
-      userId: uid,
-      workspaceState: workspaceStore.state,
-      archivedWorkspaceIds: archived,
-      sectionsReady,
-      // Read workspace MRU only when fallback selection is actually needed so
-      // routine workspace switches skip cloning and sanitizing `KEY_WORKSPACE_MRU`.
-      savedWorkspaceIds: needsFallback
-        ? readWorkspaceMru()
-        : [],
-    })
-    switch (decision.kind) {
-      case 'keep':
-        break
-      case 'adopt':
-        switchWorkspace(decision.workspaceId)
-        break
-      case 'clear':
-        switchWorkspace(null)
-        break
-      default:
-        assertNever(decision)
-    }
   })
 
   // Prune stale IDs from `KEY_WORKSPACE_MRU` only when the authoritative
@@ -977,7 +968,10 @@ export const AppShell: Component = () => {
       return
     if (!hubUserId() || !workspaceStore.state.loaded || workspaceStore.state.loading || workspaceStore.state.error)
       return
-    pruneWorkspaceMru(new Set(workspaceStore.state.workspaces.map(w => w.id)))
+    // The live list lacks the archived workspaces, and a section item places each of them.
+    if (!sectionStore.state.loaded || sectionStore.state.error)
+      return
+    pruneWorkspaceMru(new Set([...workspaceStore.state.workspaces.map(w => w.id), ...sectionStore.assignments().keys()]))
   })
 
   // Active workspace object
@@ -985,7 +979,7 @@ export const AppShell: Component = () => {
     const id = workspace.activeWorkspaceId()
     if (!id)
       return null
-    return workspaceStore.state.workspaces.find(s => s.id === id) ?? null
+    return allWorkspaces().find(s => s.id === id) ?? null
   })
 
   function isWorkspaceArchived(workspaceId: string): boolean {
@@ -1016,7 +1010,7 @@ export const AppShell: Component = () => {
     // The presence test lives here, not in `isWorkspaceMutatable`, which takes
     // an archived flag and answers about archival alone. This function holds
     // the id, so only it can test for presence.
-    if (!workspaceStore.state.workspaces.some(w => w.id === workspaceId))
+    if (!allWorkspaces().some(w => w.id === workspaceId))
       return false
     return isWorkspaceMutatable(isWorkspaceArchived(workspaceId))
   }
@@ -1084,7 +1078,11 @@ export const AppShell: Component = () => {
       : item?.kind === 'draft'
         ? draftTabLabel(item.draft)
         : undefined
-    setWorkspaceTitle(ws.title, tabTitle)
+    const title = keyring.titleOf(ws)
+    if (title.kind === 'opening')
+      onCleanup(setPendingWorkspaceTitle(workspaceTitleText(title), tabTitle))
+    else
+      setWorkspaceTitle(workspaceTitleText(title), tabTitle)
   })
 
   // Automatic Git status refreshes from AppShell wait until the active tab's
@@ -1171,12 +1169,17 @@ export const AppShell: Component = () => {
   createEffect(on([filesSelectionIdentity, auth.storageAccount], () => {
     pins.stopInspecting()
   }, { defer: true }))
+  // A file that opens from the list of files selects its tab without `handleTabSelect`, which would end the request.
+  createEffect(on(filesSelectionIdentity, (shown) => {
+    if (shown)
+      endFocusRequestOfOtherTab(activeTab()?.id ?? '')
+  }, { defer: true }))
 
   const draftInspectionTarget = createMemo(() => {
     const draft = inspectionDraft()
     if (draft?.phase !== 'editing' || draft.review || (draft.mode !== 'agent' && draft.mode !== 'terminal'))
       return undefined
-    if (draft.mode === 'agent' && draft.forms.agent.scratch)
+    if (draft.scratch)
       return undefined
     const form = draft.forms[draft.mode]
     if (!form.workerId || !form.workingDir || form.directoryChoice === 'suggested')
@@ -1295,52 +1298,104 @@ export const AppShell: Component = () => {
   const expandSectionBySide = new Map<Sidebar, (sectionId: string) => void>()
   const workspaceCreation = useWorkspaceCreation({
     sectionStore,
+    titles: keyring,
+    drafts,
+    layout: layoutStore,
     loadWorkspaces,
     loadSections,
     selectionIntent: () => selectionIntent,
     select: handleSelectWorkspace,
+    clearSelection: () => {
+      closeMobileOverlay()
+      switchWorkspace(null)
+    },
+    startLink: {
+      requested: () => searchParams.newWorkspace === 'true',
+      workerId: () => stringParam(searchParams.workerId),
+      clear: () => setSearchParams({ newWorkspace: undefined, workerId: undefined }, { replace: true }),
+    },
+    draftsLoaded,
   })
-  const pinRetryToasts = new Set<string>()
-  const pendingAutoWorkspaceRequests = new Map<string, AutoWorkspaceCreationRequest>()
-  const activeTileWaiters = new Set<() => void>()
-  let workspaceCreationGeneration = 0
-  function captureWorkspaceCreationLifetime() {
-    const generation = workspaceCreationGeneration
-    return () => generation === workspaceCreationGeneration
-  }
-  const resetWorkspaceCreation = () => {
-    workspaceCreationGeneration++
-    pendingAutoWorkspaceRequests.clear()
-    for (const cancel of activeTileWaiters)
-      cancel()
-    activeTileWaiters.clear()
-    for (const id of pinRetryToasts)
-      dismissNotificationToast(id)
-    pinRetryToasts.clear()
-    workspaceCreation.reset()
-    newWorkspaceDialog.close()
-  }
-  onCleanup(auth.onAccountEnd(resetWorkspaceCreation))
-  onCleanup(onStorageAccountChange(resetWorkspaceCreation))
-  onCleanup(resetWorkspaceCreation)
+  onCleanup(auth.onAccountEnd(workspaceCreation.reset))
+  onCleanup(onStorageAccountChange(workspaceCreation.reset))
+
+  // Keep the active workspace pointed at one this user actually has. Runs on
+  // load (nothing selected yet -> reopen where they left off) and whenever the
+  // list changes underneath the selection (a delete locally or from another
+  // device -> fall back to the next non-archived MRU sibling, or to nothing
+  // when only archived or zero workspaces remain). Since the URL no longer
+  // carries a workspace id, this effect is the whole of that policy;
+  // `resolveActiveWorkspace` holds the reasoning, including why an incomplete
+  // or failed load must never move the user.
+  //
+  // This serializes a cold load behind `listWorkspaces` and `listSections`:
+  // nothing activates until both lists prove which non-archived workspaces
+  // belong to this user. Adopting the saved id optimistically would recover
+  // that wait and is deliberately not done — a stale id would address a
+  // workspace the user no longer has, turning a silent fallback into a
+  // permission-denied toast on every cold start.
+  createEffect(() => {
+    if (!isWorkspaceRoute())
+      return
+    // The user starts something new, so the launcher shows and no workspace is open.
+    if (workspaceCreation.startingWorkspace())
+      return
+    if (!storageAligned())
+      return
+    const uid = hubUserId()
+    const sectionsReady = sectionStore.state.loaded && !sectionStore.state.loading
+    const archived = archivedWorkspaceIds()
+    const active = workspace.activeWorkspaceId()
+    const needsFallback = Boolean(uid)
+      && workspaceStore.state.loaded
+      && !workspaceStore.state.loading
+      && !workspaceStore.state.error
+      && sectionsReady
+      && (!active || !allWorkspaces().some(w => w.id === active))
+    const decision = resolveActiveWorkspace({
+      activeWorkspaceId: active,
+      userId: uid,
+      workspaces: allWorkspaces(),
+      workspaceState: workspaceStore.state,
+      archivedWorkspaceIds: archived,
+      sectionsReady,
+      // Read workspace MRU only when fallback selection is actually needed so
+      // routine workspace switches skip cloning and sanitizing `KEY_WORKSPACE_MRU`.
+      savedWorkspaceIds: needsFallback
+        ? readWorkspaceMru()
+        : [],
+    })
+    switch (decision.kind) {
+      case 'keep':
+        break
+      case 'adopt':
+        switchWorkspace(decision.workspaceId)
+        break
+      case 'clear':
+        switchWorkspace(null)
+        break
+      default:
+        assertNever(decision)
+    }
+  })
 
   createEffect(() => {
     const workspaceId = workspaceCreation.workspaceToReveal()
     if (!workspaceId || sectionStore.state.loading || workspaceStore.state.loading || sectionStore.state.error || workspaceStore.state.error)
       return
-    const row = workspaceStore.state.workspaces.find(w => w.id === workspaceId)
+    const row = allWorkspaces().find(w => w.id === workspaceId)
     if (!row || workspace.activeWorkspaceId() !== workspaceId)
       return
     const section = sectionStore.getInProgressSection()
     if (!section)
       return
     untrack(() => {
-      const current = captureWorkspaceCreationLifetime()
+      const current = sectionStore.captureSectionAccount()
       workspaceCreation.clearReveal()
       expandSectionBySide.get(section.sidebar)?.(section.id)
       setWorkspacesExpanded([row.id], true)
       const query = sectionFilterQuery(section.id) ?? ''
-      if (!filterWorkspaces([row], query).length) {
+      if (!filterWorkspaces([row], query, keyring.titleOf).length) {
         showInfoToast('The section filter hides the new workspace.', {
           label: 'Reveal',
           run: () => {
@@ -1455,6 +1510,12 @@ export const AppShell: Component = () => {
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
     diffView: preferences.diffView,
+    reviewBaseRef: (folder) => {
+      const checkout = checkoutKeyOfFolder(folder, repoGitStore)
+      return checkout
+        ? reviewBaseOf(checkout)
+        : ''
+    },
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
     isWorkspaceArchived,
@@ -1498,9 +1559,9 @@ export const AppShell: Component = () => {
   }
   // Build the final dialog map now that tabOps owns its handle.
   const dialogs: AppShellDialogStates = {
-    newWorkspace: newWorkspaceDialog,
     confirmDeleteWs: confirmDeleteWsDialog,
     confirmArchiveWs: confirmArchiveWsDialog,
+    confirmArchiveCheckout: confirmArchiveCheckoutDialog,
     confirmEmptyArchive: confirmEmptyArchiveDialog,
     lastTabConfirm: tabOps.lastTabConfirmDialog,
     busyTabConfirm: tabOps.busyTabConfirmDialog,
@@ -1513,6 +1574,7 @@ export const AppShell: Component = () => {
     openChildFile: openChildFileDialog,
     openChildArtifact: openChildArtifactDialog,
     archivedPreview: archivedPreviewDialog,
+    commandPalette: commandPaletteDialog,
   }
   // Bind the closing-agent check now that tabOps is available.
   isAgentClosing = (agentId: string) =>
@@ -1549,68 +1611,6 @@ export const AppShell: Component = () => {
     && layoutState()?.userId === hubUserId(),
   )
 
-  function waitForProjectedTile(workspaceId: string, draftId: string, generation: number): Promise<{ workspaceId: string, tileId: string } | undefined> {
-    const existingTile = layoutStore.hasProjectedTreeFor(workspaceId)
-      ? layoutStore.firstLeafIdFor(workspaceId)
-      : undefined
-    if (existingTile)
-      return Promise.resolve({ workspaceId, tileId: existingTile })
-    const current = captureWorkspaceCreationLifetime()
-    return new Promise((resolve) => {
-      let settled = false
-      let dispose: (() => void) | undefined
-      const finish = (value?: { workspaceId: string, tileId: string }) => {
-        if (settled)
-          return
-        settled = true
-        activeTileWaiters.delete(finish)
-        dispose?.()
-        resolve(value)
-      }
-      activeTileWaiters.add(finish)
-      createRoot((d) => {
-        dispose = d
-        createEffect(() => {
-          if (!current() || drafts.generation() !== generation || !drafts.get(draftId)) {
-            finish(undefined)
-            return
-          }
-          if (layoutStore.hasProjectedTreeFor(workspaceId)) {
-            const tileId = layoutStore.firstLeafIdFor(workspaceId)
-            if (tileId)
-              finish({ workspaceId, tileId })
-          }
-        })
-      })
-    })
-  }
-
-  async function ensureWorkspaceForDraft(draftId: string): Promise<{ workspaceId: string, tileId: string } | undefined> {
-    const generation = drafts.generation()
-    let request = pendingAutoWorkspaceRequests.get(draftId)
-    if (!request) {
-      request = {
-        title: generateSlug(3, { format: 'title' }),
-        sectionId: sectionStore.getInProgressSection()?.id ?? '',
-        requestId: generateId(),
-      }
-      pendingAutoWorkspaceRequests.set(draftId, request)
-    }
-    let workspaceId: string | undefined
-    try {
-      workspaceId = await workspaceCreation.createWorkspaceForLaunch(request)
-    }
-    catch (err) {
-      if (isDefinitiveWorkspaceCreationError(err))
-        pendingAutoWorkspaceRequests.delete(draftId)
-      throw err
-    }
-    pendingAutoWorkspaceRequests.delete(draftId)
-    if (!workspaceId)
-      return undefined
-    return waitForProjectedTile(workspaceId, draftId, generation)
-  }
-
   const launcher = useLauncher({
     metadata: tabMetadata,
     drafts,
@@ -1625,7 +1625,7 @@ export const AppShell: Component = () => {
     },
     creation,
     activeWorkspace: workspace.activeWorkspaceId,
-    workspaceLabel: id => workspaceStore.state.workspaces.find(row => row.id === id)?.title,
+    workspaceLabel: workspaceTitle,
     writable: isWorkspaceMutatableById,
     ready: () => isBootstrapped() && sectionStore.state.loaded && !sectionStore.state.loading && !sectionStore.state.error && workspaceStore.state.loaded && !workspaceStore.state.loading && !workspaceStore.state.error,
     retry: workspaceCreation.refresh,
@@ -1643,7 +1643,8 @@ export const AppShell: Component = () => {
       exactWorker: true,
     }),
     browser: tabOps.submitBrowserDraft,
-    ensureWorkspace: ensureWorkspaceForDraft,
+    ensureWorkspace: workspaceCreation.ensureWorkspaceForDraft,
+    newWorkspaceBlock,
     onDraftClosed: (draft, atts, closeOpts) => closedTabReopen.recordClosedDraft(draft, atts, closeOpts),
     closedTabs,
     onDismissUndoToast: entryId => closedTabReopen.dismissUndoToastForEntry(entryId),
@@ -1717,90 +1718,6 @@ export const AppShell: Component = () => {
     launcher.open('browser', target)
   }
 
-  function pinNewWorkspaceCheckout({ workspaceId, workerId, checkout, draftId, mode }: WorkspacePinIntent) {
-    const accountCurrent = captureWorkspaceCreationLifetime()
-    const eligible = () => accountCurrent() && isWorkspaceMutatableById(workspaceId)
-    const toastId = `new-workspace-pin:${workspaceId}`
-    const retry = async () => {
-      if (!accountCurrent())
-        return
-      try {
-        if (!eligible())
-          throw new Error('This workspace must be available and unarchived to pin a checkout.')
-        if (!isWorkerAvailableForLaunch(workerId))
-          throw new Error('The Worker is unavailable. Reconnect it and retry.')
-        const result = await pins.preparePin(workspaceId, workerId, checkout, eligible)
-        if (!accountCurrent())
-          return
-        if (result.kind === 'cancelled')
-          throw new Error('The workspace changed before its checkout could be pinned.')
-        pinRetryToasts.delete(toastId)
-        if (result.kind === 'unknown') {
-          showWarnToast('Retry the pin change in the workspace.')
-        }
-        else {
-          const draft = drafts.get(draftId)
-          if (draft && draft.mode === mode) {
-            const form = draft.forms[mode]
-            if (form.workingDir === checkout && form.workerId === workerId && !form.checkoutPinId)
-              drafts.editForm(draft.id, mode, { checkoutPinId: result.pinId }, false)
-          }
-        }
-      }
-      catch (error) {
-        if (!accountCurrent())
-          return
-        pinRetryToasts.add(toastId)
-        showWarningNotificationToast({
-          id: toastId,
-          title: 'Workspace created. The checkout could not be pinned.',
-          body: formatErrorMessage(error, 'The pin request failed.'),
-          sourceTabTitle: undefined,
-          destination: {
-            label: 'Retry Pin',
-            run: () => void retry(),
-          },
-        }, error)
-      }
-    }
-    void retry()
-  }
-
-  createEffect(() => {
-    if (!isBootstrapped())
-      return
-    const seed = workspaceCreation.seed()
-    const canOpenSeed = seed && workspace.activeWorkspaceId() === seed.workspaceId
-      && layoutStore.hasProjectedTreeFor(seed.workspaceId)
-      && workspaceStore.state.workspaces.some(w => w.id === seed.workspaceId)
-    const readyPins = [
-      ...workspaceCreation.pendingPins().keys(),
-    ].filter(workspaceId =>
-      layoutStore.hasProjectedTreeFor(workspaceId) && pins.known(workspaceId) && isWorkspaceMutatableById(workspaceId))
-    untrack(() => {
-      if (canOpenSeed) {
-        workspaceCreation.clearSeed()
-        const point = seed.startPoint
-        if (point.kind === 'repo' || point.workerId || seed.mode === 'terminal') {
-          const { workingDir, stickyKey, pathInfoSeed } = startPointDialogSetup(point)
-          const draft = launcher.open(seed.mode, {
-            workspaceId: seed.workspaceId,
-            workerId: point.workerId ?? '',
-            workingDir: workingDir ?? '',
-            stickyKey,
-            pathInfoSeed,
-          })
-          if (draft)
-            workspaceCreation.attachPinDraft(seed.workspaceId, draft.id)
-        }
-      }
-      for (const workspaceId of readyPins) {
-        const pin = workspaceCreation.takePendingPin(workspaceId)
-        if (pin)
-          pinNewWorkspaceCheckout(pin)
-      }
-    })
-  })
   // Read back the per-client pointers a reload wiped, so the user lands on the
   // tab they left rather than watching the MRU fallback pick one and then jump.
   const tabSelectionRestorer = createTabSelectionRestorer({
@@ -1852,9 +1769,9 @@ export const AppShell: Component = () => {
 
   const centerNoWorkspace = createMemo(() => !workspace.activeWorkspaceId())
   const layoutRetry = createMemo(() => {
-    const seed = workspaceCreation.seed()
-    return seed && seed.workspaceId === workspace.activeWorkspaceId() && !workspaceReady()
-      ? seed.layoutRetry
+    const awaited = workspaceCreation.awaitedLayout()
+    return awaited && awaited.workspaceId === workspace.activeWorkspaceId() && !workspaceReady()
+      ? awaited.layoutRetry
       : undefined
   })
 
@@ -1871,6 +1788,7 @@ export const AppShell: Component = () => {
     activeWorkspaceId: workspace.activeWorkspaceId(),
     centerReady: centerReady(),
     bootstrapTimedOut: bootstrapTimedOut(),
+    startingWorkspace: workspaceCreation.startingWorkspace(),
   }))
 
   // Advance the shell-only checklist rows. Auth already revealed them and set
@@ -1951,6 +1869,7 @@ export const AppShell: Component = () => {
     activeWorkspaceId: workspace.activeWorkspaceId(),
     workspaceReady: workspaceReady(),
     centerReady: centerReady(),
+    startingWorkspace: workspaceCreation.startingWorkspace(),
   }))
 
   createEffect(() => {
@@ -2001,53 +1920,15 @@ export const AppShell: Component = () => {
     },
     isBootstrapped,
   )
-  createEffect(() => {
-    if (!isBootstrapped())
-      return
-    const confirmed = getLayoutBridge()?.confirmedState()
-    const current = layoutState()
-    if (!confirmed || !current || confirmed.userId !== current.userId)
-      return
-    const workspaces = new Set(drafts.all().map(d => d.workspaceId))
-    for (const id of workspaces) {
-      if (!id)
-        continue
-      if (!confirmed.workspaces[id]) {
-        if (!current.workspaces[id])
-          untrack(() => drafts.deleteWorkspace(id))
-        continue
-      }
-      const main = layoutStore.tileOrderFor(id)
-      if (!main.length || !layoutStore.hasProjectedTreeFor(id))
-        continue
-      const leaves = [
-        ...main,
-        ...floatingWindowStore.getAllTileIdsFor(id),
-      ]
-      drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId)
-    }
-  })
-  const liveProjectedWorkspaceIds = createMemo<Set<string>>(() => {
-    const projected = projection()?.workspaces
-    return projected
-      ? new Set(projected.keys())
-      : new Set()
-  }, new Set(), { equals: sameKeys })
-  createEffect(() => {
-    if (!isBootstrapped())
-      return
-    liveProjectedWorkspaceIds()
-    const closedWsIds = closedTabs.workspaceIds()
-    if (closedWsIds.length === 0)
-      return
-    const confirmed = untrack(() => getLayoutBridge()?.confirmedState())
-    const current = untrack(layoutState)
-    if (!confirmed || !current || confirmed.userId !== current.userId)
-      return
-    for (const id of closedWsIds) {
-      if (!confirmed.workspaces[id] && !current.workspaces[id])
-        untrack(() => closedTabs.deleteWorkspace(id))
-    }
+  useWorkspaceDraftSweep({
+    drafts,
+    closedTabs,
+    sectionStore,
+    layoutState,
+    projection,
+    layoutStore,
+    floatingWindowStore,
+    isBootstrapped,
   })
   useLayoutFocusSweep(() => projection(), layoutStore, isBootstrapped)
 
@@ -2100,6 +1981,18 @@ export const AppShell: Component = () => {
         ? 'Moving the tab detached 1 parent link.'
         : `Moving the tab detached ${count} parent links.`)
     },
+  })
+
+  const { moveCheckout } = useCheckoutTabMove({
+    creation: workspaceCreation,
+    sectionStore,
+    view: tabView,
+    selection,
+    repoGitStore,
+    layoutStore,
+    floatingWindowStore,
+    focusTile,
+    selectWorkspace: handleSelectWorkspace,
   })
 
   // Active agent to-dos for the right sidebar section. "Active" is
@@ -2220,8 +2113,14 @@ export const AppShell: Component = () => {
     return selection.activeKeyForWorkspace(activeWsId) === tabKey(tab)
   }
 
+  const liveWorkspaces = createMemo(() => allWorkspaces().filter(({ id }) => !isWorkspaceArchived(id)))
+  const attentionClock = createSnoozeClock(() => liveWorkspaces().flatMap(({ id }) =>
+    tabView.forWorkspace(id).flatMap(tab => tab.attentionSnoozedUntilMs === undefined
+      ? []
+      : [Number(tab.attentionSnoozedUntilMs)])))
   const attentionItems = createMemo(() => buildAttentionQueue({
-    workspaces: workspaceStore.state.workspaces,
+    workspaces: allWorkspaces(),
+    titleOf: keyring.titleOf,
     isWorkspaceArchived,
     getTabsForWorkspace: wsId => tabView.forWorkspace(wsId),
     getControlRequests: agentId => controlStore.getRequests(agentId),
@@ -2231,6 +2130,37 @@ export const AppShell: Component = () => {
     getPendingAckSeq: tab => tab.workerId
       ? tabAttentionAck.pendingAckSeq(tab.workerId, tab.type, tab.id)
       : 0,
+    now: attentionClock(),
+  }))
+
+  const attentionActions: AttentionQueueActions = {
+    permissionPresets: ({ agentId }) => permissionPresetController(
+      agentTabToInfo(tabView.getAgentTab(agentId)),
+      change => agentOps.handleAgentSettingChange(agentId, change),
+    ),
+    answer: (request, option) => agentOps.handleControlAnswer(
+      request,
+      { kind: 'decision', decision: permissionDecision(option.optionId) },
+      { scrollActiveChat: false },
+    ),
+    async snooze(item, until) {
+      const { workerId, type, id, attentionSeq = 0n } = tabView.get(item.key) ?? item.tab
+      if (!workerId)
+        throw new Error('The Worker of this tab is not known.')
+      const { state } = await workerPrivate.snoozeTabAttention(workerId, {
+        tab: { tabType: type, tabId: id },
+        throughSeq: attentionSeq,
+        snoozedUntilMs: BigInt(until.getTime()),
+      })
+      if (state)
+        tabMetadata.applyTabAttentionState(workerId, state)
+    },
+  }
+
+  const reviewDebtOfWorkspaces = createMemo(() => reviewDebt({
+    workspaces: liveWorkspaces(),
+    tabsOf: id => tabView.forWorkspace(id),
+    unreviewedLines: reviewMarks.reviewableLinesOf,
   }))
 
   useVisibleFocusedAttentionAutoAck({
@@ -2246,9 +2176,9 @@ export const AppShell: Component = () => {
     canWriteTab: tab => Boolean(auth.user()) && isWorkspaceMutatableById(tab.workspaceId),
   })
 
-  function handleSelectAttentionItem(item: AttentionItem) {
+  function handleSelectAttentionItem(item: AttentionItem, options?: TabSelectOptions) {
     const live = tabView.get(item.key) ?? item.tab
-    revealTab(live)
+    revealTab(live, options)
     // A mobile selection closes the drawer so the user can reply immediately.
     if (!isMobileLayout())
       locateWorkspaceTab(live, 'content')
@@ -2259,6 +2189,54 @@ export const AppShell: Component = () => {
       if (!hasBlocking && hasQuestion)
         controlStore.setQuestionsOpen(live.id, true)
     }
+  }
+
+  /** Whether Enter in the empty composer of the tab would answer a prompt. */
+  const hasBlockingPrompt = (tab: Tab): boolean =>
+    tab.type === TabType.AGENT && controlStore.getRequests(tab.id).some(request => !request.nonBlocking)
+
+  /** Show everything that the user can open. The sources read the focus, so it reads them before the dialog. */
+  function openCommandPalette() {
+    if (commandPaletteDialog.value())
+      return
+    commandPaletteDialog.open({
+      doubleTapShift: preferences.doubleTapShiftCommandPalette(),
+      content: paletteContent({
+        attentionItems: attentionItems(),
+        workspaces: liveWorkspaces(),
+        titleOf: keyring.titleOf,
+        activeWorkspaceId: workspace.activeWorkspaceId() ?? null,
+        tabsOf: id => tabView.forWorkspace(id),
+        repoGitStore,
+      }, {
+        // The user can answer the prompt elsewhere while the palette is open.
+        openPrompt: item => handleSelectAttentionItem(item, { focusPrompt: hasBlockingPrompt(tabView.get(item.key) ?? item.tab) }),
+        openWorkspace(id) {
+          const shown = selection.activeTabForWorkspace(id)
+          if (shown && hasBlockingPrompt(shown))
+            revealTab(shown, { focusPrompt: true })
+          else
+            handleSelectWorkspace(id)
+        },
+        openTab(tab) {
+          const live = tabView.get(tabKey(tab)) ?? tab
+          revealTab(live, { focusPrompt: hasBlockingPrompt(live) })
+        },
+        openFile(path) {
+          const checkout = repoGitStore.focusedKey()
+          if (checkout)
+            void tabOps.handleFileOpen(fileOfCheckout(checkout, path), 'branch', filesContext())
+        },
+        runCommand(id) {
+          executeCommand(id)
+          // `Enter` ran the command, and a second one in the empty composer would approve the prompt of the
+          // tab that shows now.
+          const shown = activeTab()
+          if (shown && hasBlockingPrompt(shown))
+            requestPromptFocus(shown.id)
+        },
+      }),
+    })
   }
 
   function handleDismissAttentionItem(item: AttentionItem) {
@@ -2294,6 +2272,12 @@ export const AppShell: Component = () => {
 
   // Workspace selection switches in place — there is no per-workspace URL.
   function handleSelectWorkspace(id: string) {
+    endFocusRequest()
+    showWorkspace(id)
+  }
+
+  function showWorkspace(id: string) {
+    workspaceCreation.stopStarting()
     closeMobileOverlay()
     switchWorkspace(id)
   }
@@ -2305,10 +2289,11 @@ export const AppShell: Component = () => {
    * and focuses its tile first, which works for a workspace that is not on
    * screen yet, and the switch then brings that workspace into view.
    */
-  function revealTab(tab: Tab) {
-    tabOps.handleTabSelect(tab)
+  function revealTab(tab: Tab, options?: TabSelectOptions) {
+    tabOps.handleTabSelect(tab, options)
+    // Not `handleSelectWorkspace`, which ends the focus request that the selection just made.
     if (tab.workspaceId !== workspace.activeWorkspaceId())
-      handleSelectWorkspace(tab.workspaceId)
+      showWorkspace(tab.workspaceId)
     else if (isMobileLayout())
       closeMobileOverlay()
   }
@@ -2344,7 +2329,7 @@ export const AppShell: Component = () => {
       && artifactLinksReady()
     const ownsDestination = (link: ArtifactLink) => isCurrent() && workspaceStore.state.error === null
       && sectionStore.state.error === null && workerSection.registry.error() === null
-      && workspaceStore.state.workspaces.some(item => item.id === link.workspaceId && item.createdBy === userId)
+      && allWorkspaces().some(item => item.id === link.workspaceId && item.createdBy === userId)
       && workerSection.workers().some(item => item.id === link.workerId && item.registeredBy === userId)
     const sourceTabFor = (link: ArtifactLink) => {
       if (link.sourceKind !== 'tab')
@@ -2518,14 +2503,35 @@ export const AppShell: Component = () => {
   }
 
   // Promise-based confirmation callbacks for workspace operations
-  const handleConfirmDeleteWorkspace = (workspaceId: string): Promise<boolean> =>
-    new Promise((resolve) => {
-      confirmDeleteWsDialog.open({ workspaceId, resolve })
+  const handleConfirmDeleteWorkspace = (workspaceId: string): Promise<WorkspaceDeletion | undefined> => {
+    const scratch = reviewScratchFolders({
+      workspaceId,
+      ...(isWorkspaceArchived(workspaceId)
+        ? { loadTabs: () => archivedWorkspaces.loadLayout(workspaceId) }
+        : {}),
+      tabs: tabView.all,
+      isOnline: workerId => workerOnlineState(workerSection.workers(), workerId) === true,
+      isHydrated: tabId => tabMetadata.get(tabId)?.hydrated === true,
     })
+    return new Promise((resolve) => {
+      confirmDeleteWsDialog.open({
+        workspaceId,
+        scratchFolders: scratch.folders,
+        checking: scratch.checking,
+        workerName: workerInfoStore.getName,
+        resolve,
+      })
+    })
+  }
 
   const handleConfirmArchiveWorkspace = (workspaceId: string): Promise<boolean> =>
     new Promise((resolve) => {
       confirmArchiveWsDialog.open({ workspaceId, resolve })
+    })
+
+  const handleConfirmArchiveCheckout = (): Promise<boolean> =>
+    new Promise((resolve) => {
+      confirmArchiveCheckoutDialog.open({ resolve })
     })
 
   const handleConfirmEmptyArchive = (count: number): Promise<boolean> =>
@@ -2563,6 +2569,20 @@ export const AppShell: Component = () => {
     })
   }
 
+  const filesDrawer = createDrawerFileOpen({
+    isMobileLayout,
+    overlay: mobileOverlay,
+    closeAll: closeMobileOverlay,
+    focusFile: () => {
+      // The panel of a new tab mounts first, and a dialog that closes gives the focus back.
+      requestAnimationFrame(() => {
+        const tab = activeTab()
+        if (tab?.type === TabType.FILE)
+          document.getElementById(`panel-${tab.id}`)?.focus({ preventScroll: true })
+      })
+    },
+  })
+
   const chooseFileParent = (path: string, at: { workerId: string, workingDir: string }, openSource?: FileOpenSource) => {
     const workspaceId = workspace.activeWorkspaceId()
     if (!workspaceId || !isWorkspaceMutatableById(workspaceId))
@@ -2577,6 +2597,65 @@ export const AppShell: Component = () => {
     })
   }
 
+  /** Open the Files section where the user sees it: in the drawer of the phone, or in its sidebar. Then run `show`. */
+  function showFilesSection(show: () => void) {
+    const filesSection = sectionStore.state.sections.find(s => s.sectionType === SectionType.FILES)
+    if (!filesSection) {
+      showWarnToast('Files section is not available')
+      return
+    }
+    const side = filesSection.sidebar === Sidebar.LEFT
+      ? 'left'
+      : 'right'
+    if (isMobileLayout()) {
+      mobileOverlayState.openDrawer(side)
+    }
+    else {
+      ;(side === 'left'
+        ? expandLeftSidebarRef()
+        : expandRightSidebarRef())?.()
+    }
+    batch(() => {
+      expandSectionBySide.get(filesSection.sidebar)?.(filesSection.id)
+      show()
+    })
+  }
+
+  const [requestedBranchReview, setBranchReview] = createSignal<BranchReviewRequest>()
+  /** The request comes with a change of the active tab, so only another selection ends it, and not that change. */
+  const branchReview = createMemo(() => {
+    const request = requestedBranchReview()
+    return request && keepsFocusElsewhere(request.tabId)
+      ? request
+      : undefined
+  })
+  /** The tab that shows a checkout of a workspace: the active one when it is there, or the first root tab. */
+  function reviewTabOf({ workspace: { id }, checkout }: WorkspaceReviewDebt): Tab | undefined {
+    if (!liveWorkspaces().some(workspace => workspace.id === id))
+      return undefined
+    const active = selection.activeTabForWorkspace(id)
+    return active && repoKeyFromTab(active) === checkout
+      ? active
+      : tabView.forWorkspace(id).find(tab => reviewedCheckouts([tab], isWorkspaceArchived).has(checkout))
+  }
+  const reviewDebtActions: ReviewDebtActions = {
+    canOpen: review => reviewTabOf(review) !== undefined,
+    open(review) {
+      const tab = reviewTabOf(review)
+      if (!tab)
+        return
+      // This closes each drawer of the phone, so the one of Files opens after it.
+      revealTab(tab, { focusElsewhere: true })
+      if (!isMobileLayout())
+        locateWorkspaceTab(tab, 'content')
+      // Files can show another folder than the one of the tab.
+      pins.stopInspecting()
+      if (tab.type === TabType.AGENT && tab.workingDir)
+        tabMetadata.patch(tab.id, { inspectedRoot: tab.workingDir })
+      showFilesSection(() => setBranchReview({ tabId: tab.id, checkout: review.checkout }))
+    },
+  }
+
   const localLinkActivator = createLocalLinkActivator({
     statFile: (workerId, req) => workerFile.statFile(workerId, req),
     openFile: (path, at, target, placement) => {
@@ -2589,24 +2668,7 @@ export const AppShell: Component = () => {
     },
     revealDirectory: ({ path, canonicalPath }) => {
       archivedPreviewDialog.close()
-      const filesSection = sectionStore.state.sections.find(s => s.sectionType === SectionType.FILES)
-      if (!filesSection) {
-        showWarnToast('Files section is not available')
-        return
-      }
-      const side = filesSection.sidebar === Sidebar.LEFT
-        ? 'left'
-        : 'right'
-      if (isMobileLayout()) {
-        mobileOverlayState.openDrawer(side)
-      }
-      else {
-        ;(side === 'left'
-          ? expandLeftSidebarRef()
-          : expandRightSidebarRef())?.()
-      }
-      batch(() => {
-        expandSectionBySide.get(filesSection.sidebar)?.(filesSection.id)
+      showFilesSection(() => {
         setFileTreePath(path)
         setDirectoryReveal({
           path,
@@ -2675,7 +2737,7 @@ export const AppShell: Component = () => {
   onCleanup(auth.onAccountEnd(() => setSidebarFocusRequest(undefined)))
   function locateWorkspaceTab(tab = activeTab(), focus: 'sidebar' | 'content' = 'sidebar') {
     const id = tab?.workspaceId ?? workspace.activeWorkspaceId()
-    const row = workspaceStore.state.workspaces.find(w => w.id === id)
+    const row = allWorkspaces().find(w => w.id === id)
     if (!row)
       return
     const section = isWorkspaceArchived(row.id)
@@ -2697,7 +2759,7 @@ export const AppShell: Component = () => {
     batch(() => {
       expandSectionBySide.get(section.sidebar)?.(section.id)
       const query = sectionFilterQuery(section.id)
-      if (query && !filterWorkspaces([row], query).length)
+      if (query && !filterWorkspaces([row], query, keyring.titleOf).length)
         setSectionFilterQuery(section.id, '')
       if (tab) {
         setWorkspacesExpanded([row.id], true)
@@ -2746,7 +2808,10 @@ export const AppShell: Component = () => {
     layoutState,
     renderedTabs: () => projection()?.renderedTabs ?? [],
     tabLabel: tabDisplayLabel,
-    workspaces: () => workspaceStore.state.workspaces,
+    workspaces: () => allWorkspaces().map(row => ({
+      id: row.id,
+      title: workspaceTitleText(keyring.titleOf(row)),
+    })),
     workerName: workerInfoStore.getName,
     wake: wakeWorkerStreams,
   })
@@ -2798,7 +2863,7 @@ export const AppShell: Component = () => {
     startupBannerVisible: id => startupBannerVisibleRef()?.(id) === true,
     reveal: revealTab,
     workerName: workerInfoStore.getName,
-    workspaceName: id => workspaceStore.state.workspaces.find(ws => ws.id === id)?.title ?? id,
+    workspaceName: id => workspaceTitle(id) || id,
     queues: agentInputQueueStore,
     recovery: createAgentInputRecoveryOperations({
       view: tabView,
@@ -2965,6 +3030,7 @@ export const AppShell: Component = () => {
       agentSessionStore,
       agentActivityStore,
       repoGitStore,
+      reviewMarks,
       workerOnline,
     },
     taskScope,
@@ -3086,7 +3152,7 @@ export const AppShell: Component = () => {
     launcher,
     onReopenClosedTab: () => closedTabReopen.reopenLast(),
     onOpenUsageTab: () => tabOps.handleOpenUsageTab(),
-    newWorkspaceDialog,
+    startWorkspace: workspaceCreation.startWorkspace,
     hasActiveWorkspace: () => activeWorkspace() !== null,
     toggleFloatingTab: handleToggleFloatingTab,
     toggleLeftSidebar: () => {
@@ -3099,6 +3165,8 @@ export const AppShell: Component = () => {
     },
     toggleRightSidebar: () => toggleRightSidebarRef()?.(),
     onNextAttentionTab: handleNextAttentionTab,
+    onOpenCommandPalette: openCommandPalette,
+    doubleTapShift: preferences.doubleTapShiftCommandPalette,
     onLocateActiveTab: () => locateWorkspaceTab(),
     activeTabType,
     resolveFocusedTab: tileRenderer.resolveFocusedTab,
@@ -3203,16 +3271,16 @@ export const AppShell: Component = () => {
   // Use getters for reactive values so that LeftSidebar/RightSidebar props
   // remain reactive when accessed through the intermediate opts object.
   const sidebarOpts = (): SidebarElementsOpts => ({
-    get workspaces() { return workspaceStore.state.workspaces },
+    get workspaces() { return allWorkspaces() },
+    keyring,
+    archive: archivedWorkspaces,
     get activeWorkspaceId() { return workspace.activeWorkspaceId() },
     sectionStore,
     view: tabView,
     get displayedTabKey() { return activeTabIdentity() || null },
     loadSections,
     onSelectWorkspace: handleSelectWorkspace,
-    onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => {
-      newWorkspaceDialog.open({ targetSectionId: sectionId, startPoint })
-    },
+    onStartWorkspace: workspaceCreation.startWorkspace,
     onRefreshWorkspaces: () => loadWorkspaces(),
     onDeleteWorkspace: handleDeleteWorkspace,
     onPostArchiveWorkspace: (workspaceId) => {
@@ -3234,6 +3302,8 @@ export const AppShell: Component = () => {
     onConfirmDelete: handleConfirmDeleteWorkspace,
     onConfirmArchive: handleConfirmArchiveWorkspace,
     onConfirmEmptyArchive: handleConfirmEmptyArchive,
+    onConfirmArchiveCheckout: handleConfirmArchiveCheckout,
+    moveCheckout,
     workspaceStartActions,
     getCurrentTabContext: filesContext,
     getFilesTerminalTarget: () => {
@@ -3253,7 +3323,10 @@ export const AppShell: Component = () => {
     get inspectingDraft() { return !!inspectionDraft() },
     get fileTreePath() { return fileTreePath() },
     onFileSelect: setFileTreePath,
-    onFileOpen: (path, source) => void tabOps.handleFileOpen(path, source, filesContext()),
+    onFileOpen: (path, source) => {
+      const context = filesContext()
+      void filesDrawer.open(() => tabOps.handleFileOpen(path, source, context))
+    },
     onFileOpenAsChild: (path, openSource) => chooseFileParent(path, getCurrentTabContext(), openSource),
     get isActiveWorkspaceArchived() { return isActiveWorkspaceArchived() },
     get showGoalsAndTodos() { return showGoalsAndTodos() },
@@ -3265,6 +3338,8 @@ export const AppShell: Component = () => {
     onOpenBackgroundTask: item => onOpenBackgroundTask(item),
     onOpenChildTab,
     get attentionItems() { return attentionItems() },
+    attentionActions,
+    reviewDebt: reviewDebtOfWorkspaces,
     onSelectAttentionItem: handleSelectAttentionItem,
     onDismissAttentionItem: handleDismissAttentionItem,
     termOps,
@@ -3358,6 +3433,11 @@ export const AppShell: Component = () => {
     // a position-only sort.
     getTileOrderForWorkspace: (wsId: string) => layoutStore.tileOrderFor(wsId),
     branchActions,
+    reviewDebtActions,
+    get branchReview() { return branchReview() },
+    onBranchReviewHandled: request => setBranchReview(current => current === request
+      ? undefined
+      : current),
     get directoryReveal() { return directoryReveal() },
     onDirectoryRevealHandled: handleDirectoryRevealHandled,
     onExpandSectionRef: registerExpandSection,
@@ -3611,7 +3691,9 @@ export const AppShell: Component = () => {
                       ? undefined
                       : true}
                   >
-                    <WorkspaceShellLayer />
+                    <ReviewMarksContext.Provider value={reviewMarks}>
+                      <WorkspaceShellLayer />
+                    </ReviewMarksContext.Provider>
                   </div>
 
                   {/*
@@ -3646,6 +3728,7 @@ export const AppShell: Component = () => {
                     isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
                     creation={creation}
                     dialogs={dialogs}
+                    onChildFileOpened={filesDrawer.afterOpen}
                     // The dialog states a refusal in its own slot, in the provider's words, so this
                     // path lets the rejection through rather than reporting it here.
                     onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
@@ -3661,7 +3744,6 @@ export const AppShell: Component = () => {
                     getCurrentTabContext={getCurrentTabContext}
                     tabOps={tabOps}
                     layoutStore={layoutStore}
-                    workspaceCreation={workspaceCreation}
                     repoGitStore={repoGitStore}
                     tabView={tabView}
                     onMoveTabParent={moveTabInSidebar}

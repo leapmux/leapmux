@@ -286,6 +286,8 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION, entityKey: tabAttentionEntityKey(tab.GetTabType(), tab.GetTabId())}, true
 	case *leapmuxv1.WorkerStateUpdate_GitRepo:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, entityKey: v.GitRepo.GetToplevel()}, true
+	case *leapmuxv1.WorkerStateUpdate_ReviewChanged:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, entityKey: "review:" + v.ReviewChanged.GetRepoRoot() + "\x00" + v.ReviewChanged.GetBranch()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, entityKey: v.TabPayloadRegistered.GetTabId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
@@ -385,6 +387,7 @@ func isRemovalOrOneShotStateUpdate(u *leapmuxv1.WorkerStateUpdate) bool {
 		*leapmuxv1.WorkerStateUpdate_TerminalRemoved,
 		*leapmuxv1.WorkerStateUpdate_TabPayloadRevoked,
 		*leapmuxv1.WorkerStateUpdate_UserNotificationCleared,
+		*leapmuxv1.WorkerStateUpdate_ReviewChanged,
 		*leapmuxv1.WorkerStateUpdate_TabCloseFinished:
 		return true
 	default:
@@ -738,6 +741,15 @@ func gitRepoStateUpdate(toplevel string, status *leapmuxv1.GitRepoStatus) *leapm
 			},
 		},
 	}
+}
+
+// PublishReviewChanged tells the apps of the owner to read the review of a branch again.
+func (b *PrivateEventsBus) PublishReviewChanged(owner userid.UserID, repoRoot, branch string) {
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: repoRoot, Branch: branch},
+		},
+	})
 }
 
 // PublishTabPayloadRegistered publishes the payload of a tab. details describes

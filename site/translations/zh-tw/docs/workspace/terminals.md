@@ -2,8 +2,8 @@
 title: "終端機"
 description: "在分頁中開啟 shell、使用單一快速鍵在分頁上方顯示 Quake 終端機、重新啟動已結束的 shell，以及選擇 LeapMux 提供的 shell。"
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 終端機分頁會在與代理程式相同的機器上執行 shell。本頁說明如何開啟終端機、如何使用單一快速鍵在分頁上方顯示 shell，以及 shell 結束時會發生什麼情況。
@@ -19,7 +19,7 @@ shell 會讀取您的 shell 設定檔，因此具有您熟悉的提示字元、�
 
 終端機會在啟動器的位置開啟。如果您輸入了命令，shell 會在讀取您的 shell 設定檔後執行該命令。命令結束後，shell 會保持開啟。
 
-{{< screenshot src="new-terminal-dialog" alt="終端機的啟動器，包含用於 Worker、shell、資料夾、Git 模式與 Options 的按鈕，以及命令 git status -sb、Keep Draft 核取方塊與 Run in Terminal 按鈕" caption="在第一個命令的輸入框上方，檢查 shell 與資料夾。" >}}
+{{< screenshot src="new-terminal-dialog" alt="終端機的啟動器，包含用於 Worker、shell、資料夾、Scratch、Git 模式與 Options 的按鈕，以及命令 git status -sb、Keep Draft 核取方塊與 Run in Terminal 按鈕" caption="在第一個命令的輸入框上方，檢查 shell 與資料夾。" >}}
 
 輸入框上方的按鈕有下列用途：
 
@@ -28,6 +28,7 @@ shell 會讀取您的 shell 設定檔，因此具有您熟悉的提示字元、�
 | Worker | 執行 shell 的機器 |
 | Shell | 其他 shell，例如 `bash` |
 | 資料夾 | Shell 啟動時所在的資料夾 |
+| **Scratch** | 供 shell 使用的[全新空白資料夾](/docs/agents/start-an-agent/#work-without-a-project) |
 | Git 模式 | 其他分支或 [worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | 標題，或[子分頁](/docs/workspace/open-a-tab/#open-a-child-tab)的父分頁 |
 

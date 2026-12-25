@@ -3,7 +3,7 @@ title: "Verschlüsselung und Daten"
 description: "Welche Daten LeapMux auf Hub, Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüsseldatei schützen und die Schlüssel rotieren."
 type: docs
 weight: 4
-source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
+source_blob: 56e702d90b7cf4c5f240bf2d46e80640b962b414
 ---
 
 Diese Seite führt die Daten auf, die LeapMux auf einem Datenträger speichert, beschreibt den Schutz jedes Teils und zeigt, wie Sie die Schlüssel eines Hubs wechseln. Zu Daten auf ihrem Weg durch den Hub siehe [Vertrauensmodell](/docs/security/trust-model/).
@@ -18,12 +18,19 @@ Der Hub speichert seine Daten in einer einzigen Datenbank. Standardmäßig ist d
 
 - Passwort-Hashes, öffentliche Schlüssel von Passkeys und Kontoeinstellungen
 - Die IP-Adresse und der Browser jeder Sitzung
-- Titel der Workspaces und der Verlauf der Layoutänderungen
+- Der Verlauf der Layoutänderungen
 - Anmeldeanbieter mit ihren Client-Secrets und registrierte Apps
 - Die Namen und Berechtigungen der Zugangsdaten von Apps
 - Alle Einstellungen des Hubs
 
 Der Hub hasht ein Passwort mit Argon2id, bevor er den Hash verschlüsselt.
+
+**Von Ihren Geräten verschlüsselt,** sodass der Hub diese Daten nicht entschlüsseln kann, auch nicht mit `encryption.key`:
+
+- Die Titel Ihrer Workspaces
+- Der Schlüssel für diese Titel, in je einer Kopie für jeden Ihrer Worker. Nur der jeweilige Worker kann seine Kopie öffnen.
+
+Der Abschnitt [Wie LeapMux die Titel von Workspaces schützt](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) beschreibt die Grenzen dieser Verschlüsselung.
 
 **Nur als Digest gespeichert,** sodass niemand das Secret daraus wiederherstellen kann. Der Digest ist HMAC-SHA256 mit dem Pepper aus `encryption.key`:
 
@@ -45,7 +52,7 @@ Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-
 
 | Daten | Datei | Schutz |
 | --- | --- | --- |
-| Unterhaltungen, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten und die Liste der SSH-Rechner | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
+| Unterhaltungen, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten, die Liste der SSH-Rechner und der Schlüssel für die Titel Ihrer Workspaces | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
 | Der Schlüssel des Workers und seine Hub-Zugangsdaten | `credentials.json` im Datenverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
 | Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub die Registrierung ablehnt. |
 
@@ -58,6 +65,7 @@ Ein Rechner, auf dem LeapMux einen Worker über SSH gestartet hat, speichert die
 | Daten | Speicherort | Schutz |
 | --- | --- | --- |
 | Die Anmeldung des Befehls `leapmux` | Eine Datei für jeden Hub im [Statusverzeichnis des Befehls](/docs/reference/cli-reference/) | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
+| Der Schlüssel für die Titel Ihrer Workspaces, den der Befehl `leapmux` verwendet | Eine Datei für jede Kombination aus Hub und Konto im Ordner `account-keys` desselben Verzeichnisses | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
 | SSH-Passwörter und Passphrasen, die LeapMux Desktop auf Ihren Wunsch speichert | Der Passwortspeicher des Betriebssystems: der macOS-Schlüsselbund (Keychain), die Anmeldeinformationsverwaltung (Credential Manager) von Windows oder Secret Service unter Linux | Durch das Betriebssystem geschützt. Ohne einen solchen Speicher speichert LeapMux nichts. |
 | Die SSH-Rechner, die der Befehl `leapmux` ohne Hub verwendet | `ssh-hosts.json` im [Konfigurationsverzeichnis des Befehls](/docs/reference/cli-reference/) | Nicht verschlüsselt, Dateimodus `0600`. Die Datei enthält keinen Schlüssel und kein Passwort. |
 | Einstellungen von LeapMux Desktop und ein Index der gespeicherten SSH-Passwörter | Zwei JSON-Dateien mit Dateimodus `0600` | Nicht verschlüsselt. Die Dateien enthalten kein Passwort und keinen Text einer SSH-Abfrage. |
@@ -72,6 +80,7 @@ Ihr Webbrowser und LeapMux Desktop bewahren Daten auf, damit die App schnell sta
 | Nachrichten und Code, die Sie angesehen haben | 7 Tage oder bis Ihre Sitzung endet oder sich jemand mit einem anderen Konto anmeldet |
 | Nicht gesendete Nachrichten | 7 Tage |
 | Titel von Tabs, geschlossene Tabs, Entwürfe neuer Tabs, Namen von Workern, Ordner, die Sie geöffnet haben, und Nutzungszahlen | 30 Tage |
+| Der Schlüssel für die Titel Ihrer Workspaces | Bis Sie die Daten Ihres Kontos aus diesem Browser löschen |
 | Die Schlüssel Ihrer Worker und die Einstellungen dieses Browsers | 1 Jahr |
 
 Wenn Ihre Sitzung endet oder sich jemand mit einem anderen Konto anmeldet, löscht LeapMux die Nachrichten und den Code, die Sie angesehen haben. Die anderen Einträge bleiben gespeichert, bis ihre Zeit abgelaufen ist. LeapMux kann Daten nur löschen, während es geöffnet ist. In einem Browser, in dem Sie LeapMux nie wieder öffnen, bleibt deshalb alles länger gespeichert.
@@ -80,7 +89,7 @@ Wenn Ihre Sitzung endet oder sich jemand mit einem anderen Konto anmeldet, lösc
 
 Wenn Sie **Log Out…** auswählen, fragt LeapMux, was mit den Daten geschehen soll, die sonst gespeichert bleiben. Aktivieren Sie **Also delete this data from this browser**, bevor Sie einen gemeinsam genutzten Computer verlassen. In LeapMux Desktop heißt das Kontrollkästchen **Also delete this data from this app**.
 
-- **Was LeapMux löscht:** alle Daten Ihres Kontos aus der Tabelle, außer denen in der letzten Zeile. Eine nicht gesendete Nachricht können Sie nicht zurückholen.
+- **Was LeapMux löscht:** alle Daten Ihres Kontos aus der Tabelle, außer denen in der letzten Zeile. Eine nicht gesendete Nachricht können Sie nicht zurückholen. Wenn Sie sich wieder anmelden, erhält der Browser den Schlüssel für die Titel Ihrer Workspaces von einem Ihrer Worker oder aus Ihrem [Recovery Key](/docs/preferences/account/#save-your-recovery-key).
 - **Was erhalten bleibt:** die Schlüssel Ihrer Worker, weil diese Schlüssel Ihre nächste Verbindung schützen, und die Einstellungen dieses Browsers. Wenn Sie einen Checkout angeheftet oder sein Anheften aufgehoben haben und der Hub dies noch nicht bestätigt hat, bleibt auch diese Änderung erhalten. Die Daten anderer Konten und anderer Hubs ändern sich nicht.
 - **Ihre anderen Browser-Tabs:** Jeder andere Tab dieses Browsers mit demselben Konto meldet sich ebenfalls ab und löscht seine Daten.
 - **Wenn das Löschen fehlschlägt:** LeapMux meldet Sie trotzdem ab, und eine Meldung weist darauf hin, dass die Daten noch vorhanden sind.
@@ -89,7 +98,7 @@ Mit **Don't ask again** wendet LeapMux Ihre Auswahl auf jedes spätere Abmelden 
 
 LeapMux fragt nur, wenn Sie sich selbst abmelden. Wenn Ihre Sitzung abläuft oder wenn Sie diese Sitzung von einem anderen Gerät aus beenden, löscht LeapMux nur die Nachrichten und den Code, die Sie angesehen haben.
 
-Um auch die Schlüssel und die Einstellungen zu löschen, löschen Sie im Browser die Websitedaten des Hubs. Löschen Sie bei LeapMux Desktop die Ordner seines Fensters, die der Abschnitt [Entfernen](/docs/getting-started/installation/#remove) aufführt.
+Um auch die Schlüssel Ihrer Worker und die Einstellungen zu löschen, löschen Sie im Browser die Websitedaten des Hubs. Löschen Sie bei LeapMux Desktop die Ordner seines Fensters, die der Abschnitt [Entfernen](/docs/getting-started/installation/#remove) aufführt.
 
 ## Die Schlüsseldatei des Hubs {#the-key-file-of-the-hub}
 

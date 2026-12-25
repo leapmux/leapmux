@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
@@ -55,7 +56,7 @@ func newRecoveryPublicationHub(t *testing.T) *recoveryPublicationHub {
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 		ID:          workspace,
 		OwnerUserID: ownerUID,
-		Title:       "Recovery",
+		SealedMeta:  sealtest.WorkspaceMeta(t, ownerUID.String(), workspace, "Recovery"),
 		RootNodeID:  "root",
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{

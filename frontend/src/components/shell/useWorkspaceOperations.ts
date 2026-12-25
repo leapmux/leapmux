@@ -1,21 +1,29 @@
 import type { DragEvent } from '@thisbeyond/solid-dnd'
+import type { useCheckoutTabMove } from './useCheckoutTabMove'
+import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
+import type { ScratchFolderRef } from '~/components/workspace/scratchFolders'
+import type { CheckoutPlace } from '~/components/workspace/workspaceTabTree.model'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { WorkspaceTitles } from '~/stores/accountKeyring.store'
 import type { createSectionStore } from '~/stores/section.store'
 import type { Tab } from '~/stores/tab.types'
 
 import { createSignal } from 'solid-js'
 import { workspaceClient } from '~/api/clients'
-import { workerTab } from '~/api/workerRpc'
-import { showWarnToast } from '~/components/common/Toast'
+import { workerPrivate, workerTab } from '~/api/workerRpc'
+import { showWarningNotificationToast, showWarnToast } from '~/components/common/Toast'
 import { canReorderWithinSection, sectionFilterQuery, workspaceSortOrder } from '~/components/workspace/workspaceListState'
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { hasStorageAccount } from '~/lib/browserStorage'
+import { copyTextToClipboard } from '~/lib/clipboard'
+import { formatErrorMessage } from '~/lib/errors'
 import { appendPosition, positionAtInsertIdx } from '~/lib/lexorank'
 import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
-import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
+import { filterWorkspaces, pinnedFirst, sortWorkspaces } from '~/lib/workspaceSort'
+import { searchableWorkspaceTitle } from '~/lib/workspaceTitle'
 import { compareSectionItems } from '~/stores/section.store'
 import { isWorkspaceSection } from './sectionUtils'
 import { removeWorkspaceFromMru } from './workspaceSwitcher'
@@ -26,14 +34,17 @@ export interface SectionGroup {
 }
 
 export interface UseWorkspaceOperationsProps {
-  workspaces: () => Workspace[]
+  workspaces: () => readonly Workspace[]
+  /** Opens and seals the titles, which the Hub cannot read. */
+  titles: WorkspaceTitles
   activeWorkspaceId: () => string | null
   sectionStore: ReturnType<typeof createSectionStore>
   loadSections: () => Promise<void>
   onSelectWorkspace: (id: string) => void
   onRefreshWorkspaces: () => void | Promise<void>
   onDeleteWorkspace: (deletedId: string) => void
-  onConfirmDelete?: (workspaceId: string) => Promise<boolean>
+  /** Ask the user, and resolve undefined when they cancel. */
+  onConfirmDelete?: (workspaceId: string) => Promise<WorkspaceDeletion | undefined>
   onConfirmArchive?: (workspaceId: string) => Promise<boolean>
   /**
    * Confirm emptying the archive, naming the number of workspaces. ONE prompt
@@ -43,6 +54,9 @@ export interface UseWorkspaceOperationsProps {
    * settle.
    */
   onConfirmEmptyArchive?: (count: number) => Promise<boolean>
+  onConfirmArchiveCheckout?: () => Promise<boolean>
+  /** Move the tabs of a checkout to a new workspace. See `useCheckoutTabMove`. */
+  moveCheckout?: ReturnType<typeof useCheckoutTabMove>['moveCheckout']
   /**
    * A workspace's tabs, for the `recent` sort. Optional: a caller with no tab
    * projection (the section-grouping unit tests) leaves every workspace
@@ -72,6 +86,9 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   const store = props.sectionStore
 
   const [renamingWorkspaceId, setRenamingWorkspaceId] = createSignal<string | null>(null)
+  // The revision of the title that the user saw when the editor opened. The Hub refuses the
+  // rename when somebody else changed the title since then.
+  let renamedRevision = 0n
   const [renameValue, setRenameValue] = createSignal('')
 
   // Per-workspace loading state (ref-counted to handle concurrent operations).
@@ -164,18 +181,20 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   /**
    * Open the inline rename input for one workspace row.
    *
-   * It refuses an ARCHIVED workspace, because the hub does: `RenameWorkspace`
-   * answers FailedPrecondition there. Hiding the menu item is not enough -- the
+   * It refuses while this browser lacks the current key, because it cannot seal the new
+   * title then. It also refuses an ARCHIVED workspace, because the hub does:
+   * `UpdateWorkspaceMeta` answers FailedPrecondition there. Hiding the menu item is not enough -- the
    * row's own double-click reaches this directly, so a user could open the
    * input, type a name, and collect a "Failed to rename workspace" toast for a
    * control the app offered. `WorkspaceTabTree.startEditing` guards the sibling
    * tab operation the same way, for the same reason.
    */
   const startRename = (workspace: Workspace) => {
-    if (isWorkspaceArchived(workspace.id))
+    if (isWorkspaceArchived(workspace.id) || !props.titles.canSeal())
       return
+    renamedRevision = workspace.revision
     setRenamingWorkspaceId(workspace.id)
-    setRenameValue(workspace.title || 'Untitled')
+    setRenameValue(searchableWorkspaceTitle(props.titles.titleOf(workspace)))
   }
 
   const cancelRename = () => {
@@ -185,19 +204,14 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
   const commitRename = async () => {
     const id = renamingWorkspaceId()
-    // Send the CLEANED and CUT title, not the raw one: the hub applies this rule
-    // to whatever arrives, so the raw text left the sidebar showing one name
-    // while the hub stored another until the next refresh overwrote it. An
-    // empty result means nothing survived the clean, which is the same answer
-    // an empty input gets.
+    const expectedRevision = renamedRevision
+    // Seal the CLEANED and CUT title. The Hub cannot read a sealed title, so nobody
+    // applies the rules for a name after this point. An empty result means nothing
+    // survived the clean, which is the same answer an empty input gets.
     //
-    // `cleanName`, not `sanitizeName`. The two differ on LENGTH: `sanitizeName`
-    // REPORTS an over-limit title in its `error` and still returns the full
-    // over-limit value, so reading `.value` alone forwarded a title the hub then
-    // refused -- the user got a generic "Failed to rename workspace" for a
-    // condition the client had already computed. `cleanName` cuts to the same
-    // limit the hub enforces and never refuses, which is what the sibling
-    // `renameTab` uses for exactly this reason.
+    // `cleanName`, not `sanitizeName`, which REPORTS an over-limit title in its
+    // `error` and still returns the full value. `cleanName` cuts to the limit and
+    // never refuses, as the sibling `renameTab` does.
     const title = cleanName(renameValue())
     // Consume the edit before blur can submit it again. The reply must
     // leave any editor opened during the request alone.
@@ -212,12 +226,15 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       return
     const done = startWorkspaceLoading(id)
     try {
-      await workspaceClient.renameWorkspace({
+      const sealedMeta = await props.titles.sealTitle(id, title)
+      await workspaceClient.updateWorkspaceMeta({
         workspaceId: id,
-        title,
+        sealedMeta,
+        expectedRevision,
         clientId: laneClientId('workspaces'),
         clientSeq: nextLaneClientSeq('workspaces'),
       })
+      props.titles.rememberTitle(id, sealedMeta, title)
       if (!props.isSyncConnected?.())
         void props.onRefreshWorkspaces()
     }
@@ -307,6 +324,67 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       await moveInHub(workspaceId, target ?? { sectionId: archived.id }, 'archive', 'always')
   }
 
+  /** Archive a workspace after the caller asked the user itself. */
+  const archiveConfirmedWorkspace = async (workspaceId: string) => {
+    const archived = store.getArchivedSection()
+    if (archived)
+      await moveInHub(workspaceId, { sectionId: archived.id }, 'archive', 'always')
+  }
+
+  const moveCheckoutTabs = async (workspaceId: string, place: CheckoutPlace) => {
+    const done = startWorkspaceLoading(workspaceId)
+    try {
+      await props.moveCheckout?.(workspaceId, place, 'open')
+    }
+    finally {
+      done()
+    }
+  }
+
+  /**
+   * Move the tabs of a checkout to a new workspace, and archive that workspace. The Hub
+   * refuses each layout command for an archived workspace, so the archive waits for the
+   * last move. When a tab stayed, the new workspace opened instead.
+   */
+  const archiveCheckoutTabs = async (workspaceId: string, place: CheckoutPlace) => {
+    const current = store.captureSectionAccount()
+    if (props.onConfirmArchiveCheckout && !await props.onConfirmArchiveCheckout())
+      return
+    if (!current())
+      return
+    const done = startWorkspaceLoading(workspaceId)
+    try {
+      const created = await props.moveCheckout?.(workspaceId, place, 'leave')
+      if (created)
+        await archiveConfirmedWorkspace(created)
+    }
+    finally {
+      done()
+    }
+  }
+
+  const setWorkspacePinned = async (workspaceId: string, pinned: boolean) => {
+    const current = store.captureSectionAccount()
+    const done = startWorkspaceLoading(workspaceId)
+    try {
+      await workspaceClient.setWorkspacePinned({
+        workspaceId,
+        pinned,
+        clientId: laneClientId('workspaces'),
+        clientSeq: nextLaneClientSeq('workspaces'),
+      })
+      if (current() && !props.isSyncConnected?.())
+        void props.onRefreshWorkspaces()
+    }
+    catch (err) {
+      if (current())
+        showWarnToast(`Failed to ${pinned ? 'pin' : 'unpin'} workspace`, err)
+    }
+    finally {
+      done()
+    }
+  }
+
   const unarchiveWorkspace = async (workspaceId: string, target?: MoveTarget) => {
     const section = target
       ? store.state.sections.find(section => section.id === target.sectionId)
@@ -375,6 +453,29 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     ])
   }
 
+  /** Delete a scratch folder after the cleanup of its Worker. `failed` is a cleanup that did not finish. */
+  const deleteChosenScratchFolder = async (folder: ScratchFolderRef, failed: PromiseRejectedResult | undefined) => {
+    const current = store.captureSectionAccount()
+    try {
+      if (failed)
+        throw failed.reason
+      await workerPrivate.deleteScratchFolder(folder.workerId, { scratchId: folder.scratchId }, { waitWhileConnected: true, retryUnavailable: false })
+    }
+    catch (err) {
+      if (!current())
+        return
+      showWarningNotificationToast({
+        title: 'The scratch folder was not deleted.',
+        body: `${formatErrorMessage(err, 'The Worker did not delete it.')}\n${folder.path}`,
+        sourceTabTitle: undefined,
+        destination: {
+          label: 'Copy Path',
+          run: () => void copyTextToClipboard(folder.path),
+        },
+      }, err)
+    }
+  }
+
   /**
    * Delete one workspace, WITHOUT asking.
    *
@@ -382,7 +483,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * set instead of N times. It is not exported: every caller outside this hook
    * goes through `deleteWorkspace` and gets the confirm.
    */
-  const performDelete = async (workspaceId: string, mode: 'single' | 'empty-archive'): Promise<boolean> => {
+  const performDelete = async (
+    workspaceId: string,
+    mode: 'single' | 'empty-archive',
+    scratchFolders: readonly ScratchFolderRef[] = [],
+  ): Promise<boolean> => {
     const current = store.captureSectionAccount()
     const done = startWorkspaceLoading(workspaceId)
     try {
@@ -418,11 +523,21 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }
 
+      // 3. Delete the scratch folders that the user chose. The Worker waits for each tab of
+      //    the folder that still stops. The list below does not wait for the Worker.
+      const folders = scratchFolders.map((folder) => {
+        const result = cleanup[resp.workerTabs.findIndex(wt => wt.workerId === folder.workerId)]
+        return deleteChosenScratchFolder(folder, result?.status === 'rejected'
+          ? result
+          : undefined)
+      })
+
       // Empty Archive runs `finishDelete` once for
       // all succeeded deletes. Both refresh calls are full-collection RPCs, so
       // a per-item refresh costs 2N round trips to fetch N-1 states nobody sees.
       if (mode === 'single')
         await finishDelete([workspaceId])
+      await Promise.all(folders)
       return true
     }
     catch (err) {
@@ -526,12 +641,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   const deleteWorkspace = async (workspaceId: string) => {
-    if (props.onConfirmDelete) {
-      const confirmed = await props.onConfirmDelete(workspaceId)
-      if (!confirmed)
-        return
-    }
-    await performDelete(workspaceId, 'single')
+    const deletion = props.onConfirmDelete
+      ? await props.onConfirmDelete(workspaceId)
+      : { scratchFolders: [] }
+    if (deletion)
+      await performDelete(workspaceId, 'single', deletion.scratchFolders)
   }
 
   const canAddToSection = (section: Section): boolean => {
@@ -542,6 +656,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // ---------------------------------------------------------------------------
   // Workspace DnD helpers
   // ---------------------------------------------------------------------------
+
+  const isPinned = (workspaceId: string) => props.workspaces().find(w => w.id === workspaceId)?.pinned ?? false
 
   const handleWorkspaceDragEnd = ({ draggable, droppable }: DragEvent) => {
     if (!draggable || !droppable || draggable.id === droppable.id)
@@ -565,7 +681,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       targetSectionId = droppable.data?.sectionId as string
 
       const sameList = fromSectionId === targetSectionId
-      if (sameList && !canReorderWithinSection(targetSectionId))
+      // A row stays in its group, so a drop on a row of the other group has no position.
+      if (sameList && (!canReorderWithinSection(targetSectionId) || isPinned(wsId) !== isPinned(targetWsId)))
         return
       const items = listItems(targetSectionId)
       const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
@@ -642,7 +759,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   /**
-   * One section's workspaces, in the order the rows are drawn.
+   * One section's workspaces, in the order the rows are drawn. The pinned ones come first,
+   * because they form the first group of the section.
    *
    * The ONE place the view order is produced, so every consumer -- the rows,
    * the header menu's Collapse All, the repository list -- sees the same list.
@@ -658,8 +776,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const group = groups.find(g => g.section.id === sectionId)
     if (!group)
       return []
-    const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '')
-    return sortWorkspaces(filtered, workspaceSortOrder(), workspaceRecency)
+    const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '', props.titles.titleOf)
+    const sorted = sortWorkspaces(filtered, workspaceSortOrder(), workspaceRecency, props.titles.titleOf)
+    return group.section.sectionType === SectionType.WORKSPACES_ARCHIVED
+      ? sorted
+      : pinnedFirst(sorted)
   }
 
   return {
@@ -676,7 +797,10 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     commitRename,
     moveWorkspace,
     archiveWorkspace,
+    moveCheckoutTabs,
+    archiveCheckoutTabs,
     unarchiveWorkspace,
+    setWorkspacePinned,
     getWorkspacesForGroup,
     unarchiveAll,
     emptyArchive,

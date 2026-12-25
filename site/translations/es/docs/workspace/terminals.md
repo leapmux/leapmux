@@ -2,8 +2,8 @@
 title: "Terminales"
 description: "Abra un shell en una pestaña, muestre la terminal Quake sobre las pestañas con una tecla, reinicie un shell terminado y elija los shells que ofrece LeapMux."
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 Una pestaña de terminal ejecuta un shell en la misma máquina que sus agentes. Esta página muestra cómo abrir una, cómo mostrar un shell sobre sus pestañas con una sola tecla y qué ocurre cuando un shell termina.
@@ -19,7 +19,7 @@ El shell lee sus archivos de perfil, por lo que tiene el indicador (prompt), los
 
 La terminal se abre en el lugar del lanzador. Si escribió un comando, el shell lo ejecuta después de leer sus archivos de perfil. El shell permanece abierto cuando el comando termina.
 
-{{< screenshot src="new-terminal-dialog" alt="Lanzador de una terminal con botones para el Worker, el shell, la carpeta, el modo de Git y Options, el comando git status -sb, la casilla Keep Draft y el botón Run in Terminal" caption="Compruebe el shell y la carpeta encima del campo del primer comando." >}}
+{{< screenshot src="new-terminal-dialog" alt="Lanzador de una terminal con botones para el Worker, el shell, la carpeta, Scratch, el modo de Git y Options, el comando git status -sb, la casilla Keep Draft y el botón Run in Terminal" caption="Compruebe el shell y la carpeta encima del campo del primer comando." >}}
 
 Los botones situados encima del campo tienen estos usos:
 
@@ -28,6 +28,7 @@ Los botones situados encima del campo tienen estos usos:
 | Worker | La máquina que ejecuta el shell |
 | Shell | Otro shell, como `bash` |
 | Carpeta | La carpeta en la que se inicia el shell |
+| **Scratch** | [Una carpeta nueva y vacía](/docs/agents/start-an-agent/#work-without-a-project) para el shell |
 | Modo de Git | Otra rama o [un worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | Un título, o una pestaña padre para una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab) |
 

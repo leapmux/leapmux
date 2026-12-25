@@ -81,6 +81,8 @@ type HubClient struct {
 	pins             *PinStore
 	pinsOnce         sync.Once
 	pinsErr          error
+	accountKeys      *AccountKeys
+	accountKeysOnce  sync.Once
 	UserID           string
 	Username         string
 	connectURL       string

@@ -1011,6 +1011,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	workspaceSvc := service.NewWorkspaceService(st, reconcileNudger).WithBroadcaster(broadcaster)
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, workspaceSvc)
 
+	accountKeySvc := service.NewAccountKeyService(st, reconcileNudger, broadcaster)
+	leapmuxv1connect.RegisterAccountKeyServiceHandler(connectServer, accountKeySvc)
+
 	layoutSvc := service.NewLayoutService(st, layoutEngine, slog.Default(), scopeCache)
 	leapmuxv1connect.RegisterLayoutServiceHandler(connectServer, layoutSvc)
 

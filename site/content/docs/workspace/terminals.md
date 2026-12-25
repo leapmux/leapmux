@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Open a shell in a tab, show the Quake terminal above your tabs with one key, start an ended shell again, and choose the shells that LeapMux offers."
 type: docs
-weight: 8
+weight: 9
 ---
 
 A terminal tab runs a shell on the same machine as your agents. This page shows how to open one, how to show a shell above your tabs with one key, and what happens when a shell ends.
@@ -22,7 +22,7 @@ Press [[cmd:app.newTerminal]], type a command such as `npm run dev`, and press E
 
 The terminal opens in place of the launcher. When you typed a command, the shell runs it after it reads your profile files. The shell stays open when the command ends.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher for a terminal with buttons for the Worker, the shell, the folder, the Git mode, and Options, the command git status -sb, the checkbox Keep Draft, and the button Run in Terminal" caption="Check the shell and the folder above the box for the first command." >}}
+{{< screenshot src="new-terminal-dialog" alt="Launcher for a terminal with buttons for the Worker, the shell, the folder, Scratch, the Git mode, and Options, the command git status -sb, the checkbox Keep Draft, and the button Run in Terminal" caption="Check the shell and the folder above the box for the first command." >}}
 
 The buttons above the box have these uses:
 
@@ -31,6 +31,7 @@ The buttons above the box have these uses:
 | Worker | The machine that runs the shell |
 | Shell | Another shell, such as `bash` |
 | Folder | The folder in which the shell starts |
+| **Scratch** | [A new, empty folder](/docs/agents/start-an-agent/#work-without-a-project) for the shell |
 | Git mode | Another branch or [a worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | A title, or a parent for a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab) |
 

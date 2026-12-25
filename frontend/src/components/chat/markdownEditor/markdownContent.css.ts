@@ -220,21 +220,19 @@ globalStyle(
 const markdownHighlightTarget = `:is([${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}])`
 const markdownTopLevelHost = `:is([${MARKDOWN_DOCUMENT_ATTRIBUTE}], ${markdownHtmlSegment})`
 const markdownHighlightTint = 'color-mix(in srgb, var(--primary) 14%, transparent)'
-const markdownHighlightBar = 'inset 3px 0 0 var(--primary)'
-const markdownHighlightBleedStart = 'var(--md-highlight-bleed-start, calc(var(--space-2) + 3px))'
+const markdownHighlightBleedStart = 'var(--md-highlight-bleed-start, var(--space-2))'
 const markdownHighlightBleedEnd = 'var(--md-highlight-bleed-end, var(--space-2))'
 const markdownHighlightRadius = 'var(--md-highlight-radius, var(--radius-small))'
 
 globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`, {
   backgroundColor: markdownHighlightTint,
-  boxShadow: markdownHighlightBar,
   borderRadius: markdownHighlightRadius,
 })
 
 // Top-level prose and block elements bleed into the host container's inline
 // padding (edge-to-edge in FileViewer Preview/Split) with matching inline
-// padding so the 3px left accent bar sits flush with the container edge without
-// shifting text horizontally or disturbing vertical margins.
+// padding, so the tint reaches the edge of the container without shifting text
+// horizontally or disturbing vertical margins.
 globalStyle(
   `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div, details, dl, figure)${markdownHighlightTarget}`,
   {
@@ -248,12 +246,10 @@ globalStyle(
 )
 
 // Top-level list items draw a full-bleed band via `::before` so their
-// `::marker` stays in place while the highlight and 3px accent bar reach both
-// container edges.
+// `::marker` stays in place while the tint reaches both container edges.
 globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget}`, {
   position: 'relative',
   backgroundColor: 'transparent',
-  boxShadow: 'none',
 })
 
 globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget}::before`, {
@@ -263,23 +259,22 @@ globalStyle(`${markdownTopLevelHost} > :is(ul, ol) > li${markdownHighlightTarget
   insetInlineStart: `calc((${markdownHighlightBleedStart} + var(--space-6)) * -1)`,
   insetInlineEnd: `calc(${markdownHighlightBleedEnd} * -1)`,
   backgroundColor: markdownHighlightTint,
-  boxShadow: markdownHighlightBar,
   borderRadius: markdownHighlightRadius,
   pointerEvents: 'none',
 })
 
 // Nested prose blocks (such as paragraphs inside blockquotes or nested lists)
-// bleed locally so the 3px accent bar clears the first glyph without pulling
-// out past their parent container's border or list marker.
+// bleed locally, so the tint clears the first glyph without reaching their parent
+// container's border or list marker.
 globalStyle(`:is(blockquote, li) :is(h1, h2, h3, h4, h5, h6, p, li)${markdownHighlightTarget}`, {
-  marginInlineStart: 'calc((var(--space-2) + 3px) * -1)',
-  paddingInlineStart: 'calc(var(--space-2) + 3px)',
+  marginInlineStart: 'calc(var(--space-2) * -1)',
+  paddingInlineStart: 'var(--space-2)',
   marginInlineEnd: 'calc(var(--space-2) * -1)',
   paddingInlineEnd: 'var(--space-2)',
 })
 
 // Inline anchor targets (such as GFM footnote references) use a soft pill
-// halo instead of a left accent bar.
+// halo around the text.
 globalStyle(`span${markdownHighlightTarget}`, {
   boxShadow: `0 0 0 2px ${markdownHighlightTint}`,
   borderRadius: 'var(--radius-small)',

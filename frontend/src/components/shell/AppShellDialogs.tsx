@@ -1,15 +1,16 @@
 import type { Component } from 'solid-js'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
+import type { PaletteContent } from './commandPalette'
 import type { LastTabConfirmState } from './LastTabCloseDialog'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
 import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
-import type { useWorkspaceCreation } from './useWorkspaceCreation'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
-import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
+import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
+import type { ScratchFolderRef } from '~/components/workspace/scratchFolders'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
@@ -29,16 +30,18 @@ import { SetGoalDialog } from '~/components/goal/SetGoalDialog'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { ChangeBranchDialog } from '~/components/workspace/ChangeBranchDialog'
 import { DeleteBranchDialog } from '~/components/workspace/DeleteBranchDialog'
-import { NewWorkspaceDialog } from '~/components/workspace/NewWorkspaceDialog'
+import { DeleteWorkspaceDialog } from '~/components/workspace/DeleteWorkspaceDialog'
 import { getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 import { BusyTabCloseDialog } from './BusyTabCloseDialog'
 import { OpenChildArtifactDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
+import { CommandPaletteDialog } from './CommandPaletteDialog'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 import { lastTabStatus } from './lastTabStatus'
 import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
 import { newTabBlockedReason } from './useLauncher'
+import { openPreferences } from './UserMenuState'
 
 export interface KeyPinConfirmState {
   workerId: string
@@ -115,6 +118,20 @@ export interface WorkspaceConfirmPayload {
   resolve: (confirmed: boolean) => void
 }
 
+export interface DeleteWorkspacePayload {
+  workspaceId: string
+  /** Accessors, because the tabs of an archived workspace load while the dialog is open. */
+  scratchFolders: () => readonly ScratchFolderRef[]
+  checking: () => boolean
+  workerName: (workerId: string) => string
+  resolve: (deletion: WorkspaceDeletion | undefined) => void
+}
+
+/** A question whose answer the caller awaits. */
+export interface ConfirmPayload {
+  resolve: (confirmed: boolean) => void
+}
+
 /**
  * Open-time payload for the "Empty Archive" confirm.
  *
@@ -126,13 +143,6 @@ export interface WorkspaceConfirmPayload {
 export interface EmptyArchiveConfirmPayload {
   count: number
   resolve: (confirmed: boolean) => void
-}
-
-// The Hub places the workspace at creation. Only the launcher sees the seed.
-export interface NewWorkspacePayload {
-  mode?: 'agent' | 'terminal'
-  startPoint?: WorkspaceStartPoint
-  targetSectionId?: string | null
 }
 
 export interface OpenChildFileState {
@@ -163,9 +173,9 @@ export interface OpenChildArtifactState {
  * every layer.
  */
 export interface AppShellDialogStates {
-  newWorkspace: DialogState<NewWorkspacePayload>
-  confirmDeleteWs: DialogState<WorkspaceConfirmPayload>
+  confirmDeleteWs: DialogState<DeleteWorkspacePayload>
   confirmArchiveWs: DialogState<WorkspaceConfirmPayload>
+  confirmArchiveCheckout: DialogState<ConfirmPayload>
   confirmEmptyArchive: DialogState<EmptyArchiveConfirmPayload>
   // The only updatable one: LastTabCloseDialog patches its own payload after
   // a status refresh. That capability is what keeps its <Show> non-keyed.
@@ -180,6 +190,12 @@ export interface AppShellDialogStates {
   openChildFile?: DialogState<OpenChildFileState> | undefined
   openChildArtifact?: DialogState<OpenChildArtifactState> | undefined
   archivedPreview?: DialogState<ArchivedPreviewState> | undefined
+  commandPalette?: DialogState<CommandPaletteState> | undefined
+}
+
+export interface CommandPaletteState {
+  content: PaletteContent
+  doubleTapShift: boolean
 }
 
 /** What the session-goal editor acts on. */
@@ -193,6 +209,8 @@ interface AppShellDialogsProps {
   isViewerWorkerOnline?: (id: string) => boolean
   creation: TabCreationCoordinator
   dialogs: AppShellDialogStates
+  /** A file is open as a child tab. */
+  onChildFileOpened?: () => void
   /** Commit an edited session goal. A refusal reaches the dialog's own slot as a throw. */
   onSetGoal: (agentId: string, objective: string) => Promise<void>
   onUncertainDeletion: (repo: RepoRef, operationId: string) => void
@@ -219,7 +237,6 @@ interface AppShellDialogsProps {
    */
   busyProbe: Pick<TabBusyProbe, 'checkMany'>
   layoutStore: ReturnType<typeof createLayoutStore>
-  workspaceCreation: Pick<ReturnType<typeof useWorkspaceCreation>, 'createWorkspace' | 'submitting' | 'uncertain' | 'error' | 'refresh' | 'cancel'>
   repoGitStore: ReturnType<typeof createRepoGitStore>
   tabView?: TabView | undefined
   onMoveTabParent?: ((tab: Tab, parentId: string) => Promise<boolean>) | undefined
@@ -257,54 +274,17 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           remount its native <dialog> on every refresh. The type system
           enforces that split — `update` lives on UpdatableDialogState, which
           only that dialog is declared with. */}
-      <Show when={props.dialogs.newWorkspace.value()} keyed>
-        {(payload) => {
-          const close = () => {
-            if (props.dialogs.newWorkspace.value() === payload)
-              props.dialogs.newWorkspace.close()
-          }
-          return (
-            <NewWorkspaceDialog
-              startPoint={payload.startPoint ?? { kind: 'directory' }}
-              mode={payload.mode ?? 'agent'}
-              targetSectionId={payload.targetSectionId ?? null}
-              submitting={props.workspaceCreation.submitting()}
-              uncertain={props.workspaceCreation.uncertain()}
-              error={props.workspaceCreation.error()}
-              onRefresh={props.workspaceCreation.refresh}
-              onCreate={input => props.workspaceCreation.createWorkspace(input).then((created) => {
-                if (created)
-                  close()
-                return created
-              })}
-              onClose={() => {
-                if (props.dialogs.newWorkspace.value() !== payload)
-                  return
-                props.workspaceCreation.cancel()
-                close()
-              }}
-            />
-          )
-        }}
-      </Show>
-
       <Show when={props.dialogs.confirmDeleteWs.value()} keyed>
         {state => (
-          <ConfirmDialog
-            title="Delete Workspace"
-            confirmLabel="Delete"
-            danger
-            onConfirm={() => {
-              state.resolve(true)
+          <DeleteWorkspaceDialog
+            scratchFolders={state.scratchFolders()}
+            checking={state.checking()}
+            workerName={state.workerName}
+            onAnswer={(deletion) => {
+              state.resolve(deletion)
               props.dialogs.confirmDeleteWs.close()
             }}
-            onCancel={() => {
-              state.resolve(false)
-              props.dialogs.confirmDeleteWs.close()
-            }}
-          >
-            <p>This closes every tab of the workspace, and running work stops. Worktrees stay on disk.</p>
-          </ConfirmDialog>
+          />
         )}
       </Show>
 
@@ -353,6 +333,25 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             <p>Are you sure you want to archive this workspace? All active agents and terminals will be stopped.</p>
           </ConfirmDialog>
         )}
+      </Show>
+
+      <Show when={props.dialogs.confirmArchiveCheckout.value()} keyed>
+        {(state) => {
+          const answer = (confirmed: boolean) => {
+            state.resolve(confirmed)
+            props.dialogs.confirmArchiveCheckout.close()
+          }
+          return (
+            <ConfirmDialog
+              title="Archive Checkout Tabs"
+              confirmLabel="Archive"
+              onConfirm={() => answer(true)}
+              onCancel={() => answer(false)}
+            >
+              <p>This moves the tabs of this checkout to a new workspace and archives that workspace. The agents and terminals in these tabs stop.</p>
+            </ConfirmDialog>
+          )
+        }}
       </Show>
 
       {/* NOT keyed — see the block comment above. This is the only dialog
@@ -504,6 +503,10 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         {(draft) => {
           const dialog = props.dialogs.openChildFile!
           const viewIdentity = createDialogViewIdentity(dialog.value)
+          const opened = () => {
+            dialog.close()
+            props.onChildFileOpened?.()
+          }
           return (
             <OpenChildFileDialog
               path={draft.path}
@@ -524,7 +527,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               onRetry={observer => props.creation.retryFileOpen({
                 ...observer,
                 viewIdentity,
-                onObserved: () => dialog.close(),
+                onObserved: opened,
               })}
               onOpen={(path, mode, workerId, workingDir, observer) => {
                 if (dialog.value() !== draft)
@@ -538,7 +541,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                 }, undefined, {
                   ...observation,
                   viewIdentity,
-                  onObserved: () => dialog.close(),
+                  onObserved: opened,
                 })
               }}
             />
@@ -582,6 +585,16 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             />
           )
         }}
+      </Show>
+
+      <Show when={props.dialogs.commandPalette?.value()} keyed>
+        {palette => (
+          <CommandPaletteDialog
+            {...palette}
+            onOpenPreferences={() => openPreferences('shortcuts')}
+            onClose={() => props.dialogs.commandPalette?.close()}
+          />
+        )}
       </Show>
 
       <Show when={props.dialogs.archivedPreview?.value()} keyed>

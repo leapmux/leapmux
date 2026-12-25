@@ -58,7 +58,7 @@ You can change all of these later in the chat, except the agent itself.
 Turn on Keep Draft in the launcher to start several agents in the background, one after another, from the same folder and settings.
 {{< /tip-of-the-day >}}
 
-**Keep Draft** needs a workspace. The first launcher, with the heading **Start a Workspace**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
+**Keep Draft** needs a workspace. The launcher that creates a workspace, with the heading **Start Working**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
 
 1. Select **Keep Draft** before you send.
 2. Type the first task, and click **Send**. The agent starts in a tab in the background. The launcher stays open with an empty message box, and it keeps the folder, the agent, and the settings.
@@ -88,12 +88,14 @@ Hermes, Pi, and Grok Build work in one folder only. When you select Hermes or Pi
 ## Work without a project
 
 {{< tip-of-the-day >}}
-Choose Use Scratch Folder in the folder list to give an agent an empty folder for a quick experiment.
+Click Scratch in the launcher to give an agent or a terminal an empty folder for a quick experiment.
 {{< /tip-of-the-day >}}
 
-A scratch folder is a new, empty folder that LeapMux creates for one agent. Open the folder list of the launcher, and choose **Use Scratch Folder**. This clears the folders that you selected. If you had added folders or changed the Git mode, a message offers **Undo**.
+A scratch folder is a new, empty folder that LeapMux creates for one agent or one terminal. Click **Scratch** beside the folder in the launcher. This clears the folders that you selected. If you had added folders or changed the Git mode, a message offers **Undo**. To use a folder of your own again, click **Scratch** a second time.
 
-The files stay on that machine after you close the agent, and also after you delete its workspace. To find them again, click **View Folders** in the message that appears when you close the agent, or choose **Previous Scratch Folders** in the folder list. LeapMux never deletes these files. Delete the folder yourself when you no longer need it.
+The files stay on that machine after you close the tab. To find them again, click **View Folders** in the message that appears when you close the tab, or choose **Previous Scratch Folders** in the folder list. The list shows the age of each folder.
+
+LeapMux deletes a scratch folder only when you ask for it. Click **Delete** beside the folder in **Previous Scratch Folders**, or select the checkbox when you [delete the workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace). Both delete every file in the folder, and you cannot undo it.
 
 A scratch folder has no Git mode, and you cannot resume or fork a conversation into it.
 
@@ -105,7 +107,7 @@ Click **Options** in the row above the message box for the settings that most la
 - **Title:** the name of the tab. LeapMux suggests one.
 - **Resume an existing session:** continue an earlier conversation. See [Resume an old session](/docs/agents/restart-and-fork/#resume-an-old-session).
 
-Muse Code adds **Workspace trust** here, which decides whether it loads the configuration of the project.
+Muse Code adds **Folder trust** here, which decides whether it loads the configuration of the project.
 
 ## Start an agent from the command line
 

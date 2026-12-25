@@ -2,8 +2,8 @@
 title: "ターミナル"
 description: "シェルをタブで開く方法、1つのキーでタブの上にQuakeターミナルを表示する方法、終了したシェルをもう一度起動する方法、LeapMuxで選択できるシェルを設定する方法を説明します。"
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 ターミナルタブは、エージェントと同じマシンでシェルを実行します。このページでは、ターミナルを開く方法、1つのキーでタブの上にシェルを表示する方法、シェルが終了したときの動作を説明します。
@@ -19,7 +19,7 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 
 ランチャーがターミナルに置き換わります。コマンドを入力した場合、シェルはプロファイルを読み込んだ後に、そのコマンドを実行します。コマンドが終了しても、シェルは開いたままです。
 
-{{< screenshot src="new-terminal-dialog" alt="ターミナル用のランチャー。Worker、シェル、フォルダー、Gitモード、Optionsの各ボタンと、コマンド「git status -sb」、Keep Draftのチェックボックス、Run in Terminalボタンがある画面" caption="最初のコマンドの入力欄の上で、シェルとフォルダーを確認してください。" >}}
+{{< screenshot src="new-terminal-dialog" alt="ターミナル用のランチャー。Worker、シェル、フォルダー、Scratch、Gitモード、Optionsの各ボタンと、コマンド「git status -sb」、Keep Draftのチェックボックス、Run in Terminalボタンがある画面" caption="最初のコマンドの入力欄の上で、シェルとフォルダーを確認してください。" >}}
 
 入力欄の上のボタンには、次の用途があります。
 
@@ -28,6 +28,7 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 | Worker | シェルを実行するマシン |
 | シェル | `bash`など、別のシェル |
 | フォルダー | シェルを起動するフォルダー |
+| **Scratch** | シェル用の[新しい空のフォルダー](/docs/agents/start-an-agent/#work-without-a-project) |
 | Gitモード | 別のブランチまたは[worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | タイトル、または[子タブ](/docs/workspace/open-a-tab/#open-a-child-tab)の親タブ |
 

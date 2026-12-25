@@ -24,7 +24,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
   { key: '$mod+Shift+b', command: 'app.configureBrowserTab', when: '!dialogOpen' },
   { key: '$mod+Shift+f', command: 'app.toggleLauncherFullView', when: 'launcherExpandable && !dialogOpen' },
-  { key: '$mod+Alt+n', command: 'app.newWorkspaceDialog', when: '!dialogOpen' },
+  { key: '$mod+Alt+n', command: 'app.newWorkspace', when: '!dialogOpen' },
   { key: '$mod+u', command: 'app.openUsage', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },
   { key: '$mod+Shift+o', command: 'app.toggleFloatingTab', when: '!dialogOpen' },
   // Refresh New Tab precedes Refresh Directory Tree because `resolve` picks
@@ -66,6 +66,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+PageUp', command: 'app.previousTab' },
   { key: '$mod+PageDown', command: 'app.nextTab' },
   { key: '$mod+Shift+a', command: 'app.nextAttentionTab', when: '!dialogOpen' },
+  { key: '$mod+Shift+p', command: 'app.commandPalette', when: '!dialogOpen && !browserFocused' },
 
   // Page scrolling
   { key: 'Alt+PageUp', command: 'app.scrollActiveTabPageUp', when: '!dialogOpen' },

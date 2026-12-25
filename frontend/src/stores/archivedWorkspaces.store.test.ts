@@ -1,0 +1,398 @@
+import type { SectionItem } from '~/generated/proto/leapmux/v1/section_pb'
+import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { LayoutState } from '~/lib/layout'
+import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { batch, createRoot, createSignal } from 'solid-js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { layoutClient, workspaceClient } from '~/api/clients'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetLayoutSnapshotResponseSchema, NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { GetWorkspaceResponseSchema, ListArchivedWorkspacesResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { emptyLayoutState, layoutStateFromSnapshot } from '~/lib/layout'
+import { createSectionStore } from '~/stores/section.store'
+import { deferred, settle } from '~/test-support/async'
+import { createArchivedWorkspacesStore } from './archivedWorkspaces.store'
+
+vi.mock('~/api/clients', () => ({
+  layoutClient: { getLayoutSnapshot: vi.fn() },
+  workspaceClient: { listArchivedWorkspaces: vi.fn(), getWorkspace: vi.fn() },
+}))
+
+const listPage = vi.mocked(workspaceClient.listArchivedWorkspaces)
+const getWorkspace = vi.mocked(workspaceClient.getWorkspace)
+const getLayout = vi.mocked(layoutClient.getLayoutSnapshot)
+
+function row(id: string, revision = 1n): Workspace {
+  return create(WorkspaceSchema, { id, revision })
+}
+
+function page(ids: readonly string[], nextCursor = '') {
+  return create(ListArchivedWorkspacesResponseSchema, { workspaces: ids.map(id => row(id)), page: { nextCursor } })
+}
+
+function snapshot(ids: readonly string[]) {
+  return create(GetLayoutSnapshotResponseSchema, {
+    snapshot: {
+      userId: 'user',
+      rev: 1n,
+      workspaces: ids.map(id => ({ workspaceId: id, rootNodeId: `root-${id}` })),
+      nodes: ids.map(id => ({ nodeId: `root-${id}`, workspaceId: id, kind: NodeKind.LEAF })),
+      tabs: ids.map(id => ({ tab: { tabType: TabType.AGENT, tabId: `tab-${id}` }, workspaceId: id, tileId: `root-${id}`, position: 'n' })),
+    },
+  })
+}
+
+function layoutOf(ids: readonly string[]): LayoutState {
+  return ids.length === 0
+    ? emptyLayoutState('user')
+    : layoutStateFromSnapshot(snapshot(ids).snapshot!)
+}
+
+/** The Hub as this browser sees it. `active` and `archived` are the members of the two sections. */
+interface HubView {
+  active: readonly string[]
+  archived: readonly string[]
+  /** The workspaces of the live state, when a delta does not match the sections. */
+  live?: readonly string[]
+}
+
+function setup(initial: HubView, open: string | null = null) {
+  return createRoot((dispose) => {
+    const [userId, setUserId] = createSignal<string | null>('user')
+    const [activeId, setActiveId] = createSignal(open)
+    const [liveRows, setLiveRows] = createSignal<Workspace[]>([])
+    const [liveLayout, setLiveLayout] = createSignal<LayoutState | null>(null)
+    const sectionStore = createSectionStore()
+    sectionStore.setSections([
+      create(SectionSchema, { id: 'live', sectionType: SectionType.WORKSPACES_IN_PROGRESS }),
+      create(SectionSchema, { id: 'archive', sectionType: SectionType.WORKSPACES_ARCHIVED }),
+    ])
+    const items = (view: HubView): SectionItem[] => [
+      ...view.active.map(id => create(SectionItemSchema, { workspaceId: id, sectionId: 'live', position: id })),
+      ...view.archived.map(id => create(SectionItemSchema, { workspaceId: id, sectionId: 'archive', position: id })),
+    ]
+    /** One delta of the Hub, which changes everything at once. */
+    const deliver = (view: HubView) => batch(() => {
+      const live = view.live ?? view.active
+      setLiveRows(live.map(id => liveRows().find(known => known.id === id) ?? row(id)))
+      setLiveLayout(layoutOf(live))
+      sectionStore.setItems(items(view))
+      sectionStore.markLoaded()
+    })
+    deliver(initial)
+    const archive = createArchivedWorkspacesStore({
+      userId,
+      sectionStore,
+      liveWorkspaces: liveRows,
+      liveLayout,
+      activeWorkspaceId: activeId,
+    })
+    const rows = () => archive.rows().map(r => r.id).sort()
+    const layouts = () => archive.layouts().flatMap(layout => Object.keys(layout.workspaces)).sort()
+    return { dispose, archive, sectionStore, deliver, rows, layouts, setUserId, setActiveId, setLiveRows, setLiveLayout }
+  })
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  listPage.mockResolvedValue(page([]))
+  getWorkspace.mockRejectedValue(new Error('unexpected GetWorkspace'))
+  getLayout.mockImplementation(async req => snapshot(req.workspaceIds!))
+})
+
+describe('loading the archive', () => {
+  it('asks nothing before the user opens the section', async () => {
+    const h = setup({ active: ['a'], archived: ['x', 'y'] })
+    await settle()
+    expect(listPage).not.toHaveBeenCalled()
+    expect(h.rows()).toEqual([])
+    expect(h.archive.loading()).toBe(false)
+    h.dispose()
+  })
+
+  it('shows each page when it arrives, and asks each page once', async () => {
+    const second = deferred<ReturnType<typeof page>>()
+    listPage.mockResolvedValueOnce(page(['x'], 'next')).mockReturnValueOnce(second.promise)
+    const h = setup({ active: ['a'], archived: ['x', 'y'] })
+    const loading = h.archive.load()
+    void h.archive.load()
+    await settle()
+    expect(h.rows()).toEqual(['x'])
+    expect(h.archive.loading()).toBe(true)
+    second.resolve(page(['y']))
+    await loading
+    expect(h.rows()).toEqual(['x', 'y'])
+    expect(h.archive.loaded()).toBe(true)
+    expect(listPage.mock.calls.map(call => call[0].page?.cursor)).toEqual(['', 'next'])
+    await h.archive.load()
+    expect(listPage).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
+
+  it('keeps the loaded pages after a failure, and starts again on a retry', async () => {
+    listPage.mockResolvedValueOnce(page(['x'], 'next')).mockRejectedValueOnce(new Error('unavailable'))
+    const h = setup({ active: [], archived: ['x', 'y'] })
+    await h.archive.load()
+    expect(h.archive.error()).toContain('unavailable')
+    expect(h.archive.loading()).toBe(false)
+    expect(h.rows()).toEqual(['x'])
+    listPage.mockResolvedValueOnce(page(['x', 'y']))
+    await h.archive.load()
+    expect(h.archive.error()).toBeUndefined()
+    expect(h.rows()).toEqual(['x', 'y'])
+    h.dispose()
+  })
+
+  it('asks for no workspace that a later page delivers', async () => {
+    const second = deferred<ReturnType<typeof page>>()
+    listPage.mockResolvedValueOnce(page(['x'], 'next')).mockReturnValueOnce(second.promise)
+    const h = setup({ active: ['a'], archived: ['x', 'y'] })
+    const loading = h.archive.load()
+    await settle()
+    h.deliver({ active: ['a', 'b'], archived: ['x', 'y'] })
+    await settle()
+    expect(getWorkspace).not.toHaveBeenCalled()
+    second.resolve(page(['y']))
+    await loading
+    expect(h.rows()).toEqual(['x', 'y'])
+    h.dispose()
+  })
+
+  it('forgets everything when the account changes, also an answer that arrives later', async () => {
+    const late = deferred<ReturnType<typeof page>>()
+    listPage.mockReturnValueOnce(late.promise)
+    const h = setup({ active: [], archived: ['x'] })
+    const loading = h.archive.load()
+    h.setUserId('other')
+    expect(h.archive.loading()).toBe(false)
+    late.resolve(page(['x']))
+    await loading
+    expect(h.rows()).toEqual([])
+    expect(h.archive.error()).toBeUndefined()
+    // The new account loads its own archive.
+    listPage.mockResolvedValueOnce(page(['x']))
+    await h.archive.load()
+    expect(h.rows()).toEqual(['x'])
+    h.dispose()
+  })
+})
+
+describe('a workspace that enters the archive', () => {
+  it.each([
+    ['while the first page is in flight', false],
+    ['after the pages loaded', true],
+  ])('appears with its last live data %s', async (_label, loaded) => {
+    const first = deferred<ReturnType<typeof page>>()
+    listPage.mockReturnValueOnce(first.promise)
+    const h = setup({ active: ['a', 'b'], archived: ['x'] })
+    const loading = h.archive.load()
+    if (loaded) {
+      first.resolve(page(['x']))
+      await loading
+    }
+    h.deliver({ active: ['a'], archived: ['x', 'b'] })
+    expect(h.rows()).toContain('b')
+    first.resolve(page(['x']))
+    await loading
+    expect(h.rows()).toEqual(['b', 'x'])
+    expect(getWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('appears also when the delta of the workspaces arrives before the one of the sections', async () => {
+    const h = setup({ active: ['a', 'b'], archived: [] })
+    await h.archive.load()
+    h.setLiveRows([row('a')])
+    h.setLiveLayout(layoutOf(['a']))
+    expect(h.rows()).toEqual([])
+    h.deliver({ active: ['a'], archived: ['b'] })
+    expect(h.rows()).toEqual(['b'])
+    h.dispose()
+  })
+
+  it('comes from the Hub when this browser never held it', async () => {
+    getWorkspace.mockResolvedValue(create(GetWorkspaceResponseSchema, { workspace: row('n') }))
+    const h = setup({ active: ['a'], archived: [] })
+    await h.archive.load()
+    h.deliver({ active: ['a'], archived: ['n'] })
+    h.deliver({ active: ['a'], archived: ['n'] })
+    await settle()
+    expect(getWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'n' })
+    expect(h.rows()).toEqual(['n'])
+    h.dispose()
+  })
+
+  it('is asked for again at the next change after a failure', async () => {
+    getWorkspace.mockRejectedValueOnce(new ConnectError('unavailable', Code.Unavailable))
+    const h = setup({ active: ['a'], archived: [] })
+    await h.archive.load()
+    h.deliver({ active: ['a'], archived: ['n'] })
+    await settle()
+    getWorkspace.mockResolvedValueOnce(create(GetWorkspaceResponseSchema, { workspace: row('n') }))
+    h.deliver({ active: ['a', 'b'], archived: ['n'] })
+    await settle()
+    expect(h.rows()).toEqual(['n'])
+    expect(getWorkspace).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
+
+  it('keeps the newer row when an older page arrives after it', async () => {
+    const first = deferred<ReturnType<typeof page>>()
+    listPage.mockReturnValueOnce(first.promise)
+    const h = setup({ active: ['b'], archived: [] })
+    h.setLiveRows([row('b', 5n)])
+    const loading = h.archive.load()
+    h.deliver({ active: [], archived: ['b'] })
+    first.resolve(page(['b']))
+    await loading
+    expect(h.archive.rows()[0]!.revision).toBe(5n)
+    h.dispose()
+  })
+})
+
+describe('a workspace that leaves the archive', () => {
+  async function openArchive(open: string | null = null) {
+    listPage.mockResolvedValueOnce(page(['x', 'y']))
+    const h = setup({ active: ['a'], archived: ['x', 'y'] }, open)
+    await h.archive.load()
+    await settle()
+    return h
+  }
+
+  it('ends with its deletion on another device', async () => {
+    const h = await openArchive()
+    h.deliver({ active: ['a'], archived: ['y'] })
+    expect(h.rows()).toEqual(['y'])
+    h.dispose()
+  })
+
+  it('stays until the live state holds it after an Unarchive on another device', async () => {
+    const h = await openArchive('x')
+    h.deliver({ active: ['a', 'x'], live: ['a'], archived: ['y'] })
+    expect(h.rows()).toEqual(['x', 'y'])
+    expect(h.layouts()).toEqual(['x'])
+    h.deliver({ active: ['a', 'x'], archived: ['y'] })
+    expect(h.rows()).toEqual(['y'])
+    expect(h.layouts()).toEqual([])
+    h.dispose()
+  })
+
+  it('does not return with a page that arrives after its deletion', async () => {
+    const late = deferred<ReturnType<typeof page>>()
+    listPage.mockReturnValueOnce(late.promise)
+    const h = setup({ active: [], archived: ['x', 'y'] })
+    const loading = h.archive.load()
+    h.deliver({ active: [], archived: ['y'] })
+    late.resolve(page(['x', 'y']))
+    await loading
+    expect(h.rows()).toEqual(['y'])
+    h.dispose()
+  })
+
+  it('does not return with an answer of GetWorkspace that arrives after its deletion', async () => {
+    const late = deferred<ReturnType<typeof create<typeof GetWorkspaceResponseSchema>>>()
+    getWorkspace.mockReturnValueOnce(late.promise)
+    const h = setup({ active: [], archived: [] })
+    await h.archive.load()
+    h.deliver({ active: [], archived: ['n'] })
+    await settle()
+    h.deliver({ active: [], archived: [] })
+    late.resolve(create(GetWorkspaceResponseSchema, { workspace: row('n') }))
+    await settle()
+    expect(h.rows()).toEqual([])
+    h.dispose()
+  })
+})
+
+describe('the open workspace', () => {
+  it.each([
+    ['in one delta', false],
+    ['with the layout before the sections', true],
+  ])('keeps its row and its layout when somebody archives it %s', (_label, split) => {
+    const h = setup({ active: ['a', 'b'], archived: [] }, 'b')
+    if (split) {
+      h.setLiveLayout(layoutOf(['a']))
+      expect(h.layouts()).toEqual(['b'])
+    }
+    h.deliver({ active: ['a'], archived: ['b'] })
+    // The user never opened the archive.
+    expect(h.rows()).toEqual(['b'])
+    expect(h.layouts()).toEqual(['b'])
+    expect(Object.keys(h.archive.layouts()[0]!.tabs)).toEqual(['tab-b'])
+    expect(getLayout).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('stays with its tabs when another delta arrives', () => {
+    const h = setup({ active: ['a', 'b'], archived: [] }, 'b')
+    h.deliver({ active: ['a'], archived: ['b'] })
+    const layouts = h.archive.layouts()
+    h.deliver({ active: ['a', 'c'], archived: ['b'] })
+    expect(h.rows()).toEqual(['b'])
+    // The same list, so nothing that reads it renders again.
+    expect(h.archive.layouts()).toBe(layouts)
+    h.dispose()
+  })
+
+  it('ends when somebody deletes it', () => {
+    const h = setup({ active: ['a', 'b'], archived: [] }, 'b')
+    h.deliver({ active: ['a'], archived: [] })
+    expect(h.rows()).toEqual([])
+    expect(h.layouts()).toEqual([])
+    h.dispose()
+  })
+
+  it('gets its layout from the Hub when the user opens an archived workspace', async () => {
+    listPage.mockResolvedValueOnce(page(['x']))
+    const h = setup({ active: ['a'], archived: ['x'] }, 'a')
+    await h.archive.load()
+    expect(getLayout).not.toHaveBeenCalled()
+    h.setActiveId('x')
+    await settle()
+    expect(getLayout).toHaveBeenCalledExactlyOnceWith({ workspaceIds: ['x'] })
+    expect(h.layouts()).toEqual(['x'])
+    // It stays for the next time.
+    h.setActiveId('a')
+    h.setActiveId('x')
+    await settle()
+    expect(getLayout).toHaveBeenCalledOnce()
+    h.dispose()
+  })
+
+  it('asks for the layout again at the next change after a failure', async () => {
+    listPage.mockResolvedValueOnce(page(['x']))
+    getLayout.mockRejectedValueOnce(new ConnectError('unavailable', Code.Unavailable))
+    const h = setup({ active: ['a'], archived: ['x'] })
+    await h.archive.load()
+    h.setActiveId('x')
+    await settle()
+    expect(h.layouts()).toEqual([])
+    h.deliver({ active: ['a'], archived: ['x'] })
+    await settle()
+    expect(h.layouts()).toEqual(['x'])
+    h.dispose()
+  })
+})
+
+describe('loadLayout', () => {
+  it('shares one request, and asks nothing for a layout that is there', async () => {
+    listPage.mockResolvedValueOnce(page(['x']))
+    const h = setup({ active: ['a'], archived: ['x'] })
+    await h.archive.load()
+    await Promise.all([h.archive.loadLayout('x'), h.archive.loadLayout('x')])
+    await h.archive.loadLayout('x')
+    await h.archive.loadLayout('a')
+    expect(getLayout).toHaveBeenCalledOnce()
+    expect(h.layouts()).toEqual(['x'])
+    h.dispose()
+  })
+
+  it('rejects when the Hub does not answer', async () => {
+    getLayout.mockRejectedValueOnce(new Error('unavailable'))
+    const h = setup({ active: [], archived: ['x'] })
+    await expect(h.archive.loadLayout('x')).rejects.toThrow('unavailable')
+    h.dispose()
+  })
+})

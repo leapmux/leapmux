@@ -3,7 +3,7 @@ title: "Ouvrir un onglet"
 description: "Ouvrez un agent, un terminal ou une page web dans un nouvel onglet : lanceur, choix du dossier, onglets enfants et brouillons."
 type: docs
 weight: 2
-source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
+source_blob: fec6bd0aad45166545e917a90e7c5a806fd40723
 ---
 
 Un nouvel agent, un nouveau terminal ou une nouvelle page web démarre dans son propre onglet. Cette page explique comment en ouvrir un, dans quel dossier il démarre et comment placer un onglet auxiliaire sous son parent.
@@ -63,7 +63,7 @@ Pour changer le groupe d’un onglet ouvert, utilisez le même menu :
 - **Change Tab Parent…** sélectionne un autre parent.
 - **Move to Top Level** retire l’onglet de son parent.
 
-Seul un agent ou un terminal peut être un parent. Un agent enfant n’émet aucun son de fin de tour. Ses demandes et ses erreurs apparaissent tout de même dans la [liste des nouveautés](/docs/workspace/workspaces/#see-which-tabs-need-you). Lorsque vous déplacez un onglet enfant vers un autre espace de travail sans son parent, il devient un onglet de premier niveau.
+Seul un agent ou un terminal peut être un parent. Un agent enfant n’émet aucun son de fin de tour. Ses demandes et ses erreurs apparaissent tout de même dans la [liste des nouveautés](/docs/workspace/attention/). Lorsque vous déplacez un onglet enfant vers un autre espace de travail sans son parent, il devient un onglet de premier niveau.
 
 Lorsque vous fermez un parent, LeapMux ferme aussi tous ses onglets enfants. La boîte de dialogue **Close Tabs** les répertorie au préalable, avec le travail qui s’arrête. Pour garder un onglet enfant ouvert, déplacez-le au premier niveau avant de fermer le parent.
 

@@ -27,7 +27,7 @@ export async function openGrokMcpWorkspace(context: ManagedNativeScenarioContext
   })
   await openWorkspace(context.page, context.workspaceId)
   const banner = await waitForControlBanner(context.page)
-  await expect(banner).toContainText('Trust the workspace')
+  await expect(banner).toContainText('Trust the working folder')
   await expect(banner).toContainText('mcp')
   expect(existsSync(receiptLog)).toBe(false)
   await answerControl(context.page, decision)

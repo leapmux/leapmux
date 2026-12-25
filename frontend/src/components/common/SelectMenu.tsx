@@ -166,6 +166,9 @@ export interface SelectMenuPanelProps {
   optionTestIdPrefix?: string | undefined
   /** Optional header title shown when no search input is active. */
   headerTitle?: string | undefined
+  /** Optional marks around the search input, such as a search icon and the key that closes the panel. */
+  headerLeading?: JSX.Element | undefined
+  headerTrailing?: JSX.Element | undefined
   onRefresh?: (() => void) | undefined
   refreshing?: boolean | undefined
   refreshTitle?: string | undefined
@@ -179,10 +182,18 @@ export interface SelectMenuPanelProps {
   onEscape?: (() => void) | undefined
   /** Focus the top search input when the panel opens or `resetKey` updates. */
   autoFocus?: boolean | undefined
+  /** Get the top search input. A dialog needs it to focus the input in the frame that opens it. */
+  filterRef?: ((el: HTMLInputElement) => void) | undefined
   /** Explicit open state for panels mounted outside `DropdownMenu`. */
   open?: Accessor<boolean> | undefined
   /** Trigger that resets internal query, re-centers selection highlight, and focuses search. */
   resetKey?: Accessor<unknown> | undefined
+  /**
+   * Which options the highlight can start on while the filter is empty. The arrow keys and the
+   * pointer reach every option. Without such an option nothing is highlighted, and Enter does
+   * nothing. The highlight can start on every option by default.
+   */
+  canStartOn?: ((option: SelectMenuOption) => boolean) | undefined
   /** Controlled filter text (provide both or neither). */
   query?: Accessor<string> | undefined
   setQuery?: ((value: string) => void) | undefined
@@ -289,6 +300,14 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     })
   }
 
+  /** Where the highlight starts when no option of the present list has it. */
+  const startIndex = (rows: readonly SelectMenuOption[]): number => {
+    const { canStartOn } = props
+    return canStartOn && trimmedQuery() === ''
+      ? rows.findIndex(option => !option.disabled && canStartOn(option))
+      : findFirstEnabledIndex(rows)
+  }
+
   createEffect(() => {
     if (!rowsMounted())
       return
@@ -297,6 +316,8 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     setHighlightedIndex((current) => {
       if (len === 0)
         return -1
+      if (current < 0)
+        return untrack(() => startIndex(rows))
       if (current >= 0 && current < len && !rows[current]!.disabled)
         return current
       const clamped = Math.min(Math.max(current, 0), len - 1)
@@ -346,10 +367,9 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       }
       const rows = drawn().options
       const selected = rows.findIndex(o => o.value === props.value && !o.disabled)
-      const firstEnabled = findFirstEnabledIndex(rows)
       const initialIdx = selected >= 0
         ? selected
-        : firstEnabled
+        : startIndex(rows)
       setHighlightedIndex(initialIdx)
       if (listRef)
         listRef.scrollTop = 0
@@ -451,7 +471,10 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       'placeholder': props.filterPlaceholder ?? 'Filter…',
       'ariaLabel': props.filterAriaLabel ?? `Filter ${props.ariaLabel}`,
       'data-testid': props.filterTestId ?? 'loading-menu-filter',
-      'inputRef': (el: HTMLInputElement) => { inputRef = el },
+      'inputRef': (el: HTMLInputElement) => {
+        inputRef = el
+        props.filterRef?.(el)
+      },
       'onInput': (val: string) => {
         if (latchedListHeight() === undefined && val.trim() !== '' && listRef) {
           const openHeight = listRef.offsetHeight
@@ -462,7 +485,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
           setLatchedListHeight(undefined)
         }
         setQuery(val)
-        setHighlightedIndex(findFirstEnabledIndex(drawn().options))
+        setHighlightedIndex(startIndex(drawn().options))
       },
       'onKeyDown': handleSearchKeyDown,
     }
@@ -506,7 +529,8 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
                 disabled={rowDisabled()}
                 revealClippedLabel={shouldRevealClipped()}
                 data-testid={`${optionPrefix()}-${option.value}`}
-                onMouseEnter={() => {
+                // Not `mouseenter`, which comes also when the list appears or changes below a pointer that rests.
+                onMouseMove={() => {
                   if (filtering() && !rowDisabled())
                     setHighlightedIndex(index())
                 }}
@@ -559,7 +583,13 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
           title={filtering()
             ? undefined
             : (props.headerTitle ?? props.ariaLabel)}
-          actions={refreshAction()}
+          leading={props.headerLeading}
+          actions={(
+            <>
+              {refreshAction()}
+              {props.headerTrailing}
+            </>
+          )}
         />
       </Show>
       <Show when={rowsMounted()}>

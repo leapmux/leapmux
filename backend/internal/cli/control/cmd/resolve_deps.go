@@ -108,6 +108,9 @@ func targetListing(c control.Peer, deps resolve.Deps) resolve.Listing {
 		WorkspacesByIDPrefix: func(ctx context.Context, idPrefix string) ([]*leapmuxv1.Workspace, error) {
 			return listWorkspacesWithPrefix(ctx, c, idPrefix)
 		},
+		WorkspaceTitles: func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
+			return openWorkspaceTitles(ctx, c, workspaces)
+		},
 		Tiles: func(ctx context.Context) (map[string]string, error) {
 			raw, err := fetchLayoutSnapshot(ctx, c, nil)
 			if err != nil {
@@ -161,9 +164,26 @@ func parentOrSpawnerAgentID(a *leapmuxv1.AgentInfo) string {
 	return a.GetSpawnedByAgentId()
 }
 
-// listWorkspacesWithPrefix lists readable workspaces, optionally narrowed by a
-// server-side id_prefix filter.
+// listWorkspacesWithPrefix lists readable workspaces, the active ones first and then the
+// archived ones, optionally narrowed by a server-side id_prefix filter.
 func listWorkspacesWithPrefix(ctx context.Context, c control.Peer, idPrefix string) ([]*leapmuxv1.Workspace, error) {
+	var active, archived []*leapmuxv1.Workspace
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		active, err = listActiveWorkspaces(gctx, c, idPrefix)
+		return err
+	})
+	g.Go(func() (err error) {
+		archived, err = listArchivedWorkspaces(gctx, c, idPrefix)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return withoutRepeatedWorkspaces(active, archived), nil
+}
+
+func listActiveWorkspaces(ctx context.Context, c control.Peer, idPrefix string) ([]*leapmuxv1.Workspace, error) {
 	var resp leapmuxv1.ListWorkspacesResponse
 	if err := hubCallUnary(ctx, c, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, &leapmuxv1.ListWorkspacesRequest{
 		IdPrefix: idPrefix,
@@ -171,6 +191,34 @@ func listWorkspacesWithPrefix(ctx context.Context, c control.Peer, idPrefix stri
 		return nil, err
 	}
 	return resp.GetWorkspaces(), nil
+}
+
+func listArchivedWorkspaces(ctx context.Context, c control.Peer, idPrefix string) ([]*leapmuxv1.Workspace, error) {
+	return readAllPages(func(page *leapmuxv1.PageRequest) ([]*leapmuxv1.Workspace, *leapmuxv1.PageResponse, error) {
+		var resp leapmuxv1.ListArchivedWorkspacesResponse
+		err := hubCallUnary(ctx, c, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure, &leapmuxv1.ListArchivedWorkspacesRequest{
+			IdPrefix: idPrefix, Page: page,
+		}, &resp)
+		return resp.GetWorkspaces(), resp.GetPage(), err
+	}, (*leapmuxv1.Workspace).GetId)
+}
+
+// withoutRepeatedWorkspaces joins two lists that the Hub read one after the other. A
+// workspace that moved between them can be in both.
+func withoutRepeatedWorkspaces(first, second []*leapmuxv1.Workspace) []*leapmuxv1.Workspace {
+	seen := make(map[string]bool, len(first)+len(second))
+	out := make([]*leapmuxv1.Workspace, 0, len(first)+len(second))
+	for _, workspace := range slices.Concat(first, second) {
+		if !seen[workspace.GetId()] {
+			seen[workspace.GetId()] = true
+			out = append(out, workspace)
+		}
+	}
+	return out
+}
+
+func isArchivedWorkspace(workspace *leapmuxv1.Workspace) bool {
+	return workspace.GetArchiveState() == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED
 }
 
 // listTabsInWorkspaces lists visible tabs. Nil selects every readable workspace.
@@ -504,8 +552,7 @@ func fileTabBasename(name string) string {
 	if name == "" {
 		return ""
 	}
-	driveLetter := (name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')
-	if strings.HasPrefix(name, "\\") || (driveLetter && len(name) > 1 && name[1] == ':') {
+	if strings.HasPrefix(name, `\`) || isWindowsWorkerPath(name) {
 		name = strings.TrimRight(name, `/\`)
 		return name[strings.LastIndexAny(name, `/\`)+1:]
 	}

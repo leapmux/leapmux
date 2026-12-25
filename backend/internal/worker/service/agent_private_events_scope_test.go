@@ -226,6 +226,9 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"git_repo": {Update: &leapmuxv1.WorkerStateUpdate_GitRepo{
 			GitRepo: &leapmuxv1.GitRepoStateLevel{Toplevel: "/repo"},
 		}},
+		"review_changed": {Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"},
+		}},
 		"tab_payload_registered": {Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{TabId: "i1", Payload: imagePayloadFor("agent-a", 42, 0, "screenshot")},
 		}},

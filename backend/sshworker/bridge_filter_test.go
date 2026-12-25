@@ -98,7 +98,7 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 		return resp
 	}
 
-	t.Run("permits all 13 WorkerConnectorService RPCs and 3 delegation-token routes without bearer", func(t *testing.T) {
+	t.Run("permits each WorkerConnectorService RPC and the 3 delegation-token routes without bearer", func(t *testing.T) {
 		workerRoutes := []string{
 			leapmuxv1connect.WorkerConnectorServiceRegisterProcedure,
 			leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure,
@@ -115,6 +115,7 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 			leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure,
 			leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure,
 			leapmuxv1connect.WorkerConnectorServiceCheckArtifactViewerRevocationsProcedure,
+			leapmuxv1connect.WorkerConnectorServiceGetMySealedAccountKeyProcedure,
 			"/worker/delegation-tokens/mint",
 			"/worker/delegation-tokens/revoke",
 			"/worker/delegation-tokens/renew",

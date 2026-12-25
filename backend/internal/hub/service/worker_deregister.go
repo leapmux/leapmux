@@ -37,7 +37,7 @@ func refuseConnectedBundledWorker(w *store.Worker, online bool) error {
 	return nil
 }
 
-// WorkerDeregisterEffects holds the three out-of-database effects that
+// WorkerDeregisterEffects holds the out-of-database effects that
 // MUST follow every worker deregistration, whichever surface performed it.
 //
 // The store verb commits deleted_at immediately, revoking the worker's bearer
@@ -103,6 +103,9 @@ func (e *WorkerDeregisterEffects) ApplyWithRev(ctx context.Context, workerID, ow
 			e.broadcaster.Publish(ownerUID, syncbus.Notification{
 				Rev:     rev,
 				Domains: syncbus.DomainWorkers,
+				// The store requires a new account key with every removal, and a client
+				// of the owner creates it.
+				AccountDomains: syncbus.AccountDomainKeyring,
 			})
 		}
 	}

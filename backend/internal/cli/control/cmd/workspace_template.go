@@ -71,18 +71,19 @@ Creates a new workspace unless --workspace targets an existing one, applies the
 main tile layout and any floating windows, and opens each declared agent,
 terminal, and file tab in its mapped tile.
 
-For agent tabs only, choose scratch or working_dir. Each application of
-scratch creates a different retained folder. An ordered additional_dirs
-list requires working_dir. Use distinct, nonblank paths on the selected
-Worker. A Worker override changes where the paths must exist. A later
-launch failure can leave the workspace and earlier tabs in place. Inspect
-the partial result before applying the template again.`,
+For an agent or a terminal tab, choose scratch or working_dir. Each
+application of scratch creates a different retained folder. An agent tab
+also accepts an ordered additional_dirs list, which requires working_dir.
+Use distinct, nonblank paths on the selected Worker. A Worker override
+changes where the paths must exist. A later launch failure can leave the
+workspace and earlier tabs in place. Inspect the partial result before
+applying the template again.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace apply workspace.yaml"},
 			{Command: `leapmux workspace apply workspace.yaml --title "Feature Sprint" --worker name:build-box`},
 			{Command: "leapmux workspace apply workspace.yaml --dry-run"},
 			{Comment: "Apply a YAML template with a new Scratch folder.", Command: `printf '%s\n' 'tabs: [{type: agent, scratch: true}]' | leapmux workspace apply -`},
-			{Comment: "Apply a JSON template with two project folders.", Command: `printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -`},
+			{Comment: "Apply a JSON template with two working folders.", Command: `printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("workspace", "", "apply the template onto this existing workspace instead of creating a new one")
@@ -233,6 +234,11 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
+	// A template without a title is valid, so a locked title leaves it out.
+	titles, err := openWorkspaceTitles(s.ctx, s.c, []*leapmuxv1.Workspace{wsResp.GetWorkspace()})
+	if err != nil {
+		return nil, err
+	}
 	lt := buildLayoutTreeForWorkspace(lc.bs.State, wsID)
 
 	// Assign stable human-readable tile_ref labels ("t1", "t2", ...) in traversal order.
@@ -268,7 +274,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 
 	tmpl := workspaceTemplate{
 		Version: 1,
-		Title:   wsResp.GetWorkspace().GetTitle(),
+		Title:   titles[wsID],
 		Tree:    convertNode(lt.Tree),
 		style:   style,
 	}
@@ -351,7 +357,8 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 					tabDef.Options = opts
 				}
 			case "terminal":
-				if det.Terminal != nil {
+				tabDef.Scratch = det.Terminal.GetScratchId() != ""
+				if !tabDef.Scratch {
 					tabDef.WorkingDir = det.Terminal.GetWorkingDir()
 				}
 			case "file":
@@ -502,8 +509,12 @@ func (tabs *templateTabs) UnmarshalYAML(sequence *yaml.Node) error {
 func (tab templateTab) validateDirectories(raw map[string]any) error {
 	_, hasScratch := raw["scratch"]
 	_, hasExtras := raw["additional_dirs"]
-	if (hasScratch || hasExtras) && !strings.EqualFold(strings.TrimSpace(tab.Type), "agent") {
-		return cli.Usagef("only agent tabs accept scratch or additional_dirs")
+	kind := strings.ToLower(strings.TrimSpace(tab.Type))
+	if hasScratch && kind != "agent" && kind != "terminal" {
+		return cli.Usagef("only agent and terminal tabs accept scratch")
+	}
+	if hasExtras && kind != "agent" {
+		return cli.Usagef("only agent tabs accept additional_dirs")
 	}
 	if _, ok := raw["working_dir"]; ok {
 		if _, ok := raw["working_dir"].(string); !ok || strings.TrimSpace(tab.WorkingDir) == "" {
@@ -846,17 +857,24 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 		wsID = target.ID
 		if inv.Changed("title") && title != "" {
-			if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure,
-				&leapmuxv1.RenameWorkspaceRequest{WorkspaceId: wsID, Title: title}, &leapmuxv1.RenameWorkspaceResponse{}); err != nil {
+			hub, err := workspaceOwnerClient(s.c)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := hub.SetWorkspaceTitle(s.ctx, wsID, title); err != nil {
 				return nil, err
 			}
 		}
 	} else {
-		var createResp leapmuxv1.CreateWorkspaceResponse
-		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure, &leapmuxv1.CreateWorkspaceRequest{Title: title}, &createResp); err != nil {
+		hub, err := workspaceOwnerClient(s.c)
+		if err != nil {
 			return nil, err
 		}
-		wsID = createResp.GetWorkspaceId()
+		workspace, _, err := hub.CreateWorkspace(s.ctx, title, "")
+		if err != nil {
+			return nil, err
+		}
+		wsID = workspace.GetId()
 		created = true
 	}
 
@@ -988,6 +1006,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							WorkerID:       workerID,
 							TileID:         tileID,
 							WorkingDir:     tab.WorkingDir,
+							Scratch:        tab.Scratch,
 							Shell:          tab.Shell,
 							Title:          tab.Title,
 							GitSetup:       gitSetup,

@@ -20,6 +20,7 @@ Press [[cmd:app.nextAttentionTab]] to jump to the next tab that needs you, in an
 | Open a new terminal | `⌘T` | `Ctrl+T` |
 | Open or close a quick shell over any tab | ``⌃` `` | ``Ctrl+` `` |
 | Jump to the next tab that needs you | `⇧⌘A` | `Ctrl+Shift+A` |
+| Search tabs, files, and commands | `⇧⌘P` | `Ctrl+Shift+P` |
 | Send a message, also while the agent works | `⌘Enter` | `Ctrl+Enter` |
 | Split the tile into two columns | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -38,11 +39,30 @@ When you use LeapMux in a web browser, the browser acts on some keys and never p
 | `⇧⌘N` / `Ctrl+Shift+N` | Opens a private window | **Reopen Closed Tab** in the right-click menu of a tab |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows and Linux) | Changes the browser tab | `Ctrl+[`, `Ctrl+]` |
 
+Firefox also keeps `⇧⌘P` / `Ctrl+Shift+P`, which opens a private window. Press `Shift` twice to open the [command palette](#find-anything-with-the-command-palette) there.
+
 To get every shortcut, choose one of these ways:
 
 - Use LeapMux Desktop.
 - In Chrome or Edge, install LeapMux as an app from the menu of the browser. The browser passes these keys to LeapMux in the window of an installed app.
 - [Give the command another key](#change-a-shortcut).
+
+## Find anything with the command palette
+
+{{< tip-of-the-day >}}
+Press `Shift` twice to open the command palette, and type a part of the name of a tab, a file, or a command.
+{{< /tip-of-the-day >}}
+
+The command palette is one search field for everything that you can open. Press `⇧⌘P` / `Ctrl+Shift+P`, or press `Shift` twice quickly. This also works while a terminal has the focus.
+
+Type a few letters, select an entry with `↑` and `↓`, and press `Enter`. The palette searches these things:
+
+- The approval prompts and the questions that wait for you, in every workspace. An entry opens the tab and shows the prompt. It never answers the prompt.
+- Your workspaces and open tabs, also the tabs after the ninth one.
+- The files that the active branch changes.
+- The commands of LeapMux. An entry also shows the shortcut of its command.
+
+If another tool uses two presses of `Shift`, open **Preferences → Keyboard Shortcuts**, and turn off **Open the command palette with Shift Shift**. This changes only the device that you use now.
 
 ## Send a message
 
@@ -93,7 +113,10 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | On Windows and Linux, a focused terminal gets this key instead. |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Searches tabs, files, and commands](#find-anything-with-the-command-palette). `Shift` twice does the same. |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Opens the launcher. The first tab creates the workspace. |
+| New Scratch Agent | Unbound | Unbound | Opens the launcher with a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). |
+| New Scratch Terminal | Unbound | Unbound | Does the same for a terminal. |
 | Close a menu, a search, or a dialog | `Esc` | `Esc` | Closes one of them at a time. You cannot change this key. |
 
 ### Tabs
@@ -304,7 +327,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 
 | Group | IDs |
 | --- | --- |
-| App and workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| App and workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal` |
 | Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |

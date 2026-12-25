@@ -11,10 +11,12 @@ import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { Dialog } from '~/components/common/Dialog'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
+import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
 import { usePreferences } from '~/context/PreferencesContext'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, parentDirectory } from '~/lib/paths'
+import { reviewBaseOf } from '~/stores/reviewBases'
 import { initialFileModes } from '~/stores/tabPresentation'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './ArchivedPreviewDialog.css'
@@ -74,6 +76,11 @@ const ArchivedFilePreviewDialog: Component<{
   const title = () => basename(props.preview.filePath) || props.preview.filePath
   const homeDir = () => workerInfoStore.getHomeDir(props.preview.workerId)
   const gitEntry = createMemo(() => props.repoGitStore?.getFileStatus(props.preview.filePath))
+  const baseRef = createMemo(() => {
+    const { workerId, filePath } = props.preview
+    const checkout = props.repoGitStore && checkoutKeyOfFolder({ workerId, workingDir: parentDirectory(filePath) }, props.repoGitStore)
+    return checkout && reviewBaseOf(checkout)
+  })
   const hasStagedAndUnstaged = createMemo(() => {
     const entry = gitEntry()
     if (!entry)
@@ -121,6 +128,7 @@ const ArchivedFilePreviewDialog: Component<{
               {...optionalProp('fileDiffBase', fileDiffBase())}
               onFileDiffBaseChange={setFileDiffBase}
               {...optionalProp('gitFileStatus', gitEntry())}
+              baseRef={baseRef()}
               hasStagedAndUnstaged={hasStagedAndUnstaged()}
               navigationTarget={navTarget()}
               onNavigationConsumed={(nonce) => {

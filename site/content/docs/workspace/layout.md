@@ -2,7 +2,7 @@
 title: "Tiles and Floating Windows"
 description: "Put an agent, its diff, and a terminal side by side: split a tile, make a grid, float a tab above the others, and hide the sidebars."
 type: docs
-weight: 4
+weight: 5
 ---
 
 A tile is an area of the window with its own tab bar, and it shows one tab at a time. This page shows how to divide the window into several tiles, and how to float a tab above them, so that you see several tabs at once.

@@ -176,8 +176,8 @@ func TestResolveTab_WorkspaceScopeRefusesCrossWorkspaceTabs(t *testing.T) {
 	t.Run("ambient self tab in another workspace is refused", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-1", Title: "One"},
-				{Id: "ws-other", Title: "Other"},
+				{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
+				{Id: "ws-other", SealedMeta: fakeSealedTitle("Other")},
 			},
 			locateTab: &leapmuxv1.WorkspaceTab{
 				Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-2"},
@@ -197,8 +197,8 @@ func TestResolveTab_WorkspaceScopeRefusesCrossWorkspaceTabs(t *testing.T) {
 	t.Run("explicit id: tab in another workspace is refused", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-1", Title: "One"},
-				{Id: "ws-other", Title: "Other"},
+				{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
+				{Id: "ws-other", SealedMeta: fakeSealedTitle("Other")},
 			},
 			locateTab: &leapmuxv1.WorkspaceTab{
 				Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-2"},
@@ -246,6 +246,10 @@ func (h *hubErrorStub) ListWorkspaces(_ context.Context, _ *leapmuxv1.ListWorksp
 	return &leapmuxv1.ListWorkspacesResponse{Workspaces: h.workspaces}, nil
 }
 
+func (h *hubErrorStub) ListArchivedWorkspaces(_ context.Context, _ *leapmuxv1.ListArchivedWorkspacesRequest) (*leapmuxv1.ListArchivedWorkspacesResponse, error) {
+	return &leapmuxv1.ListArchivedWorkspacesResponse{}, nil
+}
+
 func (h *hubErrorStub) ListTabs(_ context.Context, _ *leapmuxv1.ListTabsRequest) (*leapmuxv1.ListTabsResponse, error) {
 	return &leapmuxv1.ListTabsResponse{}, nil
 }
@@ -285,7 +289,7 @@ func startHubErrorStub(t *testing.T, stub *hubErrorStub) *control.HubClient {
 
 func TestListWorkspaceTabs_RejectsMissingExplicitWorkspaceID(t *testing.T) {
 	startHubErrorStub(t, &hubErrorStub{
-		workspaces: []*leapmuxv1.Workspace{{Id: "ws-existing", Title: "Existing"}},
+		workspaces: []*leapmuxv1.Workspace{{Id: "ws-existing", SealedMeta: fakeSealedTitle("Existing")}},
 	})
 
 	f := runControl(t, "tab", "list", "--workspace", "id:ws-missing").requireFailure(t, cli.CodeNotFound)
@@ -315,28 +319,6 @@ func TestSessionHelpers_PropagateHubErrors(t *testing.T) {
 			c := startHubErrorStub(t, &hubErrorStub{
 				listWorkspacesErr: connect.NewError(tc.code, "workspaces failed"),
 			})
-			s := &session{ctx: t.Context(), c: c}
-			_, err := s.defaultWorkspaceID()
-			require.Error(t, err)
-			assert.Equal(t, tc.wantCode, cli.FromError(err).Code)
-		})
-
-		t.Run("defaultWorkspaceID/ListSections/"+tc.name, func(t *testing.T) {
-			ipc := &scriptedIPC{
-				callInner: func(req *leapmuxv1.CallInnerRequest) (*leapmuxv1.InnerRpcResponse, error) {
-					switch req.GetMethod() {
-					case "hub." + leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
-						return marshalReply(t, &leapmuxv1.ListWorkspacesResponse{
-							Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}},
-						}), nil
-					case "hub." + leapmuxv1connect.SectionServiceListSectionsProcedure:
-						return nil, connect.NewError(tc.code, "sections failed")
-					default:
-						return nil, connect.NewError(connect.CodeUnimplemented, req.GetMethod())
-					}
-				},
-			}
-			c := startScriptedIPC(t, ipc)
 			s := &session{ctx: t.Context(), c: c}
 			_, err := s.defaultWorkspaceID()
 			require.Error(t, err)

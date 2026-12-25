@@ -313,7 +313,7 @@ func TestLayoutCheckpointOverIPCAcceptsTabFamilyAndSnapshotFinishesImmediately(t
 	path := filepath.Join(t.TempDir(), "layout-tab.json")
 	var calls atomic.Int32
 	hub := &recordingHub{
-		workspaces: []*leapmuxv1.Workspace{{Id: workspace, Title: "Main"}},
+		workspaces: []*leapmuxv1.Workspace{{Id: workspace, SealedMeta: fakeSealedTitle("Main")}},
 		readLayoutEvents: func(request *leapmuxv1.ReadLayoutEventsRequest) (*leapmuxv1.ReadLayoutEventsResponse, error) {
 			calls.Add(1)
 			return &leapmuxv1.ReadLayoutEventsResponse{
@@ -336,4 +336,68 @@ func TestLayoutCheckpointOverIPCAcceptsTabFamilyAndSnapshotFinishesImmediately(t
 	require.NoError(t, err)
 	require.NotNil(t, saved)
 	assert.Equal(t, []string{kindTabOpened, kindTabClosed, kindTabMoved}, saved.Filter)
+}
+
+// The journal of the Hub holds no title, so a replay prints the title that the workspace
+// has now. A workspace that is gone has none, so its ID stands in the text.
+func TestLayoutCheckpointOverIPCPrintsTheCurrentTitles(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	active, archived, gone := fullTestID("active"), fullTestID("archived"), fullTestID("gone")
+	change := func(sequence int64, workspaceID string, operation leapmuxv1.WorkspaceLifecycleOp) *leapmuxv1.LayoutEventRecord {
+		return &leapmuxv1.LayoutEventRecord{
+			Sequence: sequence, Cursor: []byte{byte(sequence)},
+			Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{Workspace: &leapmuxv1.LayoutWorkspaceChange{
+				WorkspaceId: workspaceID, Operation: operation,
+			}}},
+		}
+	}
+	const create, rename = leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME
+	hub := &recordingHub{
+		workspaces: []*leapmuxv1.Workspace{
+			{Id: active, SealedMeta: fakeSealedTitle("Current title")}, {Id: archived, SealedMeta: fakeSealedTitle("Put away")},
+		},
+		sections: &leapmuxv1.ListSectionsResponse{
+			Sections: []*leapmuxv1.Section{{Id: "sec-arch", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED}},
+			Items:    []*leapmuxv1.SectionItem{{SectionId: "sec-arch", WorkspaceId: archived}},
+		},
+		readLayoutEvents: func(*leapmuxv1.ReadLayoutEventsRequest) (*leapmuxv1.ReadLayoutEventsResponse, error) {
+			return &leapmuxv1.ReadLayoutEventsResponse{
+				JournalId: "layout", Cursor: []byte{0}, HighWaterSequence: 4, ScannedSequence: 4, ScannedCursor: []byte{4},
+				Records: []*leapmuxv1.LayoutEventRecord{
+					change(1, active, create), change(2, active, rename), change(3, archived, rename), change(4, gone, create),
+				},
+			}, nil
+		},
+	}
+	path := filepath.Join(t.TempDir(), "layout.json")
+	checkpoint, err := openEventCheckpoint(path)
+	require.NoError(t, err)
+	require.NoError(t, checkpoint.save(&eventCheckpoint{
+		Version: eventCheckpointVersion, Scope: layoutCheckpointScope, Filter: []string{kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceDeleted},
+		Layout: &layoutEventCheckpoint{Position: &eventHistoryPosition{JournalID: "layout", Sequence: 0, Cursor: []byte{0}}},
+	}))
+	checkpoint.close()
+	startSpawnIPC(t, hub, nil)
+	run := runControlLive(t, "events", "--checkpoint", path, "--kind", "stream.ready,workspace", "--snapshot", "--json")
+	require.Equal(t, kindStreamReady, run.next(t, ctx).Kind)
+	for _, want := range []streamEvent{
+		{Kind: kindWorkspaceCreated, WorkspaceID: active, Title: "Current title", Summary: `"Current title"`},
+		{Kind: kindWorkspaceRenamed, WorkspaceID: active, Title: "Current title", Summary: `now "Current title"`},
+		{Kind: kindWorkspaceRenamed, WorkspaceID: archived, Title: "Put away", Summary: `now "Put away"`},
+		{Kind: kindWorkspaceCreated, WorkspaceID: gone, Summary: gone},
+	} {
+		got := run.next(t, ctx)
+		assert.Equal(t, want.Kind, got.Kind)
+		assert.Equal(t, want.WorkspaceID, got.WorkspaceID)
+		assert.Equal(t, want.Title, got.Title)
+		assert.Equal(t, want.Summary, got.Summary)
+	}
+	assert.Equal(t, cli.ExitOK, receive(t, ctx, run.code))
+	listings := 0
+	for _, procedure := range hub.called() {
+		if procedure == leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure {
+			listings++
+		}
+	}
+	assert.Equal(t, 1, listings, "one page reads its titles once")
 }

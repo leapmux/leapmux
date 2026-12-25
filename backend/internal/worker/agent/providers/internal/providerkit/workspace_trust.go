@@ -74,7 +74,7 @@ func WorkspaceTrustRequestKey(payload []byte, agentSessionID string) (string, bo
 
 // ErrWorkspaceTrustClosed refuses an answer to a question that is no longer
 // open: its session went away, or another answer retired it.
-var ErrWorkspaceTrustClosed = errors.New("the workspace-trust question is no longer open")
+var ErrWorkspaceTrustClosed = errors.New("the folder-trust question is no longer open")
 
 // WorkspaceTrust holds the open questions of one agent. The zero value is ready.
 type WorkspaceTrust struct {
@@ -298,7 +298,7 @@ func (w *WorkspaceTrust) Answer(sink agent.ProviderServices, host WorkspaceTrust
 		err = host.TrustWorkspace()
 	case contracts.WorkspaceTrustDecisionReject:
 	default:
-		err = fmt.Errorf("the workspace-trust answer states neither %s nor %s",
+		err = fmt.Errorf("the folder-trust answer states neither %s nor %s",
 			contracts.WorkspaceTrustDecisionTrust, contracts.WorkspaceTrustDecisionReject)
 	}
 	w.mu.Lock()

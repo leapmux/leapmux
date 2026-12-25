@@ -256,25 +256,52 @@ func (s *workerStore) Deregister(ctx context.Context, p store.DeregisterWorkerPa
 		// blank-owner row rather than none. See userid.OwnerFilter.
 		return 0, nil
 	}
-	return s.conn.rowsAffected(s.conn.q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
-		Now:          sqltime.MySQLNullTimeOf(time.Now().UTC()),
-		ID:           p.ID,
-		RegisteredBy: owner,
-	}))
+	return s.remove(ctx, p.ID, func(q *gendb.Queries) (sql.Result, error) {
+		return q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
+			Now:          sqltime.MySQLNullTimeOf(time.Now().UTC()),
+			ID:           p.ID,
+			RegisteredBy: owner,
+		})
+	})
 }
 
 func (s *workerStore) ForceDeregister(ctx context.Context, id string) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
-		Now: sqltime.MySQLNullTimeOf(time.Now().UTC()),
-		ID:  id,
-	}))
+	return s.remove(ctx, id, func(q *gendb.Queries) (sql.Result, error) {
+		return q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
+			Now: sqltime.MySQLNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
+	})
 }
 
 func (s *workerStore) MarkDeleted(ctx context.Context, id string) error {
-	return s.conn.queryError(s.conn.q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
-		Now: sqltime.MySQLNullTimeOf(time.Now().UTC()),
-		ID:  id,
-	}))
+	_, err := s.remove(ctx, id, func(q *gendb.Queries) (sql.Result, error) {
+		return q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
+			Now: sqltime.MySQLNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
+	})
+	return err
+}
+
+// remove runs one statement that soft-deletes the worker id. When the statement
+// changed the row, the same transaction deletes the sealed account keys of the worker
+// and requires a new account key; see store.WorkerStore.Deregister.
+func (s *workerStore) remove(ctx context.Context, id string, softDelete func(q *gendb.Queries) (sql.Result, error)) (int64, error) {
+	var removed int64
+	err := (&mysqlStore{conn: s.conn}).RunInTransaction(ctx, func(tx store.Store) error {
+		conn := tx.(*mysqlStore).conn
+		n, err := conn.rowsAffected(softDelete(conn.q))
+		removed = n
+		if err != nil || n == 0 {
+			return err
+		}
+		if err := conn.q.RequireAccountKeyRotationForWorker(ctx, id); err != nil {
+			return conn.queryError(err)
+		}
+		return conn.queryError(conn.q.DeleteWorkerSealedAccountKeys(ctx, gendb.DeleteWorkerSealedAccountKeysParams{WorkerID: id}))
+	})
+	return removed, err
 }
 
 func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error {

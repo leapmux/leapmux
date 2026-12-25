@@ -2,8 +2,8 @@
 title: "Artifact"
 description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
-weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+weight: 11
+source_blob: ed9bbb9ef42da38a298cc83fb51ebbe00423ac3d
 ---
 
 **artifact** 是您保留下来的成果，例如计划、示意图、表格、报告或屏幕截图。它在单独的标签页中打开，并保留每个版本。即使聊天已经很长，或者磁盘上的文件已经更改，仍然可以再次找到它。

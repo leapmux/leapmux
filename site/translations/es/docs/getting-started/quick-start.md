@@ -3,7 +3,7 @@ title: "Inicio rápido"
 description: "Instale LeapMux y ejecute en unos cinco minutos dos agentes en paralelo, cada uno en su worktree de Git. Después, revise un cambio y termine el trabajo."
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: 28be10180eb182b6663e308e8285a739b4351072
 ---
 
 En unos cinco minutos, instalará LeapMux y ejecutará dos agentes de programación en paralelo en un mismo repositorio. Después, revisará un cambio y terminará el trabajo. Cada agente trabaja en su propia carpeta y en su propia rama, de modo que ninguno sobrescribe los archivos del otro.
@@ -78,13 +78,13 @@ En un servidor, es posible que `sudo` le pida su contraseña en el paso 4. Antes
 {{< /tab >}}
 {{< /tabs >}}
 
-Ahora aparece el encabezado **Start a Workspace** con un formulario debajo. La documentación llama lanzador a este formulario.
+Ahora aparece el encabezado **Start Working** con un formulario debajo. La documentación llama lanzador a este formulario.
 
 ### Iniciar el primer agente {#start-the-first-agent}
 
 En el formulario, deje seleccionada la opción **Agent**. La fila situada encima del campo de mensaje indica dónde trabaja el agente. La fila situada debajo indica qué agente usa.
 
-{{< screenshot src="quick-start-launcher" alt="El formulario con el encabezado Start a Workspace: el repositorio payments-api está seleccionado, el botón de la rama muestra Create New Worktree, el nombre de la rama es explore y el campo de mensaje contiene el mensaje para el agente" caption="El formulario antes de hacer clic en **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="El formulario con el encabezado Start Working: el repositorio payments-api está seleccionado, el botón de la rama muestra Create New Worktree, el nombre de la rama es explore y el campo de mensaje contiene el mensaje para el agente" caption="El formulario antes de hacer clic en **Send**." >}}
 
 1. Haga clic en el botón de carpeta situado encima del campo de mensaje. Muestra el nombre de su carpeta personal.
 2. Haga clic en su carpeta personal para abrirla y continúe hasta su repositorio. También puede escribir la ruta en el cuadro situado encima de la lista. Después, haga clic en **Use Folder**. Aparece un botón de rama, como `main · Use Current State`.
@@ -97,7 +97,7 @@ En el formulario, deje seleccionada la opción **Agent**. La fila situada encima
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-Se abre un chat, y el agente empieza a leer archivos. La barra lateral izquierda muestra un espacio de trabajo nuevo, que contiene sus pestañas. LeapMux elige los nombres del espacio de trabajo y del agente, como `Agent Gabe`.
+Se abre un chat, y el agente empieza a leer archivos. La barra lateral izquierda muestra un espacio de trabajo nuevo, que contiene sus pestañas. El título de ese espacio de trabajo es el comienzo de su mensaje. LeapMux elige el nombre del agente, como `Agent Gabe`.
 
 Un worktree es una segunda carpeta del mismo repositorio, con su propia rama. LeapMux lo crea junto a su repositorio, en `<repository>-worktrees/explore`.
 

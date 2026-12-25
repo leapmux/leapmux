@@ -6,6 +6,7 @@ import { AccountLinkedProviders } from '../account/AccountLinkedProviders'
 import { AccountPasskeys } from '../account/AccountPasskeys'
 import { AccountPassword } from '../account/AccountPassword'
 import { AccountProfile } from '../account/AccountProfile'
+import { AccountRecoveryKey } from '../account/AccountRecoveryKey'
 import { AccountSessions } from '../account/AccountSessions'
 import { AppRegistrations } from '../account/AppRegistrations'
 import { LocalWorkerCallsSettingRow } from '../desktop/LocalWorkerCallsSettingRow'
@@ -66,6 +67,7 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   accountEmail: AccountEmail,
   accountPassword: AccountPassword,
   accountPasskeys: AccountPasskeys,
+  accountRecoveryKey: AccountRecoveryKey,
   accountLinkedProviders: AccountLinkedProviders,
   /**
    * The browsers and the desktop apps that are signed in to the account, with

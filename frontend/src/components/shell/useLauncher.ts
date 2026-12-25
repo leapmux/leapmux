@@ -9,7 +9,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { batch, createEffect, createSignal, untrack } from 'solid-js'
+import { batch, createEffect, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import { showInfoToast, showWarningNotificationToast, showWarnToast } from '~/components/common/Toast'
@@ -45,6 +45,8 @@ export interface LaunchBinding<M extends FormLaunchMode = FormLaunchMode> {
   isEditing: () => boolean
   shortcutsActive: () => boolean
   edit: (patch: Partial<DraftForms[M]>, user?: boolean) => void
+  /** Start in a new scratch folder. The choice belongs to the draft, so it survives a switch of the mode. */
+  setScratch: (scratch: boolean, user?: boolean) => void
   pins: readonly import('~/stores/checkoutPins.store').ResolvedPin[]
   recent: string[]
   isPinReady?: (pinId: string) => boolean
@@ -109,6 +111,8 @@ interface LauncherOptions {
    * launching from the no-workspace welcome screen.
    */
   ensureWorkspace?: (draftId: string) => Promise<{ workspaceId: string, tileId: string } | undefined>
+  /** Why no launch can create a workspace now, or undefined when one can. */
+  newWorkspaceBlock?: () => string | undefined
   /** Record a closed editing dirty draft and its in-memory attachments for unified reopen. */
   onDraftClosed?: ((
     draft: DraftTab,
@@ -269,11 +273,10 @@ export function useLauncher(opts: LauncherOptions) {
       if ((previousMode === 'agent' && mode === 'terminal') || (previousMode === 'terminal' && mode === 'agent')) {
         const source = draft.forms[previousMode]
         const target = draft.forms[mode]
-        const isScratchSource = previousMode === 'agent' && draft.forms.agent.scratch
         const canCarryLocation = Boolean(
           source.workerId
           && source.workingDir
-          && !isScratchSource
+          && !draft.scratch
           && source.directoryChoice !== 'retained'
           && target.directoryChoice === 'suggested'
           && !hasMeaningfulFormContent(draft.forms, draft.origin, mode)
@@ -290,6 +293,17 @@ export function useLauncher(opts: LauncherOptions) {
             workingDir: source.workingDir,
             checkoutPinId: source.checkoutPinId,
             directoryChoice: source.directoryChoice,
+          }, false)
+        }
+        else if (draft.scratch) {
+          // A scratch launch has no folder. The Worker refuses a request with both.
+          drafts.editForm(draft.id, mode, {
+            workerId: source.workerId,
+            workingDir: '',
+            checkoutPinId: '',
+            directoryChoice: 'suggested',
+            git: undefined,
+            initialGitMode: GitMode.Current,
           }, false)
         }
       }
@@ -389,10 +403,6 @@ export function useLauncher(opts: LauncherOptions) {
         : undefined)
     }
   }
-  function welcomeDraft(): DraftTab {
-    return drafts.selected(NO_WORKSPACE_TILE_ID)
-      ?? untrack(() => drafts.empty({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID }))
-  }
   function workspaceBlock(d: DraftTab) {
     if (!opts.ready())
       return 'Workspace access is being checked. Refresh to try again.'
@@ -404,6 +414,11 @@ export function useLauncher(opts: LauncherOptions) {
     const reason = workspaceBlock(d)
     if (reason || d.review)
       return reason || d.review
+    const creationBlock = d.workspaceId
+      ? undefined
+      : opts.newWorkspaceBlock?.()
+    if (creationBlock)
+      return creationBlock
     const id = draftCheckoutPinId(d)
     if (id && !opts.pins.ready(id))
       return 'This pinned location is unavailable. Choose a folder again.'
@@ -431,6 +446,15 @@ export function useLauncher(opts: LauncherOptions) {
       edit: (patch, user) => {
         if (drafts.get(d.id) === d)
           drafts.editForm(d.id, mode, patch, user)
+      },
+      setScratch: (scratch, user = true) => {
+        if (drafts.get(d.id) !== d || d.phase !== 'editing' || d.scratch === scratch)
+          return
+        batch(() => {
+          if (user)
+            drafts.promote(d.id)
+          drafts.update(d.id, { scratch })
+        })
       },
       get pins() {
         return d.workspaceId
@@ -570,6 +594,7 @@ export function useLauncher(opts: LauncherOptions) {
             [unusedMode]: clonedModeForm,
           },
           phase: 'editing',
+          scratch: false,
           hidden: false,
           implicit: false,
           review: '',
@@ -621,7 +646,10 @@ export function useLauncher(opts: LauncherOptions) {
           // does not replace it, and neither does a start without the launcher.
           const { origin: seed } = targetDraft
           const atSeedLocation = checkoutForm?.workingDir === seed.workingDir && checkoutForm?.workerId === seed.workerId
-          const choseFolder = !seed.workingDir || !atSeedLocation
+          // A scratch folder is new each time, so it is no folder to return to.
+          const choseFolder = !targetDraft.scratch
+            && checkoutForm?.directoryChoice !== 'retained'
+            && (!seed.workingDir || !atSeedLocation)
           if (primaryDirectory && choseFolder) {
             setPendingDirectories(rows => rows.filter(row => row.workerId !== workerId))
             rememberLastWorkerDirectory(workerId, worktreeBaseDir ?? primaryDirectory)
@@ -729,6 +757,7 @@ export function useLauncher(opts: LauncherOptions) {
       }
       drafts.promote(d.id)
       drafts.edit(d.id, { error: '' }, false)
+      let select = true
       if (!d.workspaceId) {
         if (!opts.ensureWorkspace)
           return false
@@ -749,9 +778,13 @@ export function useLauncher(opts: LauncherOptions) {
           return false
         }
         drafts.adoptWorkspace(d.id, target.workspaceId, target.tileId)
+        // The user can open another workspace while the launch creates this one. The tab still
+        // starts in the new workspace, and the user stays where they are.
+        select = opts.activeWorkspace() === target.workspaceId
       }
       const origin = buildOrigin(d, {
         retryKey: 'launcher',
+        select,
         onParentInvalid: (id) => {
           const message = 'The selected parent is unavailable. Choose another tab.'
           input?.onParentInvalid?.(id)
@@ -872,7 +905,7 @@ export function useLauncher(opts: LauncherOptions) {
     workspaceLabel: (id: string) => (id
       ? opts.workspaceLabel?.(id) || id
       : 'New Workspace'),
-    welcomeDraft,
+    welcomeDraft: drafts.welcome,
     expandedDraft,
     isExpanded,
     canExpand,
@@ -899,7 +932,7 @@ export type Launcher = ReturnType<typeof useLauncher>
 /** Whether `binding` is eligible to auto-suggest a default launch directory. */
 export function canSuggestLaunchDirectory(binding: CheckoutLaunchBinding): boolean {
   return binding.form.directoryChoice === 'suggested'
-    && !(binding.mode === 'agent' && binding.form.scratch)
+    && !binding.draft.scratch
     && !binding.draft.origin.showInventory
 }
 

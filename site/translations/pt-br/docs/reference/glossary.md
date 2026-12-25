@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -12,7 +12,7 @@ Esta página define os termos usados no LeapMux e na documentação. Cada verbet
 
 ### Active client (cliente ativo) {#active-client}
 
-A janela ou a aba do navegador que você usou por último, uma só entre todos os seus dispositivos. Somente o cliente ativo reproduz o som quando um agente termina um turno. Consulte [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+A janela ou a aba do navegador que você usou por último, uma só entre todos os seus dispositivos. Somente o cliente ativo reproduz o som quando um agente termina um turno. Consulte [Ouvir quando um turno termina](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent (agente) {#agent}
 
@@ -126,7 +126,7 @@ Um tile dividido em linhas e colunas, até o máximo de 20 por 20. Consulte [Til
 
 ### Hub {#hub}
 
-O servidor que conecta os seus navegadores aos seus Workers. Ele armazena as contas, os workspaces e o layout, mas não os seus chats nem os seus arquivos. Consulte [Como o LeapMux funciona](/docs/getting-started/how-it-works/).
+O servidor que conecta os seus navegadores aos seus Workers. Ele armazena as contas, os workspaces e o layout. O Hub vê os seus chats, os seus arquivos e os títulos dos seus workspaces somente em formato criptografado. Consulte [Como o LeapMux funciona](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ Um shell que você abre e fecha sobre qualquer aba com ``⌃` `` / ``Ctrl+` ``. 
 
 ## R {#r}
 
+### Recovery Key (chave de recuperação) {#recovery-key}
+
+Uma cópia da chave que abre os títulos dos seus workspaces. Um novo dispositivo precisa dela quando nenhum dos seus Workers está disponível. A Recovery Key não recupera a sua conta. Consulte [Conta e aplicativos conectados](/docs/preferences/account/#save-your-recovery-key).
+
 ### Registration key (chave de registro) {#registration-key}
 
 Uma chave que permite que uma única máquina ingresse em um Hub sem aprovação no navegador. Ela se destina a scripts, funciona uma única vez e é válida por {{< duration registration-key-ttl >}}. Consulte [Registrar a partir de um script](/docs/self-hosting/managing-workers/#register-from-a-script).
@@ -208,7 +212,7 @@ Uma chave que permite que uma única máquina ingresse em um Hub sem aprovação
 
 ### Scratch folder (pasta Scratch) {#scratch-folder}
 
-Uma pasta nova e vazia que o LeapMux cria para um experimento fora de um repositório. Os arquivos dela permanecem na máquina depois que você fecha a aba, e o LeapMux nunca os exclui. Consulte [Iniciar um agente](/docs/agents/start-an-agent/#work-without-a-project).
+Uma pasta nova e vazia que o LeapMux cria para um experimento fora de um repositório. Os arquivos dela permanecem na máquina depois que você fecha a aba, até que você opte por excluir a pasta. Consulte [Iniciar um agente](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail (trilho de rolagem) {#scroll-rail}
 
@@ -280,9 +284,13 @@ O trabalho de um agente, da sua mensagem até a última resposta dele. Consulte 
 
 O programa que roda os seus agentes e terminais em uma máquina. Ele mantém os chats e lê os arquivos dessa máquina. Consulte [Suas máquinas (Workers)](/docs/machines/workers/).
 
+### Working folder (pasta de trabalho) {#working-folder}
+
+A pasta em que um agente ou um terminal trabalha. Cada aba tem a própria pasta, portanto um único workspace pode usar várias. Consulte [Abrir uma aba](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace {#workspace}
 
-Um conjunto de abas com nome e layout próprios. Seus workspaces têm a mesma aparência em cada dispositivo em que você faz login. Consulte [Workspaces](/docs/workspace/workspaces/).
+Um conjunto de abas de um mesmo trabalho, com título e layout próprios. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Somente os seus dispositivos e os seus Workers têm a chave do título dele. Seus workspaces têm a mesma aparência em cada dispositivo em que você faz login. Consulte [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

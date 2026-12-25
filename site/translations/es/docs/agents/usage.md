@@ -3,7 +3,7 @@ title: "Uso y límites"
 description: "Consulte cuánto queda de sus suscripciones de agentes, cuántos tokens usaron sus agentes y cuánto costaron a precios de API, en todas sus máquinas a la vez."
 type: docs
 weight: 7
-source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
+source_blob: 4403ed86c36a47993b8ba19906aa9644099596e6
 ---
 
 La vista **Usage** responde a dos preguntas: cuánto queda de los límites de su suscripción y cuántos tokens usaron sus agentes. Abarca todos los agentes de todas las máquinas conectadas a LeapMux.
@@ -51,7 +51,7 @@ El gráfico divide los tokens en cinco partes:
 
 **Cache read** suele ser la parte más grande. Haga clic en ella debajo del gráfico para ocultarla y ver mejor las demás partes.
 
-Debajo del gráfico aparecen **Cache hit rate** y cuatro totales más. La tabla **Breakdown** enumera los mismos tokens para cada modelo, máquina o carpeta de proyecto, y un calendario muestra las últimas ocho semanas.
+Debajo del gráfico aparecen **Cache hit rate** y cuatro totales más. La tabla **Breakdown** enumera los mismos tokens para cada modelo, máquina o carpeta de trabajo, y un calendario muestra las últimas ocho semanas.
 
 ## Examinar una conversación {#look-into-one-conversation}
 

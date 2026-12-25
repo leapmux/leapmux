@@ -6,11 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 )
@@ -42,13 +40,14 @@ func TestControlHonorsTheLastExplicitOutputFlagValue(t *testing.T) {
 }
 
 func TestWorkspaceCreatePrintsAlignedKeyValueLines(t *testing.T) {
-	hub := &rpcHub{answers: map[string]proto.Message{
-		leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure: &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: "created-workspace"},
+	hub := &recordingHub{createWorkspace: func(*leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
+		return &leapmuxv1.CreateWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: "created-workspace"}}, nil
 	}}
-	startRPCIPC(t, hub, nil)
+	h := startHubChannelHarness(t, hub, &rpcDispatcher{})
+	t.Setenv("LEAPMUX_HUB", h.url)
 	out := runControlText(t, "workspace", "create", "Nightly\nreview")
 	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-	assert.Equal(t, "id:    created-workspace\ntitle: Nightly\n       review\n", out.Stdout)
+	assert.Equal(t, "id:    created-workspace\ntitle: Nightly review\n", out.Stdout)
 }
 
 func TestFormatTimeAndWallTime(t *testing.T) {

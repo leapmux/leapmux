@@ -12,9 +12,12 @@ import type { ArtifactTabDetails, BrowserArtifactDocumentSchema, TabPayload, Tab
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
 
-/** A decoded payload, discriminated by tab kind. */
+/**
+ * A decoded payload, discriminated by tab kind. The `baseRef` of a file is the base branch of a
+ * comparison with the merge base, and an absent one means the default base.
+ */
 export type TabPayloadView
-  = | { kind: 'file', workingDir: string, filePath: string }
+  = | { kind: 'file', workingDir: string, filePath: string, baseRef?: string }
     | {
       kind: 'image'
       workingDir: ''
@@ -91,8 +94,16 @@ export function tabPayloadView(payload: TabPayload | undefined, details?: Artifa
   if (!kind)
     return null
   const workingDir = payload?.workingDir ?? ''
-  if (kind.case === 'file')
-    return { kind: 'file', workingDir, filePath: kind.value.filePath }
+  if (kind.case === 'file') {
+    return {
+      kind: 'file',
+      workingDir,
+      filePath: kind.value.filePath,
+      ...(kind.value.baseRef
+        ? { baseRef: kind.value.baseRef }
+        : {}),
+    }
+  }
   if (kind.case === 'image') {
     return {
       kind: 'image',
@@ -165,12 +176,12 @@ export function usageTabPayload(workingDir = ''): MessageInitShape<typeof TabPay
 }
 
 /** Build the FILE case for `registerTabPayload`. */
-export function fileTabPayload(filePath: string, workingDir: string): MessageInitShape<typeof TabPayloadSchema> {
+export function fileTabPayload(filePath: string, workingDir: string, baseRef = ''): MessageInitShape<typeof TabPayloadSchema> {
   return {
     workingDir,
     kind: {
       case: 'file',
-      value: { filePath },
+      value: { filePath, baseRef },
     },
   }
 }

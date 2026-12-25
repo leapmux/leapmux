@@ -42,6 +42,15 @@ import (
 // CLI's own credential is the login flow's --scope flag, whose help states
 // it; a refusal is not the place to repeat it.
 
+// refuseInsideTab refuses a command in a tab, where an agent can run it. who starts the message,
+// such as "admin commands do".
+func refuseInsideTab(who string) error {
+	if os.Getenv(controlenv.SocketVariable) == "" {
+		return nil
+	}
+	return cli.Usagef("%s not run inside a LeapMux tab", who).WithHint("run the command in a shell outside LeapMux")
+}
+
 // requireAdminClient is newClient plus the admin exclusions: admin
 // commands NEVER use the worker-IPC transport. They talk to the hub
 // directly, because the worker's IPC bridge is a typing device, not a
@@ -58,9 +67,8 @@ import (
 // call with the user's stored credential for that hub, so an agent could
 // still act as an administrator.
 func requireAdminClient(inv *cli.Invocation) (*control.HubClient, error) {
-	if os.Getenv(controlenv.SocketVariable) != "" {
-		return nil, cli.Usagef("admin commands do not run inside a LeapMux tab").
-			WithHint("run the command in a shell outside LeapMux")
+	if err := refuseInsideTab("admin commands do"); err != nil {
+		return nil, err
 	}
 	// An empty address is not a hub. hubURLWithSource reports a *NoHubError,
 	// whose hints state the flag and the variable that supply one; building a

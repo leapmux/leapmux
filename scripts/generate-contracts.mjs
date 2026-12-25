@@ -129,6 +129,17 @@ export const WIRE_GO_NAMES = {
   handshakeSignatureLabel: 'NoiseHandshakeSignatureLabel',
   lengthPrefixBytes: 'LengthPrefixBytes',
   correlationIdBytes: 'CorrelationIDBytes',
+  hybridSealMagic: 'HybridSealMagic',
+  hybridSealVersion: 'HybridSealVersion',
+  hybridSealKdfLabel: 'HybridSealKdfLabel',
+  hybridSealMaxEnvelopeBytes: 'HybridSealMaxEnvelopeBytes',
+  metadataSealMagic: 'MetadataSealMagic',
+  metadataSealVersion: 'MetadataSealVersion',
+  metadataSealNonceSizeBytes: 'MetadataSealNonceSize',
+  metadataSealKeySizeBytes: 'MetadataSealKeySize',
+  metadataSealSubkeyLabel: 'MetadataSealSubkeyLabel',
+  metadataSealFingerprintLabel: 'MetadataSealFingerprintLabel',
+  workspaceMetaEnvelopeSizes: 'WorkspaceMetaEnvelopeSizes',
 }
 
 /** JSON key -> the UPPER_SNAKE name the frontend already imports. */
@@ -172,6 +183,17 @@ export const WIRE_TS_NAMES = {
   handshakeSignatureLabel: 'NOISE_HANDSHAKE_SIGNATURE_LABEL',
   lengthPrefixBytes: 'LENGTH_PREFIX_BYTES',
   correlationIdBytes: 'CORRELATION_ID_BYTES',
+  hybridSealMagic: 'HYBRID_SEAL_MAGIC',
+  hybridSealVersion: 'HYBRID_SEAL_VERSION',
+  hybridSealKdfLabel: 'HYBRID_SEAL_KDF_LABEL',
+  hybridSealMaxEnvelopeBytes: 'HYBRID_SEAL_MAX_ENVELOPE_BYTES',
+  metadataSealMagic: 'METADATA_SEAL_MAGIC',
+  metadataSealVersion: 'METADATA_SEAL_VERSION',
+  metadataSealNonceSizeBytes: 'METADATA_SEAL_NONCE_SIZE',
+  metadataSealKeySizeBytes: 'METADATA_SEAL_KEY_SIZE',
+  metadataSealSubkeyLabel: 'METADATA_SEAL_SUBKEY_LABEL',
+  metadataSealFingerprintLabel: 'METADATA_SEAL_FINGERPRINT_LABEL',
+  workspaceMetaEnvelopeSizes: 'WORKSPACE_META_ENVELOPE_SIZES',
 }
 
 function flattenWire(w, d) {
@@ -216,6 +238,17 @@ function flattenWire(w, d) {
     handshakeSignatureLabel: w.noise.handshakeSignatureLabel,
     lengthPrefixBytes: w.framing.lengthPrefixBytes,
     correlationIdBytes: w.framing.correlationIdBytes,
+    hybridSealMagic: w.hybridSeal.magic,
+    hybridSealVersion: w.hybridSeal.version,
+    hybridSealKdfLabel: w.hybridSeal.kdfLabel,
+    hybridSealMaxEnvelopeBytes: w.hybridSeal.maxEnvelopeBytes,
+    metadataSealMagic: w.metadataSeal.magic,
+    metadataSealVersion: w.metadataSeal.version,
+    metadataSealNonceSizeBytes: w.metadataSeal.nonceSizeBytes,
+    metadataSealKeySizeBytes: w.metadataSeal.keySizeBytes,
+    metadataSealSubkeyLabel: w.metadataSeal.subkeyLabel,
+    metadataSealFingerprintLabel: w.metadataSeal.fingerprintLabel,
+    workspaceMetaEnvelopeSizes: w.metadataSeal.workspaceMetaEnvelopeSizes,
   }
 }
 
@@ -241,6 +274,16 @@ export function checkWire(w) {
   mustBe(domains.every(label => typeof label === 'string' && label.length > 0) && new Set(domains).size === domains.length, 'wire.json', 'noise domain labels must be present and distinct')
   mustBe(w.framing.lengthPrefixBytes === 4, 'wire.json', 'framing.lengthPrefixBytes must be 4 -- both framers (Go WriteFramedBytes/ReadFramedBytes, TS frameBytes/unframeBytes) write a big-endian uint32; the constant documents the width, it does not parameterize it')
   mustBe(w.framing.correlationIdBytes === 8, 'wire.json', 'framing.correlationIdBytes must be 8 -- both ends write the id as a big-endian uint64')
+  mustBe(w.hybridSeal.magic !== w.metadataSeal.magic, 'wire.json', 'hybridSeal.magic and metadataSeal.magic must differ, because the magic is what tells one sealed format from the other')
+  const sealLabels = [w.hybridSeal.kdfLabel, w.metadataSeal.subkeyLabel, w.metadataSeal.fingerprintLabel]
+  mustBe(new Set(sealLabels).size === sealLabels.length, 'wire.json', 'the labels of hybridSeal and metadataSeal must be distinct')
+  const hybridSealOverhead = 5 + p521PublicKeySizeBytes + w.noise.mlkemCiphertextSizeBytes + w.noiseAeadTagSizeBytes
+  mustBe(w.hybridSeal.maxEnvelopeBytes > hybridSealOverhead, 'wire.json', `hybridSeal.maxEnvelopeBytes must be larger than the ${hybridSealOverhead} bytes that an empty envelope takes`)
+  const envelopeSizes = w.metadataSeal.workspaceMetaEnvelopeSizes
+  mustBe(envelopeSizes.every((size, i) => i === 0 || size > envelopeSizes[i - 1]), 'wire.json', 'metadataSeal.workspaceMetaEnvelopeSizes must ascend, because the seal takes the first size that holds the plaintext')
+  // The header (magic, version, epoch), the nonce, the length of the plaintext and the tag.
+  const metadataSealOverhead = 5 + 4 + w.metadataSeal.nonceSizeBytes + 4 + w.noiseAeadTagSizeBytes
+  mustBe(envelopeSizes[0] > metadataSealOverhead, 'wire.json', `the smallest of metadataSeal.workspaceMetaEnvelopeSizes must be larger than the ${metadataSealOverhead} bytes that an empty envelope takes`)
   // Name-table coverage: a key listed in a table but missing from flattenWire
   // renders as the literal "undefined" in generated code, and a flattened key
   // no table lists is never emitted. Both directions must fail loudly here.
@@ -1490,35 +1533,10 @@ export function checkWordSlugs(v) {
   return {}
 }
 
-export function emitGoWordSlugs(v) {
-  return `${GO_HEADER('word-slugs.json')}package contracts
-
-// Shared adverb, adjective, and noun pools for random word slugs, generated
-// from contracts/word-slugs.json. The browser's WORD_SLUG_ADVERBS,
-// WORD_SLUG_ADJECTIVES, and WORD_SLUG_NOUNS read the same lists.
-
-// WordSlugAdverbs holds the sorted lowercase ASCII adverb pool.
-var WordSlugAdverbs = []string{
-${goStringRows(v.adverbs, 8)}
-}
-
-// WordSlugAdjectives holds the sorted lowercase ASCII adjective pool.
-var WordSlugAdjectives = []string{
-${goStringRows(v.adjectives, 8)}
-}
-
-// WordSlugNouns holds the sorted lowercase ASCII noun pool.
-var WordSlugNouns = []string{
-${goStringRows(v.nouns, 8)}
-}
-`
-}
-
 export function emitTsWordSlugs(v) {
   return `${TS_HEADER('word-slugs.json')}
 // Shared adverb, adjective, and noun pools for random word slugs, generated
-// from contracts/word-slugs.json (Go's contracts.WordSlugAdverbs,
-// contracts.WordSlugAdjectives, and contracts.WordSlugNouns read the same lists).
+// from contracts/word-slugs.json.
 
 /** Sorted lowercase ASCII adverb pool. */
 export const WORD_SLUG_ADVERBS: readonly string[] = [
@@ -6579,6 +6597,39 @@ const ${WIRE_GO_NAMES.lengthPrefixBytes} = ${flat.lengthPrefixBytes}
 // CorrelationIDBytes is the big-endian correlation id at the start of the
 // plaintext of every channel frame.
 const ${WIRE_GO_NAMES.correlationIdBytes} = ${flat.correlationIdBytes}
+
+// The LMXS format, which seals a payload to the public keys of one Worker.
+const (
+${goConstBlock([
+  'hybridSealMagic',
+  'hybridSealVersion',
+  'hybridSealKdfLabel',
+  'hybridSealMaxEnvelopeBytes',
+].map(k => ({
+  name: WIRE_GO_NAMES[k],
+  value: jsonString(flat[k]),
+})))}
+)
+
+// The LMXM format, which seals the private metadata of a workspace with the account
+// metadata key.
+const (
+${goConstBlock([
+  'metadataSealMagic',
+  'metadataSealVersion',
+  'metadataSealNonceSizeBytes',
+  'metadataSealKeySizeBytes',
+  'metadataSealSubkeyLabel',
+  'metadataSealFingerprintLabel',
+].map(k => ({
+  name: WIRE_GO_NAMES[k],
+  value: jsonString(flat[k]),
+})))}
+)
+
+// ${WIRE_GO_NAMES.workspaceMetaEnvelopeSizes} holds the sizes of an LMXM envelope of
+// workspace metadata, in ascending order.
+var ${WIRE_GO_NAMES.workspaceMetaEnvelopeSizes} = [...]int{${flat.workspaceMetaEnvelopeSizes.join(', ')}}
 `
 }
 
@@ -6650,6 +6701,22 @@ ${line('handshakeSignatureLabel')}
 // Big-endian length prefix on every multiplexed WebSocket frame.
 ${line('lengthPrefixBytes')}
 ${line('correlationIdBytes')}
+
+// The LMXS format, which seals a payload to the public keys of one Worker.
+${line('hybridSealMagic')}
+${line('hybridSealVersion')}
+${line('hybridSealKdfLabel')}
+${line('hybridSealMaxEnvelopeBytes')}
+
+// The LMXM format, which seals the private metadata of a workspace with the account
+// metadata key. The envelope sizes ascend.
+${line('metadataSealMagic')}
+${line('metadataSealVersion')}
+${line('metadataSealNonceSizeBytes')}
+${line('metadataSealKeySizeBytes')}
+${line('metadataSealSubkeyLabel')}
+${line('metadataSealFingerprintLabel')}
+${line('workspaceMetaEnvelopeSizes')}
 `
 }
 
@@ -7600,7 +7667,6 @@ const DOMAINS = [
     emit(out, read) {
       const w = read('word-slugs')
       checkWordSlugs(w)
-      out['backend/generated/contracts/word-slugs.go'] = emitGoWordSlugs(w)
       out['frontend/src/generated/contracts/word-slugs.ts'] = emitTsWordSlugs(w)
     },
   },

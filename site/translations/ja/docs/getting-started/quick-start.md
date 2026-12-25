@@ -3,7 +3,7 @@ title: "クイックスタート"
 description: "約5分でLeapMuxをインストールし、2つのコーディングエージェントをそれぞれ専用のgit worktreeで並べて実行します。その後、変更をレビューして作業を完了します。"
 type: docs
 weight: 2
-source_blob: ee060b110235651559c14daf158847e0725ef13b
+source_blob: 28be10180eb182b6663e308e8285a739b4351072
 ---
 
 約5分で、LeapMuxをインストールし、1つのリポジトリで2つのコーディングエージェントを並べて実行します。その後、変更をレビューして作業を完了します。各エージェントは専用のフォルダーとブランチで作業するため、2つのエージェントが互いのファイルを上書きすることはありません。
@@ -78,13 +78,13 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
 {{< /tab >}}
 {{< /tabs >}}
 
-**Start a Workspace**という見出しと、その下にフォームが表示されます。ドキュメントでは、このフォームをランチャーと呼びます。
+**Start Working**という見出しと、その下にフォームが表示されます。ドキュメントでは、このフォームをランチャーと呼びます。
 
 ### 1つ目のエージェントを起動する {#start-the-first-agent}
 
 フォームでは、**Agent**を選択したままにしてください。メッセージ入力欄の上の行は、エージェントが作業する場所を示します。下の行は、使用するエージェントを示します。
 
-{{< screenshot src="quick-start-launcher" alt="「Start a Workspace」という見出しのフォーム。リポジトリpayments-apiが選択され、ブランチボタンにCreate New Worktreeと表示され、ブランチ名がexploreになり、メッセージ入力欄にエージェントへのメッセージが入力された状態" caption="**Send**をクリックする前のフォーム" >}}
+{{< screenshot src="quick-start-launcher" alt="「Start Working」という見出しのフォーム。リポジトリpayments-apiが選択され、ブランチボタンにCreate New Worktreeと表示され、ブランチ名がexploreになり、メッセージ入力欄にエージェントへのメッセージが入力された状態" caption="**Send**をクリックする前のフォーム" >}}
 
 1. メッセージ入力欄の上にあるフォルダーボタンをクリックします。このボタンには、ホームフォルダーの名前が表示されています。
 2. ホームフォルダーをクリックして開き、自分のリポジトリまで進みます。一覧の上の入力欄にパスを入力することもできます。その後、**Use Folder**をクリックします。`main · Use Current State`のようなブランチボタンが表示されます。
@@ -97,7 +97,7 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-チャットが開き、エージェントがファイルを読み始めます。左サイドバーには、タブが入った新しいワークスペースが表示されます。`Agent Gabe`のようなエージェントの名前と、ワークスペースの名前は、LeapMuxが決めます。
+チャットが開き、エージェントがファイルを読み始めます。左サイドバーには、タブが入った新しいワークスペースが表示されます。ワークスペースのタイトルは、メッセージの冒頭部分です。`Agent Gabe`のようなエージェントの名前は、LeapMuxが決めます。
 
 worktreeは、同じリポジトリの2つ目のフォルダーで、専用のブランチを使います。LeapMuxは、リポジトリと同じ親フォルダー内の`<repository>-worktrees/explore`にworktreeを作成します。
 

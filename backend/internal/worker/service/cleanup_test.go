@@ -592,6 +592,58 @@ func TestCleanup_PurgesRemovedAgentInputsPastTheirRetention(t *testing.T) {
 	assert.Equal(t, "held", snapshot.Items[0].ID)
 }
 
+// A close normally clears the attention row of its tab. A Worker that stops between the close and
+// that step leaves the row, and no later event reaches it, because the tab never opens again.
+func TestRunCleanupDeletesAttentionOfClosedTabs(t *testing.T) {
+	t.Parallel()
+
+	sqlDB, queries := setupTestDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	const agentType, terminalType = leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL
+
+	attention := func(tabType leapmuxv1.TabType, id string) {
+		kind := leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED
+		_, err := queries.UpsertTabAttention(ctx, gendb.UpsertTabAttentionParams{
+			TabID: id, TabType: tabType, AttentionKind: &kind,
+			OccurredAt: sqltime.SQLiteNullTimeOf(now), UpdatedAt: sqltime.NewSQLiteTime(now),
+		})
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"agent-open", "agent-closed"} {
+		require.NoError(t, queries.CreateAgent(ctx, gendb.CreateAgentParams{
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, ID: id, WorkingDir: "/tmp", Options: "{}",
+		}))
+		attention(agentType, id)
+	}
+	// The close is recent, so the retention keeps the row of the agent itself.
+	_, err := sqlDB.ExecContext(ctx, "UPDATE agents SET closed_at = ? WHERE id = 'agent-closed'", timefmt.Format(now))
+	require.NoError(t, err)
+	for id, closedAt := range map[string]sqltime.SQLiteNullTime{"term-open": {}, "term-closed": sqltime.SQLiteNullTimeOf(now)} {
+		require.NoError(t, queries.UpsertTerminal(ctx, gendb.UpsertTerminalParams{
+			ID: id, WorkingDir: "/tmp", Shell: "/bin/sh", Cols: 80, Rows: 24, Screen: []byte{}, ClosedAt: closedAt,
+		}))
+		attention(terminalType, id)
+	}
+	// The row of the tab itself is gone.
+	attention(agentType, "agent-gone")
+	attention(terminalType, "term-gone")
+
+	inputs := inputqueue.NewManager(inputqueue.NewStore(sqlDB, quartz.NewReal()), nil, nil)
+	t.Cleanup(inputs.StopAndWait)
+	runCleanup(ctx, sqlDB, inputs, now)
+
+	rows, err := queries.ListUnackedTabAttention(ctx)
+	require.NoError(t, err)
+	var kept []string
+	for _, row := range rows {
+		kept = append(kept, row.TabID)
+	}
+	assert.Equal(t, []string{"agent-open", "term-open"}, kept)
+	_, err = queries.GetAgentByID(ctx, "agent-closed")
+	assert.NoError(t, err)
+}
+
 // Shutdown cancels a retention pass in progress and waits for it. A query that the
 // cancel ended is the stop working, so it is no failure to report. A query that
 // fails on a live context still is.

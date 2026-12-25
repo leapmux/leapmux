@@ -2746,7 +2746,7 @@
       },
       "devin": {
         "support": "supported",
-        "userNote": "Devin asks before a command and before an edit outside the project folder. It edits a file inside the project folder without a question, except in Plan mode. You can allow a command once, for the session, for the project, or always. The switch to Bypass Permissions is a separate choice.",
+        "userNote": "Devin asks before a command and before an edit outside the working folder. It edits a file inside the working folder without a question, except in Plan mode. You can allow a command once, for the session, for the project, or always. The switch to Bypass Permissions is a separate choice.",
         "detailNote": "Tested with Devin CLI 3000.17.20 on macOS against the isolated mock service of the suite. Devin gives the kind allow_always to four options, and one of them switches to the bypass mode. LeapMux addresses each option by its ID, so the switch never appears as a scope of the command. The project rule goes to .devin/config.local.json and the user rule to the user configuration. A refusal carries no text, so a typed reason follows as the next message.",
         "spec": "frontend/tests/e2e/devin/permission-prompts.spec.ts",
         "audit": "covered",
@@ -3413,7 +3413,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse Code starts MCP servers only in a folder that you trust. Choose **Trust for this agent** under **Workspace trust** when you create the agent, or trust the folder in Muse Code. In another folder, the chat shows a notice that Muse Code did not start the servers.",
+        "userNote": "Muse Code starts MCP servers only in a folder that you trust. Choose **Trust for this agent** under **Folder trust** when you create the agent, or trust the folder in Muse Code. In another folder, the chat shows a notice that Muse Code did not start the servers.",
         "detailNote": "Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. In an untrusted workspace, Muse 1.5.0 starts no MCP server, not even one of the user settings: mcpServer/readInventory reports the server as withheld, and mcpServer/readStartupNotices reports \"MCP startup withheld 1 server: workspace is untrusted.\" The model then sees no mcp__ tool. With --trust-workspace (Trust for this agent) the server connects, and the spec runs the echo through it. The Worker reads mcpServer/readStartupNotices when the agent starts and writes each notice as one status line (an error notice as an error line). An untrusted startup has settled when session/start replies ({\"notices\": [{\"severity\": \"warning\", \"text\": \"MCP startup withheld 2 servers: workspace is untrusted.\"}], \"settled\": true}); a startup that still runs is read again every 250 ms until it settles. The spec checks the withheld notice once before a turn, after it, and after reload, and no notice when the trusted server starts.",
         "spec": "frontend/tests/e2e/muse-code/mcp-tool-execution.spec.ts",
         "audit": "source-verified",
@@ -3669,7 +3669,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the project folder needs a review unless a permission rule allows it.",
+        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the working folder needs a review unless a permission rule allows it.",
         "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. Controlled browser peers verify preferred startup, the live shortcut, Default fallback and strict rejection. The installed CLI mode spec exercises native write approval. The controlled peer marks each idle frame `fullyIdle`, as agy 1.5.32 marks an idle cascade that has no background work (checked on 2026-12-17). LeapMux keeps the turn open after an idle frame without it.",
         "spec": "frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts",
         "audit": "source-verified",
@@ -3768,7 +3768,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs writes in the project folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
+        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs writes in the working folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
         "detailNote": "Qoder CLI 1.1.72 runs its native reviewer in headless Auto mode. Qoder CLI 1.1.111 sends a Bash call in Auto mode to the reviewer only when the call states risk: true, its command matches the danger list (such as rm, chmod, or git reset), or a permission rule, a hook, or a safety check asks for it. It runs any other command with no review, so each write of the spec states risk: true. All 4 cases of this spec passed with Qoder CLI 1.1.111 in e2e-uXq8LW. The spec requires a fresh reviewer receipt and the actual file write before and after reload. Separate cases force a reviewer HTTP failure, then prove manual approval and denial with native requests, results, and file effects. The Worker preserves the canonical model ID because SDK init.model carries a display label that the reviewer cannot resolve.",
         "spec": "frontend/tests/e2e/qoder-cli/smart-permissions-shortcut.spec.ts",
         "audit": "covered",

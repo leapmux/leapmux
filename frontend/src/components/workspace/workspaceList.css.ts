@@ -1,8 +1,10 @@
-import { globalStyle, style } from '@vanilla-extract/css'
+import { createContainer, globalStyle, style } from '@vanilla-extract/css'
+import { sidebarContent } from '~/components/shell/CollapsibleSidebar.css'
 import { childrenWrapper, node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { clippedText } from '~/styles/shared.css'
 import { iconSize, sidebarRowSurface } from '~/styles/tokens'
+import { warningBanner } from './KeyringNotice.css'
 import { childDisclosure, disclosureSlot, leafNode, placeRow } from './workspaceTabTree.css'
 
 export const list = style({
@@ -98,6 +100,132 @@ export const itemTitle = style([
   },
 ])
 
+/** A title that no key of this browser opens. It is a label, and not the name of the workspace. */
+export const lockedTitle = style({
+  fontWeight: 'var(--font-normal)',
+  color: 'var(--sidebar-meta)',
+})
+
+export const lockedIcon = style({ flexShrink: 0, color: 'var(--sidebar-meta)' })
+
+/**
+ * The title of a workspace, and its only place after it.
+ *
+ * The title gets the room first. The place takes the rest of the line, and it asks for the room of
+ * about five characters. Without that room, it wraps to a second line, which this box cuts off, so
+ * the title then has the whole line. The tooltip of the row shows both.
+ */
+export const titleAndPlace = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  flex: '0 1 auto',
+  minWidth: 0,
+  // The size of its two texts. `lh` follows the font of this box, and with the larger font of the
+  // button, the title would stand above the center of the row.
+  fontSize: 'var(--text-chrome)',
+  height: '1lh',
+  overflow: 'hidden',
+})
+
+export const placeLabel = style([
+  clippedText,
+  {
+    whiteSpace: 'pre',
+    flex: '1 1 3.75em',
+    maxWidth: 'max-content',
+    fontSize: 'var(--text-chrome)',
+    letterSpacing: 'var(--tracking-chrome)',
+    color: 'var(--sidebar-meta)',
+  },
+])
+
+export const pinnedIcon = style({ flexShrink: 0, color: 'var(--primary)' })
+
+const groupContainer = createContainer()
+
+/** The height of a group header, which covers the top of the list while the list scrolls. */
+const GROUP_HEADER_PX = 30
+const COARSE_GROUP_HEADER_PX = 40
+
+/**
+ * The row above a group of workspaces. It stays at the top while its rows move below it, so the
+ * buttons for new work are always there, also when the app scrolls to the current tab.
+ */
+export const groupHeader = style({
+  position: 'sticky',
+  top: 0,
+  // Above the rows, which isolate their own layers.
+  zIndex: 2,
+  backgroundColor: 'var(--card)',
+  containerType: 'inline-size',
+  containerName: groupContainer,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+  color: 'var(--sidebar-meta)',
+})
+
+// A row that the app scrolls to must stop below the header.
+globalStyle(`${sidebarContent}:has(${groupHeader})`, {
+  'scrollPaddingTop': `${GROUP_HEADER_PX}px`,
+  '@media': {
+    '(pointer: coarse)': { scrollPaddingTop: `${COARSE_GROUP_HEADER_PX}px` },
+  },
+})
+
+export const groupTitle = style({ marginInlineEnd: 'auto' })
+
+export const groupButton = style({
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'justifyContent': 'center',
+  'gap': 'var(--space-1)',
+  'flexShrink': 0,
+  'padding': '1px var(--space-1)',
+  'minWidth': '26px',
+  'minHeight': '22px',
+  'fontSize': 'var(--text-8)',
+  'whiteSpace': 'nowrap',
+  '@media': {
+    '(pointer: coarse)': { minWidth: '32px', minHeight: '32px' },
+  },
+})
+
+/** The words of a button, which only a wide sidebar and the drawer of a phone have room for. */
+export const groupButtonText = style({
+  'display': 'none',
+  '@container': {
+    [`${groupContainer} (min-width: 320px)`]: { display: 'inline' },
+  },
+})
+
+/** The notice lines up with the header of the group above it. */
+export const reviewDebtRow = style({
+  position: 'relative',
+  margin: 'var(--space-1) var(--space-2)',
+})
+
+export const reviewDebt = style([warningBanner, {
+  'display': 'flex',
+  'alignItems': 'center',
+  'justifyContent': 'space-between',
+  'gap': 'var(--space-1)',
+  'width': '100%',
+  'fontSize': 'var(--text-8)',
+  'fontWeight': 'var(--font-normal)',
+  'textAlign': 'start',
+  'whiteSpace': 'normal',
+  'cursor': 'pointer',
+  ':hover': { backgroundColor: 'color-mix(in srgb, var(--warning-text) 10%, var(--lm-warning-subtle))' },
+  ':focus-visible': { outline: '2px solid var(--sidebar-focus)', outlineOffset: '1px' },
+}])
+
+/** A locked title in a menu. It has no colour of its own, because the selected entry has another background. */
+export const lockedInMenu = style({ flexShrink: 1, opacity: 0.7 })
+
 export const itemRenameInput = style({
   'flex': 1,
   'fontSize': 'var(--text-7)',
@@ -171,6 +299,16 @@ export const emptySection = style({
   fontStyle: 'italic',
 })
 
+export const archiveStatus = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-4)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--sidebar-meta)',
+})
+
 export const sectionHeaderDropTarget = style({
   backgroundColor: 'var(--secondary)',
 })
@@ -213,6 +351,11 @@ export const trailingMeta = style({
   gap: 'var(--space-1)',
   marginLeft: 'auto',
   flexShrink: 0,
+})
+
+// On a phone, the quick button of a merged row stands in the row. Only the first of the two takes the free space.
+globalStyle(`${trailingMeta} ~ ${sidebarActions}`, {
+  marginLeft: 0,
 })
 
 export const itemHint = style({

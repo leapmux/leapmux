@@ -94,6 +94,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
 
   const wsOps = useWorkspaceOperations({
     workspaces: () => props.workspaces,
+    titles: props.keyring,
     activeWorkspaceId: () => props.activeWorkspaceId,
     sectionStore: store,
     loadSections: props.loadSections,
@@ -108,6 +109,12 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
       : {}),
     ...(props.onConfirmEmptyArchive !== undefined
       ? { onConfirmEmptyArchive: props.onConfirmEmptyArchive }
+      : {}),
+    ...(props.onConfirmArchiveCheckout !== undefined
+      ? { onConfirmArchiveCheckout: props.onConfirmArchiveCheckout }
+      : {}),
+    ...(props.moveCheckout !== undefined
+      ? { moveCheckout: props.moveCheckout }
       : {}),
     // The `recent` sort ranks a workspace by its most recently activated tab.
     getTabsForWorkspace: (wsId: string) => props.view?.forWorkspace(wsId) ?? [],
@@ -163,9 +170,11 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
   const createCtx = (): SectionDefContext => ({
     sectionStore: store,
     wsOps,
+    keyring: props.keyring,
+    archive: props.archive,
     getWorkspacesForGroup: sectionId => workspacesBySection().get(sectionId) ?? [],
     get activeWorkspaceId() { return props.activeWorkspaceId },
-    onNewWorkspace: props.onNewWorkspace,
+    onStartWorkspace: props.onStartWorkspace,
     onSelectWorkspace: props.onSelectWorkspace,
     // Captured from CollapsibleSidebar's ref callback, so a section menu can
     // open its own section before revealing a row inside it.
@@ -222,6 +231,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get onOpenChildTab() { return props.onOpenChildTab },
     get onOpenBackgroundTask() { return props.onOpenBackgroundTask },
     get attentionItems() { return props.attentionItems },
+    attentionActions: props.attentionActions,
+    reviewDebt: props.reviewDebt,
     get onSelectAttentionItem() { return props.onSelectAttentionItem },
     get onDismissAttentionItem() { return props.onDismissAttentionItem },
     get workers() { return props.workers },
@@ -243,6 +254,9 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     onRegisterWorker: props.onRegisterWorker,
     workerReconnect: props.workerReconnect,
     sshHostActions: props.sshHostActions,
+    reviewDebtActions: props.reviewDebtActions,
+    get branchReview() { return props.branchReview },
+    onBranchReviewHandled: props.onBranchReviewHandled,
     get directoryReveal() { return props.directoryReveal },
     get onDirectoryRevealHandled() { return props.onDirectoryRevealHandled },
     get onActivateLocalLink() { return props.onActivateLocalLink },

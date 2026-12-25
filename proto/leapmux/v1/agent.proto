@@ -1804,9 +1804,8 @@ message AvailableAgentProvider {
   bool supports_catalog_refresh = 8;
 }
 
-// ListAgentSessions offers the sessions a user can resume in one working
-// directory, so the New Agent / New Workspace dialogs can present a list
-// instead of asking the user to remember a session ID.
+// ListAgentSessions offers the sessions a user can resume in one working directory, so
+// the launcher can present a list instead of asking the user to remember a session ID.
 //
 // The worker merges two sources: its OWN database, which holds every session
 // LeapMux started, and the selected provider's on-disk session store, which

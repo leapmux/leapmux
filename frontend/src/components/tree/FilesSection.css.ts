@@ -1,4 +1,6 @@
 import { style } from '@vanilla-extract/css'
+import { filterTabBarHost } from '~/components/common/FilterTabBar.css'
+import { iconSize, sidebarActionRight } from '~/styles/tokens'
 
 export const wrapper = style({
   display: 'flex',
@@ -27,6 +29,13 @@ export const treeContent = style({
   minHeight: 0,
 })
 
+/** The tabs of the filters follow the width of this box. */
+export const filterBar = style({
+  containerType: 'inline-size',
+  containerName: filterTabBarHost,
+  flexShrink: 0,
+})
+
 export const flatList = style({
   flex: 1,
   overflow: 'auto',
@@ -37,10 +46,15 @@ export const flatList = style({
 })
 
 export const flatListItem = style({
+  'position': 'relative',
+  'isolation': 'isolate',
   'display': 'flex',
   'alignItems': 'center',
+  'flexShrink': 0,
   'gap': 'var(--space-1)',
-  'padding': '3px var(--space-2)',
+  'padding': `2px ${sidebarActionRight} 2px var(--space-2)`,
+  // The height of the menu button, as in the rows of the tree.
+  'minHeight': `calc(${iconSize.container.md} + 4px)`,
   'borderRadius': 'var(--radius-pill)',
   'cursor': 'pointer',
   'fontSize': 'var(--text-chrome)',
@@ -55,16 +69,63 @@ export const flatListItem = style({
   },
 })
 
+export const emptyList = style({
+  padding: 'var(--space-4)',
+  color: 'var(--faint-foreground)',
+  fontSize: 'var(--text-7)',
+  textAlign: 'center',
+})
+
+/** The row of the file that the active tab shows. */
+export const flatListItemActive = style({
+  backgroundColor: 'var(--sidebar-selected)',
+  selectors: {
+    '&:hover': { backgroundColor: 'var(--sidebar-selected-hover)' },
+  },
+})
+
+export const viewedLabel = style({
+  color: 'var(--muted-foreground)',
+})
+
+/** The base branch and the progress of the review, above the files of a branch. */
+export const branchHeader = style({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-start',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+  padding: 'var(--space-2) var(--space-3) var(--space-1)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})
+
+export const branchProgress = style({
+  display: 'flex',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  width: '100%',
+})
+
+export const baseBranchError = style({
+  display: 'block',
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
+})
+
 /**
  * The region the filter tabs control (role=tabpanel).
  *
- * Purely structural -- the tree and the flat list own their own sizing, so this
- * must not introduce a layout box of its own; `display: contents` keeps the
- * element out of the layout while still carrying the role and the id that
- * aria-controls points at.
+ * The tree and the flat list own their own sizing, so this only passes the height on. It needs a box
+ * nevertheless: an element with `display: contents` cannot take the focus.
  */
 export const panel = style({
-  display: 'contents',
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minHeight: 0,
+  // Oat gives a tab panel a padding.
+  padding: 0,
 })
 
 export const gitErrorHint = style({

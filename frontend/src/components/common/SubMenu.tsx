@@ -1,5 +1,5 @@
 import type { Component, JSX } from 'solid-js'
-import type { DropdownMenuProps } from './DropdownMenu'
+import type { DropdownMenuProps, DropdownTriggerProps } from './DropdownMenu'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { createSignal, Show, splitProps } from 'solid-js'
 import { menuSubTrigger, menuSubTriggerLabel } from '~/styles/shared.css'
@@ -40,6 +40,24 @@ export interface SubMenuProps extends ForwardedMenuProps {
   'onToggle'?: (open: boolean) => void
   'children': JSX.Element
 }
+
+/** The row that opens a nested menu, for a menu that is a component of its own. */
+export const SubMenuTrigger: Component<{
+  'label': JSX.Element
+  'triggerProps': DropdownTriggerProps
+  'data-testid'?: string | undefined
+}> = props => (
+  <button
+    type="button"
+    role="menuitem"
+    class={menuSubTrigger}
+    data-testid={props['data-testid']}
+    {...props.triggerProps}
+  >
+    <span class={menuSubTriggerLabel}>{props.label}</span>
+    <Icon icon={ChevronRight} size="xs" />
+  </button>
+)
 
 /**
  * A menu item that opens a nested menu.
@@ -83,18 +101,7 @@ export const SubMenu: Component<SubMenuProps> = (props) => {
       {...(props.popoverTestId !== undefined
         ? { 'data-testid': props.popoverTestId }
         : {})}
-      trigger={triggerProps => (
-        <button
-          type="button"
-          role="menuitem"
-          class={menuSubTrigger}
-          data-testid={props['data-testid']}
-          {...triggerProps}
-        >
-          <span class={menuSubTriggerLabel}>{props.label}</span>
-          <Icon icon={ChevronRight} size="xs" />
-        </button>
-      )}
+      trigger={triggerProps => <SubMenuTrigger label={props.label} data-testid={props['data-testid']} triggerProps={triggerProps} />}
     >
       <Show when={open()}>{props.children}</Show>
     </DropdownMenu>

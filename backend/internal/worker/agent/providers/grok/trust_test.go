@@ -131,11 +131,11 @@ func workflowUpdated(t *testing.T, status string) []byte {
 
 // grokTrustWaitNote is the line that tells the reader why the trusted
 // configuration loads later.
-const grokTrustWaitNote = "status: Grok Build loads the configuration of the trusted workspace, such as its MCP servers, after the running turn and background tasks end."
+const grokTrustWaitNote = "status: Grok Build loads the configuration of the trusted working folder, such as its MCP servers, after the running turn and background tasks end."
 
 // grokTrustLoadedNote is the line that tells the reader that the trusted
 // configuration loaded after the reopen waited.
-const grokTrustLoadedNote = "status: Grok Build loaded the configuration of the trusted workspace."
+const grokTrustLoadedNote = "status: Grok Build loaded the configuration of the trusted working folder."
 
 // Grok Build 2.0 loads the MCP servers of a trusted repository only in a
 // session that opens after the trust, so the trust reopens the session under
@@ -300,11 +300,11 @@ func TestGrokTrustStatesAReopenThatFails(t *testing.T) {
 	}{
 		"a refused close": {
 			refused: acp.MethodSessionClose,
-			note:    "error: Grok Build could not load the configuration of the trusted workspace: close the session: json-rpc error -32603: refused. The session continues with its earlier configuration.",
+			note:    "error: Grok Build could not load the configuration of the trusted working folder: close the session: json-rpc error -32603: refused. The session continues with its earlier configuration.",
 		},
 		"a refused resume": {
 			refused: acp.MethodSessionResume,
-			note:    "error: Grok Build could not load the configuration of the trusted workspace: resume the closed session: json-rpc error -32603: refused. Restart the agent before sending another message.",
+			note:    "error: Grok Build could not load the configuration of the trusted working folder: resume the closed session: json-rpc error -32603: refused. Restart the agent before sending another message.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

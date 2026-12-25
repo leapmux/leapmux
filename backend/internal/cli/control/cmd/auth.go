@@ -81,8 +81,13 @@ func newAuthCommand() *cobra.Command {
 			Run: runAuthLogin,
 		}),
 		cli.NewLeaf(cli.Leaf{
-			Use:              "logout",
-			Short:            "Revoke this CLI's credential for a Hub and delete it",
+			Use:   "logout",
+			Short: "Revoke this CLI's credential for a Hub and delete it",
+			Long: `Revoke this CLI's credential for a Hub and delete it from this computer.
+
+The command also deletes the key of your workspace titles from this computer.
+After the next sign-in, the CLI gets the key from one of your online Workers,
+or from your Recovery Key.`,
 			Mutates:          true,
 			Destructive:      true,
 			QuietUnsupported: true,
@@ -237,6 +242,9 @@ func runAuthLogout(inv *cli.Invocation) (any, error) {
 		)
 	}
 	if err := control.DeleteCredentials(hub); err != nil {
+		return nil, err
+	}
+	if err := control.DeleteAccountKeys(hub); err != nil {
 		return nil, err
 	}
 	if err := control.ClearDefaultHubIf(hub); err != nil {

@@ -303,3 +303,18 @@ func TestPageCursorReturnsListingOrderByColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRankCursor(t *testing.T) {
+	for _, position := range []string{"n", "a_b", "_", ""} {
+		got, err := ParseRankCursor(EncodeRankCursor(position, "id1"))
+		require.NoError(t, err, position)
+		assert.Equal(t, RankCursor{Position: position, ID: "id1"}, got, position)
+	}
+	got, err := ParseRankCursor("")
+	require.NoError(t, err)
+	assert.Zero(t, got, "the empty cursor sorts before every row")
+	for _, malformed := range []string{"no-delimiter", "n_"} {
+		_, err := ParseRankCursor(malformed)
+		require.ErrorIs(t, err, ErrInvalidCursor, malformed)
+	}
+}

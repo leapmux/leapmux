@@ -543,13 +543,20 @@ func requestTargets(s *session, inputs []string) ([]tabTarget, error) {
 // prints, each failure is a notice, and the exit status is the first
 // failure's, so a script never reads a partial list as a complete one.
 func reportControlRequests(p *cli.Printer, result controlRequestList, failures []error, agents int) (any, error) {
+	if len(failures) == 0 && len(result.Requests) == 0 && p.Format == cli.FormatText {
+		_ = p.Notice("no agent waits for an answer")
+	}
+	return reportPartial(p, result, failures, agents)
+}
+
+// reportPartial ends a command that acted on several targets, of which some failed. When every
+// target failed, the first failure is the result. Otherwise the result prints, each failure is a
+// notice, and the exit status is the one of the first failure.
+func reportPartial(p *cli.Printer, result any, failures []error, targets int) (any, error) {
 	if len(failures) == 0 {
-		if len(result.Requests) == 0 && p.Format == cli.FormatText {
-			_ = p.Notice("no agent waits for an answer")
-		}
 		return result, nil
 	}
-	if len(failures) == agents {
+	if len(failures) == targets {
 		return nil, failures[0]
 	}
 	if err := p.Result(result); err != nil {
@@ -559,6 +566,17 @@ func reportControlRequests(p *cli.Printer, result controlRequestList, failures [
 		_ = p.Notice("%s", cli.FromError(failure).Message)
 	}
 	return nil, &cli.ExitStatus{Code: cli.FromError(failures[0]).ExitCode()}
+}
+
+// reportEach is reportPartial for targets that the command line gives one by one. It prints every
+// failure, also when every target failed.
+func reportEach(p *cli.Printer, result any, failures []error, targets int) (any, error) {
+	if len(failures) > 1 && len(failures) == targets {
+		for _, failure := range failures[1:] {
+			_ = p.Notice("%s", cli.FromError(failure).Message)
+		}
+	}
+	return reportPartial(p, result, failures, targets)
 }
 
 // listedRequests is what one agent's listing gave: its projected requests, or

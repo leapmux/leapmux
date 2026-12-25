@@ -239,8 +239,14 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // runtime's own answer. A recording goes to RecordControlResponse, which saves
   // the response that the Worker already holds, or reports its state. Neither
   // RPC takes an answer that the browser wrote.
-  const handleControlAnswer: ControlAnswerHandler = async (request, answer) => {
-    props.forceScrollToBottom?.()
+  const handleControlAnswer = async (
+    request: Parameters<ControlAnswerHandler>[0],
+    answer: Parameters<ControlAnswerHandler>[1],
+    /** An answer from outside the chat leaves the chat where the reader left it. */
+    options: { scrollActiveChat: boolean } = { scrollActiveChat: true },
+  ): Promise<boolean> => {
+    if (options.scrollActiveChat)
+      props.forceScrollToBottom?.()
     const { agentId, requestId } = request
     const workerId = getAgentWorkerId(agentId)
     // Use the captured request's token even if a new request reuses its ID.

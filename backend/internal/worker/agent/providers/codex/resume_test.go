@@ -558,7 +558,7 @@ func TestCodexClearRefusesInvalidRoots(t *testing.T) {
 		{
 			name:         "stale roots",
 			result:       `{"thread":{"id":"unexpected"},"model":"gpt-5.4","cwd":"/work","runtimeWorkspaceRoots":["/work","/prior"]}`,
-			errorField:   "workspace roots",
+			errorField:   "different working folders",
 			retireThread: "unexpected",
 		},
 		{

@@ -1,6 +1,6 @@
 import type { createRepoGitStore } from './repoGit.store'
 import type { GitFileStatusEntry, GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
-import type { GetGitFileStatusResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { GetGitFileStatusResponse, GitBranchChange } from '~/generated/proto/leapmux/v1/git_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { detectFlavor, relativeUnder } from '~/lib/paths'
 
@@ -12,7 +12,7 @@ export function hasDiffStats(stats: DiffStats | null | undefined): stats is Diff
   return Boolean(stats && (stats.added > 0 || stats.deleted > 0 || stats.untracked > 0))
 }
 
-const ZERO_DIFF_STATS: DiffStats = { added: 0, deleted: 0, untracked: 0 }
+export const ZERO_DIFF_STATS: DiffStats = { added: 0, deleted: 0, untracked: 0 }
 
 export interface RepoGitState {
   workerId: string
@@ -86,7 +86,38 @@ export interface RepoGitView {
   isGitRepo: boolean
 }
 
-export type GitFilterTab = 'all' | 'changed' | 'staged' | 'unstaged'
+export type GitFilterTab = 'all' | 'branch' | 'changed' | 'staged' | 'unstaged'
+
+/**
+ * What a reviewer reads first: a wrong schema or a wrong build damages more than one wrong source
+ * file, and a test or a document explains the rest. The first group that matches wins, and a file
+ * without a group is a source file.
+ */
+const SOURCE_GROUP = 2
+const REVIEW_GROUPS: readonly { group: number, pattern: RegExp }[] = [
+  { group: 0, pattern: /\.(?:sql|proto)$|(?:^|\/)contracts\// },
+  { group: 1, pattern: /(?:^|\/)(?:Taskfile|Dockerfile)[^/]*$|(?:^|\/)\.github\/|\.lock$|(?:^|\/)(?:go\.sum|bun\.lockb|package-lock\.json|pnpm-lock\.yaml|npm-shrinkwrap\.json)$/ },
+  { group: 3, pattern: /(?:^|\/)(?:tests?|__tests__|testdata|spec)\/|[._-](?:test|spec)\.[^/]+$|(?:^|\/)test_[^/]+\.py$/ },
+  { group: 4, pattern: /\.(?:mdx?|rst|adoc)$|(?:^|\/)docs?\// },
+]
+
+function reviewGroup(path: string): number {
+  return REVIEW_GROUPS.find(({ pattern }) => pattern.test(path))?.group ?? SOURCE_GROUP
+}
+
+/** Order the changed files of a branch for a review. In a group, more changed lines come first. */
+export function byReviewRisk(a: GitBranchChange, b: GitBranchChange): number {
+  return reviewGroup(a.path) - reviewGroup(b.path)
+    || (b.linesAdded + b.linesDeleted) - (a.linesAdded + a.linesDeleted)
+    || comparePaths(a.path, b.path)
+}
+
+/** By code unit, which gives the same order on every device. */
+function comparePaths(a: string, b: string): number {
+  return a < b
+    ? -1
+    : a > b ? 1 : 0
+}
 
 export type RepoGitStore = ReturnType<typeof createRepoGitStore>
 

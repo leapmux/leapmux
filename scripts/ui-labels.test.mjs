@@ -28,6 +28,12 @@ const TWO_SPELLINGS = new Set([
   'open in',
   // A command, and the title of a tool call of Pi.
   'send message',
+  // The menu item, and the title of a workspace whose launch says nothing about its work.
+  'new workspace',
+  // The field of a new branch, and the menu that chooses the base of a review.
+  'base branch',
+  // The group of the workspaces, and the state of a task.
+  'in progress',
 ])
 
 /** The texts that a button or a title shows and that are not the name of an action. */

@@ -1008,6 +1008,25 @@ export const browserSettings: BrowserSettingDecl[] = [
 
   // --- Shortcuts ---
   {
+    id: 'shortcuts.doubleTapShift',
+    category: 'shortcuts',
+    label: 'Open the command palette with Shift Shift',
+    help: 'Press Shift twice quickly. This setting applies to this device only.',
+    keywords: [
+      'command',
+      'palette',
+      'shift',
+      'double',
+      'tap',
+      'search',
+    ],
+    scope: 'browser',
+    control: { kind: 'toggle' },
+    sentinel: 'default-on',
+    bind: prefs => browserToggle(prefs.doubleTapShiftCommandPalette, prefs.setDoubleTapShiftCommandPalette),
+    resetBrowser: prefs => prefs.setDoubleTapShiftCommandPalette(true),
+  },
+  {
     id: 'shortcuts.keybindings',
     protoKey: 'keybindings',
     label: 'Keyboard shortcuts',
@@ -1197,6 +1216,23 @@ export const browserSettings: BrowserSettingDecl[] = [
     sentinel: 'nullable',
     needsElevation: true,
     hidden: () => isSoloMode(),
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'account.recoveryKey',
+    category: 'account',
+    label: 'Recovery Key',
+    help: 'It opens the titles of your workspaces when none of your devices or Workers is available. Keep it in a safe place. LeapMux cannot restore it.',
+    keywords: [
+      'encryption',
+      'key',
+      'backup',
+      'title',
+      'workspace',
+    ],
+    scope: 'account',
+    control: { kind: 'custom', id: 'accountRecoveryKey' },
+    sentinel: 'nullable',
     bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
   {

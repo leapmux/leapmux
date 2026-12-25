@@ -111,7 +111,7 @@ func AnswerWorkspaceTrust(input agent.ControlAnswerInput) (agent.ControlAnswer, 
 	if decision.GetFeedback() != "" {
 		// ResolveWorkspaceTrustResponse sends the decision alone, so a
 		// reason would reach nobody.
-		return agent.ControlAnswer{}, agent.InvalidControlDecision("the workspace-trust question takes no reason")
+		return agent.ControlAnswer{}, agent.InvalidControlDecision("the folder-trust question takes no reason")
 	}
 	switch option.GetOptionId() {
 	case WorkspaceTrustOptionTrust:
@@ -119,6 +119,6 @@ func AnswerWorkspaceTrust(input agent.ControlAnswerInput) (agent.ControlAnswer, 
 	case WorkspaceTrustOptionReject:
 		return agent.ControlAnswer{Content: agent.ControlResponseEnvelope(input.RequestID, map[string]any{"behavior": contracts.ControlAnswerBehaviorDeny})}, nil
 	default:
-		return agent.ControlAnswer{}, agent.InvalidControlDecision("the workspace-trust question offers no option %q", option.GetOptionId())
+		return agent.ControlAnswer{}, agent.InvalidControlDecision("the folder-trust question offers no option %q", option.GetOptionId())
 	}
 }

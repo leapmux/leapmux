@@ -57,6 +57,8 @@ enum TabFileViewMode {
   TAB_FILE_VIEW_MODE_STAGED = 3;
   TAB_FILE_VIEW_MODE_UNIFIED_DIFF = 4;
   TAB_FILE_VIEW_MODE_SPLIT_DIFF = 5;
+  // The file at the merge base of the branch and its base branch.
+  TAB_FILE_VIEW_MODE_MERGE_BASE = 6;
 }
 
 // TabFileDiffBase selects the two versions that a diff view of a file compares.
@@ -68,6 +70,10 @@ enum TabFileDiffBase {
   TAB_FILE_DIFF_BASE_HEAD_VS_WORKING = 1;
   // HEAD against the staged version.
   TAB_FILE_DIFF_BASE_HEAD_VS_STAGED = 2;
+  // The merge base of the branch and its base branch, against the working copy.
+  TAB_FILE_DIFF_BASE_MERGE_BASE_VS_WORKING = 3;
+  // The merge base of the branch and its base branch, against HEAD.
+  TAB_FILE_DIFF_BASE_MERGE_BASE_VS_HEAD = 4;
 }
 
 enum TabArtifactViewMode {

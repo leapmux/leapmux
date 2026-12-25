@@ -865,6 +865,7 @@ test.describe('git diff layout switch', () => {
     await mode('head')
     const modeButtons = toolbar.getByRole('button')
     await expect(modeButtons).toHaveText([
+      'Base',
       'HEAD',
       'Working',
       'Unified',
@@ -880,7 +881,7 @@ test.describe('git diff layout switch', () => {
     // The ref refreshes independently of the Files sidebar's status.
     await refreshFilesGitStatus(page)
     await expect(row.getByTestId('git-status-unstaged')).toBeVisible()
-    await expect(modeButtons).toHaveText(['HEAD', 'Working', 'Unified', 'Split'])
+    await expect(modeButtons).toHaveText(['Base', 'HEAD', 'Working', 'Unified', 'Split'])
     await expect.poll(activeButtons).toEqual(['HEAD'])
     await mode('staged')
     stage('fourth')

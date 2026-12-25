@@ -10,7 +10,7 @@ import { openLocalDraft } from './helpers/localDraft'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { expectToastRecorded, getRecordedToasts } from './helpers/toast'
 import { armTurnEndSound, expectDoorbellCount, observeSettledReceipts, sendToolUsingTurn, waitForIdleSoundReceipt } from './helpers/turnEndSound'
-import { branchGroupRow, clickBranchMenuItem, loginViaToken, openWorkspace, tabById, workspaceChildren } from './helpers/ui'
+import { branchGroupRow, clickBranchMenuItem, loginViaToken, openWorkspace, tabById } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { addWorktree, branchExists, createGitRepo, git, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
 
@@ -333,8 +333,8 @@ test('requires another worktree confirmation when a new independent tab uses the
   const original = await openTerminal('Original checkout shell')
   await loginViaToken(page, adminToken)
   await openWorkspace(page, workspaceId)
-  const branch = branchGroupRow(workspaceChildren(page, workspaceId)).filter({ hasText: 'review-refresh' })
-  await clickBranchMenuItem(page, branch, 'Delete Worktree…')
+  const branch = branchGroupRow(page, workspaceId).filter({ hasText: 'review-refresh' })
+  await clickBranchMenuItem(branch, 'Delete Worktree…')
   const dialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
   const deleteButton = dialog.getByRole('button', { name: 'Delete Worktree' })
   const confirm = dialog.getByRole('button', { name: 'Confirm?' })

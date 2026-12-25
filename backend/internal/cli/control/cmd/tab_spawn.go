@@ -201,11 +201,14 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 // the Worker to apply its 80x25 default, while interactive attach callers
 // pass the local TTY dimensions to avoid an initial reflow flash.
 type openTerminalArgs struct {
-	ParentTabID   string
-	WorkspaceID   string
-	WorkerID      string
-	TileID        string
-	WorkingDir    string
+	ParentTabID string
+	WorkspaceID string
+	WorkerID    string
+	TileID      string
+	WorkingDir  string
+	// Scratch starts the terminal in a new scratch folder of the Worker. The Worker
+	// refuses it together with a directory or a Git setup.
+	Scratch       bool
 	Shell         string
 	ShellStartDir string
 	Cols          uint32
@@ -226,7 +229,7 @@ type openTerminalArgs struct {
 // terminalOpenRequest carries one immutable ordinary-tab creation intent.
 // Zero Cols/Rows let the Worker apply its default dimensions before attachment.
 func terminalOpenRequest(args openTerminalArgs, creation *leapmuxv1.TabCreation) *leapmuxv1.OpenTerminalRequest {
-	return &leapmuxv1.OpenTerminalRequest{WorkingDir: args.WorkingDir, Shell: args.Shell, ShellStartDir: args.ShellStartDir, Cols: args.Cols, Rows: args.Rows, Title: args.Title, GitSetup: args.GitSetup, InitialCommand: args.InitialCommand, Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}}
+	return &leapmuxv1.OpenTerminalRequest{WorkingDir: args.WorkingDir, Scratch: args.Scratch, Shell: args.Shell, ShellStartDir: args.ShellStartDir, Cols: args.Cols, Rows: args.Rows, Title: args.Title, GitSetup: args.GitSetup, InitialCommand: args.InitialCommand, Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}}
 }
 
 type openTerminalResult struct {

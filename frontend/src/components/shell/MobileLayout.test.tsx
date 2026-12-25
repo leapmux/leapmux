@@ -82,6 +82,17 @@ describe('MobileLayout', () => {
     expect(screen.getByTestId('tab-sheet-overlay')).not.toHaveClass(styles.sheetOverlayOpen)
   })
 
+  it.each([
+    ['none', true, true],
+    ['left', false, true],
+    ['right', true, false],
+    ['sheet', true, true],
+  ] as const)('makes each closed drawer inert while the overlay is %s', (overlay, left, right) => {
+    renderMobile({ overlay })
+    expect(findSidebarPanel('left').hasAttribute('inert')).toBe(left)
+    expect(findSidebarPanel('right').hasAttribute('inert')).toBe(right)
+  })
+
   it('renders the sheet scrim inert while closed and active when the sheet is open', () => {
     const closed = renderMobile({})
     expect(screen.getByTestId('tab-sheet-overlay')).not.toHaveClass(styles.sheetOverlayOpen)

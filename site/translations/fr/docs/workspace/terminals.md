@@ -2,8 +2,8 @@
 title: "Terminaux"
 description: "Ouvrez un shell dans un onglet, affichez le terminal Quake au-dessus de vos onglets d’un seul raccourci, relancez un shell et choisissez les shells proposés."
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 Un onglet de terminal exécute un shell sur la même machine que vos agents. Cette page explique comment en ouvrir un, comment afficher un shell au-dessus de vos onglets d’un seul raccourci, et ce qui se passe lorsqu’un shell se termine.
@@ -19,7 +19,7 @@ Le shell lit vos fichiers de profil : il dispose donc de l’invite de commande
 
 Le terminal s’ouvre à la place du lanceur. Si vous avez saisi une commande, le shell l’exécute après avoir lu vos fichiers de profil. Le shell reste ouvert lorsque la commande se termine.
 
-{{< screenshot src="new-terminal-dialog" alt="Lanceur d’un terminal avec des boutons pour le Worker, le shell, le dossier, le mode Git et Options, la commande git status -sb, la case à cocher Keep Draft et le bouton Run in Terminal" caption="Vérifiez le shell et le dossier au-dessus de la zone de la première commande." >}}
+{{< screenshot src="new-terminal-dialog" alt="Lanceur d’un terminal avec des boutons pour le Worker, le shell, le dossier, Scratch, le mode Git et Options, la commande git status -sb, la case à cocher Keep Draft et le bouton Run in Terminal" caption="Vérifiez le shell et le dossier au-dessus de la zone de la première commande." >}}
 
 Les boutons au-dessus de la zone de saisie ont les usages suivants :
 
@@ -28,6 +28,7 @@ Les boutons au-dessus de la zone de saisie ont les usages suivants :
 | Worker | La machine qui exécute le shell |
 | Shell | Un autre shell, comme `bash` |
 | Dossier | Le dossier dans lequel le shell démarre |
+| **Scratch** | [Un nouveau dossier vide](/docs/agents/start-an-agent/#work-without-a-project) pour le shell |
 | Mode Git | Une autre branche ou [un worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | Un titre, ou un parent pour un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab) |
 

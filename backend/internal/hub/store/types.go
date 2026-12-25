@@ -336,10 +336,59 @@ type WorkerRegistrationKeyWithCreator struct {
 type Workspace struct {
 	ID          string
 	OwnerUserID string
-	Title       string
-	RootNodeID  string
-	CreatedAt   time.Time
-	DeletedAt   *time.Time
+	// SealedMeta is an LMXM envelope. The Hub holds no key that opens it.
+	SealedMeta []byte
+	// Revision increases with each change of SealedMeta.
+	Revision   uint64
+	Pinned     bool
+	RootNodeID string
+	CreatedAt  time.Time
+	DeletedAt  *time.Time
+}
+
+// ArchivedWorkspacePage is one page of the archived workspaces, in the order of the
+// sidebar.
+type ArchivedWorkspacePage struct {
+	Rows []Workspace
+	// NextCursor continues the listing. Empty on the last page.
+	NextCursor string
+}
+
+// NewArchivedWorkspacePage assembles a page from rows that the store fetched with
+// FetchLimit(limit). position gives the rank of a row, which the cursor needs and the
+// page does not carry.
+func NewArchivedWorkspacePage[R any](rows []R, limit int64, workspace func(R) Workspace, position func(R) string) ArchivedWorkspacePage {
+	clamped := ClampListLimit(limit)
+	hasMore := clamped > 0 && int64(len(rows)) > clamped
+	if hasMore {
+		rows = rows[:clamped]
+	}
+	page := ArchivedWorkspacePage{Rows: MapSlice(rows, workspace)}
+	if hasMore {
+		last := rows[len(rows)-1]
+		page.NextCursor = EncodeRankCursor(position(last), workspace(last).ID)
+	}
+	return page
+}
+
+// AccountKeyHead is the head of the account metadata key of one user. The Hub holds
+// only the fingerprint of a key.
+type AccountKeyHead struct {
+	UserID         userid.UserID
+	CurrentEpoch   uint32
+	KeyFingerprint string
+	// FirstEpoch is the first epoch since the last Start Over.
+	FirstEpoch uint32
+	// RotationRequired is true after the removal of a Worker, which can hold the
+	// current key.
+	RotationRequired bool
+}
+
+// WorkerSealedAccountKey is one keyring of a user, sealed to one Worker (LMXS).
+type WorkerSealedAccountKey struct {
+	WorkerID      string
+	Epoch         uint32
+	SealedKeyring []byte
 }
 
 // LayoutNode represents one row of layout_nodes (LEAF, SPLIT, or GRID).
@@ -1040,14 +1089,6 @@ type ListRegistrationKeysAdminParams struct {
 	IDPrefix       string // When non-empty, matches by exact id (full length) or primary-key prefix range ordered by id ASC.
 }
 
-type WorkspaceCreationRequest struct {
-	OwnerUserID   userid.UserID
-	RequestID     string
-	WorkspaceID   string
-	SectionID     string
-	OriginalTitle string
-}
-
 type PinReservation struct {
 	OwnerUserID userid.UserID
 	WorkerID    string
@@ -1058,7 +1099,8 @@ type PinReservation struct {
 type CreateWorkspaceParams struct {
 	ID          string
 	OwnerUserID userid.UserID
-	Title       string
+	SealedMeta  []byte
+	Pinned      bool
 	RootNodeID  string
 }
 
@@ -1067,10 +1109,29 @@ type ListAccessibleWorkspacesParams struct {
 	IDPrefix string // When non-empty, matches by exact id (full length) or primary-key prefix range ordered by id ASC.
 }
 
-type RenameWorkspaceParams struct {
+type ListArchivedWorkspacesParams struct {
+	UserID     userid.UserID
+	IDPrefix   string // As in ListAccessibleWorkspacesParams.
+	PageParams        // Keyset on (section position, id), both ascending; see EncodeRankCursor.
+}
+
+type UpdateWorkspaceMetaParams struct {
+	ID               string
+	OwnerUserID      userid.UserID
+	SealedMeta       []byte
+	ExpectedRevision uint64
+}
+
+type SetWorkspacePinnedParams struct {
 	ID          string
 	OwnerUserID userid.UserID
-	Title       string
+	Pinned      bool
+}
+
+type AdvanceAccountKeyHeadParams struct {
+	Head                   AccountKeyHead // The new head. RotationRequired is ignored: an advance clears it.
+	ExpectedEpoch          uint32
+	ExpectedKeyFingerprint string
 }
 
 type SoftDeleteWorkspaceParams struct {

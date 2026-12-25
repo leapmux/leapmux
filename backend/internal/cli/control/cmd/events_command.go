@@ -251,6 +251,9 @@ func runEvents(inv *cli.Invocation) (any, error) {
 		// workspace so tabs moved out of the workspace emit tab.moved instead
 		// of tab.closed; eventStream.inScope filters output locally.
 		hubSession: hubUserEvents(s.c, nil),
+		openTitles: func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
+			return openWorkspaceTitles(ctx, s.c, workspaces)
+		},
 		workerSource: func(workerID string) workerFeedSource {
 			return workerFeedSourceWithChannels(s.c, workerID, channels)
 		},

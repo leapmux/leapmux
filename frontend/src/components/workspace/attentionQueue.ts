@@ -1,5 +1,7 @@
+import type { PermissionPrompt } from '~/components/chat/model/controlPrompt'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
 import type { ControlRequest } from '~/stores/control.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
@@ -7,12 +9,14 @@ import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
+import { isObject } from '~/lib/jsonPick'
 import { tildifyForWorker } from '~/lib/workerPaths'
+import { workspaceTitleText } from '~/lib/workspaceTitle'
 import { repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { compactDirectoryLabel, repoKeyAndLabel, shortRepoLabel, tabGitToplevelForKey } from './branchKeys'
-import { effectiveTabDirectory, formatCheckoutLabel } from './workspaceTabTree.model'
+import { effectiveTabDirectory, NO_BRANCH_LABEL } from './workspaceTabTree.model'
 
 export type AttentionTier = 'action' | 'error' | 'ready'
 
@@ -33,10 +37,13 @@ export interface AttentionItem {
   timestamp: number
   /** False for Tier 1 (pinned until answered/canceled); true for Tiers 2 & 3. */
   dismissable: boolean
+  /** The request that the entry shows (Tier 1 only). An agent can wait for more than one. */
+  request?: ControlRequest | undefined
 }
 
 export interface BuildAttentionQueueOptions {
   workspaces: readonly Workspace[]
+  titleOf: WorkspaceTitleFn
   isWorkspaceArchived: (workspaceId: string) => boolean
   getTabsForWorkspace: (workspaceId: string) => readonly Tab[]
   getControlRequests: (agentId: string) => readonly ControlRequest[]
@@ -48,6 +55,8 @@ export interface BuildAttentionQueueOptions {
   isTabVisible?: (tab: Tab) => boolean
   /** Reactive optimistic local pending ack sequence for `tab` (`0` when none). */
   getPendingAckSeq?: (tab: Tab) => number
+  /** Epoch milliseconds. A tab whose snooze ends after this time has no entry. */
+  now?: number
 }
 
 const TIER_RANK: Record<AttentionTier, number> = {
@@ -82,6 +91,26 @@ function requestReasonLabel(request: ControlRequest): string {
   }
 }
 
+/** The arguments that hold the file or the folder of a call, in the order of preference. */
+const PATH_ARGUMENTS = ['file_path', 'filePath', 'notebook_path', 'path', 'fileName', 'directory']
+
+/**
+ * What a permission prompt is about, on as few lines as possible: the command, the path, or the
+ * text that the agent asks to approve. Empty when the prompt states none of them.
+ */
+export function permissionSubject(permission: PermissionPrompt): string {
+  const command = permission.command?.trim()
+  if (command)
+    return command
+  const { input } = permission
+  const path = isObject(input)
+    ? PATH_ARGUMENTS.map(key => input[key]).find(value => typeof value === 'string' && value.trim() !== '')
+    : undefined
+  return typeof path === 'string'
+    ? path.trim()
+    : permission.text?.trim() ?? ''
+}
+
 function findParentTab(tab: Tab, tabById: ReadonlyMap<string, Tab>): Tab | undefined {
   if (tab.parentTabId)
     return tabById.get(tab.parentTabId)
@@ -94,6 +123,11 @@ function findParentTab(tab: Tab, tabById: ReadonlyMap<string, Tab>): Tab | undef
     }
   }
   return undefined
+}
+
+/** The workspace and its place. A title that already says the repository or the branch shows it once. */
+function subtitleOf(...parts: string[]): string {
+  return [...new Set(parts)].join(' · ')
 }
 
 function buildSubtitle(
@@ -114,7 +148,7 @@ function buildSubtitle(
     const shortRepo = repo
       ? shortRepoLabel(repo.label)
       : toplevel
-    return `${workspaceTitle} · ${formatCheckoutLabel(shortRepo, git.branchLabel || null)}`
+    return subtitleOf(workspaceTitle, shortRepo, git.branchLabel || NO_BRANCH_LABEL)
   }
 
   const dir = effectiveTabDirectory(tab)
@@ -122,7 +156,7 @@ function buildSubtitle(
     const info = tab.workerId
       ? (workerInfoFn?.(tab.workerId) ?? null)
       : null
-    return `${workspaceTitle} · ${compactDirectoryLabel(tildifyForWorker(dir, info))}`
+    return subtitleOf(workspaceTitle, compactDirectoryLabel(tildifyForWorker(dir, info)))
   }
 
   return workspaceTitle
@@ -156,6 +190,7 @@ interface ClassifiedAttention {
   pendingCount: number
   timestamp: number
   dismissable: boolean
+  request?: ControlRequest
 }
 
 function classifyAttentionTab(
@@ -163,6 +198,10 @@ function classifyAttentionTab(
   key: string,
   opts: BuildAttentionQueueOptions,
 ): ClassifiedAttention | null {
+  // A new event ends a snooze, so the entry of a new request shows at once.
+  if (Number(tab.attentionSnoozedUntilMs ?? 0n) > (opts.now ?? Number.POSITIVE_INFINITY))
+    return null
+
   // Tier 1: pending control requests (includes children & native subagents, never hidden by visibility).
   if (isAgentTab(tab)) {
     const requests = opts.getControlRequests(tab.id)
@@ -180,6 +219,7 @@ function classifyAttentionTab(
           ? 0
           : oldestAt,
         dismissable: false,
+        request: head,
       }
     }
   }
@@ -263,7 +303,7 @@ export function buildAttentionQueue(opts: BuildAttentionQueueOptions): Attention
   for (const ws of opts.workspaces) {
     if (opts.isWorkspaceArchived(ws.id))
       continue
-    const workspaceTitle = ws.title || 'Workspace'
+    const workspaceTitle = workspaceTitleText(opts.titleOf(ws)) || 'Workspace'
     const tabs = opts.getTabsForWorkspace(ws.id)
     const tabById = new Map<string, Tab>()
     for (const tab of tabs)

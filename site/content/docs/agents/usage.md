@@ -54,7 +54,7 @@ The chart splits the tokens into five parts:
 
 **Cache read** is usually the largest part. Click it below the chart to hide it and to see the other parts better.
 
-Below the chart, **Cache hit rate** and four more totals follow. The **Breakdown** table lists the same tokens for each model, machine, or project folder, and a calendar shows the last eight weeks.
+Below the chart, **Cache hit rate** and four more totals follow. The **Breakdown** table lists the same tokens for each model, machine, or working folder, and a calendar shows the last eight weeks.
 
 ## Look into one conversation
 

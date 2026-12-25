@@ -3,7 +3,7 @@ title: "Chiffrement et données"
 description: "Les données stockées sur le Hub, sur un Worker et dans le navigateur, ce que LeapMux chiffre, la protection du fichier de clés et le renouvellement des clés."
 type: docs
 weight: 4
-source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
+source_blob: 56e702d90b7cf4c5f240bf2d46e80640b962b414
 ---
 
 Cette page répertorie les données que LeapMux stocke sur un disque, indique comment chaque élément est protégé et montre comment changer les clés d’un Hub. Pour les données qui transitent par le Hub, consultez la page [Modèle de confiance](/docs/security/trust-model/).
@@ -18,12 +18,19 @@ Le Hub stocke ses données dans une seule base de données. Par défaut, il s’
 
 - Hachages des mots de passe, clés publiques des clés d’accès et préférences des comptes
 - Adresse IP et navigateur de chaque session
-- Titres des espaces de travail et historique des modifications de la disposition
+- Historique des modifications de la disposition
 - Fournisseurs d’identité avec leurs secrets client, et applications enregistrées
 - Noms et autorisations des identifiants d’application
 - Tous les paramètres du Hub
 
 Le Hub hache les mots de passe avec Argon2id avant de chiffrer leur hachage.
+
+**Données chiffrées par vos appareils,** que le Hub ne peut donc pas déchiffrer, même avec `encryption.key` :
+
+- Titres de vos espaces de travail
+- Clé de ces titres, avec une copie pour chacun de vos Workers. Seul le Worker concerné peut déchiffrer sa copie.
+
+La section [Comment LeapMux protège les titres des espaces de travail](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) indique les limites de ce chiffrement.
 
 **Données stockées uniquement sous forme de condensat,** afin que personne ne puisse retrouver le secret. Le condensat est un HMAC-SHA256 calculé avec le pepper de `encryption.key` :
 
@@ -45,7 +52,7 @@ Deux secrets à usage unique ont un condensat sans pepper (SHA-256) : le lien d
 
 | Données | Fichier | Protection |
 | --- | --- | --- |
-| Conversations, sortie des terminaux, artefacts, enregistrements des worktrees, données d’utilisation et liste des machines SSH | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
+| Conversations, sortie des terminaux, artefacts, enregistrements des worktrees, données d’utilisation, liste des machines SSH et clé des titres de vos espaces de travail | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
 | La clé du Worker et ses identifiants d’accès au Hub | `credentials.json` dans le répertoire de données | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
 | Les mêmes secrets, tant qu’un enregistrement n’est pas terminé | `pending-registration.json` dans le répertoire d’état | Non chiffrés, mode `0600`. LeapMux supprime le fichier lorsque l’enregistrement est terminé ou lorsque le Hub refuse l’enregistrement. |
 
@@ -58,6 +65,7 @@ Une machine sur laquelle LeapMux a démarré un Worker via SSH stocke les mêmes
 | Données | Emplacement | Protection |
 | --- | --- | --- |
 | Les identifiants de connexion de la commande `leapmux` | Un fichier par Hub dans le [répertoire d’état de la commande](/docs/reference/cli-reference/) | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
+| La clé des titres de vos espaces de travail, pour la commande `leapmux` | Un fichier par Hub et par compte dans le dossier `account-keys` du même répertoire | Non chiffrée, mode `0600`. Traitez ce fichier comme un mot de passe. |
 | Les mots de passe et les phrases secrètes SSH que vous avez choisi d’enregistrer dans LeapMux Desktop | Le trousseau de mots de passe du système d’exploitation : trousseau de macOS (macOS Keychain), Gestionnaire d’identification de Windows (Windows Credential Manager) ou Secret Service sous Linux | Protégés par le système d’exploitation. Sans un tel trousseau, LeapMux n’enregistre rien. |
 | Les machines SSH que la commande `leapmux` utilise sans Hub | `ssh-hosts.json` dans le [répertoire de configuration de la commande](/docs/reference/cli-reference/) | Non chiffrées, mode `0600`. Le fichier ne contient ni clé ni mot de passe. |
 | Les paramètres de LeapMux Desktop et un index des mots de passe SSH enregistrés | Deux fichiers JSON avec le mode `0600` | Non chiffrés. Ils ne contiennent ni mot de passe ni texte d’une invite SSH. |
@@ -72,6 +80,7 @@ Votre navigateur web et LeapMux Desktop conservent des données afin que l’app
 | Messages et code que vous avez consultés | 7 jours, ou jusqu’à ce que votre session prenne fin ou qu’un autre compte se connecte |
 | Messages que vous avez rédigés sans les envoyer | 7 jours |
 | Titres des onglets, onglets fermés, brouillons de nouveaux onglets, noms des Workers, dossiers que vous avez ouverts et chiffres d’utilisation | 30 jours |
+| Clé des titres de vos espaces de travail | Jusqu’à ce que vous supprimiez de ce navigateur les données de votre compte |
 | Clés de vos Workers et paramètres de ce navigateur | 1 an |
 
 Lorsque votre session prend fin ou qu’un autre compte se connecte, LeapMux supprime les messages et le code que vous avez consultés. Les autres entrées restent en place jusqu’à la fin de leur durée de conservation. LeapMux ne peut supprimer des données que lorsqu’il est ouvert. Dans un navigateur où vous n’ouvrez plus jamais LeapMux, toutes les données sont donc conservées plus longtemps.
@@ -80,7 +89,7 @@ Lorsque votre session prend fin ou qu’un autre compte se connecte, LeapMux sup
 
 Lorsque vous choisissez **Log Out…**, LeapMux vous demande ce qu’il doit faire des données restantes. Cochez **Also delete this data from this browser** avant de quitter un ordinateur partagé. Dans LeapMux Desktop, la case à cocher est **Also delete this data from this app**.
 
-- **Ce que LeapMux supprime :** toutes les données de votre compte qui figurent dans le tableau, sauf celles de la dernière ligne. Vous ne pouvez pas récupérer un message non envoyé.
+- **Ce que LeapMux supprime :** toutes les données de votre compte qui figurent dans le tableau, sauf celles de la dernière ligne. Vous ne pouvez pas récupérer un message non envoyé. Lorsque vous vous connectez de nouveau, le navigateur obtient la clé des titres de vos espaces de travail auprès de l’un de vos Workers, ou à partir de votre [clé de récupération](/docs/preferences/account/#save-your-recovery-key).
 - **Ce qui est conservé :** les clés de vos Workers, car elles protègent votre prochaine connexion, et les paramètres de ce navigateur. Si vous avez épinglé ou désépinglé un checkout et que le Hub n’a pas encore confirmé cette modification, elle est aussi conservée. Les données des autres comptes et des autres Hubs ne changent pas.
 - **Les autres onglets de votre navigateur :** tous les autres onglets de ce navigateur ouverts avec le même compte se déconnectent et suppriment leurs données eux aussi.
 - **Si la suppression échoue :** LeapMux vous déconnecte tout de même, et un message indique que les données sont toujours présentes.
@@ -89,7 +98,7 @@ Avec **Don't ask again**, LeapMux applique votre choix à toutes les déconnexio
 
 LeapMux vous pose la question uniquement lorsque vous choisissez de vous déconnecter. Lorsqu’une session expire, ou que vous y mettez fin depuis un autre appareil, LeapMux supprime uniquement les messages et le code que vous avez consultés.
 
-Pour supprimer aussi les clés et les paramètres, effacez les données de site du Hub dans le navigateur. Pour LeapMux Desktop, supprimez les dossiers de sa fenêtre, que répertorie la section [Désinstaller](/docs/getting-started/installation/#remove).
+Pour supprimer aussi les clés de vos Workers et les paramètres, effacez les données de site du Hub dans le navigateur. Pour LeapMux Desktop, supprimez les dossiers de sa fenêtre, que répertorie la section [Désinstaller](/docs/getting-started/installation/#remove).
 
 ## Le fichier de clés du Hub {#the-key-file-of-the-hub}
 

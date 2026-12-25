@@ -107,7 +107,7 @@ export function exportUsageOverviewToCsv(
     'provider',
     'account',
     'model',
-    'workspace',
+    'folder',
     'source_origin',
     'uncached_input_tokens',
     'cache_read_tokens',
@@ -182,7 +182,7 @@ export function exportUsageSessionsToCsv(
     'session_id',
     'title',
     'model',
-    'workspace',
+    'folder',
     'source_origin',
     'is_live_tab',
     'turn_count',
@@ -242,7 +242,7 @@ export function exportUsageSessionsToCsv(
 }
 
 const REDACTED_VALUE = '[redacted]'
-const REDACTED_WORKSPACE = '[redacted workspace]'
+const REDACTED_WORKSPACE = '[redacted folder]'
 
 const PII_STRING_KEYS = new Set([
   'workspaceHint',

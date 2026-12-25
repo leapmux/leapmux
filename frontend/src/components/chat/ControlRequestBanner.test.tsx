@@ -6,13 +6,14 @@ import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent } from '~/api/workerRpc'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
 import { DialogAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentControlRequestSchema, AgentProvider, ControlResponseState, ListControlRequestsResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as clipboard from '~/lib/clipboard'
+import { endFocusRequest, requestPromptFocus, wantsPromptFocus } from '~/stores/focusRequest.store'
 import { ControlRequestActions, ControlRequestContent } from '~/test-support/controlRequestBanner'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -898,6 +899,41 @@ describe('interrupting a turn that is waiting on an answer', () => {
 // offscreen description is the only route to a screen-reader user there. The
 // parity census read the disabled submit as "the options are the only answer"
 // and reported the typed answer as unreachable; the reason now says otherwise.
+describe('the focus on a prompt that the palette opened', () => {
+  afterEach(() => {
+    endFocusRequest()
+    vi.restoreAllMocks()
+  })
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+  const show = () => render(() => <ControlRequestContent request={questionRequest()} answerState={createControlAnswerState()} />)
+
+  it('goes to the prompt itself and not to an answer', async () => {
+    requestPromptFocus('a1')
+    show()
+    await frame()
+    expect(screen.getByTestId('control-banner')).toHaveFocus()
+  })
+
+  // A modal dialog makes the prompt inert, and it gives the focus back to the place of before.
+  it('ends behind a dialog, so the prompt takes no focus later', async () => {
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {})
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList)
+    requestPromptFocus('a1')
+    show()
+    await frame()
+    expect(wantsPromptFocus('a1')).toBe(false)
+  })
+
+  it('waits while the tab of the prompt is hidden', async () => {
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {})
+    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([] as unknown as DOMRectList)
+    requestPromptFocus('a1')
+    show()
+    await frame()
+    expect(wantsPromptFocus('a1')).toBe(true)
+  })
+})
+
 it('describes what the disabled submit waits for, and drops the description once answered', () => {
   const request = questionRequest()
   const answerState = createControlAnswerState()

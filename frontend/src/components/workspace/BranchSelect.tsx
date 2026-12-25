@@ -2,6 +2,7 @@ import type { Accessor, Component } from 'solid-js'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { SelectMenu } from '~/components/common/SelectMenu'
+import { branchRef } from '~/lib/gitRefs'
 
 /**
  * Walk `branches` once, separating local from remote entries. Exported
@@ -31,12 +32,6 @@ export function remoteCheckoutChoices(remote: readonly GitBranchEntry[], localNa
   return remote.filter(branch => branch.checkoutBranch
     && !localNames.has(branch.name)
     && !localNames.has(branch.checkoutBranch))
-}
-
-function branchRef(branch: GitBranchEntry): string {
-  return branch.isRemote
-    ? `refs/remotes/${branch.name}`
-    : `refs/heads/${branch.name}`
 }
 
 export function createCheckoutSelection(groups: Accessor<ReturnType<typeof partitionBranches>>) {

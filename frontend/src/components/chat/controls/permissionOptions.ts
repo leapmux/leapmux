@@ -241,7 +241,7 @@ export function decisionLabel(
 /** The pill label of each scope that a plugin states. The widest scope reads Always. */
 const SCOPE_LABELS: Record<PermissionScope, string> = {
   session: 'Session',
-  workspace: 'Workspace',
+  workspace: 'Folder',
   project: 'Project',
   user: 'Always',
 }

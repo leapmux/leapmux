@@ -3,7 +3,7 @@ title: "Gerenciar Workers"
 description: "Registre um Worker do LeapMux com um script, proteja os arquivos dele, mova-o ou remova-o, controle as conexões SSH e liste todos os Workers como administrador."
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
 ---
 
 Esta página se destina a quem opera um Hub ou prepara máquinas com um script. Ela explica como registrar uma máquina a partir de um script, quais arquivos um Worker mantém, como mover ou remover um Worker e o que um administrador pode ver.
@@ -82,12 +82,17 @@ O `deregister` precisa conseguir acessar o Hub antigo. Se o Hub antigo não exis
 Quando você cancela o registro de um Worker, o Hub encerra tudo o que está em execução nele e revoga o acesso dele imediatamente. Não é possível desfazer essa ação. O arquivo `worker.db` permanece na máquina.
 
 - **No aplicativo:** Abra o menu do Worker na seção **Workers** e selecione **Deregister…**.
+- **Na linha de comando,** para um dos seus Workers: Rode `leapmux worker deregister <worker>`.
 - **Na máquina:** Rode `leapmux daemon worker stop` e, em seguida, `leapmux daemon worker deregister`.
 - **Como administrador,** para o Worker de qualquer usuário: Rode `leapmux admin worker deregister <worker>`.
 
 Um Worker que está online exclui o próprio registro e é encerrado. Um Worker que está offline faz o mesmo na próxima conexão, se ele se conectar em até sete dias. Depois disso, o Hub não o conhece mais, e o Worker [continua tentando se conectar](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) até que você o pare.
 
 Para remover também o serviço em segundo plano, rode `leapmux daemon worker disable` na máquina.
+
+O Worker removido ainda conhece a [chave dos títulos](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) dos seus workspaces. Por isso, o aplicativo, `leapmux worker deregister` e `leapmux ssh remove` criam uma nova chave dos títulos depois da remoção. Os outros dois comandos não têm a chave dos títulos. Quando um desses comandos é usado, o aplicativo cria uma nova chave dos títulos na próxima vez que o proprietário do Worker abrir o aplicativo.
+
+Mesmo quando um comando informa que a chave dos títulos não mudou, o LeapMux já removeu o Worker. Importe a sua Recovery Key com `leapmux workspace recovery-key import <file>` ou abra o aplicativo em um dispositivo que mostra os seus títulos. As duas opções criam a nova chave dos títulos.
 
 Dois tipos de Worker são exceções:
 

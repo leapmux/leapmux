@@ -271,6 +271,35 @@ describe('checkWire', () => {
     )
   })
 
+  it('rejects two sealed formats with one magic or one label', () => {
+    expectContractError(
+      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, magic: WIRE.hybridSeal.magic } }),
+      'magic must differ',
+    )
+    expectContractError(
+      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, fingerprintLabel: WIRE.metadataSeal.subkeyLabel } }),
+      'must be distinct',
+    )
+  })
+
+  it('rejects an envelope limit that holds no payload', () => {
+    expectContractError(
+      () => checkWire({ ...WIRE, hybridSeal: { ...WIRE.hybridSeal, maxEnvelopeBytes: 1722 } }),
+      'hybridSeal.maxEnvelopeBytes must be larger than the 1722 bytes',
+    )
+    expectContractError(
+      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, workspaceMetaEnvelopeSizes: [53, 256] } }),
+      'must be larger than the 53 bytes',
+    )
+  })
+
+  it('rejects envelope sizes that do not ascend', () => {
+    expectContractError(
+      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, workspaceMetaEnvelopeSizes: [512, 256, 1024] } }),
+      'must ascend',
+    )
+  })
+
   it('rejects a name-table key flattenWire does not provide', () => {
     // A table key that is absent from the flat object emits `undefined`.
     // The coverage check returns a ContractError that identifies the key.
@@ -802,6 +831,20 @@ describe('emitters', () => {
     expect(ts).toContain('export const AEAD_TAG_SIZE = 16 as const')
   })
 
+  it('emits the sealed formats for both languages', () => {
+    const go = emitGoWire(WIRE, deriveWire(WIRE))
+    expect(go).toContain('HybridSealMagic            = "LMXS"')
+    expect(go).toContain('HybridSealMaxEnvelopeBytes = 65536')
+    expect(go).toContain('MetadataSealMagic            = "LMXM"')
+    expect(go).toContain('MetadataSealKeySize          = 32')
+    expect(go).toContain('var WorkspaceMetaEnvelopeSizes = [...]int{256, 512, 1024}')
+    const ts = emitTsWire(WIRE, deriveWire(WIRE))
+    expect(ts).toContain('export const HYBRID_SEAL_KDF_LABEL = "leapmux-hybrid-seal-v1" as const')
+    expect(ts).toContain('export const METADATA_SEAL_NONCE_SIZE = 24 as const')
+    expect(ts).toContain('export const METADATA_SEAL_FINGERPRINT_LABEL = "leapmux-kmeta-fp-v1" as const')
+    expect(ts).toContain('export const WORKSPACE_META_ENVELOPE_SIZES = [256,512,1024] as const')
+  })
+
   it('emits every Tauri event the shell and webview spell, including the log and menu events', () => {
     // Both sides once stated `sidecar:log` and the two menu events manually.
     // A change on one side could disable a listener. Both emitters now use
@@ -835,7 +878,8 @@ describe('emitters', () => {
     expect(go).toContain('SessionKeyMaxAge      = time.Duration(3600000) * time.Millisecond')
     // This output must remain a constant. desktop/go/frame.go uses the channel
     // limits in the constant expression for maxFrameSize.
-    expect(go).not.toContain('var ')
+    // The one variable is the array of envelope sizes, because Go has no constant array.
+    expect(go.match(/^var \w+/gm)).toEqual(['var WorkspaceMetaEnvelopeSizes'])
   })
 
   it('emits the Hub session-cookie names to Go and TS', () => {
@@ -2311,7 +2355,6 @@ describe('generate', () => {
       'backend/generated/contracts/user-settings.go',
       'backend/generated/contracts/validate.go',
       'backend/generated/contracts/wire.go',
-      'backend/generated/contracts/word-slugs.go',
       'backend/generated/contracts/worker-vocab.go',
       'backend/generated/contracts/workspace-trust.go',
       'backend/generated/contracts/zcode-protocol.go',

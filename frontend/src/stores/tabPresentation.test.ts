@@ -18,6 +18,7 @@ describe('tab presentation', () => {
     ['staged', 3],
     ['unified-diff', 4],
     ['split-diff', 5],
+    ['merge-base', 6],
   ] as const)('round-trips file view mode %s as %i', (mode, value) => {
     expect(encodeFileViewMode(mode)).toBe(value)
     expect(decodeFileViewMode(value)).toBe(mode)
@@ -41,7 +42,7 @@ describe('tab presentation', () => {
     undefined,
     0,
     -1,
-    6,
+    7,
     Number.MAX_SAFE_INTEGER,
     1.5,
     Number.NaN,
@@ -53,6 +54,8 @@ describe('tab presentation', () => {
   it.each([
     ['head-vs-working', 1],
     ['head-vs-staged', 2],
+    ['merge-base-vs-working', 3],
+    ['merge-base-vs-head', 4],
   ] as const)('round-trips diff base %s as %i', (base, value) => {
     expect(encodeFileDiffBase(base)).toBe(value)
     expect(decodeFileDiffBase(value)).toBe(base)
@@ -62,7 +65,7 @@ describe('tab presentation', () => {
     undefined,
     0,
     -1,
-    3,
+    5,
     Number.MAX_SAFE_INTEGER,
     1.5,
     Number.NaN,
@@ -87,6 +90,7 @@ describe('presentation enum coverage', () => {
       'staged',
       'unified-diff',
       'split-diff',
+      'merge-base',
     ] as const).map(encodeFileViewMode)
     const declared = Object.values(TabFileViewMode).filter(value => typeof value === 'number' && value !== 0)
     expect(new Set(mapped).size).toBe(mapped.length)
@@ -94,7 +98,7 @@ describe('presentation enum coverage', () => {
   })
 
   it('maps every nonzero diff base enum exactly once', () => {
-    const mapped = (['head-vs-working', 'head-vs-staged'] as const).map(encodeFileDiffBase)
+    const mapped = (['head-vs-working', 'head-vs-staged', 'merge-base-vs-working', 'merge-base-vs-head'] as const).map(encodeFileDiffBase)
     const declared = Object.values(TabFileDiffBase).filter(value => typeof value === 'number' && value !== 0)
     expect(new Set(mapped).size).toBe(mapped.length)
     expect(mapped.toSorted()).toEqual(declared.toSorted())

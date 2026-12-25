@@ -3,7 +3,7 @@ title: "权限与审批"
 description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
@@ -61,6 +61,16 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 在这些按钮旁边，许多审批请求还会显示减号、**Smart** 和 **Bypass**。**Smart** 和 **Bypass** 会在您批准的同时更改会话的模式。减号（**Unchanged**）保持模式不变。
 
 如果智能体没有提供拒绝操作的方式，LeapMux 会显示 **Cancel**。点击它会拒绝该操作并结束轮次。
+
+### 在侧边栏中回应 {#answer-from-the-sidebar}
+
+[**Workspaces** 下方的列表](/docs/workspace/attention/)会显示所有智能体的审批请求，每个请求都附有相应的命令或文件。您无需打开标签页。
+
+- **Allow** 只允许这一次操作，绝不会授予有效期更长的批准。
+- 点击 **Allow** 旁的箭头可以打开菜单，其中有 **Allow and Use Smart Permissions** 和 **Allow and Use Bypass Permissions**。两者都会先允许该操作，再更改会话的模式。菜单只显示智能体支持且当前未使用的模式。
+- **Deny** 会拒绝该操作。如果拒绝该操作的同时也会结束轮次，该按钮会显示为 **Cancel**。
+
+如果审批请求没有提供相应的回应方式，或者必须阅读完整的审批请求才能作出选择，对应的按钮会被禁用。此时，请点击该条目，然后在聊天中回应。
 
 ## 回答问题 {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+如需允许某个操作，并随后更改会话的模式，请添加预设：
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 智能体不能批准自己的请求，也不能更改自己的权限。它打开的终端或智能体也不能代它执行这些操作。但是，对于其他智能体，它可以执行这两种操作，只有打开它的那个智能体除外。它还可以打开权限比自己更大的智能体，[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)介绍了如何拒绝这一操作。对于问题和机密信息，请使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。该命令会在隐藏输入内容的提示符处要求输入机密信息，并拒绝直接写在命令中的机密信息。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
 - **开启 Clear Context 后，LeapMux 不发送您的批准：**\ LeapMux 无法读取智能体的计划。如果以新的上下文开始工作，其中不会包含该计划。请关闭 **Clear Context**，然后重新批准计划。
 - **没有 Smart permissions：**\ 您的智能体不提供该选项，或者您的账户或其管理员不允许使用。
-- **智能体没有继续，也看不到审批请求：**\ 可能有另一个智能体或子智能体在等待您。侧边栏会显示哪个标签页需要您处理。请参阅[管理工作空间](/docs/workspace/workspaces/)。
+- **智能体没有继续，也看不到审批请求：**\ 可能有另一个智能体或子智能体在等待您。侧边栏会列出需要您处理的标签页。请参阅[需要您处理的标签页](/docs/workspace/attention/)。
 - **macOS 请求访问某个文件夹：**\ 该请求来自 macOS，而不是智能体。[安装 LeapMux](/docs/getting-started/installation/) 介绍了如何只授权一次。
 
 ## 相关页面 {#related}

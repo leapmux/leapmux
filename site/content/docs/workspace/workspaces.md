@@ -1,13 +1,13 @@
 ---
 title: "Workspaces"
-description: "Create a workspace, find the tab that needs you, pin a repository, archive or delete old work, and use one workspace on several devices."
+description: "Create a workspace, find a tab in the sidebar, pin work and folders, archive or delete old work, and use one workspace on several devices."
 type: docs
 weight: 1
 ---
 
-A **workspace** holds the tabs of one piece of work, such as a feature or a bug fix. This page shows how to create a workspace, how to find a tab in it, and how to put old work away.
+A **workspace** holds the tabs of one piece of work, such as a feature or a bug fix. Its tabs can use any folder on any of your machines. This page shows how to create a workspace, how to find a tab in it, and how to put old work away.
 
-You look at one workspace at a time. The agents and terminals of your other workspaces continue to run. A workspace belongs to your account, and you cannot share it with another person.
+You look at one workspace at a time. The agents and terminals of your other workspaces continue to run. A workspace belongs to your account, and you cannot share it with another person. Only your devices and your Workers have the key of its title. [Trust Model](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) states what this protects.
 
 ## Create a workspace
 
@@ -15,19 +15,28 @@ You look at one workspace at a time. The agents and terminals of your other work
 Start a workspace in a repository that you already use: open the `⋯` menu of Workspaces and choose the repository under New Workspace In.
 {{< /tip-of-the-day >}}
 
-1. Open the **`⋯`** menu beside **Workspaces** in the left sidebar.
-2. Choose **New Workspace…**, or press `⌥⌘N` / `Ctrl+Alt+N`.
-3. Keep the suggested title, or type your own. The [Hub](/docs/getting-started/how-it-works/) can read the title, so do not put a secret or a private path in it.
-4. Click **Create**.
+You start a workspace with its first tab. LeapMux creates the workspace when that tab opens.
 
-The new workspace opens and shows the launcher. This is the form in which you [open the first tab](/docs/workspace/open-a-tab/).
+1. Click **New Workspace** (**+**) beside **In Progress** in the left sidebar, or press `⌥⌘N` / `Ctrl+Alt+N`. The launcher opens under the heading **Start Working**. The launcher is the form that opens a tab.
+2. Choose the machine and the folder, and [open the first tab](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, four repositories under New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All, and Locate Active Tab" caption="The menu beside Workspaces." >}}
+{{< screenshot src="workspace-launcher" alt="The launcher under the heading Start Working, with the buttons for the machine, the folder, and Scratch, a message for the agent, and a note that the first tab opens in a new workspace" caption="The first tab opens in a new workspace." >}}
 
-There are two shorter ways:
+The new workspace opens, and the sidebar shows its title. LeapMux takes the title from the first of these that exists:
 
-- **From the launcher:** When you have no open workspace, LeapMux shows the launcher under the heading **Start a Workspace**. Open a tab there. LeapMux creates the workspace and gives it a title of three random words.
-- **In a repository:** Choose a repository under **New Workspace In** in the same menu, and click **Create**. The launcher then starts in that folder, with the [Git mode](/docs/workspace/worktrees-and-branches/#the-five-git-modes) that you used there last. The menu lists up to eight repositories that your open tabs use.
+1. The start of your message to the agent.
+2. The first command of a terminal.
+3. The branch of a new worktree.
+4. The name of the folder.
+
+To change the title, double-click it. If you go to another workspace before you open the tab, LeapMux creates no workspace. It keeps the text that you typed in the launcher.
+
+The **`⋯`** menu beside **Workspaces** has more ways to start:
+
+- **In a repository:** Choose a repository under **New Workspace In**. The launcher then starts in that folder, with the [Git mode](/docs/workspace/worktrees-and-branches/#the-five-git-modes) that you used there last. The menu lists up to eight repositories that your open tabs use.
+- **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The icon of a box beside **In Progress** does the same as **New Scratch Agent**.
+
+{{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, four repositories under New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All, and Locate Active Tab" caption="The menu beside Workspaces." >}}
 
 ## Find your way in the sidebar
 
@@ -35,11 +44,14 @@ There are two shorter ways:
 Click the crosshair beside Workspaces to show the current tab in the sidebar, even when its group is closed.
 {{< /tip-of-the-day >}}
 
-Below each workspace, the sidebar groups the tabs by location:
+The sidebar shows your pinned workspaces under **Pinned**, and the others under **In Progress**. Below each workspace, it groups the tabs by location:
 
 - A **checkout** is one working copy of a repository. Its row shows the repository and the branch, such as `payments-api · main`.
 - A **folder** without Git shows its path.
+- A **scratch folder** shows `Scratch` and the name of its machine.
 - **Viewers** holds the tabs that belong to no folder, such as an image.
+
+Many workspaces have only one location. The row of the workspace then shows the location also, such as `Fix the login · fix-login`, and the tabs follow directly below. When the location has the same text as the title, the row shows it once.
 
 {{< screenshot src="sidebar-workspaces" alt="Left sidebar with three workspaces, one of them open with three checkouts and their tabs, the Archived section, two Workers, and the Usage section" caption="Each workspace lists its tabs below the repository and the branch that they use." >}}
 
@@ -49,34 +61,18 @@ A check mark shows the tab that you look at. The number at the end of a workspac
 | --- | --- |
 | Go to a workspace | Click its title |
 | Go to a tab in any workspace | Click the tab |
+| Find a workspace or a tab by its name | Open the [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) with `⇧⌘P` / `Ctrl+Shift+P` |
 | Show the current tab in the sidebar | Click the crosshair beside **Workspaces** |
 | Show another tab of the tab bar in the sidebar | Right-click the tab, and choose **Locate in Sidebar** |
 | Rename a workspace | Double-click its title |
+| Keep a workspace at the top | Choose **Pin Workspace** in its menu |
 | Open the menu of a row | Click **`⋯`**, or right-click the row |
 | Hide the workspaces that you do not need now | Choose **Filter Workspaces** in the menu of **Workspaces**, and type a part of the title |
 | Change the order | Choose **Sort By** in the menu of **Workspaces** |
 
-To put the workspaces in your own order, keep **Sort By → Manual** and drag a row. You cannot drag a row to another position while a filter or another sort order is active.
+The list below the **Workspaces** heading holds the [tabs that need you](/docs/workspace/attention/), from every workspace.
 
-## See which tabs need you
-
-{{< tip-of-the-day >}}
-Press [[cmd:app.nextAttentionTab]] to go to the next tab that needs you, in any workspace.
-{{< /tip-of-the-day >}}
-
-LeapMux shows a list of updates below the **Workspaces** heading. It covers all your workspaces that are not archived, with the most urgent items first:
-
-1. Agents that wait for a permission, an answer, or the approval of a plan.
-2. Errors, and terminals that ended.
-3. Completed turns, and new activity in terminals. A turn is the work of an agent from your message to its last reply.
-
-Click an item to go to its tab, or press `⇧⌘A` / `Ctrl+Shift+A` for the next one. The list shows two items. Click **Show N More** to see the rest.
-
-A request stays in the list until you answer it or the agent cancels it. To remove another item, click **×**. When the list has more than two items, **Clear Done** removes all items of the third group.
-
-The list does not show an error or an update of a tab that is on your screen. It also does not show the completed turns of a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab).
-
-Click the bell beside **Workspaces** to hide or show the list. The bell disappears when the list is empty. A crossed-out bell means that the turn-end sound is off.
+To put the workspaces in your own order, keep **Sort By → Manual** and drag a row. You cannot drag a row to another position while a filter or another sort order is active. A pinned workspace stays above the others.
 
 ## Pin a repository or a folder
 
@@ -99,9 +95,16 @@ The menu of a pinned checkout has these commands:
 
 A pinned checkout stays pinned when you switch its branch. A pin does not give your agents access to the folder.
 
-You can also pin a repository when you create a workspace for it. Select **Pin this checkout** in the dialog.
+## Move a checkout to its own workspace
 
-{{< screenshot src="new-workspace-dialog" alt="New Workspace dialog with the title Rate limit middleware, the path of a repository, and the checkbox Pin this checkout" caption="The dialog shows the path and the pin only when you chose a repository in the menu." >}}
+Give a checkout its own workspace when one workspace holds two pieces of work. Open the **`⋯`** menu of the checkout in the sidebar, and choose one of these:
+
+- **Move Checkout to New Workspace** moves all tabs of the checkout to a new workspace and opens it. The title is the branch, or the name of the repository folder when the checkout is on the default branch or on no branch.
+- **Archive Checkout Tabs…** moves the tabs too, and then archives the new workspace. The agents and terminals in these tabs stop.
+
+The menu has these commands only when the workspace has tabs in another location also. If LeapMux cannot move a tab, a message says how many tabs did not move. The new workspace then opens, and LeapMux does not archive it.
+
+On the command line, `leapmux workspace move-checkout <workspace> <path>` moves the tabs of a checkout. Add `--archive` to archive the new workspace.
 
 ## Archive or delete a workspace
 
@@ -115,7 +118,7 @@ Archive a workspace when you want to keep its transcripts. Delete it when you do
 | --- | --- | --- |
 | Running agents and terminals | Stop | Stop |
 | Tabs, transcripts, and layout | Stay, read-only | Gone |
-| Files, branches, and worktrees | Stay on disk | Stay on disk |
+| Files, branches, and worktrees | Stay on disk | Stay on disk, except a scratch folder that you choose to delete |
 | Way back | **Unarchive** | None |
 
 {{< callout type="warning" >}}
@@ -125,6 +128,8 @@ You cannot undo the deletion of a workspace.
 1. Open the **`⋯`** menu of the workspace.
 2. Choose **Archive** or **Delete**.
 3. Confirm the dialog.
+
+When you delete a workspace that uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project), the dialog has a checkbox that deletes the folder also. This deletes every file in the folder, and you cannot undo it. The checkbox is not there while the machine is offline.
 
 You can also drag the workspace onto the **Archived** section. The same dialog then opens.
 
@@ -141,7 +146,7 @@ A deleted workspace leaves its worktrees on disk. To remove them, see [Clean up 
 ## Use a workspace on several devices
 
 {{< tip-of-the-day >}}
-Open the same workspace on a second device: the tabs and the layout follow you, and only the window that you used last plays the turn-end sound.
+Open the same workspace on a second device: the tabs and the layout follow you.
 {{< /tip-of-the-day >}}
 
 You see the same workspaces in every browser and every LeapMux Desktop that signs in to the same Hub with your account. A change on one device shows on the others at once. If two devices change the same thing at the same moment, the later change stays.
@@ -155,19 +160,19 @@ You see the same workspaces in every browser and every LeapMux Desktop that sign
 
 To open the workspaces of your computer on a phone or on another computer, see [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/).
 
-LeapMux plays the turn-end sound only in the window that you used last. Each browser tab and each desktop window counts as one window, whatever workspace it shows. To keep one device quiet, do these steps on that device:
-
-1. Open **Preferences → Notifications**.
-2. Click **Account default** beside **Turn-end sound**, and choose **Override on This Device**. Without this step, your next choice applies to all your devices.
-3. Choose **None**.
+Only the window that you used last [plays the turn-end sound](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ## If something goes wrong
 
 ### LeapMux did not confirm the new workspace
 
-The connection to the Hub can fail while LeapMux creates a workspace. The workspace can exist although the dialog shows an error. Click **Retry Same Creation**. LeapMux sends the same request again, so you do not get a second workspace.
+The connection to the Hub can fail while LeapMux creates a workspace. The launcher then shows the error and keeps your text. Start the tab again. When the workspace exists already, LeapMux uses it, so you do not get a second one.
 
 If the workspace opens without a layout, click **Retry Load**.
+
+### A row shows "Locked workspace"
+
+This device does not have the key that opens the title. You can still open the workspace and use its tabs. [A device cannot read the titles](/docs/preferences/account/#a-device-cannot-read-the-titles) shows how to get the key.
 
 ### A pinned location shows a warning
 

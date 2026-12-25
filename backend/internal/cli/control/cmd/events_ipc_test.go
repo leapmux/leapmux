@@ -527,7 +527,7 @@ func TestEventsOverIPC_WatchesTheWorkspaceThatItSelects(t *testing.T) {
 	ev := run.next(t, ctx)
 	assert.Equal(t, []string{kindAgentTurnEnd, "ag-1"}, []string{ev.Kind, ev.TabID}, "a tab of another workspace is not emitted")
 
-	hub.send(workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-2", Title: "ws-2"}))
+	hub.send(workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("ws-2")}))
 	deleted := run.next(t, ctx)
 	assert.Equal(t, []string{kindWorkspaceDeleted, "ws-1"}, []string{deleted.Kind, deleted.WorkspaceID})
 	assert.Equal(t, cli.ExitOK, receive(t, ctx, run.code), "nothing can happen in a deleted workspace")
@@ -562,8 +562,8 @@ func TestEventsOverIPC_WatchesOnlyTheSelectedTabAcrossAMove(t *testing.T) {
 	assert.Equal(t, []string{kindTerminalBell, tm1, "ws-1"}, []string{bell.Kind, bell.TabID, bell.WorkspaceID})
 
 	hub.send(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", Title: "ws-1"},
-		&leapmuxv1.Workspace{Id: "ws-2", Title: "Unrelated change"},
+		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("ws-1")},
+		&leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Unrelated change")},
 	))
 	hub.send(layoutDeltaEvent([]string{"ws-1", "ws-2"},
 		terminalTabRecord(tm1, "ws-2", "worker-A"),

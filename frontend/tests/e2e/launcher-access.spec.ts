@@ -16,10 +16,13 @@ import { applySimulatedSafeArea } from './helpers/safeArea'
 import { readEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createEmptyWorkspaceViaUI, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openFileInDiffMode, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createEmptyWorkspace, directoryGroupRow, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openFileInDiffMode, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI, waitForAgentStatusViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, createGitRepo, initGitRepo, managedWorktreePath } from './helpers/worktree'
+
+/** The button of a workspace row, which holds the title and takes the focus. */
+const rowButton = (row: Locator) => row.getByTestId('workspace-title').locator('xpath=ancestor::button[1]')
 
 for (const colorScheme of ['dark', 'light'] as const) {
   test(`keeps IME text and controls reachable at a 320px viewport in ${colorScheme}`, async ({ page, authenticatedEmptyWorkspace, modelScript }) => {
@@ -117,41 +120,44 @@ test('creates, navigates and discards with the keyboard and leaves the original 
   await waitForActiveTabContext(page)
   // The pending group disappears when the Worker reports the directory.
   // Moving focus into that temporary row loses it before ArrowLeft.
-  await expect(workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group')).toBeVisible()
   const row = workspaceRow(page, workspaceId)
-  const label = row.getByTestId('workspace-title').locator('..')
+  await expect(directoryGroupRow(page, workspaceId)).toBeVisible()
+  const label = rowButton(row)
   await label.focus()
   await expect(label).toBeFocused()
   await page.keyboard.press('ArrowLeft')
   await expect(row).toHaveAttribute('data-expanded', 'false')
   await page.keyboard.press('Space')
   await expect(row).toHaveAttribute('data-expanded', 'true')
+  // The only folder of the workspace shares its row, so the tabs come next.
   await page.keyboard.press('ArrowRight')
-  const disclosure = workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group').locator('[data-disclosure]').first()
-  await expect(disclosure).toBeFocused()
+  await expect(sidebarLeaves(page, workspaceId).first()).toBeFocused()
   await page.keyboard.press('ArrowLeft')
-  if (await disclosure.getAttribute('aria-expanded') === 'false' && await disclosure.evaluate(el => el === document.activeElement))
-    await page.keyboard.press('ArrowLeft')
   await expect(label).toBeFocused()
   await page.keyboard.press('Shift+F10')
   await expect(page.getByTestId('workspace-context-menu').filter({ visible: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
-  const title = page.getByRole('dialog', { name: 'New Workspace' }).getByTestId('title-input')
-  await expect(title).toBeFocused()
-  await page.keyboard.type('Keyboard creation')
-  await page.keyboard.press('Enter')
-  await expect(title).toBeHidden()
-  await expect(visibleLauncher(page)).toBeVisible()
-  const created = await activeWorkspaceId(page)
-  expect(created).not.toBe(workspaceId)
+  const launcher = visibleLauncher(page)
+  const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
+  await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+  await expect(prompt).toBeFocused()
+  await page.keyboard.type('keep this for later')
+  // The keyboard opens the workspace again, and the launcher keeps the text for the next start.
+  await label.press('Enter')
+  await expect(row).toHaveAttribute('data-active', 'true')
+  await expect(launcher).toHaveCount(0)
+  await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
+  await expect(prompt).toHaveText('keep this for later')
+
+  const created = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Keyboard target')
   try {
-    const target = workspaceRow(page, created).getByTestId('workspace-title').locator('..')
+    const target = rowButton(workspaceRow(page, created))
     await target.press('Shift+F10')
     await workspaceRow(page, created)
       .getByRole('menuitem', { name: 'New Agent…', exact: true })
       .press('Enter')
-    const prompt = visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')
+    await expect(workspaceRow(page, created)).toHaveAttribute('data-active', 'true')
     await expect(prompt).toBeFocused()
     await page.keyboard.type('discard this')
     await page.keyboard.press('Escape')
@@ -180,7 +186,7 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     await commandInput.press('Escape')
     await expect(launcher).toHaveCount(0)
 
-    const label = workspaceRow(page, workspaceId).getByTestId('workspace-title').locator('..')
+    const label = rowButton(workspaceRow(page, workspaceId))
     await label.press('Shift+F10')
     await page.getByRole('menuitem', { name: 'New Terminal…', exact: true }).press('Enter')
     // With a default Worker home directory (or remembered directory), the
@@ -621,8 +627,8 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
 
   // Pin the git checkout so the workspace has a Pinned folder in addition to Recent folders.
   await expandWorkspaceRow(page, workspaceId)
-  const branchRow = branchGroupRow(workspaceChildren(page, workspaceId))
-  await clickBranchMenuItem(page, branchRow, 'Pin Checkout')
+  const branchRow = branchGroupRow(page, workspaceId)
+  await clickBranchMenuItem(branchRow, 'Pin Checkout')
   await expect(branchRow.getByLabel('Pinned')).toBeVisible()
 
   // New agent starts in the folder of the active tab, so Pinned/Recent live inside the folder chip popover.
@@ -754,7 +760,7 @@ test('defaults an untargeted launcher to the home folder, starts in the worktree
   await reopened.getByTestId('launch-agent').click()
   await expect(launcher).toHaveCount(0)
   await expect(page.getByTestId('tab')).toHaveCount(2)
-  await createEmptyWorkspaceViaUI(page, 'Remembered folder')
+  await createEmptyWorkspace(page, 'Remembered folder')
   const created = await activeWorkspaceId(page)
   try {
     await waitForWorker(page)

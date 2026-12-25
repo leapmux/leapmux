@@ -104,7 +104,8 @@ differences:
         SSH, or on a machine behind NAT. A hybrid post-quantum handshake encrypts the
         traffic between your screen and that machine. A relay server that only observes
         the traffic cannot read it. The relay server still handles sign-in, and it sees
-        data such as workspace titles and the time of each message.
+        data such as your layout and the time of each message. It cannot read the titles
+        of your workspaces.
       points:
         - "Add a machine over SSH, and LeapMux installs itself there"
         - "Let a machine behind NAT connect out to your relay server, with no open inbound port"

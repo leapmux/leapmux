@@ -2,7 +2,7 @@ import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
-import { activePermissionPreset, permissionPresetActive, permissionPresetsFromProto, samePermissionPreset } from './providerSettings'
+import { activePermissionPreset, permissionPresetActive, permissionPresetController, permissionPresetsFromProto, samePermissionPreset } from './providerSettings'
 
 /**
  * A mutable option group fixture. `permissionPresetActive` reads the optimistic
@@ -218,5 +218,47 @@ describe('samePermissionPreset', () => {
     expect(samePermissionPreset({
       sets: { permissionMode: 'auto' },
     }, undefined)).toBe(false)
+  })
+})
+
+describe('permissionPresetController', () => {
+  const PRESETS = [
+    create(PermissionPresetSchema, { kind: PermissionPresetKind.SMART, options: { permissionMode: 'auto' } }),
+    create(PermissionPresetSchema, { kind: PermissionPresetKind.BYPASS, options: { permissionMode: 'bypassPermissions' } }),
+  ]
+  const agent = (init: Partial<Parameters<typeof permissionPresetController>[0]> = {}) => ({
+    permissionPresets: PRESETS,
+    optionGroups: [group('permissionMode', MODES, 'default')],
+    parentAgentId: '',
+    ...init,
+  })
+
+  it('gives the presets of the provider, the active one, and the way to apply one', () => {
+    const apply = () => {}
+    expect(permissionPresetController(agent(), apply)).toEqual({
+      smart: { sets: { permissionMode: 'auto' } },
+      bypass: { sets: { permissionMode: 'bypassPermissions' } },
+      apply,
+    })
+    const smart = agent({ optionGroups: [group('permissionMode', MODES, 'auto')] })
+    expect(permissionPresetController(smart, undefined)).toEqual({
+      smart: { sets: { permissionMode: 'auto' } },
+      bypass: { sets: { permissionMode: 'bypassPermissions' } },
+      active: 'smart',
+    })
+  })
+
+  it('leaves out a preset that the session cannot select', () => {
+    const presets = permissionPresetController(agent({ optionGroups: [group('permissionMode', ['default', 'bypassPermissions'], 'default')] }), undefined)
+    expect(presets).toEqual({ bypass: { sets: { permissionMode: 'bypassPermissions' } } })
+  })
+
+  it.each([
+    ['no agent', undefined],
+    ['an agent whose option catalog has not arrived', agent({ optionGroups: [] })],
+    ['a provider without a preset', agent({ permissionPresets: [] })],
+    ['a subagent, whose settings the Worker does not change', agent({ parentAgentId: 'root' })],
+  ])('gives nothing for %s', (_, subject) => {
+    expect(permissionPresetController(subject, () => {})).toBeUndefined()
   })
 })

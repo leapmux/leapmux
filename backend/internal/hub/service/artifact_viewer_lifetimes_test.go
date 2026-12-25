@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -56,9 +57,9 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndRace(t *testing.T) {
 			direct := auth.WithUser(ctx, sessionCaller(user.ID))
 
 			createWS := func(title string) (string, string) {
-				resp, err := wsSvc.CreateWorkspace(direct, &leapmuxv1.CreateWorkspaceRequest{Title: title})
+				resp, err := wsSvc.CreateWorkspace(direct, sealtest.CreateWorkspaceRequest(t, user.ID, title))
 				require.NoError(t, err)
-				wsRow, err := st.Workspaces().GetByID(ctx, resp.GetWorkspaceId())
+				wsRow, err := st.Workspaces().GetByID(ctx, resp.GetWorkspace().GetId())
 				require.NoError(t, err)
 				return wsRow.ID, wsRow.RootNodeID
 			}

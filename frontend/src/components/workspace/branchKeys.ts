@@ -18,10 +18,10 @@
  * rather than concatenating control bytes inline.
  */
 
-import type { RepoGitStore, RepoGitView } from '~/stores/repoGit'
+import type { RepoGitStore, RepoGitView, RepoKey } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { basename } from '~/lib/paths'
-import { repoGitView } from '~/stores/repoGit'
+import { repoGitView, repoKeyFromTab } from '~/stores/repoGit'
 
 const KEY_SEP = '\x00'
 const NO_BRANCH_NAME_SEGMENT = '\x02'
@@ -79,6 +79,11 @@ export function tabGitToplevelForKey(
   if (!git.key)
     return tab.gitToplevel ?? ''
   return git.toplevel ?? ''
+}
+
+/** The key of the checkout that holds a folder, or undefined outside a repository. */
+export function checkoutKeyOfFolder(folder: { workerId: string, workingDir: string }, store: RepoGitStore): RepoKey | undefined {
+  return repoKeyFromTab({ workerId: folder.workerId, gitToplevel: tabGitToplevelForKey(folder, store) })
 }
 
 /**

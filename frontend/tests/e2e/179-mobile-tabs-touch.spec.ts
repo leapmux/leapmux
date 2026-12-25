@@ -19,7 +19,7 @@ import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
 import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, queuePauseButton, sendMessage, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, createEmptyWorkspace, openAppAs, queuePauseButton, sendMessage, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 /**
@@ -145,25 +145,23 @@ test.describe('mobile tab sheet (phone)', () => {
     await expect(chip).toContainText('Alpha')
   })
 
-  test('keeps the workspace title dialog and a local launcher draft reachable on a narrow phone', async ({ page, leapmuxServer }) => {
+  test('keeps the launcher without a workspace and a local launcher draft reachable on a narrow phone', async ({ page, leapmuxServer }) => {
     await page.setViewportSize({ width: 320, height: 520 })
     await openAppAs(page, leapmuxServer.adminToken)
+    await createEmptyWorkspace(page, 'Mobile inline launch')
     await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
-    await page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first().tap()
-    await page.locator('[data-testid="sidebar-new-workspace"]:visible').first().tap()
+    await page.locator('[data-testid="workspace-group-new-workspace"]:visible').first().tap()
+    const launcher = visibleLauncher(page)
+    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeInViewport()
+    const start = launcher.getByTestId('launch-agent')
+    await start.scrollIntoViewIfNeeded()
+    await expect(start).toBeInViewport()
 
-    const modal = page.getByRole('dialog', { name: 'New Workspace' })
-    const title = modal.getByRole('textbox', { name: 'Title' })
-    await expect(title).toBeFocused()
-    await title.fill('Mobile inline launch')
-    const create = modal.getByRole('button', { name: 'Create', exact: true })
-    await create.scrollIntoViewIfNeeded()
-    await expect(create).toBeInViewport()
-    await create.tap()
-    await expect(modal).toBeHidden()
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
+    await page.getByTestId('workspace-title').filter({ visible: true, hasText: 'Mobile inline launch' }).tap()
+    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeHidden()
     await expect(page.getByTestId('tab')).toHaveCount(0)
 
-    const launcher = visibleLauncher(page)
     const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
     await prompt.fill('Keep this launch local')
     const chip = page.getByTestId('tab-chip')
@@ -456,6 +454,8 @@ test.describe('mobile drawers (phone)', () => {
     const grip = row.getByTestId('workspace-drag-handle')
     await expect(row).toBeVisible()
     await expect(grip).toBeVisible()
+    // A new browser shows no title until a Worker gives it the key.
+    await expect(row.getByTestId('workspace-title')).not.toBeEmpty()
 
     const geometry = await row.evaluate((rowEl, workspaceId) => {
       const chevron = rowEl.querySelector(`[data-testid="workspace-chevron-${workspaceId}"]`)
@@ -549,6 +549,11 @@ test.describe('mobile drawers (phone)', () => {
     await toggle.click()
     const drawer = page.getByTestId('mobile-drawer-left')
     const viewer = drawer.getByTestId('tab-tree-leaf').filter({ hasText: 'CSV table' })
+    // A scroll closes a menu that a press opened. The click would scroll to the row itself, and the event of that
+    // scroll arrives only after the menu opened.
+    await viewer.scrollIntoViewIfNeeded()
+    await expect(viewer).toBeInViewport({ ratio: 1 })
+    await stableBox(viewer)
     await viewer.click({ button: 'right' })
     await viewer.getByTestId('tab-menu-jump-source-agent').click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -578,8 +583,12 @@ test.describe('mobile drawers (phone)', () => {
     const workspacesToggle = page.getByRole('button', { name: 'Toggle Workspaces' })
     await workspacesToggle.click()
     const drawer = page.getByTestId('mobile-drawer-left')
+    // The second folder gives each folder a row of its own, which moves the tabs down. Wait for both rows before the measurement.
+    await expect(drawer.locator('[data-testid="tab-tree-directory-group"]:visible')).toHaveCount(2)
     const firstAgent = drawer.locator('[data-testid="tab-tree-leaf"]').filter({ hasNotText: 'Alert shell' }).first()
-    await expect(firstAgent).toBeInViewport()
+    // The section is short on a phone, and it scrolls. A touch outside of its visible part hits the next section.
+    await firstAgent.scrollIntoViewIfNeeded()
+    await expect(firstAgent).toBeInViewport({ ratio: 1 })
     const firstAgentBox = await stableBox(firstAgent)
     await touchTap(page, { x: firstAgentBox.x + firstAgentBox.width / 2, y: firstAgentBox.y + firstAgentBox.height / 2 })
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')

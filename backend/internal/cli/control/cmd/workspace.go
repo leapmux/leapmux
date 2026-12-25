@@ -62,10 +62,30 @@ func newWorkspaceCommand() *cobra.Command {
 			Short:   "Rename a workspace",
 			Mutates: true,
 			Examples: []cli.Example{
-				{Command: `leapmux workspace rename self "Release 1.5"`},
+				{Command: `leapmux workspace rename 9f3kQ2aB "Release 1.5"`},
 			},
 			Complete: completeTargets,
 			Run:      runWorkspaceRename,
+		}),
+		cli.NewLeaf(cli.Leaf{
+			Use:     "pin <workspace>",
+			Short:   "Pin a workspace, so the sidebar shows it first",
+			Mutates: true,
+			Examples: []cli.Example{
+				{Command: "leapmux workspace pin 9f3kQ2aB"},
+			},
+			Complete: completeTargets,
+			Run:      func(inv *cli.Invocation) (any, error) { return runWorkspacePin(inv, true) },
+		}),
+		cli.NewLeaf(cli.Leaf{
+			Use:     "unpin <workspace>",
+			Short:   "Unpin a workspace",
+			Mutates: true,
+			Examples: []cli.Example{
+				{Command: "leapmux workspace unpin 9f3kQ2aB"},
+			},
+			Complete: completeTargets,
+			Run:      func(inv *cli.Invocation) (any, error) { return runWorkspacePin(inv, false) },
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "archive <workspace>",
@@ -128,32 +148,44 @@ func newWorkspaceCommand() *cobra.Command {
 			Destructive: true,
 			Examples: []cli.Example{
 				{Command: "leapmux workspace delete 9f3kQ2aB"},
+				{Comment: "Also delete the scratch folders that its tabs used.", Command: "leapmux workspace delete 9f3kQ2aB --delete-scratch"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
+				fs.Bool("delete-scratch", false, "also delete the scratch folders of its tabs, with every file in them")
 				fs.Bool("allow-busy", false, allowBusyFlagHelp)
 				fs.Bool(allowSelfFlag, false, "delete the workspace even when this tab lives in it, which ends this tab's process too")
 			},
 			Complete: completeTargets,
 			Run:      runWorkspaceDelete,
 		}),
+		newWorkspaceMoveCheckoutLeaf(),
 		newWorkspaceExportCommand(),
 		newWorkspaceApplyCommand(),
+		newWorkspaceScratchCommand(),
+		newWorkspaceRecoveryKeyCommand(),
 	), "ws")
 }
 
 // workspaceRow is one workspace in a result.
 type workspaceRow struct {
-	ID        string `json:"id" table:"ID,short"`
+	ID string `json:"id" table:"ID,short"`
+	// Title is "(locked)" when no key of the caller opens it.
 	Title     string `json:"title" table:"TITLE"`
+	Locked    bool   `json:"locked,omitempty"`
+	Pinned    bool   `json:"pinned,omitempty"`
 	Archived  bool   `json:"archived,omitempty"`
 	CreatedBy string `json:"created_by,omitempty"`
 	CreatedAt string `json:"created_at,omitempty" table:"CREATED,dim"`
 }
 
-func workspaceRowOf(ws *leapmuxv1.Workspace) workspaceRow {
+func workspaceRowOf(ws *leapmuxv1.Workspace, titles map[string]string) workspaceRow {
+	_, known := titles[ws.GetId()]
 	return workspaceRow{
 		ID:        ws.GetId(),
-		Title:     ws.GetTitle(),
+		Title:     titleOrLocked(titles, ws.GetId()),
+		Locked:    !known,
+		Pinned:    ws.GetPinned(),
+		Archived:  isArchivedWorkspace(ws),
 		CreatedBy: ws.GetCreatedBy(),
 		CreatedAt: formatTime(ws.GetCreatedAt()),
 	}
@@ -168,34 +200,21 @@ func runWorkspaceList(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	var (
-		resp     leapmuxv1.ListWorkspacesResponse
-		sections *sectionIndex
-	)
-	g, gctx := errgroup.WithContext(s.ctx)
-	g.Go(func() error {
-		return hubCallUnary(gctx, s.c, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, &leapmuxv1.ListWorkspacesRequest{}, &resp)
-	})
-	g.Go(func() error {
-		gs := *s
-		gs.ctx = gctx
-		var serr error
-		sections, serr = gs.loadArchivedSectionIndex()
-		return serr
-	})
-	if err := g.Wait(); err != nil {
+	list := listActiveWorkspaces
+	if boolFlag(inv, "archived") {
+		list = listWorkspacesWithPrefix
+	}
+	workspaces, err := list(s.ctx, s.c, "")
+	if err != nil {
 		return nil, err
 	}
-	includeArchived := boolFlag(inv, "archived")
-	rows := make([]workspaceRow, 0, len(resp.GetWorkspaces()))
-	for _, ws := range resp.GetWorkspaces() {
-		isArchived := sections.isArchived(ws.GetId())
-		if isArchived && !includeArchived {
-			continue
-		}
-		row := workspaceRowOf(ws)
-		row.Archived = isArchived
-		rows = append(rows, row)
+	titles, err := openWorkspaceTitles(s.ctx, s.c, workspaces)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]workspaceRow, 0, len(workspaces))
+	for _, workspace := range workspaces {
+		rows = append(rows, workspaceRowOf(workspace, titles))
 	}
 	return struct {
 		Workspaces []workspaceRow `json:"workspaces"`
@@ -221,7 +240,11 @@ func runWorkspaceGet(inv *cli.Invocation) (any, error) {
 	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, &leapmuxv1.GetWorkspaceRequest{WorkspaceId: wsID}, &resp); err != nil {
 		return nil, err
 	}
-	return workspaceRowOf(resp.GetWorkspace()), nil
+	titles, err := openWorkspaceTitles(s.ctx, s.c, []*leapmuxv1.Workspace{resp.GetWorkspace()})
+	if err != nil {
+		return nil, err
+	}
+	return workspaceRowOf(resp.GetWorkspace(), titles), nil
 }
 
 // runWorkspaceCreate provisions a new workspace for the authenticated user.
@@ -236,11 +259,15 @@ func runWorkspaceCreate(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	var resp leapmuxv1.CreateWorkspaceResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure, &leapmuxv1.CreateWorkspaceRequest{Title: title}, &resp); err != nil {
+	hub, err := workspaceOwnerClient(s.c)
+	if err != nil {
 		return nil, err
 	}
-	return workspaceRow{ID: resp.GetWorkspaceId(), Title: title}, nil
+	workspace, title, err := hub.CreateWorkspace(s.ctx, title, "")
+	if err != nil {
+		return nil, err
+	}
+	return workspaceRow{ID: workspace.GetId(), Title: title}, nil
 }
 
 func runWorkspaceRename(inv *cli.Invocation) (any, error) {
@@ -257,11 +284,35 @@ func runWorkspaceRename(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var resp leapmuxv1.RenameWorkspaceResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: target.ID, Title: title}, &resp); err != nil {
+	hub, err := workspaceOwnerClient(s.c)
+	if err != nil {
+		return nil, err
+	}
+	title, err = hub.SetWorkspaceTitle(s.ctx, target.ID, title)
+	if err != nil {
 		return nil, err
 	}
 	return workspaceRow{ID: target.ID, Title: title}, nil
+}
+
+func runWorkspacePin(inv *cli.Invocation, pinned bool) (any, error) {
+	s, err := openSession(inv)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	target, err := s.resolveOne(resolve.KindWorkspace, inv.Arg("workspace"))
+	if err != nil {
+		return nil, err
+	}
+	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceSetWorkspacePinnedProcedure,
+		&leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: target.ID, Pinned: pinned}, &leapmuxv1.SetWorkspacePinnedResponse{}); err != nil {
+		return nil, err
+	}
+	return struct {
+		ID     string `json:"id"`
+		Pinned bool   `json:"pinned"`
+	}{target.ID, pinned}, nil
 }
 
 type workspaceMoveResult struct {
@@ -489,6 +540,8 @@ type workspaceDeleteResult struct {
 	Status    string          `json:"status"`
 	WorkerIDs []string        `json:"worker_ids"`
 	Cleanup   []workerCleanup `json:"cleanup"`
+	// Scratch lists the scratch folders that --delete-scratch deleted, or tried to.
+	Scratch []scratchDeletion `json:"scratch,omitempty"`
 }
 
 // workerCleanup is the outcome of one Worker's cleanup.
@@ -537,6 +590,17 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
+	// The Workers know the scratch folders only as long as the tabs exist.
+	var scratch []scratchDeletion
+	if boolFlag(inv, "delete-scratch") {
+		tabs, err := listTabsInWorkspaces(s.ctx, s.c, []string{target.ID})
+		if err != nil {
+			return nil, err
+		}
+		if scratch, err = scratchFoldersOf(s.ctx, s.c, tabs); err != nil {
+			return nil, err
+		}
+	}
 	var resp leapmuxv1.DeleteWorkspaceResponse
 	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: target.ID}, &resp); err != nil {
 		return nil, err
@@ -558,7 +622,10 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	for _, wt := range resp.GetWorkerTabs() {
 		workerIDs = append(workerIDs, wt.GetWorkerId())
 	}
-	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: entries}, nil
+	if deleteScratchFolders(s.ctx, s.c, scratch, entries) {
+		status = "partial"
+	}
+	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: entries, Scratch: scratch}, nil
 }
 
 // cleanupCaller is the seam workspace-delete uses to fan out a

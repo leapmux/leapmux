@@ -273,7 +273,7 @@ describe('useUserEvents (websocket dispatch)', () => {
         ackedClientSeqs: { workspaces: 5n, layout: 3n },
         workspaces: create(WorkspacesDeltaSchema, {
           workspaces: [
-            create(WorkspaceSchema, { id: 'ws-1', title: 'Alpha' }),
+            create(WorkspaceSchema, { id: 'ws-1' }),
           ],
         }),
         layout: create(LayoutStateSnapshotSchema, {

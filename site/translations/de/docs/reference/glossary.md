@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -12,7 +12,7 @@ Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwende
 
 ### Active client (aktiver Client) {#active-client}
 
-Das eine Fenster oder der eine Tab Ihres Webbrowsers, in dem Sie LeapMux zuletzt verwendet haben, gleich auf welchem Ihrer Geräte. Nur der aktive Client spielt den Ton ab, wenn ein Agent einen Durchgang beendet. Siehe [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+Das eine Fenster oder der eine Tab Ihres Webbrowsers, in dem Sie LeapMux zuletzt verwendet haben, gleich auf welchem Ihrer Geräte. Nur der aktive Client spielt den Ton ab, wenn ein Agent einen Durchgang beendet. Siehe [Hören, wenn ein Durchgang endet](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent {#agent}
 
@@ -126,7 +126,7 @@ Eine Kachel, die in Zeilen und Spalten geteilt ist, höchstens 20 mal 20. Siehe 
 
 ### Hub {#hub}
 
-Der Server, der Ihre Browser mit Ihren Workern verbindet. Er speichert die Konten, die Workspaces und das Layout, aber nicht Ihre Chats oder Ihre Dateien. Siehe [So funktioniert LeapMux](/docs/getting-started/how-it-works/).
+Der Server, der Ihre Browser mit Ihren Workern verbindet. Er speichert die Konten, die Workspaces und das Layout. Ihre Chats, Ihre Dateien und die Titel Ihrer Workspaces sieht er nur in verschlüsselter Form. Siehe [So funktioniert LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ Eine Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über jedem Tab öffnen und schl
 
 ## R {#r}
 
+### Recovery Key (Wiederherstellungsschlüssel) {#recovery-key}
+
+Eine Kopie des Schlüssels, mit dem sich die Titel Ihrer Workspaces entschlüsseln lassen. Ein neues Gerät benötigt den Recovery Key, wenn keiner Ihrer Worker verfügbar ist. Ihr Konto können Sie damit nicht wiederherstellen. Siehe [Konto und verbundene Apps](/docs/preferences/account/#save-your-recovery-key).
+
 ### Registration key (Registrierungsschlüssel) {#registration-key}
 
 Ein Schlüssel, mit dem ein Rechner einem Hub ohne Genehmigung im Browser beitreten kann. Er ist für Skripte vorgesehen. Er funktioniert ein einziges Mal und ist {{< duration registration-key-ttl >}} lang gültig. Siehe [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
@@ -208,7 +212,7 @@ Ein Schlüssel, mit dem ein Rechner einem Hub ohne Genehmigung im Browser beitre
 
 ### Scratch folder (Scratch-Ordner) {#scratch-folder}
 
-Ein neuer, leerer Ordner, den LeapMux für ein Experiment außerhalb eines Repositorys erstellt. Seine Dateien bleiben auf dem Rechner, auch wenn Sie den Tab schließen, und LeapMux löscht sie nie. Siehe [Einen Agent starten](/docs/agents/start-an-agent/#work-without-a-project).
+Ein neuer, leerer Ordner, den LeapMux für ein Experiment außerhalb eines Repositorys erstellt. Seine Dateien bleiben auch nach dem Schließen des Tabs auf dem Rechner, bis Sie sich entscheiden, den Ordner zu löschen. Siehe [Einen Agent starten](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail (Scroll-Leiste) {#scroll-rail}
 
@@ -280,9 +284,13 @@ Die Arbeit eines Agents von Ihrer Nachricht bis zu seiner letzten Antwort. Siehe
 
 Das Programm, das Ihre Agents und Terminals auf einem Rechner ausführt. Es speichert die Chats und liest die Dateien dieses Rechners. Siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
 
+### Working folder (Arbeitsordner) {#working-folder}
+
+Der Ordner, in dem ein Agent oder ein Terminal arbeitet. Jeder Tab hat einen eigenen Arbeitsordner, sodass ein einzelner Workspace viele verwenden kann. Siehe [Einen Tab öffnen](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace {#workspace}
 
-Eine benannte Gruppe von Tabs mit eigenem Layout. Ihre Workspaces sehen auf jedem Gerät, auf dem Sie sich anmelden, gleich aus. Siehe [Workspaces](/docs/workspace/workspaces/).
+Eine Gruppe von Tabs für eine Aufgabe, mit eigenem Titel und eigenem Layout. Die Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Nur Ihre Geräte und Ihre Worker haben den Schlüssel für den Titel. Ihre Workspaces sehen auf jedem Gerät, auf dem Sie sich anmelden, gleich aus. Siehe [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

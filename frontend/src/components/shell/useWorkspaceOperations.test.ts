@@ -1,9 +1,13 @@
+import type { NotificationToastContent } from '~/components/common/Toast'
+import type { UseWorkspaceOperationsProps } from '~/components/shell/useWorkspaceOperations'
+import type { CheckoutPlace } from '~/components/workspace/workspaceTabTree.model'
 import type { Section, SectionItem } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { AccountKeyringStore } from '~/stores/accountKeyring.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkspaceOperations } from '~/components/shell/useWorkspaceOperations'
 import {
@@ -15,12 +19,13 @@ import {
 import { TabType, WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { CleanupWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
-import { DeleteWorkspaceResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { DeleteWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_WORKSPACE_MRU, localStorageClearForTests, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { createSectionStore } from '~/stores/section.store'
 import { deferred, settle } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/testAccount'
+import { fakeKeyring, fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { readWorkspaceMru } from './workspaceSwitcher'
 
 interface TabRefLike { tabType: TabType, tabId: string }
@@ -41,24 +46,29 @@ interface DeleteWorkspaceRequestLike {
   clientSeq?: bigint
 }
 
-interface RenameWorkspaceRequestLike {
+interface UpdateWorkspaceMetaRequestLike {
   workspaceId: string
-  title: string
+  sealedMeta: Uint8Array
+  expectedRevision: bigint
   clientId?: string
   clientSeq?: bigint
 }
 
 const mockDeleteWorkspace = vi.fn<(req: DeleteWorkspaceRequestLike) => Promise<{ workerTabs: WorkerTabsLike[] }>>()
-const mockRenameWorkspace = vi.fn<(req: RenameWorkspaceRequestLike) => Promise<unknown>>()
+const mockUpdateWorkspaceMeta = vi.fn<(req: UpdateWorkspaceMetaRequestLike) => Promise<unknown>>()
+const mockSetWorkspacePinned = vi.fn<(req: { workspaceId: string, pinned: boolean }) => Promise<unknown>>()
 const mockCleanupWorkspace = vi.fn<(workerId: string, req: { tabs: TabRefLike[] }) => Promise<unknown>>()
 const mockMoveWorkspace = vi.fn<(req: MoveWorkspaceRequestLike) => Promise<unknown>>()
+const mockDeleteScratchFolder = vi.fn<(workerId: string, req: { scratchId: string }) => Promise<unknown>>()
 const mockShowWarnToast = vi.fn()
+const mockShowWarningNotificationToast = vi.fn<(content: NotificationToastContent, err?: unknown) => void>()
 const mockShowStickyWarnToast = vi.fn()
 
 vi.mock('~/api/clients', () => ({
   workspaceClient: {
     deleteWorkspace: async (req: DeleteWorkspaceRequestLike) => create(DeleteWorkspaceResponseSchema, await mockDeleteWorkspace(req)),
-    renameWorkspace: (...args: unknown[]) => mockRenameWorkspace(...args as [RenameWorkspaceRequestLike]),
+    setWorkspacePinned: (...args: unknown[]) => mockSetWorkspacePinned(...args as [{ workspaceId: string, pinned: boolean }]),
+    updateWorkspaceMeta: (...args: unknown[]) => mockUpdateWorkspaceMeta(...args as [UpdateWorkspaceMetaRequestLike]),
     // Stubbed, and its ABSENCE used to hide a bug: `moveWorkspace` threw on
     // `undefined.moveWorkspace`, the hook's own catch swallowed it into a
     // toast, and every test that moved a workspace passed for the wrong
@@ -67,7 +77,16 @@ vi.mock('~/api/clients', () => ({
   },
 }))
 
+const mockCopyText = vi.hoisted(() => vi.fn())
+vi.mock('~/lib/clipboard', async importOriginal => ({
+  ...await importOriginal<typeof import('~/lib/clipboard')>(),
+  copyTextToClipboard: mockCopyText,
+}))
+
 vi.mock('~/api/workerRpc', () => ({
+  workerPrivate: {
+    deleteScratchFolder: (...args: unknown[]) => mockDeleteScratchFolder(...args as [string, { scratchId: string }]),
+  },
   workerTab: {
     cleanupWorkspace: (...args: unknown[]) =>
       mockCleanupWorkspace(...args as [string, { tabs: TabRefLike[] }]),
@@ -76,10 +95,13 @@ vi.mock('~/api/workerRpc', () => ({
 
 vi.mock('~/components/common/Toast', () => ({
   showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
+  showWarningNotificationToast: (...args: unknown[]) => mockShowWarningNotificationToast(...args as [NotificationToastContent, unknown]),
   showStickyWarnToast: (...args: unknown[]) => mockShowStickyWarnToast(...args),
 }))
 
 interface HarnessOpts {
+  onConfirmDelete?: UseWorkspaceOperationsProps['onConfirmDelete']
+  titles?: AccountKeyringStore
   onDeleteWorkspace?: (deletedId: string) => void
 }
 
@@ -96,6 +118,7 @@ function harness(opts: HarnessOpts = {}) {
   return createRoot(dispose => ({
     dispose,
     ops: useWorkspaceOperations({
+      titles: opts.titles ?? fakeKeyring(),
       workspaces: () => [] as Workspace[],
       activeWorkspaceId: () => null,
       sectionStore: createSectionStore(),
@@ -103,6 +126,9 @@ function harness(opts: HarnessOpts = {}) {
       onSelectWorkspace: () => {},
       onRefreshWorkspaces: () => {},
       onDeleteWorkspace: opts.onDeleteWorkspace ?? (() => {}),
+      ...(opts.onConfirmDelete !== undefined
+        ? { onConfirmDelete: opts.onConfirmDelete }
+        : {}),
     }),
   }))
 }
@@ -318,6 +344,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          titles: fakeKeyring(),
           workspaces: () => [
             ws('ws-1'),
             ws('ws-2'),
@@ -363,6 +390,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          titles: fakeKeyring(),
           workspaces: () => [
             ws('ws-1'),
             ws('ws-2'),
@@ -393,7 +421,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
 // ---------------------------------------------------------------------------
 
 function ws(id: string): Workspace {
-  return { id, title: id } as Workspace
+  return titledWorkspace(id, id)
 }
 
 function section(id: string, sectionType: SectionType): Section {
@@ -414,6 +442,7 @@ function groupsFor(workspaces: Workspace[], sections: Section[], items: SectionI
     sectionStore.setSections(sections)
     sectionStore.setItems(items)
     const ops = useWorkspaceOperations({
+      titles: fakeKeyring(),
       workspaces: () => workspaces,
       activeWorkspaceId: () => null,
       sectionStore,
@@ -557,14 +586,14 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
  */
 describe('useWorkspaceOperations commitRename', () => {
   beforeEach(() => {
-    mockRenameWorkspace.mockReset()
-    mockRenameWorkspace.mockResolvedValue({})
+    mockUpdateWorkspaceMeta.mockReset()
+    mockUpdateWorkspaceMeta.mockResolvedValue({})
     mockShowWarnToast.mockReset()
   })
 
   it('submits once and keeps a later edit open when the first request finishes', async () => {
     const held = deferred<unknown>()
-    mockRenameWorkspace.mockReturnValueOnce(held.promise)
+    mockUpdateWorkspaceMeta.mockReturnValueOnce(held.promise)
     const h = harness()
     h.ops.startRename(ws('a'))
     h.ops.onRenameInput('First')
@@ -574,16 +603,18 @@ describe('useWorkspaceOperations commitRename', () => {
     h.ops.onRenameInput('Second')
     held.resolve({})
     await pending
-    expect(mockRenameWorkspace).toHaveBeenCalledTimes(1)
+    expect(mockUpdateWorkspaceMeta).toHaveBeenCalledTimes(1)
     expect(h.ops.renamingWorkspaceId()).toBe('b')
     expect(h.ops.renameValue()).toBe('Second')
     h.dispose()
   })
 
+  const sentTitle = () => fakeTitleOf(mockUpdateWorkspaceMeta.mock.lastCall![0])
+
   async function rename(typed: string) {
     const h = harness()
     try {
-      h.ops.startRename({ id: 'ws-1', title: 'Old' } as Workspace)
+      h.ops.startRename(titledWorkspace('ws-1', 'Old', { revision: 4n }))
       h.ops.onRenameInput(typed)
       await h.ops.commitRename()
     }
@@ -602,17 +633,44 @@ describe('useWorkspaceOperations commitRename', () => {
     ['a control character', 'Auth\u0000fix', 'Authfix'],
   ])('sends the cleaned title when the input carries %s', async (_label, typed, stored) => {
     await rename(typed)
-    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1', title: stored }))
+    expect(mockUpdateWorkspaceMeta).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'ws-1',
+      expectedRevision: 4n,
+    }))
+    expect(sentTitle()).toEqual({ kind: 'open', title: stored })
   })
 
   // The punctuation the rule now KEEPS must reach the hub untouched, so the
   // clean does not become a second, stricter character ban on this side.
   it('sends visible punctuation unchanged', async () => {
     await rename('100% of $HOME "quoted"')
-    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceId: 'ws-1',
-      title: '100% of $HOME "quoted"',
-    }))
+    expect(sentTitle()).toEqual({ kind: 'open', title: '100% of $HOME "quoted"' })
+  })
+
+  it('remembers the new title at once, so the row does not wait for its own envelope', async () => {
+    const rememberTitle = vi.fn()
+    const h = harness({ titles: fakeKeyring({ rememberTitle }) })
+    h.ops.startRename(titledWorkspace('ws-1', 'Old'))
+    h.ops.onRenameInput('New')
+    await h.ops.commitRename()
+    expect(rememberTitle).toHaveBeenCalledExactlyOnceWith('ws-1', mockUpdateWorkspaceMeta.mock.lastCall![0].sealedMeta, 'New')
+    h.dispose()
+  })
+
+  it.each([
+    ['the seal fails', () => fakeKeyring({ sealTitle: async () => { throw new Error('This device has no key.') } }), 0],
+    ['the Hub refuses the revision', () => fakeKeyring(), 1],
+  ])('keeps the old title and says so when %s', async (_label, titles, requests) => {
+    const rememberTitle = vi.fn()
+    mockUpdateWorkspaceMeta.mockRejectedValue(new Error('stale revision'))
+    const h = harness({ titles: { ...titles(), rememberTitle } })
+    h.ops.startRename(titledWorkspace('ws-1', 'Old'))
+    h.ops.onRenameInput('New')
+    await h.ops.commitRename()
+    expect(mockUpdateWorkspaceMeta).toHaveBeenCalledTimes(requests)
+    expect(rememberTitle).not.toHaveBeenCalled()
+    expect(mockShowWarnToast).toHaveBeenCalledOnce()
+    h.dispose()
   })
 
   // A title that cleans to nothing is not a rename. It takes the same answer
@@ -623,7 +681,93 @@ describe('useWorkspaceOperations commitRename', () => {
     ['only invisible characters', '\u200B\uFEFF\u00AD'],
   ])('sends nothing for %s', async (_label, typed) => {
     await rename(typed)
-    expect(mockRenameWorkspace).not.toHaveBeenCalled()
+    expect(mockUpdateWorkspaceMeta).not.toHaveBeenCalled()
+  })
+})
+
+describe('useWorkspaceOperations deleteWorkspace with a scratch folder', () => {
+  const folder = (workerId: string, scratchId = 's1') => ({ workerId, scratchId, path: `/data/scratch/${scratchId}` })
+  const workerTabs = ['w1', 'w2'].map(workerId => ({ workerId, tabs: [{ tabType: TabType.TERMINAL, tabId: `t-${workerId}` }] }))
+  const choose = (...scratchFolders: ReturnType<typeof folder>[]) => harness({ onConfirmDelete: async () => ({ scratchFolders }) })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs })
+    mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema))
+    mockDeleteScratchFolder.mockResolvedValue({})
+  })
+
+  it('deletes only the chosen folder, after the cleanup of its Worker', async () => {
+    const cleanup = deferred<unknown>()
+    mockCleanupWorkspace.mockImplementation(workerId => workerId === 'w1'
+      ? cleanup.promise
+      : Promise.resolve(create(CleanupWorkspaceResponseSchema)))
+    const h = choose(folder('w1'))
+    const deleting = h.ops.deleteWorkspace('ws-1')
+    await settle()
+    expect(mockDeleteScratchFolder).not.toHaveBeenCalled()
+    cleanup.resolve(create(CleanupWorkspaceResponseSchema))
+    await deleting
+    expect(mockDeleteScratchFolder).toHaveBeenCalledOnce()
+    expect(mockDeleteScratchFolder.mock.calls[0]!.slice(0, 2)).toEqual(['w1', { scratchId: 's1' }])
+    expect(mockShowWarningNotificationToast).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('deletes no folder that the user did not choose, and nothing after a cancel', async () => {
+    const kept = choose()
+    await kept.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteScratchFolder).not.toHaveBeenCalled()
+    kept.dispose()
+
+    mockDeleteWorkspace.mockClear()
+    const cancelled = harness({ onConfirmDelete: async () => undefined })
+    await cancelled.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteWorkspace).not.toHaveBeenCalled()
+    cancelled.dispose()
+  })
+
+  it('deletes no folder when the Hub refuses to delete the workspace', async () => {
+    mockDeleteWorkspace.mockRejectedValue(new Error('refused'))
+    const h = choose(folder('w1'))
+    await h.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteScratchFolder).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it.each([
+    ['the Worker refuses', () => mockDeleteScratchFolder.mockRejectedValue(new Error('a tab uses this folder')), 1, 'a tab uses this folder'],
+    ['the cleanup of its Worker fails', () => mockCleanupWorkspace.mockRejectedValue(new Error('channel closed')), 0, 'channel closed'],
+  ])('says that the folder stays when %s, and offers its path', async (_label, fail, requests, reason) => {
+    fail()
+    const onDeleteWorkspace = vi.fn()
+    const h = harness({ onDeleteWorkspace, onConfirmDelete: async () => ({ scratchFolders: [folder('w1')] }) })
+    await h.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteScratchFolder).toHaveBeenCalledTimes(requests)
+    expect(mockShowWarningNotificationToast).toHaveBeenCalledOnce()
+    const [content] = mockShowWarningNotificationToast.mock.calls[0]!
+    expect(content.title).toBe('The scratch folder was not deleted.')
+    expect(content.body).toContain(reason)
+    expect(content.body).toContain('/data/scratch/s1')
+    expect(content.destination?.label).toBe('Copy Path')
+    content.destination!.run()
+    expect(mockCopyText).toHaveBeenCalledExactlyOnceWith('/data/scratch/s1')
+    // The workspace is gone in any case.
+    expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
+    h.dispose()
+  })
+
+  it('does not delay the list by a Worker that waits for a stopping tab', async () => {
+    const waiting = deferred<unknown>()
+    mockDeleteScratchFolder.mockReturnValue(waiting.promise)
+    const onDeleteWorkspace = vi.fn()
+    const h = harness({ onDeleteWorkspace, onConfirmDelete: async () => ({ scratchFolders: [folder('w1')] }) })
+    const deleting = h.ops.deleteWorkspace('ws-1')
+    await settle()
+    expect(onDeleteWorkspace).toHaveBeenCalledOnce()
+    waiting.resolve({})
+    await deleting
+    h.dispose()
   })
 })
 
@@ -638,10 +782,12 @@ describe('useWorkspaceOperations commitRename', () => {
 function bulkHarness(archivedIds: readonly string[], opts: {
   onConfirmArchive?: (workspaceId: string) => Promise<boolean>
   onConfirmEmptyArchive?: (count: number) => Promise<boolean>
-  onConfirmDelete?: (workspaceId: string) => Promise<boolean>
+  onConfirmDelete?: UseWorkspaceOperationsProps['onConfirmDelete']
   onRefreshWorkspaces?: () => void
   loadSections?: () => Promise<void>
   onPostArchiveWorkspace?: (workspaceId: string) => void
+  onConfirmArchiveCheckout?: () => Promise<boolean>
+  moveCheckout?: UseWorkspaceOperationsProps['moveCheckout']
 } = {}) {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
   const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
@@ -650,6 +796,7 @@ function bulkHarness(archivedIds: readonly string[], opts: {
     sectionStore.setSections([inProgress, archived])
     sectionStore.setItems(archivedIds.map((id, i) => item(id, 's-archived', `p${i}`)))
     const ops = useWorkspaceOperations({
+      titles: fakeKeyring(),
       workspaces: () => archivedIds.map(ws),
       activeWorkspaceId: () => null,
       sectionStore,
@@ -658,6 +805,12 @@ function bulkHarness(archivedIds: readonly string[], opts: {
       onRefreshWorkspaces: opts.onRefreshWorkspaces ?? (() => {}),
       onDeleteWorkspace: () => {},
       // The optional callbacks stay omitted when the harness passed none.
+      ...(opts.onConfirmArchiveCheckout !== undefined
+        ? { onConfirmArchiveCheckout: opts.onConfirmArchiveCheckout }
+        : {}),
+      ...(opts.moveCheckout !== undefined
+        ? { moveCheckout: opts.moveCheckout }
+        : {}),
       ...(opts.onConfirmDelete !== undefined
         ? { onConfirmDelete: opts.onConfirmDelete }
         : {}),
@@ -1220,7 +1373,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
     // a single-slot dialog state, so N concurrent opens drop N-1 resolvers and
     // those awaits never settle.
     const onConfirmEmptyArchive = vi.fn(async () => true)
-    const onConfirmDelete = vi.fn(async () => true)
+    const onConfirmDelete = vi.fn(async () => ({ scratchFolders: [] }))
     const h = bulkHarness(['w1', 'w2', 'w3'], { onConfirmEmptyArchive, onConfirmDelete })
 
     await h.ops.emptyArchive()
@@ -1342,7 +1495,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
   it('still refreshes once for a single delete', async () => {
     const onRefreshWorkspaces = vi.fn()
     const h = bulkHarness(['w1'], {
-      onConfirmDelete: async () => true,
+      onConfirmDelete: async () => ({ scratchFolders: [] }),
       onRefreshWorkspaces,
     })
 
@@ -1395,6 +1548,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          titles: fakeKeyring(),
           workspaces: () => [
             ws('ws-1'),
             ws('arch-1'),
@@ -1442,6 +1596,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          titles: fakeKeyring(),
           workspaces: () => [
             ws('ws-1'),
             ws('arch-2'),
@@ -1478,9 +1633,7 @@ function viewOrder(
   opts: { mru?: Record<string, number> } = {},
 ): { ids: () => string[], dispose: () => void } {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
-  const workspaces = titles.map((title, i) => create(WorkspaceSchema, {
-    id: `w${i}`,
-    title,
+  const workspaces = titles.map((title, i) => titledWorkspace(`w${i}`, title, {
     createdAt: timestampFromMs(Date.UTC(2026, i, 1)),
   }))
   return createRoot((dispose) => {
@@ -1488,6 +1641,7 @@ function viewOrder(
     sectionStore.setSections([inProgress])
     sectionStore.setItems(workspaces.map((w, i) => item(w.id, 's-progress', `p${i}`)))
     const ops = useWorkspaceOperations({
+      titles: fakeKeyring(),
       workspaces: () => workspaces,
       activeWorkspaceId: () => null,
       sectionStore,
@@ -1572,9 +1726,132 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
   })
 })
 
+describe('useWorkspaceOperations pinned workspaces', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockSetWorkspacePinned.mockResolvedValue({})
+    localStorageClearForTests()
+    setStorageAccountForTests('u-1')
+    resetWorkspaceListStateForTests()
+  })
+
+  it('puts the pinned rows first in every order, and never in the archive', () => {
+    const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
+    const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
+    const rows = ['d', 'c', 'b', 'a'].map(id => titledWorkspace(id, id, { pinned: id === 'c' || id === 'a' }))
+    createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([inProgress, archived])
+      const ops = useWorkspaceOperations({
+        titles: fakeKeyring(),
+        workspaces: () => rows,
+        activeWorkspaceId: () => null,
+        sectionStore,
+        loadSections: async () => {},
+        onSelectWorkspace: () => {},
+        onRefreshWorkspaces: () => {},
+        onDeleteWorkspace: () => {},
+      })
+      const order = (id: string) => {
+        sectionStore.setItems(rows.map((row, i) => item(row.id, id, `p${i}`)))
+        return ops.getWorkspacesForGroup(id, ops.buildSectionGroups([inProgress, archived])).map(w => w.id)
+      }
+      expect(order('s-progress')).toEqual(['c', 'a', 'd', 'b'])
+      setWorkspaceSortOrder({ key: 'name', direction: 'asc' })
+      expect(order('s-progress')).toEqual(['a', 'c', 'b', 'd'])
+      expect(order('s-archived')).toEqual(['a', 'b', 'c', 'd'])
+      dispose()
+    })
+  })
+
+  it('asks the Hub, shows that the row is busy, and reports a refusal', async () => {
+    const h = harness()
+    const held = deferred<unknown>()
+    mockSetWorkspacePinned.mockReturnValueOnce(held.promise)
+    const pinning = h.ops.setWorkspacePinned('ws-1', true)
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(true)
+    held.resolve({})
+    await pinning
+    expect(mockSetWorkspacePinned).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: 'ws-1', pinned: true }))
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(false)
+    expect(mockShowWarnToast).not.toHaveBeenCalled()
+
+    const refusal = new Error('refused')
+    mockSetWorkspacePinned.mockRejectedValueOnce(refusal)
+    await h.ops.setWorkspacePinned('ws-1', false)
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to unpin workspace', refusal)
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(false)
+    h.dispose()
+  })
+})
+
+describe('useWorkspaceOperations checkout tabs', () => {
+  const place = { kind: 'checkout', key: 'k', gitToplevel: '/repo' } as CheckoutPlace
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockMoveWorkspace.mockResolvedValue({})
+  })
+
+  it('moves the tabs without a question, and archives nothing', async () => {
+    const moveCheckout = vi.fn(async () => 'ws-new')
+    const onConfirmArchiveCheckout = vi.fn(async () => true)
+    const h = bulkHarness([], { moveCheckout, onConfirmArchiveCheckout })
+    await h.ops.moveCheckoutTabs('ws-1', place)
+    expect(moveCheckout).toHaveBeenCalledExactlyOnceWith('ws-1', place, 'open')
+    expect(onConfirmArchiveCheckout).not.toHaveBeenCalled()
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(false)
+    h.dispose()
+  })
+
+  it('archives the new workspace after its own question, and asks no second one', async () => {
+    const onConfirmArchive = vi.fn(async () => true)
+    const h = bulkHarness([], { moveCheckout: async () => 'ws-new', onConfirmArchiveCheckout: async () => true, onConfirmArchive })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      workspaceId: 'ws-new',
+      sectionId: 's-archived',
+      expectedArchiveState: WorkspaceArchiveState.ACTIVE,
+    }))
+    expect(onConfirmArchive).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('does nothing after a cancelled question', async () => {
+    const moveCheckout = vi.fn(async () => 'ws-new')
+    const h = bulkHarness([], { moveCheckout, onConfirmArchiveCheckout: async () => false })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(moveCheckout).not.toHaveBeenCalled()
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('moves nothing when the account changed during the question', async () => {
+    const moveCheckout = vi.fn(async () => 'ws-new')
+    const h = bulkHarness([], {
+      moveCheckout,
+      onConfirmArchiveCheckout: async () => {
+        h.sectionStore.reset()
+        return true
+      },
+    })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(moveCheckout).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('archives nothing when a tab stayed', async () => {
+    const h = bulkHarness([], { moveCheckout: async () => undefined, onConfirmArchiveCheckout: async () => true })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+})
+
 // ----- Archived workspaces refuse a rename -----
 //
-// The hub answers `RenameWorkspace` on an archived workspace with
+// The hub answers `UpdateWorkspaceMeta` on an archived workspace with
 // FailedPrecondition. The row menu hides its Rename item, but the row also
 // renames on DOUBLE-CLICK, which reaches `startRename` directly -- so the guard
 // belongs to the operation, not to the item.
@@ -1601,6 +1878,17 @@ describe('useWorkspaceOperations startRename', () => {
     h.dispose()
   })
 
+  it('refuses while this browser cannot seal a title', () => {
+    const [canSeal, setCanSeal] = createSignal(false)
+    const h = harness({ titles: fakeKeyring({ canSeal }) })
+    h.ops.startRename(ws('ws-live'))
+    expect(h.ops.renamingWorkspaceId()).toBeNull()
+    setCanSeal(true)
+    h.ops.startRename(ws('ws-live'))
+    expect(h.ops.renamingWorkspaceId()).toBe('ws-live')
+    h.dispose()
+  })
+
   // The row's grip stays draggable while the input is open, so the workspace
   // can be archived between opening the input and committing it.
   it('sends no rename when the workspace was archived while the input was open', async () => {
@@ -1616,7 +1904,7 @@ describe('useWorkspaceOperations startRename', () => {
     ])
     await h.ops.commitRename()
 
-    expect(mockRenameWorkspace).not.toHaveBeenCalled()
+    expect(mockUpdateWorkspaceMeta).not.toHaveBeenCalled()
     expect(h.ops.renamingWorkspaceId()).toBeNull()
     h.dispose()
   })
@@ -1638,7 +1926,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     resetWorkspaceListStateForTests()
   })
 
-  function dragHarness(loadSections: () => Promise<void> = async () => {}) {
+  function dragHarness(loadSections: () => Promise<void> = async () => {}, pinned: readonly string[] = []) {
     const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
     const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
     return createRoot((dispose) => {
@@ -1657,7 +1945,8 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
         item('e', 's-archived', 'b'),
       ])
       const ops = useWorkspaceOperations({
-        workspaces: () => ['a', 'b', 'c', 'd', 'e'].map(ws),
+        titles: fakeKeyring(),
+        workspaces: () => ['a', 'b', 'c', 'd', 'e'].map(id => titledWorkspace(id, id, { pinned: pinned.includes(id) })),
         activeWorkspaceId: () => null,
         sectionStore,
         loadSections,
@@ -1682,6 +1971,20 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       },
     } as never)
   }
+
+  it('reorders inside one group, and ignores a drop on a row of the other group', async () => {
+    const h = dragHarness(undefined, ['a'])
+    drop(h, 'a', 's-progress', 'b', 's-progress')
+    drop(h, 'b', 's-progress', 'a', 's-progress')
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    drop(h, 'b', 's-progress', 'c', 's-progress')
+    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
+    // The archive has no groups.
+    drop(h, 'a', 's-progress', 'd', 's-archived')
+    await settle()
+    expect(mockMoveWorkspace).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
 
   it('ignores a drag failure after reset and releases the original loading count', async () => {
     const held = deferred<unknown>()
@@ -1889,7 +2192,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
 describe('useWorkspaceOperations sync client identity', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockRenameWorkspace.mockResolvedValue({})
+    mockUpdateWorkspaceMeta.mockResolvedValue({})
     mockMoveWorkspace.mockResolvedValue({})
     mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
     mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema))
@@ -1909,7 +2212,7 @@ describe('useWorkspaceOperations sync client identity', () => {
       await h.ops.archiveWorkspace('w1')
       await h.ops.deleteWorkspace('w1')
 
-      const renameReq = mockRenameWorkspace.mock.calls[0]?.[0]
+      const renameReq = mockUpdateWorkspaceMeta.mock.calls[0]?.[0]
       const moveReq = mockMoveWorkspace.mock.calls[0]?.[0]
       const deleteReq = mockDeleteWorkspace.mock.calls[0]?.[0]
 

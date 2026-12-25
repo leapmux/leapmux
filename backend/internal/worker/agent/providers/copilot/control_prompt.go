@@ -203,7 +203,7 @@ func copilotPermissionPrompt(eventType string, fields map[string]json.RawMessage
 func copilotPathQuestionTitle(paths []string) string {
 	switch len(paths) {
 	case 0:
-		return "Allow access outside the workspace"
+		return "Allow access outside the working folder"
 	case 1:
 		return "Allow access to " + paths[0]
 	default:

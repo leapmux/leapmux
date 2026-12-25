@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -72,6 +73,35 @@ func (f IDPrefixFilter) CursorAfter(cursor *Cursor) (gt string, empty bool) {
 		return "", true
 	}
 	return cursor.ID, false
+}
+
+// Range returns the filter as one half-open ID range (`id >= lo AND id < hi`), for a
+// query that serves the whole list and an ID prefix alike. The zero filter gives two
+// empty strings, and the query must read an empty hi as "no upper limit". empty
+// reports a filter that no ID can match.
+func (f IDPrefixFilter) Range() (lo, hi string, empty bool) {
+	switch {
+	case f == IDPrefixFilter{}:
+		return "", "", false
+	case f.Exact:
+		// Only the ID itself is in this range, because no ID contains a character at or
+		// below "!". The range cannot end with a character below the space: MySQL pads the
+		// shorter string with spaces before it compares, so it sorts "id\x01" before "id".
+		return f.Lower, f.Lower + "!", false
+	case !f.HasUpper:
+		return "", "", true
+	default:
+		return f.Lower, f.Upper, false
+	}
+}
+
+// OrderWorkspaces puts the newest-first rows of a workspace listing in the order of the
+// other ID-prefix listings, which is by ID. The zero filter keeps the order.
+func (f IDPrefixFilter) OrderWorkspaces(rows []Workspace) []Workspace {
+	if f != (IDPrefixFilter{}) {
+		slices.SortFunc(rows, func(a, b Workspace) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return rows
 }
 
 // nextUTF8Prefix returns the smallest valid UTF-8 string strictly greater than

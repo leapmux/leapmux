@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -12,7 +12,7 @@ source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 
 ### Active client（使用中的用戶端） {#active-client}
 
-您在所有裝置中最後使用的那一個視窗或網頁瀏覽器分頁。代理程式完成回合時，只有使用中的用戶端會播放音效。請參閱[管理工作空間](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
+您在所有裝置中最後使用的那一個視窗或網頁瀏覽器分頁。代理程式完成回合時，只有使用中的用戶端會播放音效。請參閱[回合結束時播放音效](/docs/workspace/attention/#hear-when-a-turn-ends)。
 
 ### Agent（代理程式） {#agent}
 
@@ -126,7 +126,7 @@ LeapMux 中您看得到的部分，也就是瀏覽器中的網頁，或 LeapMux 
 
 ### Hub {#hub}
 
-將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置，但不儲存您的聊天內容或檔案。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
+將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置。對於您的聊天內容、檔案與工作空間的標題，Hub 只能看到加密後的形式。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ## R {#r}
 
+### Recovery Key（復原金鑰） {#recovery-key}
+
+用來解密工作空間標題的金鑰副本。如果沒有任何 Worker 可用，新裝置就需要使用復原金鑰。復原金鑰無法用來復原您的帳號。請參閱[帳號與已連結的應用程式](/docs/preferences/account/#save-your-recovery-key)。
+
 ### Registration key（註冊金鑰） {#registration-key}
 
 允許一台機器不經瀏覽器核准就加入 Hub 的金鑰。此金鑰供指令碼使用，只能使用一次，有效期間為 {{< duration registration-key-ttl >}}。請參閱[透過指令碼註冊](/docs/self-hosting/managing-workers/#register-from-a-script)。
@@ -208,7 +212,7 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ### Scratch folder（Scratch 資料夾） {#scratch-folder}
 
-LeapMux 建立的新空白資料夾，供您在儲存庫之外進行實驗。關閉分頁後，其中的檔案仍會留在機器上，LeapMux 絕不會刪除這些檔案。請參閱[啟動代理程式](/docs/agents/start-an-agent/#work-without-a-project)。
+LeapMux 建立的新空白資料夾，供您在儲存庫之外進行實驗。關閉分頁後，其中的檔案仍會留在機器上，直到您選擇刪除該資料夾為止。請參閱[啟動代理程式](/docs/agents/start-an-agent/#work-without-a-project)。
 
 ### Scroll rail（捲動軌道） {#scroll-rail}
 
@@ -280,9 +284,13 @@ LeapMux Desktop 的第一個畫面，您可以在其中選取 **Solo** 或 **Dis
 
 在機器上執行代理程式與終端機的程式。Worker 會保存聊天內容，並讀取該機器上的檔案。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
+### Working folder（工作資料夾） {#working-folder}
+
+代理程式或終端機工作時所在的資料夾。每個分頁都有自己的工作資料夾，因此一個工作空間可以使用許多工作資料夾。請參閱[開啟分頁](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
+
 ### Workspace（工作空間） {#workspace}
 
-由一組分頁組成，具有自己的名稱與版面配置。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
+用於一項工作的一組分頁，有自己的標題與版面配置。其中的分頁可以使用您任何一台機器上的任何資料夾。只有您的裝置與 Worker 持有工作空間標題的金鑰。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

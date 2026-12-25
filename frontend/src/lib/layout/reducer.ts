@@ -1349,7 +1349,7 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
     if (cmd.fileViewMode === TabFileViewMode.UNSPECIFIED) {
       fileViewMode = undefined
     }
-    else if (cmd.fileViewMode < TabFileViewMode.WORKING || cmd.fileViewMode > TabFileViewMode.SPLIT_DIFF) {
+    else if (cmd.fileViewMode < TabFileViewMode.WORKING || cmd.fileViewMode > TabFileViewMode.MERGE_BASE) {
       return state
     }
     else {
@@ -1362,7 +1362,7 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
     if (cmd.fileDiffBase === TabFileDiffBase.UNSPECIFIED) {
       fileDiffBase = undefined
     }
-    else if (cmd.fileDiffBase < TabFileDiffBase.HEAD_VS_WORKING || cmd.fileDiffBase > TabFileDiffBase.HEAD_VS_STAGED) {
+    else if (cmd.fileDiffBase < TabFileDiffBase.HEAD_VS_WORKING || cmd.fileDiffBase > TabFileDiffBase.MERGE_BASE_VS_HEAD) {
       return state
     }
     else {

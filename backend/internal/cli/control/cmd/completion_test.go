@@ -41,7 +41,9 @@ func TestControlCompletionCompletesScopeFlagValues(t *testing.T) {
 	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
 	assert.Contains(t, out.Stdout, "ws-1\tFirst\n")
 	assert.NotContains(t, out.Stdout, "self\n")
-	assert.Equal(t, []string{leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure}, hub.called())
+	assert.ElementsMatch(t, []string{
+		leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+	}, hub.called())
 }
 
 func TestControlCompletionCompletesDeclaredFlagEnums(t *testing.T) {
@@ -665,7 +667,7 @@ func TestShortestUniquePrefixes_AndCompletionIDToken(t *testing.T) {
 	// End-to-end check on completeTargetsWithOptions with a typed prefix longer than 8 chars.
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: fullID, Title: "Main"},
+			{Id: fullID, SealedMeta: fakeSealedTitle("Main")},
 		},
 	}
 	startSpawnIPC(t, hub, parentCompletionDispatcher{})

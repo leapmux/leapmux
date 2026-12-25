@@ -7,7 +7,7 @@ import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
@@ -114,9 +114,9 @@ function makeTab(): Tab {
 
 function makeDialogs(): AppShellDialogStates {
   return {
-    newWorkspace: createDialogState(),
     confirmDeleteWs: createDialogState(),
     confirmArchiveWs: createDialogState(),
+    confirmArchiveCheckout: createDialogState(),
     confirmEmptyArchive: createDialogState(),
     confirmLink: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),
@@ -187,16 +187,7 @@ function renderDialogs(
     closeReviewedWorktree,
   } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsKeeping' | 'closeReviewedWorktree'>
   const repoGitStore = createRepoGitStore()
-  const createWorkspace = vi.fn(async () => true)
   const props = {
-    workspaceCreation: {
-      createWorkspace,
-      submitting: () => false,
-      error: () => null,
-      uncertain: () => false,
-      cancel: vi.fn(),
-      refresh: vi.fn(),
-    },
     creation,
     dialogs,
     onBranchChanged,
@@ -227,7 +218,6 @@ function renderDialogs(
     ? <WorkerRegistryProvider registry={registry}>{dialogsTree()}</WorkerRegistryProvider>
     : dialogsTree())
   return {
-    createWorkspace,
     creation,
     dialogs,
     onBranchChanged,
@@ -246,17 +236,19 @@ async function chooseSwitchToAndConfirm(branch: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 }
 
-describe('AppShellDialogs workspace invitation', () => {
-  it('waits for confirmation and carries the section, mode and Worker without opening a tab', async () => {
+describe('AppShellDialogs archive of the checkout tabs', () => {
+  it.each([
+    ['Archive', true],
+    ['Cancel', false],
+  ])('answers %s once and closes', async (button, answer) => {
     const h = renderDialogs()
-    const startPoint = { kind: 'directory' as const, workerId: 'invited' }
-    h.dialogs.newWorkspace.open({ startPoint, targetSectionId: 'section', mode: 'terminal' })
-    const submit = await screen.findByRole('button', { name: 'Create' })
-    expect(h.createWorkspace).not.toHaveBeenCalled()
-    fireEvent.click(submit)
-    expect(h.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ startPoint, targetSectionId: 'section', mode: 'terminal' }))
-    expect(h.creation.openAgent).not.toHaveBeenCalled()
-    expect(h.creation.openTerminal).not.toHaveBeenCalled()
+    const resolve = vi.fn()
+    h.dialogs.confirmArchiveCheckout.open({ resolve })
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('This moves the tabs of this checkout to a new workspace and archives that workspace. The agents and terminals in these tabs stop.')
+    fireEvent.click(within(dialog).getByRole('button', { name: button }))
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(answer)
+    expect(h.dialogs.confirmArchiveCheckout.value()).toBeNull()
   })
 })
 
@@ -456,32 +448,39 @@ describe('AppShellDialogs branch dialogs', () => {
   // workspace confirms resolve a `new Promise` that AppShell awaits with no
   // timeout, and keyPinConfirm's resolve controls every later key-pin prompt
   // through KeyPinStore's confirm chain.
-  it.each([
-    ['confirmDeleteWs', true],
-    ['confirmDeleteWs', false],
-    ['confirmArchiveWs', true],
-    ['confirmArchiveWs', false],
-  ] as const)('%s resolves its promise when the user answers %s', async (which, answer) => {
+  it.each([true, false])('resolves the promise of confirmArchiveWs when the user answers %s', async (answer) => {
     const { dialogs } = renderDialogs()
     const resolve = vi.fn()
-    dialogs[which].open({ workspaceId: 'ws-1', resolve })
+    dialogs.confirmArchiveWs.open({ workspaceId: 'ws-1', resolve })
+    fireEvent.click(await screen.findByRole('button', { name: answer ? 'Archive' : 'Cancel' }))
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(answer)
+    expect(dialogs.confirmArchiveWs.value()).toBeNull()
+  })
 
-    if (!answer) {
-      fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
-    }
-    else if (which === 'confirmDeleteWs') {
+  it.each([
+    [true, { scratchFolders: [] }],
+    [false, undefined],
+  ])('resolves the promise of confirmDeleteWs when the user answers %s', async (answer, deletion) => {
+    const { dialogs } = renderDialogs()
+    const resolve = vi.fn()
+    dialogs.confirmDeleteWs.open({
+      workspaceId: 'ws-1',
+      scratchFolders: () => [],
+      checking: () => false,
+      workerName: id => id,
+      resolve,
+    })
+    if (answer) {
       // The delete confirm is `danger`, so ConfirmDialog wraps it in a
       // ConfirmButton: it arms on the first click and fires on the second.
       fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Confirm?' }))
     }
     else {
-      fireEvent.click(await screen.findByRole('button', { name: 'Archive' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     }
-
-    expect(resolve).toHaveBeenCalledTimes(1)
-    expect(resolve).toHaveBeenCalledWith(answer)
-    expect(dialogs[which].value()).toBeNull()
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(deletion)
+    expect(dialogs.confirmDeleteWs.value()).toBeNull()
   })
 
   it('resolves the keyPinConfirm decision, so the confirm chain is not stranded', async () => {

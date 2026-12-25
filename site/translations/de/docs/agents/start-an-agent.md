@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -51,7 +51,7 @@ Alle diese Einstellungen können Sie später im Chat ändern, nur den Agent selb
 
 ## Mehrere Agents aus einem Entwurf starten {#start-several-agents-from-one-draft}
 
-**Keep Draft** benötigt einen Workspace. Der erste Launcher mit der Überschrift **Start a Workspace** zeigt diese Option nicht. Der Launcher eines [Forks](/docs/agents/restart-and-fork/#fork-a-conversation) zeigt sie ebenfalls nicht.
+**Keep Draft** benötigt einen Workspace. Der Launcher mit der Überschrift **Start Working**, der einen Workspace erstellt, zeigt diese Option nicht. Der Launcher eines [Forks](/docs/agents/restart-and-fork/#fork-a-conversation) zeigt sie ebenfalls nicht.
 
 1. Wählen Sie **Keep Draft** aus, bevor Sie senden.
 2. Geben Sie die erste Aufgabe ein und klicken Sie auf **Send**. Der Agent startet in einem Tab im Hintergrund. Der Launcher bleibt mit leerem Nachrichtenfeld geöffnet und behält den Ordner, den Agent und die Einstellungen.
@@ -76,9 +76,11 @@ Hermes, Pi und Grok Build arbeiten immer nur in einem einzigen Ordner. Wenn Sie 
 
 ## Ohne Projekt arbeiten {#work-without-a-project}
 
-Ein Scratch-Ordner ist ein neuer, leerer Ordner, den LeapMux für einen Agent anlegt. Öffnen Sie die Ordnerliste des Launchers und wählen Sie **Use Scratch Folder** aus. Damit wird die Auswahl Ihrer bisherigen Ordner aufgehoben. Wenn Sie Ordner hinzugefügt oder den Git-Modus geändert hatten, bietet eine Meldung **Undo** an.
+Ein Scratch-Ordner ist ein neuer, leerer Ordner, den LeapMux für einen einzelnen Agent oder ein einzelnes Terminal anlegt. Klicken Sie im Launcher neben dem Ordner auf **Scratch**. Damit wird die Auswahl Ihrer bisherigen Ordner aufgehoben. Wenn Sie Ordner hinzugefügt oder den Git-Modus geändert hatten, bietet eine Meldung **Undo** an. Um wieder einen Ihrer eigenen Ordner zu verwenden, klicken Sie noch einmal auf **Scratch**.
 
-Die Dateien bleiben auf diesem Rechner erhalten, wenn Sie den Agent schließen, und auch, wenn Sie seinen Workspace löschen. Um sie wiederzufinden, klicken Sie in der Meldung, die beim Schließen des Agents erscheint, auf **View Folders** oder wählen Sie in der Ordnerliste **Previous Scratch Folders** aus. LeapMux löscht diese Dateien nie. Löschen Sie den Ordner selbst, wenn Sie ihn nicht mehr benötigen.
+Die Dateien bleiben auf diesem Rechner erhalten, wenn Sie den Tab schließen. Um sie wiederzufinden, klicken Sie in der Meldung, die beim Schließen des Tabs erscheint, auf **View Folders** oder wählen Sie in der Ordnerliste **Previous Scratch Folders** aus. Die Liste zeigt das Alter jedes Ordners.
+
+LeapMux löscht einen Scratch-Ordner nur auf Ihren Wunsch. Klicken Sie unter **Previous Scratch Folders** neben dem Ordner auf **Delete** oder aktivieren Sie das Kontrollkästchen, wenn Sie [den Workspace löschen](/docs/workspace/workspaces/#archive-or-delete-a-workspace). Beides löscht jede Datei in dem Ordner, und Sie können das nicht rückgängig machen.
 
 Ein Scratch-Ordner hat keinen Git-Modus, und Sie können keine Unterhaltung darin fortsetzen oder dorthin forken.
 
@@ -90,7 +92,7 @@ Klicken Sie in der Reihe über dem Nachrichtenfeld auf **Options**. Dort finden 
 - **Title:** der Name des Tabs. LeapMux schlägt einen Namen vor.
 - **Resume an existing session:** eine frühere Unterhaltung fortsetzen. Siehe [Eine alte Sitzung fortsetzen](/docs/agents/restart-and-fork/#resume-an-old-session).
 
-Bei Muse Code kommt hier **Workspace trust** hinzu. Damit legen Sie fest, ob Muse Code die Konfiguration des Projekts lädt.
+Bei Muse Code kommt hier **Folder trust** hinzu. Damit legen Sie fest, ob Muse Code die Konfiguration des Projekts lädt.
 
 ## Einen Agent über die Befehlszeile starten {#start-an-agent-from-the-command-line}
 

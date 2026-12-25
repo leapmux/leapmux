@@ -592,25 +592,35 @@ func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store
 	return rev, acked, nil
 }
 
+// readWorkspacesDeltaFromTx returns the workspaces that a subscription receives: every
+// active workspace, or the requested ones, active or archived. A client loads the other
+// archived workspaces on demand (WorkspaceService.ListArchivedWorkspaces).
 func readWorkspacesDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.WorkspacesDelta, []store.Workspace, error) {
-	rows, err := tx.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
-		UserID: user.ID,
-	})
+	params := store.ListAccessibleWorkspacesParams{UserID: user.ID}
+	active, err := tx.Workspaces().ListActive(ctx, params)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list workspaces: %w", err)
 	}
-	if len(requested) > 0 {
-		filtered := make([]store.Workspace, 0, len(rows))
-		for _, ws := range rows {
-			if requested[ws.ID] {
-				filtered = append(filtered, ws)
-			}
-		}
-		rows = filtered
+	if len(requested) == 0 {
+		return &leapmuxv1.WorkspacesDelta{Workspaces: workspacesToProto(active, false)}, active, nil
 	}
-	return &leapmuxv1.WorkspacesDelta{
-		Workspaces: workspacesToProto(rows),
-	}, rows, nil
+	isActive := make(map[string]bool, len(active))
+	for _, workspace := range active {
+		isActive[workspace.ID] = true
+	}
+	all, err := tx.Workspaces().ListAccessible(ctx, params)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list requested workspaces: %w", err)
+	}
+	delta := &leapmuxv1.WorkspacesDelta{}
+	rows := make([]store.Workspace, 0, len(requested))
+	for _, workspace := range all {
+		if requested[workspace.ID] {
+			rows = append(rows, workspace)
+			delta.Workspaces = append(delta.Workspaces, workspaceToProto(&workspace, !isActive[workspace.ID]))
+		}
+	}
+	return delta, rows, nil
 }
 
 func (h *UserEventsHandler) resolveWorkerOnlyRev(ctx context.Context, userID userid.UserID, noteRev uint64) uint64 {
@@ -829,6 +839,13 @@ func (h *UserEventsHandler) handleSyncNotification(
 		if wantWSRead {
 			wantSQLDomains |= dirtyState & (syncbus.DomainWorkspaces | syncbus.DomainSections | syncbus.DomainLayout)
 		}
+		// Each delta with workspaces or with the layout also holds the sections. A client
+		// needs the items to tell an archived workspace, which leaves the snapshot, from a
+		// deleted one. The domains of the notification alone do not decide it, because
+		// the read below can see an archive whose own notification arrives later.
+		if wantSQLDomains&(syncbus.DomainWorkspaces|syncbus.DomainLayout) != 0 {
+			wantSQLDomains |= syncbus.DomainSections
+		}
 		if wantAccountRead {
 			wantSQLDomains |= dirtyState & syncbus.DomainUserSettings
 		}
@@ -972,6 +989,11 @@ func (h *UserEventsHandler) handleSyncNotification(
 				bit:     syncbus.AccountDomainAdminSettings,
 				domain:  leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS,
 				allowed: user.IsAdmin && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ADMIN_READ),
+			},
+			{
+				bit:     syncbus.AccountDomainKeyring,
+				domain:  leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_KEYRING,
+				allowed: user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ),
 			},
 		}
 		for _, chk := range checks {

@@ -11,7 +11,7 @@ This page defines the words that LeapMux and its documentation use. Each entry l
 
 ### Active client
 
-The one window or browser tab that you used last, on any of your devices. Only the active client plays the sound when an agent finishes a turn. See [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+The one window or browser tab that you used last, on any of your devices. Only the active client plays the sound when an agent finishes a turn. See [Hear when a turn ends](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent
 
@@ -125,7 +125,7 @@ A tile that is divided into rows and columns, up to 20 by 20. See [Tiles and Flo
 
 ### Hub
 
-The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout, but not your chats or your files. See [How LeapMux Works](/docs/getting-started/how-it-works/).
+The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout. It sees your chats, your files, and the titles of your workspaces only in encrypted form. See [How LeapMux Works](/docs/getting-started/how-it-works/).
 
 ## I
 
@@ -199,6 +199,10 @@ A shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. All t
 
 ## R
 
+### Recovery Key
+
+A copy of the key that opens the titles of your workspaces. A new device needs it when none of your Workers is available. It does not recover your account. See [Account and Connected Apps](/docs/preferences/account/#save-your-recovery-key).
+
 ### Registration key
 
 A key that allows one machine to join a Hub without an approval in the browser. It is for scripts. It works once, and it is valid for {{< duration registration-key-ttl >}}. See [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
@@ -207,7 +211,7 @@ A key that allows one machine to join a Hub without an approval in the browser. 
 
 ### Scratch folder
 
-A new, empty folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, and LeapMux never deletes them. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
+A new, empty folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, until you choose to delete the folder. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail
 
@@ -279,9 +283,13 @@ The work of an agent from your message to its last reply. See [Chat with an Agen
 
 The program that runs your agents and terminals on a machine. It keeps the chats and reads the files of that machine. See [Your Machines (Workers)](/docs/machines/workers/).
 
+### Working folder
+
+The folder in which an agent or a terminal works. Each tab has its own, so one workspace can use many. See [Open a Tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace
 
-A named set of tabs with its own layout. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
+A set of tabs for one piece of work, with a title and a layout of its own. Its tabs can use any folder on any of your machines. Only your devices and your Workers have the key of its title. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree
 

@@ -3,9 +3,11 @@ import { expect } from '@playwright/test'
 import { accountStorageKey, KEY_EXPANDED_WORKSPACES, KEY_SIDEBAR, PREFIX_TAB_TREE, storageAccountFor } from '../../src/lib/browserStorage'
 import { contrast, cssColor4ToSrgb } from '../../src/styles/colorMath'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
 import { selectedAgentTab } from './helpers/nativeScenario'
+import { createTestDirectory } from './helpers/runDirectory'
 import { readEntry, webStorageKeys } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { agentTabs, closeDraftTab, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openAgentLauncher, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
@@ -94,13 +96,17 @@ test.describe('Multi-Workspace', () => {
       }
     })
     expect(contrast(located.selected, cssColor4ToSrgb(located.fill) ?? located.fill)).toBeGreaterThan(1)
+    // The tree shows a level for the folders only when the workspace has two of them. The home folder of the
+    // Worker (`~`) comes last, so the first folder of the tree holds the first agent, which becomes the current tab.
     const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Other workspace', {
       agentTitles: ['Review changes'],
+      workingDir: createTestDirectory('first-folder-'),
     })
+    await openAgentViaAPI(leapmuxServer, workspaceId)
     const other = workspaceRow(page, workspaceId)
     const title = other.getByRole('button', { name: 'Other workspace', exact: true })
-    const group = workspaceChildren(page, workspaceId).getByRole('button', { name: 'Toggle Group' })
-    const tab = sidebarLeaves(page, workspaceId)
+    const group = workspaceChildren(page, workspaceId).getByRole('button', { name: 'Toggle Group' }).first()
+    const tab = sidebarLeaves(page, workspaceId).first()
     await expect(empty.getByTestId('workspace-current')).toBeVisible()
     await expect(other).toHaveAttribute('data-expanded', 'false')
     await title.press('ArrowRight')
@@ -135,6 +141,8 @@ test.describe('Multi-Workspace', () => {
     await loginViaToken(page, leapmuxServer.adminToken)
     await openWorkspace(page, workspaceId)
     await expectAgentTabCount(page, agentTitles.length)
+    // A tab gets wider when its title arrives, and that moves the last one out of view again.
+    await expect(agentTabs(page)).toContainText(agentTitles)
     const strip = page.locator('[data-testid="tab-list"]:visible').first()
     async function visibleLeafFor(tab: Locator) {
       const tabId = await tab.getAttribute('data-tab-id')
@@ -308,6 +316,8 @@ test.describe('Multi-Workspace', () => {
 
   test('non-active workspace expansion, tab-tree collapse, and sidebar sections persist in IndexedDB across reload and a fresh tab', async ({ page, leapmuxServer }) => {
     const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist Active')
+    // The tree shows a level for the folders only when the workspace has two of them.
+    await openAgentViaAPI(leapmuxServer, ws1, createTestDirectory('second-folder-'))
     const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist NonActive')
 
     await loginViaToken(page, leapmuxServer.adminToken)

@@ -3,10 +3,16 @@ import { describe, expect, it } from 'vitest'
 import {
   computeInsertPosition,
   findClosestSectionDroppable,
+  findTabDroppableUnderPointer,
   isNearIndicator,
   PROXIMITY_BUFFER,
   SECTION_DRAG_PREFIX,
+  SIDEBAR_PARENT_PREFIX,
+  SIDEBAR_TAB_PREFIX,
+  SIDEBAR_TOP_LEVEL_PREFIX,
   SIDEBAR_ZONE_PREFIX,
+  TABBAR_ZONE_PREFIX,
+  WORKSPACE_DROP_PREFIX,
   X_TOLERANCE,
 } from '~/components/shell/sectionDragUtils'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
@@ -48,6 +54,40 @@ function zone(side: 'left' | 'right', top = 0, bottom = 400, left = 0, right = 2
 function makeSection(id: string, sidebar: Sidebar, position: string) {
   return { id, sidebar, position } as any
 }
+
+// ---------------------------------------------------------------------------
+// findTabDroppableUnderPointer
+// ---------------------------------------------------------------------------
+
+describe('findTabDroppableUnderPointer', () => {
+  const box = (id: string, top: number, bottom: number, left: number, right: number): Droppable => ({
+    id,
+    layout: { top, bottom, left, right, center: { x: (left + right) / 2, y: (top + bottom) / 2 } },
+  })
+  const sidebarTab = `${SIDEBAR_TAB_PREFIX}1:child`
+  const workspace = box(`${WORKSPACE_DROP_PREFIX}ws-1`, 100, 128, 0, 249)
+  const place = box(`${SIDEBAR_TOP_LEVEL_PREFIX}ws-1:repo`, 128, 156, 0, 249)
+  const leaf = box(`${SIDEBAR_PARENT_PREFIX}ws-1:parent`, 156, 184, 0, 249)
+  const tabBar = box(`${TABBAR_ZONE_PREFIX}tile-1`, 40, 74, 250, 800)
+  const tab = box('1:parent', 40, 74, 256, 400)
+  const all = [tab, tabBar, workspace, place, leaf]
+
+  it.each([
+    ['a workspace row', { x: 10, y: 114 }, workspace],
+    ['the edge of a workspace row', { x: 249, y: 100 }, workspace],
+    ['a checkout or a folder', { x: 120, y: 140 }, place],
+    ['another tab of the sidebar', { x: 120, y: 170 }, leaf],
+    ['the tab bar', { x: 300, y: 50 }, tabBar],
+    ['nothing', { x: 500, y: 400 }, null],
+  ])('finds %s', (_label, pointer, expected) => {
+    expect(findTabDroppableUnderPointer(sidebarTab, all, pointer)).toBe(expected)
+  })
+
+  it('leaves the tab bar to the distance for a tab of a tab bar, which looks for its neighbor', () => {
+    expect(findTabDroppableUnderPointer('1:parent', all, { x: 300, y: 50 })).toBeNull()
+    expect(findTabDroppableUnderPointer('1:parent', all, { x: 10, y: 114 })).toBe(workspace)
+  })
+})
 
 // ---------------------------------------------------------------------------
 // findClosestSectionDroppable

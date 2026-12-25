@@ -26,6 +26,9 @@ type terminalRecord struct {
 	WorkspaceArchived bool
 	CreatedAt         time.Time
 	IsQuake           bool
+	// ScratchID identifies the scratch folder that the terminal started in. Empty
+	// for every other folder.
+	ScratchID string
 }
 
 func terminalRecordFromDB(row db.Terminal) terminalRecord {
@@ -42,6 +45,7 @@ func terminalRecordFromDB(row db.Terminal) terminalRecord {
 		WorkspaceArchived: row.WorkspaceArchived,
 		CreatedAt:         row.CreatedAt.Time,
 		IsQuake:           false,
+		ScratchID:         row.ScratchID,
 	}
 }
 

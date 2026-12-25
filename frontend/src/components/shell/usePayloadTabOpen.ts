@@ -39,6 +39,8 @@ interface UsePayloadTabOpenDeps {
   getActiveWorkspaceId: () => string | undefined
   /** The preferred layout of a diff, which a new file tab starts with. */
   diffView: () => DiffViewPreference
+  /** The base branch that the user chose for the checkout of a folder, or `''` for the default base. */
+  reviewBaseRef?: ((folder: { workerId: string, workingDir: string }) => string) | undefined
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
   workerOnlineState?: ((workerId: string) => boolean | undefined) | undefined
   onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
@@ -93,6 +95,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     getCurrentTabContext,
     getActiveWorkspaceId,
     diffView,
+    reviewBaseRef,
     isWorkspaceArchived,
     onArchivedPreview,
     onFocusExistingTab,
@@ -789,15 +792,25 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     })
   }
 
-  function selectOpenFile(tab: FileTab, nextTarget?: FileNavigationTarget, observer?: PayloadOpenObserver) {
+  function selectOpenFile(
+    tab: FileTab,
+    nextTarget?: FileNavigationTarget,
+    observer?: PayloadOpenObserver,
+    /** What the tab shows from now on. Absent keeps the present view. */
+    modes?: ReturnType<typeof initialFileModes>,
+  ) {
     const archived = Boolean(tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId))
     if (nextTarget !== undefined && tab.fileViewMode && tab.fileViewMode !== 'working' && !archived)
       emitSetTabPresentation(TabType.FILE, tab.id, { fileViewMode: 'working' })
+    else if (modes && !archived && (tab.fileViewMode !== modes.fileViewMode || tab.fileDiffBase !== modes.fileDiffBase))
+      emitSetTabPresentation(TabType.FILE, tab.id, modes)
     focusExistingTab(
       tab,
       nextTarget !== undefined
         ? fileTargetMetadataPatch(nextTarget, tab.fileViewMode, archived)
-        : undefined,
+        : archived
+          ? modes
+          : undefined,
     )
     observer?.onObserved?.(tab)
     return true
@@ -824,7 +837,13 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       : undefined
 
     // Determine initial view mode based on open source.
-    const { fileViewMode, fileDiffBase } = initialFileModes(openSource, diffView())
+    const modes = initialFileModes(openSource, diffView())
+    const { fileViewMode, fileDiffBase } = modes
+    // A review reads the diff of the branch, also in a tab that shows something else. The other
+    // sources keep the view of an open tab.
+    const reopenModes = openSource === 'branch'
+      ? modes
+      : undefined
 
     const workspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
     const parentTabId = at?.parentTabId
@@ -837,7 +856,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       workerId: ctx.workerId,
       parentTabId,
       workspaceId,
-      payload: fileTabPayload(path, ctx.workingDir),
+      payload: fileTabPayload(path, ctx.workingDir, openSource === 'branch'
+        ? reviewBaseRef?.(ctx)
+        : undefined),
       label: 'Cannot open the file',
       ...(nextTarget === undefined
         ? {}
@@ -864,7 +885,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         (tab): tab is FileTab => tab.type === TabType.FILE && tab.filePath === path && tab.workerId === ctx.workerId,
       )
       if (existingTab)
-        return Promise.resolve(selectOpenFile(existingTab, nextTarget, observer))
+        return Promise.resolve(selectOpenFile(existingTab, nextTarget, observer, reopenModes))
       if (tryOpenArchivedPreview(workspaceId, {
         kind: 'file',
         workerId: ctx.workerId,
@@ -938,7 +959,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
                 return normalizedFilePath(root || tab.workingDir) === checkoutKey
               })
               return existingTab
-                ? selectOpenFile(existingTab, nextTarget, observer)
+                ? selectOpenFile(existingTab, nextTarget, observer, reopenModes)
                 : false
             },
           },

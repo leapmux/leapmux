@@ -116,6 +116,17 @@ func TestSelfDeregisterBumpsUserSyncRev(t *testing.T) {
 	assert.Greater(t, revAfter, revBefore, "first self-deregister must bump user_sync rev atomically with deletion")
 }
 
+func TestSelfDeregisterRequiresANewAccountKey(t *testing.T) {
+	t.Parallel()
+	env := setupRegKeyEnv(t)
+	_, token := registerSelfDeregisterableWorker(t, env, t.Context())
+	worker, err := env.store.Workers().GetByAuthTokenHashIncludeDeleted(t.Context(), hubtestutil.TestSecretHasher().Hash(token))
+	require.NoError(t, err)
+	requireRotationAfter(t, env.store, userid.MustNew(worker.RegisteredBy), worker.ID, func() {
+		require.NoError(t, env.deregisterSelfCall(t, t.Context(), token))
+	})
+}
+
 func TestSelfDeregisterFencesDelayedAdmission(t *testing.T) {
 	t.Parallel()
 	ctx, cancelTest := context.WithCancel(testutil.DeadlineContext(t))

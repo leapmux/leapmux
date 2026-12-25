@@ -70,7 +70,7 @@ To change the group of a tab that is open, use the same menu:
 - **Change Tab Parent…** selects another parent.
 - **Move to Top Level** removes the tab from its parent.
 
-Only an agent or a terminal can be a parent. A child agent makes no turn-end sound. Its requests and its errors still show in the [list of updates](/docs/workspace/workspaces/#see-which-tabs-need-you). When you move a child tab to another workspace without its parent, it becomes a top-level tab.
+Only an agent or a terminal can be a parent. A child agent makes no turn-end sound. Its requests and its errors still show in the [list of updates](/docs/workspace/attention/). When you move a child tab to another workspace without its parent, it becomes a top-level tab.
 
 When you close a parent, LeapMux closes all its child tabs too. The **Close Tabs** dialog lists them first, with the work that stops. To keep a child tab open, move it to the top level before you close the parent.
 

@@ -26,7 +26,9 @@ import (
 //       - delta (UserSyncDelta): updated workspace, layout, and worker domain
 //         snapshots:
 //           - workspace diffs print workspace.created, workspace.renamed, and
-//             workspace.deleted
+//             workspace.deleted. A workspace that leaves the snapshot while the
+//             sidebar items place it in the archive prints workspace.archived, and
+//             its return prints workspace.unarchived
 //           - layout diffs print tab.opened, tab.closed, and tab.moved
 //           - worker deltas wake the reconnect of every unreachable Worker,
 //             because one of them may be online now
@@ -64,9 +66,11 @@ import (
 
 // The kinds of the vocabulary.
 const (
-	kindWorkspaceCreated = "workspace.created"
-	kindWorkspaceRenamed = "workspace.renamed"
-	kindWorkspaceDeleted = "workspace.deleted"
+	kindWorkspaceCreated    = "workspace.created"
+	kindWorkspaceRenamed    = "workspace.renamed"
+	kindWorkspaceArchived   = "workspace.archived"
+	kindWorkspaceUnarchived = "workspace.unarchived"
+	kindWorkspaceDeleted    = "workspace.deleted"
 
 	kindTabOpened  = "tab.opened"
 	kindTabClosed  = "tab.closed"
@@ -144,6 +148,8 @@ type eventKind struct {
 var eventKinds = []eventKind{
 	{kindWorkspaceCreated, sourceHub, true, replayHubLayout, "a workspace was created"},
 	{kindWorkspaceRenamed, sourceHub, false, replayHubLayout, "a workspace has a new title"},
+	{kindWorkspaceArchived, sourceHub, true, replayNone, "a workspace was archived; its tabs stop, and they print no tab.closed"},
+	{kindWorkspaceUnarchived, sourceHub, true, replayNone, "a workspace left the archive"},
 	{kindWorkspaceDeleted, sourceHub, true, replayHubLayout, "a workspace was deleted"},
 	{kindTabOpened, sourceHub, true, replayHubLayout, "a tab opened, or it moved into the workspace that --workspace selects"},
 	{kindTabClosed, sourceHub, true, replayHubLayout, "a tab closed"},

@@ -3,7 +3,7 @@ title: "Einen Tab öffnen"
 description: "Öffnen Sie einen Agent, ein Terminal oder eine Webseite in einem neuen Tab: Launcher verwenden, Ordner wählen, Tabs unterordnen und Entwürfe wiederfinden."
 type: docs
 weight: 2
-source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
+source_blob: fec6bd0aad45166545e917a90e7c5a806fd40723
 ---
 
 Ein neuer Agent, ein neues Terminal oder eine neue Webseite startet in einem eigenen Tab. Diese Seite zeigt, wie Sie einen Tab öffnen, in welchem Ordner er startet und wie Sie einen Hilfs-Tab unter seinem übergeordneten Tab einordnen.
@@ -63,7 +63,7 @@ Um die Gruppe eines geöffneten Tabs zu ändern, verwenden Sie dasselbe Menü:
 - **Change Tab Parent…** wählt einen anderen übergeordneten Tab aus.
 - **Move to Top Level** löst den Tab von seinem übergeordneten Tab.
 
-Nur ein Agent oder ein Terminal kann ein übergeordneter Tab sein. Ein untergeordneter Agent gibt am Ende eines Durchgangs keinen Ton aus. Seine Anfragen und seine Fehler erscheinen trotzdem in der [Liste der Statusmeldungen](/docs/workspace/workspaces/#see-which-tabs-need-you). Wenn Sie einen untergeordneten Tab ohne seinen übergeordneten Tab in einen anderen Workspace verschieben, wird er zu einem Tab der obersten Ebene.
+Nur ein Agent oder ein Terminal kann ein übergeordneter Tab sein. Ein untergeordneter Agent gibt am Ende eines Durchgangs keinen Ton aus. Seine Anfragen und seine Fehler erscheinen trotzdem in der [Liste der Statusmeldungen](/docs/workspace/attention/). Wenn Sie einen untergeordneten Tab ohne seinen übergeordneten Tab in einen anderen Workspace verschieben, wird er zu einem Tab der obersten Ebene.
 
 Wenn Sie einen übergeordneten Tab schließen, schließt LeapMux auch alle seine untergeordneten Tabs. Der Dialog **Close Tabs** listet sie vorher auf, zusammen mit der Arbeit, die dadurch gestoppt wird. Um einen untergeordneten Tab geöffnet zu lassen, verschieben Sie ihn auf die oberste Ebene, bevor Sie den übergeordneten Tab schließen.
 

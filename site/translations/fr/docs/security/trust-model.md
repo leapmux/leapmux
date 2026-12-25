@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: 5e70dbfbc38040caad01c81cfff0505b9691e1d7
+source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -38,7 +38,7 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Votre nom d’utilisateur, votre nom d’affichage, votre adresse e-mail et le hachage de votre mot de passe | Vos discussions avec les agents : les prompts, les réponses, les appels d’outils et leurs résultats |
 | Vos authentifications : l’heure, l’adresse IP, et le navigateur ou l’application | Ce que vous saisissez dans un terminal, et sa sortie |
 | Vos clés d’accès (partie publique), les fournisseurs d’identité associés, les applications connectées et leurs autorisations | Le contenu des fichiers et des diffs |
-| Les titres de vos espaces de travail | Les titres des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
+| La taille de chaque titre chiffré d’espace de travail, parmi trois tailles possibles | Les titres des espaces de travail et des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
 | Votre disposition : le type, l’emplacement et le Worker de chaque onglet, ainsi que la taille des tuiles et des fenêtres | Les pages de vos onglets de navigateur |
 | La vue qu’affiche un onglet de fichier ou d’artefact, par exemple un diff | Vos artefacts et leurs titres |
 | Vos Workers : ID, clés publiques, adresse IP, état de connexion et heure de la dernière connexion | Le nom, le nom d’hôte et le système d’exploitation d’un Worker |
@@ -46,7 +46,16 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | L’heure et la taille de chaque message chiffré | Le contenu des messages chiffrés |
 
-Les titres des espaces de travail peuvent en révéler plus que vous ne le pensez. N’indiquez ni secret ni nom de projet confidentiel dans un titre.
+### Comment LeapMux protège les titres des espaces de travail {#how-leapmux-protects-workspace-titles}
+
+Le Hub stocke les titres de vos espaces de travail, car chacun de vos appareils en a besoin. Vos appareils chiffrent chaque titre avant de l’envoyer. Vos appareils et vos Workers conservent la clé des titres, et le Hub ne reçoit que le titre chiffré. Un titre chiffré occupe toujours 256, 512 ou 1 024 octets : le Hub apprend donc uniquement laquelle de ces trois tailles est nécessaire pour un titre.
+
+La clé protège les titres contre un Hub qui lit sa mémoire, sa base de données et son trafic. Cette protection a deux limites :
+
+- **Un Hub qui agit contre vous peut obtenir les titres.** Il peut donner à votre application une fausse clé, en la présentant comme celle d’un Worker que l’application n’a encore jamais vu. L’application envoie alors la clé des titres au Hub, et non au Worker. Le Hub peut aussi créer lui-même une clé des titres et la donner à un Worker. Un nouvel appareil qui reçoit cette clé du Worker chiffre alors les titres sous une forme que le Hub peut lire.
+- **Un Worker que vous avez supprimé conserve l’ancienne clé des titres.** L’un de vos appareils crée une nouvelle clé des titres après la suppression. Le Worker supprimé ne peut pas lire les titres que vous écrivez à partir de ce moment. Il peut toujours lire les titres plus anciens qu’il a enregistrés.
+
+La section [Sauvegarder votre clé de récupération](/docs/preferences/account/#save-your-recovery-key) explique comment conserver une copie de la clé des titres.
 
 ## Ce contre quoi le chiffrement ne vous protège pas {#what-the-encryption-does-not-protect-you-from}
 
@@ -75,7 +84,7 @@ La clé a des limites :
 Un agent est un programme sur la machine du Worker. Il s’exécute avec le compte du système d’exploitation du Worker :
 
 - Il peut lire et modifier tous les fichiers de ce compte, y compris en dehors des dossiers que vous avez sélectionnés. Les [autorisations](/docs/agents/permissions/) déterminent quand il vous demande d’abord votre accord.
-- Il peut lire les identifiants de ce compte : les clés SSH, les jetons Git, le fichier de clés du Worker et les identifiants de connexion enregistrés de la commande `leapmux`.
+- Il peut lire les identifiants de ce compte : les clés SSH, les jetons Git, le fichier de clés du Worker, la clé des titres de vos espaces de travail et les identifiants de connexion enregistrés de la commande `leapmux`.
 - Il peut devenir `root` lorsque ce compte peut utiliser `sudo` sans mot de passe, ou lorsque ce compte appartient au groupe `docker`.
 - En [mode Solo](#solo-mode), il peut aussi se connecter au socket local de LeapMux sans authentification, et il est alors administrateur.
 
@@ -93,7 +102,7 @@ Avec la première commande, `sudo` oublie un mot de passe que vous avez saisi au
 Dans un onglet d’agent ou de terminal, la commande `leapmux` ne nécessite aucune authentification. Le Worker détient les mêmes identifiants pour tous ses onglets, sous la forme d’un jeton de délégation, et les utilise pour ces commandes. Ce jeton agit au nom du propriétaire du Worker :
 
 - **Il donne accès à** tous les espaces de travail du propriétaire, ainsi qu’aux agents, aux terminaux, aux fichiers et aux onglets de navigateur de **tous** les Workers du propriétaire.
-- **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un espace de travail.
+- **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un espace de travail. Il ne peut pas non plus lire la clé des titres de vos espaces de travail.
 - **Il ne permet pas à un agent de décider de ses propres autorisations.** Un agent ne peut ni répondre à ses propres demandes, ni modifier ses autorisations, ni s’envoyer une commande slash que son fournisseur exécute. Un terminal ou un agent qu’il a ouvert ne peut pas non plus le faire à sa place, quel que soit le Worker. En revanche, un agent peut décider pour tous les autres agents, sauf pour ceux qui l’ont ouvert, directement ou par l’intermédiaire d’un autre agent : il peut répondre aux demandes d’un agent qu’il a ouvert et modifier les autorisations de cet agent, et il peut faire de même pour un agent que vous avez ouvert vous-même.
 - **Il permet à un agent d’ouvrir un autre agent avec des autorisations plus étendues que les siennes,** par exemple **Bypass permissions**. La demande d’approbation de la commande `leapmux` est votre seule occasion de le refuser : ne choisissez donc pas une autorisation qui laisse toutes les commandes `leapmux` s’exécuter sans demande d’approbation.
 - **Il perd sa validité** lorsque le dernier agent ou terminal du Worker se ferme, ou {{< duration access-token >}} après son dernier renouvellement par le Worker. Une fois l’enregistrement de ce Worker annulé, le jeton ne donne accès à aucun autre Worker, et personne ne peut le renouveler.

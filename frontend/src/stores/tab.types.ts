@@ -26,9 +26,9 @@ export const TERMINAL_DISCONNECTED = 'disconnected' as const
 export type TerminalDisplayStatus = TerminalStatus | typeof TERMINAL_DISCONNECTED
 
 export type FileDisplayMode = 'render' | 'source' | 'split'
-export type FileViewMode = 'working' | 'head' | 'staged' | 'unified-diff' | 'split-diff'
-export type FileDiffBase = 'head-vs-working' | 'head-vs-staged'
-export type FileOpenSource = 'all' | 'changed' | 'staged' | 'unstaged'
+export type FileViewMode = 'working' | 'head' | 'staged' | 'merge-base' | 'unified-diff' | 'split-diff'
+export type FileDiffBase = 'head-vs-working' | 'head-vs-staged' | 'merge-base-vs-working' | 'merge-base-vs-head'
+export type FileOpenSource = 'all' | 'branch' | 'changed' | 'staged' | 'unstaged'
 
 const FILE_DISPLAY_MODES: Record<FileDisplayMode, true> = {
   render: true,
@@ -40,6 +40,7 @@ const FILE_VIEW_MODES: Record<FileViewMode, true> = {
   'working': true,
   'head': true,
   'staged': true,
+  'merge-base': true,
   'unified-diff': true,
   'split-diff': true,
 }
@@ -47,10 +48,13 @@ const FILE_VIEW_MODES: Record<FileViewMode, true> = {
 const FILE_DIFF_BASES: Record<FileDiffBase, true> = {
   'head-vs-working': true,
   'head-vs-staged': true,
+  'merge-base-vs-working': true,
+  'merge-base-vs-head': true,
 }
 
 const FILE_OPEN_SOURCES: Record<FileOpenSource, true> = {
   all: true,
+  branch: true,
   changed: true,
   staged: true,
   unstaged: true,
@@ -131,6 +135,8 @@ export interface BaseTab {
   attentionExitCode?: number | undefined
   /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
   attentionOccurredAtMs?: bigint | undefined
+  /** Epoch milliseconds until which the user hides the entry that needs attention. */
+  attentionSnoozedUntilMs?: bigint | undefined
   position?: string | undefined
   tileId?: string | undefined
   workerId?: string | undefined
@@ -169,6 +175,7 @@ export interface BaseTab {
  * tab is the single source of truth for every per-agent reader.
  */
 export interface AgentTab extends BaseTab {
+  /** The scratch folder that the agent started in. */
   scratchId?: string | undefined
   additionalDirs?: string[] | undefined
   type: TabType.AGENT
@@ -237,6 +244,8 @@ export interface TerminalTab extends BaseTab {
   type: TabType.TERMINAL
   /** The status that the worker reported. A surface shows `terminalDisplayStatus`. */
   status?: TerminalStatus | undefined
+  /** The scratch folder that the terminal started in. */
+  scratchId?: string | undefined
   /** Working directory the shell was originally spawned in. */
   shellStartDir?: string | undefined
   /** Resolved shell binary path running in this terminal (for example, `/bin/zsh`). */
@@ -275,6 +284,8 @@ export interface FileTab extends BaseTab {
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
   fileOpenSource?: FileOpenSource | undefined
+  /** The base branch when the tab opened. The choice of the checkout wins over it. */
+  fileBaseRef?: string | undefined
   initialFileViewMode?: FileViewMode | undefined
   initialFileDiffBase?: FileDiffBase | undefined
 }
@@ -366,6 +377,13 @@ export function isAgentTab(t: Tab): t is AgentTab {
 
 export function isTerminalTab(t: Tab): t is TerminalTab {
   return t.type === TabType.TERMINAL
+}
+
+/** The scratch folder that a tab started in, or an empty string. Only an agent and a terminal start in one. */
+export function tabScratchId(t: Tab): string {
+  return isAgentTab(t) || isTerminalTab(t)
+    ? t.scratchId ?? ''
+    : ''
 }
 
 export function isFileTab(t: Tab): t is FileTab {

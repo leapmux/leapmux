@@ -12,8 +12,11 @@ import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { render } from 'solid-js/web'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { layoutClient } from '~/api/clients'
+import { ControlRequestContent } from '~/components/chat/ControlRequestBanner'
+import { createControlAnswerState } from '~/components/chat/controls/types'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { closeCheckoutKey } from '~/components/shell/CloseTabTreeDialog'
 import { useTabOperations } from '~/components/shell/useTabOperations'
@@ -37,9 +40,11 @@ import { getLayoutBridge } from '~/lib/layout'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
+import { contentYieldsFocus, endFocusRequest, wantsPromptFocus } from '~/stores/focusRequest.store'
 import { emitRemoveTab } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
+import { testControlRequest } from '~/test-support/controlRequests'
 import { makeCommitLoss, makeWorktreeRemovalVerdict } from '~/test-support/gitBranchFixtures'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
@@ -74,6 +79,7 @@ function makeReviewedCheckout(tabId: string) {
 
 const mockGetGitInfo = vi.fn()
 const mockListAgents = vi.fn()
+const mockListTerminals = vi.fn()
 const mockInspectTabsClose = vi.fn()
 const mockInspectWorktreeRemoval = vi.fn()
 const mockRemoveReviewedWorktree = vi.fn()
@@ -188,6 +194,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerArtifact: {
     updateArtifactTabRevision: (...args: unknown[]) => mockUpdateArtifactTabRevision(...args as [string, { tabId: string, address?: ArtifactAddress }]),
+  },
+  workerTerminal: {
+    listTerminals: (...args: unknown[]) => mockListTerminals(...args),
   },
   workerGit: {
     getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
@@ -315,6 +324,8 @@ function setup(
     onArchivedPreview?: (preview: ArchivedPreviewState) => void
     /** The preferred layout of a diff; defaults to unified. */
     diffView?: Parameters<typeof useTabOperations>[0]['diffView']
+    reviewBaseRef?: Parameters<typeof useTabOperations>[0]['reviewBaseRef']
+    focusEditor?: () => void
     /** The Worker and directory of the current tab; defaults to `w-1` at `/tmp`. */
     tabContext?: { workerId: string, workingDir: string }
   } = {},
@@ -349,6 +360,7 @@ function setup(
   const openBrowserDraft = vi.fn()
   const ops = useTabOperations({
     diffView: opts.diffView ?? (() => 'unified'),
+    reviewBaseRef: opts.reviewBaseRef,
     openBrowserDraft,
     pins: opts.pins,
     onCheckoutRemoved: opts.onCheckoutRemoved,
@@ -377,7 +389,7 @@ function setup(
       homeDir: '/home/test',
       gitToplevel: '',
     }),
-    focusEditor: vi.fn(),
+    focusEditor: opts.focusEditor ?? vi.fn(),
     getScrollState,
     getActiveWorkspaceId: opts.getActiveWorkspaceId ?? (() => 'ws-test'),
     busyProbe: {
@@ -1426,6 +1438,69 @@ describe('useTabOperations', () => {
       })
     })
 
+    it('stores the base branch of the checkout in a tab that opens from Branch, and in no other', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const reviewBaseRef = vi.fn(() => 'refs/heads/release/1.4')
+          const { ops } = setup(undefined, undefined, { reviewBaseRef })
+          await ops.handleFileOpen('/repo/a.go', 'branch', { workerId: 'w-1', workingDir: '/repo' })
+          await ops.handleFileOpen('/repo/b.go', 'changed', { workerId: 'w-1', workingDir: '/repo' })
+          expect(reviewBaseRef).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-1', workingDir: '/repo' })
+          expect(mockRegisterTabPayload.mock.calls.map(([, request]) => request)).toMatchObject([
+            {
+              payload: { kind: { value: { filePath: '/repo/a.go', baseRef: 'refs/heads/release/1.4' } } },
+              creation: { presentation: { fileViewMode: TabFileViewMode.UNIFIED_DIFF, fileDiffBase: TabFileDiffBase.MERGE_BASE_VS_WORKING } },
+            },
+            { payload: { kind: { value: { filePath: '/repo/b.go', baseRef: '' } } } },
+          ])
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('shows the diff of the branch in a tab that is already open, and only for Branch', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, view, addFile, harness } = setup()
+          addFile('open-file', '/repo/a.go')
+          publisher.presentation(TabType.FILE, 'open-file', { fileViewMode: TabFileViewMode.WORKING })
+          const at = { workerId: 'w-1', workingDir: '/repo' }
+          await ops.handleFileOpen('/repo/a.go', 'changed', at)
+          expect(view.getFileTab('open-file')?.fileViewMode).toBe('working')
+
+          await ops.handleFileOpen('/repo/a.go', 'branch', at)
+          expect(view.getFileTab('open-file')).toMatchObject({ fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' })
+          expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+
+          // The tab shows that diff already, so nothing goes to the Hub.
+          const sent = harness.submittedCommands.length
+          await ops.handleFileOpen('/repo/a.go', 'branch', at)
+          expect(harness.submittedCommands).toHaveLength(sent)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('changes only the local view of an open tab in an archived workspace', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, metadata, addFile, harness } = setup(undefined, undefined, { isWorkspaceArchived: () => true })
+          addFile('open-file', '/repo/a.go')
+          const sent = harness.submittedCommands.length
+          await ops.handleFileOpen('/repo/a.go', 'branch', { workerId: 'w-1', workingDir: '/repo' })
+          expect(metadata.get('open-file')).toMatchObject({ fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' })
+          expect(harness.submittedCommands).toHaveLength(sent)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
     it('reuses an open diff after the preferred layout changed', async () => {
       await createRoot(async (dispose) => {
         try {
@@ -2101,6 +2176,22 @@ describe('useTabOperations', () => {
     })
   })
 
+  it('closes the tab also when the Worker cannot say whether the folder is a scratch folder', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const onScratchClosed = vi.fn()
+        const { view, ops } = setup(undefined, undefined, { onScratchClosed })
+        mockListAgents.mockRejectedValueOnce(new Error('the Worker is offline'))
+        expect(await ops.handleTabClose(view.getAgentTab('agent-a')!)).toBe(true)
+        expect(onScratchClosed).not.toHaveBeenCalled()
+      }
+      finally {
+        mockListAgents.mockReset()
+        dispose()
+      }
+    })
+  })
+
   it('reports the retained path when the Worker confirms Scratch before the tab hydrates', async () => {
     await createRoot(async (dispose) => {
       try {
@@ -2130,6 +2221,30 @@ describe('useTabOperations', () => {
       }
       finally {
         mockListAgents.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it.each([
+    ['a scratch terminal', 'saved', ['/saved']],
+    ['an ordinary terminal', '', []],
+  ])('asks the Worker for the folder of %s that is not hydrated', async (_label, scratchId, reported) => {
+    await createRoot(async (dispose) => {
+      try {
+        const onScratchClosed = vi.fn()
+        const { view, ops, harness, addTerminal } = setup(undefined, undefined, { onScratchClosed })
+        addTerminal('term-scratch')
+        mockListTerminals.mockResolvedValueOnce({
+          terminals: [{ terminalId: 'term-scratch', scratchId, workingDir: '/saved' }],
+        })
+        harness.onCommit = async () => committedOutcome()
+        expect(await ops.handleTabClose(view.getTerminalTab('term-scratch')!)).toBe(true)
+        expect(mockListTerminals).toHaveBeenCalledExactlyOnceWith('w-1', { tabIds: ['term-scratch'] })
+        expect(onScratchClosed.mock.calls.map(call => call[2])).toEqual(reported)
+      }
+      finally {
+        mockListTerminals.mockReset()
         dispose()
       }
     })
@@ -2590,6 +2705,67 @@ describe('useTabOperations', () => {
     })
   })
 
+  describe('the focus after the selection of an agent tab', () => {
+    const composer = document.createElement('input')
+
+    /** Show the prompt of an agent, and select its tab. */
+    async function select(options?: Parameters<ReturnType<typeof useTabOperations>['handleTabSelect']>[1]) {
+      document.body.append(composer)
+      composer.focus()
+      return createRoot(async (dispose) => {
+        const { view, ops } = setup(undefined, undefined, { focusEditor: () => composer.focus() })
+        const request = testControlRequest({ agentId: 'agent-b', requestId: 'r1' })
+        const unmount = render(() => ControlRequestContent({
+          request,
+          answerState: createControlAnswerState(),
+          optionsDisabled: false,
+          controlSurface: request.prompt,
+        }), document.body.appendChild(document.createElement('div')))
+        onTestFinished(() => {
+          unmount()
+          dispose()
+          document.body.replaceChildren()
+        })
+        composer.blur()
+        ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!, options)
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        return { ops, view, banner: document.querySelector<HTMLElement>('[data-testid="control-banner"]')! }
+      })
+    }
+
+    it('is on the composer', async () => {
+      await select()
+      expect(document.activeElement).toBe(composer)
+      expect(wantsPromptFocus('agent-b')).toBe(false)
+    })
+
+    it('is on the prompt with the option, until the user moves it', async () => {
+      const { banner } = await select({ focusPrompt: true })
+      expect(document.activeElement).toBe(banner)
+      // A composer that mounts later asks this before it takes the focus.
+      expect(wantsPromptFocus('agent-b')).toBe(true)
+      composer.focus()
+      expect(wantsPromptFocus('agent-b')).toBe(false)
+    })
+
+    it('stays away from the content of the tab for a place elsewhere, also when a composer mounts later', async () => {
+      const { ops, view } = await select({ focusElsewhere: true })
+      expect(document.activeElement).toBe(document.body)
+      expect(contentYieldsFocus('agent-b')).toBe(true)
+      expect(wantsPromptFocus('agent-b')).toBe(false)
+      ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-b')!)
+      expect(contentYieldsFocus('agent-b')).toBe(false)
+    })
+
+    it('returns to the composer with the next selection', async () => {
+      const { ops, view, banner } = await select({ focusPrompt: true })
+      banner.blur()
+      expect(wantsPromptFocus('agent-b')).toBe(true)
+      ops.handleTabSelect(view.getById(TabType.AGENT, 'agent-a')!)
+      expect(wantsPromptFocus('agent-b')).toBe(false)
+    })
+  })
+
   it('clears a stale saved viewport when the outgoing tab has no restorable position', () => {
     createRoot((dispose) => {
       // The outgoing view is empty / all-hidden and scrolled away from the
@@ -2795,7 +2971,10 @@ describe('useTabOperations', () => {
     }
   })
 
-  it('does not focus or prime the soft keyboard while a tab rename is open', async () => {
+  it.each([
+    ['a tab rename is open', true],
+    ['a place elsewhere gets the focus', false],
+  ])('does not focus or prime the soft keyboard while %s', async (_label, renaming) => {
     const frames = createManualFrames()
     vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
     vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
@@ -2823,7 +3002,8 @@ describe('useTabOperations', () => {
     try {
       createRoot((dispose) => {
         const { view, ops, tileId } = setup()
-        ops.setIsTabEditing(tileId, () => true)
+        if (renaming)
+          ops.setIsTabEditing(tileId, () => true)
         publisher.publish(TabType.TERMINAL, 'term-renaming', {
           workspaceId: 'ws-1',
           tileId,
@@ -2831,11 +3011,14 @@ describe('useTabOperations', () => {
         })
         const termTab = view.getById(TabType.TERMINAL, 'term-renaming')!
 
-        ops.handleTabSelect(termTab)
+        ops.handleTabSelect(termTab, renaming
+          ? {}
+          : { focusElsewhere: true })
         frames.runFrames()
 
         expect(focus).not.toHaveBeenCalled()
         expect(hasPendingSoftKeyboardTransfer()).toBe(false)
+        endFocusRequest()
         dispose()
       })
     }

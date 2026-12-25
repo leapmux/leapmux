@@ -817,7 +817,7 @@ func TestResolveWaitTargets_MemoizesDiscoveryAcrossMultipleTargets(t *testing.T)
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: "ws-1", CreatedBy: "u-spawn", Title: "Main"},
+			{Id: "ws-1", CreatedBy: "u-spawn", SealedMeta: fakeSealedTitle("Main")},
 		},
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: idA}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},

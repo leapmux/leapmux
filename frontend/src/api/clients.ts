@@ -1,4 +1,5 @@
 import { createClient } from '@connectrpc/connect'
+import { AccountKeyService } from '~/generated/proto/leapmux/v1/account_key_pb'
 import { AdminNetworkService, AdminSettingsService, AdminUserService } from '~/generated/proto/leapmux/v1/admin_pb'
 import { AppService } from '~/generated/proto/leapmux/v1/app_pb'
 import { AuthService } from '~/generated/proto/leapmux/v1/auth_pb'
@@ -11,6 +12,7 @@ import { WorkerManagementService } from '~/generated/proto/leapmux/v1/worker_pb'
 import { WorkspaceService } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { transport, unloadTransport } from './transport'
 
+export const accountKeyClient = createClient(AccountKeyService, transport)
 export const appClient = createClient(AppService, transport)
 export const authClient = createClient(AuthService, transport)
 export const systemClient = createClient(SystemService, transport)

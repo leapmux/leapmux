@@ -202,7 +202,7 @@ describe('AuthGuard', () => {
 
   // `/` is the whole guarded app, so what a redirect has to carry back is the
   // QUERY, not a deeper path: `?newWorkspace=true&workerId=…` is a real deep
-  // link (AppShell opens the new-workspace dialog off it), and losing it on the
+  // link (AppShell shows the launcher for a new workspace), and losing it on the
   // login bounce drops the user on a plain home page instead.
   it('preserves the guarded path and query in the login redirect', async () => {
     mockUser.mockReturnValue(null)

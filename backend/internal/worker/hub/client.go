@@ -60,6 +60,10 @@ type Client struct {
 	// hosts. The notification is unsolicited.
 	OnReconcileNudge func()
 
+	// OnAccountKeyNudge is called when the Hub stored a new sealed account keyring for
+	// this worker. The notification is unsolicited, and it must not block.
+	OnAccountKeyNudge func()
+
 	// OnTabSyncResponse is called when the Hub replies to the connect-time
 	// WorkerTabInventory. The reply is deliberately empty: it only signals that
 	// the Hub finished its side. Wired by bootstrap.Wire to trigger an immediate
@@ -575,6 +579,11 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 			c.OnReconcileNudge()
 		}
 
+	case *leapmuxv1.ConnectResponse_AccountKeyNudge:
+		if c.OnAccountKeyNudge != nil {
+			c.OnAccountKeyNudge()
+		}
+
 	case *leapmuxv1.ConnectResponse_WorkerTabInventoryResp:
 		if c.OnTabSyncResponse != nil {
 			c.OnTabSyncResponse(payload.WorkerTabInventoryResp)
@@ -947,6 +956,17 @@ func (c *Client) ResolveTabPublication(ctx context.Context, token string, reques
 		return nil, err
 	}
 	return c.connector.ResolveTabPublication(ctx, &leapmuxv1.ResolveTabPublicationRequest{Publication: request})
+}
+
+// GetMySealedAccountKeys reads every account keyring that a client of the owner sealed
+// to this Worker, the oldest epoch first.
+func (c *Client) GetMySealedAccountKeys(ctx context.Context, token string) ([][]byte, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	response, err := c.connector.GetMySealedAccountKey(ctx, &leapmuxv1.GetMySealedAccountKeyRequest{})
+	return response.GetSealedKeyrings(), err
 }
 
 // CheckNotificationWorkspace verifies a destination under this Worker's owner.

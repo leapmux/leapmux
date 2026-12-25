@@ -73,7 +73,7 @@ func TestCodexDirectoryResumeRefusalDoesNotDispatchInitialInput(t *testing.T) {
 			status, detail, _, ok := svc.AgentStartup.status(agentID)
 			require.True(t, ok)
 			require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, status)
-			require.Contains(t, detail, "workspace roots")
+			require.Contains(t, detail, "different working folders")
 			var publishedStatuses []leapmuxv1.AgentStatus
 			require.Eventually(t, func() bool {
 				publishedStatuses = nil

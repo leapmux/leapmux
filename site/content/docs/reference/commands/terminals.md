@@ -85,6 +85,7 @@ leapmux terminal open [flags]
 | Flag | Description |
 |---|---|
 | `--dir string` | working directory of the terminal: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--scratch` | create a new retained Scratch folder on the Worker |
 | `--worktree string` | create a git worktree on this new branch and start in it |
 | `--use-worktree string` | start in an existing git worktree by path, path:&lt;path&gt;, or branch:&lt;branch&gt; |
 | `--checkout string` | check out this existing branch first |
@@ -115,6 +116,9 @@ T=$(leapmux terminal open -q)
 
 # Open a terminal in a new git worktree.
 leapmux terminal open --worktree try-fix --dir ~/src/app
+
+# Open a terminal in a new scratch folder.
+leapmux terminal open --scratch
 
 # Run the tests in a new terminal and wait until its shell exits.
 leapmux terminal open --command 'make test; exit' --wait --exit

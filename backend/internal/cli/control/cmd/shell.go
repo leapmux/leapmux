@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/coder/quartz"
 	"github.com/google/uuid"
@@ -17,7 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/util/workspacename"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 func newShellCommand() *cobra.Command {
@@ -38,7 +39,7 @@ closing the remote shell. LeapMux prints the command to re-attach later.
 
 Outside a LeapMux tab, --workspace defaults to your CLI context workspace, else
 the first active workspace on the Hub; if you have no active workspaces, LeapMux
-creates one with a random three-word title.`,
+creates one whose title is the name of the working folder.`,
 		Examples: []cli.Example{
 			{Comment: "Open an interactive shell on your default Worker.", Command: "leapmux worker shell"},
 			{Comment: "Open a shell on a specific Worker by name.", Command: "leapmux worker shell name:gpu-box"},
@@ -188,8 +189,8 @@ func runShell(inv *cli.Invocation) (any, error) {
 //  3. Ephemeral Hub workspace when running under an ephemeral SSH session.
 //  4. Configured CLI context workspace (context.json).
 //  5. First active (non-archived) workspace from ListWorkspaces (deterministic).
-//  6. Auto-created workspace with a random three-word Title Case name when zero
-//     active workspaces exist.
+//  6. A new workspace with the title shellWorkspaceTitle, when no active workspace
+//     exists.
 func resolveShellPlacement(s *session, inv *cli.Invocation) (workspaceID, tileID string, err error) {
 	hasTile := inv.Changed("tile")
 	hasWS := inv.Changed("workspace")
@@ -238,26 +239,29 @@ func resolveShellPlacement(s *session, inv *cli.Invocation) (workspaceID, tileID
 		return ws.ID, "", nil
 	}
 
-	var listResp leapmuxv1.ListWorkspacesResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, &leapmuxv1.ListWorkspacesRequest{}, &listResp); err != nil {
-		return "", "", err
-	}
-	sections, err := s.loadArchivedSectionIndex()
+	active, err := listActiveWorkspaces(s.ctx, s.c, "")
 	if err != nil {
 		return "", "", err
 	}
-	for _, ws := range listResp.GetWorkspaces() {
-		if !sections.isArchived(ws.GetId()) {
-			return ws.GetId(), "", nil
-		}
+	if len(active) > 0 {
+		return active[0].GetId(), "", nil
 	}
-
-	title := workspacename.Generate()
-	var createResp leapmuxv1.CreateWorkspaceResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure, &leapmuxv1.CreateWorkspaceRequest{Title: title}, &createResp); err != nil {
+	hub, err := workspaceOwnerClient(s.c)
+	if err != nil {
 		return "", "", err
 	}
-	return createResp.GetWorkspaceId(), "", nil
+	workspace, _, err := hub.CreateWorkspace(s.ctx, shellWorkspaceTitle(stringFlag(inv, "dir")), "")
+	return workspace.GetId(), "", err
+}
+
+// shellWorkspaceTitle is the title of a workspace that a shell creates: the base name of its
+// working folder. Without --dir, the shell starts in the home folder of the Worker, whose
+// name this command does not know.
+func shellWorkspaceTitle(workingDir string) string {
+	if title := validate.CleanName(fileTabBasename(strings.TrimSpace(workingDir))); title != "" && title != "~" && title != "." {
+		return title
+	}
+	return "New workspace"
 }
 
 // runShellSession opens a new terminal tab and attaches to it over one shared

@@ -683,31 +683,34 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 // Worker shuts down or a read fails.
 func (svc *Service) awaitClosingTabs(ctx context.Context, owner userid.UserID, checkout string, closing []*leapmuxv1.TabIdent) error {
 	deadline := svc.Clock.Now().Add(svc.reviewedRemovalTeardownWait())
-	waitWhile := func(busy func() (bool, error)) error {
-		for {
-			if svc.shuttingDown.Load() {
-				return errors.New("the Worker is shutting down")
-			}
-			waiting, err := busy()
-			if err != nil || !waiting || svc.Clock.Now().After(deadline) {
-				return err
-			}
-			timer := svc.Clock.NewTimer(reviewedRemovalTeardownPoll, reviewedRemovalPollTag)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
-		}
-	}
-	if err := waitWhile(func() (bool, error) { return svc.closingTabsRemain(ctx, owner, closing) }); err != nil {
+	if err := svc.waitWhile(ctx, deadline, func() (bool, error) { return svc.closingTabsRemain(ctx, owner, closing) }); err != nil {
 		return err
 	}
 	if err := svc.reapCheckoutQuakeShells(ctx, checkout); err != nil {
 		return err
 	}
-	return waitWhile(func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, checkout) })
+	return svc.waitWhile(ctx, deadline, func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, checkout) })
+}
+
+// waitWhile polls busy until it reports false or until deadline passes. It returns nil in
+// both cases, and an error when the Worker shuts down, ctx ends, or a read fails.
+func (svc *Service) waitWhile(ctx context.Context, deadline time.Time, busy func() (bool, error)) error {
+	for {
+		if svc.shuttingDown.Load() {
+			return errors.New("the Worker is shutting down")
+		}
+		waiting, err := busy()
+		if err != nil || !waiting || svc.Clock.Now().After(deadline) {
+			return err
+		}
+		timer := svc.Clock.NewTimer(reviewedRemovalTeardownPoll, reviewedRemovalPollTag)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // closingTabsRemain reports whether a tab of closing is live, or is in a

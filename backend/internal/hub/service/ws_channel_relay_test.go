@@ -30,6 +30,7 @@ import (
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
@@ -486,7 +487,7 @@ func newDelegationRelayFixture(t *testing.T) delegationRelayFixture {
 	}))
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(userID), Title: "relay-ws", RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: userid.MustNew(userID), SealedMeta: sealtest.WorkspaceMeta(t, userID, workspaceID, "relay-ws"), RootNodeID: id.Generate(),
 	}))
 	workerID := id.Generate()
 	require.NoError(t, st.Workers().Create(context.Background(), store.CreateWorkerParams{

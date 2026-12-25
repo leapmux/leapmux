@@ -65,8 +65,7 @@ func TestArtifactRetentionUsesTheSamePassAsTranscriptRetention(t *testing.T) {
 
 func retentionDatabase(t *testing.T) setupOption {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "worker.db")
-	return func(config *setupConfig) { config.databasePath = path }
+	return withDatabasePath(filepath.Join(t.TempDir(), "worker.db"))
 }
 
 func expireArtifactTranscript(t *testing.T, svc *Service, agentID, revisionID string) sqltime.SQLiteNullTime {

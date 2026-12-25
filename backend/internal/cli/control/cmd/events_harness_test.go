@@ -278,6 +278,7 @@ func startStreamHarness(t *testing.T, opts streamHarnessOptions) *streamHarness 
 		tabID:        opts.tabID,
 		heartbeat:    opts.heartbeat,
 		noReconnect:  opts.noReconnect,
+		openTitles:   openFakeTitles,
 		hubSession:   h.hub.session,
 		workerSource: h.workerSource,
 	}
@@ -424,7 +425,7 @@ func workspacesDeltaFor(workspaces ...*leapmuxv1.Workspace) *leapmuxv1.Workspace
 func snapshotEvent(workspaceIDs []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.WatchUserEvent {
 	wsRows := make([]*leapmuxv1.Workspace, 0, len(workspaceIDs))
 	for _, ws := range workspaceIDs {
-		wsRows = append(wsRows, &leapmuxv1.Workspace{Id: ws, Title: ws})
+		wsRows = append(wsRows, &leapmuxv1.Workspace{Id: ws, SealedMeta: fakeSealedTitle(ws)})
 	}
 	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Bootstrap{
 		Bootstrap: &leapmuxv1.UserSyncBootstrap{
@@ -455,6 +456,39 @@ func workspacesDeltaEvent(workspaces ...*leapmuxv1.Workspace) *leapmuxv1.WatchUs
 			Workspaces: workspacesDeltaFor(workspaces...),
 		},
 	}}
+}
+
+// archiveSections places each workspace of active in the sidebar section of the active
+// workspaces, and each one of archived in the archived section.
+func archiveSections(active, archived []string) *leapmuxv1.SectionsDelta {
+	delta := &leapmuxv1.SectionsDelta{Sections: []*leapmuxv1.Section{
+		{Id: "sec-active", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS},
+		{Id: "sec-archived", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED},
+	}}
+	for _, id := range active {
+		delta.Items = append(delta.Items, &leapmuxv1.SectionItem{SectionId: "sec-active", WorkspaceId: id})
+	}
+	for _, id := range archived {
+		delta.Items = append(delta.Items, &leapmuxv1.SectionItem{SectionId: "sec-archived", WorkspaceId: id})
+	}
+	return delta
+}
+
+// archiveSnapshotEvent is snapshotEvent with the sidebar sections. An archived workspace
+// has an item, but no metadata and no layout.
+func archiveSnapshotEvent(active, archived []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.WatchUserEvent {
+	event := snapshotEvent(active, tabs...)
+	event.GetBootstrap().Sections = archiveSections(active, archived)
+	return event
+}
+
+// archiveDeltaEvent is the one delta that the Hub sends after an archive, an unarchive, or
+// a deletion.
+func archiveDeltaEvent(active, archived []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.WatchUserEvent {
+	snapshot := archiveSnapshotEvent(active, archived, tabs...).GetBootstrap()
+	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{Delta: &leapmuxv1.UserSyncDelta{
+		Rev: 2, Workspaces: snapshot.GetWorkspaces(), Layout: snapshot.GetLayout(), Sections: snapshot.GetSections(),
+	}}}
 }
 
 func workersChangedEvent() *leapmuxv1.WatchUserEvent {

@@ -3,7 +3,7 @@ title: "에이전트, 터미널, 이벤트 기다리기"
 description: "에이전트가 응답하거나, 질문하거나, 작업을 마쳤을 때, 터미널 명령이 끝났을 때, 또는 워크스페이스에서 이벤트가 일어났을 때 스크립트를 이어 가는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
+source_blob: eb3641255f619efecda3ebdbd4c56364c3851453
 ---
 
 스크립트는 에이전트의 응답, 빌드 완료, 질문을 기다려야 할 때가 많습니다. 이 페이지의 명령은 `sleep` 반복문 없이 기다립니다. 무언가 일어나면 LeapMux가 명령에 알려 주기 때문입니다.
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind`는 이벤트를 이름으로 선택하거나, `agent`나 `terminal` 같은 계열로 선택합니다. 전체 목록은 [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events)에 있습니다.
-- `--workspace`나 `--tab`은 이벤트를 워크스페이스 하나 또는 탭 하나로 제한합니다.
+- `--workspace`는 이벤트를 워크스페이스 하나로 제한하며, 보관된 워크스페이스도 지정할 수 있습니다. `--tab`은 이벤트를 탭 하나로 제한합니다.
 - `--limit 1`은 `--kind`가 선택한 첫 이벤트가 나오면 명령을 끝내고, `--timeout`은 일정 시간이 지나면 끝냅니다.
 - `--json`은 이벤트마다 JSON 한 줄을 출력합니다. 필드는 `.data.kind`, `.data.tab_id`, `.data.summary`처럼 `.data` 안에 있습니다.
 - `stream.ready`나 `stream.gap` 같은 이름의 이벤트는 연결 자체의 상태를 알립니다. `--kind`를 쓰면 이런 이벤트는 표준 오류로 나가므로, 스크립트는 선택한 이벤트만 읽게 됩니다.

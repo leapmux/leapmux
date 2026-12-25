@@ -2,11 +2,13 @@ import type { UseShortcutsProps } from './useShortcuts'
 import type { Launcher } from '~/components/shell/useLauncher'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
-import { cleanup, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
@@ -127,11 +129,7 @@ function makeProps() {
     openAgentDraft: vi.fn(),
     openTerminalDraft: vi.fn(),
     openBrowserDraft: vi.fn(),
-    newWorkspaceDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
+    startWorkspace: vi.fn(),
     hasActiveWorkspace: (): boolean => true,
     toggleFloatingTab: vi.fn(),
     toggleLeftSidebar: vi.fn(),
@@ -308,34 +306,35 @@ describe('useShortcuts', () => {
     },
   )
 
+  describe('a new workspace', () => {
+    it.each([
+      ['app.newWorkspace', 'New Workspace', []],
+      ['app.newScratchAgent', 'New Scratch Agent', [{ mode: 'agent', scratch: true }]],
+      ['app.newScratchTerminal', 'New Scratch Terminal', [{ mode: 'terminal', scratch: true }]],
+    ])('%s shows the launcher and starts nothing', (command, title, args) => {
+      const props = makeProps()
+      renderShortcuts(props)
+      expect(getCommand(command)?.title).toBe(title)
+      executeCommand(command)
+      expect(props.startWorkspace.mock.calls).toEqual([args])
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
+    })
+
+    it('has a key', () => {
+      const props = makeProps()
+      renderShortcuts(props)
+      fireEvent.keyDown(document.body, { key: 'n', code: 'KeyN', altKey: true, ctrlKey: !isMac(), metaKey: isMac() })
+      expect(props.startWorkspace).toHaveBeenCalledOnce()
+    })
+  })
+
   describe('without an active workspace', () => {
     function makeNoWorkspaceProps() {
       const props = makeProps()
       props.hasActiveWorkspace = () => false
       return props
     }
-
-    it('redirects newAgent to the new-workspace dialog', () => {
-      const props = makeNoWorkspaceProps()
-
-      renderShortcuts(props)
-
-      executeCommand('app.newAgent')
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'agent' })
-      expect(props.openAgentDraft).not.toHaveBeenCalled()
-    })
-
-    it('retains terminal mode through workspace creation', () => {
-      const props = makeNoWorkspaceProps()
-
-      renderShortcuts(props)
-
-      executeCommand('app.newTerminal')
-
-      expect(props.openTerminalDraft).not.toHaveBeenCalled()
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledOnce()
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'terminal' })
-    })
 
     it('opens the Agent and Terminal draft tabs inside an active workspace', () => {
       const props = makeProps()
@@ -366,7 +365,9 @@ describe('useShortcuts', () => {
       executeCommand('app.newAgent')
       expect(changeMode).toHaveBeenNthCalledWith(1, welcome, 'terminal')
       expect(changeMode).toHaveBeenNthCalledWith(2, welcome, 'agent')
-      expect(props.newWorkspaceDialog.open).not.toHaveBeenCalled()
+      expect(props.startWorkspace).not.toHaveBeenCalled()
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
     })
   })
 
@@ -1092,6 +1093,69 @@ describe('useShortcuts', () => {
     expect(getCommand('app.nextAttentionTab')?.title).toBe('Jump to Next Tab Needing Attention')
     void executeCommand('app.nextAttentionTab')
     expect(onNextAttentionTab).toHaveBeenCalledTimes(1)
+  })
+
+  describe('the command palette', () => {
+    function mount(doubleTap = true) {
+      const onOpenCommandPalette = vi.fn()
+      const [doubleTapShift, setDoubleTapShift] = createSignal(doubleTap)
+      render(() => {
+        useShortcuts({ ...makeProps(), onOpenCommandPalette, doubleTapShift })
+        return null
+      })
+      return { onOpenCommandPalette, setDoubleTapShift }
+    }
+    const tapTwice = () => {
+      for (let i = 0; i < 2; i++) {
+        fireEvent.keyDown(document.body, { key: 'Shift', code: 'ShiftLeft' })
+        fireEvent.keyUp(document.body, { key: 'Shift', code: 'ShiftLeft' })
+      }
+    }
+
+    it('opens with its key and with two taps of Shift', () => {
+      const { onOpenCommandPalette } = mount()
+      expect(getCommand('app.commandPalette')?.title).toBe('Command Palette')
+      fireEvent.keyDown(document.body, { key: 'P', code: 'KeyP', shiftKey: true, ctrlKey: !isMac(), metaKey: isMac() })
+      expect(onOpenCommandPalette).toHaveBeenCalledOnce()
+      tapTwice()
+      expect(onOpenCommandPalette).toHaveBeenCalledTimes(2)
+    })
+
+    it('ignores the taps while the setting is off, and follows a change of it', () => {
+      const { onOpenCommandPalette, setDoubleTapShift } = mount(false)
+      tapTwice()
+      expect(onOpenCommandPalette).not.toHaveBeenCalled()
+      setDoubleTapShift(true)
+      tapTwice()
+      expect(onOpenCommandPalette).toHaveBeenCalledOnce()
+      setDoubleTapShift(false)
+      tapTwice()
+      expect(onOpenCommandPalette).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      ['a dialog is open', () => {
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        return dialog
+      }],
+      ['a browser tab has the focus', () => {
+        const page = document.createElement('div')
+        page.dataset.browserViewport = ''
+        page.tabIndex = 0
+        return page
+      }],
+    ])('stays closed while %s', (_, element) => {
+      const { onOpenCommandPalette } = mount()
+      const blocker = document.body.appendChild(element())
+      blocker.focus()
+      tapTwice()
+      fireEvent.keyDown(document.body, { key: 'P', code: 'KeyP', shiftKey: true, ctrlKey: !isMac(), metaKey: isMac() })
+      expect(onOpenCommandPalette).not.toHaveBeenCalled()
+      blocker.remove()
+      tapTwice()
+      expect(onOpenCommandPalette).toHaveBeenCalledOnce()
+    })
   })
 
   it('evaluates dialogOpen synchronously when a dialog opens and closes', () => {

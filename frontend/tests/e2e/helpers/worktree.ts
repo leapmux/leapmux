@@ -219,7 +219,7 @@ export async function waitForPathExists(path: string): Promise<void> {
  *
  * Every git-mode checkout runs on the worker's async startup goroutine, which
  * starts only after OpenAgent has answered -- so by the time the RPC returns or
- * the create-workspace dialog closes, HEAD has usually not moved yet. A one-shot
+ * the launcher gives way to the tab, HEAD has usually not moved yet. A one-shot
  * `git rev-parse` there is a race that reads `main` and reports the feature as
  * broken. Shared so the UI and API variants of the same assertion cannot drift:
  * the API one already polled, the UI one did not, and only the UI one flaked.

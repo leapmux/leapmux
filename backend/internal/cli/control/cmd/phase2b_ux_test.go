@@ -61,8 +61,8 @@ func TestTreeCommand_RendersHierarchyAndFlatAndArchivedFooter(t *testing.T) {
 
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: wsActive, Title: "CLI Redesign"},
-			{Id: wsArchived, Title: "Old Archive"},
+			{Id: wsActive, SealedMeta: fakeSealedTitle("CLI Redesign")},
+			{Id: wsArchived, SealedMeta: fakeSealedTitle("Old Archive")},
 		},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{
@@ -136,7 +136,7 @@ func TestWhoami_EnrichesInsideTabContext(t *testing.T) {
 	}
 	hub := &recordingHub{
 		locateTab:  tab,
-		workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "My Workspace"}},
+		workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("My Workspace")}},
 	}
 	worker := &phase2bWorkerDispatcher{
 		workerName: "laptop",
@@ -213,7 +213,7 @@ func TestLayoutTree_BoxDrawingAndWatchTextLine(t *testing.T) {
 			Delta: &leapmuxv1.UserSyncDelta{
 				Rev: 5,
 				Workspaces: &leapmuxv1.WorkspacesDelta{
-					Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1234567890", Title: "Renamed"}},
+					Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1234567890", SealedMeta: fakeSealedTitle("Renamed")}},
 				},
 			},
 		},

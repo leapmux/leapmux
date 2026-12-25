@@ -3,7 +3,7 @@ title: "권한과 승인"
 description: "새 에이전트가 묻지 않고 하는 일을 알아보고, 더 자주 또는 덜 자주 묻게 하고, 승인 요청과 질문, 계획에 응답하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 에이전트는 권한 모드가 허용하지 않는 작업을 하기 전에 사용자에게 묻습니다. 이 페이지에서는 새 에이전트가 묻지 않고 하는 일, 이를 바꾸는 방법, 에이전트에 응답하는 방법을 설명합니다.
@@ -61,6 +61,16 @@ source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
 많은 요청에는 이 버튼들 옆에 빼기 기호, **Smart**, **Bypass**가 표시됩니다. **Smart**와 **Bypass**는 승인과 함께 세션의 모드를 바꿉니다. 빼기 기호(**Unchanged**)는 모드를 그대로 유지합니다.
 
 에이전트가 작업을 거부하는 방법을 제공하지 않으면 LeapMux가 **Cancel**을 표시합니다. 이 버튼은 작업을 거부하고 턴을 끝냅니다.
+
+### 사이드바에서 응답하기 {#answer-from-the-sidebar}
+
+[**Workspaces** 아래의 목록](/docs/workspace/attention/)에는 모든 에이전트의 승인 요청이 각각의 명령이나 파일과 함께 표시됩니다. 탭을 열지 않아도 응답할 수 있습니다.
+
+- **Allow**는 이 작업 하나만 허용합니다. 이후의 작업까지 함께 승인되는 경우는 없습니다.
+- **Allow** 옆의 화살표를 클릭하면 **Allow and Use Smart Permissions**와 **Allow and Use Bypass Permissions**가 있는 메뉴가 열립니다. 둘 다 작업을 허용한 다음 세션의 모드를 바꿉니다. 메뉴에는 에이전트가 제공하는 모드 중 지금 사용하지 않는 것만 표시됩니다.
+- **Deny**는 작업을 거부합니다. 거부하면 턴도 끝나는 경우에는 이 버튼이 **Cancel**로 표시됩니다.
+
+요청에 해당 선택지가 없거나, 요청 전체를 읽어야만 선택할 수 있으면 버튼이 비활성화됩니다. 이때는 항목을 클릭하고 채팅에서 응답하세요.
 
 ## 질문에 답하기 {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+작업을 허용한 다음 세션의 모드도 바꾸려면 프리셋을 추가하세요.
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 에이전트는 자신의 요청을 승인하거나 자신의 권한을 바꿀 수 없습니다. 그 에이전트가 연 터미널이나 다른 에이전트도 대신 해 줄 수 없습니다. 하지만 에이전트는 자신을 연 에이전트만 아니면 다른 에이전트의 요청을 승인하고 권한을 바꿀 수 있습니다. 자신보다 넓은 권한을 가진 에이전트를 열 수도 있는데, 이를 거부하는 방법은 [신뢰 모델](/docs/security/trust-model/#what-an-agent-can-reach)에서 설명합니다. 질문과 시크릿에는 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)를 사용하세요. 이 명령은 입력을 숨기는 프롬프트에서 시크릿을 요청하며, 명령에 적은 시크릿은 거부합니다.
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 
 - **Clear Context를 켰을 때 LeapMux가 승인을 보내지 않는 경우:** LeapMux가 에이전트의 계획을 읽지 못했습니다. 이대로 새 컨텍스트를 시작하면 계획이 담기지 않습니다. **Clear Context**를 끄고 계획을 다시 승인하세요.
 - **Smart permissions가 없는 경우:** 에이전트가 이 기능을 제공하지 않거나, 계정 또는 계정의 관리자가 허용하지 않습니다.
-- **에이전트가 작업을 계속하지 않는데 요청이 보이지 않는 경우:** 다른 에이전트나 하위 에이전트가 응답을 기다리고 있을 수 있습니다. 응답이 필요한 탭은 사이드바에 표시됩니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
+- **에이전트가 작업을 계속하지 않는데 요청이 보이지 않는 경우:** 다른 에이전트나 하위 에이전트가 응답을 기다리고 있을 수 있습니다. 사이드바의 목록에서 응답이 필요한 탭을 찾을 수 있습니다. [확인이 필요한 탭](/docs/workspace/attention/)을 참고하세요.
 - **macOS가 폴더에 대한 접근 권한을 묻는 경우:** 이 질문은 에이전트가 아니라 macOS가 하는 것입니다. 한 번만 답하면 되도록 하는 방법은 [LeapMux 설치하기](/docs/getting-started/installation/)에서 설명합니다.
 
 ## 관련 문서 {#related}

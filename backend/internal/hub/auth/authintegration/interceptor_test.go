@@ -30,6 +30,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
@@ -567,7 +568,7 @@ func TestInterceptor_DelegationBearer_RejectsAccountProcedure(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
+		SealedMeta:  sealtest.WorkspaceMeta(t, userID, workspaceID, "ws"),
 		RootNodeID:  id.Generate(),
 	}))
 
@@ -608,7 +609,7 @@ func TestInterceptor_DelegationBearer_RejectsRevoked(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
+		SealedMeta:  sealtest.WorkspaceMeta(t, userID, workspaceID, "ws"),
 		RootNodeID:  id.Generate(),
 	}))
 
@@ -649,7 +650,7 @@ func TestInterceptor_DelegationBearer_RejectsExpired(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
+		SealedMeta:  sealtest.WorkspaceMeta(t, userID, workspaceID, "ws"),
 		RootNodeID:  id.Generate(),
 	}))
 

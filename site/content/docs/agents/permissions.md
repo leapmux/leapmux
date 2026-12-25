@@ -69,6 +69,20 @@ Beside these buttons, many prompts show a minus sign, **Smart**, and **Bypass**.
 
 If an agent offers no way to refuse an action, LeapMux shows **Cancel**. It refuses the action and ends the turn.
 
+### Answer from the sidebar
+
+{{< tip-of-the-day >}}
+Answer an approval prompt of another workspace in the list below Workspaces. The chat that you read stays where it is.
+{{< /tip-of-the-day >}}
+
+The [list below **Workspaces**](/docs/workspace/attention/) shows the prompts of all your agents, each with its command or its file. You do not need to open the tab.
+
+- **Allow** allows this one action. It never gives an approval that holds longer.
+- The arrow beside **Allow** opens a menu with **Allow and Use Smart Permissions** and **Allow and Use Bypass Permissions**. Both allow the action, and then change the mode of the session. The menu shows only the modes that the agent has and does not use yet.
+- **Deny** refuses the action. When the refusal also ends the turn, the button is **Cancel**.
+
+A button is off when the prompt offers no such answer, or when you must read the whole prompt to choose. Click the item then, and answer in the chat.
+
 ## Answer a question
 
 {{< screenshot src="question-prompt-banner" alt="An agent question with three options, a field with the text Type a custom answer, and the buttons Stop, YOLO, and Submit" caption="Select an option, or type your own answer." >}}
@@ -129,13 +143,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+To allow an action and change the mode of the session afterwards, add the preset:
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 An agent cannot approve its own requests or change its own permissions. A terminal or an agent that it opened cannot do this for it either. But an agent can do both for another agent that did not open it. It can also open an agent with wider permissions than its own, and [Trust Model](/docs/security/trust-model/#what-an-agent-can-reach) explains how you refuse that. For questions and for secrets, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). It asks for a secret at a prompt that hides it, and it refuses a secret in the command.
 
 ## If something goes wrong
 
 - **LeapMux does not send your approval with Clear Context:** it could not read the plan of the agent, and a new context would not contain the plan. Turn off **Clear Context**, and approve the plan again.
 - **Smart permissions is missing:** your agent does not offer it, or your account or its administrator does not allow it.
-- **The agent does not continue, and you see no prompt:** another agent or a subagent can wait for you. The sidebar shows which tab needs you. See [Workspaces](/docs/workspace/workspaces/).
+- **The agent does not continue, and you see no prompt:** another agent or a subagent can wait for you. The sidebar lists the tabs that need you. See [Tabs That Need You](/docs/workspace/attention/).
 - **macOS asks for access to a folder:** this question comes from macOS and not from the agent. [Install LeapMux](/docs/getting-started/installation/) explains how to answer it once.
 
 ## Related

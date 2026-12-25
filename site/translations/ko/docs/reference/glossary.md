@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -12,7 +12,7 @@ source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 
 ### Active client(활성 클라이언트) {#active-client}
 
-모든 기기를 통틀어 마지막으로 사용한 창 또는 브라우저 탭 하나입니다. 에이전트가 턴을 마치면 활성 클라이언트에서만 소리가 납니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)를 참고하세요.
+모든 기기를 통틀어 마지막으로 사용한 창 또는 브라우저 탭 하나입니다. 에이전트가 턴을 마치면 활성 클라이언트에서만 소리가 납니다. [턴이 끝나면 소리로 알림 받기](/docs/workspace/attention/#hear-when-a-turn-ends)를 참고하세요.
 
 ### Agent(에이전트) {#agent}
 
@@ -126,7 +126,7 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 ### Hub {#hub}
 
-브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관하지만, 채팅이나 파일은 보관하지 않습니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
+브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관합니다. 채팅, 파일, 워크스페이스의 제목은 Hub에 암호화된 형태로만 보입니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
 
 ## I {#i}
 
@@ -200,6 +200,10 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ## R {#r}
 
+### Recovery Key(복구 키) {#recovery-key}
+
+워크스페이스의 제목을 읽는 데 필요한 키의 사본입니다. 사용할 수 있는 Worker가 하나도 없을 때, 새 기기에 이 사본이 필요합니다. 계정을 복구하는 데는 쓸 수 없습니다. [계정과 연결된 앱](/docs/preferences/account/#save-your-recovery-key)을 참고하세요.
+
 ### Registration key(등록 키) {#registration-key}
 
 브라우저에서 승인하지 않고도 컴퓨터 한 대를 Hub에 등록할 수 있게 하는 키입니다. 스크립트에서 사용합니다. 한 번만 쓸 수 있으며, {{< duration registration-key-ttl >}} 동안 유효합니다. [스크립트로 등록하기](/docs/self-hosting/managing-workers/#register-from-a-script)를 참고하세요.
@@ -208,7 +212,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### Scratch folder(스크래치 폴더) {#scratch-folder}
 
-저장소 밖에서 실험할 수 있도록 LeapMux가 만드는 새 빈 폴더입니다. 폴더의 파일은 탭을 닫은 뒤에도 컴퓨터에 남으며, LeapMux가 이 파일을 삭제하는 경우는 없습니다. [에이전트 시작하기](/docs/agents/start-an-agent/#work-without-a-project)를 참고하세요.
+저장소 밖에서 실험할 수 있도록 LeapMux가 만드는 새 빈 폴더입니다. 탭을 닫아도 폴더의 파일은 컴퓨터에 남으며, 사용자가 폴더를 삭제하도록 선택한 경우에만 삭제됩니다. [에이전트 시작하기](/docs/agents/start-an-agent/#work-without-a-project)를 참고하세요.
 
 ### Scroll rail(스크롤 레일) {#scroll-rail}
 
@@ -280,9 +284,13 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램입니다. 채팅을 보관하고, 그 컴퓨터의 파일을 읽습니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
+### Working folder(작업 폴더) {#working-folder}
+
+에이전트나 터미널이 작업하는 폴더입니다. 탭마다 따로 정해지므로, 워크스페이스 하나에서 여러 폴더를 사용할 수 있습니다. [탭 열기](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)를 참고하세요.
+
 ### Workspace(워크스페이스) {#workspace}
 
-이름과 자체 레이아웃이 있는 탭의 모음입니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
+한 가지 작업에 쓰는 탭의 모음으로, 자체 제목과 레이아웃이 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 제목 암호화 키는 사용자의 기기와 Worker에만 있습니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
 
 ### Worktree(워크트리) {#worktree}
 

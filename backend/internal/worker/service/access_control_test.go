@@ -37,6 +37,7 @@ const (
 	codeNotFound           = int32(5)
 	codePermissionDenied   = int32(7)
 	codeFailedPrecondition = int32(9)
+	codeAborted            = int32(10)
 )
 
 // seedAgent and seedTerminal create minimal DB rows.
@@ -538,6 +539,15 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, func() proto.Message {
 			return &leapmuxv1.ListScratchFoldersRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure, leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteScratchFolderRequest{ScratchId: "scratch-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure, leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure, func() proto.Message {
+			return &leapmuxv1.GetAccountKeyringRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure, leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure, func() proto.Message {
+			return &leapmuxv1.OpenWorkspaceMetaRequest{Workspaces: []*leapmuxv1.SealedWorkspaceMeta{{WorkspaceId: "workspace-1"}}}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.GetTabPayloadRequest{TabId: "tab-1"}
 		}},
@@ -634,6 +644,37 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, func() proto.Message {
 			return &leapmuxv1.InspectTabsCloseRequest{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure, leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure, func() proto.Message {
+			return &leapmuxv1.ListGitBranchChangesRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, func() proto.Message {
+			return &leapmuxv1.ListReviewMarksRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, func() proto.Message {
+			return &leapmuxv1.MarkFileReviewedRequest{Path: "/tmp/file", Reviewed: true}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.ListReviewDraftCommentsRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, func() proto.Message {
+			return &leapmuxv1.SaveReviewDraftCommentRequest{Path: "/tmp", Comment: &leapmuxv1.ReviewDraftComment{
+				FilePath: "file", StartLine: 1, EndLine: 1, Side: leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, Body: "comment",
+			}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.ClaimReviewDraftCommentsRequest{Path: "/tmp", Ids: []string{"draft-1"}, AgentId: "agent-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.ReleaseReviewDraftCommentsRequest{ClaimId: "claim-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteReviewDraftCommentsRequest{Ids: []string{"draft-1"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure, leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure, func() proto.Message {
+			return &leapmuxv1.SnoozeTabAttentionRequest{
+				Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, ThroughSeq: 1, SnoozedUntilMs: 1,
+			}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, func() proto.Message {
 			return &leapmuxv1.GetGitDiffRequest{Path: "/tmp"}
@@ -1754,6 +1795,8 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	excluded := map[leapmuxv1.Scope]int{
 		leapmuxv1.Scope_SCOPE_WORKER_ADMIN: 0,
 		leapmuxv1.Scope_SCOPE_WORKER_SETUP: 0,
+		// Every process in a tab could otherwise read the account keys.
+		leapmuxv1.Scope_SCOPE_ACCOUNT_WRITE: 0,
 	}
 	for _, method := range methods {
 		_, gated := gates[method]

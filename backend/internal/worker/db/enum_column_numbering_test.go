@@ -109,6 +109,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
+		{"review_draft_comments.side", "UPDATE review_draft_comments SET side = ?", "SELECT typeof(side), side FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW), nil, false},
 		{"usage_accounts.agent_provider", "UPDATE usage_accounts SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_accounts", 1, slices.Max(providers), providers, false},
 		{"usage_events.agent_provider", "UPDATE usage_events SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_events", 1, slices.Max(providers), providers, false},
 		{"usage_events.source_origin", "UPDATE usage_events SET source_origin = ?", "SELECT typeof(source_origin), source_origin FROM usage_events", 1, 2, nil, false},
@@ -155,6 +156,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
 		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO review_draft_comments (id, user_id, repo_root, branch_name, file_path, start_line, end_line, side, body, created_at) VALUES ('enum-draft', 'enum-user', '/repo', 'main', 'a.go', 1, 1, 1, 'body', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
 		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
 		"INSERT INTO usage_hourly_rollups (utc_hour_bucket, agent_provider, source_origin, cost_source) VALUES ('2026-01-01T00:00:00Z', 1, 1, 5)",
@@ -617,6 +619,12 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			check:        "CHECK (attention_kind BETWEEN 1 AND 5)",
 			lastAccepted: int32(leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionKind_name),
+		},
+		{
+			column:       "review_draft_comments.side",
+			check:        "CHECK (side BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ReviewCommentSide_name),
 		},
 		{
 			column:       "usage_events.source_origin",

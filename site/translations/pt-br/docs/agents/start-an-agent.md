@@ -3,7 +3,7 @@ title: "Iniciar um agente"
 description: "Inicie um agente de programação ou vários de uma vez no LeapMux: escolha a pasta, a worktree do Git, o modelo e as permissões e envie a primeira mensagem."
 type: docs
 weight: 1
-source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
+source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 ---
 
 Inicie um agente de programação em uma pasta à sua escolha, com ou sem uma primeira mensagem.
@@ -51,7 +51,7 @@ Você pode mudar tudo isso depois no chat, exceto o próprio agente.
 
 ## Iniciar vários agentes a partir de um rascunho {#start-several-agents-from-one-draft}
 
-**Keep Draft** precisa de um workspace. O primeiro launcher, com o título **Start a Workspace**, não mostra essa opção. O launcher de uma [bifurcação](/docs/agents/restart-and-fork/#fork-a-conversation) também não a mostra.
+**Keep Draft** precisa de um workspace. O launcher que cria um workspace, com o título **Start Working**, não mostra essa opção. O launcher de uma [bifurcação](/docs/agents/restart-and-fork/#fork-a-conversation) também não a mostra.
 
 1. Selecione **Keep Draft** antes de enviar.
 2. Digite a primeira tarefa e clique em **Send**. O agente inicia em uma aba em segundo plano. O launcher permanece aberto com uma caixa de mensagem vazia e mantém a pasta, o agente e as configurações.
@@ -76,9 +76,11 @@ O Hermes, o Pi e o Grok Build trabalham com apenas uma pasta. Se você seleciona
 
 ## Trabalhar sem um projeto {#work-without-a-project}
 
-Uma pasta Scratch é uma pasta nova e vazia que o LeapMux cria para um único agente. Abra a lista de pastas do launcher e escolha **Use Scratch Folder**. Isso desfaz a sua seleção de pastas. Se você tiver adicionado pastas ou mudado o modo do Git, uma mensagem oferece **Undo**.
+Uma pasta Scratch é uma pasta nova e vazia que o LeapMux cria para um único agente ou um único terminal. No launcher, clique em **Scratch** ao lado da pasta. Isso desfaz a sua seleção de pastas. Se você tiver adicionado pastas ou mudado o modo do Git, uma mensagem oferece **Undo**. Para voltar a usar uma pasta sua, clique em **Scratch** outra vez.
 
-Os arquivos permanecem nessa máquina depois que você fecha o agente e também depois que você exclui o workspace dele. Para encontrá-los novamente, clique em **View Folders** na mensagem que aparece quando você fecha o agente ou escolha **Previous Scratch Folders** na lista de pastas. O LeapMux nunca exclui esses arquivos. Exclua a pasta você mesmo quando não precisar mais dela.
+Os arquivos permanecem nessa máquina depois que você fecha a aba. Para encontrá-los novamente, clique em **View Folders** na mensagem que aparece quando você fecha a aba ou escolha **Previous Scratch Folders** na lista de pastas. A lista mostra há quanto tempo cada pasta existe.
+
+O LeapMux exclui uma pasta Scratch somente quando você pede. Clique em **Delete** ao lado da pasta em **Previous Scratch Folders** ou marque a caixa de seleção ao [excluir o workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace). Nos dois casos, todos os arquivos da pasta são excluídos, e não é possível desfazer a exclusão.
 
 Uma pasta Scratch não tem modo do Git, e não é possível retomar nem bifurcar uma conversa nela.
 
@@ -90,7 +92,7 @@ Clique em **Options**, na linha acima da caixa de mensagem, para ver as configur
 - **Title:** o nome da aba. O LeapMux sugere um.
 - **Resume an existing session:** Continue uma conversa anterior. Consulte [Retomar uma sessão antiga](/docs/agents/restart-and-fork/#resume-an-old-session).
 
-O Muse Code acrescenta aqui **Workspace trust**, que decide se ele carrega a configuração do projeto.
+O Muse Code acrescenta aqui **Folder trust**, que decide se ele carrega a configuração do projeto.
 
 ## Iniciar um agente pela linha de comando {#start-an-agent-from-the-command-line}
 

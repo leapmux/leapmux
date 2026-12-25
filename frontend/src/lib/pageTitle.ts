@@ -71,6 +71,20 @@ export function setWorkspaceTitle(
     : workspaceName)
 }
 
+/** How long a title may take before the window says that it loads. Most titles need a few milliseconds. */
+const PENDING_TITLE_DELAY_MS = 300
+
+/**
+ * The title of the window while the browser still opens the title of the workspace. A short wait
+ * shows only the tab and the product, so a reload does not flash a word that nobody can read. It
+ * returns a function that ends the wait.
+ */
+export function setPendingWorkspaceTitle(pendingLabel: string, tabTitle?: string | null): () => void {
+  setPageTitle(normalizeTitleSegment(tabTitle))
+  const timer = setTimeout(() => setWorkspaceTitle(pendingLabel, tabTitle), PENDING_TITLE_DELAY_MS)
+  return () => clearTimeout(timer)
+}
+
 /** Title shown when the user is on the home route without an active workspace. */
 export function setDashboardTitle(): void {
   setPageTitle('Dashboard')

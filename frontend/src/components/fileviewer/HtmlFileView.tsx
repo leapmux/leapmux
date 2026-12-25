@@ -6,7 +6,7 @@ import type { ViewerPositionController } from '~/components/common/viewerPositio
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import Globe from 'lucide-solid/icons/globe'
 import { parse as parseHtml } from 'parse5'
-import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack, useContext } from 'solid-js'
 import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -14,9 +14,9 @@ import { showWarnToast } from '~/components/common/Toast'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
-import { floatingToolbarClearancePx } from '~/styles/tokens'
 import * as styles from './FileViewer.css'
 import { TextFileView } from './TextFileView'
+import { TopBarClearanceContext } from './topBarClearance'
 
 /**
  * Resolve the 1-based source line of a real HTML `id` attribute (any element)
@@ -78,6 +78,7 @@ export function HtmlFileView(props: {
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }) {
+  const topBarClearance = useContext(TopBarClearanceContext)
   const initialMode = untrack<'source' | 'preview'>(() => {
     if (props.mode !== undefined)
       return props.mode
@@ -147,7 +148,7 @@ export function HtmlFileView(props: {
     const handle = anchorHandle()
     if (handle.status === 'loading')
       return
-    if (target.fragment && handle.status === 'ready' && handle.scrollToId(target.fragment, floatingToolbarClearancePx)) {
+    if (target.fragment && handle.status === 'ready' && handle.scrollToId(target.fragment, topBarClearance())) {
       lastHandledNonce = target.nonce
       props.onNavigationConsumed?.(target.nonce)
       return

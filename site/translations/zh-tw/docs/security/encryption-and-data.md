@@ -3,7 +3,7 @@ title: "加密與資料"
 description: "LeapMux 在 Hub、Worker 與瀏覽器中儲存哪些資料、加密哪些資料、如何保護金鑰檔案，以及如何輪替金鑰。"
 type: docs
 weight: 4
-source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
+source_blob: 56e702d90b7cf4c5f240bf2d46e80640b962b414
 ---
 
 本頁列出 LeapMux 儲存在磁碟上的資料、說明各部分的保護方式，並介紹如何變更 Hub 的金鑰。如需資料經過 Hub 傳輸時的說明，請參閱[信任模型](/docs/security/trust-model/)。
@@ -18,12 +18,19 @@ Hub 將資料儲存在一個資料庫中。預設情況下，這是資料目錄�
 
 - 密碼雜湊值、密碼金鑰的公開金鑰，以及帳號偏好設定
 - 每個工作階段的 IP 位址與瀏覽器
-- 工作空間標題，以及版面配置的變更歷程
+- 版面配置的變更歷程
 - 登入提供者及其用戶端密鑰，以及已註冊的應用程式
 - 應用程式認證資訊的名稱與權限
 - Hub 的所有設定
 
 Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
+
+**下列資料由您的裝置加密，**\ 因此即使使用 `encryption.key`，Hub 也無法解密：
+
+- 工作空間的標題
+- 這些標題的金鑰，每個 Worker 各有一份副本。每份副本只有對應的 Worker 能夠解密。
+
+若要了解這項加密的限制，請參閱 [LeapMux 如何保護工作空間標題](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。
 
 **下列資料僅以摘要形式儲存，**\ 因此沒有人能讀回原本的機密資訊。摘要是使用 `encryption.key` 中的 pepper 計算的 HMAC-SHA256：
 
@@ -45,7 +52,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 | 資料 | 檔案 | 保護方式 |
 | --- | --- | --- |
-| 對話、終端機輸出、artifact、worktree 記錄、用量，以及 SSH 機器清單 | 資料目錄中的 `worker.db` | 未加密。只有 Worker 的帳號可以讀取該檔案（檔案權限為 `0600`）。 |
+| 對話、終端機輸出、artifact、worktree 記錄、用量、SSH 機器清單，以及工作空間標題的金鑰 | 資料目錄中的 `worker.db` | 未加密。只有 Worker 的帳號可以讀取該檔案（檔案權限為 `0600`）。 |
 | Worker 的金鑰及其 Hub 認證資訊 | 資料目錄中的 `credentials.json` | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
 | 註冊尚未完成時的相同機密資訊 | 狀態目錄中的 `pending-registration.json` | 未加密，檔案權限為 `0600`。註冊完成時，或 Hub 拒絕註冊時，LeapMux 會刪除該檔案。 |
 
@@ -58,6 +65,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 | 資料 | 位置 | 保護方式 |
 | --- | --- | --- |
 | `leapmux` 命令的登入資訊 | [命令的狀態目錄](/docs/reference/cli-reference/)中，每個 Hub 各一個檔案 | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
+| 供 `leapmux` 命令使用的工作空間標題金鑰 | 同一個目錄的 `account-keys` 資料夾中，每個 Hub 的每個帳號各一個檔案 | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
 | 您選擇儲存在 LeapMux Desktop 中的 SSH 密碼與密碼片語 | 作業系統的密碼儲存區：macOS 鑰匙圈（Keychain）、Windows 認證管理員（Credential Manager），或 Linux 上的 Secret Service | 由作業系統保護。如果沒有這類儲存區，LeapMux 不會儲存任何內容。 |
 | `leapmux` 命令在沒有 Hub 的情況下使用的 SSH 機器 | [命令的設定目錄](/docs/reference/cli-reference/)中的 `ssh-hosts.json` | 未加密，檔案權限為 `0600`。不包含金鑰，也不包含密碼。 |
 | LeapMux Desktop 的設定，以及已儲存 SSH 密碼的索引 | 兩個 JSON 檔案，檔案權限為 `0600` | 未加密。不包含密碼，也不包含 SSH 提示訊息的文字。 |
@@ -72,6 +80,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 | 您檢視過的訊息與程式碼 | 7 天，或直到您的工作階段結束或其他帳號登入為止 |
 | 您已撰寫但尚未傳送的訊息 | 7 天 |
 | 分頁標題、已關閉的分頁、新分頁的草稿、Worker 的名稱、您開啟過的資料夾，以及用量數字 | 30 天 |
+| 工作空間標題的金鑰 | 直到您刪除此瀏覽器中自己帳號的資料為止 |
 | 您的 Worker 的金鑰，以及此瀏覽器的設定 | 1 年 |
 
 當您的工作階段結束或其他帳號登入時，LeapMux 會刪除您檢視過的訊息與程式碼。其他項目會保留到各自的保留時間過後。只有在 LeapMux 開啟時，LeapMux 才能刪除資料。因此，如果您不再使用某個瀏覽器開啟 LeapMux，其中的所有資料都會保留更久。
@@ -80,7 +89,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 當您選擇 **Log Out…** 時，LeapMux 會詢問如何處理仍然保留的資料。離開共用電腦之前，請勾選 **Also delete this data from this browser**。在 LeapMux Desktop 中，此核取方塊為 **Also delete this data from this app**。
 
-- **LeapMux 會刪除的資料：**\ 上表中您帳號的所有項目，但最後一列除外。刪除後，您無法找回未傳送的訊息。
+- **LeapMux 會刪除的資料：**\ 上表中您帳號的所有項目，但最後一列除外。刪除後，您無法找回未傳送的訊息。當您再次登入時，瀏覽器會從您的其中一個 Worker 或從[復原金鑰](/docs/preferences/account/#save-your-recovery-key)取得工作空間標題的金鑰。
 - **會保留的資料：**\ 您的 Worker 的金鑰（因為這些金鑰會保護您的下一次連線），以及此瀏覽器的設定。如果您釘選或取消釘選了 checkout，而 Hub 尚未確認，這項變更也會保留。其他帳號與其他 Hub 的資料不會改變。
 - **您瀏覽器的其他分頁：**\ 此瀏覽器中使用相同帳號的其他所有分頁也都會登出，並刪除各自的資料。
 - **如果刪除失敗：**\ LeapMux 仍會將您登出，並顯示訊息，說明資料仍然存在。
@@ -89,7 +98,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 只有在您選擇登出時，LeapMux 才會詢問。如果工作階段過期，或您從其他裝置結束工作階段，LeapMux 只會刪除您檢視過的訊息與程式碼。
 
-若也要刪除金鑰與設定，請在瀏覽器中清除 Hub 的網站資料。若為 LeapMux Desktop，請刪除其視窗的資料夾，[移除](/docs/getting-started/installation/#remove)區段列出了這些資料夾。
+若也要刪除您的 Worker 的金鑰，以及此瀏覽器的設定，請在瀏覽器中清除 Hub 的網站資料。若為 LeapMux Desktop，請刪除其視窗的資料夾，[移除](/docs/getting-started/installation/#remove)區段列出了這些資料夾。
 
 ## Hub 的金鑰檔案 {#the-key-file-of-the-hub}
 

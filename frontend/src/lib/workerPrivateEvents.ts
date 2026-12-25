@@ -23,6 +23,7 @@ import type {
   GitRepoStateLevel,
   NotificationDestination,
   QuakePanelAction,
+  ReviewChanged,
   TabAttentionState,
   TabTunnelInfo,
   TerminalSignalEvent,
@@ -125,6 +126,8 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onTabAttention?: (evt: TabAttentionState, meta: WorkerPrivateEventMeta) => void
   /** Authoritative Git repository metadata level for one toplevel. */
   onGitRepo?: (evt: GitRepoStateLevel, meta: WorkerPrivateEventMeta) => void
+  /** A review mark or a draft comment of a branch changed. No bootstrap replays it. */
+  onReviewChanged?: (evt: ReviewChanged, meta: WorkerPrivateEventMeta) => void
   /** Authoritative input queue revision for one agent. */
   onAgentInputQueueRevision?: (evt: AgentInputQueueRevisionLevel, meta: WorkerPrivateEventMeta) => void
   /** Authoritative usage quota snapshots and accounts for this Worker (bootstrap and live updates). */
@@ -443,6 +446,9 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                       break
                     case 'gitRepo':
                       opts.onGitRepo?.(u.value, meta)
+                      break
+                    case 'reviewChanged':
+                      opts.onReviewChanged?.(u.value, meta)
                       break
                     case 'tabPayloadRegistered': {
                       const r = u.value

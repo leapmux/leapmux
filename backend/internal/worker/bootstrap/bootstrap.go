@@ -681,6 +681,9 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		}
 	}()
 	triggerArtifactViewerProofs, artifactViewerProofsDone := svc.StartArtifactViewerReconciler(periodicCtx, p.Client.WithArtifactViewerRevocations)
+	triggerAccountKeyring, accountKeyringDone := svc.StartAccountKeyringLoop(periodicCtx, p.CompositeKey, func(ctx context.Context) ([][]byte, error) {
+		return p.Client.GetMySealedAccountKeys(ctx, p.AuthToken)
+	})
 	periodicLoops := []<-chan struct{}{
 		setupReadyNudge,
 		// Hard-delete agents and terminals closed longer than retention, and
@@ -690,6 +693,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		svc.StartUsagePruneLoop(periodicCtx),
 		svc.ModelCatalog.Start(periodicCtx),
 		artifactViewerProofsDone,
+		accountKeyringDone,
 	}
 
 	// Hand Shutdown a way to stop every loop. Their teardowns are not registered
@@ -718,6 +722,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		hasOwner := applyIdentity(identity)
 		if hasOwner {
 			triggerArtifactViewerProofs()
+			triggerAccountKeyring()
 		}
 		return hasOwner
 	}
@@ -739,6 +744,9 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		reconciler.Trigger()
 		triggerArtifactViewerProofs()
 	}
+
+	// A client of the owner sealed a new account keyring to this worker.
+	p.Client.OnAccountKeyNudge = triggerAccountKeyring
 
 	// The delegation store reports a tab that the Hub refused (see Wire).
 	reconcileNow.bind(reconciler.Trigger)

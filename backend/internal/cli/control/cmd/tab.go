@@ -25,7 +25,7 @@ import (
 // `tab reveal` and `tab status` reach the open frontends through the tab's
 // Worker, on its private-event stream.
 func newTabCommand() *cobra.Command {
-	return cli.Group("tab", "List, close, rename, move and reveal tabs of every type, and set their status",
+	return cli.Group("tab", "List, close, rename, move, reveal and snooze tabs of every type, and set their status",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
@@ -33,7 +33,7 @@ func newTabCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux tab list"},
 				{Comment: "List the agent tabs of the workspace that this tab lives in.", Command: "leapmux tab list --workspace self --type agent"},
-				{Comment: "List only tabs waiting for user attention (pending requests, errors, exited, completed, activity).", Command: "leapmux tab list --attention"},
+				{Comment: "List only tabs waiting for user attention (pending requests, errors, exited, completed, activity). A snoozed tab does not wait.", Command: "leapmux tab list --attention"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the tabs of this workspace (an id, a prefix, "title:<title>" or "self")`)
@@ -80,6 +80,8 @@ func newTabCommand() *cobra.Command {
 		newTabRevealLeafFor(resolve.KindTab),
 		newTabOpenImageLeaf(),
 		newTabStatusCommand(),
+		newTabSnoozeLeaf(),
+		newTabDismissLeaf(),
 	)
 }
 
@@ -100,13 +102,15 @@ type tabRow struct {
 	// "waiting_for_user") or the terminal's status ("ready", "exited").
 	State string `json:"state,omitempty" table:"STATE,state"`
 	// Worker is the Worker's name, when the Worker reported one.
-	Worker          string   `json:"worker,omitempty" table:"WORKER"`
-	WorkerID        string   `json:"worker_id"`
-	WorkspaceID     string   `json:"workspace_id" table:"WORKSPACE,short"`
-	TileID          string   `json:"tile_id"`
-	Position        string   `json:"position"`
-	ParentTabID     string   `json:"parent_tab_id"`
-	AttentionReason string   `json:"attention_reason,omitempty" table:"ATTENTION"`
+	Worker          string `json:"worker,omitempty" table:"WORKER"`
+	WorkerID        string `json:"worker_id"`
+	WorkspaceID     string `json:"workspace_id" table:"WORKSPACE,short"`
+	TileID          string `json:"tile_id"`
+	Position        string `json:"position"`
+	ParentTabID     string `json:"parent_tab_id"`
+	AttentionReason string `json:"attention_reason,omitempty" table:"ATTENTION"`
+	// SnoozedUntil is the time when a snoozed tab asks for attention again.
+	SnoozedUntil    string   `json:"snoozed_until,omitempty" table:"SNOOZED"`
 	PendingRequests []string `json:"pending_requests,omitempty"`
 }
 
@@ -129,7 +133,12 @@ func tabAttentionKindReason(kind leapmuxv1.TabAttentionKind) string {
 	}
 }
 
+// tabAttentionReason says why a tab needs the user, or "" when it does not. A snoozed tab does not
+// need the user until its time, also when it waits for an answer, as in the sidebar of the app.
 func tabAttentionReason(d tabDetail, pendingReqs []string, attention *leapmuxv1.TabAttentionState) string {
+	if attention.GetSnoozedUntilMs() != 0 {
+		return ""
+	}
 	if len(pendingReqs) > 0 ||
 		d.Agent.GetPendingControlRequests() > 0 ||
 		d.Agent.GetActivityState() == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
@@ -168,19 +177,22 @@ func attentionTier(reason string) int {
 	}
 }
 
-func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow {
+func tabRowOf(t *leapmuxv1.WorkspaceTab, data workerTabData) tabRow {
+	id := t.GetTab().GetTabId()
+	d := data.details[id]
 	return tabRow{
-		ID:          t.GetTab().GetTabId(),
-		Type:        resolve.TabTypeWireName(t.GetTab().GetTabType()),
-		Title:       d.Title,
-		Provider:    agentlabels.CLIAlias(d.Agent.GetAgentProvider()),
-		State:       d.State,
-		Worker:      workerName,
-		WorkerID:    t.GetWorkerId(),
-		WorkspaceID: t.GetWorkspaceId(),
-		TileID:      t.GetTileId(),
-		Position:    t.GetPosition(),
-		ParentTabID: t.GetParentTabId(),
+		ID:           id,
+		Type:         resolve.TabTypeWireName(t.GetTab().GetTabType()),
+		Title:        d.Title,
+		Provider:     agentlabels.CLIAlias(d.Agent.GetAgentProvider()),
+		State:        d.State,
+		Worker:       data.workerNames[t.GetWorkerId()],
+		WorkerID:     t.GetWorkerId(),
+		WorkspaceID:  t.GetWorkspaceId(),
+		TileID:       t.GetTileId(),
+		Position:     t.GetPosition(),
+		ParentTabID:  t.GetParentTabId(),
+		SnoozedUntil: formatUnixMillis(data.tabAttention[id].GetSnoozedUntilMs()),
 	}
 }
 
@@ -188,10 +200,10 @@ func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow 
 // channel per Worker. A Worker that cannot answer leaves the title and the
 // state of its tabs empty.
 func (s *session) tabRows(tabs []*leapmuxv1.WorkspaceTab) []tabRow {
-	details, names := fetchTabDetailsAndWorkers(s.ctx, s.c, tabs, true)
+	data := fetchWorkerTabData(s.ctx, s.c, tabs, workerTabDataOptions{IncludeWorkerNames: true, IncludeTabAttention: true})
 	rows := make([]tabRow, 0, len(tabs))
 	for _, t := range tabs {
-		rows = append(rows, tabRowOf(t, details[t.GetTab().GetTabId()], names[t.GetWorkerId()]))
+		rows = append(rows, tabRowOf(t, data))
 	}
 	return rows
 }
@@ -250,7 +262,7 @@ func runTabList(inv *cli.Invocation) (any, error) {
 			if reason == "" {
 				continue
 			}
-			row := tabRowOf(t, det, wdata.workerNames[t.GetWorkerId()])
+			row := tabRowOf(t, wdata)
 			row.AttentionReason = reason
 			row.PendingRequests = pending
 			rows = append(rows, row)

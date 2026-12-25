@@ -55,6 +55,10 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 	}
 	shellStartDir := expandTilde(r.GetShellStartDir())
 	isQuake := r.GetQuake() != nil
+	if r.GetScratch() && (isQuake || r.GetWorkingDir() != "" || r.GetShellStartDir() != "" || r.GetGitSetup() != nil || r.GetCheckoutPinId() != "") {
+		sendInvalidArgument(sender, "a scratch terminal cannot use a directory, a checkout pin or a Git setup, and it cannot be a Quake terminal")
+		return
+	}
 	if isQuake && r.GetCheckoutPinId() != "" {
 		sendInvalidArgument(sender, "a Quake terminal cannot use a checkout pin")
 		return
@@ -169,6 +173,25 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		return
 	}
 
+	// Only a tab with a creation can be a scratch terminal, because a Quake terminal
+	// was refused above. So op exists here.
+	var scratch *scratchAllocation
+	scratchID := ""
+	switch {
+	case r.GetScratch():
+		scratch, err = svc.createScratchFolder(ctx, caller.UserID)
+		if err != nil {
+			sendCreationRefused(sender, err.Error())
+			return
+		}
+		defer scratch.finish(op)
+		scratchID = scratch.row.ScratchID
+		plan.WorkingDir = scratch.path
+		plan.PlannedWorkingDir = scratch.path
+	case !isQuake:
+		scratchID = svc.retainedScratchID(ctx, caller.UserID, plan.PlannedWorkingDir)
+	}
+
 	// Persist the initial terminal record using the planned working
 	// dir, so tab sync and post-refresh reads see the eventual path
 	// even before git-mode execution creates the worktree.
@@ -198,7 +221,8 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			Rows:           uint16(rows),
 			InitialCommand: r.GetInitialCommand(),
 		},
-		Title: terminalTitle,
+		Title:     terminalTitle,
+		ScratchID: scratchID,
 	}
 	if isQuake {
 		var ok bool
@@ -224,6 +248,13 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			sendCreationRefused(sender, admissionErr.Error())
 			return
 		}
+		if scratch != nil {
+			if err := scratch.verify(); err != nil {
+				releaseWorktree()
+				sendCreationRefused(sender, err.Error())
+				return
+			}
+		}
 
 		params := db.UpsertTerminalParams{
 			ID:             terminalID,
@@ -234,6 +265,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			Cols:           int64(cols),
 			Rows:           int64(rows),
 			Screen:         []byte{},
+			ScratchID:      scratchID,
 			OpenedByAgents: caller.Agents,
 		}
 		var persistErr error
@@ -254,6 +286,11 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			}
 			runtime.Startup = intent
 			persistErr = op.persist(runtime, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
+				if scratch != nil {
+					if err := q.InsertScratchFolder(ctx, scratch.row); err != nil {
+						return err
+					}
+				}
 				return q.CreateTerminal(ctx, db.CreateTerminalParams(params))
 			})
 		}
@@ -312,6 +349,19 @@ type terminalCreationRuntime struct {
 	Startup creationStartupIntent
 	Options terminalCreationOptions
 	Title   string
+	// ScratchID identifies the scratch folder of the terminal. Empty for every other
+	// folder.
+	ScratchID string `json:",omitempty"`
+}
+
+func (r *terminalCreationRuntime) response(publication *leapmuxv1.PublishedTab) *leapmuxv1.OpenTerminalResponse {
+	return &leapmuxv1.OpenTerminalResponse{
+		TerminalId:  r.Options.ID,
+		Title:       r.Title,
+		Publication: publication,
+		ScratchId:   r.ScratchID,
+		WorkingDir:  r.Options.WorkingDir,
+	}
 }
 
 func (svc *Service) handleOpenTerminal(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenTerminalRequest, sender channel.ResponseWriter) {
@@ -398,7 +448,7 @@ func (svc *Service) finishTerminalCreation(op *creationOperation, caller channel
 		}
 		if !allowed {
 			op.releaseStartupAdmission()
-			sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: runtime.Options.ID, Title: runtime.Title, Publication: publication})
+			sendProtoResponse(sender, runtime.response(publication))
 			return
 		}
 		if err := svc.refreshCreationTerminalDimensions(op.coordinator.ctx, runtime, handle); err != nil {
@@ -428,7 +478,7 @@ func (svc *Service) finishTerminalCreation(op *creationOperation, caller channel
 		return
 	}
 	handedOff = true
-	sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: runtime.Options.ID, Title: runtime.Title, Publication: publication})
+	sendProtoResponse(sender, runtime.response(publication))
 }
 
 func (op *creationOperation) releaseTerminalInitialCommand(ctx context.Context, expose func() error) error {

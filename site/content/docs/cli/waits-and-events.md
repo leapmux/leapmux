@@ -163,7 +163,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` selects events by name, or a family such as `agent` or `terminal`. [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) lists all of them.
-- `--workspace` or `--tab` limits the events to one workspace or one tab.
+- `--workspace` limits the events to one workspace, also an archived one. `--tab` limits them to one tab.
 - `--limit 1` ends the command after the first event that `--kind` selects, and `--timeout` ends it after a time.
 - `--json` prints one line of JSON for each event. The fields are in `.data`, such as `.data.kind`, `.data.tab_id`, and `.data.summary`.
 - Events with a name such as `stream.ready` or `stream.gap` report the connection itself. With `--kind`, they go to standard error, so that your script reads only the events that it selected.

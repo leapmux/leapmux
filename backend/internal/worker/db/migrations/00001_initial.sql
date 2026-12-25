@@ -16,6 +16,17 @@ CREATE TABLE scratch_folders (
 );
 CREATE INDEX idx_scratch_owner ON scratch_folders(owner_user_id, scratch_id);
 
+-- The account metadata keys that clients of the owner sealed to this worker. The
+-- table only grows. After a restore of the Hub, two keys can have one epoch, and the
+-- fingerprint tells them apart.
+CREATE TABLE account_metadata_keys (
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    epoch         INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch >= 1),
+    key_fingerprint TEXT NOT NULL CHECK (length(key_fingerprint) = 64),
+    key_material  BLOB NOT NULL CHECK (typeof(key_material) = 'blob' AND length(key_material) = 32),
+    PRIMARY KEY (owner_user_id, epoch, key_fingerprint)
+);
+
 -- Agents. No workspace_id: which workspace a tab lives in is CRDT state the
 -- Hub owns, derived from the tab's tile at projection time. A copy here would
 -- be a second source of truth that goes stale on every cross-workspace move,
@@ -675,6 +686,8 @@ CREATE TABLE terminals (
     screen        BLOB NOT NULL DEFAULT x'',
     startup_error TEXT NOT NULL DEFAULT '',
     workspace_archived INTEGER NOT NULL DEFAULT 0,
+    -- The scratch folder that the terminal started in; '' for every other folder.
+    scratch_id    TEXT NOT NULL DEFAULT '',
     -- The agents that opened this terminal; see agents.opened_by_agents.
     opened_by_agents TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(opened_by_agents) AND json_type(opened_by_agents) = 'array'),
@@ -1296,14 +1309,46 @@ CREATE TABLE tab_attention (
     attention_kind INTEGER CHECK (attention_kind IS NULL OR typeof(attention_kind) = 'integer') CHECK (attention_kind BETWEEN 1 AND 5),
     exit_code      INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
     occurred_at    DATETIME,
+    snoozed_until  DATETIME, -- The user hides the entry until then. A new event and an acknowledgement clear it.
     updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     CHECK (ack_seq <= attention_seq),
+    CHECK (attention_seq > 0 OR snoozed_until IS NULL),
     CHECK ((attention_seq = 0 AND attention_kind IS NULL AND occurred_at IS NULL)
         OR (attention_seq > 0 AND attention_kind IS NOT NULL AND occurred_at IS NOT NULL))
 );
 CREATE INDEX idx_tab_attention_unacked
     ON tab_attention(tab_type, tab_id)
     WHERE attention_seq > ack_seq;
+CREATE INDEX idx_tab_attention_snoozed ON tab_attention(snoozed_until) WHERE snoozed_until IS NOT NULL;
+
+-- What a user reviewed on a branch. repo_root is the shared repository root, so
+-- a mark survives a move of the worktree. file_path is relative to the checkout root.
+CREATE TABLE review_marks (
+    user_id           TEXT NOT NULL CHECK (user_id <> ''),
+    repo_root         TEXT NOT NULL CHECK (repo_root <> ''),
+    branch_name       TEXT NOT NULL CHECK (branch_name <> ''),
+    file_path         TEXT NOT NULL CHECK (file_path <> ''),
+    reviewed_blob_oid TEXT NOT NULL, -- '' marks a deleted file.
+    reviewed_at       DATETIME NOT NULL,
+    PRIMARY KEY (user_id, repo_root, branch_name, file_path)
+);
+
+-- Review comments that the user did not send to an agent yet.
+CREATE TABLE review_draft_comments (
+    id          TEXT PRIMARY KEY CHECK (id <> ''),
+    user_id     TEXT NOT NULL CHECK (user_id <> ''),
+    repo_root   TEXT NOT NULL CHECK (repo_root <> ''),
+    branch_name TEXT NOT NULL CHECK (branch_name <> ''),
+    file_path   TEXT NOT NULL CHECK (file_path <> ''),
+    start_line  INTEGER NOT NULL CHECK (typeof(start_line) = 'integer' AND start_line >= 1),
+    end_line    INTEGER NOT NULL CHECK (typeof(end_line) = 'integer' AND end_line >= start_line),
+    -- ReviewCommentSide ordinal (1..2).
+    side        INTEGER NOT NULL CHECK (typeof(side) = 'integer') CHECK (side BETWEEN 1 AND 2),
+    quoted_hunk TEXT NOT NULL DEFAULT '',
+    body        TEXT NOT NULL CHECK (body <> ''),
+    created_at  DATETIME NOT NULL
+);
+CREATE INDEX idx_review_draft_comments_branch ON review_draft_comments(user_id, repo_root, branch_name, created_at);
 
 -- Dedicated singleton for Worker usage configuration (isolated from worker_settings
 -- so ClearDisplayName never wipes retention_days).
@@ -1508,6 +1553,8 @@ DROP TABLE IF EXISTS usage_hourly_rollups;
 DROP TABLE IF EXISTS usage_events;
 DROP TABLE IF EXISTS usage_accounts;
 DROP TABLE IF EXISTS usage_settings;
+DROP TABLE IF EXISTS review_draft_comments;
+DROP TABLE IF EXISTS review_marks;
 DROP TABLE IF EXISTS tab_attention;
 DROP TABLE IF EXISTS worker_settings;
 DROP TABLE IF EXISTS provider_option_catalogs;
@@ -1563,5 +1610,6 @@ DROP TRIGGER IF EXISTS trg_messages_seq_hwm_update;
 DROP TRIGGER IF EXISTS trg_messages_seq_hwm_insert;
 DROP TABLE IF EXISTS messages;
 DROP TABLE IF EXISTS agents;
+DROP TABLE IF EXISTS account_metadata_keys;
 DROP TABLE IF EXISTS scratch_folders;
 DROP TABLE IF EXISTS checkout_pin_payloads;

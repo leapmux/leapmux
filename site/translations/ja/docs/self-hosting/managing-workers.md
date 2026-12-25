@@ -3,7 +3,7 @@ title: "Workerを管理する"
 description: "スクリプトからのLeapMux Workerの登録、ファイルの保護、Workerの移動または削除、SSH接続の制御、管理者によるすべてのWorkerの一覧表示について説明します。"
 type: docs
 weight: 7
-source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
+source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
 ---
 
 このページは、Hubを運用する人や、スクリプトでマシンを準備する人を対象としています。スクリプトからマシンを登録する方法、Workerが保持するファイル、Workerを移動または削除する方法、管理者が確認できる内容を説明します。
@@ -82,12 +82,17 @@ leapmux daemon worker start
 Workerの登録を解除すると、Hubは、そのWorkerで動作しているものをすべて終了し、アクセスをすぐに遮断します。この操作は元に戻せません。`worker.db`ファイルはマシンに残ります。
 
 - **アプリの場合:** **Workers**セクションでWorkerのメニューを開き、**Deregister…**\ を選択します。
+- **コマンドラインで自分のWorkerを削除する場合:** `leapmux worker deregister <worker>`を実行します。
 - **マシン上で操作する場合:** `leapmux daemon worker stop`を実行してから、`leapmux daemon worker deregister`を実行します。
 - **管理者がユーザーのWorkerを削除する場合:** `leapmux admin worker deregister <worker>`を実行します。どのユーザーのWorkerにも使えます。
 
 オンラインのWorkerは、自身の登録を削除して終了します。オフラインのWorkerも、7日以内に接続すれば、その接続時に同じ処理を行います。7日を過ぎると、HubはそのWorkerを認識しなくなります。Workerは、手動で停止するまで[接続を試み続けます](/docs/troubleshooting/workers-and-network/#http-401-or-http-403)。
 
 バックグラウンドサービスも削除するには、マシンで`leapmux daemon worker disable`を実行してください。
+
+削除したWorkerには、ワークスペースの[タイトルの鍵](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)が残っています。そのため、アプリ、`leapmux worker deregister`、`leapmux ssh remove`は、Workerを削除した後に、タイトルの新しい鍵を作成します。ほかの2つのコマンドは、タイトルの鍵を持っていません。これらのコマンドを使った場合は、Workerの所有者が次にアプリを開いたときに、アプリがタイトルの新しい鍵を作成します。
+
+コマンドの実行時に、タイトルの鍵が変わらなかったと表示された場合でも、Workerは削除されています。`leapmux workspace recovery-key import <file>`でRecovery Keyをインポートするか、タイトルが表示されるデバイスでアプリを開いてください。どちらの方法でも、タイトルの新しい鍵が作成されます。
 
 次の2種類のWorkerでは、操作が異なります。
 

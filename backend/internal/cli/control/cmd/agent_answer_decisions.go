@@ -44,6 +44,22 @@ func refusePlanSettings(prompt *leapmuxv1.ControlPrompt, settings planSettings) 
 	return nil
 }
 
+// refusePermissions refuses --permissions on a request that does not take it.
+// The app offers no preset for such a request either.
+func refusePermissions(prompt *leapmuxv1.ControlPrompt) error {
+	if permission := prompt.GetPermission(); permission != nil {
+		if permission.GetIndependentOptions() {
+			return cli.Usagef("--%s does not apply to this request, because each of its options is a separate decision", permissionsFlag).WithHint(answerHint)
+		}
+		return nil
+	}
+	err := cli.Usagef("--%s applies to a permission prompt, not to a request of the kind %s", permissionsFlag, controlPromptKind(prompt))
+	if prompt.GetPlan() != nil {
+		return err.WithHint("choose how the agent implements a plan with --permission-mode")
+	}
+	return err
+}
+
 func decisionOf(kind any) *leapmuxv1.ControlDecision {
 	switch kind := kind.(type) {
 	case *leapmuxv1.PermissionDecision:

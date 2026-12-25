@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+source_blob: b87a56af622fc20322b6bd5f5bd60eea4f9d5f31
 ---
 
 Ein Workspace enthält die Tabs einer Aufgabe: Ihre Agents, Terminals, Dateien und Webseiten. Die Seiten dieses Abschnitts beschreiben das Fenster, in dem Sie jeden Tag arbeiten.
@@ -14,6 +14,7 @@ Ein Workspace enthält die Tabs einer Aufgabe: Ihre Agents, Terminals, Dateien u
   {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Erstellen Sie einen Workspace, finden Sie einen Tab und archivieren oder löschen Sie, was Sie nicht mehr brauchen." >}}
   {{< card link="/docs/workspace/open-a-tab/" title="Einen Tab öffnen" icon="document-add" subtitle="Starten Sie einen Agent, ein Terminal oder eine Webseite im richtigen Ordner." >}}
   {{< card link="/docs/workspace/tabs/" title="Tabs" icon="document-duplicate" subtitle="Wechseln Sie den Tab, schließen Sie ihn, öffnen Sie ihn wieder und verschieben Sie ihn." >}}
+  {{< card link="/docs/workspace/attention/" title="Tabs, die Ihre Aufmerksamkeit erfordern" icon="bell" subtitle="Finden Sie den Agent, der auf Sie wartet, antworten Sie ihm oder blenden Sie seinen Eintrag vorübergehend aus." >}}
   {{< card link="/docs/workspace/layout/" title="Kacheln und schwebende Fenster" icon="view-grid" subtitle="Zeigen Sie mehrere Tabs gleichzeitig an." >}}
   {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees und Branches" icon="code" subtitle="Geben Sie jedem Agent eine eigene Kopie des Repositorys und pushen Sie die Änderungen." >}}
   {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Worktrees schließen und löschen" icon="trash" subtitle="Behalten oder löschen Sie die Arbeit beim Schließen eines Tabs und räumen Sie alte Worktrees auf." >}}

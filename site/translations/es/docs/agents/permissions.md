@@ -3,7 +3,7 @@ title: "Permisos y aprobaciones"
 description: "Conozca qué hace un agente nuevo sin preguntarle, ajuste la frecuencia con que pregunta y responda a sus solicitudes de aprobación, sus preguntas y sus planes."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 ---
 
 Un agente le pregunta antes de hacer algo que su modo de permisos no permite. Esta página explica qué hace un agente nuevo sin preguntar, cómo cambiarlo y cómo responder al agente.
@@ -61,6 +61,16 @@ La solicitud **Permission required** aparece encima del composer, con el comando
 Junto a estos botones, muchas solicitudes muestran un signo menos, **Smart** y **Bypass**. **Smart** y **Bypass** cambian el modo de la sesión al mismo tiempo que se concede su aprobación. El signo menos (**Unchanged**) mantiene el modo.
 
 Si un agente no ofrece ninguna forma de rechazar una acción, LeapMux muestra **Cancel**. Este botón rechaza la acción y termina el turno.
+
+### Responder desde la barra lateral {#answer-from-the-sidebar}
+
+La [lista situada debajo de **Workspaces**](/docs/workspace/attention/) muestra las solicitudes de todos sus agentes, cada una con el comando o el archivo correspondiente. No necesita abrir la pestaña.
+
+- **Allow** permite solo esta acción. Nunca concede una aprobación que dure más.
+- La flecha situada junto a **Allow** abre un menú con **Allow and Use Smart Permissions** y **Allow and Use Bypass Permissions**. Ambas opciones permiten la acción y, después, cambian el modo de la sesión. El menú muestra solo los modos que el agente tiene y que todavía no usa.
+- **Deny** rechaza la acción. Cuando el rechazo también termina el turno, el botón es **Cancel**.
+
+Un botón está desactivado cuando la solicitud no ofrece esa respuesta, o cuando usted debe leer la solicitud completa para elegir. En ese caso, haga clic en el elemento de la lista y responda en el chat.
 
 ## Responder a una pregunta {#answer-a-question}
 
@@ -122,13 +132,19 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
+Para permitir una acción y cambiar después el modo de la sesión, añada el preajuste:
+
+```sh
+leapmux agent approve <agent> --permissions smart
+```
+
 Un agente no puede aprobar sus propias solicitudes ni cambiar sus propios permisos. Tampoco pueden hacerlo por él las terminales ni los agentes que ese agente haya abierto. En cambio, un agente sí puede hacer ambas cosas por otro agente que no sea el que lo abrió. También puede abrir otro agente con permisos más amplios que los propios, y la página [Modelo de confianza](/docs/security/trust-model/#what-an-agent-can-reach) explica cómo puede usted rechazarlo. Para las preguntas y los secretos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Este comando pide el secreto de forma interactiva sin mostrarlo, y rechaza un secreto escrito en el propio comando.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
 - **LeapMux no envía su aprobación con Clear Context:** LeapMux no pudo leer el plan del agente, y un contexto nuevo no contendría el plan. Desactive **Clear Context** y apruebe el plan de nuevo.
 - **Falta Smart permissions:** Su agente no ofrece este modo, o bien no lo permiten su cuenta o el administrador de la cuenta.
-- **El agente no continúa y usted no ve ninguna solicitud:** Es posible que otro agente o un subagente espere su respuesta. La barra lateral muestra qué pestaña requiere su atención. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
+- **El agente no continúa y usted no ve ninguna solicitud:** Es posible que otro agente o un subagente espere su respuesta. La barra lateral enumera las pestañas que requieren su atención. Consulte [Pestañas que requieren su atención](/docs/workspace/attention/).
 - **macOS pide acceso a una carpeta:** Esta pregunta procede de macOS y no del agente. La página [Instalar LeapMux](/docs/getting-started/installation/) explica cómo responder una sola vez.
 
 ## Páginas relacionadas {#related}

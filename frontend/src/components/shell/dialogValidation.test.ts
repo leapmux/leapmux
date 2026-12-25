@@ -334,6 +334,12 @@ describe('isTerminalCreateDisabled', () => {
     expect(isTerminalCreateDisabled({ ...valid, workingDir: '\t' })).toBe(true)
   })
 
+  it('needs no folder for a scratch terminal, and nothing else less', () => {
+    expect(isTerminalCreateDisabled({ ...valid, scratch: true, workingDir: '' })).toBe(false)
+    expect(isTerminalCreateDisabled({ ...valid, scratch: true, workingDir: '', workerId: '' })).toBe(true)
+    expect(isTerminalCreateDisabled({ ...valid, scratch: true, workingDir: '', shell: '' })).toBe(true)
+  })
+
   it('returns true when shell is empty', () => {
     expect(isTerminalCreateDisabled({ ...valid, shell: '' })).toBe(true)
   })

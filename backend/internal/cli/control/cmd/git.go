@@ -51,19 +51,27 @@ func newGitCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:              "read <path>",
 			Aliases:          []string{"cat"},
-			Short:            "Print a file as the last commit or the index holds it",
+			Short:            "Print a file as the last commit, the index, or the merge base holds it",
 			QuietUnsupported: true,
-			Long: `Print a file as the last commit or the index holds it. The path is the file's
-absolute path on the Worker; the Worker finds its repository.`,
+			Long: `Print a file as the last commit, the index, or the merge base holds it. The path
+is the file's absolute path on the Worker; the Worker finds its repository.
+
+The merge base is the last commit that the branch and its base branch share. It
+holds the file as it was before the changes of the branch.`,
 			Examples: []cli.Example{
 				{Command: "leapmux git read ~/src/app/main.go"},
 				{Command: "leapmux git read ~/src/app/main.go --ref staged"},
+				{Command: "leapmux git read ~/src/app/main.go --ref merge_base --base release/1.4"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("ref", "head", "the version to read")
-				cli.SetEnum(fs, "ref", "head", "staged")
+				cli.SetEnum(fs, "ref", "head", "staged", "merge_base")
+				addReviewBaseFlag(fs)
 				fs.Int64("limit", 0, readLimitUsage)
 				addWorkerFlag(fs)
+			},
+			FlagComplete: map[string]cobra.CompletionFunc{
+				"base": completeGitBranchFlag,
 			},
 			Run: runGitRead,
 		}),
@@ -202,8 +210,14 @@ message yourself, run "leapmux git commit" first.`,
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:              "diff [path]...",
-			Short:            "Show unstaged, staged, or base-ref git diff for a working tree",
+			Short:            "Show the unstaged changes, the staged changes, or every change since a base branch",
 			QuietUnsupported: true,
+			Long: `Show the unstaged changes of a working tree. --staged shows the staged changes.
+
+--base shows every change of the branch, committed or not. It compares with the
+merge base, which is the last commit that the branch and the base share. So a
+commit that only the base has does not appear as a change that the branch
+undoes. --exact-base compares with the base itself.`,
 			Examples: []cli.Example{
 				{Command: "leapmux git diff"},
 				{Command: "leapmux git diff --staged"},
@@ -212,7 +226,8 @@ message yourself, run "leapmux git commit" first.`,
 			Flags: func(fs *pflag.FlagSet) {
 				workingDirFlags(fs)
 				fs.Bool("staged", false, "show staged changes (--cached)")
-				fs.String("base", "", "diff against this base ref (such as main or HEAD~1)")
+				fs.String("base", "", "compare with the merge base of the branch and this ref (such as main or HEAD~1)")
+				fs.Bool("exact-base", false, "compare with --base itself, not with the merge base")
 				fs.Int64("limit", 0, readLimitUsage)
 			},
 			FlagComplete: map[string]cobra.CompletionFunc{
@@ -220,6 +235,7 @@ message yourself, run "leapmux git commit" first.`,
 			},
 			Run: runGitDiff,
 		}),
+		newGitReviewCommand(workingDirFlags),
 		cli.NewLeaf(cli.Leaf{
 			Use:   "log",
 			Short: "Show recent commits of a repository",
@@ -724,7 +740,7 @@ func (f fileContent) RenderText(w io.Writer) error {
 	return err
 }
 
-// runGitRead reads a file at HEAD or in the index. The worker resolves the
+// runGitRead reads a file at HEAD, in the index, or at the merge base. The worker resolves the
 // file's repository, computes the path relative to its root, resolves
 // "<ref>:<rel-path>" with "git rev-parse --verify", and reads that blob
 // with "git cat-file --batch".
@@ -747,11 +763,20 @@ func runGitRead(inv *cli.Invocation) (any, error) {
 		ref = leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD
 	case "staged":
 		ref = leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED
+	case "merge_base":
+		ref = leapmuxv1.GitFileRef_GIT_FILE_REF_MERGE_BASE
 	default:
-		return nil, cli.Usagef(`--ref must be "head" or "staged"; got %q`, refName)
+		return nil, cli.Usagef(`--ref must be "head", "staged" or "merge_base"; got %q`, refName)
+	}
+	base, err := reviewBase(inv)
+	if err != nil {
+		return nil, err
+	}
+	if base != "" && ref != leapmuxv1.GitFileRef_GIT_FILE_REF_MERGE_BASE {
+		return nil, cli.Usagef("--base applies only with --ref merge_base")
 	}
 	var resp leapmuxv1.ReadGitFileResponse
-	if err := callOnWorker(inv, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: ref, Limit: limit}, &resp); err != nil {
+	if err := callOnWorker(inv, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: ref, Limit: limit, BaseRef: base}, &resp); err != nil {
 		return nil, err
 	}
 	exists := resp.GetExists()

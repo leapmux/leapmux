@@ -151,10 +151,6 @@ func (h *pgTestHelper) WithKeystore(ks *keystore.Keystore) store.TestableStore {
 	}
 }
 
-func (h *pgTestHelper) CopyWorkspaceTitleCiphertext(ctx context.Context, srcWorkspaceID, dstWorkspaceID string) error {
-	return sqlutil.CopyWorkspaceTitleCiphertext(ctx, h.shared.migrationDB, h.exec, sqlutil.DialectPostgres, srcWorkspaceID, dstWorkspaceID)
-}
-
 func (h *pgTestHelper) SetSettingSecretRaw(ctx context.Context, key string, raw []byte) error {
 	return sqlutil.SetSettingSecretRaw(ctx, h.exec, sqlutil.DialectPostgres, key, raw)
 }

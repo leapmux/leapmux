@@ -99,7 +99,7 @@ func TestEnumTokenMatchesTheTabTypeContract(t *testing.T) {
 // each one back, in any case.
 func TestEnumTokensRoundTrip(t *testing.T) {
 	tokens := enumTokens(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED)
-	assert.Equal(t, []string{"working", "head", "staged", "unified_diff", "split_diff"}, tokens)
+	assert.Equal(t, []string{"working", "head", "staged", "unified_diff", "split_diff", "merge_base"}, tokens)
 	for _, token := range tokens {
 		n, ok := parseEnumToken(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED, token)
 		require.True(t, ok, token)
@@ -124,10 +124,14 @@ func TestTabRowOf(t *testing.T) {
 		WorkerId:    "worker-A",
 		WorkspaceId: "ws-1",
 	}
-	got := tabRowOf(in, tabDetail{Title: "CLI Design", State: "working"}, "build-box")
+	got := tabRowOf(in, workerTabData{
+		details:      map[string]tabDetail{"tab-1": {Title: "CLI Design", State: "working"}},
+		workerNames:  map[string]string{"worker-A": "build-box"},
+		tabAttention: map[string]*leapmuxv1.TabAttentionState{"tab-1": {SnoozedUntilMs: new(int64(1000))}},
+	})
 	assert.Equal(t, tabRow{
 		ID: "tab-1", Type: "agent", Title: "CLI Design", State: "working", Worker: "build-box",
-		WorkerID: "worker-A", WorkspaceID: "ws-1", TileID: "tile-1", Position: "n",
+		WorkerID: "worker-A", WorkspaceID: "ws-1", TileID: "tile-1", Position: "n", SnoozedUntil: formatUnixMillis(1000),
 	}, got)
 }
 

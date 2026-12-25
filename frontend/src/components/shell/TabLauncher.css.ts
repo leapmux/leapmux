@@ -469,6 +469,18 @@ export const subtleNote = style({
   lineHeight: 1.45,
 })
 
+export const newWorkspaceNote = style([subtleNote, {
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 'var(--space-2)',
+}])
+
+export const newWorkspaceNoteIcon = style({
+  flexShrink: 0,
+  alignSelf: 'center',
+  color: 'var(--primary)',
+})
+
 export const picker = style({
   display: 'flex',
   flexDirection: 'column',
@@ -616,6 +628,11 @@ export const inventoryRow = style({
   },
 })
 
+export const inventoryAge = style([subtleNote, {
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+}])
+
 export const inventoryPathButton = style({
   display: 'flex',
   alignItems: 'flex-start',
@@ -705,7 +722,6 @@ export const alertBanner = style({
   color: 'var(--danger-text)',
   backgroundColor: 'color-mix(in oklab, var(--danger) 8%, var(--card))',
   border: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--danger)',
   borderRadius: 'var(--radius-medium)',
 })
 
@@ -722,7 +738,6 @@ export const statusBanner = style({
   color: 'var(--foreground)',
   backgroundColor: 'var(--card)',
   border: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--primary)',
   borderRadius: 'var(--radius-medium)',
 })
 

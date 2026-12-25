@@ -3,9 +3,10 @@ import { expect } from '@playwright/test'
 import { motion } from '../../src/styles/tokens'
 import { colorAlpha } from '../../src/test-support/color'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
+import { createTestDirectory } from './helpers/runDirectory'
 import { COARSE_POINTER_METRICS, touchDown, touchHold, touchTap } from './helpers/touch'
-import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, resolvedColor, sidebarLeaves, stableBox, visibleLauncher, workspaceChildren, workspaceRow } from './helpers/ui'
+import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, resolvedColor, sidebarLeaves, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
 async function expectTranslucentTray(row: Locator, button: Locator) {
@@ -121,9 +122,11 @@ test.describe('Workspace Context Menu', () => {
       createGitRepo(dataDir, 'vms'),
       'trustin/ram-2',
     )
+    // A second place gives the checkout a row of its own, with its repository.
+    await openAgentViaAPI(leapmuxServer, workspaceId, createTestDirectory('checkout-label-notes-'))
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
-    const row = branchGroupRow(workspaceChildren(page, workspaceId))
+    const row = branchGroupRow(page, workspaceId)
     const label = row.getByTestId('checkout-label')
     await expect(label).toHaveText('vms · trustin/ram-2')
     await testInfo.attach('short-repository', { body: await row.screenshot(), contentType: 'image/png' })
@@ -142,9 +145,10 @@ test.describe('Workspace Context Menu', () => {
       createGitRepo(dataDir, repo),
       'retry-jitter',
     )
+    await openAgentViaAPI(leapmuxServer, workspaceId, createTestDirectory('checkout-label-notes-'))
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
-    const row = branchGroupRow(workspaceChildren(page, workspaceId))
+    const row = branchGroupRow(page, workspaceId)
     const label = row.getByTestId('checkout-label')
     await expect(label).toHaveText(`${repo} · retry-jitter`)
     const clipped = await label.locator('span').evaluateAll(parts => parts.map(part => part.scrollWidth > part.clientWidth))
@@ -484,9 +488,7 @@ test.describe('Workspace Context Menu', () => {
       await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
       await expect(drawer).toBeInViewport()
 
-      const activeDirRow = drawer.getByTestId(`workspace-children-${authenticatedWorkspace.workspaceId}`)
-        .locator('[data-testid="tab-tree-directory-group"]:visible')
-        .first()
+      const activeDirRow = directoryGroupRow(drawer, authenticatedWorkspace.workspaceId)
       const dirPlus = activeDirRow.getByRole('button', { name: 'New Tab Here' })
       await expect(dirPlus).toBeInViewport()
       const dirPlusBox = await stableBox(dirPlus)
@@ -523,9 +525,7 @@ test.describe('Workspace Context Menu', () => {
       await workspacesToggle.click()
       await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
       await expect(drawer).toBeInViewport()
-      const inactiveDirRow = drawer.getByTestId(`workspace-children-${authenticatedWorkspace.workspaceId}`)
-        .locator('[data-testid="tab-tree-directory-group"]:visible')
-        .first()
+      const inactiveDirRow = directoryGroupRow(drawer, authenticatedWorkspace.workspaceId)
       const inactiveDirPlus = inactiveDirRow.getByRole('button', { name: 'New Tab Here' })
       await expect(inactiveDirPlus).toBeInViewport()
       const inactiveDirPlusBox = await stableBox(inactiveDirPlus)

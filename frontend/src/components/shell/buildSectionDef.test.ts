@@ -20,6 +20,7 @@ import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { ChannelError } from '~/lib/channelError'
 import { settle } from '~/test-support/async'
+import { fakeKeyring } from '~/test-support/workspaceTitles'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 import { CollapsibleSidebar } from './CollapsibleSidebar'
 
@@ -102,8 +103,11 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     activeBackgroundTasks: [],
     activeBackgroundTasksFailed: false,
     attentionItems: [],
+    attentionActions: { permissionPresets: () => undefined, answer: async () => {}, snooze: async () => {} },
+    reviewDebt: () => ({ workspaces: [], lines: 0 }),
     showArtifacts: true,
     showUsage: true,
+    keyring: fakeKeyring(),
   }
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(over)) as unknown as SectionDefContext
 }
@@ -146,6 +150,18 @@ describe('section default sizes', () => {
   it('declares no size for a workspace section', () => {
     expect(buildSectionDef(sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces'), context()).defaultSize).toBeUndefined()
     expect(buildSectionDef(sectionOf(SectionType.WORKSPACES_ARCHIVED, 'Archived'), context()).defaultSize).toBeUndefined()
+  })
+
+  it('gives the number of archived workspaces in the header, and only there', () => {
+    const [ids, setIds] = createSignal<string[]>([])
+    const wsOps = { isWorkspaceArchived: () => false, archivedWorkspaceIds: ids } as unknown as SectionDefContext['wsOps']
+    const archived = buildSectionDef(sectionOf(SectionType.WORKSPACES_ARCHIVED, 'Archived'), context({ wsOps }))
+    const active = buildSectionDef(sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces'), context({ wsOps }))
+    expect(archived.title).toBe('Archived')
+    setIds(['a', 'b'])
+    expect(archived.title).toBe('Archived (2)')
+    expect(archived.railTitle).toBe('Archived')
+    expect(active.title).toBe('Workspaces')
   })
 
   it('renders no 0/0 rail badge for a goal-only section', () => {

@@ -24,12 +24,16 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
-func addAgentDirectoryFlags(fs *pflag.FlagSet) {
+// addScratchFlag registers the --scratch of a command that opens an agent or a terminal.
+func addScratchFlag(fs *pflag.FlagSet) {
 	fs.Bool("scratch", false, "create a new retained Scratch folder on the Worker")
+	cli.SetFlagGroup(fs, "scratch", "Git & Directory")
+}
+
+func addAgentDirectoryFlags(fs *pflag.FlagSet) {
+	addScratchFlag(fs)
 	fs.StringArray("add-dir", nil, "request access to another absolute directory on this Worker (repeat for each directory)")
-	for _, flag := range []string{"scratch", "add-dir"} {
-		cli.SetFlagGroup(fs, flag, "Git & Directory")
-	}
+	cli.SetFlagGroup(fs, "add-dir", "Git & Directory")
 }
 
 func newAgentCommand() *cobra.Command {
@@ -372,7 +376,8 @@ description_mime_type and field_description_mime_type state
 			Long: `Approve a pending request:
 
   - A permission prompt: its one-time approval. Choose another option, such
-    as an approval for the session, with "agent answer --option".
+    as an approval for the session, with "agent answer --option". With
+    --permissions, the agent then also gets that permission preset.
   - A plan: the approval. --permission-mode and --clear-context set how the
     agent implements it.
   - An MCP elicitation: the accept, with the form's default values. Fill a
@@ -388,9 +393,11 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 				{Command: "leapmux agent approve 87a19d5f 3kQ9xZ1b"},
 				{Comment: "Approve the agent's sole pending request.", Command: "leapmux agent approve 87a19d5f"},
 				{Comment: "Approve a plan, and implement it in a fresh context.", Command: "leapmux agent approve 87a19d5f 3kQ9 --permission-mode acceptEdits --clear-context"},
+				{Comment: "Approve a permission prompt, then switch the agent to its Smart permissions.", Command: "leapmux agent approve 87a19d5f 3kQ9 --permissions smart"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				addPlanApprovalFlags(fs)
+				addPermissionsFlag(fs)
 				addTargetWorkspaceFlag(fs)
 			},
 			FlagComplete: map[string]cobra.CompletionFunc{
@@ -897,16 +904,9 @@ func runAgentGet(inv *cli.Invocation) (any, error) {
 
 // agentInfo reads the Worker's record of the agent t.
 func (s *session) agentInfo(t tabTarget) (*leapmuxv1.AgentInfo, error) {
-	var resp leapmuxv1.ListAgentsResponse
-	if err := callInnerRPC(s.ctx, s.c, t.WorkerID, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{t.ID}}, &resp); err != nil {
-		return nil, err
-	}
-	for _, a := range resp.GetAgents() {
-		if a.GetId() == t.ID {
-			return a, nil
-		}
-	}
-	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", t.ID)
+	return readAgentInfo(func(method string, in, out proto.Message) error {
+		return callInnerRPC(s.ctx, s.c, t.WorkerID, method, in, out)
+	}, t.ID)
 }
 
 // agentList is the result of `agent list`.

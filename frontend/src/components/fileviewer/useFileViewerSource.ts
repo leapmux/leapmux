@@ -6,7 +6,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { isHtmlExt, isImageExt, isLikelyBinaryExt } from '~/lib/fileType'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { extname } from '~/lib/paths'
-import { authoritative, checkWorkingSnapshot, hasShortWorkingPrefix, loadGitMode, readWorkingSnapshot, statWorkingFile } from './fileViewerSource'
+import { authoritative, BaseBranchGoneError, checkWorkingSnapshot, hasShortWorkingPrefix, loadGitMode, readWorkingSnapshot, statWorkingFile } from './fileViewerSource'
 
 const WORKING_HTML_CHECK_INTERVAL_MS = 1000
 const VIEWER_CHECK_INTERVAL_MS = 2000
@@ -16,6 +16,7 @@ export function useFileViewerSource(options: {
   active: Accessor<boolean>
   transferActive: Accessor<boolean>
   beforeReplacement: () => void
+  onBaseGone: (baseRef: string) => void
 }) {
   const [working, setWorking] = createSignal<WorkingSnapshot>()
   const [git, setGit] = createSignal<GitModeLoad>()
@@ -136,6 +137,12 @@ export function useFileViewerSource(options: {
       catch (err) {
         if (signal.aborted)
           return
+        if (err instanceof BaseBranchGoneError) {
+          options.onBaseGone(err.baseRef)
+          // The owner of the viewer gave it another base, which loads now.
+          if (signal.aborted)
+            return
+        }
         if (disk) {
           if (!working() || changed || authoritative(err)) {
             options.beforeReplacement()
@@ -190,6 +197,8 @@ export function useFileViewerSource(options: {
   return {
     working,
     comparedWorking: () => git()?.working,
+    /** The version on the left of the diff. */
+    comparedLeft: () => git()?.left,
     content,
     viewMode,
     totalSize,

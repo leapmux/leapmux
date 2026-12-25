@@ -370,7 +370,7 @@ func (a *Agent) sendThreadRequest(
 		threadID = response.Thread.ID
 		result, err = parseCodexThreadResponse(method, response)
 		if err == nil && (!sameRoot(cwd, response.Cwd) || !slices.EqualFunc(roots, response.RuntimeWorkspaceRoots, sameRoot)) {
-			err = fmt.Errorf("codex %s returned different workspace roots", method)
+			err = fmt.Errorf("codex %s returned different working folders", method)
 		}
 	}
 	if err != nil {

@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +24,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/seal"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -300,12 +306,8 @@ func TestRunWorkspaceList_InsideWorkerSpawn(t *testing.T) {
 	// The whole row, so a field that the struct drops or renames fails
 	// here. The stub sends no created_at, and an absent instant is omitted.
 	assert.Equal(t, map[string]any{"id": "ws-1", "created_by": "u-spawn", "title": "First"}, rows[0])
-	// ListWorkspaces and ListSections run concurrently, so check set equality.
-	assert.ElementsMatch(t, []string{
-		leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure,
-		leapmuxv1connect.SectionServiceListSectionsProcedure,
-	}, hub.called(),
-		"a session-scoped list reads workspaces and sections without resolving any entity-id env var")
+	assert.Equal(t, []string{leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure}, hub.called(),
+		"a session-scoped list resolves no entity-id env var, and it does not ask for the archived workspaces")
 }
 
 // workerTabsFor builds the per-worker fan-out shape for tests that only care
@@ -323,9 +325,10 @@ func workerTabsFor(workerIDs ...string) []*leapmuxv1.WorkerTabs {
 // and omit it when the hub sends none.
 func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 	created := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
+	titles := map[string]string{"ws-1": "First"}
 	row := jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{
-		Id: "ws-1", CreatedBy: "u-1", Title: "First", CreatedAt: timestamppb.New(created),
-	}))
+		Id: "ws-1", CreatedBy: "u-1", CreatedAt: timestamppb.New(created),
+	}, titles))
 	assert.Equal(t, map[string]any{
 		"id":         "ws-1",
 		"created_by": "u-1",
@@ -333,7 +336,7 @@ func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 		"created_at": timefmt.Format(created),
 	}, row)
 
-	row = jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{Id: "ws-2"}))
+	row = jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{Id: "ws-2"}, titles))
 	assert.NotContains(t, row, "created_at", "an absent timestamp is omitted, not printed as the epoch")
 }
 
@@ -342,18 +345,36 @@ func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 // workspaceRowOf prints it, and an operator's script then reads an absent
 // key, not an error.
 func TestWorkspaceRowOf_CarriesEveryFieldOfWorkspace(t *testing.T) {
-	workspace := &leapmuxv1.Workspace{}
-	assertRowMapperCarriesEveryField(t, rowMapper{
-		name:   "workspaceRowOf",
-		msg:    workspace,
-		render: func() any { return workspaceRowOf(workspace) },
-		keys: map[string]string{
-			"id":         "id",
-			"created_by": "created_by",
-			"title":      "title",
-			"created_at": "created_at",
-		},
-	})
+	// The key that prints each field. The Hub needs the revision only to refuse
+	// a rename that is based on an old title, so no command prints it.
+	keys := map[string]string{
+		"id": "id", "created_by": "created_by", "sealed_meta": "title", "pinned": "pinned",
+		"archive_state": "archived", "created_at": "created_at", "revision": "",
+	}
+	fields := (&leapmuxv1.Workspace{}).ProtoReflect().Descriptor().Fields()
+	for i := range fields.Len() {
+		assert.Contains(t, keys, string(fields.Get(i).Name()), "add the new field to workspaceRowOf, or state here why no command prints it")
+	}
+	assert.Len(t, keys, fields.Len())
+
+	created := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
+	workspace := &leapmuxv1.Workspace{
+		Id: "ws-1", CreatedBy: "u-1", SealedMeta: []byte("sealed"), Pinned: true, CreatedAt: timestamppb.New(created), Revision: 7,
+		ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+	}
+	want := map[string]any{
+		"id": "ws-1", "created_by": "u-1", "title": "First", "pinned": true, "archived": true, "created_at": timefmt.Format(created),
+	}
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, map[string]string{"ws-1": "First"})))
+
+	want["title"], want["locked"] = "(locked)", true
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, nil)), "a title that nobody opened reads as locked")
+
+	workspace.Pinned = false
+	workspace.ArchiveState = leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE
+	delete(want, "pinned")
+	delete(want, "archived")
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, nil)))
 }
 
 func TestLiveTabsOfWorkspace_SortedDeterministicallyAndIncludesFloatingWindows(t *testing.T) {
@@ -416,7 +437,7 @@ func TestWorkspaceGet_ExplicitIDCallsGetWorkspaceOnce(t *testing.T) {
 		mu.Unlock()
 		if procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure {
 			return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-				Workspace: &leapmuxv1.Workspace{Id: wsID, Title: "Alpha"},
+				Workspace: &leapmuxv1.Workspace{Id: wsID, SealedMeta: fakeSealedTitle("Alpha")},
 			})
 		}
 		return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+procedure)
@@ -828,4 +849,377 @@ func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
 		assert.Equal(t, [][]string{{busy}}, worker.inspectedTabs, "only the ordinary tab gets a checkout inspection")
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
 	})
+}
+
+// The Hub stores only sealed titles, so each command that shows, selects, or changes a
+// title does it on this computer.
+func TestWorkspaceCommands_SealAndOpenTheTitles(t *testing.T) {
+	hub, userID := signInToAccountHub(t)
+	created := runControl(t, "workspace", "create", " Alpha ").Data(t)
+	alpha := created["id"].(string)
+	assert.Equal(t, "Alpha", created["title"])
+	beta := runControl(t, "workspace", "create", "Beta").Data(t)["id"].(string)
+
+	stored, err := hub.Store.Workspaces().GetByID(t.Context(), alpha)
+	require.NoError(t, err)
+	assert.Equal(t, userID, stored.OwnerUserID)
+	assert.NotContains(t, string(stored.SealedMeta), "Alpha", "the Hub must not learn the title")
+
+	rows := func(args ...string) map[string]map[string]any {
+		t.Helper()
+		byID := map[string]map[string]any{}
+		for _, row := range runControl(t, append([]string{"workspace", "list"}, args...)...).Data(t)["workspaces"].([]any) {
+			byID[row.(map[string]any)["id"].(string)] = row.(map[string]any)
+		}
+		return byID
+	}
+
+	renamed := runControl(t, "workspace", "rename", "title:Alpha", "Gamma").Data(t)
+	assert.Equal(t, map[string]any{"id": alpha, "title": "Gamma"}, renamed)
+	runControl(t, "workspace", "rename", "title:Alpha", "Delta").requireFailure(t, cli.CodeNotFound)
+	runControl(t, "workspace", "rename", "id:"+alpha, "Gamma 2").ok(t)
+	runControl(t, "workspace", "rename", "title:Gamma 2", "Gamma").ok(t)
+
+	assert.Equal(t, map[string]any{"id": beta, "pinned": true}, runControl(t, "workspace", "pin", "title:Beta").Data(t))
+	assert.Equal(t, true, rows()[beta]["pinned"])
+	runControl(t, "workspace", "unpin", "Beta").ok(t)
+	assert.NotContains(t, rows()[beta], "pinned")
+
+	runControl(t, "workspace", "archive", "title:Gamma").ok(t)
+	assert.NotContains(t, rows(), alpha)
+	all := rows("--archived")
+	require.Len(t, all, 2)
+	assert.Equal(t, "Gamma", all[alpha]["title"])
+	assert.Equal(t, true, all[alpha]["archived"])
+	assert.NotContains(t, all[beta], "archived")
+
+	assert.Equal(t, alpha, runControl(t, "workspace", "unarchive", "title:Gamma").Data(t)["id"], "a title also selects an archived workspace")
+	assert.Equal(t, "Gamma", rows()[alpha]["title"])
+
+	for _, invalid := range []string{" ", "\u0000", strings.Repeat("x", 2000)} {
+		runControl(t, "workspace", "rename", "id:"+alpha, invalid).requireFailure(t, cli.CodeUsage)
+		runControl(t, "workspace", "create", invalid).requireFailure(t, cli.CodeUsage)
+	}
+	assert.Len(t, rows("--archived"), 2)
+}
+
+func TestWorkspaceCommands_WithoutTheKeyTitlesAreLocked(t *testing.T) {
+	hub, _ := signInToAccountHub(t)
+	id := runControl(t, "workspace", "create", "Alpha").Data(t)["id"].(string)
+	recoveryKey := runControl(t, "workspace", "recovery-key", "export").Data(t)["recovery_key"].(string)
+	file := filepath.Join(t.TempDir(), "recovery-key.txt")
+	assert.Equal(t, map[string]any{"output": file}, runControl(t, "workspace", "recovery-key", "export", "--output", file).Data(t))
+	content, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, recoveryKey+"\n", string(content))
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(file)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+	assert.Equal(t, recoveryKey+"\n", runControlText(t, "workspace", "recovery-key", "export").Stdout, "the text form is the key alone")
+
+	require.NoError(t, control.DeleteAccountKeys(hub.URL))
+	row := runControl(t, "workspace", "list").Data(t)["workspaces"].([]any)[0].(map[string]any)
+	assert.Equal(t, "(locked)", row["title"])
+	assert.Equal(t, true, row["locked"])
+	assert.Equal(t, "(locked)", runControl(t, "workspace", "get", "id:"+id).Data(t)["title"])
+
+	locked := runControl(t, "workspace", "archive", "title:Alpha").requireFailure(t, cli.CodeNotFound)
+	assert.Contains(t, strings.Join(locked.Hints, "\n"), "cannot open the title of 1 of your workspaces")
+	for _, args := range [][]string{{"rename", "id:" + id, "Beta"}, {"create", "Beta"}, {"recovery-key", "export"}} {
+		failure := runControl(t, append([]string{"workspace"}, args...)...).requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, strings.Join(failure.Hints, "\n"), "recovery-key import", args)
+	}
+
+	runControlIn(t, "no key", "workspace", "recovery-key", "import", "-", "--json").requireFailure(t, cli.CodeUsage)
+	runControl(t, "workspace", "recovery-key", "import", filepath.Join(t.TempDir(), "absent")).requireFailure(t, cli.CodeUsage)
+	imported := runControlIn(t, recoveryKey+"\n", "workspace", "recovery-key", "import", "-", "--json").Data(t)
+	assert.Equal(t, map[string]any{"imported": true, "older": false}, imported)
+	assert.Equal(t, "Alpha", runControl(t, "workspace", "get", "id:"+id).Data(t)["title"])
+
+	require.NoError(t, control.DeleteAccountKeys(hub.URL))
+	runControl(t, "workspace", "recovery-key", "import", file).ok(t)
+	assert.Equal(t, "Alpha", runControl(t, "workspace", "get", "id:"+id).Data(t)["title"])
+}
+
+func TestWorkspaceRecoveryKeyImport_SaysThatAnOlderKeyHelpsOnlyInPart(t *testing.T) {
+	hub, userID := signInToAccountHub(t)
+	old := runControl(t, "workspace", "create", "Old").Data(t)["id"].(string)
+	recoveryKey := runControl(t, "workspace", "recovery-key", "export").Data(t)["recovery_key"].(string)
+
+	// Another device replaces the key, and it renames nothing.
+	first, err := seal.ParseRecoveryKey(recoveryKey)
+	require.NoError(t, err)
+	second, err := seal.NewMetadataKey(2)
+	require.NoError(t, err)
+	client, err := control.NewClientOrAnonymous(hub.URL)
+	require.NoError(t, err)
+	_, err = client.AccountKeyService().AdvanceAccountKeyEpoch(t.Context(), &leapmuxv1.AdvanceAccountKeyEpochRequest{
+		ExpectedEpoch: 1, ExpectedKeyFingerprint: seal.KeyFingerprint(first.GetKeys()[0]), KeyFingerprint: seal.KeyFingerprint(second), StartOver: true,
+	})
+	require.NoError(t, err)
+	envelope, err := seal.SealWorkspaceMeta(second, userID, fullTestID("new"), &leapmuxv1.WorkspacePrivateMeta{Title: "New"})
+	require.NoError(t, err)
+	_, err = client.WorkspaceService().CreateWorkspace(t.Context(), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: fullTestID("new"), SealedMeta: envelope})
+	require.NoError(t, err)
+
+	out := runControlIn(t, recoveryKey, "workspace", "recovery-key", "import", "-")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	const notice = "This Recovery Key is older than your current key. Titles that a newer key sealed stay locked."
+	assert.Contains(t, out.Stdout, notice)
+	titles := map[string]any{}
+	for _, row := range runControl(t, "workspace", "list").Data(t)["workspaces"].([]any) {
+		titles[row.(map[string]any)["id"].(string)] = row.(map[string]any)["title"]
+	}
+	assert.Equal(t, map[string]any{old: "Old", fullTestID("new"): "(locked)"}, titles)
+	runControl(t, "workspace", "rename", "id:"+old, "Renamed").requireFailure(t, cli.CodeConflict)
+}
+
+func TestWorkspaceRecoveryKeyStartOver(t *testing.T) {
+	hub, _ := signInToAccountHub(t)
+	runControl(t, "workspace", "recovery-key", "start-over", "--yes").requireFailure(t, cli.CodeNotFound)
+	old := runControl(t, "workspace", "create", "Old").Data(t)["id"].(string)
+
+	f := runControl(t, "workspace", "recovery-key", "start-over").requireFailure(t, cli.CodeUsage)
+	assert.Equal(t, "starting over requires --yes. After it, you cannot read the titles of your existing workspaces, unless a Worker that still has the old key connects again. The workspaces and their tabs stay", f.Message)
+	assert.Equal(t, []string{"leapmux workspace recovery-key import"}, f.Hints)
+	f = runControl(t, "workspace", "recovery-key", "start-over", "--yes").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "this computer has the current key")
+
+	require.NoError(t, control.DeleteAccountKeys(hub.URL))
+	runControl(t, "workspace", "create", "New").requireFailure(t, cli.CodeConflict)
+	assert.Equal(t, map[string]any{"started_over": true}, runControl(t, "workspace", "recovery-key", "start-over", "--yes").Data(t))
+	runControl(t, "workspace", "create", "New").ok(t)
+	assert.Equal(t, "(locked)", runControl(t, "workspace", "get", "id:"+old).Data(t)["title"])
+	runControl(t, "workspace", "rename", "id:"+old, "Old again").ok(t)
+	assert.Equal(t, "Old again", runControl(t, "workspace", "get", "id:"+old).Data(t)["title"], "a rename seals the title with the new key")
+}
+
+// An agent runs in a tab. An explicit --hub would use the sign-in of the user, so the command
+// refuses it there also.
+func TestWorkspaceRecoveryKeyStartOver_RefusesATab(t *testing.T) {
+	hub, _ := signInToAccountHub(t)
+	t.Setenv("LEAPMUX_CONTROL_SOCK", "unix:/nonexistent")
+	f := runControl(t, "workspace", "recovery-key", "start-over", "--yes", "--hub", hub.URL).requireFailure(t, cli.CodeUsage)
+	assert.Equal(t, "this command does not run inside a LeapMux tab", f.Message)
+	assert.Zero(t, hub.Calls(leapmuxv1connect.AccountKeyServiceGetAccountKeyHeadProcedure))
+}
+
+// A process in a tab has no key, and the Hub refuses its change of a workspace also. The
+// command says so before it calls the Hub.
+func TestWorkspaceCommands_AProcessInATabCannotUseTheKey(t *testing.T) {
+	for _, args := range [][]string{
+		{"workspace", "create", "Alpha"},
+		{"workspace", "rename", "id:ws-1", "Alpha"},
+		{"workspace", "recovery-key", "export"},
+		{"workspace", "recovery-key", "import", "-"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			hub := &recordingHub{}
+			startSpawnIPC(t, hub, nil)
+			failure := runControlIn(t, "LMXR1-x", append(args, "--json")...).requireFailure(t, cli.CodePermissionDenied)
+			assert.Contains(t, failure.Message, "a process in a LeapMux tab cannot")
+			assert.Contains(t, strings.Join(failure.Hints, "\n"), "--hub")
+			for _, procedure := range hub.called() {
+				assert.Contains(t, []string{
+					leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+				}, procedure)
+			}
+		})
+	}
+}
+
+// scratchWorker is a Worker whose tabs work in scratch folders.
+type scratchWorker struct {
+	mu sync.Mutex
+	// agents maps each agent to its scratch folder. An agent without an entry is unknown.
+	agents map[string]string
+	// folders holds the pages of ListScratchFolders.
+	folders    [][]*leapmuxv1.ScratchFolder
+	cleanupErr bool
+	deleteErr  string
+	calls      []string
+}
+
+func (w *scratchWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		var in leapmuxv1.ListAgentsRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		resp := &leapmuxv1.ListAgentsResponse{}
+		for _, id := range in.GetTabIds() {
+			if scratchID, known := w.agents[id]; known {
+				resp.Agents = append(resp.Agents, &leapmuxv1.AgentInfo{Id: id, ScratchId: scratchID, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE})
+			}
+		}
+		writeProtoResponse(rw, resp)
+	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
+		var in leapmuxv1.InspectTabsCloseRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		items := make([]*leapmuxv1.TabCloseInspection, 0, len(in.GetTabs()))
+		for _, tab := range in.GetTabs() {
+			items = append(items, &leapmuxv1.TabCloseInspection{Tab: tab, GitState: &leapmuxv1.BranchGitState{}})
+		}
+		writeProtoResponse(rw, closeCheckoutFixture(items))
+	case leapmuxv1connect.WorkerTabServiceCleanupWorkspaceProcedure:
+		w.calls = append(w.calls, "cleanup")
+		if w.cleanupErr {
+			_ = rw.SendError(int32(codes.Unavailable), "the Worker stops")
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.CleanupWorkspaceResponse{})
+	case leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure:
+		var in leapmuxv1.DeleteScratchFolderRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.calls = append(w.calls, "delete "+in.GetScratchId())
+		if w.deleteErr != "" {
+			_ = rw.SendError(int32(codes.FailedPrecondition), w.deleteErr)
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.DeleteScratchFolderResponse{})
+	case leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure:
+		var in leapmuxv1.ListScratchFoldersRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		page := 0
+		if in.GetAfterId() != "" {
+			page = slices.IndexFunc(w.folders, func(page []*leapmuxv1.ScratchFolder) bool { return page[len(page)-1].GetScratchId() == in.GetAfterId() }) + 1
+		}
+		resp := &leapmuxv1.ListScratchFoldersResponse{}
+		if page < len(w.folders) {
+			resp.Folders = w.folders[page]
+		}
+		if page+1 < len(w.folders) {
+			resp.NextAfterId = resp.Folders[len(resp.Folders)-1].GetScratchId()
+		}
+		writeProtoResponse(rw, resp)
+	default:
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestWorkspaceDelete_DeletesTheScratchFoldersAfterTheTabs(t *testing.T) {
+	first, second, other := fullTestID("ag-first"), fullTestID("ag-second"), fullTestID("ag-other")
+	scratchA, scratchB := fullTestID("scratch-a"), fullTestID("scratch-b")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(first, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(second, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(other, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	run := func(t *testing.T, worker *scratchWorker, args ...string) (cliOutcome, *recordingHub) {
+		t.Helper()
+		if worker.agents == nil {
+			worker.agents = map[string]string{first: scratchA, second: scratchA, other: ""}
+		}
+		hub := &recordingHub{layout: state, workers: workerRows("worker-A")}
+		hub.deleteWorkspace = func(*leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
+			return &leapmuxv1.DeleteWorkspaceResponse{WorkerTabs: []*leapmuxv1.WorkerTabs{{WorkerId: "worker-A", Tabs: []*leapmuxv1.TabIdent{
+				{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: first}, {TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: second}, {TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: other},
+			}}}}, nil
+		}
+		harness := startHubChannelHarness(t, hub, worker)
+		return runControl(t, append([]string{"workspace", "delete", "id:ws-1", "--hub", harness.url}, args...)...), hub
+	}
+	scratchRows := func(data map[string]any) []any {
+		rows, _ := data["scratch"].([]any)
+		return rows
+	}
+
+	t.Run("without the flag, the folder stays", func(t *testing.T) {
+		worker := &scratchWorker{}
+		out, _ := run(t, worker)
+		assert.Empty(t, scratchRows(out.Data(t)))
+		assert.Equal(t, []string{"cleanup"}, worker.calls)
+	})
+	t.Run("two tabs share one folder", func(t *testing.T) {
+		worker := &scratchWorker{}
+		out, _ := run(t, worker, "--delete-scratch")
+		data := out.Data(t)
+		assert.Equal(t, "ok", data["status"])
+		assert.Equal(t, []any{map[string]any{"scratch_id": scratchA, "worker_id": "worker-A", "status": "ok"}}, scratchRows(data))
+		assert.Equal(t, []string{"cleanup", "delete " + scratchA}, worker.calls)
+	})
+	t.Run("two folders", func(t *testing.T) {
+		worker := &scratchWorker{agents: map[string]string{first: scratchA, second: scratchB, other: ""}}
+		out, _ := run(t, worker, "--delete-scratch")
+		assert.Len(t, scratchRows(out.Data(t)), 2)
+		assert.ElementsMatch(t, []string{"cleanup", "delete " + scratchA, "delete " + scratchB}, worker.calls)
+		assert.Equal(t, "cleanup", worker.calls[0])
+	})
+	t.Run("the Worker refuses the folder", func(t *testing.T) {
+		worker := &scratchWorker{deleteErr: "a tab uses this folder"}
+		out, _ := run(t, worker, "--delete-scratch")
+		data := out.Data(t)
+		assert.Equal(t, "partial", data["status"])
+		row := scratchRows(data)[0].(map[string]any)
+		assert.Equal(t, "failed", row["status"])
+		assert.Contains(t, row["error"], "a tab uses this folder")
+	})
+	t.Run("after a failed cleanup, no folder is deleted", func(t *testing.T) {
+		worker := &scratchWorker{cleanupErr: true}
+		out, _ := run(t, worker, "--delete-scratch")
+		data := out.Data(t)
+		assert.NotEqual(t, "ok", data["status"])
+		assert.Equal(t, "failed", scratchRows(data)[0].(map[string]any)["status"])
+		assert.Equal(t, []string{"cleanup"}, worker.calls)
+	})
+	t.Run("a Worker that does not know a tab stops the deletion", func(t *testing.T) {
+		worker := &scratchWorker{agents: map[string]string{first: scratchA, other: ""}}
+		out, hub := run(t, worker, "--delete-scratch", "--allow-busy")
+		failure := out.requireFailure(t, cli.CodeWorkerOffline)
+		assert.Contains(t, strings.Join(failure.Hints, "\n"), "without --delete-scratch")
+		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, "the command changed nothing")
+		assert.Empty(t, worker.calls)
+	})
+}
+
+func TestWorkspaceScratch_ListAndDelete(t *testing.T) {
+	folder := func(id string) *leapmuxv1.ScratchFolder {
+		return &leapmuxv1.ScratchFolder{ScratchId: id, Path: "/data/scratch/" + id, CreatedAt: "2026-12-24T00:00:00Z"}
+	}
+	first, second, third := fullTestID("abcd-first"), fullTestID("abcd-second"), fullTestID("wxyz-third")
+	worker := &scratchWorker{folders: [][]*leapmuxv1.ScratchFolder{{folder(first), folder(second)}, {folder(third)}}}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, worker)
+	t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+
+	folders := runControl(t, "workspace", "scratch", "list").Data(t)["folders"].([]any)
+	require.Len(t, folders, 3, "the command reads every page")
+	assert.Equal(t, map[string]any{
+		"id": first, "worker_id": "worker-A", "path": "/data/scratch/" + first, "created_at": "2026-12-24T00:00:00Z",
+	}, folders[0])
+
+	assert.Equal(t, map[string]any{"id": third, "worker_id": "worker-A"}, runControl(t, "workspace", "scratch", "delete", third[:6]).Data(t))
+	assert.Equal(t, []string{"delete " + third}, worker.calls)
+	ambiguous := runControl(t, "workspace", "scratch", "delete", "abcd").requireFailure(t, cli.CodeAmbiguousTarget)
+	assert.Len(t, ambiguous.Candidates, 2)
+	runControl(t, "workspace", "scratch", "delete", "nothing").requireFailure(t, cli.CodeNotFound)
+	runControl(t, "workspace", "scratch", "delete", "a").requireFailure(t, cli.CodeUsage)
+	assert.Len(t, worker.calls, 1)
+}
+
+// The text form and the quiet form of the Recovery Key are for a person and for a script.
+func TestWorkspaceRecoveryKey_TextAndQuietOutput(t *testing.T) {
+	hub, _ := signInToAccountHub(t)
+	runControl(t, "workspace", "create", "Alpha").ok(t)
+	recoveryKey := runControl(t, "workspace", "recovery-key", "export").Data(t)["recovery_key"].(string)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "recovery-key.txt")
+	stdout := func(args ...string) string {
+		out := runControlText(t, append([]string{"workspace", "recovery-key"}, args...)...)
+		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+		return out.Stdout
+	}
+	assert.Equal(t, recoveryKey+"\n", stdout("export", "-q"))
+	assert.Equal(t, "Wrote the Recovery Key to "+file+"\n", stdout("export", "--output", file))
+	assert.Equal(t, file+"\n", stdout("export", "--output", file, "-q"))
+	assert.Equal(t, "Imported the Recovery Key.\n", stdout("import", file))
+
+	f := runControl(t, "workspace", "recovery-key", "export", "--output", " ").requireFailure(t, cli.CodeUsage)
+	assert.Equal(t, "--output is empty", f.Message)
+	f = runControl(t, "workspace", "recovery-key", "export", "--output", filepath.Join(dir, "absent", "key.txt")).requireFailure(t, cli.CodeInternal)
+	assert.NotContains(t, f.Message, recoveryKey, "a failure must not show the key")
+
+	require.NoError(t, control.DeleteAccountKeys(hub.URL))
+	assert.Equal(t, "Created a new key. Save the new Recovery Key with \"leapmux workspace recovery-key export\".\n", stdout("start-over", "--yes"))
 }

@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	queries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
@@ -344,6 +346,26 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 				rows, err := q.ListUnackedTabAttention(t.Context())
 				require.NoError(t, err)
 				require.Empty(t, rows)
+			},
+		},
+		{
+			name:   "ListDueTabAttentionSnoozes",
+			index:  "idx_tab_attention_snoozed",
+			seek:   "SEARCH tab_attention USING INDEX idx_tab_attention_snoozed",
+			forbid: "SCAN tab_attention",
+			run: func(t *testing.T) {
+				rows, err := q.ListDueTabAttentionSnoozes(t.Context(), sqltime.SQLiteNullTimeOf(time.Now()))
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:   "NextTabAttentionSnoozeDeadline",
+			index:  "idx_tab_attention_snoozed",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run: func(t *testing.T) {
+				_, err := q.NextTabAttentionSnoozeDeadline(t.Context())
+				require.ErrorIs(t, err, sql.ErrNoRows)
 			},
 		},
 		{

@@ -56,7 +56,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function ws(id: string): Workspace {
-  return create(WorkspaceSchema, { id, title: id })
+  return create(WorkspaceSchema, { id })
 }
 
 function mount() {
@@ -159,7 +159,6 @@ describe('useWorkspaceLoader', () => {
       workspaces: [
         create(WorkspaceSchema, {
           id: 'w1',
-          title: 'w1',
           createdAt: timestampFromMs(1_700_000_000_000),
         }),
       ],
@@ -180,7 +179,6 @@ describe('useWorkspaceLoader', () => {
       workspaces: [
         create(WorkspaceSchema, {
           id: 'w1',
-          title: 'w1',
           createdAt: timestampFromMs(1_700_000_000_000),
         }),
       ],
@@ -193,7 +191,6 @@ describe('useWorkspaceLoader', () => {
       workspaces: [
         create(WorkspaceSchema, {
           id: 'w1',
-          title: 'w1',
           createdAt: timestampFromMs(1_700_000_001_000),
         }),
       ],

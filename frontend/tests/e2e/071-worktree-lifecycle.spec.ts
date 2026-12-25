@@ -613,7 +613,7 @@ test.describe('Worktree Lifecycle', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    await clickBranchMenuItem(branchGroupRow(page), 'Delete Worktree…')
     const dialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('checkbox')).toHaveCount(0)
@@ -655,7 +655,7 @@ test.describe('Worktree Lifecycle', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    await clickBranchMenuItem(branchGroupRow(page), 'Delete Worktree…')
     const dialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()

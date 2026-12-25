@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -17,6 +17,7 @@ source_blob: 13437fa780b297a198219b80723246be3756f94d
 | 新しいターミナルを開く | `⌘T` | `Ctrl+T` |
 | すぐに使えるシェルを、どのタブの上でも開閉する | ``⌃` `` | ``Ctrl+` `` |
 | 対応が必要な次のタブに移動する | `⇧⌘A` | `Ctrl+Shift+A` |
+| タブ、ファイル、コマンドを検索する | `⇧⌘P` | `Ctrl+Shift+P` |
 | メッセージを送る（エージェントの作業中も同じ） | `⌘Enter` | `Ctrl+Enter` |
 | タイルを2列に分割する | `⇧⌘\` | `Ctrl+Shift+\` |
 
@@ -35,11 +36,26 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | `⇧⌘N` / `Ctrl+Shift+N` | プライベートウィンドウを開く | タブの右クリックメニューの**Reopen Closed Tab** |
 | `Ctrl+PageUp`、`Ctrl+PageDown`（WindowsとLinux） | ブラウザーのタブを切り替える | `Ctrl+[`、`Ctrl+]` |
 
+Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィンドウを開きます。Firefoxで[コマンドパレット](#find-anything-with-the-command-palette)を開くには、`Shift`を2回押してください。
+
 すべてのショートカットを使用するには、次のいずれかの方法を選択してください。
 
 - LeapMux Desktopを使用します。
 - ChromeまたはEdgeで、ブラウザーのメニューからLeapMuxをアプリとしてインストールします。インストールしたアプリのウィンドウでは、ブラウザーがこれらのキーをLeapMuxに渡します。
 - [コマンドに別のキーを割り当てます](#change-a-shortcut)。
+
+## コマンドパレットで検索する {#find-anything-with-the-command-palette}
+
+コマンドパレットは、LeapMuxで開けるものをすべて、1か所で探せる検索フィールドです。`⇧⌘P` / `Ctrl+Shift+P`を押すか、`Shift`をすばやく2回押してください。ターミナルにフォーカスがある間も使えます。
+
+文字をいくつか入力し、`↑`と`↓`で項目を選択して、`Enter`を押してください。コマンドパレットは、次のものを検索します。
+
+- 応答を待っている、すべてのワークスペースの承認リクエストと質問。項目を選択すると、タブが開いてリクエストが表示されます。コマンドパレットがリクエストに応答することはありません。
+- ワークスペースと、開いているタブ。10番目以降のタブも含みます。
+- アクティブなブランチで変更されたファイル
+- LeapMuxのコマンド。項目には、そのコマンドのショートカットも表示されます。
+
+`Shift`を2回押す操作を別のツールで使っている場合は、**Preferences → Keyboard Shortcuts**を開き、**Open the command palette with Shift Shift**をオフにしてください。この変更は、現在使用しているデバイスにだけ適用されます。
 
 ## メッセージを送る {#send-a-message}
 
@@ -82,7 +98,10 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | WindowsとLinuxでは、ターミナルにフォーカスがあると、このキーはターミナルに渡されます。 |
-| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [タブ、ファイル、コマンドを検索します](#find-anything-with-the-command-palette)。`Shift`を2回押しても、同じように開きます。 |
+| New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | ランチャーを開きます。最初のタブを開くと、ワークスペースが作成されます。 |
+| New Scratch Agent | Unbound | Unbound | [スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)が選択された状態でランチャーを開きます。 |
+| New Scratch Terminal | Unbound | Unbound | ターミナル用のランチャーを、同じように開きます。 |
 | メニュー、検索、またはダイアログを閉じる | `Esc` | `Esc` | 一度に1つずつ閉じます。このキーは変更できません。 |
 
 ### タブ {#tabs}
@@ -273,7 +292,7 @@ leapmux settings set keybindings '[
 
 | グループ | ID |
 | --- | --- |
-| アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal` |
 | タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |

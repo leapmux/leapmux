@@ -12,7 +12,7 @@ import { settleFrames } from './helpers/frames'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { clickContextMenuItem, expandLauncherOptions, expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow, workspaceChildren } from './helpers/ui'
+import { branchGroupRow, clickContextMenuItem, directoryGroupRow, expandLauncherOptions, expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow, workspaceChildren } from './helpers/ui'
 import { commitFile, createGitRepo, git, initGitRepo } from './helpers/worktree'
 
 interface ListedTab {
@@ -208,9 +208,8 @@ test('places a child in a different repository and changes its parent without re
   await expect(otherRow).not.toHaveAttribute('data-parent-drop', /./)
   await dragSidebarLeafTo(childRow, otherRow)
   await expect(childRow).toHaveAttribute('data-parent-tab-id', otherParent.id)
-  const placeHeader = workspaceChildren(page, workspaceId)
-    .locator('[data-testid="tab-tree-branch-group"]:visible, [data-testid="tab-tree-directory-group"]:visible, [data-testid="tab-tree-viewers-group"]:visible, [data-testid="tab-tree-pending-group"]:visible')
-    .first()
+  // A workspace with one place shows it in its own row, so a drop there detaches the tab also.
+  const placeHeader = branchGroupRow(page, workspaceId).or(directoryGroupRow(page, workspaceId)).first()
   await dragSidebarLeafTo(childRow, placeHeader)
   await expect(childRow).not.toHaveAttribute('data-parent-tab-id', /./)
   await expect(childRow).toBeFocused()
