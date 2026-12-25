@@ -281,25 +281,21 @@ describe('trySubmitAskUserQuestion', () => {
 })
 
 describe('questions that accept selected options only', () => {
-  function actions(options: { count?: number, minimum?: number, maximum?: number } = {}) {
-    const state = createControlAnswerState({
-      customTexts: { 0: 'A stale custom answer' },
-    })
+  const NO_MARK = 'This question has no recommended option. Choose one yourself.'
+  const TOO_MANY = 'This question has more recommended options than it accepts. Choose yourself.'
+
+  /** A question without typed text. The value of each option is `id-` and its place. */
+  function optionQuestion(labels: string[], fields: Partial<ControlQuestion> = {}): ControlQuestion {
+    return {
+      question: 'Choose',
+      allowCustomText: false,
+      options: labels.map((label, index) => ({ value: `id-${index}`, label })),
+      ...fields,
+    }
+  }
+
+  function renderQuestions(questions: ControlQuestion[], state = createControlAnswerState({ customTexts: { 0: 'A stale custom answer' } })) {
     const send = vi.fn().mockResolvedValue(undefined)
-    const questions = [
-      {
-        question: 'Choose',
-        allowCustomText: false,
-        multiSelect: true,
-        options: Array.from({ length: options.count ?? 2 }, (_, index) => ({ value: `id-${index}`, label: `Option ${index}` })),
-        ...(options.minimum === undefined
-          ? {}
-          : { minimumSelections: options.minimum }),
-        ...(options.maximum === undefined
-          ? {}
-          : { maximumSelections: options.maximum }),
-      },
-    ]
     render(() => (
       <AskUserQuestionActions
         request={questionRequest('select-only', questions)}
@@ -319,31 +315,101 @@ describe('questions that accept selected options only', () => {
     return { state, send }
   }
 
-  it('ignores saved and unsaved custom text and fills a native option', async () => {
-    const { state, send } = actions()
+  const button = () => screen.getByTestId('control-use-recommended-btn')
+  /** What the tooltip of the button says, which describes it for a screen reader. */
+  const description = () => document.getElementById(button().getAttribute('aria-describedby')!)?.textContent
+
+  it('ignores saved and unsaved custom text and selects the marked option', async () => {
+    const { state, send } = renderQuestions([optionQuestion(['MySQL', 'Postgres (Recommended)', 'SQLite'])])
     expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    fireEvent.click(button())
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-    expect(state.selections()[0]).toEqual(['id-0'])
+    expect(state.selections()[0]).toEqual(['id-1'])
     expect(state.customTexts()[0]).toBe('')
   })
 
-  it('fills the required number of native options', async () => {
-    const { state, send } = actions({ minimum: 2, maximum: 2 })
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
-    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-    expect(state.selections()[0]).toEqual(['id-0', 'id-1'])
+  it.each([
+    'Postgres (recommended)',
+    'Postgres (RECOMMENDED) ',
+    '(Recommended) Postgres',
+    '[Recommended] Postgres',
+    'Postgres（Recommended）',
+    'Postgres ( recommended )',
+  ])('takes "%s" as marked', (label) => {
+    renderQuestions([optionQuestion(['MySQL', label])])
+    expect(button()).toBeEnabled()
   })
 
   it.each([
-    { count: 0 },
-    { minimum: 3 },
-    { maximum: 0 },
-  ])('refuses automatic answers without a valid option set: %j', (options) => {
-    const { send } = actions(options)
-    expect(screen.getByTestId('control-yolo-btn')).toBeDisabled()
-    expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
+    'Postgres',
+    'Recommended Postgres',
+    'Postgres, recommended',
+    'Postgres (not recommended)',
+    'Postgres (Recommended) for writes',
+  ])('takes "%s" as not marked, and says so', (label) => {
+    const { send } = renderQuestions([optionQuestion(['MySQL', label])])
+    expect(button()).toBeDisabled()
+    expect(description()).toBe(NO_MARK)
+    fireEvent.click(button())
     expect(send).not.toHaveBeenCalled()
+  })
+
+  // A description often compares the options, so the word there says nothing about this one.
+  it('does not count a marked description', () => {
+    renderQuestions([{ ...optionQuestion([]), options: [{ label: 'MySQL' }, { label: 'Postgres', description: 'Fast (Recommended)' }] }])
+    expect(button()).toBeDisabled()
+    expect(description()).toBe(NO_MARK)
+  })
+
+  it('is off without any option', () => {
+    renderQuestions([optionQuestion([])])
+    expect(button()).toBeDisabled()
+    expect(description()).toBe(NO_MARK)
+  })
+
+  it('takes every marked option of a multiple choice', async () => {
+    const { state, send } = renderQuestions([optionQuestion(['A (Recommended)', 'B', 'C (Recommended)'], { multiSelect: true, minimumSelections: 2, maximumSelections: 2 })])
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(state.selections()[0]).toEqual(['id-0', 'id-2'])
+  })
+
+  it.each<[string, Partial<ControlQuestion>, string]>([
+    ['one option may be chosen', {}, TOO_MANY],
+    ['fewer options may be chosen', { multiSelect: true, maximumSelections: 1 }, TOO_MANY],
+    ['more options must be chosen', { multiSelect: true, minimumSelections: 3 }, 'This question needs more options than the recommended ones. Choose yourself.'],
+  ])('is off when two options are marked and %s', (_label, fields, reason) => {
+    renderQuestions([optionQuestion(['A (Recommended)', 'B', 'C (Recommended)'], fields)])
+    expect(button()).toBeDisabled()
+    expect(description()).toBe(reason)
+  })
+
+  it('is off for one open question without a mark among several, and says which one', () => {
+    const questions = [optionQuestion(['A (Recommended)', 'B']), optionQuestion(['C', 'D'])]
+    const { state } = renderQuestions(questions)
+    expect(button()).toBeDisabled()
+    expect(description()).toBe('Question 2 has no recommended option. Choose one yourself.')
+    // The user answers that question, so only the marked one is open.
+    state.setSelections({ 1: ['id-0'] })
+    expect(button()).toBeEnabled()
+  })
+
+  it('replaces a selection that is not complete with the marked options', async () => {
+    const state = createControlAnswerState({ selections: { 0: ['id-1'] } })
+    const { send } = renderQuestions([optionQuestion(['A (Recommended)', 'B', 'C (Recommended)'], { multiSelect: true, minimumSelections: 2 })], state)
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(state.selections()[0]).toEqual(['id-0', 'id-2'])
+  })
+
+  // The agent reads the sentence and decides, so it needs no mark.
+  it('needs no mark for a question that also takes text', async () => {
+    const questions: ControlQuestion[] = [{ question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] }, optionQuestion(['C', 'D (Recommended)'])]
+    const { state, send } = renderQuestions(questions, createControlAnswerState({ currentPage: 1 }))
+    fireEvent.click(button())
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(state.customTexts()[0]).toBe('Go with the recommended option.')
+    expect(state.selections()[1]).toEqual(['id-1'])
   })
 })
 
@@ -442,9 +508,9 @@ describe('submitBlockedReason', () => {
 })
 
 describe('AskUserQuestionActions', () => {
-  const YOLO_ANSWER = 'Go with the recommended option.'
+  const RECOMMENDED_ANSWER = 'Go with the recommended option.'
 
-  const colorAndSize = (): ControlRequest => questionRequest('ask-yolo', [
+  const colorAndSize = (): ControlRequest => questionRequest('ask-recommended', [
     {
       question: 'Pick a color',
       header: 'Color',
@@ -492,10 +558,10 @@ describe('AskUserQuestionActions', () => {
     return decision.kind.value.answers.map(({ selected, customText }) => ({ selected, customText }))
   }
 
-  // An option click on the first page advances to the second, so YOLO runs
+  // An option click on the first page advances to the second, so Use Recommended runs
   // with the unanswered page CURRENT and an empty editor. The submit saves the
   // editor into the current page, and that save must not erase the answer that
-  // YOLO filled in.
+  // Use Recommended filled in.
   it('fills the current unanswered page when the editor is empty', async () => {
     const state = createControlAnswerState({
       selections: {
@@ -505,7 +571,7 @@ describe('AskUserQuestionActions', () => {
     })
     const respond = renderActions(state, '')
 
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    fireEvent.click(screen.getByTestId('control-use-recommended-btn'))
 
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(sentAnswers(respond)).toEqual([
@@ -513,21 +579,21 @@ describe('AskUserQuestionActions', () => {
         selected: ['Red'],
         customText: '',
       },
-      { selected: [], customText: YOLO_ANSWER },
+      { selected: [], customText: RECOMMENDED_ANSWER },
     ])
   })
 
-  // The first page stays unanswered, so YOLO stays enabled. Unsaved editor text
-  // answers the current page, and YOLO must keep it.
+  // The first page stays unanswered, so Use Recommended stays enabled. Unsaved editor text
+  // answers the current page, and Use Recommended must keep it.
   it('keeps the unsaved editor text of the current page instead of the recommended option', async () => {
     const state = createControlAnswerState({ currentPage: 1 })
     const respond = renderActions(state, 'Medium, please')
 
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    fireEvent.click(screen.getByTestId('control-use-recommended-btn'))
 
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(sentAnswers(respond)).toEqual([
-      { selected: [], customText: YOLO_ANSWER },
+      { selected: [], customText: RECOMMENDED_ANSWER },
       { selected: [], customText: 'Medium, please' },
     ])
   })
@@ -541,7 +607,7 @@ describe('AskUserQuestionActions', () => {
     })
     renderActions(state, 'Medium, please')
 
-    expect(screen.getByTestId('control-yolo-btn')).toBeDisabled()
+    expect(screen.getByTestId('control-use-recommended-btn')).toBeDisabled()
   })
 
   it('fills an unanswered page that is not current', async () => {
@@ -553,7 +619,7 @@ describe('AskUserQuestionActions', () => {
     })
     const respond = renderActions(state, '')
 
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    fireEvent.click(screen.getByTestId('control-use-recommended-btn'))
 
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(sentAnswers(respond)).toEqual([
@@ -561,7 +627,7 @@ describe('AskUserQuestionActions', () => {
         selected: ['Red'],
         customText: '',
       },
-      { selected: [], customText: YOLO_ANSWER },
+      { selected: [], customText: RECOMMENDED_ANSWER },
     ])
   })
 
@@ -569,12 +635,12 @@ describe('AskUserQuestionActions', () => {
     const state = createControlAnswerState({ currentPage: 0 })
     const respond = renderActions(state, '')
 
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    fireEvent.click(screen.getByTestId('control-use-recommended-btn'))
 
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(sentAnswers(respond)).toEqual([
-      { selected: [], customText: YOLO_ANSWER },
-      { selected: [], customText: YOLO_ANSWER },
+      { selected: [], customText: RECOMMENDED_ANSWER },
+      { selected: [], customText: RECOMMENDED_ANSWER },
     ])
   })
 
@@ -888,7 +954,7 @@ describe('AskUserQuestionContent selection limits', () => {
 
   it('replaces a partial selection with the automatic typed answer before submission', async () => {
     const { state, submit } = renderLimitedQuestion(['One'])
-    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    fireEvent.click(screen.getByTestId('control-use-recommended-btn'))
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
     expect(state.selections()[0] ?? []).toEqual([])
     expect(state.customTexts()[0]?.trim()).not.toBe('')

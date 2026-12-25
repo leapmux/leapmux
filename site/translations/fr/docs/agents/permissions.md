@@ -3,7 +3,7 @@ title: "Autorisations et approbations"
 description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 Un agent vous demande votre accord avant d’effectuer une action que son mode d’autorisation ne permet pas. Cette page explique ce qu’un nouvel agent fait sans demander votre accord, comment changer ce comportement et comment répondre à l’agent.
@@ -74,11 +74,11 @@ Un bouton est désactivé lorsque la demande ne propose pas la réponse correspo
 
 ## Répondre à une question {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="Une question d’un agent avec trois options, un champ contenant le texte Type a custom answer, et les boutons Stop, YOLO et Submit" caption="Sélectionnez une option, ou saisissez votre propre réponse." >}}
+{{< screenshot src="question-prompt-banner" alt="Une question d’un agent avec trois options, un champ contenant le texte Type a custom answer, et les boutons Stop, Use Recommended et Submit" caption="Sélectionnez une option, ou saisissez votre propre réponse." >}}
 
 Sélectionnez une option ou saisissez une réponse dans le composer, puis cliquez sur **Submit**. Si une question n’accepte qu’une seule option, votre texte remplace l’option. Si elle accepte plusieurs options, l’agent reçoit votre texte en plus de celles-ci.
 
-- **YOLO** répond à chaque question en attente par « Go with the recommended option. » (suivre l’option recommandée).
+- **Use Recommended** répond à chaque question en attente par « Go with the recommended option. » (suivre l’option recommandée). Si une question n’accepte pas de texte, le bouton sélectionne les options que l’agent a marquées comme recommandées. S’il n’en a marqué aucune, le bouton est désactivé.
 - **Stop** vous permet de refuser de répondre.
 
 Certaines questions n’arrêtent pas l’agent. Une ligne au-dessus du composer indique alors que l’agent a posé une question. Cliquez sur **Answer** lorsque vous voulez y répondre. **Skip** ferme la question sans réponse.

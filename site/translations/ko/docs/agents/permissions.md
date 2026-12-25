@@ -3,7 +3,7 @@ title: "권한과 승인"
 description: "새 에이전트가 묻지 않고 하는 일을 알아보고, 더 자주 또는 덜 자주 묻게 하고, 승인 요청과 질문, 계획에 응답하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 에이전트는 권한 모드가 허용하지 않는 작업을 하기 전에 사용자에게 묻습니다. 이 페이지에서는 새 에이전트가 묻지 않고 하는 일, 이를 바꾸는 방법, 에이전트에 응답하는 방법을 설명합니다.
@@ -74,11 +74,11 @@ source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
 
 ## 질문에 답하기 {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="에이전트의 질문. 선택지 세 개와 Type a custom answer라고 표시된 입력란, Stop, YOLO, Submit 버튼이 있습니다." caption="선택지를 고르거나 직접 답을 입력하세요." >}}
+{{< screenshot src="question-prompt-banner" alt="에이전트의 질문. 선택지 세 개와 Type a custom answer라고 표시된 입력란, Stop, Use Recommended, Submit 버튼이 있습니다." caption="선택지를 고르거나 직접 답을 입력하세요." >}}
 
 선택지를 고르거나 컴포저에 답을 입력하고 **Submit**을 클릭하세요. 선택지를 하나만 고를 수 있는 질문에서는 입력한 텍스트가 선택지를 대신합니다. 여러 개를 고를 수 있는 질문에서는 에이전트가 선택지와 함께 텍스트를 받습니다.
 
-- **YOLO**는 아직 답하지 않은 각 질문에 "Go with the recommended option."(추천하는 선택지로 진행하세요)이라고 답합니다.
+- **Use Recommended**는 아직 답하지 않은 각 질문에 "Go with the recommended option."(추천하는 선택지로 진행하세요)이라고 답합니다. 텍스트를 받지 않는 질문의 경우, 이 버튼은 에이전트가 추천으로 표시한 선택지를 고릅니다. 추천으로 표시한 선택지가 없으면 버튼이 비활성화됩니다.
 - **Stop**은 답변을 거부합니다.
 
 일부 질문은 에이전트를 멈추지 않습니다. 이때는 에이전트가 질문했다는 문구가 컴포저 위에 표시됩니다. 답할 준비가 되면 **Answer**를 클릭하세요. **Skip**은 답하지 않고 질문을 닫습니다.

@@ -6,7 +6,7 @@ import Braces from 'lucide-solid/icons/braces'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Square from 'lucide-solid/icons/square'
-import { createEffect, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, Match, onCleanup, Show, Switch } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -18,7 +18,7 @@ import { getTabInstanceId } from '~/lib/sync/clientId'
 import { endFocusRequest, promptTookFocus, wantsPromptFocus } from '~/stores/focusRequest.store'
 import * as styles from './ControlRequestBanner.css'
 import { AskUserQuestionActions, AskUserQuestionContent } from './controls/AskUserQuestionControl'
-import { actionButtonClass, ControlActionRow } from './controls/ControlActionRow'
+import { ControlActionButton, ControlActionRow } from './controls/ControlActionRow'
 import { cancelQuestionDecision, questionDecision } from './controls/controlDecision'
 import { invokeControlAction } from './controls/controlResponseError'
 import { canAnswerControlRequest, controlPayloadFaultNotice, controlResponseNotice, isPeerAnsweringControlRequest } from './controls/controlResponseState'
@@ -276,6 +276,18 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
     props.ownClientId ?? getTabInstanceId(),
     props.answerState.responsePending(),
   )
+  /**
+   * Whether the row holds the answers of the request, and not the check of its status. The Worker reports the
+   * request as pending while it still delivers the answer of this window, so the row stays until that ends.
+   */
+  const answerable = createMemo<boolean | undefined>(previous => props.answerState.responsePending() && previous !== undefined
+    ? previous
+    : canAnswerControlRequest(props.request))
+  const recordResponse = () => {
+    if (!props.onRecordResponse)
+      throw new Error('The response recording handler is unavailable.')
+    return props.onRecordResponse()
+  }
 
   return (
     <Show when={props.request}>
@@ -299,19 +311,10 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
           }}
         >
           {/*
-            A decision waits for the round trip to the Worker, and the disabled buttons
-            alone do not say why nothing happens. global.css.ts removes Oat's spinner of
-            every busy element, so the footer draws its own here. An active question
-            surface draws one in its Submit button, so it gets no second one. The status
-            sits before the footer row, whose buttons keep their right edge, so no button
-            moves.
+            A decision waits for the round trip to the Worker. The pressed button shows a
+            circle in the meantime, and the banner says "Sending your answer…". A text
+            here would push the buttons of a narrow row onto another line.
           */}
-          <Show when={props.answerState.responsePending() && !(canAnswerControlRequest(request()) && surfaceOf(props.controlSurface, 'question'))}>
-            <span class={styles.controlActionStatus} data-testid="control-response-pending">
-              <Spinner />
-              Sending your answer…
-            </span>
-          </Show>
           <Show when={!props.answerState.responsePending() && !request().payloadFault && peerAnswering(request())}>
             <span class={styles.controlActionStatus} data-testid="control-peer-waiting">
               <Spinner />
@@ -328,23 +331,20 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
           */}
           <Show when={!request().payloadFault}>
             <Show
-              when={canAnswerControlRequest(request())}
+              when={answerable()}
               fallback={(
                 <ControlActionRow primary={(
-                  <button
-                    type="button"
-                    class={actionButtonClass()}
-                    data-testid="control-recover-response"
-                    onClick={() => invokeControlAction(() => {
-                      if (!props.onRecordResponse)
-                        throw new Error('The response recording handler is unavailable.')
-                      return props.onRecordResponse()
-                    })}
-                  >
-                    {request().responseState === ControlResponseState.DELIVERED
+                  <ControlActionButton
+                    label={request().responseState === ControlResponseState.DELIVERED
                       ? 'Save Answer'
                       : 'Check Status'}
-                  </button>
+                    busyLabel={request().responseState === ControlResponseState.DELIVERED
+                      ? 'Saving…'
+                      : 'Checking…'}
+                    busy={props.answerState.responsePending()}
+                    testId="control-recover-response"
+                    onClick={() => invokeControlAction(recordResponse)}
+                  />
                 )}
                 />
               )}

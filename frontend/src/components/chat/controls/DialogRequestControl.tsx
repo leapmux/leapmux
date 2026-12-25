@@ -133,6 +133,7 @@ export const DialogRequestActions: Component<ActionsProps & { dialog: DialogProm
   return (
     <ControlDecisionFooter
       hasEditorContent={false}
+      answerPending={props.answerState.responsePending()}
       onSendFeedback={props.onTriggerSend}
       negativeAction={{
         label: buttons().negativeLabel,

@@ -1623,7 +1623,7 @@ describe('controlButton', () => {
     'deny',
     'submit',
     'stop',
-    'yolo',
+    'use-recommended',
   ] as const)('selects every visible %s button', (action) => {
     const button = opaqueHandle<PlaywrightLocator>({})
     const page = visibleTestIdPage((testId) => {

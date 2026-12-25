@@ -4,16 +4,16 @@ import type { ActionsProps, ControlAnswerState, EditorContentRef } from './types
 import type { ControlRequest } from '~/stores/control.store'
 import { createUniqueId, For, Show } from 'solid-js'
 import { apiLoadingTimeoutMs } from '~/api/transport'
-import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { pluralize } from '~/lib/plural'
 import * as styles from '../ControlRequestBanner.css'
 import { MarkdownText } from '../MarkdownText'
 import { CollapsibleList } from './CollapsibleList'
-import { actionButtonClass, ControlActionRow } from './ControlActionRow'
+import { actionButtonClass, ControlActionButton, ControlActionRow } from './ControlActionRow'
 import { typedWithOptions } from './controlDecision'
 import { QuestionOptionItem } from './QuestionOptionItem'
+import { isRecommendedOption, recommendedBlockedReason, selectionWithinLimits } from './recommendedOptions'
 import { questionOptionValue } from './types'
 
 // ---------------------------------------------------------------------------
@@ -52,17 +52,6 @@ function toggleSelection(state: ControlAnswerState, qIdx: number, value: string,
 
 function isSelected(state: ControlAnswerState, qIdx: number, value: string) {
   return (state.selections()[qIdx] ?? []).includes(value)
-}
-
-/** Whether `count` chosen options satisfy the question's native selection counts. */
-function selectionWithinLimits(question: ControlQuestion | undefined, count: number): boolean {
-  const min = question?.minimumSelections
-  const max = question?.maximumSelections
-  if (min !== undefined && count < min)
-    return false
-  if (max !== undefined && count > max)
-    return false
-  return true
 }
 
 /**
@@ -411,15 +400,15 @@ export const AskUserQuestionActions: Component<ActionsProps & {
   // The reset goes in `finally`, not in `catch`. A send that RESOLVES can still
   // leave the request open: the worker records a response it cannot confirm, the
   // store keeps the request, and this component stays mounted. With the reset in
-  // the catch alone, the button then read "Submitting…" and refused every further
+  // the catch alone, the button then stayed busy and refused every further
   // answer until the loading timeout fired, on a card that still needs one. A
   // COMPLETED answer unmounts this component, where the reset costs nothing.
   //
   // The `catch` stays. A bare `finally` would let the rejection escape, and
-  // handleYolo calls this with `void`, which makes it an unhandled rejection.
+  // handleUseRecommended calls this with `void`, which makes it an unhandled rejection.
   //
   // This sends answerState as it is. A caller that holds editor text saves it
-  // first: see handleSubmit and handleYolo.
+  // first: see handleSubmit and handleUseRecommended.
   const submitAnswers = async () => {
     startSubmitting()
     try {
@@ -454,15 +443,11 @@ export const AskUserQuestionActions: Component<ActionsProps & {
     }
   }
 
-  const canAutoFill = () => questions().every((question, index) => {
-    if (isPageAnswered(index) || question.allowCustomText !== false)
-      return true
-    const count = Math.max(1, question.minimumSelections ?? 1)
-    return question.options.length >= count && selectionWithinLimits(question, count)
-  })
+  const recommendedBlocked = () => recommendedBlockedReason(questions(), isPageAnswered)
 
   /**
-   * Fill every unanswered page with the recommended-option answer, then submit.
+   * Fill every unanswered page with the recommended-option answer, then submit. A
+   * question that takes only its own options gets the ones that the agent marked.
    *
    * The editor is saved FIRST. Unsaved editor text is the current page's answer,
    * so the fill must see it and keep it. A save after the fill writes the editor
@@ -470,8 +455,8 @@ export const AskUserQuestionActions: Component<ActionsProps & {
    * the fill just wrote. That is why this submits through submitAnswers and not
    * through handleSubmit, which saves the editor again.
    */
-  const handleYolo = () => {
-    if (!canAutoFill())
+  const handleUseRecommended = () => {
+    if (recommendedBlocked())
       return
     saveEditorToCurrentPage()
     const qs = questions()
@@ -479,11 +464,10 @@ export const AskUserQuestionActions: Component<ActionsProps & {
       if (!isPageAnsweredWithOption(props.answerState, i, qs[i])) {
         const question = qs[i]!
         if (question.allowCustomText === false) {
-          const count = Math.max(1, question.minimumSelections ?? 1)
           props.answerState.setCustomTexts(prev => ({ ...prev, [i]: '' }))
           props.answerState.setSelections(prev => ({
             ...prev,
-            [i]: question.options.slice(0, count).map(questionOptionValue),
+            [i]: question.options.filter(isRecommendedOption).map(questionOptionValue),
           }))
           continue
         }
@@ -500,27 +484,23 @@ export const AskUserQuestionActions: Component<ActionsProps & {
     <ControlActionRow
       secondary={(
         <>
-          <button
-            type="button"
-            class={actionButtonClass(true)}
-            onClick={handleStop}
-            disabled={stopping()}
-            data-testid={props.request.nonBlocking ? 'control-skip-btn' : 'control-stop-btn'}
-          >
-            <Show when={stopping()}><Spinner /></Show>
-            {stopping()
-              ? (props.request.nonBlocking ? 'Skipping…' : 'Stopping…')
-              : (props.request.nonBlocking ? 'Skip' : 'Stop')}
-          </button>
-          <Tooltip text="Auto-fill unanswered questions and submit">
+          <ControlActionButton
+            outline
+            label={props.request.nonBlocking ? 'Skip' : 'Stop'}
+            busyLabel={props.request.nonBlocking ? 'Skipping…' : 'Stopping…'}
+            busy={stopping()}
+            testId={props.request.nonBlocking ? 'control-skip-btn' : 'control-stop-btn'}
+            onClick={() => void handleStop()}
+          />
+          <Tooltip text={recommendedBlocked() || 'Answer the open questions with the recommended option, and send them'}>
             <button
               type="button"
               class={actionButtonClass(true)}
-              onClick={handleYolo}
-              disabled={!anyUnanswered() || !canAutoFill()}
-              data-testid="control-yolo-btn"
+              onClick={handleUseRecommended}
+              disabled={!anyUnanswered() || recommendedBlocked() !== ''}
+              data-testid="control-use-recommended-btn"
             >
-              YOLO
+              Use Recommended
             </button>
           </Tooltip>
         </>
@@ -552,18 +532,14 @@ export const AskUserQuestionActions: Component<ActionsProps & {
       )}
       primary={(
         <Tooltip text={submitBlockedReason(questions(), isPageAnswered)}>
-          <button
-            type="button"
-            class={actionButtonClass()}
-            onClick={handleSubmit}
-            disabled={!allAnswered() || isSubmitting()}
-            data-testid="control-submit-btn"
-          >
-            <Show when={isSubmitting()}><Spinner /></Show>
-            {isSubmitting()
-              ? 'Submitting…'
-              : 'Submit'}
-          </button>
+          <ControlActionButton
+            label="Submit"
+            busyLabel="Submitting…"
+            busy={isSubmitting()}
+            disabled={!allAnswered()}
+            testId="control-submit-btn"
+            onClick={() => void handleSubmit()}
+          />
         </Tooltip>
       )}
     />

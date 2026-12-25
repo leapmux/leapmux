@@ -561,9 +561,9 @@ export async function expectNoControlBanner(page: Page): Promise<void> {
  * - `stop`: the question button that refuses the question.
  * - `cancel`: the elicitation button that returns the MCP cancel action.
  * - `skip`: the question button that skips a question the agent asked without waiting.
- * - `yolo`: the question button that fills each unanswered question with the recommended option and sends the answers.
+ * - `use-recommended`: the question button that fills each unanswered question with the recommended option and sends the answers.
  */
-export type ControlAction = 'allow' | 'deny' | 'submit' | 'stop' | 'skip' | 'yolo' | 'cancel'
+export type ControlAction = 'allow' | 'deny' | 'submit' | 'stop' | 'skip' | 'use-recommended' | 'cancel'
 
 /** Locate every visible button of one control request action. */
 export function controlButton(page: Page, action: ControlAction): Locator {

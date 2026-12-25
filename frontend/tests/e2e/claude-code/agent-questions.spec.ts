@@ -1,16 +1,17 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { ModelScript } from '../helpers/modelScriptFixture'
 import type { NativeScenarioContext } from '../helpers/nativeScenario'
 import type { QuestionRequest } from '../helpers/providerToolCalls'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
+import { recordActionRow } from '../helpers/actionRow'
 import { createWorkspaceViaAPI, openAgentViaAPI } from '../helpers/api'
 import { withCleanup } from '../helpers/cleanup'
 import { ASKED_QUESTIONS_CALL_ID, askQuestions, exerciseQuestionAnswer, exerciseQuestionPages, exerciseQuestionPreviews, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { nativeToolResult } from '../helpers/nativeToolResult'
-import { agentTabs, collapseWorkspaceRow, composerEditor, controlBanner, controlButton, expectNoControlBanner, focusComposer, loginViaToken, openAgentViaUI, openWorkspace, questionPagination, sidebarLeaves, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from '../helpers/ui'
+import { agentTabs, collapseWorkspaceRow, composerEditor, controlBanner, controlButton, expectNoControlBanner, focusComposer, loginViaToken, openAgentViaUI, openWorkspace, questionPagination, sidebarLeaves, stableBox, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from '../helpers/ui'
 
 // The mock scripts the actual native question tool. The banner must show these exact options.
 
@@ -147,7 +148,7 @@ claudeTest.describe('native question controls', () => {
     await expectQuestionAnswers(page, modelScript, before, ['Red', 'Large'])
   })
 
-  claudeTest('fills unanswered questions through YOLO', async ({ page, authenticatedWorkspace, modelScript }) => {
+  claudeTest('fills unanswered questions through Use Recommended', async ({ page, authenticatedWorkspace, modelScript }) => {
     const before = await askQuestions(claude(page, modelScript), [COLOR_Q_2, SIZE_Q])
 
     await waitForControlBanner(page)
@@ -155,14 +156,47 @@ claudeTest.describe('native question controls', () => {
     // Answer only question 1
     await pickQuestionOption(controlBanner(page), 'Red')
 
-    // YOLO stays available while the second question is unanswered.
-    const yolo = controlButton(page, 'yolo')
-    await expect(yolo).toBeVisible()
+    // The button stays available while the second question is unanswered.
+    const useRecommended = controlButton(page, 'use-recommended')
+    await expect(useRecommended).toHaveText('Use Recommended')
 
-    // Click YOLO
-    await yolo.click()
+    await useRecommended.click()
 
     await expectQuestionAnswers(page, modelScript, before, ['Red', 'Go with the recommended option.'])
+  })
+
+  claudeTest('keeps the page numbers beside Submit on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 390, height: 780 })
+    await askQuestions(claude(page, modelScript), [COLOR_Q_2, SIZE_Q])
+    await waitForControlBanner(page)
+
+    /** The height of the middle of an element, which two elements on one line share. */
+    const line = async (locator: Locator) => {
+      const box = await stableBox(locator)
+      return Math.round(box.y + box.height / 2)
+    }
+    const actions = await line(controlButton(page, 'use-recommended'))
+    const decisions = await line(controlButton(page, 'submit'))
+    expect(await line(controlButton(page, 'stop'))).toBe(actions)
+    expect(await line(questionPagination(page))).toBe(decisions)
+    expect(actions).toBeLessThan(decisions)
+  })
+
+  claudeTest('moves no button on a phone while an answer goes out', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 390, height: 780 })
+    await askQuestions(claude(page, modelScript), [COLOR_Q_2])
+    await waitForControlBanner(page)
+    await pickQuestionOption(controlBanner(page), 'Red')
+    await expect(controlButton(page, 'submit')).toBeEnabled()
+
+    const record = await recordActionRow(page)
+    await submitAnswers(page)
+    await expectNoControlBanner(page)
+    const { places, busyNames } = await record()
+    expect(busyNames).toEqual(['Submitting…'])
+    expect(Object.keys(places).sort()).toEqual(['control-stop-btn', 'control-submit-btn', 'control-use-recommended-btn'])
+    for (const [button, seen] of Object.entries(places))
+      expect(seen, button).toHaveLength(1)
   })
 
   claudeTest('rejects the question through Stop', async ({ page, authenticatedWorkspace, modelScript }) => {

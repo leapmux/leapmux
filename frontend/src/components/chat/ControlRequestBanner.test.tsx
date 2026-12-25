@@ -15,7 +15,7 @@ import { AgentControlRequestSchema, AgentProvider, ControlResponseState, ListCon
 import * as clipboard from '~/lib/clipboard'
 import { endFocusRequest, requestPromptFocus, wantsPromptFocus } from '~/stores/focusRequest.store'
 import { ControlRequestActions, ControlRequestContent } from '~/test-support/controlRequestBanner'
-import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
+import { ALLOW_DENY_OPTIONS, CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import * as banner from './ControlRequestBanner'
 import { useControlResponseHandling } from './controlResponseHandling'
@@ -446,8 +446,12 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: action }))
   await vi.waitFor(() => expect(record).toHaveBeenCalledOnce())
   expect(respond).not.toHaveBeenCalled()
+  const button = screen.getByRole('button', { name: action })
   answerState.setResponsePending(true)
-  expect(screen.getByRole('button', { name: action })).toBeDisabled()
+  expect(button).toBeDisabled()
+  expect(button).toHaveAccessibleName(action === 'Save Answer'
+    ? 'Saving…'
+    : 'Checking…')
 })
 
 it('copies native control JSON without rounding numeric literals or losing repeated keys', async () => {
@@ -780,7 +784,7 @@ describe('ControlRequestBanner reactive request removal', () => {
     ))
 
     expect(screen.getByTestId('control-stop-btn')).toHaveClass('outline', compactControl)
-    expect(screen.getByTestId('control-yolo-btn')).toHaveClass('outline', compactControl)
+    expect(screen.getByTestId('control-use-recommended-btn')).toHaveClass('outline', compactControl)
     expect(screen.getByTestId('control-submit-btn')).toHaveClass(compactControl)
     expect(screen.getByTestId('control-submit-btn')).not.toHaveClass('outline')
   })
@@ -974,30 +978,123 @@ describe('ControlRequestActions', () => {
     return state
   }
 
-  it('shows a spinner while a decision waits for the Worker, and removes it with the answer', () => {
+  const circles = () => screen.getByTestId('control-actions').querySelectorAll('.lucide-loader-circle')
+
+  it.each([
+    ['control-allow-btn', 'Allow'],
+    ['control-deny-btn', 'Deny'],
+  ])('shows a circle in the pressed button %s while its decision waits for the Worker', (testId, label) => {
     const state = renderActions(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }))
-    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+    expect(circles()).toHaveLength(0)
+    const button = screen.getByTestId(testId)
+    fireEvent.click(button)
     state.setResponsePending(true)
-    expect(screen.getByTestId('control-response-pending')).toBeInTheDocument()
     expect(screen.getByTestId('control-actions')).toBeDisabled()
+    expect(circles()).toHaveLength(1)
+    expect(button).toContainElement(circles()[0] as unknown as HTMLElement)
+    expect(button).toHaveAccessibleName('Sending your answer…')
+    // Nothing joins the row, and no text gets longer, so no button moves.
+    expect(button).toHaveTextContent(new RegExp(`^${label}$`))
+    expect(screen.getByTestId('control-actions').children).toHaveLength(1)
     state.setResponsePending(false)
-    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+    expect(circles()).toHaveLength(0)
+    expect(button).toHaveAccessibleName(label)
   })
 
-  it('shows no spinner while the saved answers load', () => {
+  it.each<[string, ControlRequest['prompt'], string]>([
+    ['a plan', { kind: 'plan', text: '1. Do it' }, 'plan-approve-btn'],
+    ['a dialog', { kind: 'dialog', dialog: { title: 'Continue?', variant: 'confirm' } }, 'control-allow-btn'],
+    ['a form', { kind: 'elicitation', elicitation: { mode: 'form', message: 'Continue?', schema: { type: 'object', properties: {} } } }, 'control-allow-btn'],
+    ['separate decisions', { kind: 'permission', permission: { options: [...ALLOW_DENY_OPTIONS], independentOptions: true } }, `control-decision-${ALLOW_DENY_OPTIONS[0]!.optionId}`],
+  ])('shows the circle in the pressed button of %s also', (_label, prompt, testId) => {
+    const state = createControlAnswerState()
+    render(() => (
+      <ControlRequestActions request={testControlRequest({ agentId: 'a1', requestId: 'r1', prompt })} answerState={state} onDecide={vi.fn(() => new Promise<void>(() => {}))} hasEditorContent={false} onTriggerSend={vi.fn()} />
+    ))
+    const button = screen.getByTestId(testId)
+    const label = button.textContent
+    fireEvent.click(button)
+    state.setResponsePending(true)
+    expect(button).toHaveAccessibleName('Sending your answer…')
+    expect(button).toHaveTextContent(new RegExp(`^${label}$`))
+    expect(circles()).toHaveLength(1)
+  })
+
+  // The Worker reports the request as pending while it still delivers the answer of this window.
+  it('keeps its row until the answer arrived, and offers to check the status only after it', () => {
+    const [request, setRequest] = createSignal(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }))
+    const state = createControlAnswerState()
+    render(() => (
+      <ControlRequestActions request={request()} answerState={state} onDecide={vi.fn()} onRecordResponse={vi.fn()} hasEditorContent={false} onTriggerSend={vi.fn()} />
+    ))
+    const allow = screen.getByTestId('control-allow-btn')
+    fireEvent.click(allow)
+    state.setResponsePending(true)
+    setRequest(current => ({ ...current, responseState: ControlResponseState.PENDING }))
+    expect(screen.getByTestId('control-allow-btn')).toBe(allow)
+    expect(allow).toHaveAccessibleName('Sending your answer…')
+    expect(screen.queryByTestId('control-recover-response')).toBeNull()
+
+    // The Worker did not confirm the answer.
+    state.setResponsePending(false)
+    expect(screen.queryByTestId('control-allow-btn')).toBeNull()
+    const check = screen.getByTestId('control-recover-response')
+    expect(check).toHaveTextContent('Check Status')
+    // This row stays also while it works, when the request becomes answerable again.
+    state.setResponsePending(true)
+    setRequest(current => ({ ...current, responseState: ControlResponseState.READY }))
+    expect(screen.getByTestId('control-recover-response')).toBe(check)
+    state.setResponsePending(false)
+    expect(screen.getByTestId('control-allow-btn')).toBeEnabled()
+  })
+
+  // Enter in the composer answers also, and the banner says "Sending your answer…" then.
+  it('blames no button for an answer that no button sent', () => {
+    const state = renderActions(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }))
+    fireEvent.click(screen.getByTestId('control-allow-btn'))
+    state.setResponsePending(true)
+    state.setResponsePending(false)
+    state.setResponsePending(true)
+    expect(circles()).toHaveLength(0)
+    expect(screen.getByTestId('control-actions')).toBeDisabled()
+  })
+
+  it('shows no circle while the saved answers load', () => {
     const state = createControlAnswerState()
     state.setReady(false)
     renderActions(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }), state)
     expect(screen.getByTestId('control-actions')).toBeDisabled()
-    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+    expect(circles()).toHaveLength(0)
   })
 
-  // The question surface draws its own spinner in its Submit button.
-  it('shows no second spinner for a question', () => {
+  it('shows the circle of a question in Submit', () => {
     const state = renderActions(askRequest(questionsFor()))
     state.setResponsePending(true)
-    expect(screen.queryByTestId('control-response-pending')).toBeNull()
-    expect(screen.getByTestId('control-submit-btn')).toHaveTextContent('Submitting…')
+    expect(circles()).toHaveLength(1)
+    expect(screen.getByTestId('control-submit-btn')).toContainElement(circles()[0] as unknown as HTMLElement)
+    expect(screen.getByTestId('control-submit-btn')).toHaveAccessibleName('Submitting…')
+  })
+
+  it.each([
+    [false, 'control-stop-btn', 'Stop', 'Stopping…'],
+    [true, 'control-skip-btn', 'Skip', 'Skipping…'],
+  ])('shows the circle of a refused question in its own button (non-blocking: %s)', async (nonBlocking, testId, label, busyLabel) => {
+    const state = createControlAnswerState()
+    render(() => (
+      <ControlRequestActions
+        request={askRequest(questionsFor(), { nonBlocking })}
+        answerState={state}
+        onDecide={vi.fn(() => new Promise<void>(() => {}))}
+        hasEditorContent={false}
+        onTriggerSend={vi.fn()}
+      />
+    ))
+    const button = screen.getByTestId(testId)
+    fireEvent.click(button)
+    state.setResponsePending(true)
+    await vi.waitFor(() => expect(button).toHaveAccessibleName(busyLabel))
+    expect(button).toHaveTextContent(new RegExp(`^${label}$`))
+    expect(circles()).toHaveLength(1)
   })
 })
 
@@ -1058,7 +1155,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     const fieldset = screen.getByTestId('control-actions')
     expect(fieldset).toBeDisabled()
     expect(fieldset).toHaveAttribute('aria-busy', 'true')
-    expect(screen.getByTestId('control-response-pending')).toHaveTextContent('Sending your answer…')
+    expect(screen.getByTestId('control-allow-btn')).toHaveAccessibleName('Sending your answer…')
 
     finish(true)
     setRequests([])

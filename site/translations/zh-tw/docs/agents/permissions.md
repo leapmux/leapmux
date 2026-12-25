@@ -3,7 +3,7 @@ title: "權限與核准"
 description: "了解新的代理程式會在不詢問您的情況下做哪些事、如何增加或減少詢問，以及如何回應代理程式的核准要求、提問與計畫。"
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 如果權限模式不允許某個動作，代理程式在執行之前會先詢問您。本頁說明新的代理程式不經詢問就會做哪些事、如何變更這項行為，以及如何回應代理程式。
@@ -74,11 +74,11 @@ worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
 
 ## 回答問題 {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="代理程式的提問，其中有 3 個選項、帶有 Type a custom answer 文字的欄位，以及 Stop、YOLO 與 Submit 按鈕" caption="選取選項，或輸入您自己的答案。" >}}
+{{< screenshot src="question-prompt-banner" alt="代理程式的提問，其中有 3 個選項、帶有 Type a custom answer 文字的欄位，以及 Stop、Use Recommended 與 Submit 按鈕" caption="選取選項，或輸入您自己的答案。" >}}
 
 選取選項，或在 composer 中輸入答案，然後按一下 **Submit**。如果問題只接受一個選項，您輸入的文字會取代該選項。如果問題接受多個選項，代理程式會同時收到您的文字與所選的選項。
 
-- **YOLO** 會以「Go with the recommended option.」（採用建議的選項）回答每個尚未回答的問題。
+- **Use Recommended** 會以「Go with the recommended option.」（採用建議的選項）回答每個尚未回答的問題。如果問題不接受文字，此按鈕會選取代理程式標示為建議的選項。如果代理程式沒有標示任何選項，此按鈕會停用。
 - **Stop** 會拒絕回答。
 
 有些問題不會讓代理程式停下來。此時 composer 上方會出現一行文字，說明代理程式提出了問題。準備好回答時，按一下 **Answer**。**Skip** 會關閉問題而不回答。

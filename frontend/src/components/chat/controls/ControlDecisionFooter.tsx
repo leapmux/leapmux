@@ -2,14 +2,14 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { ControlAllowChoicePill } from './ControlPillGroups'
 import type { ControlPermissionPill } from './permissionPresets'
 
-import { Index, Show } from 'solid-js'
+import { createEffect, createSignal, Index, on, Show } from 'solid-js'
 import { CompactSwitch } from '~/components/common/CompactSwitch'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { Tooltip } from '~/components/common/Tooltip'
 import { keepFocusOnPress } from '~/lib/focusRetention'
 import { dangerMenuItem } from '~/styles/shared.css'
-import { actionButtonClass, ControlActionRow } from './ControlActionRow'
+import { ControlActionButton, ControlActionRow } from './ControlActionRow'
 import { ControlAllowChoicePillGroup, ControlPermissionPillGroup } from './ControlPillGroups'
 import { invokeControlAction } from './controlResponseError'
 
@@ -43,9 +43,33 @@ export interface ControlDecisionAction {
   description?: string
 }
 
+const DecisionButton: Component<{
+  action: ControlDecisionAction
+  outline?: boolean | undefined
+  /** The press leaves the focus where it is, such as in the composer. */
+  keepsFocus?: boolean
+  busy: boolean
+  onPress: (action: ControlDecisionAction) => void
+}> = props => (
+  <ControlActionButton
+    label={props.action.label}
+    busyLabel="Sending your answer…"
+    busy={props.busy}
+    outline={props.outline}
+    disabled={props.action.disabled}
+    testId={props.action.testId}
+    onMouseDown={props.keepsFocus
+      ? keepFocusOnPress
+      : undefined}
+    onClick={() => props.onPress(props.action)}
+  />
+)
+
 /** Renders the shared options and decision layout for a control request. */
 export const ControlDecisionFooter: Component<{
   hasEditorContent: boolean
+  /** Whether an answer is on its way to the Worker. The button that sent it shows a circle. */
+  answerPending: boolean
   onSendFeedback: () => void
   /**
    * Omit the refusal only when the provider offers no refusal decision.
@@ -70,6 +94,29 @@ export const ControlDecisionFooter: Component<{
   const additionalActions = () => props.additionalActions?.() ?? []
   // Options precede decisions. The shared action row controls their wrapping.
   const leadingOptions = () => switches().length > 0 || !!props.allowChoicePill?.() || !!props.permissionPill?.()
+
+  // The composer and the menu send answers also. No button shows a circle for those, and the banner
+  // says that the answer is on its way.
+  const [pressed, setPressed] = createSignal<string>()
+  createEffect(on(() => props.answerPending, (pending) => {
+    if (!pending)
+      setPressed(undefined)
+  }))
+  const negative = (): ControlDecisionAction => ({
+    label: props.hasEditorContent
+      ? 'Send Feedback'
+      : props.negativeAction?.label ?? '',
+    testId: props.negativeAction?.testId ?? 'control-deny-btn',
+    disabled: props.negativeAction?.disabled === true,
+    onSelect: () => props.hasEditorContent
+      ? props.onSendFeedback()
+      : props.negativeAction?.onSelect(),
+  })
+  const press = (action: ControlDecisionAction) => {
+    setPressed(action.testId)
+    invokeControlAction(action.onSelect)
+  }
+  const isSending = (action: ControlDecisionAction) => props.answerPending && pressed() === action.testId
 
   return (
     <ControlActionRow
@@ -105,16 +152,7 @@ export const ControlDecisionFooter: Component<{
           <Show when={!props.hasEditorContent}>
             <Index each={props.independentActions?.() ?? []}>
               {decision => (
-                <button
-                  type="button"
-                  class={actionButtonClass(decision().destructive)}
-                  disabled={decision().disabled}
-                  onMouseDown={keepFocusOnPress}
-                  onClick={() => invokeControlAction(decision().onSelect)}
-                  data-testid={decision().testId}
-                >
-                  {decision().label}
-                </button>
+                <DecisionButton action={decision()} outline={decision().destructive} keepsFocus busy={isSending(decision())} onPress={press} />
               )}
             </Index>
           </Show>
@@ -148,32 +186,11 @@ export const ControlDecisionFooter: Component<{
             </DropdownMenu>
           </Show>
           <Show when={props.hasEditorContent || props.negativeAction}>
-            <button
-              type="button"
-              class={actionButtonClass(true)}
-              disabled={props.negativeAction?.disabled}
-              onMouseDown={keepFocusOnPress}
-              onClick={() => invokeControlAction(() => props.hasEditorContent
-                ? props.onSendFeedback()
-                : props.negativeAction?.onSelect())}
-              data-testid={props.negativeAction?.testId ?? 'control-deny-btn'}
-            >
-              {props.hasEditorContent ? 'Send Feedback' : props.negativeAction?.label}
-            </button>
+            <DecisionButton action={negative()} outline keepsFocus busy={isSending(negative())} onPress={press} />
           </Show>
           <Show when={!props.hasEditorContent}>
             <Show when={props.positiveAction}>
-              {action => (
-                <button
-                  type="button"
-                  class={actionButtonClass()}
-                  disabled={action().disabled}
-                  onClick={() => invokeControlAction(action().onSelect)}
-                  data-testid={action().testId}
-                >
-                  {action().label}
-                </button>
-              )}
+              {action => <DecisionButton action={action()} busy={isSending(action())} onPress={press} />}
             </Show>
           </Show>
         </>

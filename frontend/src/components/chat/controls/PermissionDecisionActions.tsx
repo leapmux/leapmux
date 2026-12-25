@@ -82,6 +82,7 @@ export const PermissionDecisionActions: Component<ActionsProps & {
   return (
     <ControlDecisionFooter
       hasEditorContent={props.hasEditorContent}
+      answerPending={props.answerState.responsePending()}
       onSendFeedback={props.onTriggerSend}
       independentActions={() => props.independentOptions
         ? props.options().map(option => ({

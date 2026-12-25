@@ -3,7 +3,7 @@ title: "Permisos y aprobaciones"
 description: "Conozca qué hace un agente nuevo sin preguntarle, ajuste la frecuencia con que pregunta y responda a sus solicitudes de aprobación, sus preguntas y sus planes."
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 Un agente le pregunta antes de hacer algo que su modo de permisos no permite. Esta página explica qué hace un agente nuevo sin preguntar, cómo cambiarlo y cómo responder al agente.
@@ -74,11 +74,11 @@ Un botón está desactivado cuando la solicitud no ofrece esa respuesta, o cuand
 
 ## Responder a una pregunta {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="Una pregunta de un agente con tres opciones, un campo con el texto Type a custom answer y los botones Stop, YOLO y Submit" caption="Seleccione una opción o escriba su propia respuesta." >}}
+{{< screenshot src="question-prompt-banner" alt="Una pregunta de un agente con tres opciones, un campo con el texto Type a custom answer y los botones Stop, Use Recommended y Submit" caption="Seleccione una opción o escriba su propia respuesta." >}}
 
 Seleccione una opción o escriba una respuesta en el composer, y haga clic en **Submit**. Si una pregunta admite una sola opción, su texto sustituye a la opción. Si admite varias opciones, el agente recibe su texto junto con ellas.
 
-- **YOLO** responde a cada pregunta pendiente con “Go with the recommended option.” (elija la opción recomendada).
+- **Use Recommended** responde a cada pregunta pendiente con “Go with the recommended option.” (elija la opción recomendada). Si una pregunta no admite texto, el botón selecciona las opciones que el agente marcó como recomendadas. Si el agente no marcó ninguna, el botón está desactivado.
 - **Stop** rechaza la pregunta sin responderla.
 
 Algunas preguntas no detienen al agente. En ese caso, una línea situada encima del composer indica que el agente hizo una pregunta. Haga clic en **Answer** cuando quiera responder. **Skip** cierra la pregunta sin responderla.

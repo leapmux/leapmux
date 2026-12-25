@@ -3,7 +3,7 @@ title: "Berechtigungen und Genehmigungen"
 description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 Ein Agent fragt Sie, bevor er etwas tut, das sein Berechtigungsmodus nicht erlaubt. Diese Seite erklärt, was ein neuer Agent ohne Rückfrage tut, wie Sie das ändern und wie Sie dem Agent antworten.
@@ -74,11 +74,11 @@ Eine Schaltfläche ist deaktiviert, wenn die Anfrage keine solche Antwort anbiet
 
 ## Eine Frage beantworten {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="Eine Frage des Agents mit drei Optionen, einem Feld mit dem Text Type a custom answer und den Schaltflächen Stop, YOLO und Submit" caption="Wählen Sie eine Option aus oder geben Sie eine eigene Antwort ein." >}}
+{{< screenshot src="question-prompt-banner" alt="Eine Frage des Agents mit drei Optionen, einem Feld mit dem Text Type a custom answer und den Schaltflächen Stop, Use Recommended und Submit" caption="Wählen Sie eine Option aus oder geben Sie eine eigene Antwort ein." >}}
 
 Wählen Sie eine Option aus oder geben Sie eine Antwort in den Composer ein und klicken Sie auf **Submit**. Wenn eine Frage nur eine Option zulässt, ersetzt Ihr Text die Option. Wenn sie mehrere Optionen zulässt, erhält der Agent Ihren Text zusammen mit den Optionen.
 
-- **YOLO** beantwortet jede offene Frage mit „Go with the recommended option.“ (die empfohlene Option verwenden).
+- **Use Recommended** beantwortet jede offene Frage mit „Go with the recommended option.“ (die empfohlene Option verwenden). Wenn eine Frage keinen Text annimmt, wählt die Schaltfläche die Optionen aus, die der Agent als empfohlen markiert hat. Wenn er keine markiert hat, ist die Schaltfläche deaktiviert.
 - **Stop** verweigert die Antwort.
 
 Einige Fragen halten den Agent nicht auf. Dann weist eine Zeile über dem Composer darauf hin, dass der Agent eine Frage gestellt hat. Klicken Sie auf **Answer**, wenn Sie bereit sind. **Skip** schließt die Frage ohne Antwort.

@@ -3,7 +3,7 @@ title: "权限与审批"
 description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
@@ -74,11 +74,11 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 ## 回答问题 {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="智能体提出的问题，其中有三个选项、一个显示 Type a custom answer 文本的字段，以及 Stop、YOLO 和 Submit 按钮" caption="选择一个选项，或输入自己的答案。" >}}
+{{< screenshot src="question-prompt-banner" alt="智能体提出的问题，其中有三个选项、一个显示 Type a custom answer 文本的字段，以及 Stop、Use Recommended 和 Submit 按钮" caption="选择一个选项，或输入自己的答案。" >}}
 
 选择一个选项或在 composer 中输入答案，然后点击 **Submit**。如果问题只能选择一个选项，您输入的文本会取代所选选项。如果问题可以选择多个选项，智能体会同时收到您的文本和所选选项。
 
-- **YOLO** 会用“Go with the recommended option.”（采用推荐的选项）回答每个尚未回答的问题。
+- **Use Recommended** 会用“Go with the recommended option.”（采用推荐的选项）回答每个尚未回答的问题。如果问题不接受文本，该按钮会选择智能体标记为推荐的选项。如果智能体没有标记任何选项，该按钮会被禁用。
 - **Stop** 表示拒绝回答。
 
 某些问题不会让智能体停下来。此时 composer 上方会显示一行文字，说明智能体提出了问题。准备好后，点击 **Answer**。**Skip** 会关闭该问题而不作回答。

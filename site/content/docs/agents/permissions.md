@@ -85,11 +85,11 @@ A button is off when the prompt offers no such answer, or when you must read the
 
 ## Answer a question
 
-{{< screenshot src="question-prompt-banner" alt="An agent question with three options, a field with the text Type a custom answer, and the buttons Stop, YOLO, and Submit" caption="Select an option, or type your own answer." >}}
+{{< screenshot src="question-prompt-banner" alt="An agent question with three options, a field with the text Type a custom answer, and the buttons Stop, Use Recommended, and Submit" caption="Select an option, or type your own answer." >}}
 
 Select an option or type an answer into the composer, and click **Submit**. If a question takes one option only, your text replaces the option. If it takes several options, the agent gets your text together with them.
 
-- **YOLO** answers each open question with "Go with the recommended option."
+- **Use Recommended** answers each open question with "Go with the recommended option." If a question accepts no text, the button selects the options that the agent marked as recommended. If the agent marked none, the button is off.
 - **Stop** refuses to answer.
 
 Some questions do not stop the agent. A line above the composer then says that the agent asked a question. Click **Answer** when you are ready. **Skip** closes the question without an answer.

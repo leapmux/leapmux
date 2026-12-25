@@ -3,7 +3,7 @@ title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
 weight: 4
-source_blob: f3150de06d90f0ffd94eaf049c94545f393d13f3
+source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.
@@ -74,11 +74,11 @@ Um botão fica desativado quando a solicitação não oferece a resposta corresp
 
 ## Responder a uma pergunta {#answer-a-question}
 
-{{< screenshot src="question-prompt-banner" alt="Pergunta de um agente com três opções, um campo com o texto Type a custom answer e os botões Stop, YOLO e Submit" caption="Selecione uma opção ou digite a sua própria resposta." >}}
+{{< screenshot src="question-prompt-banner" alt="Pergunta de um agente com três opções, um campo com o texto Type a custom answer e os botões Stop, Use Recommended e Submit" caption="Selecione uma opção ou digite a sua própria resposta." >}}
 
 Selecione uma opção ou digite uma resposta no composer e clique em **Submit**. Se uma pergunta aceita apenas uma opção, o seu texto substitui a opção. Se ela aceita várias opções, o agente recebe o seu texto junto com elas.
 
-- **YOLO** responde a cada pergunta em aberto com “Go with the recommended option.” (Use a opção recomendada.)
+- **Use Recommended** responde a cada pergunta em aberto com “Go with the recommended option.” (Use a opção recomendada.) Se uma pergunta não aceita texto, o botão seleciona as opções que o agente marcou como recomendadas. Se ele não marcou nenhuma, o botão fica desativado.
 - **Stop** recusa a pergunta sem dar uma resposta.
 
 Algumas perguntas não interrompem o trabalho do agente. Nesse caso, uma linha acima do composer informa que o agente fez uma pergunta. Clique em **Answer** quando quiser responder. **Skip** fecha a pergunta sem uma resposta.

@@ -277,6 +277,7 @@ export const ElicitationActions: Component<ActionsProps & { elicitation: Elicita
   return (
     <ControlDecisionFooter
       hasEditorContent={false}
+      answerPending={props.answerState.responsePending()}
       onSendFeedback={props.onTriggerSend}
       allowChoicePill={choicePill}
       error={error()}
