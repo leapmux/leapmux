@@ -315,7 +315,7 @@ try {
     '/bin/sh',
   ], [
     '-c',
-    `test -f ${dataRoot}/worker/credentials.json && test ! -e ${dataRoot}/worker/worker.db && test ! -e ${stateRoot}/worker/pending-registration.json`,
+    `test -f ${dataRoot}/worker/credentials.json && test -f ${dataRoot}/worker/worker.db && test ! -e ${stateRoot}/worker/pending-registration.json`,
   ])
   docker(['start', credentials])
   exited(credentials, 0)
