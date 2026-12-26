@@ -3,7 +3,7 @@ title: "在另一台机器上运行命令"
 description: "在另一台机器上运行程序并获取其输出和退出码，在本机与该机器之间复制文件，以及使用只能通过 SSH 访问的机器。"
 type: docs
 weight: 4
-source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
+source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
 ---
 
 只需一个 shell，就可以在您的每台机器上运行程序。本页的命令使用与应用相同的加密连接，因此无需在另一台机器上开放端口，也无需登录该机器。为您运行智能体的机器称为 Worker。
@@ -18,14 +18,15 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 程序运行期间会显示其输出。程序结束后，`leapmux worker exec` 以相同的退出码退出，因此测试失败时，脚本也会失败。
 
-- 将 `leapmux` 的所有标志放在 `--` 之前。其后的所有内容都是程序及其参数。
-- `--dir` 接受 Worker 上某个文件夹的完整路径。如果未指定，程序会在该机器上您的主目录中启动。
+- 将 `leapmux` 的所有标志放在 `--` 之前。其后的所有内容都是程序及其参数。可以省略 Worker 名称以使用默认 Worker。
+- `--dir` 接受 Worker 上的完整路径，或用引号括起来、以 `~/` 开头的路径，以便由 Worker 展开（`--dir '~/app'`）。如果未指定，程序会在该机器上您的主目录中启动。
 - `--timeout 20m` 会在 20 分钟后停止程序，命令以退出码 6 退出。如果未指定，则没有时间限制。最大值为 24 小时。
 - `--env NAME=value` 设置变量，`--stdin` 将您的标准输入发送给程序。
 
-LeapMux 直接启动程序，不经过 shell。如需使用 `&&`、管道或 `*`，请自行启动 shell。如果 Worker 找不到某个程序（例如 `npm`），也可以采用同样的方法，因为 `bash -l` 会读取您账户的 shell 配置文件：
+LeapMux 直接启动程序，不经过 shell。如需使用 `&&`、管道或 `*`，请传入 `--shell`（或 `--shell=<shell>`），并在 `--` 之后提供一条命令字符串。如果 Worker 找不到 `npm` 等程序，请直接启动登录 shell（例如 `bash -lc`），以便读取您账户的 shell 配置文件：
 
 ```sh
+leapmux worker exec name:build-box --dir '~/app' --shell -- 'npm ci && npm test'
 leapmux worker exec name:build-box --dir /srv/app -- bash -lc 'npm ci && npm test'
 ```
 
@@ -114,7 +115,7 @@ leapmux file list /srv/app --ssh gpu-box
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **`worker exec` 运行期间连接中断：**\ 您无法得知程序是否已执行完毕。如果命令会更改内容，请先查看该机器的状态，然后再重新运行。如果 LeapMux 在刚开始时就失去连接，Worker 会在 60 秒后停止程序。
+- **`worker exec` 运行期间连接中断：**\ Worker 会立即停止程序，且您无法得知程序是否已执行完毕。如果命令会更改内容，请先查看该机器的状态，然后再重新运行。
 - **命令结束后或按下 `Ctrl+C` 后，程序仍在运行：**\ LeapMux 会停止该程序以及由它启动的程序。在 macOS 和 Linux 上，自行脱离的程序（例如后台服务）可能会继续运行。请勿以这种方式启动服务。
 - **复制结束但没有结果：**\ 再次运行命令之前，请先查看目标路径。
 - **`--ssh` 因 Hub 没有响应而失败：**\ 登录后，命令始终使用该 Hub。如需让某条命令[不通过 Hub 运行](#without-a-hub)，请将 `LEAPMUX_CONTROL_CONFIG_DIR` 设置为一个新的空文件夹。

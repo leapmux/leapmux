@@ -3,7 +3,7 @@ title: "Ejecutar comandos en otra máquina"
 description: "Ejecute un programa en otra máquina y obtenga su salida y su código de salida, copie archivos en ambos sentidos y use una máquina accesible solo por SSH."
 type: docs
 weight: 4
-source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
+source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
 ---
 
 Puede ejecutar un programa en cada una de sus máquinas desde un solo shell. Los comandos de esta página no necesitan ningún puerto abierto ni un inicio de sesión en la otra máquina, porque usan la misma conexión cifrada que la aplicación. Una máquina que ejecuta agentes por usted se llama Worker.
@@ -18,14 +18,15 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 La salida aparece mientras el programa se ejecuta. Cuando el programa finaliza, `leapmux worker exec` termina con el mismo código de salida, de modo que un script falla cuando fallan las pruebas.
 
-- Escriba todas las opciones de `leapmux` antes de `--`. Todo lo que sigue es el programa con sus argumentos.
-- `--dir` acepta la ruta completa de una carpeta del Worker. Sin esta opción, el programa se inicia en la carpeta personal que usted tiene allí.
+- Escriba todas las opciones de `leapmux` antes de `--`. Todo lo que sigue es el programa con sus argumentos. Puede omitir el nombre del Worker para usar el Worker predeterminado.
+- `--dir` acepta una ruta completa en el Worker, o una ruta que empiece por `~/` entre comillas para que el Worker la expanda (`--dir '~/app'`). Sin esta opción, el programa se inicia en la carpeta personal que usted tiene allí.
 - `--timeout 20m` detiene el programa después de 20 minutos, y el comando termina con el código 6. Sin esta opción, no se aplica ningún límite. El valor máximo es de 24 horas.
 - `--env NAME=value` define una variable, y `--stdin` envía su entrada estándar al programa.
 
-LeapMux inicia el programa directamente, sin un shell. Para usar `&&`, una tubería o `*`, inicie usted mismo un shell. Haga lo mismo cuando el Worker no encuentre un programa como `npm`, porque `bash -l` lee el perfil de su cuenta:
+LeapMux inicia el programa directamente, sin un shell. Para usar `&&`, una tubería o `*`, pase `--shell` (o `--shell=<shell>`) con una sola cadena de comando después de `--`. Cuando el Worker no encuentre un programa como `npm`, inicie directamente un shell de inicio de sesión como `bash -lc` para que lea el perfil de su cuenta:
 
 ```sh
+leapmux worker exec name:build-box --dir '~/app' --shell -- 'npm ci && npm test'
 leapmux worker exec name:build-box --dir /srv/app -- bash -lc 'npm ci && npm test'
 ```
 
@@ -114,7 +115,7 @@ Otros comandos, como `tree`, `workspace`, `tab` o `agent open` sin `--wait`, nec
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **La conexión se interrumpe durante `worker exec`:** No puede saber si el programa terminó. Examine la máquina antes de volver a ejecutar un comando que cambie algo. Si LeapMux pierde la conexión justo al principio, el Worker detiene el programa después de 60 segundos.
+- **La conexión se interrumpe durante `worker exec`:** El Worker detiene el programa de inmediato y usted no sabe si el programa terminó. Examine la máquina antes de volver a ejecutar un comando que cambie algo.
 - **Un programa sigue en ejecución después de terminar el comando o después de `Ctrl+C`:** LeapMux detiene el programa y los programas que este inició. En macOS y Linux, un programa que se desvincula por sí mismo, como un servicio en segundo plano, puede seguir en ejecución. No inicie servicios de esta manera.
 - **Una copia termina sin un resultado:** Examine el destino antes de repetir el comando.
 - **`--ssh` falla porque su Hub no responde:** Una vez que usted inicia sesión, el comando siempre usa ese Hub. Para trabajar [sin un Hub](#without-a-hub) en un solo comando, asigne a `LEAPMUX_CONTROL_CONFIG_DIR` una carpeta nueva y vacía.

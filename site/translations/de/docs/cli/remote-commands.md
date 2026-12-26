@@ -3,7 +3,7 @@ title: "Befehle auf einem anderen Rechner ausführen"
 description: "Programme auf einem anderen Rechner ausführen, Ausgabe und Exit-Code erhalten, Dateien kopieren und einen Rechner nutzen, den Sie nur über SSH erreichen."
 type: docs
 weight: 4
-source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
+source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
 ---
 
 Aus einer einzigen Shell können Sie auf jedem Ihrer Rechner ein Programm ausführen. Die Befehle auf dieser Seite benötigen keinen offenen Port und kein Login auf dem anderen Rechner, denn sie nutzen dieselbe verschlüsselte Verbindung wie die App. Ein Rechner, auf dem Agents für Sie laufen, heißt Worker.
@@ -18,14 +18,15 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 Sie sehen die Ausgabe, während das Programm läuft. Sobald das Programm beendet ist, endet `leapmux worker exec` mit demselben Exit-Code. Ein Skript schlägt daher fehl, wenn die Tests fehlschlagen.
 
-- Setzen Sie alle Optionen von `leapmux` vor `--`. Alles danach ist das Programm mit seinen Argumenten.
-- `--dir` erwartet den vollständigen Pfad eines Ordners auf dem Worker. Ohne diese Option startet das Programm dort in Ihrem Home-Verzeichnis.
+- Setzen Sie alle Optionen von `leapmux` vor `--`. Alles danach ist das Programm mit seinen Argumenten. Sie können den Worker-Namen weglassen, um den Standard-Worker zu verwenden.
+- `--dir` erwartet einen vollständigen Pfad auf dem Worker oder einen Pfad, der mit `~/` beginnt und in Anführungszeichen steht, damit der Worker ihn auflöst (`--dir '~/app'`). Ohne diese Option startet das Programm dort in Ihrem Home-Verzeichnis.
 - `--timeout 20m` stoppt das Programm nach 20 Minuten, und der Befehl endet mit Exit-Code 6. Ohne diese Option gibt es kein Zeitlimit. Der Höchstwert beträgt 24 Stunden.
 - `--env NAME=value` setzt eine Variable, und `--stdin` sendet Ihre Standardeingabe an das Programm.
 
-LeapMux startet das Programm direkt, ohne Shell. Um `&&`, eine Pipe oder `*` zu verwenden, starten Sie selbst eine Shell. Gehen Sie genauso vor, wenn der Worker ein Programm wie `npm` nicht findet, denn `bash -l` liest das Shell-Profil Ihres Kontos:
+LeapMux startet das Programm direkt, ohne Shell. Um `&&`, eine Pipe oder `*` zu verwenden, übergeben Sie `--shell` (oder `--shell=<shell>`) mit einer einzelnen Befehlszeichenkette nach `--`. Wenn der Worker ein Programm wie `npm` nicht findet, starten Sie eine Login-Shell wie `bash -lc` direkt, damit sie das Shell-Profil Ihres Kontos liest:
 
 ```sh
+leapmux worker exec name:build-box --dir '~/app' --shell -- 'npm ci && npm test'
 leapmux worker exec name:build-box --dir /srv/app -- bash -lc 'npm ci && npm test'
 ```
 
@@ -114,7 +115,7 @@ Andere Befehle wie `tree`, `workspace`, `tab` oder `agent open` ohne `--wait` be
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
-- **Die Verbindung bricht während `worker exec` ab:** Sie wissen dann nicht, ob das Programm vollständig ausgeführt wurde. Sehen Sie auf dem Rechner nach, bevor Sie einen Befehl erneut ausführen, der etwas ändert. Wenn LeapMux die Verbindung gleich zu Beginn verliert, stoppt der Worker das Programm nach 60 Sekunden.
+- **Die Verbindung bricht während `worker exec` ab:** Der Worker stoppt das Programm sofort, und Sie wissen nicht, ob das Programm vollständig ausgeführt wurde. Sehen Sie auf dem Rechner nach, bevor Sie einen Befehl erneut ausführen, der etwas ändert.
 - **Ein Programm läuft nach dem Ende des Befehls oder nach `Ctrl+C` weiter:** LeapMux stoppt das Programm und die Programme, die von diesem Programm gestartet wurden. Unter macOS und Linux kann ein Programm weiterlaufen, das sich abkoppelt, zum Beispiel ein Hintergrunddienst. Starten Sie Dienste nicht auf diese Weise.
 - **Ein Kopiervorgang endet ohne Ergebnis:** Sehen Sie sich das Ziel an, bevor Sie den Befehl wiederholen.
 - **`--ssh` schlägt fehl, weil Ihr Hub nicht antwortet:** Nach einer Anmeldung verwendet der Befehl immer diesen Hub. Um einen einzelnen Befehl [ohne Hub](#without-a-hub) auszuführen, setzen Sie `LEAPMUX_CONTROL_CONFIG_DIR` auf einen neuen, leeren Ordner.
