@@ -1,8 +1,8 @@
-import { Buffer } from 'node:buffer'
-import { existsSync, readFileSync } from 'node:fs'
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { expectStagedUpload } from '../helpers/controlAttachments'
 import { MCP_FORM_SERVER_NAME } from '../helpers/mcpFormServer'
 import { CODEX_ASYNC_QUESTION_MODEL } from '../helpers/mockAgentEnvironment'
 import { expectTurnEndedAfter } from '../helpers/modelScriptFixture'
@@ -10,6 +10,7 @@ import { chooseQuestionOption, exerciseQuestionAnswer, exerciseQuestionPages, ex
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { currentNativeAgent, nativeModelLastUserText } from '../helpers/nativeScenario'
 import { codexAsyncQuestionToolCall, mcpToolCall } from '../helpers/providerToolCalls'
+import { clearRecordedToasts, expectToastRecorded } from '../helpers/toast'
 import { answerControl, chooseSettingsOption, composerEditor, controlButton, expectNoControlBanner, fillComposer, openPendingQuestions, pendingQuestionsBanner, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 codexTest.describe('agent questions for Codex', () => {
@@ -504,32 +505,23 @@ codexTest('attaches files to an open question without leaking into the normal co
   const opened = await openPendingQuestions(native.page)
   const fileInput = native.page.getByTestId('file-input')
   await expect(fileInput).toBeEnabled()
-  const questionFile = {
-    name: 'question-choice.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('A question attachment.'),
-  }
-  await fileInput.setInputFiles(questionFile)
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toContainText('question-choice.txt')
+  const questionFile = writeAttachmentFixture('text', 'question-choice.txt')
+  await attachFile(native.page, questionFile)
+  await expect(attachmentPills(native.page)).toContainText('question-choice.txt')
 
   // Closing the question restores the normal composer without leaking the question attachment.
   await opened.getByTestId('control-answer-later').click()
   await expectNoControlBanner(native.page)
   await expect(fileInput).toBeEnabled()
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toHaveCount(0)
+  await expect(attachmentPills(native.page)).toHaveCount(0)
 
   // Normal composer keeps its own draft attachments separate from the pending question.
-  const normalFile = {
-    name: 'normal-choice.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('A normal attachment.'),
-  }
-  await fileInput.setInputFiles(normalFile)
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toContainText('normal-choice.txt')
+  await attachFile(native.page, writeAttachmentFixture('text', 'normal-choice.txt'))
+  await expect(attachmentPills(native.page)).toContainText('normal-choice.txt')
 
   // Reopen the question: question-choice.txt returns, and submitting delivers its staged upload path.
   await openPendingQuestions(native.page)
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toContainText('question-choice.txt')
+  await expect(attachmentPills(native.page)).toContainText('question-choice.txt')
   await controlButton(native.page, 'submit').click()
   await expectNoControlBanner(native.page)
 
@@ -538,15 +530,53 @@ codexTest('attaches files to an open question without leaking into the normal co
   const request = await native.modelScript.requestAt(start + 2)
   const userText = nativeModelLastUserText(request)
   expect(userText).toContain(`<${ASYNC_QUESTION_REPLY_TAG}>`)
-  expect(userText).toContain('Attached file (read with your tools):')
-  const match = userText.match(/(\/[^\s"'`<>\\]+\/\.leapmux\/uploads\/[^\s"'`<>\\]+question-choice\.txt)/)
-  expect(match?.[1]).toBeTruthy()
-  expect(existsSync(match![1]!)).toBe(true)
-  expect(readFileSync(match![1]!, 'utf8')).toBe('A question attachment.')
+  expectStagedUpload(userText, questionFile)
 
   // Normal draft attachment survives untouched after the question finishes.
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toContainText('normal-choice.txt')
+  await expect(attachmentPills(native.page)).toContainText('normal-choice.txt')
   await visibleOnly(native.page.getByTestId('attachment-remove')).click()
+})
+
+codexTest('refuses a file that the user picked for the chat when a question opened while the file dialog was open', async ({ native }) => {
+  await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
+  await waitForSettingsIdle(native.page)
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        codexAsyncQuestionToolCall('late-dialog-question', [
+          {
+            title: 'Which color?',
+            options: ['Red', 'Blue'],
+          },
+        ]),
+      ],
+    },
+    { text: 'The question can wait.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Ask about the color.'))
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
+  await expect(pendingQuestionsBanner(native.page)).toBeVisible()
+
+  await native.page.getByTestId('composer-plus-trigger').click()
+  const chooserPromise = native.page.waitForEvent('filechooser')
+  await native.page.getByTestId('composer-attach-file').click()
+  const chooser = await chooserPromise
+  const opened = await openPendingQuestions(native.page)
+  await clearRecordedToasts(native.page)
+  const file = writeAttachmentFixture('text', 'late-choice.txt')
+  await chooser.setFiles(file)
+  await expectToastRecorded(native.page, 'The composer changed while the file dialog was open. Attach the files again.')
+  await expect(attachmentPills(native.page)).toHaveCount(0)
+
+  // The file reached neither draft, and a new selection for the chat works.
+  await opened.getByTestId('control-answer-later').click()
+  await expectNoControlBanner(native.page)
+  await expect(attachmentPills(native.page)).toHaveCount(0)
+  await attachFile(native.page, file)
+  await expect(attachmentPills(native.page)).toContainText('late-choice.txt')
+  await visibleOnly(native.page.getByTestId('attachment-remove')).click()
+  native.modelScript.allowUnconsumed('the question remains unanswered')
 })
 
 codexTest('rejects file attachments while an ineligible elicitation control prompt is active', async ({ native }) => {
@@ -567,7 +597,7 @@ codexTest('rejects file attachments while an ineligible elicitation control prom
 
   await expect(native.page.getByTestId('elicitation-form').filter({ visible: true })).toBeVisible()
   await expect(native.page.getByTestId('file-input')).toBeDisabled()
-  await expect(visibleOnly(native.page.getByTestId('attachment-pill'))).toHaveCount(0)
+  await expect(attachmentPills(native.page)).toHaveCount(0)
 
   await answerControl(native.page, 'deny')
   await native.modelScript.waitForSteps(start + 2)

@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/leapmux/leapmux/util/repopaths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -253,7 +254,7 @@ func TestPDFInputWriteFailure(t *testing.T) {
 			case "blocked":
 				require.NoError(t, os.WriteFile(filepath.Join(root, ".leapmux"), nil, 0o600))
 			case "duplicate":
-				dupBatch, dupErr := PlanUploadBatch(root, []UploadFile{
+				dupBatch, dupErr := uploads.PlanBatch(root, []uploads.File{
 					{Leaf: "001.pdf", Data: []byte{0, 255}},
 					{Leaf: "001.pdf", Data: []byte{1}},
 				})

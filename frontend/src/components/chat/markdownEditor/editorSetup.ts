@@ -193,6 +193,8 @@ export interface EditorSetupOptions {
   draftSaveDebounce: { current: TrailingDebounced | undefined }
   /** Called right after the debounced draft save writes to storage. */
   onDraftSaved?: () => void
+  /** Runs once for each paste or drop whose `data:` images the editor left out. */
+  onImagesLeftOut?: () => void
   /** Getter for the current editor instance. The debounced draft save reads its live document. */
   getEditorInstance: () => Editor | undefined
 }
@@ -222,7 +224,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
   const listDeleteFixPlugin = createListDeleteFixPlugin()
   const codeSpanEscapePlugin = createCodeSpanEscapePlugin()
   const codeSpanCaretPlugin = createCodeSpanCaretPlugin()
-  const markdownPastePlugin = createMarkdownPastePlugin()
+  const markdownPastePlugin = createMarkdownPastePlugin(opts.onImagesLeftOut)
   const linkBoundaryPlugin = createLinkBoundaryPlugin()
   const selectionWrapPlugin = createSelectionWrapPlugin()
   // Synchronous document-change notifier: fires on every doc-changing

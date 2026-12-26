@@ -1,10 +1,10 @@
-import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { claudeTest } from '../claude-fixtures'
-import { attachmentPills } from '../helpers/attachments'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
+import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { enterAndExitPlanMode, enterPlanMode, exitPlanMode } from '../helpers/plan-mode'
 import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
@@ -416,25 +416,10 @@ claudeTest.describe('send feedback button labels', () => {
     await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     const before = (await modelScript.status()).requests.length
-    await page.getByTestId('file-input').setInputFiles({
-      name: 'plan-feedback.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Plan revision notes'),
-    })
+    const source = writeAttachmentFixture('text', 'plan-feedback.txt')
+    await attachFile(page, source)
     await expect(attachmentPills(page)).toContainText('plan-feedback.txt')
-    const ordered = await page.evaluate(() => {
-      const box = [...document.querySelectorAll('[data-testid="composer-box"]')].find(el => (el as HTMLElement).offsetParent !== null)
-      if (!box)
-        return false
-      const b = box.querySelector('[data-testid="control-banner"]')
-      const s = box.querySelector('[data-testid="attachment-strip"]')
-      const e = box.querySelector('[data-testid="composer-editor"]')
-      if (!b || !s || !e)
-        return false
-      return Boolean(b.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
-        && Boolean(s.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)
-    })
-    expect(ordered).toBe(true)
+    await expectAttachmentStripBetweenBannerAndEditor(page)
 
     await expect(planReviewButton(page, 'reject')).toHaveText('Send Feedback')
     await answerPlanReview(page, 'reject')
@@ -443,10 +428,6 @@ claudeTest.describe('send feedback button labels', () => {
 
     const status = await modelScript.status()
     const followupBodies = status.requests.slice(before).map(req => JSON.stringify(req.body)).join('\n')
-    expect(followupBodies).toContain('Attached file (read with your tools):')
-    const match = followupBodies.match(/(\/[^\s"'`<>\\]+\/\.leapmux\/uploads\/[^\s"'`<>\\]+plan-feedback\.txt)/)
-    expect(match?.[1]).toBeTruthy()
-    expect(existsSync(match![1]!)).toBe(true)
-    expect(readFileSync(match![1]!, 'utf8')).toBe('Plan revision notes')
+    expectStagedUpload(followupBodies, source)
   })
 })

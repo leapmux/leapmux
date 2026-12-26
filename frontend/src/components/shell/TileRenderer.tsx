@@ -67,7 +67,6 @@ import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { ChatView } from '~/components/chat/ChatView'
-import { controlRequestAcceptsAttachments } from '~/components/chat/controlResponseHandling'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
 import { pluginFor } from '~/components/chat/providers/registry'
@@ -1433,10 +1432,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             return
           }
           if (isSyntheticOfflineDocumentUrl(prov.sanitizedUrl)) {
-            showWarnToast(
-              'Cannot reopen offline preview',
-              'The originating offline preview tab is closed.',
-            )
+            showWarnToast('Cannot reopen offline preview. The originating offline preview tab is closed.')
             return
           }
           const current = viewerTab()
@@ -1709,7 +1705,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 const existing = view.getBrowserTab(tabId)
                 const targetWorkerId = existing?.workerId
                 if (!existing || !targetWorkerId) {
-                  showWarnToast('Cannot save element crop', 'The originating browser tab is no longer open.')
+                  showWarnToast('Cannot save element crop. The originating browser tab is no longer open.')
                   return
                 }
                 const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
@@ -1980,7 +1976,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         onFocusBrowserTab={(tabId) => {
                           const existing = view.getBrowserTab(tabId)
                           if (!existing) {
-                            showWarnToast('Browser tab is closed', 'The originating browser tab is no longer open.')
+                            showWarnToast('The originating browser tab is no longer open.')
                             return
                           }
                           revealTab(existing)
@@ -2583,10 +2579,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
       void triggerSendRef()?.()
   }
 
-  const [composerAcceptsAttachments, setComposerAcceptsAttachments] = createSignal<boolean | undefined>(undefined)
+  // The mounted composer states whether it accepts files. No composer is mounted for a tab
+  // that is no agent, and for an archived workspace, and then nothing accepts a drop.
+  const [composerAcceptsAttachments, setComposerAcceptsAttachments] = createSignal(false)
 
   const FocusedAgentEditorPanel: Component<{ containerHeight: number }> = (props) => {
-    onCleanup(() => setComposerAcceptsAttachments(undefined))
+    onCleanup(() => setComposerAcceptsAttachments(false))
     const agentId = () => focusedAgentId()!
     const subagentReadOnly = () => isSubagentReadOnly(agentId())
     // The composer's WorkingTreeChip: one call answers both "can these actions
@@ -2914,16 +2912,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     revealArtifactOrigin: (workerId: string, agentId: string, seq: bigint, messageId: string, signal?: AbortSignal) =>
       runManagedArtifactReveal('', workerId, agentId, seq, messageId, signal),
     handleFileDrop,
-    fileDropDisabled: () => {
-      const agentId = focusedAgentId()
-      if (!agentId)
-        return true
-      const panelAccepts = composerAcceptsAttachments()
-      if (panelAccepts !== undefined)
-        return !panelAccepts
-      const shown = controlStore.shownRequest(agentId)
-      return shown !== null && !controlRequestAcceptsAttachments(shown)
-    },
+    fileDropDisabled: () => !composerAcceptsAttachments(),
     requestCloseFloatingWindow,
   }
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 // ValidatePDFFile checks one classified PDF without touching the filesystem.
@@ -25,7 +26,7 @@ func ValidatePDFFile(attachment agent.ClassifiedAttachment) error {
 type PDFInput struct {
 	Content     string
 	Attachments []agent.ClassifiedAttachment
-	batch       UploadBatch
+	batch       uploads.Batch
 }
 
 // HasPDFs reports whether this plan needs a new batch of files.
@@ -46,7 +47,7 @@ func PlanPDFInput(workingDir, content string, attachments []*leapmuxv1.Attachmen
 }
 
 func PlanClassifiedPDFInput(workingDir, content string, classified []agent.ClassifiedAttachment) (PDFInput, error) {
-	var files []UploadFile
+	var files []uploads.File
 	var labels []string
 	var residual []agent.ClassifiedAttachment
 	remaining := contracts.MaxAgentInputItemBytes
@@ -59,8 +60,8 @@ func PlanClassifiedPDFInput(workingDir, content string, classified []agent.Class
 		if err := ValidatePDFFile(att); err != nil {
 			return PDFInput{}, err
 		}
-		files = append(files, UploadFile{Leaf: fmt.Sprintf("%03d.pdf", len(files)+1), Data: att.Data})
-		labels = append(labels, attachmentBaseName(att.Filename, "attachment.pdf"))
+		files = append(files, uploads.File{Leaf: fmt.Sprintf("%03d.pdf", len(files)+1), Data: att.Data})
+		labels = append(labels, uploads.SanitizeBaseName(att.Filename, "attachment.pdf"))
 	}
 	if len(files) == 0 {
 		return PDFInput{Content: content, Attachments: classified}, nil
@@ -69,14 +70,14 @@ func PlanClassifiedPDFInput(workingDir, content string, classified []agent.Class
 	if len(classified) > contracts.MaxAgentInputAttachmentsPerItem || remaining < 0 {
 		return PDFInput{}, fmt.Errorf("attachments including %q exceed the input limit", labels[0])
 	}
-	batch, err := PlanUploadBatch(workingDir, files)
+	batch, err := uploads.PlanBatch(workingDir, files)
 	if err != nil {
 		return PDFInput{}, fmt.Errorf("plan PDF upload for %q: %w", labels[0], err)
 	}
 	return PDFInput{Content: pdfPromptText(content, batch, labels), Attachments: residual, batch: batch}, nil
 }
 
-func pdfPromptText(content string, batch UploadBatch, labels []string) string {
+func pdfPromptText(content string, batch uploads.Batch, labels []string) string {
 	var text strings.Builder
 	if strings.TrimSpace(content) != "" {
 		text.WriteString(content)

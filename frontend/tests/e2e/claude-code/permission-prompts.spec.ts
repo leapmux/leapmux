@@ -4,8 +4,9 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
-import { attachmentPills } from '../helpers/attachments'
+import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { expectAttachmentStripBetweenBannerAndEditor, expectStagedUpload } from '../helpers/controlAttachments'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow, expectSavedRefusalFeedback } from '../helpers/nativePermission'
@@ -201,25 +202,10 @@ claudeTest('refuses a permission prompt with an attached file and delivers its s
   await waitForControlBanner(native.page)
   expect(existsSync(protectedFile)).toBe(false)
 
-  await native.page.getByTestId('file-input').setInputFiles({
-    name: 'perm-evidence.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Permission refusal evidence'),
-  })
+  const source = writeAttachmentFixture('text', 'perm-evidence.txt')
+  await attachFile(native.page, source)
   await expect(attachmentPills(native.page)).toContainText('perm-evidence.txt')
-  const ordered = await native.page.evaluate(() => {
-    const box = [...document.querySelectorAll('[data-testid="composer-box"]')].find(el => (el as HTMLElement).offsetParent !== null)
-    if (!box)
-      return false
-    const b = box.querySelector('[data-testid="control-banner"]')
-    const s = box.querySelector('[data-testid="attachment-strip"]')
-    const e = box.querySelector('[data-testid="composer-editor"]')
-    if (!b || !s || !e)
-      return false
-    return Boolean(b.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
-      && Boolean(s.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)
-  })
-  expect(ordered).toBe(true)
+  await expectAttachmentStripBetweenBannerAndEditor(native.page)
 
   await expect(controlButton(native.page, 'deny')).toHaveText('Send Feedback')
   await answerControl(native.page, 'deny')
@@ -229,9 +215,5 @@ claudeTest('refuses a permission prompt with an attached file and delivers its s
   expect(existsSync(protectedFile)).toBe(false)
 
   const result = nativeToolResult(await native.modelScript.requestAt(start + 1), callId)
-  expect(result).toContain('Attached file (read with your tools):')
-  const match = result.match(/(\/[^\s"'`<>\\]+\/\.leapmux\/uploads\/[^\s"'`<>\\]+perm-evidence\.txt)/)
-  expect(match?.[1]).toBeTruthy()
-  expect(existsSync(match![1]!)).toBe(true)
-  expect(readFileSync(match![1]!, 'utf8')).toBe('Permission refusal evidence')
+  expectStagedUpload(result, source)
 })

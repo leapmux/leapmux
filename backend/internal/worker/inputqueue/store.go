@@ -571,19 +571,8 @@ func (s *Store) prepareNewItem(input NewItem) (NewItem, error) {
 	return input, nil
 }
 
-// enqueue queues input, applies the extra database mutation, and commits both
-// with the snapshot. The receipt reports whether this call added the item
-// and gives its transcript sequence if it already reached the agent.
-// A repeat leaves a queued, delivered, or removed input in place. A removed
-// item stays out of the queue, so the snapshot of such a repeat does not hold
-// it. Until PurgeRemoved deletes the row of a removed item, a retry of the
-// request that queued it cannot queue it again.
-//
-// A repeat is the request that queued the item, so it compares its key with
-// the key that the Worker stored for the item (storedRequest), not with the
-// content that the item holds now. A repeat after someone edited the item
-// therefore still matches, and a request that sends the edited content under
-// the same input id conflicts.
+// preparedNewItem is an admitted and validated input with its request key
+// (inputIdempotencyKey).
 type preparedNewItem struct {
 	item NewItem
 	key  string
@@ -599,6 +588,7 @@ func (s *Store) prepareNewItemForEnqueue(input NewItem) (preparedNewItem, error)
 	return preparedNewItem{item: prepared, key: inputIdempotencyKey(prepared)}, nil
 }
 
+// enqueue prepares input and queues it. See enqueuePrepared.
 func (s *Store) enqueue(ctx context.Context, input NewItem, apply func(*sql.Tx) error) (Snapshot, EnqueueReceipt, error) {
 	prepared, err := s.prepareNewItemForEnqueue(input)
 	if err != nil {
@@ -607,6 +597,19 @@ func (s *Store) enqueue(ctx context.Context, input NewItem, apply func(*sql.Tx) 
 	return s.enqueuePrepared(ctx, prepared, apply)
 }
 
+// enqueuePrepared queues prepared, applies the extra database mutation, and
+// commits both with the snapshot. The receipt reports whether this call added
+// the item and gives its transcript sequence if it already reached the agent.
+// A repeat leaves a queued, delivered, or removed input in place. A removed
+// item stays out of the queue, so the snapshot of such a repeat does not hold
+// it. Until PurgeRemoved deletes the row of a removed item, a retry of the
+// request that queued it cannot queue it again.
+//
+// A repeat is the request that queued the item, so it compares its key with
+// the key that the Worker stored for the item (storedRequest), not with the
+// content that the item holds now. A repeat after someone edited the item
+// therefore still matches, and a request that sends the edited content under
+// the same input id conflicts.
 func (s *Store) enqueuePrepared(ctx context.Context, prepared preparedNewItem, apply func(*sql.Tx) error) (Snapshot, EnqueueReceipt, error) {
 	q, err := s.beginStateTx(ctx, prepared.item.AgentID)
 	if err != nil {

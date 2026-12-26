@@ -20,21 +20,28 @@ export const ChatDropZone: Component<ChatDropZoneProps> = (props) => {
     setIsDragOver(false)
   }
 
+  // A disabled zone cancels the drag too. The browser opens a file that no element
+  // accepts, in place of LeapMux or in a new tab.
   const handleDragEnter = (e: DragEvent) => {
-    if (props.disabled || !hasFiles(e))
+    if (!hasFiles(e))
       return
     e.preventDefault()
+    if (props.disabled)
+      return
     dragCounter++
     if (dragCounter === 1)
       setIsDragOver(true)
   }
 
   const handleDragOver = (e: DragEvent) => {
-    if (props.disabled || !hasFiles(e))
+    if (!hasFiles(e))
       return
     e.preventDefault()
-    if (e.dataTransfer)
-      e.dataTransfer.dropEffect = 'copy'
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = props.disabled
+        ? 'none'
+        : 'copy'
+    }
   }
 
   const handleDragLeave = () => {

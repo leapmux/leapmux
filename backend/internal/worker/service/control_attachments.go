@@ -2,255 +2,152 @@ package service
 
 import (
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/controlprompt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
-type controlAttachmentItem struct {
-	reqInput  agent.ControlRequestInput
-	requestID string
-	prompt    *leapmuxv1.ControlPrompt
-	decision  *leapmuxv1.ControlDecision
+// attachmentSlot is one part of a decision that can carry files: the feedback
+// of a permission or plan decision, or one question answer. text is the field
+// that receives the paths of the files.
+type attachmentSlot struct {
+	text        *string
+	attachments *[]*leapmuxv1.Attachment
 }
 
-type stagedAttachmentSlot struct {
-	itemIndex   int
-	answerIndex int // -1 for permission/plan refusal feedback; >= 0 for QuestionAnswer index
-	start       int
-	count       int
-}
-
-// decisionHasAttachments reports whether decision carries any file attachments.
-func decisionHasAttachments(decision *leapmuxv1.ControlDecision) bool {
+// attachmentSlots returns each part of decision that can carry files. No other
+// function knows which field of a decision holds them.
+func attachmentSlots(decision *leapmuxv1.ControlDecision) []attachmentSlot {
 	switch kind := decision.GetKind().(type) {
 	case *leapmuxv1.ControlDecision_Permission:
-		return len(kind.Permission.GetAttachments()) > 0
+		return []attachmentSlot{{&kind.Permission.Feedback, &kind.Permission.Attachments}}
 	case *leapmuxv1.ControlDecision_Plan:
-		return len(kind.Plan.GetAttachments()) > 0
+		return []attachmentSlot{{&kind.Plan.Feedback, &kind.Plan.Attachments}}
 	case *leapmuxv1.ControlDecision_Question:
+		slots := make([]attachmentSlot, 0, len(kind.Question.GetAnswers()))
 		for _, answer := range kind.Question.GetAnswers() {
-			if len(answer.GetAttachments()) > 0 {
-				return true
-			}
+			slots = append(slots, attachmentSlot{&answer.CustomText, &answer.Attachments})
 		}
-		return false
+		return slots
 	default:
-		return false
-	}
-}
-
-// rawRefusalHasAttachments reports whether a permission or plan decision
-// carries file attachments.
-func rawRefusalHasAttachments(decision *leapmuxv1.ControlDecision) bool {
-	switch kind := decision.GetKind().(type) {
-	case *leapmuxv1.ControlDecision_Permission:
-		return len(kind.Permission.GetAttachments()) > 0
-	case *leapmuxv1.ControlDecision_Plan:
-		return len(kind.Plan.GetAttachments()) > 0
-	default:
-		return false
-	}
-}
-
-// stageControlDecisionAttachments validates and plans upload staging for one
-// control decision without writing to disk. When no attachments are present, it
-// returns decision unchanged with a zero Batch.
-func stageControlDecisionAttachments(
-	workingDir string,
-	reqInput agent.ControlRequestInput,
-	requestID string,
-	prompt *leapmuxv1.ControlPrompt,
-	decision *leapmuxv1.ControlDecision,
-) (*leapmuxv1.ControlDecision, uploads.Batch, error) {
-	staged, batch, err := stageControlGroupAttachments(workingDir, []controlAttachmentItem{{
-		reqInput:  reqInput,
-		requestID: requestID,
-		prompt:    prompt,
-		decision:  decision,
-	}})
-	if err != nil {
-		return nil, uploads.Batch{}, err
-	}
-	return staged[0], batch, nil
-}
-
-// stageControlGroupAttachments validates and plans one shared upload batch
-// across all items in a control answer or grouped question answer without
-// writing to disk.
-func stageControlGroupAttachments(
-	workingDir string,
-	items []controlAttachmentItem,
-) ([]*leapmuxv1.ControlDecision, uploads.Batch, error) {
-	anyAttachments := false
-	for _, item := range items {
-		if decisionHasAttachments(item.decision) {
-			anyAttachments = true
-			break
-		}
-	}
-	if !anyAttachments {
-		decisions := make([]*leapmuxv1.ControlDecision, len(items))
-		for i, item := range items {
-			decisions[i] = item.decision
-		}
-		return decisions, uploads.Batch{}, nil
-	}
-
-	var totalTextBytes int64
-	var allProto []*leapmuxv1.Attachment
-	var allQueue []inputqueue.Attachment
-	var slots []stagedAttachmentSlot
-
-	collectAttachments := func(itemIndex, answerIndex int, text string, attachments []*leapmuxv1.Attachment) error {
-		if strings.ContainsRune(text, '\x00') {
-			return agent.InvalidControlDecision("input text contains a null character")
-		}
-		totalTextBytes += int64(len(text))
-		if len(attachments) == 0 {
-			return nil
-		}
-		start := len(allProto)
-		for _, att := range attachments {
-			if att == nil {
-				return agent.InvalidControlDecision("attachment metadata is invalid")
-			}
-			allProto = append(allProto, att)
-			allQueue = append(allQueue, inputqueue.Attachment{
-				Filename: att.GetFilename(),
-				MimeType: att.GetMimeType(),
-				Data:     att.GetData(),
-			})
-		}
-		slots = append(slots, stagedAttachmentSlot{
-			itemIndex:   itemIndex,
-			answerIndex: answerIndex,
-			start:       start,
-			count:       len(attachments),
-		})
 		return nil
 	}
+}
 
-	// Step 1 & 2: prompt eligibility, null-byte checks, attachment collection.
-	for i, item := range items {
-		if decisionHasAttachments(item.decision) {
-			if controlprompt.AsksSecret(item.prompt) {
-				return nil, uploads.Batch{}, agent.InvalidControlDecision("secret prompts do not accept file attachments")
-			}
-			if item.prompt.GetEditorPurpose() == leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE {
-				return nil, uploads.Batch{}, agent.InvalidControlDecision("this prompt does not accept file attachments")
-			}
+func decisionHasAttachments(decision *leapmuxv1.ControlDecision) bool {
+	return slices.ContainsFunc(attachmentSlots(decision), func(slot attachmentSlot) bool { return len(*slot.attachments) > 0 })
+}
+
+// decisionTexts returns each text that the user wrote in decision.
+func decisionTexts(decision *leapmuxv1.ControlDecision) []string {
+	texts := []string{controlFeedback(decision)}
+	for _, answer := range decision.GetQuestion().GetAnswers() {
+		texts = append(texts, answer.GetCustomText())
+	}
+	return texts
+}
+
+// stageControlAttachments plans one upload batch for the files of every input,
+// and replaces those files with their paths in the decisions. It writes nothing
+// to disk. Without a file, it returns a zero Batch and changes nothing.
+//
+// It changes the decisions in place. The Worker decoded them for this one
+// answer, and a copy would duplicate all of their files, up to 10 MiB. After an
+// error, the caller must discard the decisions.
+//
+// The error is agent.ErrInvalidControlDecision for a decision that the Worker
+// refuses, and any other error for a batch that the Worker cannot plan.
+func stageControlAttachments(workingDir string, inputs []agent.ControlAnswerInput) (uploads.Batch, error) {
+	if !slices.ContainsFunc(inputs, func(input agent.ControlAnswerInput) bool { return decisionHasAttachments(input.Decision) }) {
+		return uploads.Batch{}, nil
+	}
+	var slots []attachmentSlot
+	var attachments []*leapmuxv1.Attachment
+	var textBytes int64
+	for _, input := range inputs {
+		if decisionHasAttachments(input.Decision) && input.Prompt.GetEditorPurpose() == leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE {
+			return uploads.Batch{}, agent.InvalidControlDecision("this prompt does not accept file attachments")
 		}
-		switch kind := item.decision.GetKind().(type) {
-		case *leapmuxv1.ControlDecision_Permission:
-			if err := collectAttachments(i, -1, kind.Permission.GetFeedback(), kind.Permission.GetAttachments()); err != nil {
-				return nil, uploads.Batch{}, err
-			}
-		case *leapmuxv1.ControlDecision_Plan:
-			if err := collectAttachments(i, -1, kind.Plan.GetFeedback(), kind.Plan.GetAttachments()); err != nil {
-				return nil, uploads.Batch{}, err
-			}
-		case *leapmuxv1.ControlDecision_Question:
-			if strings.ContainsRune(kind.Question.GetFeedback(), '\x00') {
-				return nil, uploads.Batch{}, agent.InvalidControlDecision("input text contains a null character")
-			}
-			totalTextBytes += int64(len(kind.Question.GetFeedback()))
-			for j, answer := range kind.Question.GetAnswers() {
-				if err := collectAttachments(i, j, answer.GetCustomText(), answer.GetAttachments()); err != nil {
-					return nil, uploads.Batch{}, err
-				}
-			}
+		for _, text := range decisionTexts(input.Decision) {
+			textBytes += int64(len(text))
+		}
+		for _, slot := range attachmentSlots(input.Decision) {
+			slots = append(slots, slot)
+			attachments = append(attachments, *slot.attachments...)
 		}
 	}
-
-	if err := inputqueue.ValidateAttachments(totalTextBytes, allQueue); err != nil {
-		return nil, uploads.Batch{}, agent.InvalidControlDecision("%s", err.Error())
+	batch, err := planAttachmentBatch(workingDir, textBytes, attachments)
+	if err != nil {
+		return uploads.Batch{}, err
 	}
-
-	// Step 3: validate each raw decision against its prompt before planning any upload.
-	for _, item := range items {
-		if !decisionHasAttachments(item.decision) {
-			continue
-		}
-		input := agent.ControlAnswerInput{
-			Request:   item.reqInput,
-			RequestID: item.requestID,
-			Prompt:    item.prompt,
-			Decision:  item.decision,
-		}
-		switch item.prompt.GetKind().(type) {
-		case *leapmuxv1.ControlPrompt_Question:
-			if _, _, err := agent.QuestionDecisionOf(input); err != nil {
-				return nil, uploads.Batch{}, err
-			}
-		case *leapmuxv1.ControlPrompt_Permission:
-			if _, _, err := agent.PermissionDecisionOf(input); err != nil {
-				return nil, uploads.Batch{}, err
-			}
-		case *leapmuxv1.ControlPrompt_Plan:
-			if _, err := agent.PlanDecisionOf(input); err != nil {
-				return nil, uploads.Batch{}, err
-			}
-		default:
-			return nil, uploads.Batch{}, agent.InvalidControlDecision("this prompt does not accept file attachments")
-		}
+	paths := batch.Paths()
+	for _, slot := range slots {
+		count := len(*slot.attachments)
+		*slot.attachments = nil
+		*slot.text = appendControlAttachmentPaths(*slot.text, paths[:count])
+		paths = paths[count:]
 	}
+	return batch, nil
+}
 
-	// Step 4: classify for naming only and plan one shared upload batch.
-	classified := agent.ClassifyAttachments(allProto)
-	taken := make(map[string]bool, len(classified))
-	files := make([]uploads.File, len(classified))
-	for i, att := range classified {
-		files[i] = uploads.File{
-			Leaf: uploads.FileNameForAttachment(att.Filename, att.MIMEType, att.Kind, taken),
-			Data: att.Data,
-		}
+// planAttachmentBatch checks attachments against the limits of one input, which
+// also holds textBytes of text, and plans a file for each one.
+func planAttachmentBatch(workingDir string, textBytes int64, attachments []*leapmuxv1.Attachment) (uploads.Batch, error) {
+	queued := make([]inputqueue.Attachment, len(attachments))
+	for i, attachment := range attachments {
+		queued[i] = inputqueue.Attachment{Filename: attachment.GetFilename(), MimeType: attachment.GetMimeType(), Data: attachment.GetData()}
+	}
+	if err := inputqueue.ValidateAttachments(textBytes, queued); err != nil {
+		return uploads.Batch{}, agent.InvalidControlDecision("%s", err.Error())
+	}
+	taken := make(map[string]bool, len(attachments))
+	files := make([]uploads.File, 0, len(attachments))
+	// The kind selects the name only. An answer accepts every type of file.
+	for _, attachment := range agent.ClassifyAttachments(attachments) {
+		files = append(files, uploads.File{
+			Leaf: uploads.FileNameForAttachment(attachment.Filename, attachment.MIMEType, attachment.Kind, taken),
+			Data: attachment.Data,
+		})
 	}
 	batch, err := uploads.PlanBatch(workingDir, files)
 	if err != nil {
-		return nil, uploads.Batch{}, fmt.Errorf("plan control attachment upload: %w", err)
+		return uploads.Batch{}, fmt.Errorf("plan control attachment upload: %w", err)
 	}
-	paths := batch.Paths()
+	return batch, nil
+}
 
-	// Step 5 & 6: clone decisions, clear raw attachment bytes, append path blocks,
-	// and check post-expansion text lengths.
-	staged := make([]*leapmuxv1.ControlDecision, len(items))
-	for i, item := range items {
-		staged[i] = proto.CloneOf(item.decision)
-	}
-	for _, slot := range slots {
-		slotPaths := paths[slot.start : slot.start+slot.count]
-		switch kind := staged[slot.itemIndex].GetKind().(type) {
-		case *leapmuxv1.ControlDecision_Permission:
-			kind.Permission.Attachments = nil
-			kind.Permission.Feedback = appendControlAttachmentPaths(kind.Permission.GetFeedback(), slotPaths)
-			if len(kind.Permission.Feedback) > contracts.MaxAgentInputItemBytes {
-				return nil, uploads.Batch{}, agent.InvalidControlDecision("refusal feedback with attachment paths exceeds the %d-byte input limit", contracts.MaxAgentInputItemBytes)
-			}
-		case *leapmuxv1.ControlDecision_Plan:
-			kind.Plan.Attachments = nil
-			kind.Plan.Feedback = appendControlAttachmentPaths(kind.Plan.GetFeedback(), slotPaths)
-			if len(kind.Plan.Feedback) > contracts.MaxAgentInputItemBytes {
-				return nil, uploads.Batch{}, agent.InvalidControlDecision("refusal feedback with attachment paths exceeds the %d-byte input limit", contracts.MaxAgentInputItemBytes)
-			}
-		case *leapmuxv1.ControlDecision_Question:
-			answer := kind.Question.Answers[slot.answerIndex]
-			answer.Attachments = nil
-			answer.CustomText = appendControlAttachmentPaths(answer.GetCustomText(), slotPaths)
-			if len(answer.CustomText) > contracts.MaxAgentInputItemBytes {
-				return nil, uploads.Batch{}, agent.InvalidControlDecision("question answer with attachment paths exceeds the %d-byte input limit", contracts.MaxAgentInputItemBytes)
-			}
+// validateDecisionText checks each text of decision. Call it after
+// stageControlAttachments, so that it also sees the paths of the files.
+func validateDecisionText(decision *leapmuxv1.ControlDecision) error {
+	for _, text := range decisionTexts(decision) {
+		if strings.ContainsRune(text, '\x00') {
+			return agent.InvalidControlDecision("the text of the answer contains a null character")
+		}
+		if len(text) > contracts.MaxAgentInputItemBytes {
+			return agent.InvalidControlDecision("the text of the answer, with the paths of its files, exceeds the %d-byte input limit", contracts.MaxAgentInputItemBytes)
 		}
 	}
+	return nil
+}
 
-	return staged, batch, nil
+// writeControlUploads writes the planned batch and returns the function that
+// removes it again. That function logs a failed removal, because the answer
+// already failed for another reason.
+func writeControlUploads(batch uploads.Batch, attrs ...any) (discard func(), err error) {
+	if err := batch.Write(); err != nil {
+		return nil, fmt.Errorf("write control attachments: %w", err)
+	}
+	return func() {
+		if err := batch.Remove(); err != nil {
+			slog.Warn("remove rolled-back control attachments", append(attrs, "dir", batch.Dir(), "error", err)...)
+		}
+	}, nil
 }
 
 // appendControlAttachmentPaths joins existing text (trimmed with JavaScript
@@ -259,19 +156,6 @@ func appendControlAttachmentPaths(existing string, paths []string) string {
 	if len(paths) == 0 {
 		return existing
 	}
-	var b strings.Builder
-	if trimmed := agent.TrimJavaScriptSpace(existing); trimmed != "" {
-		b.WriteString(trimmed)
-		b.WriteString("\n\n")
-	}
-	if len(paths) == 1 {
-		b.WriteString("Attached file (read with your tools):")
-	} else {
-		b.WriteString("Attached files (read with your tools):")
-	}
-	for _, path := range paths {
-		b.WriteString("\n- ")
-		b.WriteString(path)
-	}
-	return b.String()
+	return uploads.AppendPathList(agent.TrimJavaScriptSpace(existing),
+		"Attached file (read with your tools):", "Attached files (read with your tools):", paths)
 }

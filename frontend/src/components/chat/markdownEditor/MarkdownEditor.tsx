@@ -96,20 +96,6 @@ function testIds(prefix: string) {
 }
 
 /**
- * Identifies the stored draft key. Only one of `key` or
- * (`agentId` + optional `controlRequestId`) needs to be set; if `key` is set
- * it takes precedence.
- */
-export interface MarkdownEditorDraftKey {
-  /** Agent ID for per-tab draft persistence. */
-  agentId?: string
-  /** Full draft key override. When set, takes precedence over agentId/controlRequestId. */
-  key?: string
-  /** When set, drafts are stored under a control-request-specific key instead of the agentId key. */
-  controlRequestId?: string
-}
-
-/**
  * File-attachment hooks the editor itself owns. Both fire from a DOM event on
  * the editor root.
  *
@@ -118,8 +104,12 @@ export interface MarkdownEditorDraftKey {
  * attach button to route, so it exposes no hook for one.
  */
 export interface MarkdownEditorAttachments {
-  /** Called when files are pasted from clipboard. Prevents ProseMirror from inserting inline images. */
-  onPaste?: (files: File[]) => void
+  /**
+   * Called when files are pasted from clipboard. Prevents ProseMirror from inserting inline
+   * images. The files of a desktop clipboard arrive later, so the host must capture its
+   * draft at the call.
+   */
+  onPaste?: (files: File[] | Promise<File[]>) => void
   /** Called when files are dropped onto the editor. Prevents ProseMirror from inserting inline content. */
   onDrop?: (dataTransfer: DataTransfer) => void
 }
@@ -154,7 +144,8 @@ interface MarkdownEditorProps {
    * `TerminalView.tabEditing`.
    */
   suppressAutoFocus?: () => boolean
-  draftKey?: MarkdownEditorDraftKey
+  /** The key that stores the draft. Without it, the editor stores no draft. */
+  draftKey?: string | undefined
   /** Complete per-key metadata hydration before constructing or replacing a document. */
   prepareDraft?: (key: string) => Promise<void>
   draftMetadataRecords?: (key: string) => readonly DraftMetadataRecord[]
@@ -325,17 +316,8 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   // its two-zone row always renders below the text with the separator above it.
   const isExpanded = () => layout.contentExpanded() || props.actions?.layout === 'fullWidth'
 
-  /** Compute the stored draft key, incorporating controlRequestId when present. */
-  const getDraftKey = createMemo(() => {
-    const dk = props.draftKey
-    if (dk?.key)
-      return dk.key
-    if (!dk?.agentId)
-      return undefined
-    return dk.controlRequestId
-      ? `${dk.agentId}-ctrl-${dk.controlRequestId}`
-      : dk.agentId
-  })
+  // A memo, so that a host that states the same key again does not load the document again.
+  const getDraftKey = createMemo(() => props.draftKey)
 
   // The key whose document the editor holds. Undefined before the first effect
   // run, and null when that document has no draft. It moves only when a replace
@@ -777,6 +759,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       onDraftSaved: () => {
         dirtyForUnload = false
       },
+      onImagesLeftOut: () => showWarnToast('The pasted content has embedded images, which were left out'),
       getEditorInstance: () => editorInstance,
     })
 
@@ -957,7 +940,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
 
     // Intercept paste/drop file events before ProseMirror processes them.
     // This keeps files in the attachment flow instead of inserting inline
-    // Base64 images into the editor body, even when attachments are disabled.
+    // Base64 images into the editor body. A host that takes no files now gets a
+    // toast instead, but text on the same clipboard still pastes.
+    const warnFileRefused = () => showWarnToast('Could not attach the file')
     const handlePaste = (e: ClipboardEvent) => {
       const dt = e.clipboardData
       if (!dt)
@@ -965,14 +950,17 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       const action = decidePasteHandling(dt, isTauriApp())
       if (action.kind === 'defer')
         return
+      const onPaste = props.attachments?.onPaste
+      // Office applications put a picture of the copied text beside the text.
+      if (!onPaste && dt.getData('text/plain'))
+        return
       e.preventDefault()
       e.stopPropagation()
-      const onPaste = props.attachments?.onPaste
       if (action.kind === 'forward') {
         if (onPaste)
           onPaste(action.files)
         else
-          showWarnToast('Attachments are not available right now')
+          warnFileRefused()
         return
       }
       // Exhaustiveness guard — a new PasteAction variant must be handled
@@ -982,17 +970,21 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         return
       // WebKitGTK (Tauri on Linux) delivers an entirely empty DataTransfer
       // for image pastes even though the OS clipboard holds a PNG. Bypass
-      // the web layer via the Tauri clipboard plugin.
-      void readClipboardImage().then((file) => {
-        if (file)
-          onPaste([file])
-      })
+      // the web layer via the Tauri clipboard plugin. The host gets the promise
+      // now, while it still shows the draft that the user pasted into.
+      onPaste(readClipboardImage().then(file => file
+        ? [file]
+        : []))
     }
     const handleDrop = (e: DragEvent) => {
       if (e.dataTransfer?.files.length) {
         e.preventDefault()
         e.stopPropagation()
-        props.attachments?.onDrop?.(e.dataTransfer)
+        const onDrop = props.attachments?.onDrop
+        if (onDrop)
+          onDrop(e.dataTransfer)
+        else
+          warnFileRefused()
       }
     }
     editorRef?.addEventListener('paste', handlePaste, true)
@@ -1025,7 +1017,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     draftSaveDebounce.current?.cancel()
     // Save the document on screen under the key that owns it. `prevDraftKey`
     // states that key. `getDraftKey()` does not: during disposal the reactive
-    // getters (props.agentId) may already reflect the NEW focus (e.g. a switch to
+    // getters (props.draftKey) may already reflect the NEW focus (e.g. a switch to
     // a non-agent tab unmounts FocusedAgentEditorPanel, and focusedAgentId() has
     // already changed by cleanup time). A key change whose read has not landed also leaves the
     // OUTGOING document on screen while the props name the incoming key.
@@ -1057,7 +1049,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     (newDraftKeyRaw) => {
       const newDraftKey = newDraftKeyRaw ?? null
       // On first run, just record the initial key.
-      // onMount already loaded the draft for this agentId, so no swap needed.
+      // onMount already loaded the draft for this key, so no swap needed.
       if (prevDraftKey === undefined) {
         prevDraftKey = newDraftKey
         return

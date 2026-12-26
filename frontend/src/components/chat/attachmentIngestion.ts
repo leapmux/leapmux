@@ -1,4 +1,3 @@
-import type { Accessor } from 'solid-js'
 import type { FileAttachment, PendingAttachmentFile } from './attachments'
 import type { AttachmentCapabilities } from './providers/registry'
 import { showWarnToast } from '~/components/common/Toast'
@@ -13,24 +12,37 @@ import {
   nextPastedImageName,
   readFileAsAttachment,
   totalAttachmentSize,
+  trackAttachmentRead,
   validateAttachmentCountAndSize,
 } from './attachments'
 
 export const ATTACHMENT_SIZE_WARNING = `One message accepts at most ${formatBytes(MAX_TOTAL_ATTACHMENT_SIZE)} of text and attachments`
 export const ATTACHMENT_COUNT_WARNING = `One message accepts at most ${MAX_ATTACHMENTS_PER_ITEM} attachments`
 
+/** The user sends while a file is still being read. The send waits for a second press. */
+export const ATTACHMENT_READ_PENDING_WARNING = 'LeapMux still reads an attached file. Send again when the file appears.'
+
+/** Files from a file input, a paste, a drop, or a caller. */
+export type AttachmentFiles = FileList | File[] | PendingAttachmentFile[]
+
+/**
+ * What an ingestion reads and writes. `capture` runs once, when the user adds the files, and
+ * every other member gets that snapshot: the composer can show another draft before the read
+ * ends, and the files still belong to the draft that they were added to.
+ */
 export interface AttachmentIngestionOptions<TSnap extends { key: string }> {
-  attachments: Accessor<FileAttachment[]>
+  /** The attachments that the draft of `snap` holds now. */
+  attachments: (snap: TSnap) => readonly FileAttachment[]
   capture: () => TSnap
+  /** Whether the host still accepts files for the draft of `snap`. */
   owns: (snap: TSnap) => boolean
-  write: (next: FileAttachment[], snap: TSnap) => boolean
+  write: (next: FileAttachment[], snap: TSnap) => void
   capabilities: (snap: TSnap) => AttachmentCapabilities | undefined
   providerLabel: (snap: TSnap) => string
-  textBytes?: () => number
-  /** Count of attachments stored on sibling buckets that share the same per-item limit. */
-  extraCount?: () => number
-  /** Byte size of attachments stored on sibling buckets that share the same per-item limit. */
-  extraBytes?: () => number
+  /** UTF-8 bytes of the text that the same message or answer holds. */
+  textBytes?: (snap: TSnap) => number
+  /** Attachments of the other pages of the same answer. They share its count and size limits. */
+  siblingAttachments?: (snap: TSnap) => readonly FileAttachment[]
 }
 
 /**
@@ -38,22 +50,39 @@ export interface AttachmentIngestionOptions<TSnap extends { key: string }> {
  * pre-launch draft forms: size/count pre-check, pasted-image naming,
  * capability validation, post-await commit re-validation, grouped warning
  * toasts, and DataTransfer drop extraction.
+ *
+ * Each call is a read in progress of its draft (`hasPendingAttachmentReads`) from the
+ * event to the last file. A clear of the draft ends the read, and its files are dropped.
  */
 export function createAttachmentIngestion<TSnap extends { key: string }>(opts: AttachmentIngestionOptions<TSnap>) {
-  const getTextBytes = () => opts.textBytes?.() ?? 0
-  const getExtraCount = () => opts.extraCount?.() ?? 0
-  const getExtraBytes = () => opts.extraBytes?.() ?? 0
+  const getTextBytes = (snap: TSnap) => opts.textBytes?.(snap) ?? 0
+  /** The files that count toward the limits of the message or answer now. */
+  const currentTotals = (snap: TSnap) => {
+    const files = [
+      ...opts.attachments(snap),
+      ...(opts.siblingAttachments?.(snap) ?? []),
+    ]
+    return { count: files.length, size: totalAttachmentSize(files) }
+  }
+
+  /** Runs one ingestion as a read in progress of the draft that the composer shows now. */
+  const ingest = (run: (snap: TSnap, owned: () => boolean) => Promise<number>): Promise<number> => {
+    const snap = opts.capture()
+    if (!opts.owns(snap))
+      return Promise.resolve(0)
+    return trackAttachmentRead(snap.key, isLive => run(snap, () => isLive() && opts.owns(snap)))
+  }
 
   const readFiles = async (
-    files: FileList | File[] | PendingAttachmentFile[],
+    files: AttachmentFiles,
     snap: TSnap,
+    owned: () => boolean,
     options: { isPastedImage?: boolean | undefined, sizeLimitHit?: boolean },
   ): Promise<number> => {
-    if (!opts.owns(snap))
+    if (!owned())
       return 0
-    const initialTextBytes = getTextBytes()
-    let currentSize = totalAttachmentSize(opts.attachments()) + getExtraBytes()
-    let currentCount = opts.attachments().length + getExtraCount()
+    const initialTextBytes = getTextBytes(snap)
+    let totals = currentTotals(snap)
 
     const accepted: FileAttachment[] = []
     const rejectionReasons = new Map<string, number>()
@@ -62,12 +91,12 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
 
     // Read files in sequence to avoid a burst of I/O under the 10 MiB cap.
     for (const item of [...files]) {
-      if (!opts.owns(snap))
+      if (!owned())
         return 0
       const file = item instanceof File
         ? item
         : item.file
-      const limitCheck = validateAttachmentCountAndSize(currentCount, currentSize, file.size, initialTextBytes)
+      const limitCheck = validateAttachmentCountAndSize(totals.count, totals.size, file.size, initialTextBytes)
       if (limitCheck === 'count') {
         countLimitHit = true
         break
@@ -86,13 +115,13 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
         attachment = await readFileAsAttachment(file, filename)
       }
       catch {
-        if (!opts.owns(snap))
+        if (!owned())
           return 0
         const reason = `Could not read attachment "${filename ?? file.name}"`
         rejectionReasons.set(reason, (rejectionReasons.get(reason) ?? 0) + 1)
         continue
       }
-      if (!opts.owns(snap))
+      if (!owned())
         return 0
       const kind = attachment.kind ?? inferAttachmentDetails(attachment.filename, attachment.mimeType, attachment.data).kind
       const caps = opts.capabilities(snap)
@@ -102,21 +131,19 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
         continue
       }
       accepted.push(attachment)
-      currentCount++
-      currentSize += file.size
+      totals.count++
+      totals.size += file.size
     }
 
-    if (!opts.owns(snap))
+    if (!owned())
       return 0
     // Another selection or removal can finish while these files are read.
     // Commit against the current list and check aggregate count and size again.
-    const currentAttachments = opts.attachments()
-    const latestTextBytes = getTextBytes()
-    currentCount = currentAttachments.length + getExtraCount()
-    currentSize = totalAttachmentSize(currentAttachments) + getExtraBytes()
+    const latestTextBytes = getTextBytes(snap)
+    totals = currentTotals(snap)
     const additions: FileAttachment[] = []
     for (const attachment of accepted) {
-      const limitCheck = validateAttachmentCountAndSize(currentCount, currentSize, attachment.size, latestTextBytes)
+      const limitCheck = validateAttachmentCountAndSize(totals.count, totals.size, attachment.size, latestTextBytes)
       if (limitCheck === 'count') {
         countLimitHit = true
         break
@@ -126,14 +153,14 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
         break
       }
       additions.push(attachment)
-      currentCount++
-      currentSize += attachment.size
+      totals.count++
+      totals.size += attachment.size
     }
-    if (additions.length > 0 && !opts.write([
-      ...currentAttachments,
-      ...additions,
-    ], snap)) {
-      return 0
+    if (additions.length > 0) {
+      opts.write([
+        ...opts.attachments(snap),
+        ...additions,
+      ], snap)
     }
 
     for (const [reason, count] of rejectionReasons) {
@@ -149,23 +176,24 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
     return additions.length
   }
 
-  const addFiles = (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) =>
-    readFiles(files, opts.capture(), { isPastedImage })
+  // `files` can be a promise, for a clipboard that delivers its image later. `ingest`
+  // captures the draft before that promise settles, so the image cannot reach another draft.
+  const addFiles = (files: AttachmentFiles | Promise<AttachmentFiles>, isPastedImage?: boolean): Promise<number> =>
+    ingest((snap, owned) => files instanceof Promise
+      ? files.then(resolved => readFiles(resolved, snap, owned, { isPastedImage }))
+      : readFiles(files, snap, owned, { isPastedImage }))
 
-  const addDroppedDataTransfer = async (dataTransfer: DataTransfer): Promise<number> => {
-    const snap = opts.capture()
-    if (!opts.owns(snap))
-      return 0
+  const addDroppedDataTransfer = (dataTransfer: DataTransfer): Promise<number> => ingest(async (snap, owned) => {
     let collected: Awaited<ReturnType<typeof collectDroppedAttachmentFiles>>
     try {
-      collected = await collectDroppedAttachmentFiles(dataTransfer, getTextBytes() + getExtraBytes() + totalAttachmentSize(opts.attachments()))
+      collected = await collectDroppedAttachmentFiles(dataTransfer, getTextBytes(snap) + currentTotals(snap).size)
     }
     catch {
-      if (opts.owns(snap))
+      if (owned())
         showWarnToast('Could not read the dropped files')
       return 0
     }
-    if (!opts.owns(snap))
+    if (!owned())
       return 0
     const { files, sizeLimitHit, failures } = collected
     if (failures.length > 0) {
@@ -176,8 +204,8 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
         ? `: ${paths.join(', ')}`
         : ''}`)
     }
-    return readFiles(files, snap, { sizeLimitHit })
-  }
+    return readFiles(files, snap, owned, { sizeLimitHit })
+  })
 
   return { addFiles, addDroppedDataTransfer }
 }

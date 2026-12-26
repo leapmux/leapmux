@@ -3,9 +3,11 @@ import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { getAttachments, setAttachments } from '~/components/chat/attachments'
 import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
-import { createControlStore, pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
+import { controlDraftKey, createControlStore, pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
+import { testAttachment } from '~/test-support/attachments'
 import { testControlRequest } from '~/test-support/controlRequests'
 
 // claimToken defaults to a per-requestId token (so a re-add of the SAME id models a reconnect replay of
@@ -983,5 +985,93 @@ describe('shownQuestionGroup', () => {
 
     expect(shownQuestionGroup([blocking, q1], true)).toEqual([])
     expect(shownQuestionGroup([faulted, q1], true)).toEqual([])
+  })
+})
+
+describe('controlDraftKey', () => {
+  it.each([
+    { label: 'a request without a page', request: { requestId: 'r1', claimToken: 'tok' }, page: undefined, key: 'agent-1-ctrl-r1:tok' },
+    // Page 0 is a page: a test of its truth value would drop the suffix.
+    { label: 'page 0 of a question', request: { requestId: 'r1', claimToken: 'tok' }, page: 0, key: 'agent-1-ctrl-r1:tok-q-0' },
+    { label: 'page 2 of a question', request: { requestId: 'r1', claimToken: 'tok' }, page: 2, key: 'agent-1-ctrl-r1:tok-q-2' },
+    { label: 'a request without a claim token', request: { requestId: 'r1' }, page: 1, key: 'agent-1-ctrl-r1-q-1' },
+  ])('gives $label its own key', ({ request, page, key }) => {
+    expect(controlDraftKey('agent-1', request, page)).toBe(key)
+  })
+})
+
+describe('createControlStore attached files', () => {
+  const AGENT = 'agent-1'
+  const file = testAttachment({ filename: 'evidence.png', mimeType: 'image/png' })
+  /** Every bucket that belongs to the request `r1` or to something beside it. */
+  const buckets = {
+    r1: 'agent-1-ctrl-r1:tok-r1',
+    r1Page: 'agent-1-ctrl-r1:tok-r1-q-0',
+    // More pages than the prompt states now: the prompt of an open request can change.
+    r1LatePage: 'agent-1-ctrl-r1:tok-r1-q-7',
+    // The instance `r1:tok-r1` is a prefix of the instance `r1:tok-r10`.
+    longerToken: 'agent-1-ctrl-r1:tok-r10',
+    otherAgent: 'agent-2-ctrl-r1:tok-r1',
+    chat: 'agent-1',
+  }
+
+  function storeWithRequest() {
+    const store = createControlStore()
+    store.addRequest(AGENT, makeRequest('r1', AGENT))
+    for (const key of Object.values(buckets))
+      setAttachments(key, [file])
+    return store
+  }
+
+  function expectOnlyR1Forgotten() {
+    for (const key of [buckets.r1, buckets.r1Page, buckets.r1LatePage])
+      expect(getAttachments(key), key).toEqual([])
+    for (const key of [buckets.longerToken, buckets.otherAgent, buckets.chat])
+      expect(getAttachments(key), key).toEqual([file])
+  }
+
+  it.each<{ label: string, retire: (store: ReturnType<typeof createControlStore>) => void }>([
+    {
+      label: 'the agent cancels it',
+      retire: store => store.cancelRequest(AGENT, { requestId: 'r1', claimToken: 'tok-r1', responseState: ControlResponseState.CANCELED }),
+    },
+    { label: 'the user answers it', retire: store => store.removeRequest(AGENT, 'r1', 'tok-r1') },
+    { label: 'a snapshot of the Worker omits it', retire: store => store.reconcileAgentControls(AGENT, []) },
+    { label: 'the provider stops', retire: store => store.clearProviderRequests(AGENT) },
+    { label: 'the tab of the agent closes', retire: store => store.clearAgent(AGENT) },
+    {
+      label: 'the transcript shows its delivered answer',
+      retire: (store) => {
+        store.setResponseState(store.getRequests(AGENT)[0]!, ControlResponseState.DELIVERED)
+        expect(getAttachments(buckets.r1)).toEqual([file])
+        store.retireDeliveredRequest(AGENT, 'r1', 'tok-r1')
+      },
+    },
+  ])('forgets the files of a request when $label', ({ retire }) => {
+    const store = storeWithRequest()
+    retire(store)
+    expect(store.getRequests(AGENT)).toEqual([])
+    expectOnlyR1Forgotten()
+  })
+
+  it('keeps the files of a request that a new snapshot of the Worker still holds', () => {
+    const store = createControlStore()
+    store.reconcileAgentControls(AGENT, [wireControl({ requestId: 'r1', claimToken: 'tok-r1' }), wireControl({ requestId: 'r2', claimToken: 'tok-r2' })])
+    setAttachments('agent-1-ctrl-r1:tok-r1', [file])
+    setAttachments('agent-1-ctrl-r2:tok-r2', [file])
+    store.reconcileAgentControls(AGENT, [wireControl({ requestId: 'r1', claimToken: 'tok-r1' })])
+    expect(getAttachments('agent-1-ctrl-r1:tok-r1')).toEqual([file])
+    expect(getAttachments('agent-1-ctrl-r2:tok-r2')).toEqual([])
+  })
+
+  it('forgets the files of the answered instance only when the agent asks again with the same ID', () => {
+    const store = createControlStore()
+    store.addRequest(AGENT, makeRequest('r1', AGENT, { n: 1 }, 'first'))
+    store.addRequest(AGENT, makeRequest('r1', AGENT, { n: 2 }, 'second'))
+    setAttachments('agent-1-ctrl-r1:first', [file])
+    setAttachments('agent-1-ctrl-r1:second', [file])
+    store.removeRequest(AGENT, 'r1', 'first')
+    expect(getAttachments('agent-1-ctrl-r1:first')).toEqual([])
+    expect(getAttachments('agent-1-ctrl-r1:second')).toEqual([file])
   })
 })

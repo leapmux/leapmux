@@ -2,6 +2,7 @@ import type { ControlPayloadFault, ControlPrompt } from '~/components/chat/model
 import type { ControlEditorRole } from '~/components/chat/model/controlPromptWire'
 import type { AgentControlCancelRequest, AgentControlRequest, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createStore, produce } from 'solid-js/store'
+import { clearAttachments, clearAttachmentsWithPrefix, controlDraftKeyPrefix } from '~/components/chat/attachments'
 import { controlPayloadIsObject } from '~/components/chat/model/controlPrompt'
 import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire } from '~/components/chat/model/controlPromptWire'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -62,6 +63,28 @@ export function requestInstanceId(request: Pick<ControlRequest, 'requestId' | 'c
   return request.claimToken
     ? `${request.requestId}:${request.claimToken}`
     : request.requestId
+}
+
+/**
+ * The key that stores the draft of an answer to `request`: its editor text and its files.
+ * A question has one draft for each `page`, and any other prompt has one draft.
+ *
+ * The key holds the request INSTANCE, so a re-ask that reuses the ID opens an empty editor,
+ * and not the text that the user typed for the instance that went away.
+ */
+export function controlDraftKey(agentId: string, request: Pick<ControlRequest, 'requestId' | 'claimToken'>, page?: number): string {
+  const key = `${controlDraftKeyPrefix(agentId)}${requestInstanceId(request)}`
+  return page === undefined
+    ? key
+    : `${key}-q-${page}`
+}
+
+/** Forgets the files that the user attached to the answer of one request, on every page. */
+function forgetAnswerAttachments(agentId: string, request: ControlRequest): void {
+  const key = controlDraftKey(agentId, request)
+  clearAttachments(key)
+  // The page suffix is necessary: the instance `r1` is also a prefix of the instance `r10`.
+  clearAttachmentsWithPrefix(`${key}-q-`)
 }
 
 /**
@@ -239,15 +262,14 @@ export function createControlStore() {
 
   function removeRequest(agentId: string, requestId: string, claimToken: string | undefined, responseState: ControlResponseState) {
     let removed: ControlRequest | undefined
-    setState(produce((s) => {
+    retireRequests(agentId, () => setState(produce((s) => {
       const list = s.pendingByAgent[agentId]
       const index = list?.findIndex(request => request.requestId === requestId && (request.claimToken ?? '') === (claimToken ?? '')) ?? -1
       if (index < 0 || !list)
         return
       removed = list[index]
       list.splice(index, 1)
-    }))
-    closeQuestionsWithoutOne(agentId)
+    })))
     if (removed || claimToken) {
       const key = removalKey(agentId, requestId, claimToken, removed
         ? canonicalJSON(removed.payload)
@@ -255,6 +277,27 @@ export function createControlStore() {
       if (removedInstances.get(key) !== ControlResponseState.COMPLETED)
         rememberRemoval(key, responseState)
     }
+  }
+
+  /**
+   * Runs `write`, which can drop requests of `agentId`, and then ends what belonged to each
+   * request that left: the files that the user attached to its answer, and the open
+   * questions of the agent when none waits any more.
+   *
+   * Every write that can drop a request goes through this. A request ends in many ways, such
+   * as an answer from another window, an interrupt, or the end of the process, and the
+   * composer takes part in only one of them.
+   */
+  function retireRequests(agentId: string, write: () => void) {
+    // A copy, because `write` can change the list in place.
+    const before = [...(state.pendingByAgent[agentId] ?? [])]
+    write()
+    const remaining = new Set((state.pendingByAgent[agentId] ?? []).map(requestInstanceId))
+    for (const request of before) {
+      if (!remaining.has(requestInstanceId(request)))
+        forgetAnswerAttachments(agentId, request)
+    }
+    closeQuestionsWithoutOne(agentId)
   }
 
   /**
@@ -362,7 +405,7 @@ export function createControlStore() {
       }
 
       const now = Date.now()
-      setState(produce((s) => {
+      retireRequests(agentId, () => setState(produce((s) => {
         const prevList = s.pendingByAgent[agentId]
         if (activeWire.size === 0) {
           if (prevList !== undefined)
@@ -463,8 +506,7 @@ export function createControlStore() {
           return
         }
         s.pendingByAgent[agentId] = nextList
-      }))
-      closeQuestionsWithoutOne(agentId)
+      })))
     },
 
     /**
@@ -516,8 +558,7 @@ export function createControlStore() {
     clearProviderRequests(agentId: string) {
       // A delivered request can still need recording, and a non-blocking
       // question belongs to the conversation: both outlive their provider.
-      setState('pendingByAgent', agentId, (state.pendingByAgent[agentId] ?? []).filter(request => request.responseState === ControlResponseState.DELIVERED || request.nonBlocking))
-      closeQuestionsWithoutOne(agentId)
+      retireRequests(agentId, () => setState('pendingByAgent', agentId, (state.pendingByAgent[agentId] ?? []).filter(request => request.responseState === ControlResponseState.DELIVERED || request.nonBlocking)))
     },
 
     getRequests(agentId: string): ControlRequest[] {
@@ -548,10 +589,9 @@ export function createControlStore() {
     },
 
     clearAgent(agentId: string) {
-      setState(produce((s) => {
+      retireRequests(agentId, () => setState(produce((s) => {
         delete s.pendingByAgent[agentId]
-      }))
-      closeQuestionsWithoutOne(agentId)
+      })))
     },
 
     clearAll() {

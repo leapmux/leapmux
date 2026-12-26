@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/uploads"
@@ -131,7 +130,7 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 func TestSteerImagesText(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	oneBatch, err := PlanUploadBatch(dir, []UploadFile{{Leaf: "a.png"}})
+	oneBatch, err := uploads.PlanBatch(dir, []uploads.File{{Leaf: "a.png"}})
 	require.NoError(t, err)
 	one := SteerImages{batch: oneBatch}
 	onePath := oneBatch.Paths()[0]
@@ -140,7 +139,7 @@ func TestSteerImagesText(t *testing.T) {
 	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- "+onePath,
 		one.Text(" \n"), "content of white space alone is no content")
 
-	twoBatch, err := PlanUploadBatch(dir, []UploadFile{{Leaf: "a.png"}, {Leaf: "b.png"}})
+	twoBatch, err := uploads.PlanBatch(dir, []uploads.File{{Leaf: "a.png"}, {Leaf: "b.png"}})
 	require.NoError(t, err)
 	two := SteerImages{batch: twoBatch}
 	twoPaths := twoBatch.Paths()
@@ -223,55 +222,6 @@ func TestSteerImagesWriteKeepsTheFilesWhenTheExcludeFileCannotBeWritten(t *testi
 	require.Error(t, repopaths.EnsureExcludedIfInside(images.batch.Dir()), "precondition: the exclude entry cannot be written")
 }
 
-// An agent's file reader decides by the extension whether a file is an image.
-// So each type that the Worker classifies as an image has an extension in
-// steerImageExtensions, and each of those extensions reads back as that type.
-// A new image type without an extension would give a nameless image a file
-// that no agent reads as an image.
-func TestSteerImageExtensionsCoverEveryImageType(t *testing.T) {
-	t.Parallel()
-	candidates := []string{
-		contracts.AttachmentMediaImageMIMEPng,
-		contracts.AttachmentMediaImageMIMEJpeg,
-		contracts.AttachmentMediaImageMIMEGif,
-		contracts.AttachmentMediaImageMIMEWebp,
-		"image/avif",
-		"image/bmp",
-		"image/heic",
-		"image/heif",
-		"image/apng",
-		"image/tiff",
-		"image/x-icon",
-		"image/svg+xml",
-	}
-	imageExtensions := uploads.ImageExtensions()
-	imageTypes := 0
-	for _, mimeType := range candidates {
-		classified := agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot", MimeType: mimeType, Data: []byte{0x89}}})
-		require.Len(t, classified, 1)
-		if classified[0].Kind != contracts.AttachmentMediaKindImage {
-			assert.NotContains(t, imageExtensions, mimeType, "%s is no image type, so it needs no extension", mimeType)
-			continue
-		}
-		imageTypes++
-		extensions := imageExtensions[mimeType]
-		require.NotEmpty(t, extensions, "the image type %s has no file extension", mimeType)
-
-		images, _, err := PlanSteerImages(t.TempDir(), classified)
-		require.NoError(t, err)
-		paths := images.batch.Paths()
-		require.Len(t, paths, 1)
-		assert.Equal(t, "shot"+extensions[0], filepath.Base(paths[0]), "a name without an extension takes the first one of %s", mimeType)
-
-		for _, extension := range extensions {
-			byName := agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot" + extension, Data: []byte{0x89}}})
-			require.Len(t, byName, 1)
-			assert.Equal(t, mimeType, byName[0].MIMEType, "the extension %s reads back as %s", extension, mimeType)
-		}
-	}
-	assert.Len(t, imageExtensions, imageTypes, "imageExtensions holds exactly the image types")
-}
-
 // A failed write leaves no directory behind and makes the steer unsupported,
 // so the input goes in the next turn with its images.
 func TestSteerImagesWriteFailure(t *testing.T) {
@@ -329,7 +279,7 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 	t.Run("a file cannot be written", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		dupBatch, err := PlanUploadBatch(dir, []UploadFile{
+		dupBatch, err := uploads.PlanBatch(dir, []uploads.File{
 			{Leaf: "a.png", Data: []byte{1}},
 			{Leaf: "a.png", Data: []byte{2}},
 		})

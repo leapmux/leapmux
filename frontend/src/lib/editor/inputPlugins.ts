@@ -3,6 +3,7 @@ import type { EditorState } from '@milkdown/prose/state'
 import type { PluginRefs } from './keyboardPlugins'
 
 import { parserCtx, schemaCtx, serializerCtx } from '@milkdown/core'
+import { isTextOnlySlice } from '@milkdown/prose'
 import { DOMParser, DOMSerializer, Fragment, Slice } from '@milkdown/prose/model'
 import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
@@ -134,30 +135,21 @@ const LEADING_BR_RE = /^<br \/>\n/
 const TRAILING_BR_RE = /\n<br \/>$/
 const FENCED_CODE_BLOCK_RE = /^```[^\n]*\n([\s\S]*?)```$/gm
 const TRAILING_NEWLINE_RE = /\n$/
-const INLINE_BACKTICK_RE = /``([^`].*?)``|`([^`]+)`/g
+/** A text that is one code span. Code can hold backticks of its own, so a part of the text never counts. */
+const WHOLE_CODE_SPAN_RE = /^(?:``([^`].*?)``|`([^`\n]+)`)$/
 
 /**
- * Strip code delimiters (fenced code blocks, inline backticks, surrounding `<br />` tags)
- * from pasted text so that raw content can be inserted into code contexts.
+ * Strip the code delimiters from pasted text so that raw content can be inserted into code
+ * contexts: the fences of code blocks, the backticks of one code span that is the whole
+ * text, and surrounding `<br />` tags.
  */
 function stripCodeDelimiters(text: string): string {
-  let result = text
-
-  // Strip leading <br />\n and trailing \n<br />
-  result = result.replace(LEADING_BR_RE, '').replace(TRAILING_BR_RE, '')
-
-  // Strip fenced code blocks: ```lang\n...\n``` -> content between fences
-  // Handle multiple fences by replacing each pair
-  result = result.replace(FENCED_CODE_BLOCK_RE, '$1')
-  // Trim trailing newline left by fence stripping
-  if (result !== text) {
-    result = result.replace(TRAILING_NEWLINE_RE, '')
-  }
-
-  // Strip inline backtick pairs: `content` -> content (including double-backtick syntax)
-  result = result.replace(INLINE_BACKTICK_RE, (_m, g1, g2) => g1 ?? g2)
-
-  return result
+  const inner = text.replace(LEADING_BR_RE, '').replace(TRAILING_BR_RE, '')
+  const unfenced = inner.replace(FENCED_CODE_BLOCK_RE, '$1')
+  return unfenced === inner
+    ? inner.replace(WHOLE_CODE_SPAN_RE, (_m, double, single) => double ?? single)
+    // The newline before the closing fence belongs to the fence.
+    : unfenced.replace(TRAILING_NEWLINE_RE, '')
 }
 
 /**
@@ -185,76 +177,108 @@ function copiedText(slice: Slice, state: EditorState, serialize: (document: Node
     : ''
 }
 
-function isDataUrlImage(node: Node): boolean {
-  if (node.type.name !== 'image')
-    return false
-  const src = node.attrs.src
-  return typeof src === 'string' && src.trimStart().toLowerCase().startsWith('data:')
+const DATA_URL_RE = /^\s*data:/i
+
+/** An `<img>` tag in the raw HTML of a Markdown text, and the start of a `data:` address in such a tag. */
+const IMAGE_TAG_RE = /<img\s(?:[^<>"']|"[^"]*"|'[^']*')*>/gi
+const DATA_IMAGE_ADDRESS_RE = /\ssrc\s*=["'\s]*data:/i
+
+/** The node without its `data:` images, or null when nothing of the node remains. */
+function withoutDataImages(node: Node): Node | null {
+  if (node.type.name === 'image' && DATA_URL_RE.test(node.attrs.src as string))
+    return null
+  if (node.type.name === 'html') {
+    const source = node.attrs.value as string
+    const value = source.replace(IMAGE_TAG_RE, tag => DATA_IMAGE_ADDRESS_RE.test(tag)
+      ? ''
+      : tag)
+    if (value === source)
+      return node
+    return value.trim() === ''
+      ? null
+      : node.type.create({ value }, null, node.marks)
+  }
+  const content = contentWithoutDataImages(node.content)
+  return content === node.content
+    ? node
+    : node.copy(content)
 }
 
-function stripDataUrlImagesFromFragment(fragment: Fragment): Fragment {
-  let changed = false
+function contentWithoutDataImages(content: Fragment): Fragment {
   const kept: Node[] = []
-  fragment.forEach((child) => {
-    if (isDataUrlImage(child)) {
-      changed = true
-      return
-    }
-    if (child.childCount > 0) {
-      const stripped = stripDataUrlImagesFromFragment(child.content)
-      if (stripped !== child.content) {
-        changed = true
-        kept.push(child.copy(stripped))
-        return
-      }
-    }
-    kept.push(child)
+  let changed = false
+  content.forEach((child) => {
+    const next = withoutDataImages(child)
+    changed ||= next !== child
+    if (next)
+      kept.push(next)
   })
-  return changed ? Fragment.fromArray(kept) : fragment
+  return changed
+    ? Fragment.fromArray(kept)
+    : content
+}
+
+/** Whether the content holds more than empty blocks. */
+function showsContent(content: Fragment): boolean {
+  let shows = false
+  content.descendants((node) => {
+    shows ||= node.isLeaf
+    return !shows
+  })
+  return shows
+}
+
+/** The language of a text that VS Code copied. Another application states none. */
+function vscodeLanguage(clipboardData: DataTransfer): string | undefined {
+  try {
+    const { mode } = JSON.parse(clipboardData.getData('vscode-editor-data')) as { mode?: unknown }
+    return typeof mode === 'string'
+      ? mode
+      : undefined
+  }
+  catch {
+    return undefined
+  }
 }
 
 /**
- * Remove inline `data:` image nodes from a ProseMirror slice while preserving
- * non-`data:` image URLs and all surrounding text and formatting.
+ * Paste plain text as Markdown, and leave the `data:` images out of each paste and drop.
+ *
+ * Milkdown's clipboard plugin reads the plain text only when `text/html` is empty, but
+ * many apps put HTML in the clipboard even for a plain text. This plugin reads the plain
+ * text also when it holds Markdown syntax. It leaves HTML without such a text, and code
+ * from VS Code, to the clipboard plugin.
+ *
+ * The agent would receive a `data:` image as Base64 text. Code keeps such a text, and so
+ * does a document that the application loads, such as a draft or a queued message, because
+ * an edit must not remove what somebody else wrote.
+ *
+ * `onImagesLeftOut` runs once for each paste or drop that had such an image.
  */
-function stripDataUrlImages(slice: Slice): Slice {
-  const content = stripDataUrlImagesFromFragment(slice.content)
-  return content === slice.content
-    ? slice
-    : new Slice(content, slice.openStart, slice.openEnd)
-}
-
-/**
- * Override paste to always parse plain text as markdown.
- * Milkdown's clipboard plugin only uses its markdown parser when
- * `text/html` is empty, but many apps put HTML in the clipboard
- * even for plain-text content, bypassing the markdown path.
- * This plugin always tries the markdown parser first when the plain
- * text contains markdown block-level syntax, and strips inline `data:`
- * images across pasted HTML, Markdown, and plugin transactions.
- */
-export function createMarkdownPastePlugin() {
+export function createMarkdownPastePlugin(onImagesLeftOut?: () => void) {
   return $prose((ctx) => {
     const schema = ctx.get(schemaCtx)
+
+    // One paste can pass here twice, first with its HTML and then with its plain text.
+    let noticeQueued = false
+    const leaveOutDataImages = (content: Fragment): Fragment => {
+      const kept = contentWithoutDataImages(content)
+      if (kept === content)
+        return content
+      if (!noticeQueued) {
+        noticeQueued = true
+        queueMicrotask(() => {
+          noticeQueued = false
+          onImagesLeftOut?.()
+        })
+      }
+      return showsContent(kept)
+        ? kept
+        : Fragment.empty
+    }
+
     return new Plugin({
       key: new PluginKey('markdown-paste'),
-      appendTransaction(transactions, _oldState, newState) {
-        if (!transactions.some(tr => tr.docChanged))
-          return null
-        const ranges: Array<{ from: number, to: number }> = []
-        newState.doc.descendants((node, pos) => {
-          if (isDataUrlImage(node))
-            ranges.push({ from: pos, to: pos + node.nodeSize })
-        })
-        if (ranges.length === 0)
-          return null
-        const tr = newState.tr
-        for (let i = ranges.length - 1; i >= 0; i--) {
-          const range = ranges[i]!
-          tr.delete(range.from, range.to)
-        }
-        return tr
-      },
       props: {
         // Override milkdown's clipboardTextSerializer so that inline marks
         // (bold, italic, etc.) are preserved as markdown in text/plain.
@@ -262,8 +286,18 @@ export function createMarkdownPastePlugin() {
         // text" even when they have marks, stripping formatting.
         clipboardTextSerializer: (slice, view) =>
           copiedText(slice, view.state, ctx.get(serializerCtx)),
-        transformPasted: slice => stripDataUrlImages(slice),
-        handlePaste: (view, event) => {
+        transformPasted: (slice, view) => {
+          // A drag inside the editor moves the content of the document, also a loaded image.
+          if (view.dragging)
+            return slice
+          const content = leaveOutDataImages(slice.content)
+          if (content === slice.content)
+            return slice
+          return content.size === 0
+            ? Slice.empty
+            : new Slice(content, slice.openStart, slice.openEnd)
+        },
+        handlePaste: (view, event, slice) => {
           const { clipboardData } = event
           if (!clipboardData)
             return false
@@ -278,41 +312,50 @@ export function createMarkdownPastePlugin() {
           const codeMarkType = schema.marks.inlineCode
           const inInlineCode = codeMarkType
             && ((view.state.storedMarks ?? $from.marks()).some(m => m.type === codeMarkType))
-          if (inCodeBlock || inInlineCode) {
-            const plain = clipboardData.getData('text/plain')
-            if (!plain)
-              return false
-            const stripped = stripCodeDelimiters(plain)
-            if (stripped === plain)
-              return false
-            event.preventDefault()
-            view.dispatch(view.state.tr.insertText(stripped))
-            return true
-          }
-
           const text = clipboardData.getData('text/plain')
-          if (!text)
+          if (text && (inCodeBlock || inInlineCode)) {
+            const stripped = stripCodeDelimiters(text)
+            if (stripped !== text) {
+              event.preventDefault()
+              view.dispatch(view.state.tr.insertText(stripped))
+              return true
+            }
+          }
+          // The content of a code block is text, so nothing below applies to it.
+          if (inCodeBlock)
             return false
 
-          if (!hasMarkdownSyntax(text))
+          const html = clipboardData.getData('text/html')
+          const language = vscodeLanguage(clipboardData)
+          const isProse = language === 'markdown' || language === 'plaintext'
+          // The clipboard plugin makes a code block of it.
+          if (text && language && !isProse)
             return false
 
-          try {
-            const parser = ctx.get(parserCtx)
-            const slice = parser(text)
-            if (!slice || typeof slice === 'string')
+          if (text && (!html || isProse || hasMarkdownSyntax(text))) {
+            try {
+              const document = ctx.get(parserCtx)(text)
+              if (!document || typeof document === 'string')
+                return false
+              const content = leaveOutDataImages(document.content)
+              if (content.size === 0)
+                return true
+
+              const dom = DOMSerializer.fromSchema(schema).serializeFragment(content)
+              const parsedSlice = DOMParser.fromSchema(schema).parseSlice(dom)
+              const plainNode = isTextOnlySlice(parsedSlice)
+              view.dispatch(plainNode
+                ? view.state.tr.replaceSelectionWith(plainNode, true)
+                : view.state.tr.replaceSelection(parsedSlice))
+              return true
+            }
+            catch {
               return false
-
-            const dom = DOMSerializer.fromSchema(schema).serializeFragment(slice.content)
-            const domParser = DOMParser.fromSchema(schema)
-            const parsedSlice = stripDataUrlImages(domParser.parseSlice(dom))
-
-            view.dispatch(view.state.tr.replaceSelection(parsedSlice))
-            return true
+            }
           }
-          catch {
-            return false
-          }
+
+          // The clipboard plugin would insert nothing, and still delete the selected text.
+          return html !== '' && slice.size === 0
         },
       },
     })

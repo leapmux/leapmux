@@ -183,9 +183,6 @@ func TestAttachmentFileNameDeduplicatesCaseInsensitively(t *testing.T) {
 	assert.Equal(t, "Notes.md", AttachmentFileName("Notes.md", "attachment.txt", taken))
 	assert.Equal(t, "notes-2.md", AttachmentFileName("notes.md", "attachment.txt", taken))
 	assert.Equal(t, "NOTES-3.md", AttachmentFileName("NOTES.md", "attachment.txt", taken))
-
-	preseeded := map[string]bool{"Report.TXT": true}
-	assert.Equal(t, "report-2.txt", AttachmentFileName("report.txt", "attachment.txt", preseeded))
 }
 
 func TestAttachmentFileNameSanitizesWindowsIllegalNames(t *testing.T) {

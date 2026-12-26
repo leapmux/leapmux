@@ -104,28 +104,31 @@ describe('ChatDropZone', () => {
     expect(queryByText('Drop files to attach')).toBeFalsy()
   })
 
-  it('does not show the overlay while disabled', () => {
-    const { container, queryByText } = render(() => (
-      <ChatDropZone disabled>
-        <div data-testid="inner">child</div>
-      </ChatDropZone>
-    ))
-
-    const inner = container.querySelector('[data-testid="inner"]') as HTMLElement
-    dispatchDragEvent(inner, 'dragenter', fakeDataTransfer())
-    expect(queryByText('Drop files to attach')).toBeFalsy()
-  })
-
-  it('does not invoke onDrop while disabled even when files are present', () => {
+  // The browser opens a file that no element accepts, in place of LeapMux or in a new tab.
+  it.each(['dragenter', 'dragover', 'drop'])('cancels a %s of a file while disabled, and accepts nothing', (type) => {
     const onDrop = vi.fn()
-    const { container } = render(() => (
+    const { getByTestId, queryByText } = render(() => (
       <ChatDropZone disabled onDrop={onDrop}>
         <div data-testid="inner">child</div>
       </ChatDropZone>
     ))
+    const dataTransfer = fakeDataTransfer()
+    const event = dispatchDragEvent(getByTestId('inner'), type, dataTransfer)
 
-    const inner = container.querySelector('[data-testid="inner"]') as HTMLElement
-    dispatchDragEvent(inner, 'drop', fakeDataTransfer())
+    expect(event.defaultPrevented).toBe(true)
+    if (type === 'dragover')
+      expect(dataTransfer.dropEffect).toBe('none')
+    expect(queryByText('Drop files to attach')).toBeNull()
     expect(onDrop).not.toHaveBeenCalled()
+  })
+
+  it('leaves a drag without a file to the elements inside', () => {
+    const { getByTestId } = render(() => (
+      <ChatDropZone>
+        <div data-testid="inner">child</div>
+      </ChatDropZone>
+    ))
+    const text = { ...fakeDataTransfer([]), types: ['text/plain'] }
+    expect(dispatchDragEvent(getByTestId('inner'), 'dragover', text).defaultPrevented).toBe(false)
   })
 })

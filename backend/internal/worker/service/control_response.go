@@ -407,14 +407,16 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err != nil {
 		return err
 	}
-	if err := chosen.uploadBatch.Write(); err != nil {
-		return fmt.Errorf("write control attachments: %w", err)
+	discardUploads, err := writeControlUploads(chosen.uploadBatch, "agent_id", agentID, "request_id", requestID)
+	if err != nil {
+		return err
 	}
-	removeUploadBatch := func() {
-		if removeErr := chosen.uploadBatch.Remove(); removeErr != nil {
-			slog.Warn("remove rolled-back control attachments", "agent_id", agentID, "request_id", requestID, "dir", chosen.uploadBatch.Dir(), "error", removeErr)
+	keepUploads := false
+	defer func() {
+		if !keepUploads {
+			discardUploads()
 		}
-	}
+	}()
 
 	candidateDeliveryID := id.Generate()
 	unregisterDelivery := svc.registerActiveControlDelivery(candidateDeliveryID, chosen.originClientID)
@@ -433,11 +435,9 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		Decision:             storedDecision,
 	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID)
 	if err != nil {
-		removeUploadBatch()
 		return fmt.Errorf("reserve the control response: %w", err)
 	}
 	if deliveryID == "" {
-		removeUploadBatch()
 		answer, err := readAnswer()
 		if errors.Is(err, sql.ErrNoRows) {
 			latest, lookupErr := svc.loadControlResponseRequestMetadata(agentID, requestID)
@@ -456,12 +456,13 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	}
 
 	svc.publishAgentControls(bgCtx(), dbAgent.ID)
+	// Set this before the delivery and not after it. The agent can hold the paths
+	// already when the send panics, and the claim then stays pending.
+	keepUploads = true
 	if err := svc.deliverControlOperation(deliveryID, func() error {
 		return svc.executeControlResponse(agentID, dbAgent, plan)
 	}); err != nil {
-		if !errors.Is(err, agent.ErrDeliveryUncertain) {
-			removeUploadBatch()
-		}
+		keepUploads = errors.Is(err, agent.ErrDeliveryUncertain)
 		return err
 	}
 	answer, err := readAnswer()

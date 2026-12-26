@@ -23,7 +23,8 @@ var (
 
 // BeforeUploadReturnsForTest registers change to run once an upload targeting
 // dir has written its files and before Write returns. Call the returned cleanup
-// function when the test finishes. Safe for parallel tests using distinct dirs.
+// function when the test finishes. A second call of the cleanup function does
+// nothing. Safe for parallel tests using distinct dirs.
 func BeforeUploadReturnsForTest(dir string, change func()) func() {
 	key := uploadHookKey(dir)
 	uploadReturnHooksMu.Lock()
@@ -36,7 +37,7 @@ func BeforeUploadReturnsForTest(dir string, change func()) func() {
 		uploadReturnHooksCount.Add(1)
 	}
 	uploadReturnHooksMu.Unlock()
-	return func() {
+	return sync.OnceFunc(func() {
 		uploadReturnHooksMu.Lock()
 		if hadPrevious {
 			uploadReturnHooks[key] = previous
@@ -45,7 +46,7 @@ func BeforeUploadReturnsForTest(dir string, change func()) func() {
 			uploadReturnHooksCount.Add(-1)
 		}
 		uploadReturnHooksMu.Unlock()
-	}
+	})
 }
 
 func uploadHookKey(dir string) string {
@@ -79,111 +80,179 @@ type File struct {
 }
 
 // Batch chooses paths under .leapmux/uploads before native input preparation
-// and owns no open handles until Write or Remove runs.
+// and owns no open handles until Write or Remove runs. Only PlanBatch makes a
+// batch that is not empty.
 type Batch struct {
 	root     string
 	rootInfo os.FileInfo
-	dir      string
+	// segments is the path of the batch directory below root, one directory for
+	// each element.
+	segments []string
 	files    []File
 }
 
-// Dir returns the planned batch directory path.
-func (b Batch) Dir() string { return b.dir }
+// Dir returns the planned batch directory path, or "" for a zero-value Batch.
+func (b Batch) Dir() string { return filepath.Join(b.root, filepath.Join(b.segments...)) }
 
 // Paths returns the planned destination path for each file in order.
 func (b Batch) Paths() []string {
+	dir := b.Dir()
 	paths := make([]string, len(b.files))
 	for i, file := range b.files {
-		paths[i] = filepath.Join(b.dir, file.Leaf)
+		paths[i] = filepath.Join(dir, file.Leaf)
 	}
 	return paths
 }
 
 // Write creates the planned batch directory and files under the verified
-// workspace root, rolling back the batch directory on any failure.
-func (b Batch) Write() error { return b.writeUploadFiles() }
+// workspace root, rolling back the batch directory on any failure. A successful
+// Write releases the file contents, so call it only once.
+func (b Batch) Write() (err error) {
+	if len(b.files) == 0 {
+		return nil
+	}
+	root, err := b.openRoot()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+	parent, err := b.openParent(root, true)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, parent.Close()) }()
+	batchLeaf := b.leaf()
+	if err := parent.Mkdir(batchLeaf, 0o700); err != nil {
+		return fmt.Errorf("create upload directory %q: %w", batchLeaf, err)
+	}
+	batchHandle, err := openRealDirectory(parent, batchLeaf)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, rollbackUpload(parent, &batchHandle, batchLeaf))
+			return
+		}
+		err = batchHandle.Close()
+	}()
+	if err != nil {
+		return err
+	}
+	for _, file := range b.files {
+		if writeErr := writeNewFile(batchHandle, file); writeErr != nil {
+			return fmt.Errorf("write upload %q: %w", file.Leaf, writeErr)
+		}
+	}
+	if err := verifyUploadRoot(b.root, b.rootInfo); err != nil {
+		return err
+	}
+	dir := b.Dir()
+	if err := repopaths.EnsureExcludedIfInside(dir); err != nil {
+		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.", "dir", dir, "error", err)
+	}
+	runBeforeUploadReturnHook(b.root)
+	// Waiting for the Git lock can leave time for a checkout move.
+	if err := verifyUploadRoot(b.root, b.rootInfo); err != nil {
+		return err
+	}
+	// Every copy of b shares files, so this releases the contents for each copy.
+	for i := range b.files {
+		b.files[i].Data = nil
+	}
+	return nil
+}
 
 // Remove deletes the planned batch directory under the verified workspace root.
 // It returns nil for a zero-value Batch or an already-absent batch directory,
 // and refuses to delete if the root identity changed or any path segment is not
 // a real directory.
 func (b Batch) Remove() (err error) {
-	if len(b.files) == 0 && (b.dir == "" || b.root == "") {
+	if len(b.segments) == 0 {
 		return nil
 	}
-	if b.dir == "" || b.root == "" || filepath.Clean(b.dir) != b.dir {
-		return fmt.Errorf("invalid upload directory %q under %q", b.dir, b.root)
+	root, err := b.openRoot()
+	if err != nil {
+		return err
 	}
-	relative, err := filepath.Rel(b.root, b.dir)
-	if err != nil || !filepath.IsLocal(relative) || relative == "." {
-		return fmt.Errorf("invalid upload directory %q under %q", b.dir, b.root)
+	defer func() { err = errors.Join(err, root.Close()) }()
+	parent, err := b.openParent(root, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	parts := strings.Split(relative, string(filepath.Separator))
-	if len(parts) < 3 || parts[len(parts)-2] != repopaths.CategoryUploads {
-		return fmt.Errorf("invalid upload directory %q under %q", b.dir, b.root)
+	if err != nil {
+		return err
 	}
-	for _, part := range parts {
-		if !validUploadSegment(part) {
-			return fmt.Errorf("invalid upload directory %q under %q", b.dir, b.root)
-		}
+	defer func() { err = errors.Join(err, parent.Close()) }()
+	err = requireRealDirectory(parent, b.leaf())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if b.rootInfo == nil {
-		return fmt.Errorf("upload root identity missing for %q", b.root)
+	if err != nil {
+		return err
 	}
+	return parent.RemoveAll(b.leaf())
+}
+
+func (b Batch) leaf() string { return b.segments[len(b.segments)-1] }
+
+// openRoot opens the workspace root, and refuses a directory that replaced the
+// one that PlanBatch saw.
+func (b Batch) openRoot() (*os.Root, error) {
 	root, err := os.OpenRoot(b.root)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var handles []*os.Root
-	defer func() {
-		for _, handle := range slices.Backward(handles) {
-			if handle != nil {
-				err = errors.Join(err, handle.Close())
-			}
-		}
-		err = errors.Join(err, root.Close())
-	}()
 	current, err := root.Stat(".")
+	if err == nil && !os.SameFile(b.rootInfo, current) {
+		err = fmt.Errorf("upload root identity changed for %q", b.root)
+	}
+	if err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	return root, nil
+}
+
+// openParent opens the directory that holds the batch directory. When create is
+// true, it makes each directory that is absent. It refuses a path segment that
+// is not a real directory.
+func (b Batch) openParent(root *os.Root, create bool) (*os.Root, error) {
+	parent := root
+	for _, segment := range b.segments[:len(b.segments)-1] {
+		var err error
+		if create {
+			err = parent.Mkdir(segment, 0o700)
+		}
+		var child *os.Root
+		if err == nil || errors.Is(err, os.ErrExist) {
+			child, err = openRealDirectory(parent, segment)
+		}
+		if parent != root {
+			err = errors.Join(err, parent.Close())
+		}
+		if err != nil {
+			return nil, fmt.Errorf("open upload directory %q: %w", segment, err)
+		}
+		parent = child
+	}
+	return parent, nil
+}
+
+func openRealDirectory(parent *os.Root, leaf string) (*os.Root, error) {
+	if err := requireRealDirectory(parent, leaf); err != nil {
+		return nil, err
+	}
+	return parent.OpenRoot(leaf)
+}
+
+// requireRealDirectory refuses a leaf that is a symbolic link or not a
+// directory, because os.Root follows a link that stays inside the root.
+func requireRealDirectory(parent *os.Root, leaf string) error {
+	info, err := parent.Lstat(leaf)
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(b.rootInfo, current) {
-		return fmt.Errorf("upload root identity changed for %q", b.root)
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("upload directory %q must be a directory without a symbolic link", leaf)
 	}
-	parent := root
-	for _, part := range parts[:len(parts)-1] {
-		checked, statErr := parent.Lstat(part)
-		if statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) {
-				return nil
-			}
-			return fmt.Errorf("stat upload directory %q: %w", part, statErr)
-		}
-		if !checked.IsDir() || checked.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("upload directory %q must be a directory without a symbolic link", part)
-		}
-		child, openErr := parent.OpenRoot(part)
-		if openErr != nil {
-			if errors.Is(openErr, os.ErrNotExist) {
-				return nil
-			}
-			return fmt.Errorf("open upload directory %q: %w", part, openErr)
-		}
-		handles = append(handles, child)
-		parent = child
-	}
-	batchLeaf := parts[len(parts)-1]
-	checked, statErr := parent.Lstat(batchLeaf)
-	if statErr != nil {
-		if errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("stat upload directory %q: %w", batchLeaf, statErr)
-	}
-	if !checked.IsDir() || checked.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("upload directory %q must be a directory without a symbolic link", batchLeaf)
-	}
-	return parent.RemoveAll(batchLeaf)
+	return nil
 }
 
 func validUploadSegment(segment string) bool {
@@ -214,87 +283,10 @@ func PlanBatch(workingDir string, files []File) (Batch, error) {
 	return Batch{
 		root:     root,
 		rootInfo: info,
-		dir:      filepath.Join(base, repopaths.CategoryUploads, id.Short()),
-		files:    files,
+		segments: []string{filepath.Base(base), repopaths.CategoryUploads, id.Short()},
+		// Write clears the contents, and it must not change the slice of the caller.
+		files: slices.Clone(files),
 	}, nil
-}
-
-func createUploadDirectory(parent *os.Root, leaf string, exclusive bool) (*os.Root, error) {
-	err := parent.Mkdir(leaf, 0o700)
-	if err != nil && (exclusive || !errors.Is(err, os.ErrExist)) {
-		return nil, err
-	}
-	checked, err := parent.Lstat(leaf)
-	if err != nil {
-		return nil, err
-	}
-	if !checked.IsDir() || checked.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("upload directory %q must be a directory without a symbolic link", leaf)
-	}
-	return parent.OpenRoot(leaf)
-}
-
-func (b Batch) writeUploadFiles() (err error) {
-	if len(b.files) == 0 {
-		return nil
-	}
-	relative, err := filepath.Rel(b.root, b.dir)
-	if err != nil || !filepath.IsLocal(relative) || relative == "." {
-		return fmt.Errorf("invalid upload directory %q under %q", b.dir, b.root)
-	}
-	root, err := os.OpenRoot(b.root)
-	if err != nil {
-		return err
-	}
-	var handles []*os.Root
-	defer func() {
-		for _, handle := range slices.Backward(handles) {
-			if handle != nil {
-				err = errors.Join(err, handle.Close())
-			}
-		}
-		err = errors.Join(err, root.Close())
-	}()
-	current, err := root.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(b.rootInfo, current) {
-		return fmt.Errorf("upload root identity changed for %q", b.root)
-	}
-	parts := strings.Split(relative, string(filepath.Separator))
-	parent := root
-	for i, part := range parts {
-		child, openErr := createUploadDirectory(parent, part, i == len(parts)-1)
-		if openErr != nil {
-			return fmt.Errorf("open upload directory %q: %w", part, openErr)
-		}
-		handles = append(handles, child)
-		if i < len(parts)-1 {
-			parent = child
-		}
-	}
-	batchLeaf := parts[len(parts)-1]
-	batchHandle := &handles[len(handles)-1]
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, rollbackUpload(parent, batchHandle, batchLeaf))
-		}
-	}()
-	for _, file := range b.files {
-		if writeErr := writeNewFile(*batchHandle, file); writeErr != nil {
-			return fmt.Errorf("write upload %q: %w", file.Leaf, writeErr)
-		}
-	}
-	if err := verifyUploadRoot(b.root, b.rootInfo); err != nil {
-		return err
-	}
-	if err := repopaths.EnsureExcludedIfInside(b.dir); err != nil {
-		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.", "dir", b.dir, "error", err)
-	}
-	runBeforeUploadReturnHook(b.root)
-	// Waiting for the Git lock can leave time for a checkout move.
-	return verifyUploadRoot(b.root, b.rootInfo)
 }
 
 func writeNewFile(dir *os.Root, file File) error {
@@ -327,4 +319,30 @@ func rollbackUpload(parent *os.Root, batchHandle **os.Root, batchLeaf string) er
 		*batchHandle = nil
 	}
 	return errors.Join(err, parent.RemoveAll(batchLeaf))
+}
+
+// AppendPathList returns content followed by a list of paths for an agent to
+// read: the heading one for one path, or many for several, and then one line
+// for each path. It returns content unchanged when paths is empty. It drops
+// content of white space alone, and otherwise keeps content byte for byte before
+// the list, so a slash command at the start stays at the start.
+func AppendPathList(content, one, many string, paths []string) string {
+	if len(paths) == 0 {
+		return content
+	}
+	var b strings.Builder
+	if strings.TrimSpace(content) != "" {
+		b.WriteString(content)
+		b.WriteString("\n\n")
+	}
+	if len(paths) == 1 {
+		b.WriteString(one)
+	} else {
+		b.WriteString(many)
+	}
+	for _, path := range paths {
+		b.WriteString("\n- ")
+		b.WriteString(path)
+	}
+	return b.String()
 }

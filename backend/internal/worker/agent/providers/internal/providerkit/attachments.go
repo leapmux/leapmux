@@ -117,10 +117,6 @@ func AttachmentFileName(filename, fallback string, taken map[string]bool) string
 	return uploads.UniqueFileName(filename, fallback, taken)
 }
 
-func attachmentBaseName(filename, fallback string) string {
-	return uploads.SanitizeBaseName(filename, fallback)
-}
-
 // attachedFileAttribute escapes an attribute value of the attached-file
 // element. It escapes the markup characters, so the value cannot end the
 // attribute or the tag. It also escapes the line breaks and the tab, so the

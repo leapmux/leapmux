@@ -1948,6 +1948,25 @@ describe('useAgentOperations', () => {
         }
       })
     })
+
+    // The Worker checks an answer before it stores or sends anything. The request still
+    // waits, so the user can remove a file or shorten the text, and answer again.
+    it('keeps the request answerable when the Worker refuses the answer as invalid', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const pending = request('r1', 'claim')
+          controlStore.addRequest('a1', { ...pending, responseState: ControlResponseState.READY })
+          const refusal = new ChannelError('rpc', 'question 1 takes at most 500 characters', { code: Code.InvalidArgument })
+          vi.mocked(workerAgent.answerControl).mockRejectedValueOnce(refusal)
+          await expect(ops.handleControlAnswer(pending, allow)).rejects.toBe(refusal)
+          expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.READY)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
   })
 
   describe('handleControlAnswerGroup', () => {
@@ -2011,6 +2030,39 @@ describe('useAgentOperations', () => {
             }),
           )
           expect(controlStore.getRequests('a1')).toEqual([])
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it.each([
+      {
+        label: 'keeps every question answerable when the Worker refuses the answers as invalid',
+        failure: new ChannelError('rpc', 'the files of one answer are too large', { code: Code.InvalidArgument }),
+        state: ControlResponseState.READY,
+      },
+      {
+        label: 'clears the state of every question when the connection fails',
+        failure: new ChannelError('transport', 'disconnected'),
+        state: ControlResponseState.UNSPECIFIED,
+      },
+      {
+        label: 'clears the state of every question when the Worker fails for another reason',
+        failure: new ChannelError('rpc', 'the database is locked', { code: Code.Internal }),
+        state: ControlResponseState.UNSPECIFIED,
+      },
+    ])('$label', async ({ failure, state }) => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const questions = [pendingQuestion('q1', 'tok-1'), pendingQuestion('q2', 'tok-2')]
+          for (const question of questions)
+            controlStore.addRequest('a1', { ...question, responseState: ControlResponseState.READY })
+          vi.mocked(workerAgent.answerControlGroup).mockRejectedValueOnce(failure)
+          await expect(ops.handleControlAnswerGroup(questions.map(question => ({ request: question, decision })))).rejects.toBe(failure)
+          expect(controlStore.getRequests('a1').map(item => item.responseState)).toEqual([state, state])
         }
         finally {
           dispose()

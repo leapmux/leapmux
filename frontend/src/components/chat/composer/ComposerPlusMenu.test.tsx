@@ -681,7 +681,7 @@ describe('ComposerPlusMenu', () => {
     expect(onToggleSteerOnSend).toHaveBeenCalledOnce()
   })
 
-  it('disables attach during a control request, and says why', () => {
+  it('disables attach while a control request takes no attachment, and says why', () => {
     renderMenu({ canAttach: false })
 
     const attach = screen.getByTestId('composer-attach-file')
@@ -741,8 +741,8 @@ describe('ComposerPlusMenu', () => {
   })
 
   it('prefers the disabled reason over the control-request reason', () => {
-    // A disabled composer during a control request is still disabled; the
-    // narrower "unavailable during a control request" would understate it.
+    // A disabled composer stays disabled during a control request. The narrower
+    // reason, "Answer the agent before you attach a file.", would understate it.
     renderMenu({ canAttach: false, disabledReason: 'No input here.' })
 
     expect(reasonOf(screen.getByTestId('composer-attach-file')))

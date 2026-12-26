@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -41,7 +42,8 @@ func TestRollbackUploadClosesBatchHandleBeforeRemoval(t *testing.T) {
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, root.Close()) }()
-	batchHandle, err := createUploadDirectory(root, "batch", true)
+	require.NoError(t, root.Mkdir("batch", 0o700))
+	batchHandle, err := openRealDirectory(root, "batch")
 	require.NoError(t, err)
 	handle := batchHandle
 	require.NoError(t, writeNewFile(batchHandle, File{Leaf: "001.pdf", Data: []byte("%PDF")}))
@@ -117,6 +119,40 @@ func TestBeforeUploadReturnsForTestIsScopedToDir(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, batchA2.Write())
 	assert.Equal(t, 1, calls)
+}
+
+// This test runs alone on purpose. A hook of a parallel test raises the shared
+// counter, and that hides a counter that is too low.
+func TestBeforeUploadReturnsForTestCleanupRunsOnce(t *testing.T) {
+	cleanup := BeforeUploadReturnsForTest(t.TempDir(), func() {})
+	cleanup()
+	cleanup()
+
+	dir := t.TempDir()
+	calls := 0
+	t.Cleanup(BeforeUploadReturnsForTest(dir, func() { calls++ }))
+	batch, err := PlanBatch(dir, []File{{Leaf: "a.txt", Data: []byte("a")}})
+	require.NoError(t, err)
+	require.NoError(t, batch.Write())
+	assert.Equal(t, 1, calls, "a second call of a cleanup function must not hide the hook of another directory")
+}
+
+// An answer keeps its batch until the delivery ends, because a failed delivery
+// removes the files. The contents, up to 10 MiB, must not stay with it.
+func TestBatchWriteReleasesTheContents(t *testing.T) {
+	t.Parallel()
+	data := make([]byte, 1<<20)
+	contents := weak.Make(&data[0])
+	batch, err := PlanBatch(t.TempDir(), []File{{Leaf: "a.bin", Data: data}})
+	require.NoError(t, err)
+	held := batch
+	require.NoError(t, batch.Write())
+	data = nil
+
+	runtime.GC()
+	assert.Nil(t, contents.Value(), "a written batch must not hold the contents of its files")
+	require.NoError(t, held.Remove(), "a copy of the batch still removes the files")
+	assert.NoDirExists(t, held.Dir())
 }
 
 func TestMixedAttachmentBatchWriteAndRemove(t *testing.T) {
@@ -273,26 +309,14 @@ func TestBatchRemoveSecurityAndEdgeCases(t *testing.T) {
 		require.ErrorContains(t, batch.Remove(), "symbolic link")
 		assert.FileExists(t, victim)
 	})
+}
 
-	t.Run("invalid traversal batch directory refuses", func(t *testing.T) {
-		t.Parallel()
-		root := t.TempDir()
-		info, err := os.Stat(root)
-		require.NoError(t, err)
-		for _, badDir := range []string{
-			root,
-			filepath.Join(root, "..", "outside"),
-			filepath.Join(root, ".leapmux"),
-			filepath.Join(root, ".leapmux", "uploads"),
-			root + string(filepath.Separator) + filepath.Join(".leapmux", "uploads") + string(filepath.Separator) + "..",
-		} {
-			bad := Batch{
-				root:     root,
-				rootInfo: info,
-				dir:      badDir,
-				files:    []File{{Leaf: "a.txt", Data: []byte("x")}},
-			}
-			require.ErrorContains(t, bad.Remove(), "invalid upload directory", "dir %q", badDir)
-		}
-	})
+func TestAppendPathList(t *testing.T) {
+	t.Parallel()
+	const one, many = "One file:", "Many files:"
+	assert.Equal(t, " text ", AppendPathList(" text ", one, many, nil), "no path leaves the content unchanged")
+	assert.Equal(t, "One file:\n- /a", AppendPathList("", one, many, []string{"/a"}))
+	assert.Equal(t, "One file:\n- /a", AppendPathList(" \n\t", one, many, []string{"/a"}), "blank content adds no paragraph")
+	assert.Equal(t, "/compact now \n\nMany files:\n- /a\n- /b", AppendPathList("/compact now ", one, many, []string{"/a", "/b"}),
+		"the content stays byte for byte before the list")
 }

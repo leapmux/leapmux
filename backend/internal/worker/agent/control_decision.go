@@ -80,12 +80,12 @@ func checkQuestionAnswer(n int, question *leapmuxv1.ControlQuestion, answer *lea
 			return InvalidControlDecision("question %d chooses %q twice", n, value)
 		}
 	}
-	typed := TrimJavaScriptSpace(answer.GetCustomText()) != "" || len(answer.GetAttachments()) > 0
+	typed := TrimJavaScriptSpace(answer.GetCustomText()) != ""
 	if typed && question.AllowCustomText != nil && !question.GetAllowCustomText() {
 		return InvalidControlDecision("question %d takes its options only", n)
 	}
 	if typed && len(selected) > 0 && !question.GetMultiSelect() {
-		return InvalidControlDecision("question %d takes one answer: an option or typed text, not both", n)
+		return InvalidControlDecision("question %d takes one answer: an option, or typed text and files, not both", n)
 	}
 	switch {
 	case len(selected) > 0:
@@ -155,8 +155,8 @@ func PlanDecisionOf(input ControlAnswerInput) (*leapmuxv1.PlanDecision, error) {
 		}
 		refuses = effect == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_REFUSE
 	}
-	if (decision.GetFeedback() != "" || len(decision.GetAttachments()) > 0) && !refuses {
-		return nil, InvalidControlDecision("feedback says what to change in a refused plan, and this decision does not refuse it")
+	if decision.GetFeedback() != "" && !refuses {
+		return nil, InvalidControlDecision("feedback and files say what to change in a refused plan, and this decision does not refuse it")
 	}
 	if !decision.GetApprove() && (decision.GetPermissionMode() != "" || decision.GetClearContext()) {
 		return nil, InvalidControlDecision("a permission mode and a fresh context apply to an approval only")

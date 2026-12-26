@@ -12,7 +12,7 @@ import * as styles from '../ControlRequestBanner.css'
 import { MarkdownText } from '../MarkdownText'
 import { CollapsibleList } from './CollapsibleList'
 import { actionButtonClass, ControlActionRow } from './ControlActionRow'
-import { typedWithOptions } from './controlDecision'
+import { selectedOptions, typedWithOptions } from './controlDecision'
 import { QuestionOptionItem } from './QuestionOptionItem'
 import { questionOptionValue } from './types'
 
@@ -27,7 +27,7 @@ function toggleSelection(state: ControlAnswerState, qIdx: number, value: string,
         return prev
       return { ...prev, [qIdx]: '' }
     })
-    state.clearPageAttachments?.(qIdx)
+    state.clearPageAttachments(qIdx)
   }
   state.setSelections((prev) => {
     const current = prev[qIdx] ?? []
@@ -51,8 +51,11 @@ function toggleSelection(state: ControlAnswerState, qIdx: number, value: string,
   }
 }
 
-function isSelected(state: ControlAnswerState, qIdx: number, value: string) {
-  return (state.selections()[qIdx] ?? []).includes(value)
+/** Save the typed text of `page`. It replaces the chosen option, where one answer cannot hold both. */
+function saveCustomText(state: ControlAnswerState, question: ControlQuestion | undefined, page: number, text: string) {
+  state.setCustomTexts(prev => ({ ...prev, [page]: text }))
+  if (text.trim() && !typedWithOptions(question))
+    state.setSelections(prev => ({ ...prev, [page]: [] }))
 }
 
 /** Whether `count` chosen options satisfy the question's native selection counts. */
@@ -89,7 +92,7 @@ export function selectionCountPhrase(question: ControlQuestion): string | null {
 
 /** An answer needs content unless the provider accepts an explicit empty answer. */
 function isPageAnsweredWithOption(state: ControlAnswerState, qIdx: number, question?: ControlQuestion): boolean {
-  const sel = state.selections()[qIdx] ?? []
+  const sel = selectedOptions(state, question, qIdx)
   // A selection outside the native counts is not an answer, whatever text or
   // attachment sits beside it: custom input is a NOTE on the selection, and
   // cannot complete a partial selection. A selection within the counts is
@@ -97,7 +100,7 @@ function isPageAnsweredWithOption(state: ControlAnswerState, qIdx: number, quest
   if (sel.length > 0)
     return selectionWithinLimits(question, sel.length)
   const customText = state.customTexts()[qIdx]?.trim()
-  const hasAttachments = (state.pageAttachments?.(qIdx).length ?? 0) > 0
+  const hasAttachments = state.pageAttachments(qIdx).length > 0
   if ((customText || hasAttachments) && question?.allowCustomText !== false)
     return true
   return question?.allowEmpty === true
@@ -169,13 +172,9 @@ export function trySubmitAskUserQuestion(
 
   // Save current editor text to the current page.
   const page = state.currentPage()
-  const hasAttachments = (state.pageAttachments?.(page).length ?? 0) > 0
-  if (questions[page]?.allowCustomText === false && (currentContent.trim() || hasAttachments))
+  if (questions[page]?.allowCustomText === false && (currentContent.trim() || state.pageAttachments(page).length > 0))
     return false
-  state.setCustomTexts(prev => ({ ...prev, [page]: currentContent }))
-  if ((currentContent.trim() || hasAttachments) && !typedWithOptions(questions[page])) {
-    state.setSelections(prev => ({ ...prev, [page]: [] }))
-  }
+  saveCustomText(state, questions[page], page, currentContent)
 
   // Check if every question is now answered.
   let allAnswered = true
@@ -248,11 +247,12 @@ export const AskUserQuestionContent: Component<{
       <Show when={currentQuestion()}>
         {(q) => {
           const qIdx = currentPage
+          const selected = () => selectedOptions(props.answerState, q(), qIdx())
           // An unchecked option locks once the selection reaches the maximum;
           // a checked one stays live so the reader can release a slot.
           const maxed = () => {
             const max = q().maximumSelections
-            return max !== undefined && (props.answerState.selections()[qIdx()] ?? []).length >= max
+            return max !== undefined && selected().length >= max
           }
           const counts = () => selectionCountPhrase(q())
           return (
@@ -295,7 +295,7 @@ export const AskUserQuestionContent: Component<{
                               option={opt}
                               type="radio"
                               name={radioName}
-                              checked={(props.answerState.selections()[qIdx()] ?? [])[0] === questionOptionValue(opt)}
+                              checked={selected()[0] === questionOptionValue(opt)}
                               onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), false, questions().length)}
                               {...(props.optionsDisabled === undefined
                                 ? {}
@@ -315,9 +315,9 @@ export const AskUserQuestionContent: Component<{
                       <QuestionOptionItem
                         option={opt}
                         type="checkbox"
-                        checked={isSelected(props.answerState, qIdx(), questionOptionValue(opt))}
+                        checked={selected().includes(questionOptionValue(opt))}
                         onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), true, questions().length)}
-                        disabled={props.optionsDisabled === true || (maxed() && !isSelected(props.answerState, qIdx(), questionOptionValue(opt)))}
+                        disabled={props.optionsDisabled === true || (maxed() && !selected().includes(questionOptionValue(opt)))}
                       />
                     )}
                   />
@@ -351,7 +351,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
     // stays incomplete whatever the note says.
     return qIdx === props.answerState.currentPage() && props.hasEditorContent
       && questions()[qIdx]?.allowCustomText !== false
-      && (props.answerState.selections()[qIdx] ?? []).length === 0
+      && selectedOptions(props.answerState, questions()[qIdx], qIdx).length === 0
   }
 
   const allAnswered = () => {
@@ -384,11 +384,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
     const page = props.answerState.currentPage()
     if (questions()[page]?.allowCustomText === false)
       return
-    props.answerState.setCustomTexts(prev => ({ ...prev, [page]: text }))
-    if (text.trim() && !typedWithOptions(questions()[page])) {
-      // The typed text replaces the chosen option, where one answer cannot hold both.
-      props.answerState.setSelections(prev => ({ ...prev, [page]: [] }))
-    }
+    saveCustomText(props.answerState, questions()[page], page, text)
   }
 
   /** Restore editor content from customTexts for a given page. */
@@ -479,10 +475,17 @@ export const AskUserQuestionActions: Component<ActionsProps & {
       return
     saveEditorToCurrentPage()
     const qs = questions()
+    // The fill clears the files of each page that it fills, and a clear ends the read of a
+    // file that the user just attached there. The submit refuses while a file is being
+    // read, and tells the user.
+    if (qs.some((_, page) => props.answerState.pageAttachmentsPending(page))) {
+      void submitAnswers()
+      return
+    }
     for (let i = 0; i < qs.length; i++) {
       if (!isPageAnsweredWithOption(props.answerState, i, qs[i])) {
         const question = qs[i]!
-        props.answerState.clearPageAttachments?.(i)
+        props.answerState.clearPageAttachments(i)
         if (question.allowCustomText === false) {
           const count = Math.max(1, question.minimumSelections ?? 1)
           props.answerState.setCustomTexts(prev => ({ ...prev, [i]: '' }))

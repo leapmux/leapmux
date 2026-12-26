@@ -18,6 +18,7 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
+import { holdFileReads } from '~/test-support/fileReads'
 import { testLaunch } from '~/test-support/launch'
 /// <reference types="vitest/globals" />
 import { pickMenuValue } from '~/test-support/menu'
@@ -624,6 +625,36 @@ describe('AgentLaunchFields startup options', () => {
     fireEvent.click(screen.getByTestId('attachment-remove'))
     expect(screen.queryByTestId('attachment-pill')).toBeNull()
     expect(openAgentMock).not.toHaveBeenCalled()
+  })
+
+  it('starts no agent while a file is still being read, and sends the file after the read', async () => {
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ prompt: 'See the log' }, false)
+    renderDialog(undefined, launch)
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    const reads = holdFileReads()
+    try {
+      const attachInput = screen.getByTestId('launcher-attach-input') as HTMLInputElement
+      Object.defineProperty(attachInput, 'files', {
+        configurable: true,
+        value: [new File(['x'], 'log.txt', { type: 'text/plain' })],
+      })
+      fireEvent.change(attachInput)
+      await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeDisabled())
+      expect(screen.getByRole('alert')).toHaveTextContent('LeapMux still reads an attached file.')
+
+      reads.finish(0)
+      await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+      expect(screen.queryByRole('alert')).toBeNull()
+      fireEvent.click(screen.getByTestId('launch-agent'))
+      await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
+      expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
+        initialAttachments: [expect.objectContaining({ filename: 'log.txt' })],
+      }))
+    }
+    finally {
+      vi.restoreAllMocks()
+    }
   })
 })
 

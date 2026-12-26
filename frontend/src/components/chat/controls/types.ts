@@ -89,10 +89,15 @@ export interface ControlAnswerState {
   responseError: Accessor<string>
   setResponseError: Setter<string>
   /** Read cached attachments for question `page` (bound by `useControlResponseHandling`). */
-  pageAttachments?: (page: number) => FileAttachment[]
+  pageAttachments: (page: number) => readonly FileAttachment[]
+  /** Whether a file for question `page` is still being read (bound by `useControlResponseHandling`). */
+  pageAttachmentsPending: (page: number) => boolean
   /** Clear cached attachments for question `page` (bound by `useControlResponseHandling`). */
-  clearPageAttachments?: (page: number) => void
+  clearPageAttachments: (page: number) => void
 }
+
+/** The members of {@link ControlAnswerState} that read the attachment cache. */
+type ControlAnswerAttachments = Pick<ControlAnswerState, 'pageAttachments' | 'pageAttachmentsPending' | 'clearPageAttachments'>
 
 /** The saved shape of a {@link ControlAnswerState}, as it is stored and restored. */
 export interface ControlAnswerSeed {
@@ -110,7 +115,7 @@ export interface ControlAnswerSeed {
  * cannot be forgotten at a second assembly site.
  */
 export function createControlAnswerState(
-  seed: ControlAnswerSeed & Pick<ControlAnswerState, 'pageAttachments' | 'clearPageAttachments'> = {},
+  seed: ControlAnswerSeed & Partial<ControlAnswerAttachments> = {},
 ): ControlAnswerState {
   const [selections, setSelections] = createSignal(seed.selections ?? {})
   const [customTexts, setCustomTexts] = createSignal(seed.customTexts ?? {})
@@ -141,6 +146,7 @@ export function createControlAnswerState(
     responseError,
     setResponseError,
     pageAttachments: seed.pageAttachments ?? (() => []),
+    pageAttachmentsPending: seed.pageAttachmentsPending ?? (() => false),
     clearPageAttachments: seed.clearPageAttachments ?? (() => {}),
   }
 }

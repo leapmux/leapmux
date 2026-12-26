@@ -1,24 +1,14 @@
-import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FileAttachment } from '../attachments'
 import type { ControlPrompt, PermissionOption, PlanChoice } from '../model/controlPrompt'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState } from './types'
 import type { McpElicitationAction } from '~/generated/contracts/mcp-elicitation'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { create } from '@bufbuild/protobuf'
 import { ACP_PERMISSION_KIND } from '~/generated/contracts/acp-protocol'
 import { MCP_ELICITATION_ACTION } from '~/generated/contracts/mcp-elicitation'
 import { ControlDecisionSchema, DialogAction, ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
-
-/** Convert client file attachments to protobuf `Attachment` init shapes. */
-export function toProtoAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof AttachmentSchema>[] {
-  return attachments.map(a => ({
-    filename: a.filename,
-    mimeType: a.mimeType,
-    data: a.data,
-  }))
-}
+import { toProtoAttachments } from '../attachments'
 
 /**
  * The decisions that answer a control request.
@@ -41,9 +31,7 @@ export function permissionDecision(
       value: {
         optionId,
         feedback,
-        ...(attachments.length > 0
-          ? { attachments: toProtoAttachments(attachments) }
-          : {}),
+        attachments: toProtoAttachments(attachments),
       },
     },
   })
@@ -81,9 +69,7 @@ export function refusePlanDecision(
       value: {
         approve: false,
         feedback,
-        ...(attachments.length > 0
-          ? { attachments: toProtoAttachments(attachments) }
-          : {}),
+        attachments: toProtoAttachments(attachments),
       },
     },
   })
@@ -105,15 +91,32 @@ export function planChoiceDecision(choice: PlanChoice, approval: PlanApproval): 
 }
 
 /**
- * Whether typed text and chosen options coexist in ONE answer to question:
+ * Whether typed text, files, and chosen options coexist in ONE answer to question:
  *
- *   - A multiple-choice question's answer holds both: choosing A and typing X answers
- *     A and X.
+ *   - A multiple-choice question's answer holds all of them: choosing A and typing X
+ *     answers A and X.
  *   - A single-choice question is mutually exclusive: choosing an option clears the
- *     typed text, and typing clears the chosen option.
+ *     typed text and the files, typing clears the chosen option, and a file hides it
+ *     (`selectedOptions`).
  */
 export function typedWithOptions(question: ControlQuestion | undefined): boolean {
   return question?.multiSelect === true
+}
+
+/**
+ * The options that answer `page` of a question prompt. A file on a single-choice question
+ * takes the place of its options, because one answer cannot hold both. The state keeps the
+ * earlier option, so it is back when the user removes the file.
+ *
+ * The rule sits here, where the options are read, because many writers can put an option
+ * beside a file: a default of the agent, a stored answer, or a read of a file that ends
+ * after a choice.
+ */
+export function selectedOptions(state: ControlAnswerState, question: ControlQuestion | undefined, page: number): readonly string[] {
+  const fileReplacesOptions = !typedWithOptions(question) && state.pageAttachments(page).length > 0
+  return fileReplacesOptions
+    ? []
+    : state.selections()[page] ?? []
 }
 
 /** The questions of a question prompt. */
@@ -122,15 +125,15 @@ export type QuestionSet = Pick<Extract<ControlPrompt, { kind: 'question' }>, 'qu
 /**
  * Answer a slice of questions starting at `startIndex` in `state`.
  *
- * On single-select questions (`!typedWithOptions`), a selection drops any custom
- * text so one answer cannot carry both.
+ * On a single-choice question (`!typedWithOptions`), a file drops the selection
+ * (`selectedOptions`), and a selection drops the custom text. So one answer never
+ * holds an option beside a text or a file.
  */
 export function questionDecisionFromSlice(
   state: ControlAnswerState,
   questions: readonly ControlQuestion[],
   startIndex = 0,
 ): ControlDecision {
-  const selections = state.selections()
   const customTexts = state.customTexts()
   return create(ControlDecisionSchema, {
     kind: {
@@ -139,20 +142,15 @@ export function questionDecisionFromSlice(
         answers: questions.map((question, offset) => {
           const index = startIndex + offset
           const selected = [
-            ...(selections[index] ?? []),
+            ...selectedOptions(state, question, index),
           ]
           const dropCustom = selected.length > 0 && !typedWithOptions(question)
-          const pageAttachments = dropCustom
-            ? []
-            : (state.pageAttachments?.(index) ?? [])
           return {
             selected,
             customText: dropCustom
               ? ''
               : customTexts[index] ?? '',
-            ...(pageAttachments.length > 0
-              ? { attachments: toProtoAttachments(pageAttachments) }
-              : {}),
+            attachments: toProtoAttachments(state.pageAttachments(index)),
           }
         }),
       },
@@ -162,7 +160,7 @@ export function questionDecisionFromSlice(
 
 /**
  * Answer the questions from the reader's answer state: the selected option values of
- * each question, and the text typed for it.
+ * each question, the text typed for it, and the files attached to it.
  */
 export function questionDecision(state: ControlAnswerState, prompt: QuestionSet): ControlDecision {
   return questionDecisionFromSlice(state, prompt.questions, 0)
@@ -264,9 +262,7 @@ export function composerDecision(
         text.trim() === ''
           ? ''
           : text,
-        hasFeedback
-          ? attachments
-          : [],
+        attachments,
       )
     }
     case 'plan':

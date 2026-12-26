@@ -1,4 +1,4 @@
-import { Buffer } from 'node:buffer'
+import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { attachmentPills } from './helpers/attachments'
@@ -121,67 +121,81 @@ test.describe('Paste Into Code Context', () => {
   })
 })
 
+/** Pastes rich text, as a browser does after a copy from a web page. */
+async function pasteHtml(editor: Locator, content: { html: string, text: string }): Promise<void> {
+  await editor.evaluate((element, { html, text }) => {
+    const data = new DataTransfer()
+    data.setData('text/html', html)
+    data.setData('text/plain', text)
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, content)
+}
+
+/** Pastes or drops one PNG file, and answers whether the editor canceled the event. */
+async function insertPng(editor: Locator, gesture: 'paste' | 'drop', name: string): Promise<boolean> {
+  return editor.evaluate((element, { gesture, name }) => {
+    const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    const data = new DataTransfer()
+    data.items.add(new File([signature], name, { type: 'image/png' }))
+    const event = gesture === 'paste'
+      ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+      : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true })
+    element.dispatchEvent(event)
+    return event.defaultPrevented
+  }, { gesture, name })
+}
+
+/** Requires the document to hold no image and no Base64 text. */
+async function expectNoImage(editor: Locator): Promise<void> {
+  // ProseMirror puts an `<img class="ProseMirror-separator">` of its own beside a `<br>`.
+  await expect(editor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
+  await expect(editor).not.toContainText('data:image')
+}
+
+const EMBEDDED_IMAGES_TOAST = 'The pasted content has embedded images, which were left out'
+
 test.describe('Base64 Image Paste Blocking', () => {
-  test('pasting rich HTML with a data:image URL strips the image and preserves surrounding text', async ({ page, authenticatedWorkspace }) => {
+  test('leaves a data:image URL out of pasted rich HTML, keeps the text around it, and says so', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
     const editor = await focusComposer(page)
+    await clearRecordedToasts(page)
 
-    await editor.evaluate((el) => {
-      const data = new DataTransfer()
-      data.setData('text/html', '<p>before<img src="data:image/png;base64,iVBORw0KGgo=">after</p>')
-      data.setData('text/plain', 'beforeafter')
-      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-    })
+    await pasteHtml(editor, { html: '<p>before<img src="data:image/png;base64,iVBORw0KGgo=">after</p>', text: 'beforeafter' })
 
-    await expect(editor).toContainText('before')
-    await expect(editor).toContainText('after')
-    await expect(editor.locator('img')).toHaveCount(0)
-    await expect(editor).not.toContainText('data:image')
+    await expect(editor).toHaveText('beforeafter')
+    await expectNoImage(editor)
+    await expectToastRecorded(page, EMBEDDED_IMAGES_TOAST)
   })
 
-  test('pasting markdown containing a data:image URL strips the image and preserves formatting', async ({ page, authenticatedWorkspace }) => {
+  test('leaves a data:image URL out of pasted Markdown and keeps the formatting', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
     const editor = await focusComposer(page)
+    await clearRecordedToasts(page)
 
     await pasteText(page, '**Note:**\n![](data:image/png;base64,iVBORw0KGgo=)')
 
     await expect(editor.locator('strong')).toHaveText('Note:')
-    // ProseMirror inserts `<img class="ProseMirror-separator">` (no `src`) beside `<br>` nodes;
-    // assert that zero real image nodes (`img[src]`) or `data:` image nodes exist.
-    await expect(editor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
-    await expect(editor.locator('img[src]')).toHaveCount(0)
-    await expect(editor).not.toContainText('data:image')
+    await expectNoImage(editor)
+    await expectToastRecorded(page, EMBEDDED_IMAGES_TOAST)
   })
 
-  test('pasting and dropping an image file never inserts a data:image URL into the editor', async ({ page, authenticatedWorkspace }) => {
+  test('attaches a pasted and a dropped image file, and puts no image in the editor', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
     const editor = await focusComposer(page)
-    const pngBytes = [...Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])]
 
-    await editor.evaluate((el, bytes) => {
-      const file = new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' })
-      const data = new DataTransfer()
-      data.items.add(file)
-      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-    }, pngBytes)
-
+    expect(await insertPng(editor, 'paste', 'pasted.png')).toBe(true)
     await expect(attachmentPills(page)).toHaveCount(1)
-    await expect(editor.locator('img')).toHaveCount(0)
-    await expect(editor).not.toContainText('data:image')
+    await expectNoImage(editor)
 
-    await editor.evaluate((el, bytes) => {
-      const file = new File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' })
-      const data = new DataTransfer()
-      data.items.add(file)
-      el.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
-    }, pngBytes)
-
+    expect(await insertPng(editor, 'drop', 'dropped.png')).toBe(true)
     await expect(attachmentPills(page)).toHaveCount(2)
-    await expect(editor.locator('img')).toHaveCount(0)
-    await expect(editor).not.toContainText('data:image')
+    await expectNoImage(editor)
 
     while (await attachmentPills(page).count() > 0)
       await visibleOnly(page.getByTestId('attachment-remove')).first().click()
   })
 
-  test('pasting or dropping an image file or data:image HTML when attachments are disallowed inserts no Base64 image', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('refuses an image file in the goal editor, which takes no attachments, and keeps pasted text', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     // Claude starts lazily and advertises /goal in its first turn's init frame.
     await sendScriptedTurn(page, modelScript, { prompt: 'Reply with the single word: ready', answer: 'ready' })
@@ -195,53 +209,17 @@ test.describe('Base64 Image Paste Blocking', () => {
     await expect(page.locator('[data-testid="set-goal-submit"]:visible')).toBeEnabled()
     await goalEditor.click()
 
-    await clearRecordedToasts(page)
-    const pngBytes = [...Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])]
+    for (const gesture of ['paste', 'drop'] as const) {
+      await clearRecordedToasts(page)
+      expect(await insertPng(goalEditor, gesture, `${gesture}.png`)).toBe(true)
+      await expectToastRecorded(page, 'Could not attach the file')
+      await expectNoImage(goalEditor)
+      await expect(attachmentPills(page)).toHaveCount(0)
+    }
 
-    const pastePrevented = await goalEditor.evaluate((el, bytes) => {
-      const file = new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' })
-      const data = new DataTransfer()
-      data.items.add(file)
-      const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
-      el.dispatchEvent(event)
-      return event.defaultPrevented
-    }, pngBytes)
-
-    expect(pastePrevented).toBe(true)
-    await expectToastRecorded(page, 'Attachments are not available right now')
-    await expect(goalEditor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
-    await expect(goalEditor.locator('img[src]')).toHaveCount(0)
-    await expect(goalEditor).not.toContainText('data:image')
-    await expect(attachmentPills(page)).toHaveCount(0)
-
-    const dropPrevented = await goalEditor.evaluate((el, bytes) => {
-      const file = new File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' })
-      const data = new DataTransfer()
-      data.items.add(file)
-      const event = new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true })
-      el.dispatchEvent(event)
-      return event.defaultPrevented
-    }, pngBytes)
-
-    expect(dropPrevented).toBe(true)
-    await expect(goalEditor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
-    await expect(goalEditor.locator('img[src]')).toHaveCount(0)
-    await expect(goalEditor).not.toContainText('data:image')
-    await expect(attachmentPills(page)).toHaveCount(0)
-
-    await goalEditor.evaluate((el) => {
-      const data = new DataTransfer()
-      data.setData('text/html', '<p>keep<img src="data:image/png;base64,iVBORw0KGgo=">text</p>')
-      data.setData('text/plain', 'keeptext')
-      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-    })
-
-    await expect(goalEditor).toContainText('keep')
-    await expect(goalEditor).toContainText('text')
-    await expect(goalEditor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
-    await expect(goalEditor.locator('img[src]')).toHaveCount(0)
-    await expect(goalEditor).not.toContainText('data:image')
-    await expect(attachmentPills(page)).toHaveCount(0)
+    await pasteHtml(goalEditor, { html: '<p>keep<img src="data:image/png;base64,iVBORw0KGgo=">text</p>', text: 'keeptext' })
+    await expect(goalEditor).toHaveText('keeptext')
+    await expectNoImage(goalEditor)
 
     await page.locator('[data-testid="set-goal-dialog"]:visible').getByRole('button', { name: 'Cancel' }).click()
   })

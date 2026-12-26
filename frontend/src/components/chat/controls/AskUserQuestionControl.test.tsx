@@ -4,7 +4,10 @@ import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState, ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { testAttachment } from '~/test-support/attachments'
+import { decisionValue } from '~/test-support/controlDecisions'
 import { ControlRequestActions } from '~/test-support/controlRequestBanner'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -486,11 +489,9 @@ describe('AskUserQuestionActions', () => {
 
   /** The answer to each question that the one decision `respond` received states. */
   function sentAnswers(respond: Mock<ControlDecisionSender>): Array<{ selected: string[], customText: string }> {
-    const decision = respond.mock.calls[0]?.[0]
-    if (decision?.kind.case !== 'question')
-      throw new TypeError('The question actions sent no question decision.')
-    expect(decision.kind.value.cancelled).toBe(false)
-    return decision.kind.value.answers.map(({ selected, customText }) => ({ selected, customText }))
+    const { answers, cancelled } = decisionValue(respond.mock.calls[0]?.[0], 'question')
+    expect(cancelled).toBe(false)
+    return answers.map(({ selected, customText }) => ({ selected, customText }))
   }
 
   // An option click on the first page advances to the second, so YOLO runs
@@ -897,14 +898,7 @@ describe('AskUserQuestionContent selection limits', () => {
 })
 
 describe('AskUserQuestionControl attachments', () => {
-  const sampleAttachment: FileAttachment = {
-    id: 'att-1',
-    file: new File(['img'], 'screen.png', { type: 'image/png' }),
-    filename: 'screen.png',
-    mimeType: 'image/png',
-    data: new Uint8Array([0x89, 0x50]),
-    size: 2,
-  }
+  const sampleAttachment = testAttachment({ filename: 'screen.png', mimeType: 'image/png' })
 
   const twoQuestions: ControlQuestion[] = [
     {
@@ -1006,5 +1000,60 @@ describe('AskUserQuestionControl attachments', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Red' }))
     expect(state.selections()[0]).toEqual(['Red'])
     expect(clearPageAttachments).toHaveBeenCalledExactlyOnceWith(0)
+  })
+
+  /** Draws the options and the actions of one question, as the banner and the footer do. */
+  function renderQuestion(state: ControlAnswerState, question: ControlQuestion, submit = vi.fn(async () => {})) {
+    const request = questionRequest('one', [question])
+    render(() => (
+      <>
+        <AskUserQuestionContent request={request} answerState={state} questions={[question]} />
+        <AskUserQuestionActions
+          request={request}
+          questions={[question]}
+          answerState={state}
+          hasEditorContent={false}
+          onTriggerSend={vi.fn()}
+          onDecide={vi.fn()}
+          onSubmitAnswers={submit}
+          onReject={vi.fn()}
+          editorContentRef={() => ({ get: () => '', set: vi.fn() })}
+        />
+      </>
+    ))
+    return submit
+  }
+
+  it('shows no option as chosen beside the file that takes its place', () => {
+    const [files, setFiles] = createSignal([sampleAttachment])
+    const state = createControlAnswerState({ selections: { 0: ['Red'] }, pageAttachments: () => files() })
+    renderQuestion(state, twoQuestions[0]!)
+    expect(screen.getByRole('radio', { name: 'Red' })).not.toBeChecked()
+    expect(screen.getByTestId('control-submit-btn')).toBeEnabled()
+
+    setFiles([])
+    expect(screen.getByRole('radio', { name: 'Red' })).toBeChecked()
+  })
+
+  it('counts the chosen options of a multiple choice beside a file', () => {
+    const state = createControlAnswerState({
+      selections: { 0: ['One', 'Two', 'Three'] },
+      pageAttachments: () => [sampleAttachment],
+    })
+    renderQuestion(state, { ...twoQuestions[1]!, options: [...twoQuestions[1]!.options, { label: 'Four' }] })
+    expect(screen.getByRole('checkbox', { name: 'One' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Four' })).toBeDisabled()
+  })
+
+  // The submit refuses while a file is being read, and tells the user. The fill must not
+  // run first, because it clears the files of the page and ends the read.
+  it('fills nothing while a file of a page is being read', async () => {
+    const clearPageAttachments = vi.fn()
+    const state = createControlAnswerState({ pageAttachmentsPending: page => page === 0, clearPageAttachments })
+    const submit = renderQuestion(state, twoQuestions[0]!)
+    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+    expect(clearPageAttachments).not.toHaveBeenCalled()
+    expect(state.customTexts()[0] ?? '').toBe('')
   })
 })

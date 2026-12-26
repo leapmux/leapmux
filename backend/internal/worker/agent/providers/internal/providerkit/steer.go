@@ -2,7 +2,6 @@ package providerkit
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -18,7 +17,7 @@ import (
 // paths, Text states the paths in the steer text, and Write writes the files.
 // The zero value holds no image.
 type SteerImages struct {
-	batch UploadBatch
+	batch uploads.Batch
 }
 
 // PlanSteerImages chooses a new file for each image attachment of a steer and
@@ -45,26 +44,18 @@ func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment
 		return SteerImages{}, rest, nil
 	}
 	taken := make(map[string]bool, len(images))
-	files := make([]UploadFile, 0, len(images))
+	files := make([]uploads.File, 0, len(images))
 	for _, image := range images {
-		files = append(files, UploadFile{
-			Leaf: steerImageFileName(image, taken),
+		files = append(files, uploads.File{
+			Leaf: uploads.FileNameForAttachment(image.Filename, image.MIMEType, image.Kind, taken),
 			Data: image.Data,
 		})
 	}
-	batch, err := PlanUploadBatch(workingDir, files)
+	batch, err := uploads.PlanBatch(workingDir, files)
 	if err != nil {
 		return SteerImages{}, nil, fmt.Errorf("%w: plan image upload for %q: %w", agent.ErrSteeringUnsupported, images[0].Filename, err)
 	}
 	return SteerImages{batch: batch}, rest, nil
-}
-
-// steerImageFileName returns the name of an image's file: the base name of the
-// attachment, with the extension of its image type when the name has none of
-// them, and unique within the steer. A name with no stem, such as ".png",
-// becomes "image".
-func steerImageFileName(image agent.ClassifiedAttachment, taken map[string]bool) string {
-	return uploads.FileNameForAttachment(image.Filename, image.MIMEType, contracts.AttachmentMediaKindImage, taken)
 }
 
 // Text returns content, then a paragraph that states the path of each image
@@ -72,25 +63,10 @@ func steerImageFileName(image agent.ClassifiedAttachment, taken map[string]bool)
 // paragraph comes after content, so a slash command at the start of content
 // stays at the start.
 func (s SteerImages) Text(content string) string {
-	paths := s.batch.Paths()
-	if len(paths) == 0 {
-		return content
-	}
-	var b strings.Builder
-	if strings.TrimSpace(content) != "" {
-		b.WriteString(content)
-		b.WriteString("\n\n")
-	}
-	if len(paths) == 1 {
-		b.WriteString("Attached image, saved as a file. Read the file to see the image:")
-	} else {
-		b.WriteString("Attached images, saved as files. Read each file to see its image:")
-	}
-	for _, path := range paths {
-		b.WriteString("\n- ")
-		b.WriteString(path)
-	}
-	return b.String()
+	return uploads.AppendPathList(content,
+		"Attached image, saved as a file. Read the file to see the image:",
+		"Attached images, saved as files. Read each file to see its image:",
+		s.batch.Paths())
 }
 
 // Write writes each image file, readable by its owner only, into the new

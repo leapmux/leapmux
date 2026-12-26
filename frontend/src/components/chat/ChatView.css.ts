@@ -284,13 +284,14 @@ export const loadingFirstViewIndicator = style([
 
 export const inputArea = style({
   // ONE declaration owns every vertical gap in this column: the pause banner,
-  // the input queue, the attachment strip and the composer box.
+  // the input queue and the composer box. The attachment strip is a part of the
+  // composer box, whose `aboveInputSlot` spaces it.
   //
   // Each of those children keeps its own vertical padding at zero. Padding
   // ADDS where two children meet. It never collapses the way margin does.
   // Each child owned its own spacing before. The queue's bottom padding and
-  // the strip's top padding then stacked into 8px, while every other boundary
-  // was 4px. The size of one gap also changed with which optional children
+  // the top padding of its neighbour then stacked into 8px, while every other
+  // boundary was 4px. The size of one gap also changed with which optional children
   // rendered. A container `gap` does neither.
   display: 'flex',
   flexDirection: 'column',

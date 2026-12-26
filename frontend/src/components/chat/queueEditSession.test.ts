@@ -1,12 +1,12 @@
-import type { FileAttachment } from './attachments'
 import type { BeginQueueEdit, QueueEditSession } from './queueEditSession'
 import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
+import { testAttachment } from '~/test-support/attachments'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { clearAttachments, forgetAgentAttachments, getAttachments, setAttachments } from './attachments'
+import { getAttachments, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { clearScheduleDraft, getScheduleDraft, setScheduleDraft } from './composer/scheduleDrafts'
 import { createQueueEditSession } from './queueEditSession'
@@ -48,28 +48,9 @@ const beginQueueEdit: BeginQueueEdit = (_agentId, item) => Promise.resolve({
   text: `full ${item.id}`,
 })
 
-function makeTestAttachment(id: string, filename = `${id}.txt`): FileAttachment {
-  return {
-    id,
-    file: new File([id], filename, { type: 'text/plain' }),
-    filename,
-    mimeType: 'text/plain',
-    data: new TextEncoder().encode(id),
-    size: id.length,
-  }
-}
-
-/**
- * Builds a session over fake attachment handles, the way the panel builds one:
- * `createQueueEditSession` first, then `bindAttachments`.
- *
- * The fake `activeDraftKey` follows `attachmentDraftKey` at once, because
- * `useChatAttachments` moves the real one in an effect that this suite does not
- * run.
- */
+/** Builds a session for the agent `a1`, whose queue holds one input that `initialOwner` edits. */
 function createHarness(initialOwner = CLIENT_ID) {
   const [snapshot, setSnapshot] = createSignal(snapshotOwnedBy(initialOwner))
-  const invalidateReads = vi.fn()
   let session!: QueueEditSession
   const dispose = createRoot((disposeRoot) => {
     session = createQueueEditSession({
@@ -78,16 +59,11 @@ function createHarness(initialOwner = CLIENT_ID) {
       clientId: () => CLIENT_ID,
       onBeginQueueEdit: () => beginQueueEdit,
     })
-    session.bindAttachments({
-      activeDraftKey: () => session.attachmentDraftKey(),
-      invalidateReads,
-    })
     return disposeRoot
   })
   return {
     session,
     setSnapshot,
-    invalidateReads,
     dispose,
   }
 }
@@ -99,8 +75,6 @@ describe('createQueueEditSession ownership loss', () => {
     harness?.dispose()
     harness = undefined
     clearDraft(EDIT_DRAFT_KEY)
-    forgetAgentAttachments(AGENT_ID)
-    forgetAgentAttachments('a2')
   })
 
   /**
@@ -159,10 +133,6 @@ describe('createQueueEditSession ownership loss', () => {
           return { snapshot: bothRows, attachments: [], text: `full ${item.id}` }
         },
       })
-      session.bindAttachments({
-        activeDraftKey: () => session.attachmentDraftKey(),
-        invalidateReads: vi.fn(),
-      })
       return disposeRoot
     })
 
@@ -183,7 +153,7 @@ describe('createQueueEditSession ownership loss', () => {
       // The TEXT is the sharper half: the composer is about to be seeded with
       // it, and a stale load overwrites it after the newer one has already put
       // its own there.
-      expect(session.takePendingText()).toBe(`full ${SECOND_INPUT_ID}`)
+      expect(session.takePendingText(queueEditDraftKey(AGENT_ID, SECOND_INPUT_ID))).toBe(`full ${SECOND_INPUT_ID}`)
     }
     finally {
       dispose()
@@ -195,9 +165,8 @@ describe('createQueueEditSession ownership loss', () => {
   // there would empty the composer under the user's own save. The send path
   // closes the edit itself once the update lands.
   it('keeps the open edit when the owner changes while an update runs', async () => {
-    const { session, setSnapshot, invalidateReads } = await openOwnedEdit()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    const { session, setSnapshot } = await openOwnedEdit()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
     saveDraft(EDIT_DRAFT_KEY, 'edit in progress', -1)
 
     session.markUpdateStarted()
@@ -206,7 +175,6 @@ describe('createQueueEditSession ownership loss', () => {
 
     expect(session.activeEditingInput()).toBeDefined()
     expect(session.attachmentDraftKey()).toBe(EDIT_DRAFT_KEY)
-    expect(invalidateReads).not.toHaveBeenCalled()
     expect(getAttachments(EDIT_DRAFT_KEY)).toHaveLength(1)
     expect((await loadDraft(EDIT_DRAFT_KEY)).content).toBe('edit in progress')
   })
@@ -214,9 +182,8 @@ describe('createQueueEditSession ownership loss', () => {
   // The contrast that makes the test above a real one: with no update in
   // flight, the SAME snapshot change drops the edit.
   it('drops the open edit when the owner changes and no update runs', async () => {
-    const { session, setSnapshot, invalidateReads } = await openOwnedEdit()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    const { session, setSnapshot } = await openOwnedEdit()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
     saveDraft(EDIT_DRAFT_KEY, 'edit in progress', -1)
 
     setSnapshot(snapshotOwnedBy(''))
@@ -225,8 +192,6 @@ describe('createQueueEditSession ownership loss', () => {
     expect(session.activeEditingInput()).toBeUndefined()
     expect(session.attachmentDraftKey()).toBe(AGENT_ID)
     expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-    // Once for clearing the active queue-edit bucket, once for restoring the agent's normal bucket.
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
     expect((await loadDraft(EDIT_DRAFT_KEY)).content).toBe('')
   })
 
@@ -234,9 +199,8 @@ describe('createQueueEditSession ownership loss', () => {
   // lost ownership drops the edit again. Without this the composer would hold
   // a stale edit until the panel unmounts.
   it('drops the open edit when the owner changes after an update failed', async () => {
-    const { session, setSnapshot, invalidateReads } = await openOwnedEdit()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    const { session, setSnapshot } = await openOwnedEdit()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
 
     const update = session.markUpdateStarted()
     session.markUpdateFailed(update!)
@@ -245,15 +209,13 @@ describe('createQueueEditSession ownership loss', () => {
 
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
   })
 
   // Two starts of the same edit can overlap. The first one to fail must not
   // end the other: the worker can still rewrite the item for the second.
   it('keeps the edit\'s update in flight until every start of it finishes', async () => {
-    const { session, setSnapshot, invalidateReads } = await openOwnedEdit()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    const { session, setSnapshot } = await openOwnedEdit()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
 
     const first = session.markUpdateStarted()
     const second = session.markUpdateStarted()
@@ -262,7 +224,6 @@ describe('createQueueEditSession ownership loss', () => {
     await flushMicrotasks()
 
     expect(session.activeEditingInput()?.id).toBe(INPUT_ID)
-    expect(invalidateReads).not.toHaveBeenCalled()
     expect(getAttachments(EDIT_DRAFT_KEY)).toHaveLength(1)
 
     session.markUpdateFailed(second!)
@@ -270,15 +231,13 @@ describe('createQueueEditSession ownership loss', () => {
 
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
   })
 
   // A repeated failure report must not leave a debt that a later start pays
   // off: that start would then read as no update in flight.
   it('does not let a repeated failure report cancel a later start', async () => {
-    const { session, setSnapshot, invalidateReads } = await openOwnedEdit()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    const { session, setSnapshot } = await openOwnedEdit()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
 
     const update = session.markUpdateStarted()
     session.markUpdateFailed(update!)
@@ -288,16 +247,14 @@ describe('createQueueEditSession ownership loss', () => {
     await flushMicrotasks()
 
     expect(session.activeEditingInput()?.id).toBe(INPUT_ID)
-    expect(invalidateReads).not.toHaveBeenCalled()
     expect(getAttachments(EDIT_DRAFT_KEY)).toHaveLength(1)
   })
 
   // The input leaving the queue is the other half of the same rule: the edit
   // survives an update in flight, and it goes when no update runs.
   it('keeps the open edit when the input leaves the queue while an update runs', async () => {
-    const { session, setSnapshot, invalidateReads } = await openOwnedEdit()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    const { session, setSnapshot } = await openOwnedEdit()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
     const empty = create(AgentInputQueueSnapshotSchema, { pauseReason: AgentInputQueuePauseReason.MANUAL, items: [] })
 
     session.markUpdateStarted()
@@ -305,21 +262,24 @@ describe('createQueueEditSession ownership loss', () => {
     await flushMicrotasks()
 
     expect(session.activeEditingInput()).toBeDefined()
-    expect(invalidateReads).not.toHaveBeenCalled()
     expect(getAttachments(EDIT_DRAFT_KEY)).toHaveLength(1)
   })
 
-  it('leaves control-request attachments untouched across adopt, cancel, ownership loss, and agent switches', async () => {
+  // The composer can show a control request while an edit opens and closes, and the
+  // normal draft waits behind both. An edit must write only into its own bucket.
+  it('writes no attachments but its own across adopt, agent switch, ownership loss, and cancel', async () => {
     const ctrlKey = `${AGENT_ID}-ctrl-inst-1-q-0`
-    const normalAtt = makeTestAttachment('normal-1')
-    const ctrlAtt = makeTestAttachment('ctrl-1')
-    setAttachments(AGENT_ID, [normalAtt])
-    setAttachments(ctrlKey, [ctrlAtt])
+    const normal = testAttachment({ id: 'normal' })
+    const ctrl = testAttachment({ id: 'ctrl' })
+    setAttachments(AGENT_ID, [normal])
+    setAttachments(ctrlKey, [ctrl])
+    const expectOthersUntouched = () => {
+      expect(getAttachments(AGENT_ID)).toEqual([normal])
+      expect(getAttachments(ctrlKey)).toEqual([ctrl])
+    }
 
     const [agentId, setAgentId] = createSignal(AGENT_ID)
     const [snapshot, setSnapshot] = createSignal(snapshotOwnedBy(CLIENT_ID))
-    const [activeDraftKey, setActiveDraftKey] = createSignal(ctrlKey)
-    const invalidateReads = vi.fn()
     const emptyQueue = create(AgentInputQueueSnapshotSchema, { pauseReason: AgentInputQueuePauseReason.MANUAL, items: [] })
     let session!: QueueEditSession
     const dispose = createRoot((disposeRoot) => {
@@ -331,68 +291,122 @@ describe('createQueueEditSession ownership loss', () => {
         clientId: () => CLIENT_ID,
         onBeginQueueEdit: () => beginQueueEdit,
       })
-      session.bindAttachments({
-        activeDraftKey,
-        invalidateReads,
-      })
       return disposeRoot
     })
 
     try {
       await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(INPUT_ID))
-      // Adopting a queue edit while a control request is active must not wipe the control draft
-      // or call invalidateReads on the control draft.
-      expect(getAttachments(ctrlKey)).toEqual([ctrlAtt])
-      expect(invalidateReads).not.toHaveBeenCalled()
+      expectOthersUntouched()
 
-      // Overwrite AGENT_ID after loadQueueEdit snapshots normalAttachmentRestore, so any
-      // premature restore on agent switch (or missing restore on edit close) is observable.
-      const sentinel = makeTestAttachment('mutated-normal')
-      setAttachments(AGENT_ID, [sentinel])
-
-      // Seed an edit attachment, then switch to another agent while the edit is still open:
-      // switching agents must not prematurely restore and discard normalAttachmentRestore.
-      setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
+      setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
       setAgentId('a2')
       await flushMicrotasks()
-      expect(getAttachments(ctrlKey)).toEqual([ctrlAtt])
-      expect(getAttachments(AGENT_ID)).toEqual([sentinel])
+      expectOthersUntouched()
+      expect(getAttachments(EDIT_DRAFT_KEY)).toHaveLength(1)
 
-      // Return to a1 and simulate ownership loss while the control request is still active.
       setAgentId(AGENT_ID)
-      await flushMicrotasks()
-      expect(getAttachments(AGENT_ID)).toEqual([sentinel])
       setSnapshot(snapshotOwnedBy(''))
       await flushMicrotasks()
-
       expect(session.activeEditingInput()).toBeUndefined()
       expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-      expect(getAttachments(ctrlKey)).toEqual([ctrlAtt])
-      expect(getAttachments(AGENT_ID)).toEqual([normalAtt])
-      expect(invalidateReads).not.toHaveBeenCalled()
+      expectOthersUntouched()
 
-      // Open a fresh edit while control request is active, then cancel via clearQueueEditArtifacts.
       const [item] = snapshotOwnedBy('').items
-      clearAttachments(AGENT_ID)
-      setAttachments(AGENT_ID, [normalAtt])
       session.loadQueueEdit(item!, false, false)
       setSnapshot(snapshotOwnedBy(CLIENT_ID))
       await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(INPUT_ID))
-      setAttachments(AGENT_ID, [sentinel])
-      setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-2')])
+      setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-2' })])
       session.clearQueueEditArtifacts(session.activeEditingInput()!)
-      await flushMicrotasks()
-
       expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-      expect(getAttachments(ctrlKey)).toEqual([ctrlAtt])
-      expect(getAttachments(AGENT_ID)).toEqual([normalAtt])
-      expect(invalidateReads).not.toHaveBeenCalled()
-      setActiveDraftKey(AGENT_ID)
+      expectOthersUntouched()
     }
     finally {
       dispose()
-      clearAttachments(ctrlKey)
     }
+  })
+
+  // The delete of a row reaches this for an input whose edit another panel, or another
+  // agent's view, opened. Its bucket would stay in memory otherwise.
+  it('drops the attachments of a queued input that it does not edit now', () => {
+    const created = createHarness('')
+    harness = created
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
+    const [item] = snapshotOwnedBy('').items
+    created.session.clearQueueEditArtifacts(item!)
+    expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
+  })
+})
+
+describe('createQueueEditSession pending text', () => {
+  const disposals: (() => void)[] = []
+
+  afterEach(() => {
+    for (const dispose of disposals.splice(0))
+      dispose()
+    clearDraft(EDIT_DRAFT_KEY)
+  })
+
+  /** Mounts a session that adopts the owned edit, as a panel does after its mount. */
+  async function adopt() {
+    const created = createHarness()
+    disposals.push(created.dispose)
+    await vi.waitFor(() => expect(created.session.activeEditingInput()).toBeDefined())
+    return created
+  }
+
+  it('gives the text of the edit once, and only for the document of the edit', async () => {
+    const { session } = await adopt()
+    for (const other of [null, AGENT_ID, `${AGENT_ID}-ctrl-r1`])
+      expect(session.takePendingText(other), String(other)).toBeUndefined()
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBe(`full ${INPUT_ID}`)
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBeUndefined()
+  })
+
+  it('does not give the text again to a new panel after the user emptied the edit', async () => {
+    const first = await adopt()
+    expect(first.session.takePendingText(EDIT_DRAFT_KEY)).toBe(`full ${INPUT_ID}`)
+    // An empty text stores no draft, so the draft store cannot tell this from no edit.
+    saveDraft(EDIT_DRAFT_KEY, '', -1)
+    first.dispose()
+    const second = await adopt()
+    expect(second.session.takePendingText(EDIT_DRAFT_KEY)).toBeUndefined()
+  })
+
+  it('gives the text to a new panel when the first one never opened the edit', async () => {
+    const first = await adopt()
+    first.dispose()
+    const second = await adopt()
+    expect(second.session.takePendingText(EDIT_DRAFT_KEY)).toBe(`full ${INPUT_ID}`)
+  })
+
+  it('gives the saved draft precedence over the text of the Worker after a page reload', async () => {
+    saveDraft(EDIT_DRAFT_KEY, 'saved edit', -1)
+    const { session } = await adopt()
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBeUndefined()
+  })
+
+  it('gives the text and the attachments of the Worker again for a fresh edit', async () => {
+    const { session, setSnapshot, dispose } = createHarness('')
+    disposals.push(dispose)
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'stale' })])
+    const [item] = snapshotOwnedBy('').items
+    session.loadQueueEdit(item!, false, false)
+    setSnapshot(snapshotOwnedBy(CLIENT_ID))
+    await vi.waitFor(() => expect(session.activeEditingInput()).toBeDefined())
+    expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBe(`full ${INPUT_ID}`)
+  })
+
+  it('forgets the text of an edit that ended before an editor opened it', async () => {
+    const { session, setSnapshot } = await adopt()
+    setSnapshot(snapshotOwnedBy(''))
+    await flushMicrotasks()
+    expect(session.activeEditingInput()).toBeUndefined()
+    setSnapshot(snapshotOwnedBy(CLIENT_ID))
+    // The fresh adoption asks the Worker again, so exactly one text waits.
+    await vi.waitFor(() => expect(session.activeEditingInput()).toBeDefined())
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBe(`full ${INPUT_ID}`)
+    expect(session.takePendingText(EDIT_DRAFT_KEY)).toBeUndefined()
   })
 })
 
@@ -484,10 +498,6 @@ describe('createQueueEditSession edit agent', () => {
         clientId: () => CLIENT_ID,
         onBeginQueueEdit: () => beginEdit,
       })
-      session.bindAttachments({
-        activeDraftKey: () => session.attachmentDraftKey(),
-        invalidateReads: vi.fn(),
-      })
       return disposeRoot
     })
     return { session, setAgentId, beginEdit }
@@ -560,7 +570,7 @@ describe('createQueueEditSession edit agent', () => {
   // for an edit that opens later.
   it('answers no update and suspends nothing when no edit is open', async () => {
     harness = createHarness('')
-    const { session, setSnapshot, invalidateReads } = harness
+    const { session, setSnapshot } = harness
 
     expect(session.markUpdateStarted()).toBeUndefined()
 
@@ -568,13 +578,11 @@ describe('createQueueEditSession edit agent', () => {
     session.loadQueueEdit(item!, false, false)
     setSnapshot(snapshotOwnedBy(CLIENT_ID))
     await vi.waitFor(() => expect(session.activeEditingInput()).toBeDefined())
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
-    invalidateReads.mockClear()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-1' })])
     setSnapshot(snapshotOwnedBy(''))
     await flushMicrotasks()
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
   })
 
   it('answers no update while the panel shows an agent with no open edit', async () => {
@@ -601,8 +609,6 @@ describe('createQueueEditSession overlapping agents', () => {
     disposeHarness = undefined
     for (const key of draftKeys.splice(0))
       clearDraft(key)
-    forgetAgentAttachments(AGENT_ID)
-    forgetAgentAttachments(SECOND_AGENT_ID)
   })
 
   /**
@@ -614,7 +620,6 @@ describe('createQueueEditSession overlapping agents', () => {
     const [agentId, setAgentId] = createSignal(AGENT_ID)
     const [firstQueue, setFirstQueue] = createSignal(snapshotOwnedBy(CLIENT_ID))
     const [secondQueue, setSecondQueue] = createSignal(snapshotOwnedBy(CLIENT_ID, secondInputId))
-    const invalidateReads = vi.fn()
     draftKeys.push(EDIT_DRAFT_KEY, queueEditDraftKey(SECOND_AGENT_ID, secondInputId))
     let session!: QueueEditSession
     disposeHarness = createRoot((disposeRoot) => {
@@ -626,10 +631,6 @@ describe('createQueueEditSession overlapping agents', () => {
         clientId: () => CLIENT_ID,
         onBeginQueueEdit: () => beginQueueEdit,
       })
-      session.bindAttachments({
-        activeDraftKey: () => session.attachmentDraftKey(),
-        invalidateReads,
-      })
       return disposeRoot
     })
     await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(INPUT_ID))
@@ -638,7 +639,6 @@ describe('createQueueEditSession overlapping agents', () => {
       setAgentId,
       setFirstQueue,
       setSecondQueue,
-      invalidateReads,
     }
   }
 
@@ -661,13 +661,12 @@ describe('createQueueEditSession overlapping agents', () => {
   // The same overlap, with the same input id on both agents: the id alone
   // cannot tell the two edits apart, so the agent in the token must.
   it('keeps the other agent\'s edit open when it carries the same input id', async () => {
-    const { session, setAgentId, setSecondQueue, invalidateReads } = await startOnFirstAgent(INPUT_ID)
+    const { session, setAgentId, setSecondQueue } = await startOnFirstAgent(INPUT_ID)
 
     const update = session.markUpdateStarted()
     setAgentId(SECOND_AGENT_ID)
     await vi.waitFor(() => expect(session.attachmentDraftKey()).toBe(queueEditDraftKey(SECOND_AGENT_ID, INPUT_ID)))
-    setAttachments(queueEditDraftKey(SECOND_AGENT_ID, INPUT_ID), [makeTestAttachment('edit-a2')])
-    invalidateReads.mockClear()
+    setAttachments(queueEditDraftKey(SECOND_AGENT_ID, INPUT_ID), [testAttachment({ id: 'edit-a2' })])
 
     session.markUpdateCompleted(update!)
     session.handleAfterSend()
@@ -679,7 +678,6 @@ describe('createQueueEditSession overlapping agents', () => {
     await flushMicrotasks()
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(queueEditDraftKey(SECOND_AGENT_ID, INPUT_ID))).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
   })
 
   // Both agents' updates run at once, and a1's finishes first. The worker
@@ -688,14 +686,13 @@ describe('createQueueEditSession overlapping agents', () => {
   it('keeps an overlapped update in flight until that update completes', async () => {
     const SECOND_INPUT_ID = 'queued-a2'
     const secondEditKey = queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID)
-    const { session, setAgentId, setSecondQueue, invalidateReads } = await startOnFirstAgent(SECOND_INPUT_ID)
+    const { session, setAgentId, setSecondQueue } = await startOnFirstAgent(SECOND_INPUT_ID)
     const first = session.markUpdateStarted()
     setAgentId(SECOND_AGENT_ID)
     await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(SECOND_INPUT_ID))
     const second = session.markUpdateStarted()
     expect(second?.agentId).toBe(SECOND_AGENT_ID)
-    setAttachments(secondEditKey, [makeTestAttachment('edit-a2')])
-    invalidateReads.mockClear()
+    setAttachments(secondEditKey, [testAttachment({ id: 'edit-a2' })])
 
     session.markUpdateCompleted(first!)
     session.handleAfterSend()
@@ -703,7 +700,6 @@ describe('createQueueEditSession overlapping agents', () => {
     await flushMicrotasks()
 
     expect(session.activeEditingInput()?.id).toBe(SECOND_INPUT_ID)
-    expect(invalidateReads).not.toHaveBeenCalled()
     expect(getAttachments(secondEditKey)).toHaveLength(1)
 
     session.markUpdateCompleted(second!)
@@ -713,26 +709,23 @@ describe('createQueueEditSession overlapping agents', () => {
     // The send closed the edit; the ownership rule did not drop its bucket
     // (only the swap effect restored a2's normal attachments).
     expect(getAttachments(secondEditKey)).toHaveLength(1)
-    expect(invalidateReads).toHaveBeenCalledTimes(1)
   })
 
   // The failure path of the same overlap: a1's update fails while a2's runs.
   it('keeps an overlapped update in flight when the other update fails', async () => {
     const SECOND_INPUT_ID = 'queued-a2'
-    const { session, setAgentId, setSecondQueue, invalidateReads } = await startOnFirstAgent(SECOND_INPUT_ID)
+    const { session, setAgentId, setSecondQueue } = await startOnFirstAgent(SECOND_INPUT_ID)
     const first = session.markUpdateStarted()
     setAgentId(SECOND_AGENT_ID)
     await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(SECOND_INPUT_ID))
     const second = session.markUpdateStarted()
-    setAttachments(queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID), [makeTestAttachment('edit-a2')])
-    invalidateReads.mockClear()
+    setAttachments(queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID), [testAttachment({ id: 'edit-a2' })])
 
     session.markUpdateFailed(first!)
     setSecondQueue(snapshotOwnedBy('', SECOND_INPUT_ID))
     await flushMicrotasks()
 
     expect(session.activeEditingInput()?.id).toBe(SECOND_INPUT_ID)
-    expect(invalidateReads).not.toHaveBeenCalled()
 
     // a2's own failure ends its update, so the lost lock drops the edit now.
     session.markUpdateFailed(second!)
@@ -740,7 +733,6 @@ describe('createQueueEditSession overlapping agents', () => {
 
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID))).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
   })
 
   // One send can settle two completed updates of the same edit. Both must end:
@@ -749,15 +741,14 @@ describe('createQueueEditSession overlapping agents', () => {
   // open until the ownership rule reads a1's queue again.
   it('ends every completed update of an edit in one settle', async () => {
     const SECOND_INPUT_ID = 'queued-a2'
-    const { session, setAgentId, setFirstQueue, setSecondQueue, invalidateReads } = await startOnFirstAgent(SECOND_INPUT_ID)
+    const { session, setAgentId, setFirstQueue, setSecondQueue } = await startOnFirstAgent(SECOND_INPUT_ID)
     setSecondQueue(snapshotOwnedBy('', SECOND_INPUT_ID))
     const first = session.markUpdateStarted()
     const second = session.markUpdateStarted()
     setAgentId(SECOND_AGENT_ID)
     await flushMicrotasks()
     expect(session.activeEditingInput()).toBeUndefined()
-    setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-a1')])
-    invalidateReads.mockClear()
+    setAttachments(EDIT_DRAFT_KEY, [testAttachment({ id: 'edit-a1' })])
 
     session.markUpdateCompleted(first!)
     session.markUpdateCompleted(second!)
@@ -769,26 +760,23 @@ describe('createQueueEditSession overlapping agents', () => {
 
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(EDIT_DRAFT_KEY)).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
   })
 
   // The other direction: a1's update says nothing about a2's item, so it must
   // not hold a2's edit open after another client took a2's lock.
   it('drops another agent\'s edit that lost its lock while an unrelated update runs', async () => {
     const SECOND_INPUT_ID = 'queued-a2'
-    const { session, setAgentId, setSecondQueue, invalidateReads } = await startOnFirstAgent(SECOND_INPUT_ID)
+    const { session, setAgentId, setSecondQueue } = await startOnFirstAgent(SECOND_INPUT_ID)
     const first = session.markUpdateStarted()
     setAgentId(SECOND_AGENT_ID)
     await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(SECOND_INPUT_ID))
-    setAttachments(queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID), [makeTestAttachment('edit-a2')])
-    invalidateReads.mockClear()
+    setAttachments(queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID), [testAttachment({ id: 'edit-a2' })])
 
     setSecondQueue(snapshotOwnedBy('client-b', SECOND_INPUT_ID))
     await flushMicrotasks()
 
     expect(session.activeEditingInput()).toBeUndefined()
     expect(getAttachments(queueEditDraftKey(SECOND_AGENT_ID, SECOND_INPUT_ID))).toEqual([])
-    expect(invalidateReads).toHaveBeenCalledTimes(2)
     session.markUpdateFailed(first!)
   })
 })

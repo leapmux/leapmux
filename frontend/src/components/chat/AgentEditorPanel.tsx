@@ -1,7 +1,8 @@
 import type { Component } from 'solid-js'
 import type { AgentComposerActionStateStore } from './agentComposerActionState'
 import type { SteerRequest } from './agentInputQueuePolicy'
-import type { FileAttachment, PendingAttachmentFile } from './attachments'
+import type { AttachmentFiles } from './attachmentIngestion'
+import type { FileAttachment } from './attachments'
 import type { ControlAnswerGroupHandler, ControlAnswerHandler, EditorContentRef } from './controls/types'
 import type { EditorFocusRequest } from './markdownEditor/MarkdownEditor'
 import type { PermissionPresetController, ProviderSettingChangeHandler } from './providerSettings'
@@ -36,8 +37,8 @@ import { keepFocusOnPress } from '~/lib/focusRetention'
 import { flavorFromOs } from '~/lib/paths'
 import { rateLimitResetTooltip, rateLimitStatusLabel } from '~/lib/rateLimitUtils'
 import { dismissSoftKeyboard } from '~/lib/softKeyboard'
+import { utf8ByteLength } from '~/lib/validate'
 import { validRecovery } from '~/models/agentInputRecovery'
-import { requestInstanceId } from '~/stores/control.store'
 import { registerEditorRef } from '~/stores/editorRef.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoGitView } from '~/stores/repoGit'
@@ -50,7 +51,8 @@ import { useAgentInfoCard } from './AgentInfoCard'
 import { AgentInputQueue } from './AgentInputQueue'
 import { AgentInputQueuePauseBanner } from './AgentInputQueuePauseBanner'
 import { isDeliveryFailedState, queueHeadIndex, requiresLoginRecovery } from './agentInputQueuePolicy'
-import { ANY_FILE_ATTACHMENT_CAPABILITIES, clearAttachments as clearCachedAttachments, totalAttachmentSize } from './attachments'
+import { ATTACHMENT_READ_PENDING_WARNING } from './attachmentIngestion'
+import { ANY_FILE_ATTACHMENT_CAPABILITIES, clearAttachments, getAttachments, hasPendingAttachmentReads } from './attachments'
 import { AttachmentStrip } from './AttachmentStrip'
 import * as styles from './ChatView.css'
 import { ComposerPlusMenu } from './composer/ComposerPlusMenu'
@@ -198,9 +200,12 @@ export interface AgentEditorPanelProps {
   gitTab?: Pick<Tab, 'workerId' | 'gitToplevel' | 'workingDir'>
   /** Height of the parent container, used for max editor height calculation. */
   containerHeight?: number
-  /** Ref to expose the addFiles function for external callers (e.g. ChatDropZone). */
-  addFilesRef?: (fn: (files: FileList | File[] | PendingAttachmentFile[]) => Promise<number>) => void
-  /** Ref to expose directory-aware drop handling for external callers (e.g. ChatDropZone). */
+  /**
+   * Ref to expose the addFiles function for external callers (e.g. ChatDropZone). It
+   * answers how many files it added to the draft that the composer still shows.
+   */
+  addFilesRef?: (fn: (files: AttachmentFiles) => Promise<number>) => void
+  /** Ref to expose directory-aware drop handling for external callers. It answers as `addFilesRef` does. */
   addDropDataTransferRef?: (fn: (dataTransfer: DataTransfer) => Promise<number>) => void
   /**
    * Ref to expose the triggerSend function for external callers. The send
@@ -384,10 +389,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     if (retry && !canRetry(retry.agentId, retry.item))
       setUncertainRetry()
   })
-  // The queue-edit session owns the open edit and everything it holds. The
-  // panel creates it BEFORE `useChatAttachments`, because `attachmentDraftKey`
-  // is that hook's input, and calls `bindAttachments` below with that hook's
-  // outputs. See `bindAttachments` for the rule.
+  // The queue-edit session owns the open edit and everything it holds.
   const queueEdit = createQueueEditSession({
     agentId: () => props.agentId,
     inputQueue: () => props.inputQueue,
@@ -529,10 +531,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
 
   // The plan-mode toggle reads the current option values from its `agent` view,
   // derived here from the option groups.
-  // Assigned immediately after `useChatAttachments` below; the callbacks inside
-  // `useControlResponseHandling` only invoke it on user sends.
-  let attRef: ReturnType<typeof useChatAttachments> | undefined
-
   const ctrl = useControlResponseHandling(
     {
       get agentId() { return props.agentId },
@@ -558,22 +556,27 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     answerState,
     () => editorContentRef,
     editorHeight.resetEditorHeight,
-    () => attRef?.attachments() ?? [],
+    () => getAttachments(queueEdit.attachmentDraftKey()),
     async (content, fileAttachments, chord) => {
       if (!scheduleHydrated())
         return false
+      // The message would leave without the file, and the clear below would discard it.
+      if (hasPendingAttachmentReads(untrack(queueEdit.attachmentDraftKey))) {
+        showWarnToast(ATTACHMENT_READ_PENDING_WARNING)
+        return false
+      }
       const state = actionState()
       // Capture the composer's identity BEFORE anything awaits: an agent
       // switch mid-flight must neither clear another agent's schedule draft
       // nor attribute this send to the newly focused tab.
       const editingAtSend = queueEdit.activeEditingInput()
       const storedSchedule = editingAtSend?.scheduledAt
-      const sentScheduleDraftKey = untrack(queueEdit.attachmentDraftKey)
+      const sentDraftKey = untrack(queueEdit.attachmentDraftKey)
       const check = checkSchedule(untrack(scheduleDraft), new Date(), storedSchedule)
       // An unanswered ordinary send may still use its original expired
       // schedule. The request layer checks that case and sends it atomically.
       if (check.verdict === 'invalid' || (check.verdict === 'notFuture' && editingAtSend)) {
-        showWarnToast('Could not schedule the message', scheduleRefusalMessage(check.verdict))
+        showWarnToast(`Could not schedule the message. ${scheduleRefusalMessage(check.verdict)}`)
         return false
       }
       // An edit that kept the stored schedule leaves it to the Worker, so a
@@ -581,9 +584,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       const editSchedule = check.verdict === 'unchanged'
         ? undefined
         : check.wire
-      const sentAttachmentDraftKey = attRef
-        ? untrack(attRef.activeDraftKey)
-        : ''
       state.sending.start()
       state.setEnqueueInFlight(true)
       try {
@@ -607,7 +607,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         else if (check.verdict === 'notFuture') {
           const retried = await props.onRetryPendingSend?.(content, fileAttachments ?? [], check.wire) ?? false
           if (!retried) {
-            showWarnToast('Could not schedule the message', scheduleRefusalMessage('notFuture'))
+            showWarnToast(`Could not schedule the message. ${scheduleRefusalMessage('notFuture')}`)
             return false
           }
         }
@@ -621,13 +621,11 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         else {
           await props.onSendMessage(content, fileAttachments, check.wire)
         }
-        // A successful send clears ONLY the schedule draft that it sent, even
-        // when the panel moved to another agent while the send was in flight.
-        clearScheduleDraft(sentScheduleDraftKey)
-        if (attRef && untrack(attRef.activeDraftKey) === sentAttachmentDraftKey)
-          attRef.clearAllAttachments()
-        else if (sentAttachmentDraftKey)
-          clearCachedAttachments(sentAttachmentDraftKey)
+        // A successful send clears ONLY the draft that it sent, its schedule and
+        // its files, even when the panel moved to another agent or unmounted while
+        // the send was in flight.
+        clearScheduleDraft(sentDraftKey)
+        clearAttachments(sentDraftKey)
       }
       finally {
         state.sending.stop()
@@ -637,59 +635,42 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     },
   )
 
-  const activeDraftKey = createMemo(() => {
-    if (!props.agentId)
-      return undefined
-    const page = ctrl.activeQuestionPage()
-    if (page)
-      return `${props.agentId}-ctrl-${requestInstanceId(page.request)}-q-${page.questionIndex}`
-    const request = ctrl.activeControlRequest()
-    if (!request)
-      return queueEdit.attachmentDraftKey()
-    // Keyed on the request INSTANCE, so a re-ask that reuses the id opens an
-    // empty editor rather than the text the user typed for the instance that
-    // went away. `cleanupControlRequestDrafts` composes the same key.
-    const pageSuffix = ctrl.isAskUserQuestion()
-      ? `-q-${answerState.currentPage()}`
-      : ''
-    return `${props.agentId}-ctrl-${requestInstanceId(request)}${pageSuffix}`
-  })
+  const activeDraftKey = createMemo(() => props.agentId
+    ? ctrl.activeControlDraftKey() ?? queueEdit.attachmentDraftKey()
+    : undefined)
 
-  const siblingControlAttachments = (): FileAttachment[] => {
-    const surface = ctrl.activeControlSurface()
-    if (surface?.kind !== 'question')
-      return []
-    const current = answerState.currentPage()
-    const siblings: FileAttachment[] = []
-    for (let flatPage = 0; flatPage < surface.questions.length; flatPage++) {
-      if (flatPage === current)
-        continue
-      siblings.push(...(answerState.pageAttachments?.(flatPage) ?? []))
-    }
-    return siblings
+  /**
+   * UTF-8 bytes of the text that the shown message or answer holds: the live document, and
+   * for a question also the typed text of its other pages. The state gets the text of the
+   * shown page only when the user leaves the page or submits.
+   */
+  const composerTextBytes = () => {
+    const text = utf8ByteLength(editorContentRef?.get() ?? '')
+    if (!ctrl.isAskUserQuestion())
+      return text
+    const otherPages = Object.entries(answerState.customTexts())
+      .filter(([page]) => Number(page) !== answerState.currentPage())
+    return otherPages.reduce((sum, [, customText]) => sum + utf8ByteLength(customText), text)
   }
-  const siblingControlAttachmentCount = () => siblingControlAttachments().length
-  const siblingControlAttachmentBytes = () => totalAttachmentSize(siblingControlAttachments())
 
   const att = useChatAttachments({
-    agentId: () => activeDraftKey() ?? '',
+    draftKey: () => activeDraftKey() ?? '',
     agentProvider: () => props.agent?.agentProvider ?? AgentProvider.CLAUDE_CODE,
     providerLabel: currentProviderLabel,
     capabilitiesOverride: () => ctrl.activeControlRequest()
       ? ANY_FILE_ATTACHMENT_CAPABILITIES
       : undefined,
-    extraCount: siblingControlAttachmentCount,
-    extraBytes: siblingControlAttachmentBytes,
-  })
-  attRef = att
-  queueEdit.bindAttachments({
-    activeDraftKey: att.activeDraftKey,
-    invalidateReads: att.invalidateReads,
+    textBytes: composerTextBytes,
+    siblingAttachments: ctrl.siblingAttachments,
   })
   const attachments = att.attachments
   const acceptAttribute = att.acceptAttribute
-  const addFiles = att.addFiles
   const removeAttachment = att.removeAttachment
+  /**
+   * Whether the composer holds text or a file. It reads the debounced `hasContent` signal,
+   * so it serves the display. `hasPendingInput` is the live check.
+   */
+  const hasComposerInput = () => hasContent() || attachments().length > 0
 
   /**
    * The ONE predicate for whether the composer accepts attachments right now.
@@ -706,52 +687,49 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     props.onAcceptsAttachmentsChange?.(acceptsAttachments())
   })
 
-  const clearSingleSelectOnAttach = (addedCount: number, expectedDraftKey: string | undefined) => {
-    if (addedCount <= 0 || !expectedDraftKey)
-      return
-    if (untrack(att.activeDraftKey) !== expectedDraftKey || untrack(activeDraftKey) !== expectedDraftKey)
-      return
-    if (untrack(ctrl.isAskUserQuestion) && untrack(ctrl.editorTextReplacesOptions)) {
-      const page = untrack(answerState.currentPage)
-      answerState.setSelections(prev => (prev[page] ?? []).length > 0
-        ? { ...prev, [page]: [] }
-        : prev)
-    }
-  }
-  const addFilesAndSyncSelection = async (
-    files: FileList | File[] | PendingAttachmentFile[],
-    isPastedImage?: boolean,
-  ): Promise<number> => {
+  /**
+   * Runs `add` while the composer accepts attachments, and answers how many files joined
+   * the draft that the composer still shows. A caller sends the composer when the number is
+   * not zero (Shift+drop). So a draft that took the composer over during the read makes the
+   * answer 0: that send would answer a request that the user did not see, and an empty send
+   * approves a permission.
+   */
+  const addWhileAccepted = async (add: () => Promise<number>): Promise<number> => {
     if (!acceptsAttachments())
       return 0
-    const keyAtStart = untrack(activeDraftKey)
-    const addedCount = await addFiles(files, isPastedImage)
-    clearSingleSelectOnAttach(addedCount, keyAtStart)
-    return addedCount
+    const draftKey = untrack(activeDraftKey)
+    const added = await add()
+    return untrack(activeDraftKey) === draftKey
+      ? added
+      : 0
   }
-  const addDroppedDataTransferAndSyncSelection = async (dataTransfer: DataTransfer): Promise<number> => {
-    if (!acceptsAttachments())
-      return 0
-    const keyAtStart = untrack(activeDraftKey)
-    const addedCount = await att.addDroppedDataTransfer(dataTransfer)
-    clearSingleSelectOnAttach(addedCount, keyAtStart)
-    return addedCount
+  const addFiles = (files: AttachmentFiles | Promise<AttachmentFiles>, isPastedImage?: boolean) =>
+    addWhileAccepted(() => att.addFiles(files, isPastedImage))
+  const addDroppedDataTransfer = (dataTransfer: DataTransfer) =>
+    addWhileAccepted(() => att.addDroppedDataTransfer(dataTransfer))
+
+  // The draft that opened the file dialog. A control request can take the composer over
+  // while the dialog is open, so the change event must not trust the shown draft.
+  let fileDialogDraftKey: string | undefined
+  const openFileDialog = () => {
+    fileDialogDraftKey = activeDraftKey()
+    fileInputRef?.click()
   }
   const handleFileInputChange = () => {
     if (!fileInputRef)
       return
-    if (!acceptsAttachments()) {
-      fileInputRef.value = ''
+    const selected = [...(fileInputRef.files ?? [])]
+    // Without this reset, a second selection of the same file reports no change.
+    fileInputRef.value = ''
+    const openedFor = fileDialogDraftKey
+    fileDialogDraftKey = undefined
+    if (openedFor !== undefined && openedFor !== activeDraftKey()) {
+      showWarnToast('The composer changed while the file dialog was open. Attach the files again.')
       return
     }
-    if (fileInputRef.files?.length) {
-      const selected = [...fileInputRef.files]
-      fileInputRef.value = ''
-      void addFilesAndSyncSelection(selected)
-    }
+    if (selected.length > 0)
+      void addFiles(selected)
   }
-  const addFilesWhenReady = (...args: Parameters<typeof addFiles>) => addFilesAndSyncSelection(...args)
-  const addDropDataTransferWhenReady = (dataTransfer: DataTransfer) => addDroppedDataTransferAndSyncSelection(dataTransfer)
 
   /**
    * Whether an EMPTY composer still submits something.
@@ -760,15 +738,13 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
    * layer's emptiness context. Two copies would eventually disagree, and the
    * disagreement has a name: `$mod+Enter` would steer the input queue at the
    * exact moment a control request waits for an approval this submits.
+   *
+   * A request that hides the composer (editor purpose `none`) counts too, although
+   * the hidden editor submits nothing. Such a request draws its own field, and
+   * `$mod+Enter` in that field must reach the field and not the input queue.
    */
-  const allowEmptySend = () => {
-    if (ctrl.activeControlRequest()) {
-      if (ctrl.editorPurpose() === 'none')
-        return false
-      return !ctrl.isAskUserQuestion() || attachments().length > 0
-    }
-    return attachments().length > 0
-  }
+  const allowEmptySend = () =>
+    (!!ctrl.activeControlRequest() && !ctrl.isAskUserQuestion()) || attachments().length > 0
 
   /**
    * Whether submitting right now would send anything.
@@ -798,10 +774,10 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   }))
 
   // Expose addFiles for external callers (e.g. ChatDropZone).
-  // oxlint-disable-next-line solid/reactivity -- one-time ref registration, addFilesWhenReady is stable
-  props.addFilesRef?.(addFilesWhenReady)
+  // oxlint-disable-next-line solid/reactivity -- one-time ref registration, addFiles is stable
+  props.addFilesRef?.(addFiles)
   // oxlint-disable-next-line solid/reactivity -- one-time ref registration, handler is stable
-  props.addDropDataTransferRef?.(addDropDataTransferWhenReady)
+  props.addDropDataTransferRef?.(addDroppedDataTransfer)
 
   const branchGitView = createMemo(() => {
     const tab = props.gitTab ?? {}
@@ -1070,26 +1046,14 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           {...(props.suppressAutoFocus !== undefined
             ? { suppressAutoFocus: props.suppressAutoFocus }
             : {})}
-          draftKey={(() => {
-            const key = activeDraftKey()
-            const controlRequestId = ctrl.activeQuestionPage()?.request.requestId ?? ctrl.activeControlRequest()?.requestId
-            return {
-              agentId: props.agentId,
-              ...(key !== undefined
-                ? { key }
-                : {}),
-              ...(controlRequestId !== undefined
-                ? { controlRequestId }
-                : {}),
-            }
-          })()}
+          draftKey={activeDraftKey()}
           onSend={ctrl.activeControlRequest()
             ? ctrl.handleControlSend
             : ctrl.handleSend}
           onAfterSend={queueEdit.handleAfterSend}
           onSubmittedDraftCleared={() => props.onSubmittedDraftCleared?.()}
           onDraftKeyChanged={(key) => {
-            const pending = queueEdit.takePendingTextForDraftKey(key)
+            const pending = queueEdit.takePendingText(key)
             if (pending !== undefined)
               editorContentRef?.set(pending)
           }}
@@ -1142,7 +1106,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               editorInsertFn = fn
             },
             onReady: () => {
-              const pending = queueEdit.takePendingText()
+              // The key of the document that the editor just opened, which can be the
+              // draft of a control request. `activeDraftKey` states what the panel wants.
+              const pending = queueEdit.takePendingText(documentDraftKey())
               if (pending !== undefined)
                 editorContentRef?.set(pending)
               setEditorReady(true)
@@ -1156,8 +1122,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           {...(acceptsAttachments()
             ? {
                 attachments: {
-                  onPaste: files => void addFilesAndSyncSelection(files, true),
-                  onDrop: dataTransfer => void addDroppedDataTransferAndSyncSelection(dataTransfer),
+                  onPaste: files => void addFiles(files, true),
+                  onDrop: dataTransfer => void addDroppedDataTransfer(dataTransfer),
                 },
               }
             : {})}
@@ -1185,7 +1151,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   request={request}
                   copyRequest={ctrl.activeQuestionPage()?.request ?? request}
                   answerState={answerState}
-                  optionsDisabled={ctrl.editorTextReplacesOptions() && (hasContent() || attachments().length > 0)}
+                  optionsDisabled={ctrl.editorTextReplacesOptions() && hasComposerInput()}
                   controlSurface={ctrl.activeControlSurface()}
                   {...(props.agent?.workerId
                     ? { workerId: props.agent.workerId }
@@ -1214,7 +1180,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               restartAction={props.restartAction}
               optionGroups={props.agent?.optionGroups}
               optionValues={currentOptionValues()}
-              onAttachFile={() => fileInputRef?.click()}
+              onAttachFile={openFileDialog}
               canAttach={acceptsAttachments()}
               workingTree={workingTree()}
               enterKeyMode={preferences.enterKeyMode}
@@ -1281,7 +1247,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         onSubmitQuestionGroup={ctrl.submitQuestionGroup}
                         onRejectQuestion={ctrl.rejectQuestion}
                         onRecordResponse={() => ctrl.recordResponse(request)}
-                        hasEditorContent={ctrl.editorPurpose() !== 'none' && (hasContent() || attachments().length > 0)}
+                        // A file that is still being read counts already. The footer then offers to
+                        // send feedback, and no longer to allow the call.
+                        hasEditorContent={ctrl.editorPurpose() !== 'none' && (hasComposerInput() || hasPendingAttachmentReads(activeDraftKey() ?? ''))}
                         onTriggerSend={() => { void triggerSend?.() }}
                         editorContentRef={() => editorContentRef}
                         controlSurface={ctrl.activeControlSurface()}
@@ -1389,7 +1357,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         <button
                           type="button"
                           class={actionButtonClass()}
-                          disabled={(!hasContent() && attachments().length === 0) || disabled() || sending() || !scheduleHydrated()}
+                          disabled={!hasComposerInput() || disabled() || sending() || !scheduleHydrated()}
                           onMouseDown={keepFocusOnPress}
                           onClick={() => { void triggerSend?.() }}
                           data-testid="send-button"

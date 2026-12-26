@@ -49,7 +49,9 @@ type ControlAnswerInput struct {
 	// RequestID is the stored id of the request, which the answer echoes.
 	RequestID string
 	// Prompt is what ReadControlRequest read from the same request.
-	Prompt   *leapmuxv1.ControlPrompt
+	Prompt *leapmuxv1.ControlPrompt
+	// Decision holds no attachments: the Worker has already replaced them with
+	// their paths, in the feedback or in the custom text of the answer.
 	Decision *leapmuxv1.ControlDecision
 }
 
@@ -228,8 +230,8 @@ func PermissionDecisionOf(input ControlAnswerInput) (*leapmuxv1.PermissionDecisi
 		return nil, nil, InvalidControlDecision("the prompt offers no option %q", decision.GetOptionId())
 	}
 	option := prompt.GetOptions()[i]
-	if (decision.GetFeedback() != "" || len(decision.GetAttachments()) > 0) && !IsRefusalOption(option) {
-		return nil, nil, InvalidControlDecision("feedback is the reason of a refusal, and %q does not refuse the call", option.GetOptionId())
+	if decision.GetFeedback() != "" && !IsRefusalOption(option) {
+		return nil, nil, InvalidControlDecision("feedback and files are the reason of a refusal, and %q does not refuse the call", option.GetOptionId())
 	}
 	return decision, option, nil
 }

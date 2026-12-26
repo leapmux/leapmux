@@ -3,9 +3,11 @@ import type { FileAttachment } from './attachments'
 import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Attachment } from '~/generated/proto/leapmux/v1/common_pb'
 import { batch, createEffect, createSignal, untrack } from 'solid-js'
+import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { clearDraft, loadDraft } from '~/lib/editor/draftPersistence'
 import { randomUUID } from '~/lib/idGenerator'
-import { clearAttachments, getAttachments, setAttachments } from './attachments'
+import { registerTestResetHook } from '~/lib/testResetHooks'
+import { clearAttachments, hasAttachmentBucket, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { clearScheduleDraft } from './composer/scheduleDrafts'
 
@@ -29,19 +31,6 @@ export interface BeginQueueEditResult {
  * lock away from another client that holds it.
  */
 export type BeginQueueEdit = (agentId: string, item: QueuedAgentInput, takeover: boolean) => Promise<BeginQueueEditResult>
-
-/**
- * The attachment handles that the session drives. Every one of them is an
- * OUTPUT of `useChatAttachments`, while {@link QueueEditSession.attachmentDraftKey}
- * is an input of that same hook. {@link QueueEditSession.bindAttachments} states
- * how the panel resolves that cycle.
- */
-export interface QueueEditAttachmentPorts {
-  /** The bucket that `useChatAttachments` currently owns. */
-  activeDraftKey: Accessor<string>
-  /** Cancels in-flight attachment reads when the session mutates the active bucket. */
-  invalidateReads: () => void
-}
 
 /**
  * One update of an open queue edit, as {@link QueueEditSession.markUpdateStarted}
@@ -68,6 +57,36 @@ function queueInputKey(agentId: string, inputId: string): string {
   return `${agentId}\0${inputId}`
 }
 
+/**
+ * The Worker's text of each edit that no editor opened yet, by draft key. It is module
+ * state, like the attachment bucket of the edit: a panel can unmount, or move to another
+ * agent, before its editor opens the edit.
+ */
+const unopenedEditTexts = new Map<string, string>()
+
+// The texts belong to unsent messages of the account.
+const forgetUnopenedEditTexts = () => unopenedEditTexts.clear()
+onAccountDataDeleted(forgetUnopenedEditTexts)
+
+// The setup of the test suite drops the listener above before each test, so the hook
+// adds it again.
+registerTestResetHook(() => {
+  forgetUnopenedEditTexts()
+  onAccountDataDeleted(forgetUnopenedEditTexts)
+}, 'afterStorageAccount')
+
+/** One attachment of a queued input, as the composer holds it. */
+function toFileAttachment({ filename, mimeType, data }: Attachment): FileAttachment {
+  return {
+    id: randomUUID(),
+    file: new File([new Uint8Array(data).buffer], filename, { type: mimeType }),
+    filename,
+    mimeType,
+    data,
+    size: data.byteLength,
+  }
+}
+
 export interface QueueEditSessionOptions {
   /** The agent that the panel shows now. */
   agentId: Accessor<string>
@@ -88,33 +107,20 @@ export interface QueueEditSession {
   activeEditingInput: Accessor<QueuedAgentInput | undefined>
   /**
    * The attachment bucket key: the queue-edit key while an edit is open, and
-   * the agent id otherwise. The panel passes this to `useChatAttachments`, so a
-   * queue edit gets its own attachments and gives the normal ones back.
+   * the agent id otherwise. The composer uses this bucket while it shows no
+   * control request. So a queue edit has its own attachments, and the normal
+   * ones stay in their bucket.
    */
   attachmentDraftKey: Accessor<string>
-  /**
-   * Supplies the attachment handles and starts the three effects that need
-   * them: the effect that adopts an edit this client owns, the effect that
-   * swaps and restores the attachments, and the effect that drops an edit whose
-   * ownership this client lost.
-   *
-   * ORDERING RULE. The panel creates the session BEFORE `useChatAttachments`,
-   * because {@link QueueEditSession.attachmentDraftKey} is an input of that
-   * hook. The panel calls this method immediately AFTER `useChatAttachments`,
-   * because every handle in {@link QueueEditAttachmentPorts} is an output of
-   * the same hook. One call cannot sit on both sides of that cycle. Each
-   * session method that reads a handle runs from an event handler or from an
-   * effect, so the panel always fills the handles first; a method that runs
-   * before this call fails with an explicit error.
-   */
-  bindAttachments: (ports: QueueEditAttachmentPorts) => void
   /**
    * Claims the edit lock on `item` and loads its text and attachments into the
    * composer. `takeover` takes the lock from another client. `restoreDraft`
    * keeps a saved draft for this input instead of the text that the RPC
    * answers, which is what an adopted edit wants after a reload. It keeps the
    * edit's schedule draft for the same reason; without it, the edit starts
-   * from the schedule that the item holds.
+   * from the schedule that the item holds. An edit that this page already
+   * holds keeps its text and its attachments, even when the user removed all
+   * of them.
    *
    * A second call for an input whose request is still in flight does nothing,
    * so a repeated click cannot claim the lock twice.
@@ -150,25 +156,18 @@ export interface QueueEditSession {
   handleAfterSend: () => void
   /**
    * Answers the text that {@link loadQueueEdit} fetched, and forgets it. The
-   * panel writes that text into the editor. Answers undefined when no edit is
-   * open, or when the editor already took the text.
+   * panel writes that text into the editor. `documentKey` is the draft key of
+   * the document that the editor shows, or null for no draft. Answers undefined
+   * when that document is not the open edit, so the text cannot enter the
+   * editor of a control request, and also when the editor already took it.
    */
-  takePendingText: () => string | undefined
-  /**
-   * The same as {@link takePendingText}, for the editor's draft-key change. The
-   * editor reports every key it opens, and it reports null for no draft, so
-   * this refuses a key that does not belong to the open edit.
-   */
-  takePendingTextForDraftKey: (key: string | null) => string | undefined
+  takePendingText: (documentKey: string | null) => string | undefined
 }
 
 /**
  * Owns one agent composer's queue-edit state: which queued input the composer
- * edits, the text and the attachments that the begin-edit RPC fetched, the
- * normal attachments that the edit displaced, and the updates in flight.
- *
- * The panel completes the session with {@link QueueEditSession.bindAttachments},
- * which states why the wiring takes two calls.
+ * edits, the text that the begin-edit RPC fetched, and the updates in flight.
+ * It also opens and drops the attachment bucket of the edit.
  */
 export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEditSession {
   // The open edit, with the agent whose queue holds the input. A queued input
@@ -183,9 +182,6 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
   // The updates that succeeded and wait for `handleAfterSend`. Each one stays
   // in flight until then.
   let completedUpdates: QueueEditUpdate[] = []
-  let pendingQueueEditText: string | undefined
-  let pendingQueueEditAttachments: FileAttachment[] | undefined
-  let normalAttachmentRestore: { key: string, attachments: FileAttachment[] } | undefined
   const queueEditRequests = new Set<string>()
   /**
    * Which queue-edit load the panel is waiting for.
@@ -196,13 +192,6 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
    * that installs one row's text over another's.
    */
   let queueEditLoadToken = 0
-  let attachmentPorts: QueueEditAttachmentPorts | undefined
-
-  const requirePorts = (): QueueEditAttachmentPorts => {
-    if (!attachmentPorts)
-      throw new Error('The queue-edit session holds no attachment handles. Call bindAttachments after useChatAttachments.')
-    return attachmentPorts
-  }
 
   const activeEditingInput = () => {
     const editing = editingInput()
@@ -245,9 +234,6 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
     updatesInFlight().has(queueInputKey(agentId, inputId))
 
   const loadQueueEdit = (item: QueuedAgentInput, takeover: boolean, restoreDraft: boolean) => {
-    // Resolve the handles here, not in the response handler below. Every caller
-    // discards this function's rejections, so a throw inside the chain vanishes.
-    requirePorts()
     const editAgentId = untrack(opts.agentId)
     const inputId = item.id
     const requestKey = queueInputKey(editAgentId, inputId)
@@ -262,9 +248,9 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
     // rows of the same agent can be in flight together -- and the queue keeps
     // every other row's Edit button live until one of them installs itself. An
     // agent check passes for both, so the slower load wins and the composer
-    // opens on row A's text, attachments and attachment-restore point while the
-    // user is pointing at row B. A per-load token answers the question the state
-    // actually belongs to: "is this still the load the panel is waiting for?"
+    // opens on row A's text and attachments while the user is pointing at row
+    // B. A per-load token answers the question the state actually belongs to:
+    // "is this still the load the panel is waiting for?"
     const loadToken = ++queueEditLoadToken
     queueEditRequests.add(requestKey)
     const request = beginEdit(editAgentId, item, takeover)
@@ -273,32 +259,27 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
         return
       const edited = response.snapshot?.items.find(candidate => candidate.id === inputId) ?? item
       const queueDraftKey = queueEditDraftKey(editAgentId, inputId)
+      // This page already holds the edit, so its text and its files are what
+      // the user left there, also when the user removed all of them. After a
+      // page reload the bucket is absent, and an absent text draft then means
+      // the Worker's text.
+      const held = restoreDraft && hasAttachmentBucket(queueDraftKey)
       // The draft read is asynchronous (drafts are an unbounded family on the
       // unmirrored storage tier), so both guards run AGAIN below: this await is
       // a second window in which the panel can move to another agent or the user
       // can start editing another row, and everything after it writes this
       // session's state.
-      const savedDraft = restoreDraft
+      const savedDraft = restoreDraft && !held
         ? await loadDraft(queueDraftKey)
         : undefined
       if (loadToken !== queueEditLoadToken || untrack(opts.agentId) !== editAgentId)
         return
-      pendingQueueEditText = savedDraft?.content
-        ? undefined
-        : (response.text ?? edited.text)
-      pendingQueueEditAttachments = response.attachments.map(attachment => ({
-        id: randomUUID(),
-        file: new File([new Uint8Array(attachment.data).buffer], attachment.filename, { type: attachment.mimeType }),
-        filename: attachment.filename,
-        mimeType: attachment.mimeType,
-        data: attachment.data,
-        size: attachment.data.byteLength,
-      }))
-      normalAttachmentRestore = {
-        key: editAgentId,
-        attachments: [
-          ...getAttachments(editAgentId),
-        ],
+      if (!held) {
+        setAttachments(queueDraftKey, response.attachments.map(toFileAttachment))
+        if (savedDraft?.content)
+          unopenedEditTexts.delete(queueDraftKey)
+        else
+          unopenedEditTexts.set(queueDraftKey, response.text ?? edited.text)
       }
       if (!restoreDraft)
         clearScheduleDraft(queueDraftKey)
@@ -306,6 +287,12 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
     }).catch(() => {}).finally(() => {
       queueEditRequests.delete(requestKey)
     })
+  }
+
+  /** Forgets what the begin-edit RPC fetched for one edit, and ends its reads in progress. */
+  const dropLoadedEdit = (draftKey: string) => {
+    unopenedEditTexts.delete(draftKey)
+    clearAttachments(draftKey)
   }
 
   /**
@@ -318,92 +305,54 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
    * then keep the new agent's editor.
    */
   const clearQueueEditArtifacts = (item: QueuedAgentInput) => {
-    const ports = requirePorts()
     const draftKey = queueEditDraftKey(opts.agentId(), item.id)
     clearDraft(draftKey)
     clearScheduleDraft(draftKey)
-    if (untrack(activeEditingInput)?.id === item.id) {
-      if (untrack(ports.activeDraftKey) === draftKey)
-        ports.invalidateReads()
-      clearAttachments(draftKey)
+    // Also for an edit that this panel does not show now: its bucket outlives
+    // a move of the panel to another agent.
+    dropLoadedEdit(draftKey)
+    if (untrack(activeEditingInput)?.id === item.id)
       setEditingInput()
+  }
+
+  // Adopt an edit that this browser client already owns. A reload, or a move
+  // to another agent and back, leaves the lock on the worker.
+  createEffect(() => {
+    if (activeEditingInput() || !opts.clientId())
+      return
+    const owned = opts.inputQueue()?.items.find(item => item.editOwnerClientId === opts.clientId())
+    if (owned)
+      loadQueueEdit(owned, false, true)
+  })
+
+  // Drop the edit when the input leaves the queue, or when another client
+  // takes the lock. An update OF THIS EDIT in flight suspends this rule: that
+  // update is the reason the worker rewrites the item, and the send path
+  // closes the edit itself. An update of another edit does not suspend it,
+  // because the worker's rewrite of that other item says nothing about this
+  // one.
+  createEffect(() => {
+    const initialEditing = activeEditingInput()
+    const snapshot = opts.inputQueue()
+    if (!initialEditing || !snapshot)
+      return
+    let current: QueuedAgentInput | undefined
+    for (const item of snapshot.items) {
+      if (item.id === initialEditing.id) {
+        current = item
+        break
+      }
     }
-  }
-
-  const bindAttachments = (ports: QueueEditAttachmentPorts) => {
-    // The effects below capture `ports`. After a second call those effects
-    // still drive the first set of handles, while `loadQueueEdit` and
-    // `clearQueueEditArtifacts` drive the second set.
-    if (attachmentPorts)
-      throw new Error('The queue-edit session already holds attachment handles. Call bindAttachments once.')
-    attachmentPorts = ports
-
-    // Adopt an edit that this browser client already owns. A reload, or a move
-    // to another agent and back, leaves the lock on the worker.
-    createEffect(() => {
-      if (activeEditingInput() || !opts.clientId())
-        return
-      const owned = opts.inputQueue()?.items.find(item => item.editOwnerClientId === opts.clientId())
-      if (owned)
-        loadQueueEdit(owned, false, true)
-    })
-
-    // Swap the queue-edit attachments into their own bucket and restore the
-    // normal-chat bucket directly by key, so adopting or closing an edit while
-    // a control request is open never overwrites control-request attachments.
-    createEffect(() => {
-      const editing = activeEditingInput()
-      const currentAgentId = opts.agentId()
-      const activeAttachmentKey = ports.activeDraftKey()
-      if (editing && pendingQueueEditAttachments !== undefined) {
-        const draftKey = queueEditDraftKey(currentAgentId, editing.id)
-        if (activeAttachmentKey === draftKey)
-          ports.invalidateReads()
-        setAttachments(draftKey, pendingQueueEditAttachments)
-        pendingQueueEditAttachments = undefined
-        return
-      }
-      if (!editing && normalAttachmentRestore?.key === currentAgentId) {
-        if (activeAttachmentKey === normalAttachmentRestore.key)
-          ports.invalidateReads()
-        setAttachments(normalAttachmentRestore.key, normalAttachmentRestore.attachments)
-        normalAttachmentRestore = undefined
-      }
-    })
-
-    // Drop the edit when the input leaves the queue, or when another client
-    // takes the lock. An update OF THIS EDIT in flight suspends this rule: that
-    // update is the reason the worker rewrites the item, and the send path
-    // closes the edit itself. An update of another edit does not suspend it,
-    // because the worker's rewrite of that other item says nothing about this
-    // one.
-    createEffect(() => {
-      const initialEditing = activeEditingInput()
-      const snapshot = opts.inputQueue()
-      if (!initialEditing || !snapshot)
-        return
-      let current: QueuedAgentInput | undefined
-      for (const item of snapshot.items) {
-        if (item.id === initialEditing.id) {
-          current = item
-          break
-        }
-      }
-      if ((!current || current.editOwnerClientId !== opts.clientId()) && !updateInFlight(opts.agentId(), initialEditing.id)) {
-        const draftKey = queueEditDraftKey(opts.agentId(), initialEditing.id)
-        pendingQueueEditText = undefined
-        pendingQueueEditAttachments = undefined
-        if (untrack(ports.activeDraftKey) === draftKey)
-          ports.invalidateReads()
-        clearAttachments(draftKey)
-        setEditingInput()
-        queueMicrotask(() => {
-          clearDraft(draftKey)
-          clearScheduleDraft(draftKey)
-        })
-      }
-    })
-  }
+    if ((!current || current.editOwnerClientId !== opts.clientId()) && !updateInFlight(opts.agentId(), initialEditing.id)) {
+      const draftKey = queueEditDraftKey(opts.agentId(), initialEditing.id)
+      dropLoadedEdit(draftKey)
+      setEditingInput()
+      queueMicrotask(() => {
+        clearDraft(draftKey)
+        clearScheduleDraft(draftKey)
+      })
+    }
+  })
 
   const handleAfterSend = () => {
     if (completedUpdates.length === 0)
@@ -433,25 +382,18 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
     return update
   }
 
-  const takePendingText = (): string | undefined => {
-    if (!activeEditingInput() || pendingQueueEditText === undefined)
-      return undefined
-    const text = pendingQueueEditText
-    pendingQueueEditText = undefined
-    return text
-  }
-
-  const takePendingTextForDraftKey = (key: string | null): string | undefined => {
+  const takePendingText = (documentKey: string | null): string | undefined => {
     const editing = activeEditingInput()
-    if (!editing || key !== queueEditDraftKey(opts.agentId(), editing.id))
+    if (!editing || documentKey !== queueEditDraftKey(opts.agentId(), editing.id))
       return undefined
-    return takePendingText()
+    const text = unopenedEditTexts.get(documentKey)
+    unopenedEditTexts.delete(documentKey)
+    return text
   }
 
   return {
     activeEditingInput,
     attachmentDraftKey,
-    bindAttachments,
     loadQueueEdit,
     clearQueueEditArtifacts,
     markUpdateStarted,
@@ -461,6 +403,5 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
     },
     handleAfterSend,
     takePendingText,
-    takePendingTextForDraftKey,
   }
 }

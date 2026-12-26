@@ -17,6 +17,7 @@ import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { Code } from '@connectrpc/connect'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 
 import { workerAgent } from '~/api/workerRpc'
@@ -32,6 +33,7 @@ import { AgentOptionSettlementState, ControlResponseState } from '~/generated/pr
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
+import { ChannelError } from '~/lib/channelError'
 import { getLayoutBridge } from '~/lib/layout'
 import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
 import { getTabInstanceId } from '~/lib/sync/clientId'
@@ -68,6 +70,15 @@ export interface UseAgentOperationsProps {
   releaseAgentComposerActionState: (agentId: string) => void
   /** Optional direct-input hook for auto-promoting `DELEGATED` agent tabs to `NORMAL`. */
   onDirectInput?: ((tab: AgentTab) => void) | undefined
+}
+
+/**
+ * Whether the Worker refused an answer to a control request as invalid. It checks each
+ * answer before it stores or sends anything, so the request still waits, and its state
+ * stays as it is. After any other failure, the browser cannot tell what the Worker did.
+ */
+function isInvalidAnswerRefusal(error: unknown): boolean {
+  return error instanceof ChannelError && error.source === 'rpc' && error.code === Code.InvalidArgument
 }
 
 /** An agent for `openAgentInWorkspace` to open, and where. */
@@ -272,7 +283,8 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
           })
     }
     catch (error) {
-      props.controlStore.setResponseState(request, ControlResponseState.UNSPECIFIED)
+      if (!isInvalidAnswerRefusal(error))
+        props.controlStore.setResponseState(request, ControlResponseState.UNSPECIFIED)
       throw error
     }
     props.controlStore.setResponseState(request, response.state)
@@ -309,8 +321,10 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       })
     }
     catch (error) {
-      for (const entry of entries)
-        props.controlStore.setResponseState(entry.request, ControlResponseState.UNSPECIFIED)
+      if (!isInvalidAnswerRefusal(error)) {
+        for (const entry of entries)
+          props.controlStore.setResponseState(entry.request, ControlResponseState.UNSPECIFIED)
+      }
       throw error
     }
     if (response.error)

@@ -1,3 +1,4 @@
+import type { Mock } from 'vitest'
 import type { FileAttachment } from './attachments'
 import type { ControlResponseHandlingProps } from './controlResponseHandling'
 import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler } from './controls/types'
@@ -7,19 +8,24 @@ import type { AsyncLocalKey } from '~/lib/browserStorage'
 import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
 import { batch, createRenderEffect, createRoot, createSignal, untrack } from 'solid-js'
+import { createStore } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
+import { showWarnToast } from '~/components/common/Toast'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { GROK_MODE } from '~/generated/contracts/grok-protocol'
 import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentActivityState, AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as browserStorage from '~/lib/browserStorage'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
-import { createControlStore, requestInstanceId } from '~/stores/control.store'
-import { inRoot } from '~/test-support/async'
+import { controlDraftKey, createControlStore } from '~/stores/control.store'
+import { deferred, inRoot } from '~/test-support/async'
+import { testAttachment } from '~/test-support/attachments'
+import { decisionValue } from '~/test-support/controlDecisions'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { clearAttachments, forgetAgentAttachments, getAttachments, setAttachments } from './attachments'
-import { controlPageAttachmentKey, controlRequestAcceptsAttachments, useControlResponseHandling } from './controlResponseHandling'
+import { ATTACHMENT_READ_PENDING_WARNING } from './attachmentIngestion'
+import { getAttachments, setAttachments, trackAttachmentRead } from './attachments'
+import { useControlResponseHandling } from './controlResponseHandling'
 import { approvePlanDecision, permissionDecision, questionDecision } from './controls/controlDecision'
 import { createControlAnswerState } from './controls/types'
 
@@ -51,7 +57,7 @@ function answerHandler(completed: boolean | void = true) {
 }
 
 /** The answer of one call of a handler. */
-function answerOf(handler: ReturnType<typeof answerHandler>, call = 0): ControlAnswer {
+function answerOf(handler: Mock<ControlAnswerHandler>, call = 0): ControlAnswer {
   const answer = handler.mock.calls[call]?.[1]
   if (!answer)
     throw new Error(`the handler received no answer in call ${call}`)
@@ -59,7 +65,7 @@ function answerOf(handler: ReturnType<typeof answerHandler>, call = 0): ControlA
 }
 
 /** The decision of one call of a handler, or a failure for a call that recorded. */
-function decisionOf(handler: ReturnType<typeof answerHandler>, call = 0): ControlDecision {
+function decisionOf(handler: Mock<ControlAnswerHandler>, call = 0): ControlDecision {
   const answer = answerOf(handler, call)
   if (answer.kind !== 'decision')
     throw new Error(`call ${call} recorded rather than decided`)
@@ -257,9 +263,7 @@ describe('questions with selected answers only', () => {
       expect(handling.editorPurpose()).toBe('none')
       expect(state.customTexts()[0] ?? '').toBe('')
       const decision = questionDecision(state, { questions: selectOnly })
-      expect(decision.kind.case === 'question'
-        ? decision.kind.value.answers
-        : []).toMatchObject([
+      expect(decisionValue(decision, 'question').answers).toMatchObject([
         {
           selected: ['first'],
           customText: '',
@@ -316,18 +320,6 @@ function setupWithAttachments(
     () => attachments,
   )
   return { result, onSendMessage, resetEditorHeight }
-}
-
-function makeAttachment(overrides: Partial<FileAttachment> = {}): FileAttachment {
-  return {
-    id: 'att-1',
-    file: new File([], 'test.png'),
-    filename: 'test.png',
-    mimeType: 'image/png',
-    data: new Uint8Array([0x89, 0x50]),
-    size: 100,
-    ...overrides,
-  }
 }
 
 /** A permission request with LeapMux's own Allow and Deny, as the Worker reads an unknown tool. */
@@ -424,7 +416,7 @@ describe('handleSend', () => {
 
   it('passes attachments when present', async () => {
     const attachments = [
-      makeAttachment(),
+      testAttachment(),
     ]
     const { result, onSendMessage } = setupWithAttachments(attachments)
     void result.handleSend('look at this')
@@ -439,7 +431,7 @@ describe('handleSend', () => {
 
   it('allows sending with empty text when attachments present', async () => {
     const attachments = [
-      makeAttachment(),
+      testAttachment(),
     ]
     const { result, onSendMessage } = setupWithAttachments(attachments)
     const returned = result.handleSend('')
@@ -973,9 +965,7 @@ describe('handleControlSend', () => {
 
       expect(onControlAnswer).toHaveBeenCalledOnce()
       const decision = decisionOf(onControlAnswer)
-      expect(decision.kind.case === 'question'
-        ? decision.kind.value.answers.map(({ selected, customText }) => ({ selected, customText }))
-        : undefined).toEqual([
+      expect(decisionValue(decision, 'question').answers.map(({ selected, customText }) => ({ selected, customText }))).toEqual([
         {
           selected: ['Build'],
           customText: '',
@@ -1017,9 +1007,7 @@ describe('handleControlSend', () => {
         await result.handleControlSend('Green')
 
         const decision = decisionOf(onControlAnswer)
-        expect(decision.kind.case === 'question'
-          ? decision.kind.value.answers.map(({ selected, customText }) => ({ selected, customText }))
-          : undefined).toEqual([
+        expect(decisionValue(decision, 'question').answers.map(({ selected, customText }) => ({ selected, customText }))).toEqual([
           {
             selected: ['Red'],
             customText: 'Green',
@@ -1096,9 +1084,7 @@ describe('handleControlSend', () => {
         await result.handleControlSend('Use a safer command')
 
         const decision = decisionOf(onControlAnswer)
-        expect(decision.kind.case === 'permission'
-          ? decision.kind.value
-          : undefined).toMatchObject({ optionId: 'cancel', feedback: 'Use a safer command' })
+        expect(decisionValue(decision, 'permission')).toMatchObject({ optionId: 'cancel', feedback: 'Use a safer command' })
         expect(onSendMessage).not.toHaveBeenCalled()
       }
       finally {
@@ -1121,9 +1107,7 @@ describe('handleControlSend', () => {
         await result.handleControlSend('')
 
         const decision = decisionOf(onControlAnswer)
-        expect(decision.kind.case === 'permission'
-          ? decision.kind.value
-          : undefined).toMatchObject({ optionId: 'leapmux:allow', feedback: '' })
+        expect(decisionValue(decision, 'permission')).toMatchObject({ optionId: 'leapmux:allow', feedback: '' })
       }
       finally {
         dispose()
@@ -1158,9 +1142,7 @@ describe('handleControlSend', () => {
         await result.handleControlSend('Revise the second step.')
 
         const decision = decisionOf(onControlAnswer)
-        expect(decision.kind.case === 'plan'
-          ? decision.kind.value
-          : undefined).toMatchObject({ approve: false, feedback: 'Revise the second step.', choiceId: '' })
+        expect(decisionValue(decision, 'plan')).toMatchObject({ approve: false, feedback: 'Revise the second step.', choiceId: '' })
         expect(onSendMessage).not.toHaveBeenCalled()
       }
       finally {
@@ -1206,37 +1188,33 @@ describe('handleControlSend', () => {
     })
   })
 
-  it('does not pass attachments to control responses', async () => {
+  it('keeps the attachments of the normal chat out of a control answer', async () => {
     const onControlAnswer = answerHandler()
-    const attachments = [
-      makeAttachment(),
-    ]
+    const chatFiles = [testAttachment()]
+    setAttachments('test-agent', chatFiles)
     const onSendMessage = vi.fn()
-    const props: ControlResponseHandlingProps = {
-      agentId: 'test-agent',
-      agent: { agentProvider: AgentProvider.CLAUDE_CODE },
-      controlRequests: [
-        makeControlRequest('req-1', 'test-agent'),
-      ],
-      onControlAnswer,
-      onSendMessage,
-    }
-    const resetEditorHeight = vi.fn()
     const answerState = createControlAnswerState()
     const result = useControlResponseHandling(
-      props,
+      {
+        agentId: 'test-agent',
+        agent: { agentProvider: AgentProvider.CLAUDE_CODE },
+        controlRequests: [
+          makeControlRequest('req-1', 'test-agent'),
+        ],
+        onControlAnswer,
+        onSendMessage,
+      },
       answerState,
       () => undefined,
-      resetEditorHeight,
-      () => attachments,
+      vi.fn(),
+      () => chatFiles,
     )
     await vi.waitFor(() => expect(answerState.ready()).toBe(true))
-    // handleControlSend builds a control response — it should NOT include attachments.
-    void result.handleControlSend('')
-    // onSendMessage should NOT have been called (it's a control response, not a user message).
+    // The request holds no file of its own, so an empty send approves it.
+    await expect(result.handleControlSend('')).resolves.toBe(true)
     expect(onSendMessage).not.toHaveBeenCalled()
-    // onControlAnswer should have been called (the allow decision).
-    expect(onControlAnswer).toHaveBeenCalled()
+    expect(decisionValue(decisionOf(onControlAnswer), 'permission')).toMatchObject({ optionId: 'leapmux:allow', attachments: [] })
+    expect(getAttachments('test-agent')).toEqual(chatFiles)
   })
 
   // The Worker reads every provider's request, so the composer answers a request of an
@@ -1347,9 +1325,7 @@ describe('handleControlSend', () => {
 
       expect(onControlAnswer).toHaveBeenCalledOnce()
       const decision = decisionOf(onControlAnswer)
-      expect(decision.kind.case === 'question'
-        ? decision.kind.value.answers.map(({ selected, customText }) => ({ selected, customText }))
-        : undefined).toEqual([
+      expect(decisionValue(decision, 'question').answers.map(({ selected, customText }) => ({ selected, customText }))).toEqual([
         {
           selected: ['Build'],
           customText: '',
@@ -2331,180 +2307,269 @@ describe('a typed secret', () => {
   })
 })
 
-describe('controlRequestAcceptsAttachments', () => {
-  it('accepts eligible question, permission, and plan requests', () => {
-    const question = questionRequest('q1', [
-      { question: 'First?', options: [] },
-      { question: 'Select only', allowCustomText: false, options: [{ label: 'A' }] },
-    ])
-    const permission = testControlRequest({
-      requestId: 'p1',
-      agentId: 'test-agent',
-      editorRole: 'feedback',
-      prompt: {
-        kind: 'permission',
-        permission: { options: [{ optionId: 'a1', kind: 'allow_once' }, { optionId: 'r1', kind: 'reject_once' }] },
-      },
-    })
-    const plan = testControlRequest({
-      requestId: 'pl1',
-      agentId: 'test-agent',
-      editorRole: 'feedback',
-      prompt: { kind: 'plan', text: 'Plan' },
-    })
+describe('control request attachments', () => {
+  const AGENT = 'test-agent'
 
-    expect(controlRequestAcceptsAttachments(question, 0)).toBe(true)
-    expect(controlRequestAcceptsAttachments(question, 1)).toBe(false)
-    expect(controlRequestAcceptsAttachments(permission)).toBe(true)
-    expect(controlRequestAcceptsAttachments(plan)).toBe(true)
-  })
-
-  it('rejects requests with editorRole none, payloadFault, or non-answerable responseState', () => {
-    const noEditor = testControlRequest({
-      requestId: 'e1',
-      agentId: 'test-agent',
-      editorRole: 'none',
-      prompt: { kind: 'dialog', dialog: { variant: 'confirm', title: 'Confirm?' } },
-    })
-    const faulted = testFaultedControlRequest('malformed', {
-      requestId: 'f1',
-      agentId: 'test-agent',
-    })
-    const peerPending = testControlRequest({
-      requestId: 'p2',
-      agentId: 'test-agent',
-      editorRole: 'feedback',
-      responseState: ControlResponseState.PENDING,
-      originClientId: 'other-client',
-    })
-
-    expect(controlRequestAcceptsAttachments(noEditor)).toBe(false)
-    expect(controlRequestAcceptsAttachments(faulted)).toBe(false)
-    expect(controlRequestAcceptsAttachments(peerPending)).toBe(false)
-  })
-})
-
-describe('control request attachment submission', () => {
-  it('submits a 2-request non-blocking question group with per-request attachments and clears keys only on success', async () => {
-    const reqA = questionRequest('group-a', [
-      { question: 'Question A?', options: [] },
-    ], { claimToken: 'tok-a', nonBlocking: true })
-    const reqB = questionRequest('group-b', [
-      { question: 'Question B?', options: [] },
-    ], { claimToken: 'tok-b', nonBlocking: true })
-
-    const keyA = `test-agent-ctrl-${requestInstanceId(reqA)}-q-0`
-    const keyB = `test-agent-ctrl-${requestInstanceId(reqB)}-q-0`
-    const attA = makeAttachment({ id: 'att-a', filename: 'a.png' })
-    const attB = makeAttachment({ id: 'att-b', filename: 'b.pdf', mimeType: 'application/pdf' })
-    setAttachments(keyA, [attA])
-    setAttachments(keyB, [attB])
-
-    let shouldSucceed = false
-    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>().mockImplementation(async () => shouldSucceed)
+  /** Mounts the hook over `store`, which holds `requests`, as the app does. */
+  function mount(requests: readonly ControlRequest[], overrides: Partial<ControlResponseHandlingProps> = {}, store = createControlStore()) {
+    for (const request of requests)
+      store.addRequest(AGENT, request)
     const state = createControlAnswerState()
     const { result, dispose } = createRoot(dispose => ({
       dispose,
       result: useControlResponseHandling({
-        agentId: 'test-agent',
-        controlRequests: [reqA, reqB],
+        agentId: AGENT,
+        get controlRequests() { return store.getRequests(AGENT) },
         questionsOpen: true,
-        onControlAnswerGroup,
         onSendMessage: vi.fn(),
+        ...overrides,
       }, state, () => undefined, vi.fn()),
     }))
+    return { state, result, dispose }
+  }
 
+  const question = (requestId: string, fields: Partial<ControlRequest> = {}) =>
+    questionRequest(requestId, [{ question: `${requestId}?`, options: [] }], { claimToken: `tok-${requestId}`, ...fields })
+  const permission = (fields: Partial<ControlRequest> = {}) => testControlRequest({
+    requestId: 'perm',
+    agentId: AGENT,
+    claimToken: 'tok-perm',
+    editorRole: 'feedback',
+    prompt: {
+      kind: 'permission',
+      permission: {
+        title: 'Bash',
+        options: [
+          { optionId: 'a1', kind: 'allow_once' },
+          { optionId: 'r1', kind: 'reject_once' },
+        ],
+      },
+    },
+    ...fields,
+  })
+
+  it('sends the files of each question in a group, and keeps them while the answer is not complete', async () => {
+    const requests = [question('group-a', { nonBlocking: true }), question('group-b', { nonBlocking: true })]
+    const [keyA, keyB] = requests.map(request => controlDraftKey(AGENT, request, 0)) as [string, string]
+    const attA = testAttachment({ filename: 'a.png' })
+    const attB = testAttachment({ filename: 'b.pdf' })
+    setAttachments(keyA, [attA])
+    setAttachments(keyB, [attB])
+    const store = createControlStore()
+    // The app removes the completed requests from the store before the handler returns.
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>()
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(async (entries) => {
+        for (const { request } of entries)
+          store.removeRequest(AGENT, request.requestId, request.claimToken)
+        return true
+      })
+    const { state, result, dispose } = mount(requests, { onControlAnswerGroup }, store)
     try {
       await answersRestored(state)
-      expect(controlPageAttachmentKey('test-agent', [
-        { request: reqA, question: reqA.prompt.kind === 'question' ? reqA.prompt.questions[0]! : { question: '', options: [] }, questionIndex: 0 },
-        { request: reqB, question: reqB.prompt.kind === 'question' ? reqB.prompt.questions[0]! : { question: '', options: [] }, questionIndex: 0 },
-      ], reqA, 1)).toBe(keyB)
-      expect(state.pageAttachments?.(0)).toEqual([attA])
-      expect(state.pageAttachments?.(1)).toEqual([attB])
+      expect(state.pageAttachments(0)).toEqual([attA])
+      expect(state.pageAttachments(1)).toEqual([attB])
 
-      // Failed delivery retains cached attachments for retry.
       expect(await result.handleControlSend('')).toBe(false)
-      expect(onControlAnswerGroup).toHaveBeenCalledTimes(1)
-      const firstEntries = onControlAnswerGroup.mock.calls[0]?.[0] ?? []
-      expect(firstEntries).toHaveLength(2)
-      expect(firstEntries[0]?.request.requestId).toBe('group-a')
-      expect(firstEntries[0]?.decision.kind.case === 'question' ? firstEntries[0].decision.kind.value.answers[0]?.attachments[0]?.filename : '').toBe('a.png')
-      expect(firstEntries[1]?.request.requestId).toBe('group-b')
-      expect(firstEntries[1]?.decision.kind.case === 'question' ? firstEntries[1].decision.kind.value.answers[0]?.attachments[0]?.filename : '').toBe('b.pdf')
+      const entries = onControlAnswerGroup.mock.calls[0]?.[0] ?? []
+      expect(entries.map(({ request, decision }) => ({
+        requestId: request.requestId,
+        files: decisionValue(decision, 'question').answers.map(answer => answer.attachments.map(file => file.filename)),
+      }))).toEqual([
+        { requestId: 'group-a', files: [['a.png']] },
+        { requestId: 'group-b', files: [['b.pdf']] },
+      ])
       expect(getAttachments(keyA)).toEqual([attA])
       expect(getAttachments(keyB)).toEqual([attB])
 
-      // Successful delivery clears both requests' attachment keys.
-      shouldSucceed = true
       expect(await result.handleControlSend('')).toBe(true)
       expect(getAttachments(keyA)).toEqual([])
       expect(getAttachments(keyB)).toEqual([])
     }
     finally {
       dispose()
-      forgetAgentAttachments('test-agent')
     }
   })
 
-  it('reads permission and plan attachments synchronously for the captured request and clears after completion', async () => {
-    const req = testControlRequest({
-      requestId: 'perm-att',
-      agentId: 'test-agent',
-      claimToken: 'tok-perm',
-      editorRole: 'feedback',
-      prompt: {
-        kind: 'permission',
-        permission: {
-          title: 'Bash',
-          options: [
-            { optionId: 'a1', kind: 'allow_once' },
-            { optionId: 'r1', kind: 'reject_once' },
-          ],
-        },
-      },
-    })
-    const key = `test-agent-ctrl-${requestInstanceId(req)}`
-    const att = makeAttachment({ id: 'perm-file', filename: 'evidence.png' })
+  it.each<{ kind: 'permission' | 'plan', request: ControlRequest, refusal: Record<string, unknown> }>([
+    { kind: 'permission', request: permission(), refusal: { optionId: 'r1', feedback: '' } },
+    { kind: 'plan', request: permission({ prompt: { kind: 'plan' } }), refusal: { approve: false, feedback: '' } },
+  ])('reads the files of a $kind refusal at the send, and keeps them until the answer completes', async ({ kind, request, refusal }) => {
+    const key = controlDraftKey(AGENT, request)
+    const att = testAttachment({ filename: 'evidence.png' })
     setAttachments(key, [att])
-
-    let finish!: (completed: boolean) => void
-    const onControlAnswer = vi.fn<ControlAnswerHandler>(() => new Promise<boolean>((resolve) => {
-      finish = resolve
-    }))
-    const state = createControlAnswerState()
-    const { result, dispose } = createRoot(dispose => ({
-      dispose,
-      result: useControlResponseHandling({
-        agentId: 'test-agent',
-        controlRequests: [req],
-        onControlAnswer,
-        onSendMessage: vi.fn(),
-      }, state, () => undefined, vi.fn()),
-    }))
-
+    const completed = deferred<boolean>()
+    const store = createControlStore()
+    const onControlAnswer = vi.fn<ControlAnswerHandler>(async ({ requestId, claimToken }) => {
+      const answer = await completed.promise
+      store.removeRequest(AGENT, requestId, claimToken)
+      return answer
+    })
+    const { state, result, dispose } = mount([request], { onControlAnswer }, store)
     try {
       await answersRestored(state)
       const pending = result.handleControlSend('')
       expect(onControlAnswer).toHaveBeenCalledOnce()
-      const decision = decisionOf(onControlAnswer as unknown as ReturnType<typeof answerHandler>)
-      expect(decision.kind.case).toBe('permission')
-      if (decision.kind.case === 'permission') {
-        expect(decision.kind.value.optionId).toBe('r1')
-        expect(decision.kind.value.feedback).toBe('')
-        expect(decision.kind.value.attachments).toHaveLength(1)
-        expect(decision.kind.value.attachments[0]?.filename).toBe('evidence.png')
-      }
-      // Still cached until the Worker completes the answer.
+      expect(decisionValue(decisionOf(onControlAnswer), kind)).toMatchObject({
+        ...refusal,
+        attachments: [{ filename: 'evidence.png' }],
+      })
       expect(getAttachments(key)).toEqual([att])
 
-      finish(true)
+      completed.resolve(true)
       expect(await pending).toBe(true)
       expect(getAttachments(key)).toEqual([])
     }
     finally {
       dispose()
-      clearAttachments(key)
     }
+  })
+
+  it('states the draft key of the shown request, page by page for a question group', async () => {
+    const first = question('group-a', { nonBlocking: true })
+    const second = question('group-b', { nonBlocking: true })
+    const store = createControlStore()
+    const { state, result, dispose } = mount([first, second], {}, store)
+    try {
+      await answersRestored(state)
+      expect(result.activeControlDraftKey()).toBe('test-agent-ctrl-group-a:tok-group-a-q-0')
+      state.setCurrentPage(1)
+      expect(result.activeControlDraftKey()).toBe('test-agent-ctrl-group-b:tok-group-b-q-0')
+
+      store.addRequest(AGENT, permission())
+      expect(result.activeControlDraftKey()).toBe('test-agent-ctrl-perm:tok-perm')
+      store.clearAgent(AGENT)
+      expect(result.activeControlDraftKey()).toBeUndefined()
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('answers the files of the other pages of the question that a draft belongs to', async () => {
+    const request = questionRequest('pages', ['One?', 'Two?', 'Three?'].map(text => ({ question: text, options: [] })), { claimToken: 'tok' })
+    const keys = [0, 1, 2].map(page => controlDraftKey(AGENT, request, page))
+    const files = keys.map((key, page) => {
+      const file = testAttachment({ filename: `page-${page}.txt` })
+      setAttachments(key, [file])
+      return file
+    })
+    setAttachments(AGENT, [testAttachment({ filename: 'chat.txt' })])
+    const { state, result, dispose } = mount([request])
+    try {
+      await answersRestored(state)
+      // The page on screen does not matter: a file can join a page that the user left.
+      expect(result.siblingAttachments(keys[1]!)).toEqual([files[0], files[2]])
+      expect(result.siblingAttachments(AGENT)).toEqual([])
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  describe('while a file is being read', () => {
+    it.each<{ label: string, request: ControlRequest, page?: number, send: (result: ReturnType<typeof useControlResponseHandling>) => unknown }>([
+      { label: 'a permission from the editor', request: permission(), send: result => result.handleControlSend('') },
+      { label: 'a question from the editor', request: question('q1'), page: 0, send: result => result.handleControlSend('typed') },
+      { label: 'a question from its button', request: question('q1'), page: 0, send: result => result.submitQuestionGroup() },
+    ])('refuses to send $label, and says why', async ({ request, page, send }) => {
+      vi.mocked(showWarnToast).mockClear()
+      const onControlAnswer = answerHandler()
+      const { state, result, dispose } = mount([request], { onControlAnswer })
+      const read = deferred<number>()
+      try {
+        await answersRestored(state)
+        const reading = trackAttachmentRead(controlDraftKey(AGENT, request, page), () => read.promise)
+        await send(result)
+        expect(onControlAnswer).not.toHaveBeenCalled()
+        expect(showWarnToast).toHaveBeenCalledExactlyOnceWith(ATTACHMENT_READ_PENDING_WARNING)
+
+        read.resolve(0)
+        await reading
+        await send(result)
+        expect(onControlAnswer).toHaveBeenCalledOnce()
+        expect(showWarnToast).toHaveBeenCalledOnce()
+      }
+      finally {
+        dispose()
+      }
+    })
+
+    it('refuses to send a question whose other page reads a file, and ignores a read of the chat', async () => {
+      const request = questionRequest('pages', [{ question: 'One?', options: [] }, { question: 'Two?', options: [] }], { claimToken: 'tok' })
+      const onControlAnswer = answerHandler()
+      const { state, result, dispose } = mount([request], { onControlAnswer })
+      const chat = deferred<number>()
+      const page = deferred<number>()
+      try {
+        await answersRestored(state)
+        state.setCustomTexts({ 0: 'one', 1: 'two' })
+        void trackAttachmentRead(AGENT, () => chat.promise)
+        const reading = trackAttachmentRead(controlDraftKey(AGENT, request, 1), () => page.promise)
+        await result.submitQuestionGroup()
+        expect(onControlAnswer).not.toHaveBeenCalled()
+
+        page.resolve(0)
+        await reading
+        await result.submitQuestionGroup()
+        expect(onControlAnswer).toHaveBeenCalledOnce()
+      }
+      finally {
+        dispose()
+        chat.resolve(0)
+      }
+    })
+  })
+
+  describe('beside an option of a single choice that the user did not choose', () => {
+    const withDefault = (initialSelections?: string[]): ControlQuestion[] => [
+      {
+        question: 'Which database?',
+        options: [{ label: 'SQLite', value: '0' }, { label: 'Postgres', value: '1' }],
+        ...(initialSelections !== undefined
+          ? { initialSelections }
+          : {}),
+      },
+    ]
+
+    async function expectFileAnswers(result: ReturnType<typeof useControlResponseHandling>, onControlAnswer: Mock<ControlAnswerHandler>) {
+      await result.submitQuestionGroup()
+      const { answers } = decisionValue(decisionOf(onControlAnswer), 'question')
+      expect(answers).toMatchObject([{ selected: [], attachments: [{ filename: 'schema.sql' }] }])
+    }
+
+    it('answers with the file when the prompt gains a default in place', async () => {
+      const request = questionRequest('q1', withDefault(), { claimToken: 'tok-q1' })
+      const [controlRequests, setControlRequests] = createStore([request])
+      const onControlAnswer = answerHandler()
+      const { state, result, dispose } = mount([], { controlRequests, onControlAnswer })
+      try {
+        await answersRestored(state)
+        setAttachments(controlDraftKey(AGENT, request, 0), [testAttachment({ filename: 'schema.sql' })])
+        setControlRequests(0, 'prompt', { kind: 'question', questions: withDefault(['0']) })
+        await vi.waitFor(() => expect(state.selections()[0]).toEqual(['0']))
+        await expectFileAnswers(result, onControlAnswer)
+      }
+      finally {
+        dispose()
+      }
+    })
+
+    it('answers with the file when the stored answer cannot be read and the default applies', async () => {
+      const failedRead = vi.spyOn(browserStorage, 'localStorageLoad').mockRejectedValueOnce(new Error('The stored answer is unavailable.'))
+      const request = questionRequest('q1', withDefault(['0']), { claimToken: 'tok-q1' })
+      setAttachments(controlDraftKey(AGENT, request, 0), [testAttachment({ filename: 'schema.sql' })])
+      const onControlAnswer = answerHandler()
+      const { state, result, dispose } = mount([request], { onControlAnswer })
+      try {
+        await answersRestored(state)
+        expect(state.selections()[0]).toEqual(['0'])
+        await expectFileAnswers(result, onControlAnswer)
+      }
+      finally {
+        dispose()
+        failedRead.mockRestore()
+      }
+    })
   })
 })
