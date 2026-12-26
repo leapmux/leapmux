@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { clickTerminalText, printTerminalHyperlink, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { openAboutDialog, openTerminalViaUI, userBubbles } from './helpers/ui'
+import { openAboutDialog, openPreferencesDialog, openTerminalViaUI, userBubbles } from './helpers/ui'
 
 /**
  * Record what the app tries to open instead of opening it.
@@ -171,6 +171,127 @@ test.describe('Untrusted link prompt', () => {
       `${new URL(page.url()).origin}/NOTICE.html`,
     ])
     expect(await openedUrls(page)).toEqual([])
+  })
+
+  test('opens default trusted domains without prompting and respects exact, wildcard, cancel, and Preferences edits', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await recordOpenedUrls(page)
+    await recordAnchorClicks(page)
+
+    await sendScriptedTurn(page, modelScript, {
+      prompt: [
+        '[PR #472](https://github.com/leapmux/leapmux/pull/472)',
+        '[Acme PR](https://review.acme.example/pull/1)',
+        '[Acme Docs](https://docs.acme.example/guide)',
+        '[Acme Deep](https://a.b.acme.example/item)',
+        '[Acme Apex](https://acme.example/home)',
+        '[Plain HTTP](http://github.com/leapmux/leapmux)',
+      ].join(' '),
+      answer: 'Links ready.',
+    })
+
+    const bubble = userBubbles(page).first()
+
+    // 1. Default trusted domain (github.com) opens directly without prompting.
+    await bubble.getByRole('link', { name: 'PR #472' }).click()
+    await expect(dialog(page)).toBeHidden()
+    expect((await anchorClicks(page)).at(-1)).toEqual({
+      href: 'https://github.com/leapmux/leapmux/pull/472',
+      defaultPrevented: false,
+    })
+
+    // 2. Unencrypted http still prompts even on a trusted host.
+    await bubble.getByRole('link', { name: 'Plain HTTP' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await dialog(page).getByTestId('untrusted-link-remember').check()
+    await expect(dialog(page).getByTestId('untrusted-link-scope-exact')).toHaveCount(0)
+    await expect(dialog(page).getByTestId('untrusted-link-scope-all')).toBeChecked()
+    // Cancel must not save the choice.
+    await dialog(page).getByTestId('untrusted-link-cancel').click()
+    await expect(dialog(page)).toBeHidden()
+
+    // 3. Trust exact host (review.acme.example) from the dialog.
+    await bubble.getByRole('link', { name: 'Acme PR' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await dialog(page).getByTestId('untrusted-link-remember').check()
+    await expect(dialog(page).getByTestId('untrusted-link-scope-exact')).toBeChecked()
+    await dialog(page).getByTestId('untrusted-link-open').click()
+    await expect(dialog(page)).toBeHidden()
+    await expect.poll(() => openedUrls(page)).toContain('https://review.acme.example/pull/1')
+
+    // Second click to the same exact host bypasses the dialog.
+    await bubble.getByRole('link', { name: 'Acme PR' }).click()
+    await expect(dialog(page)).toBeHidden()
+    expect((await anchorClicks(page)).at(-1)).toEqual({
+      href: 'https://review.acme.example/pull/1',
+      defaultPrevented: false,
+    })
+
+    // 4. Sibling subdomain still prompts; trust *.acme.example (strict wildcard).
+    await bubble.getByRole('link', { name: 'Acme Docs' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await dialog(page).getByTestId('untrusted-link-remember').check()
+    await dialog(page).getByTestId('untrusted-link-scope-wildcard').check()
+    await dialog(page).getByTestId('untrusted-link-open').click()
+    await expect(dialog(page)).toBeHidden()
+
+    // Multi-level subdomain matches *.acme.example directly.
+    await bubble.getByRole('link', { name: 'Acme Deep' }).click()
+    await expect(dialog(page)).toBeHidden()
+    expect((await anchorClicks(page)).at(-1)).toEqual({
+      href: 'https://a.b.acme.example/item',
+      defaultPrevented: false,
+    })
+
+    // Apex acme.example does NOT match *.acme.example and still prompts.
+    await bubble.getByRole('link', { name: 'Acme Apex' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await dialog(page).getByTestId('untrusted-link-cancel').click()
+    await expect(dialog(page)).toBeHidden()
+
+    // 5. Preferences -> Files & Applications reflects saved domains, Clear List, Reset to Defaults, and global toggle.
+    await openPreferencesDialog(page, 'files')
+    const prefs = page.getByRole('dialog', { name: 'Preferences' })
+    const domainsControl = prefs.getByTestId('trusted-link-domains-control')
+    await expect(domainsControl).toContainText('review.acme.example')
+    await expect(domainsControl).toContainText('*.acme.example')
+
+    // Clear List (two-click confirm) makes github.com prompt again.
+    await domainsControl.getByTestId('trusted-link-domains-clear').click()
+    await domainsControl.getByRole('button', { name: 'Confirm?' }).click()
+    await expect(domainsControl).toContainText('No trusted domains configured')
+    await prefs.getByLabel('Close').click()
+    await expect(prefs).toHaveCount(0)
+
+    await bubble.getByRole('link', { name: 'PR #472' }).click()
+    await expect(dialog(page)).toBeVisible()
+    await dialog(page).getByTestId('untrusted-link-cancel').click()
+
+    // Reset to Defaults restores github.com, and toggling Confirm off opens http without prompting.
+    await openPreferencesDialog(page, 'files')
+    const prefsAgain = page.getByRole('dialog', { name: 'Preferences' })
+    const domainsAgain = prefsAgain.getByTestId('trusted-link-domains-control')
+    await domainsAgain.getByTestId('trusted-link-domains-reset-defaults').click()
+    await expect(domainsAgain).toContainText('github.com')
+    await prefsAgain.getByRole('switch', { name: 'Confirm before opening untrusted links' }).click()
+    await expect(domainsAgain).toBeHidden()
+    await prefsAgain.getByLabel('Close').click()
+    await expect(prefsAgain).toHaveCount(0)
+
+    await bubble.getByRole('link', { name: 'Plain HTTP' }).click()
+    await expect(dialog(page)).toBeHidden()
+    expect((await anchorClicks(page)).at(-1)).toEqual({
+      href: 'http://github.com/leapmux/leapmux',
+      defaultPrevented: false,
+    })
+
+    // Restore account defaults so later specs sharing this account see clean defaults.
+    await openPreferencesDialog(page, 'files')
+    const prefsRestore = page.getByRole('dialog', { name: 'Preferences' })
+    await prefsRestore.getByRole('switch', { name: 'Confirm before opening untrusted links' }).click()
+    await expect(prefsRestore.getByTestId('trusted-link-domains-control')).toBeVisible()
+    await prefsRestore.getByLabel('Close').click()
+    await expect(prefsRestore).toHaveCount(0)
   })
 })
 

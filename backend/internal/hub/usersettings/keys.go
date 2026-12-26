@@ -828,6 +828,29 @@ var (
 			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
 		})
 
+	KeyConfirmUntrustedLinks = settings.NewKey[bool](contracts.SettingKeyConfirmUntrustedLinks).
+					WithDefault(contracts.SettingConfirmUntrustedLinksDefault).
+					WithUI(settings.UIMeta{
+			Category: "files",
+			Title:    "Confirm before opening untrusted links",
+			Summary:  "ask before opening links whose text does not match the address or that use unencrypted http",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
+	KeyTrustedLinkDomains = settings.NewKey[[]string](contracts.SettingKeyTrustedLinkDomains).
+				WithDefault(defaultTrustedLinkDomains()).
+				WithNormalize(normalizeTrustedLinkDomains).
+				WithValidate(validateTrustedLinkDomains).
+				WithUI(settings.UIMeta{
+			Category: "files",
+			Title:    "Trusted link domains",
+			Summary:  "https domains that open directly without the untrusted-link confirmation dialog",
+			Fields: []settings.Field{{
+				Name: "", Kind: settings.FieldCustom,
+				CustomID: "trustedLinkDomains",
+			}},
+		})
+
 	KeyKeybindings = settings.NewKey[[]KeybindingOverride](contracts.SettingKeyKeybindings).
 			WithDefault([]KeybindingOverride{}).
 			WithValidate(validateKeybindings).
@@ -870,6 +893,8 @@ func descriptors() []settings.Descriptor {
 		KeySteerOnSend,
 		KeyShowComposerStatusBar,
 		KeyDirectoryPickerShowHidden,
+		KeyConfirmUntrustedLinks,
+		KeyTrustedLinkDomains,
 		KeyKeybindings,
 	}
 }

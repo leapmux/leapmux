@@ -57,6 +57,8 @@ describe('browserPrefReset', () => {
     ctx.get().dual.steerOnSend.setBrowser(false) // nullable dual toggle
     ctx.get().dual.showComposerStatusBar.setBrowser(false) // nullable dual toggle
     ctx.get().dual.directoryPickerShowHidden.setBrowser(false) // nullable dual toggle
+    ctx.get().dual.confirmUntrustedLinks.setBrowser(false) // nullable dual toggle
+    ctx.get().dual.trustedLinkDomains.setBrowser([]) // nullable dual custom list
     ctx.get().setRevealAfterDownload(false) // default-on opt-out (browser-only)
     ctx.get().setDesktopNotifications(true) // default-off opt-in (browser-only)
     ctx.get().setPreferredExternalAppId('zed') // nullable, own key
@@ -71,6 +73,8 @@ describe('browserPrefReset', () => {
     expect(loadBrowserPrefs().theme).toEqual({ name: 'nord', mode: 'dark' })
     expect(loadBrowserPrefs().trayOnClose).toBe('quit')
     expect(loadBrowserPrefs().directoryPickerShowHidden).toBe(false)
+    expect(loadBrowserPrefs().confirmUntrustedLinks).toBe(false)
+    expect(loadBrowserPrefs().trustedLinkDomains).toEqual([])
     expect(loadBrowserPrefs().revealAfterDownload).toBe(false)
     expect(loadBrowserPrefs().desktopNotifications).toBe(true)
     expect(loadBrowserPrefs().dataAtLogOut).toBe('delete')
@@ -86,6 +90,8 @@ describe('browserPrefReset', () => {
     expect('steerOnSend' in loadBrowserPrefs()).toBe(false)
     expect('showComposerStatusBar' in loadBrowserPrefs()).toBe(false)
     expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
+    expect('confirmUntrustedLinks' in loadBrowserPrefs()).toBe(false)
+    expect('trustedLinkDomains' in loadBrowserPrefs()).toBe(false)
     expect('revealAfterDownload' in loadBrowserPrefs()).toBe(false)
     expect('desktopNotifications' in loadBrowserPrefs()).toBe(false)
     expect('dataAtLogOut' in loadBrowserPrefs()).toBe(false)
@@ -101,6 +107,8 @@ describe('browserPrefReset', () => {
     expect(ctx.get().steerOnSend()).toBe(true)
     expect(ctx.get().showComposerStatusBar()).toBe(true)
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)
+    expect(ctx.get().confirmUntrustedLinks()).toBe(true)
+    expect(ctx.get().trustedLinkDomains().length).toBeGreaterThan(0)
     expect(ctx.get().revealAfterDownload()).toBe(true)
     expect(ctx.get().desktopNotifications()).toBe(false)
     expect(ctx.get().dataAtLogOut()).toBe('ask')

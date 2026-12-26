@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -182,6 +182,8 @@ Für die Dialoge, in denen LeapMux nach einer Passphrase oder einem Passwort fra
 | **Preferred application** | Dieses Gerät | Leer | Legt den Editor oder Dateimanager fest, der Ihre Ordner öffnet. Nur in LeapMux Desktop. |
 | **Reveal after download** | Dieses Gerät | Ein | Zeigt eine heruntergeladene Datei in Ihrem Dateimanager. Nur in LeapMux Desktop. |
 | **Hidden files in directory picker** | Konto | Ein | Zeigt Dateien, deren Name mit einem Punkt beginnt, wenn Sie einen Ordner auswählen. |
+| **Confirm before opening untrusted links** | Konto | Ein | Fragt vor dem Öffnen von Links nach, deren Text nicht zur Adresse passt oder die unverschlüsseltes `http` verwenden. Andere Schemata als `http(s)` bleiben blockiert. |
+| **Trusted link domains** | Konto | Gängige Entwickler-Domains | Öffnet `https`-Links zu aufgeführten Domains direkt ohne Nachfrage. Platzhalter (`*.example.com`) gelten nur für Subdomains. Mit **Reset to Defaults** stellen Sie die ursprüngliche Liste wieder her, mit **Clear List** fragt LeapMux bei jedem nicht vertrauenswürdigen Link nach. |
 
 ### Einen Ordner in Ihrem Editor öffnen {#open-a-folder-in-your-editor}
 

@@ -41,6 +41,7 @@ import {
   checkTabNames,
   checkTerminal,
   checkTheme,
+  checkTrustedLinks,
   checkTrustedProxies,
   checkUserSettings,
   checkValidate,
@@ -75,6 +76,7 @@ import {
   emitGoTabClose,
   emitGoTerminal,
   emitGoTheme,
+  emitGoTrustedLinks,
   emitGoTrustedProxies,
   emitGoValidate,
   emitGoWire,
@@ -103,6 +105,7 @@ import {
   emitTsTabClose,
   emitTsTerminal,
   emitTsTheme,
+  emitTsTrustedLinks,
   emitTsTrustedProxies,
   emitTsValidate,
   emitTsWire,
@@ -174,6 +177,7 @@ const FILE_READ = readContract('file-read')
 const BROWSER_FILES = readContract('browser-files')
 const TERMINAL = readContract('terminal')
 const TAB_CLOSE = readContract('tab-close')
+const TRUSTED_LINKS = readContract('trusted-links')
 const TRUSTED_PROXIES = readContract('trusted-proxies')
 const USER_SETTINGS = readContract('user-settings')
 const DESKTOP_FOR_SETTINGS = readContract('desktop')
@@ -2199,6 +2203,51 @@ describe('trusted proxy contract', () => {
   })
 })
 
+describe('trusted link contract', () => {
+  it('accepts the shipped trusted link rules', () => {
+    expect(checkTrustedLinks(TRUSTED_LINKS)).toEqual({})
+  })
+
+  it('rejects invalid caps, uppercase or duplicate domains, and single-label wildcard suffixes', () => {
+    expectContractError(
+      () => checkTrustedLinks({ ...TRUSTED_LINKS, maxDomains: 0 }),
+      'maxDomains must be an integer >= 1',
+    )
+    expectContractError(
+      () => checkTrustedLinks({ ...TRUSTED_LINKS, maxDomainLength: 254 }),
+      'maxDomainLength must be an integer in 1..253',
+    )
+    expectContractError(
+      () => checkTrustedLinks({ ...TRUSTED_LINKS, defaultDomains: ['GitHub.com'] }),
+      'must be trimmed and lowercase',
+    )
+    expectContractError(
+      () => checkTrustedLinks({ ...TRUSTED_LINKS, defaultDomains: ['github.com', 'github.com'] }),
+      'duplicate',
+    )
+    expectContractError(
+      () => checkTrustedLinks({ ...TRUSTED_LINKS, disallowedWildcardSuffixes: ['com'] }),
+      'at least two valid ASCII labels',
+    )
+  })
+
+  it('emits caps, defaults, and disallowed wildcard suffixes for both languages', () => {
+    const go = emitGoTrustedLinks(TRUSTED_LINKS)
+    expect(go).toContain('MaxTrustedLinkDomains = 200')
+    expect(go).toContain('MaxTrustedLinkDomainLength = 253')
+    expect(go).toContain('"github.com",')
+    expect(go).toContain('"co.uk",')
+    expect(go).toContain('"github.io",')
+
+    const ts = emitTsTrustedLinks(TRUSTED_LINKS)
+    expect(ts).toContain('MAX_TRUSTED_LINK_DOMAINS = 200')
+    expect(ts).toContain('MAX_TRUSTED_LINK_DOMAIN_LENGTH = 253')
+    expect(ts).toContain('"github.com",')
+    expect(ts).toContain('"co.uk",')
+    expect(ts).toContain('"github.io",')
+  })
+})
+
 describe('usernameConstName', () => {
   // The schema admits a hyphen and no language admits one in an identifier.
   it('folds a hyphen the identifier cannot carry', () => {
@@ -2257,6 +2306,7 @@ describe('generate', () => {
       'backend/generated/contracts/tab-types.go',
       'backend/generated/contracts/terminal.go',
       'backend/generated/contracts/theme.go',
+      'backend/generated/contracts/trusted-links.go',
       'backend/generated/contracts/trusted-proxies.go',
       'backend/generated/contracts/user-settings.go',
       'backend/generated/contracts/validate.go',
@@ -2313,6 +2363,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/tab-types.ts',
       'frontend/src/generated/contracts/terminal.ts',
       'frontend/src/generated/contracts/theme-default.ts',
+      'frontend/src/generated/contracts/trusted-links.ts',
       'frontend/src/generated/contracts/trusted-proxies.ts',
       'frontend/src/generated/contracts/user-settings.ts',
       'frontend/src/generated/contracts/validate.ts',

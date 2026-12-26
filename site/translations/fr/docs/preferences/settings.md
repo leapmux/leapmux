@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -182,6 +182,8 @@ Les boîtes de dialogue dans lesquelles LeapMux demande une phrase secrète ou u
 | **Preferred application** | Cet appareil | Vide | Définit l’éditeur ou le gestionnaire de fichiers qui ouvre vos dossiers. LeapMux Desktop uniquement. |
 | **Reveal after download** | Cet appareil | Activé | Affiche un fichier téléchargé dans votre gestionnaire de fichiers. LeapMux Desktop uniquement. |
 | **Hidden files in directory picker** | Compte | Activé | Affiche les fichiers dont le nom commence par un point lorsque vous choisissez un dossier. |
+| **Confirm before opening untrusted links** | Compte | Activé | Demande confirmation avant d’ouvrir les liens dont le texte ne correspond pas à l’adresse ou qui utilisent `http` non chiffré. Les schémas autres que `http(s)` restent bloqués. |
+| **Trusted link domains** | Compte | Domaines courants de développement | Ouvre directement sans demander les liens `https` vers les domaines listés. Les jokers (`*.example.com`) correspondent uniquement aux sous-domaines. Utilisez **Reset to Defaults** pour restaurer la liste initiale ou **Clear List** pour demander confirmation à chaque lien non fiable. |
 
 ### Ouvrir un dossier dans votre éditeur {#open-a-folder-in-your-editor}
 

@@ -321,7 +321,7 @@ describe('TerminalView', () => {
       return confirmLink === undefined
         ? <Body />
         : (
-            <UntrustedLinkConfirmProvider value={confirmLink}>
+            <UntrustedLinkConfirmProvider value={{ confirm: confirmLink, policy: () => ({ confirm: true, trustedDomains: [] }) }}>
               <Body />
             </UntrustedLinkConfirmProvider>
           )
@@ -329,8 +329,8 @@ describe('TerminalView', () => {
 
     const first = render(() => view())
     await waitFor(() => expect(setConfirmLink).toHaveBeenCalled())
-    const defaultInstalled = setConfirmLink.mock.calls.at(-1)?.[0] as (r: unknown) => Promise<boolean>
-    expect(await defaultInstalled({})).toBe(false)
+    const defaultInstalled = setConfirmLink.mock.calls.at(-1)?.[0] as { confirm: (r: unknown) => Promise<boolean> }
+    expect(await defaultInstalled.confirm({})).toBe(false)
     first.unmount()
 
     const second = vi.fn(async () => true)
@@ -339,8 +339,8 @@ describe('TerminalView', () => {
     await waitFor(() => expect(setConfirmLink).toHaveBeenCalled())
 
     // The remount installed a prompt, and it routes to the CURRENT provider.
-    const installed = setConfirmLink.mock.calls.at(-1)?.[0] as (r: unknown) => Promise<boolean>
-    expect(await installed({})).toBe(true)
+    const installed = setConfirmLink.mock.calls.at(-1)?.[0] as { confirm: (r: unknown) => Promise<boolean> }
+    expect(await installed.confirm({})).toBe(true)
     expect(second).toHaveBeenCalled()
   })
 

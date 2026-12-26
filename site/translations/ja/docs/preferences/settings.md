@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -182,6 +182,8 @@ LeapMuxがパスフレーズまたはパスワードの入力を求めるダイ�
 | **Preferred application** | このデバイス | 空 | フォルダーを開くエディターまたはファイルマネージャーを設定します。LeapMux Desktop専用です。 |
 | **Reveal after download** | このデバイス | オン | ダウンロードしたファイルを、ファイルマネージャーに表示します。LeapMux Desktop専用です。 |
 | **Hidden files in directory picker** | アカウント | オン | フォルダーを選択するときに、ドットで始まるファイルを表示します。 |
+| **Confirm before opening untrusted links** | アカウント | オン | 表示テキストがアドレスと一致しないリンクや暗号化されていない`http`リンクを開く前に確認します。`http(s)`以外のスキームは引き続きブロックされます。 |
+| **Trusted link domains** | アカウント | 主要な開発者向けドメイン | 一覧にあるドメインへの`https`リンクを確認なしで直接開きます。ワイルドカード（`*.example.com`）はサブドメインだけに一致します。**Reset to Defaults**で初期一覧に戻し、**Clear List**ですべての信頼されていないリンクを確認するようにします。 |
 
 ### フォルダーをエディターで開く {#open-a-folder-in-your-editor}
 

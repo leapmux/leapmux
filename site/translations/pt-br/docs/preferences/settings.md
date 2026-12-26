@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -182,6 +182,8 @@ As caixas de diálogo em que o LeapMux pede uma frase secreta ou uma senha exige
 | **Preferred application** | Este dispositivo | Vazia | Define o editor ou o gerenciador de arquivos que abre as suas pastas. Somente no LeapMux Desktop. |
 | **Reveal after download** | Este dispositivo | Ativada | Mostra um arquivo baixado no seu gerenciador de arquivos. Somente no LeapMux Desktop. |
 | **Hidden files in directory picker** | Conta | Ativada | Mostra os arquivos que começam com um ponto quando você escolhe uma pasta. |
+| **Confirm before opening untrusted links** | Conta | Ativada | Pede confirmação antes de abrir links cujo texto não corresponde ao endereço ou que usam `http` sem criptografia. Esquemas diferentes de `http(s)` continuam bloqueados. |
+| **Trusted link domains** | Conta | Domínios comuns de desenvolvimento | Abre diretamente sem perguntar links `https` para os domínios listados. Curingas (`*.example.com`) correspondem apenas a subdomínios. Use **Reset to Defaults** para restaurar a lista inicial ou **Clear List** para perguntar em todo link não confiável. |
 
 ### Abrir uma pasta no seu editor {#open-a-folder-in-your-editor}
 

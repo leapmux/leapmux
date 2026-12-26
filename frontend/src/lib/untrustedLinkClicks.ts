@@ -1,6 +1,6 @@
-import type { UntrustedLinkConfirm } from './untrustedLinks'
+import type { UntrustedLinkConfirm, UntrustedLinkPolicy } from './untrustedLinks'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
-import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText } from './untrustedLinks'
+import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText, STRICT_UNTRUSTED_LINK_POLICY } from './untrustedLinks'
 
 /**
  * Route every click on an untrusted anchor under `root` through the same
@@ -24,6 +24,7 @@ import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText } from 
 export function interceptUntrustedLinkClicks(
   root: HTMLElement,
   confirm: UntrustedLinkConfirm,
+  readPolicy: () => UntrustedLinkPolicy = () => STRICT_UNTRUSTED_LINK_POLICY,
 ): () => void {
   const onClick = (event: MouseEvent) => {
     if (event.defaultPrevented)
@@ -38,11 +39,12 @@ export function interceptUntrustedLinkClicks(
     // one the click would actually open.
     const uri = anchor.href
     const label = linkLabelFromText(anchor.textContent ?? '')
-    if (classifyUntrustedLink(uri, label).kind === 'open')
+    const policy = readPolicy()
+    if (classifyUntrustedLink(uri, label, policy).kind === 'open')
       return
 
     event.preventDefault()
-    void activateUntrustedLink(uri, label, confirm)
+    void activateUntrustedLink(uri, label, confirm, policy)
   }
 
   root.addEventListener('click', onClick, { capture: true })

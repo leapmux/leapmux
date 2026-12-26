@@ -370,6 +370,45 @@ export function checkTrustedProxies(v) {
 }
 
 // ---------------------------------------------------------------------------
+// trusted-links: external link domain caps, defaults, and wildcard guards
+// ---------------------------------------------------------------------------
+
+const TRUSTED_LINK_ASCII_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+
+export function checkTrustedLinks(v) {
+  mustBe(Number.isInteger(v.maxDomains) && v.maxDomains >= 1, 'trusted-links.json', 'maxDomains must be an integer >= 1')
+  mustBe(
+    Number.isInteger(v.maxDomainLength) && v.maxDomainLength >= 1 && v.maxDomainLength <= 253,
+    'trusted-links.json',
+    'maxDomainLength must be an integer in 1..253',
+  )
+  mustBe(Array.isArray(v.defaultDomains), 'trusted-links.json', 'defaultDomains must be an array')
+  mustBe(v.defaultDomains.length <= v.maxDomains, 'trusted-links.json', 'defaultDomains exceeds maxDomains')
+  const seenDefaults = new Set()
+  for (const domain of v.defaultDomains) {
+    mustBe(typeof domain === 'string' && domain.length > 0 && domain.length <= v.maxDomainLength, 'trusted-links.json', `defaultDomains entry ${jsonString(domain)} has invalid length`)
+    mustBe(domain === domain.trim() && domain === domain.toLowerCase(), 'trusted-links.json', `defaultDomains entry ${jsonString(domain)} must be trimmed and lowercase`)
+    const base = domain.startsWith('*.')
+      ? domain.slice(2)
+      : domain
+    mustBe(TRUSTED_LINK_ASCII_DOMAIN.test(base), 'trusted-links.json', `defaultDomains entry ${jsonString(domain)} is not a valid ASCII domain pattern`)
+    mustBe(!seenDefaults.has(domain), 'trusted-links.json', `defaultDomains contains duplicate ${jsonString(domain)}`)
+    seenDefaults.add(domain)
+  }
+
+  mustBe(Array.isArray(v.disallowedWildcardSuffixes) && v.disallowedWildcardSuffixes.length >= 1, 'trusted-links.json', 'disallowedWildcardSuffixes must be a non-empty array')
+  const seenSuffixes = new Set()
+  for (const suffix of v.disallowedWildcardSuffixes) {
+    mustBe(typeof suffix === 'string' && suffix.length > 0 && suffix.length <= v.maxDomainLength, 'trusted-links.json', `disallowedWildcardSuffixes entry ${jsonString(suffix)} has invalid length`)
+    mustBe(suffix === suffix.trim() && suffix === suffix.toLowerCase(), 'trusted-links.json', `disallowedWildcardSuffixes entry ${jsonString(suffix)} must be trimmed and lowercase`)
+    mustBe(TRUSTED_LINK_ASCII_DOMAIN.test(suffix), 'trusted-links.json', `disallowedWildcardSuffixes entry ${jsonString(suffix)} must have at least two valid ASCII labels`)
+    mustBe(!seenSuffixes.has(suffix), 'trusted-links.json', `disallowedWildcardSuffixes contains duplicate ${jsonString(suffix)}`)
+    seenSuffixes.add(suffix)
+  }
+  return {}
+}
+
+// ---------------------------------------------------------------------------
 // retry: cross-language retry policies
 // ---------------------------------------------------------------------------
 
@@ -6738,6 +6777,53 @@ ${entries}
 `
 }
 
+export function emitGoTrustedLinks(v) {
+  const defaults = v.defaultDomains.map(d => `\t${jsonString(d)},`).join('\n')
+  const disallowed = v.disallowedWildcardSuffixes.map(s => `\t${jsonString(s)},`).join('\n')
+  return `${GO_HEADER('trusted-links.json')}package contracts
+
+const (
+\t// MaxTrustedLinkDomains caps the configured trusted link domain entries.
+\tMaxTrustedLinkDomains = ${v.maxDomains}
+\t// MaxTrustedLinkDomainLength caps the byte length of a single domain pattern.
+\tMaxTrustedLinkDomainLength = ${v.maxDomainLength}
+)
+
+// TrustedLinkDefaultDomains is the initial list of trusted external link domains.
+var TrustedLinkDefaultDomains = []string{
+${defaults}
+}
+
+// TrustedLinkDisallowedWildcardSuffixes lists multi-label suffixes that may not
+// serve as the base of a wildcard pattern (for example, *.co.uk or *.github.io).
+var TrustedLinkDisallowedWildcardSuffixes = []string{
+${disallowed}
+}
+`
+}
+
+export function emitTsTrustedLinks(v) {
+  const defaults = v.defaultDomains.map(d => `  ${jsonString(d)},`).join('\n')
+  const disallowed = v.disallowedWildcardSuffixes.map(s => `  ${jsonString(s)},`).join('\n')
+  return `${TS_HEADER('trusted-links.json')}
+/** Maximum number of configured trusted external link domains. */
+export const MAX_TRUSTED_LINK_DOMAINS = ${v.maxDomains} as const
+
+/** Maximum byte length of a single trusted external link domain pattern. */
+export const MAX_TRUSTED_LINK_DOMAIN_LENGTH = ${v.maxDomainLength} as const
+
+/** Initial list of trusted external link domains. */
+export const TRUSTED_LINK_DEFAULT_DOMAINS: readonly string[] = [
+${defaults}
+]
+
+/** Multi-label suffixes that cannot be used as the base of a wildcard pattern. */
+export const TRUSTED_LINK_DISALLOWED_WILDCARD_SUFFIXES: readonly string[] = [
+${disallowed}
+]
+`
+}
+
 export function emitGoRetry(r) {
   const blocks = Object.entries(r.policies).map(([name, p]) => {
     const prefix = RETRY_GO_NAMES[name]
@@ -7313,6 +7399,15 @@ const DOMAINS = [
       checkListen(l)
       out['backend/generated/contracts/listen.go'] = emitGoListen(l)
       out['frontend/src/generated/contracts/listen.ts'] = emitTsListen(l)
+    },
+  },
+  {
+    name: 'trusted-links',
+    emit(out, read) {
+      const v = read('trusted-links')
+      checkTrustedLinks(v)
+      out['backend/generated/contracts/trusted-links.go'] = emitGoTrustedLinks(v)
+      out['frontend/src/generated/contracts/trusted-links.ts'] = emitTsTrustedLinks(v)
     },
   },
   {

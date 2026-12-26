@@ -209,6 +209,8 @@ The dialogs in which LeapMux asks for a passphrase or a password need OpenSSH 8.
 | **Preferred application** | This device | Empty | Sets the editor or file manager that opens your folders. LeapMux Desktop only. |
 | **Reveal after download** | This device | On | Shows a downloaded file in your file manager. LeapMux Desktop only. |
 | **Hidden files in directory picker** | Account | On | Shows files that start with a dot when you choose a folder. |
+| **Confirm before opening untrusted links** | Account | On | Asks before opening links whose text does not match the address or that use unencrypted `http`. Non-`http(s)` schemes stay blocked. |
+| **Trusted link domains** | Account | Common developer domains | Opens `https` links to listed domains directly without asking. Wildcards (`*.example.com`) match subdomains only. Use **Reset to Defaults** to restore the initial list or **Clear List** to prompt on every untrusted link. |
 
 ### Open a folder in your editor
 

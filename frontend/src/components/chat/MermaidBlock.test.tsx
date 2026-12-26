@@ -505,8 +505,9 @@ describe('MermaidBlock', () => {
     isolated.unmount()
 
     // With both providers mounted.
+    let linkPolicy = { confirm: true, trustedDomains: [] as string[] }
     const { container } = render(() => (
-      <UntrustedLinkConfirmProvider value={confirmLink}>
+      <UntrustedLinkConfirmProvider value={{ confirm: confirmLink, policy: () => linkPolicy }}>
         <MarkdownLocalLinkProvider value={localCtx}>
           <MermaidBlock
             source={FLOWCHART_SOURCE}
@@ -543,6 +544,14 @@ describe('MermaidBlock', () => {
     // Middle click (auxclick) activates external link too.
     extNode.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
     await vi.waitFor(() => expect(confirmLink).toHaveBeenCalledTimes(2))
+
+    // Trusted domain opens directly without prompting.
+    linkPolicy = { confirm: true, trustedDomains: ['example.com'] }
+    openExternalSpy.mockClear()
+    fireEvent.click(extNode)
+    await vi.waitFor(() => expect(openExternalSpy).toHaveBeenCalledWith('https://example.com/docs'))
+    expect(confirmLink).toHaveBeenCalledTimes(2)
+    linkPolicy = { confirm: true, trustedDomains: [] }
 
     // Keyboard Enter and Space activate local link.
     fireEvent.keyDown(localNode, { key: 'Enter' })

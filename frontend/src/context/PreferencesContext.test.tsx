@@ -2552,3 +2552,80 @@ describe('PreferencesContext — SyncEngine prefs lane and pushed user settings'
     expect(ctx.get().dual.diffView.account()).toBe('split')
   })
 })
+
+describe('PreferencesContext — untrusted links dual settings', () => {
+  it('resolves an explicit empty browser override for trustedLinkDomains instead of falling back to defaults', async () => {
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('confirm_untrusted_links', 'true', false),
+        settingValue('trusted_link_domains', '["github.com"]', false),
+      ],
+    })
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+    expect(ctx.get().confirmUntrustedLinks()).toBe(true)
+    expect(ctx.get().trustedLinkDomains()).toEqual(['github.com'])
+
+    ctx.get().dual.trustedLinkDomains.setBrowser([])
+    expect(ctx.get().trustedLinkDomains()).toEqual([])
+    expect(loadBrowserPrefs().trustedLinkDomains).toEqual([])
+
+    ctx.get().dual.trustedLinkDomains.setBrowser(null)
+    expect(ctx.get().trustedLinkDomains()).toEqual(['github.com'])
+  })
+
+  it('merges domains through addTrustedLinkDomains onto the active tier without duplicates', async () => {
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('trusted_link_domains', '["github.com"]', false),
+      ],
+    })
+    updateUserSetting.mockResolvedValueOnce({
+      value: settingValue('trusted_link_domains', '["github.com","*.acme.example"]', true),
+    })
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    await ctx.get().addTrustedLinkDomains(['github.com', '*.acme.example', '*.acme.example'])
+    expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'trusted_link_domains',
+      partialJson: '["github.com","*.acme.example"]',
+    }))
+    expect(ctx.get().trustedLinkDomains()).toEqual(['github.com', '*.acme.example'])
+
+    // When a device override is active, addTrustedLinkDomains updates the device tier instead of calling the hub.
+    updateUserSetting.mockClear()
+    ctx.get().dual.trustedLinkDomains.setBrowser(['github.com'])
+    await ctx.get().addTrustedLinkDomains(['linear.app'])
+    expect(updateUserSetting).not.toHaveBeenCalled()
+    expect(ctx.get().trustedLinkDomains()).toEqual(['github.com', 'linear.app'])
+    expect(loadBrowserPrefs().trustedLinkDomains).toEqual(['github.com', 'linear.app'])
+  })
+
+  it('ignores invalid or already-present patterns and refuses adding past the cap in addTrustedLinkDomains', async () => {
+    const full = Array.from({ length: 200 }, (_, i) => `host-${i}.example`)
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('trusted_link_domains', JSON.stringify(full), true),
+      ],
+    })
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+    updateUserSetting.mockClear()
+
+    // Invalid and duplicate entries are no-ops.
+    await ctx.get().addTrustedLinkDomains(['*.com', 'host-0.example'])
+    expect(updateUserSetting).not.toHaveBeenCalled()
+
+    // Adding a new valid domain at capacity is refused without issuing an RPC.
+    await ctx.get().addTrustedLinkDomains(['overflow.example'])
+    expect(updateUserSetting).not.toHaveBeenCalled()
+    expect(ctx.get().trustedLinkDomains()).toHaveLength(200)
+  })
+})

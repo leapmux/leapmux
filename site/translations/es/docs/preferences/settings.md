@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -182,6 +182,8 @@ Los cuadros de diálogo en los que LeapMux pide una frase de contraseña o una c
 | **Preferred application** | Este dispositivo | Vacío | Define el editor o el administrador de archivos que abre sus carpetas. Solo en LeapMux Desktop. |
 | **Reveal after download** | Este dispositivo | Activado | Muestra un archivo descargado en su administrador de archivos. Solo en LeapMux Desktop. |
 | **Hidden files in directory picker** | Cuenta | Activado | Muestra los archivos cuyo nombre empieza por un punto cuando usted elige una carpeta. |
+| **Confirm before opening untrusted links** | Cuenta | Activado | Pregunta antes de abrir enlaces cuyo texto no coincide con la dirección o que usan `http` sin cifrar. Los esquemas distintos de `http(s)` siguen bloqueados. |
+| **Trusted link domains** | Cuenta | Dominios habituales de desarrollo | Abre directamente sin preguntar los enlaces `https` a los dominios de la lista. Los comodines (`*.example.com`) coinciden solo con subdominios. Use **Reset to Defaults** para restaurar la lista inicial o **Clear List** para preguntar en cada enlace no confiable. |
 
 ### Abrir una carpeta en su editor {#open-a-folder-in-your-editor}
 

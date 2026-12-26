@@ -394,8 +394,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         {state => (
           <UntrustedLinkDialog
             request={state.request}
-            onResolve={(approved) => {
-              state.resolve(approved)
+            onResolve={(decision) => {
+              state.resolve(decision)
               props.dialogs.confirmLink.close()
             }}
           />

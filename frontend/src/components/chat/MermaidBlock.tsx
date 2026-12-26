@@ -205,7 +205,8 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
       void activateUntrustedLink(
         externalUri,
         linkLabelFromText(target.textContent ?? ''),
-        confirmLink,
+        confirmLink.confirm,
+        confirmLink.policy(),
       )
       return
     }

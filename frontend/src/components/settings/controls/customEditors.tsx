@@ -19,6 +19,7 @@ import { NetworkAccessControl } from './NetworkAccessControl'
 import { SyntaxThemeControl } from './SyntaxThemeControl'
 import { TerminalThemeControl } from './TerminalThemeControl'
 import { ThemeControl } from './ThemeControl'
+import { TrustedLinkDomainsControl } from './TrustedLinkDomainsControl'
 import { TrustedProxiesControl } from './TrustedProxiesControl'
 
 /**
@@ -102,6 +103,8 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   networkAccess: NetworkAccessControl,
   /** Which transport peers can supply verified forwarding headers. */
   trustedProxies: TrustedProxiesControl,
+  /** Domains whose https links open directly without the untrusted-link prompt. */
+  trustedLinkDomains: TrustedLinkDomainsControl,
   /**
    * The palette drop-down and the light/dark tri-switch, as one control.
    * `theme` is one key holding `{name, mode}`, so one row carries one scope
