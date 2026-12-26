@@ -974,10 +974,10 @@ CREATE TABLE agent_todos (
     content     TEXT NOT NULL,
     active_form TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
-    -- A TodoStatus ordinal (PENDING..BLOCKED). UNSPECIFIED (0) is outside the
+    -- A TodoStatus ordinal (PENDING..SKIPPED). UNSPECIFIED (0) is outside the
     -- CHECK: every row a provider reports carries a real status, so a 0 here is
     -- an unset field rather than a state, and the CHECK refuses the write.
-    status      INTEGER NOT NULL CHECK (typeof(status) = 'integer') CHECK (status BETWEEN 1 AND 5),
+    status      INTEGER NOT NULL CHECK (typeof(status) = 'integer') CHECK (status BETWEEN 1 AND 7),
     updated_at  DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     -- Matches messages.UNIQUE(agent_id, seq) so a `nextSeq` collision
     -- after restart-on-sparse-seqs (eviction creates holes) fails loudly

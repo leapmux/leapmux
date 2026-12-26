@@ -39,4 +39,18 @@ describe('antigravityOutputFilePaths', () => {
       },
     }))).toEqual([])
   })
+
+  it('omits the trivial full-output URI for update_steps', () => {
+    expect(antigravityOutputFilePaths(extraction({
+      metadata: {
+        toolCall: { name: 'update_steps' },
+      },
+      generic: {
+        result: {
+          result: 'OK',
+          fullOutputUri: 'file:///p/.system_generated/steps/2/output.txt',
+        },
+      },
+    }))).toEqual([])
+  })
 })

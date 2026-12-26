@@ -624,6 +624,8 @@ const ALL_TODO_STATUSES: readonly TodoStatus[] = [
   'deleted',
   'abandoned',
   'blocked',
+  'failed',
+  'skipped',
 ]
 
 /**
@@ -1214,6 +1216,16 @@ const TODO_STATUSES_BY_PROVIDER: ReadonlyMap<AgentProvider, readonly TodoStatus[
       'cancelled',
     ],
   ],
+  [
+    AgentProvider.ANTIGRAVITY_CLI,
+    [
+      'pending',
+      'in_progress',
+      'completed',
+      'skipped',
+      'failed',
+    ],
+  ],
   [AgentProvider.OH_MY_PI, ALL_TODO_STATUSES],
 ])
 
@@ -1259,6 +1271,30 @@ describe('qoder cli vocabulary', () => {
       id: 'qoder-mcp-form',
       name: 'mcp__form_probe__ask',
       arguments: {},
+    })
+  })
+})
+
+describe('antigravity updateTodosToolCall', () => {
+  it('maps completed to done and preserves skipped and failed', () => {
+    expect(updateTodosToolCall(AgentProvider.ANTIGRAVITY_CLI, 'agy-steps', [
+      { step: 'Inspect stack', status: 'completed' },
+      { step: 'Rebase branch', status: 'in_progress' },
+      { step: 'Push branch', status: 'pending' },
+      { step: 'Skip check', status: 'skipped' },
+      { step: 'Run test', status: 'failed' },
+    ])).toEqual({
+      id: 'agy-steps',
+      name: 'update_steps',
+      arguments: {
+        steps: [
+          { title: 'Inspect stack', status: 'done' },
+          { title: 'Rebase branch', status: 'in_progress' },
+          { title: 'Push branch', status: 'pending' },
+          { title: 'Skip check', status: 'skipped' },
+          { title: 'Run test', status: 'failed' },
+        ],
+      },
     })
   })
 })

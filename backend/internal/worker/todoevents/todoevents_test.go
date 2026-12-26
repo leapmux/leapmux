@@ -68,7 +68,7 @@ func TestMergeDetail_AppliesAStatusTheDetailReported(t *testing.T) {
 // the row rather than resetting it.
 func TestOrPendingResolvesOnlyTheUnreportedStatus(t *testing.T) {
 	assert.Equal(t, StatusPending, StatusUnspecified.OrPending())
-	for _, s := range []Status{StatusPending, StatusInProgress, StatusCompleted, StatusDeleted} {
+	for _, s := range []Status{StatusPending, StatusInProgress, StatusCompleted, StatusDeleted, StatusBlocked, StatusFailed, StatusSkipped} {
 		assert.Equal(t, s, s.OrPending(), "status %s", s)
 	}
 }
@@ -86,8 +86,11 @@ func TestStatusFromProviderWord(t *testing.T) {
 		"in_progress": StatusInProgress,
 		"inProgress":  StatusInProgress,
 		"completed":   StatusCompleted,
+		"done":        StatusCompleted,
 		"deleted":     StatusDeleted,
 		"blocked":     StatusBlocked,
+		"failed":      StatusFailed,
+		"skipped":     StatusSkipped,
 	} {
 		assert.Equal(t, want, StatusFromProviderWord(word), "word %q", word)
 	}
@@ -116,6 +119,9 @@ func TestStatusOrdinalsMatchTheProtoEnum(t *testing.T) {
 		StatusInProgress:  leapmuxv1.TodoStatus_TODO_STATUS_IN_PROGRESS,
 		StatusCompleted:   leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED,
 		StatusDeleted:     leapmuxv1.TodoStatus_TODO_STATUS_DELETED,
+		StatusBlocked:     leapmuxv1.TodoStatus_TODO_STATUS_BLOCKED,
+		StatusFailed:      leapmuxv1.TodoStatus_TODO_STATUS_FAILED,
+		StatusSkipped:     leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED,
 	} {
 		assert.Equal(t, want, leapmuxv1.TodoStatus(status), "status %s", status)
 		assert.Equal(t, status, Status(want), "status %s, back again", status)
@@ -126,8 +132,10 @@ func TestStatusIsFinished(t *testing.T) {
 	assert.False(t, StatusPending.IsFinished())
 	assert.False(t, StatusInProgress.IsFinished())
 	assert.False(t, StatusBlocked.IsFinished())
+	assert.False(t, StatusFailed.IsFinished())
 	assert.True(t, StatusCompleted.IsFinished(), "a completed row is eligible for cap-eviction")
 	assert.True(t, StatusDeleted.IsFinished(), "so is a tombstone")
+	assert.True(t, StatusSkipped.IsFinished(), "so is a skipped row")
 }
 
 // A provider that CANCELS a task reports the end state StatusDeleted tombstones.

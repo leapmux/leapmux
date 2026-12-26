@@ -15,6 +15,7 @@ import {
   messageUsage,
   normalizeContextUsage,
   parseMessageContent,
+  todosToMarkdown,
 } from './messageParser'
 
 /** Build a mock AgentChatMessage with the given JSON content (uncompressed). */
@@ -927,5 +928,31 @@ describe('normalizeContextUsage', () => {
     { input_tokens: '0' },
   ])('does not invent a reading from %j', (raw) => {
     expect(normalizeContextUsage(raw)).toBeUndefined()
+  })
+})
+
+describe('todosToMarkdown', () => {
+  it('formats each status with its markdown marker', () => {
+    expect(todosToMarkdown([
+      { status: 'completed', content: 'Inspect stack' },
+      { status: 'in_progress', content: 'Rebase branches' },
+      { status: 'failed', content: 'Verify build' },
+      { status: 'skipped', content: 'Optional cleanup' },
+      { status: 'deleted', content: 'Removed item' },
+      { status: 'blocked', content: 'Waiting on review' },
+      { status: 'pending', content: 'Push branch' },
+    ])).toBe([
+      '- [x] Inspect stack',
+      '- [~] Rebase branches',
+      '- [!] Verify build',
+      '- [-] Optional cleanup',
+      '- [-] ~~Removed item~~',
+      '- [ ] Waiting on review',
+      '- [ ] Push branch',
+    ].join('\n'))
+  })
+
+  it('returns an empty string for an empty list', () => {
+    expect(todosToMarkdown([])).toBe('')
   })
 })

@@ -244,6 +244,8 @@ export function todosToMarkdown(items: ReadonlyArray<{ status: string, content: 
     switch (t.status) {
       case 'completed': return `- [x] ${t.content}`
       case 'in_progress': return `- [~] ${t.content}`
+      case 'failed': return `- [!] ${t.content}`
+      case 'skipped': return `- [-] ${t.content}`
       case 'deleted': return `- [-] ~~${t.content}~~`
       default: return `- [ ] ${t.content}`
     }

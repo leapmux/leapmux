@@ -27,6 +27,12 @@ export const boxDeleted = style({
   fill: 'var(--danger)',
 })
 
+export const boxSkipped = style({
+  fill: 'var(--muted)',
+  stroke: 'var(--border)',
+  strokeWidth: 1.5,
+})
+
 export const glyph = style({
   fill: 'none',
   strokeWidth: 4,
@@ -44,6 +50,10 @@ export const glyphBlocked = style({
 
 export const glyphDeleted = style({
   stroke: 'var(--danger-foreground)',
+})
+
+export const dotFailed = style({
+  fill: 'var(--danger-foreground)',
 })
 
 // Each animation cycle moves by one complete dash pattern: 6 + 4 = 10.

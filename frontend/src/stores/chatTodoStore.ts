@@ -11,6 +11,10 @@ export function protoTodoToItem(todo: ProtoTodoItem, index: number): TodoItem {
   let status: TodoItem['status'] = 'pending'
   if (todo.status === TodoStatus.BLOCKED)
     status = 'blocked'
+  else if (todo.status === TodoStatus.FAILED)
+    status = 'failed'
+  else if (todo.status === TodoStatus.SKIPPED)
+    status = 'skipped'
   else if (todo.status === TodoStatus.IN_PROGRESS)
     status = 'in_progress'
   else if (todo.status === TodoStatus.COMPLETED)

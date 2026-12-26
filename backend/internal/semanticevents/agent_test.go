@@ -120,3 +120,20 @@ func TestFactTabTypeCoversEverySemanticTabFactEventVariant(t *testing.T) {
 			"FactTabType must classify SemanticTabFact.event field %q", field.Name())
 	}
 }
+
+func TestSummarizeTodos_CountsFailedAndExcludesSkippedAndDeleted(t *testing.T) {
+	t.Parallel()
+	summary := SummarizeTodos([]*leapmuxv1.TodoItem{
+		{Content: "Done step", Status: leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED},
+		{Content: "Active step", ActiveForm: "Working on active step", Status: leapmuxv1.TodoStatus_TODO_STATUS_IN_PROGRESS},
+		{Content: "Pending step", Status: leapmuxv1.TodoStatus_TODO_STATUS_PENDING},
+		{Content: "Blocked step", Status: leapmuxv1.TodoStatus_TODO_STATUS_BLOCKED},
+		{Content: "Failed step", Status: leapmuxv1.TodoStatus_TODO_STATUS_FAILED},
+		{Content: "Skipped step", Status: leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED},
+		{Content: "Deleted step", Status: leapmuxv1.TodoStatus_TODO_STATUS_DELETED},
+	})
+	assert.Equal(t, int32(5), summary.GetTotal())
+	assert.Equal(t, int32(1), summary.GetCompleted())
+	assert.Equal(t, int32(1), summary.GetInProgress())
+	assert.Equal(t, "Working on active step", summary.GetCurrent())
+}

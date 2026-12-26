@@ -22,6 +22,7 @@ import { antigravityQuestionRequest, antigravityQuestionResult } from './questio
 import { antigravityReadImages, antigravityReadRequest, antigravityReadResult, isAntigravityBinaryImageNotice } from './read'
 import { antigravityFinishReport } from './report'
 import { antigravityPostMessageRequest, antigravitySwarmRequest, antigravitySwarmResult } from './swarm'
+import { antigravityTodoItems } from './todo'
 import { antigravityGenericResult, antigravityStepDeclined, antigravityStepFailed, antigravityStepOpen, antigravityToolName } from './toolCommon'
 import { antigravityWebSearchRequest, antigravityWebSearchResult } from './webSearch'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
@@ -157,6 +158,9 @@ export const ANTIGRAVITY_TOOL_REQUEST_OVERRIDES: ToolRequestOverrides<Antigravit
     }
   },
   question: (_args, facts): ToolRequestByKind['question'] => antigravityQuestionRequest(facts.step),
+  todo: (_args, facts): ToolRequestByKind['todo'] => ({
+    items: antigravityTodoItems(facts.step) ?? [],
+  }),
   web_search: (_args, facts): ToolRequestByKind['web_search'] => antigravityWebSearchRequest(facts.step),
 }
 
@@ -396,7 +400,14 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
   think: declared('think'),
   wait: declared('wait'),
   switch_mode: declared('switch_mode'),
-  todo: declared('todo'),
+  todo: (facts): ToolCallSpecVariant<'todo'> => {
+    const request = requestFor('todo', facts)
+    return early('todo', facts, request) ?? {
+      kind: 'todo',
+      request,
+      result: { items: request.items },
+    }
+  },
 }
 
 export function antigravityToolRow(own: AntigravityStep, completion?: MessageCompletion): AntigravityToolRow {
@@ -428,9 +439,12 @@ function antigravityToolCall(row: AntigravityToolRow): ToolCall {
     lifecycle: facts.lifecycle,
   }
   const namedKind = antigravityToolKind(envelope.name)
-  const kind = namedKind === 'unspecified'
+  const resolvedKind = namedKind === 'unspecified'
     ? (STEP_TYPE_KINDS.get(step.type) ?? namedKind)
     : namedKind
+  const kind = resolvedKind === 'todo' && antigravityTodoItems(step) === null
+    ? 'other'
+    : resolvedKind
   return createToolCall(envelope, readToolCallSpec(ANTIGRAVITY_TOOL_READERS, kind, facts))
 }
 

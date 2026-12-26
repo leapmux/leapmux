@@ -27,6 +27,42 @@ describe('TodoList', () => {
     expect(row?.className).not.toMatch(/todoStruck/)
   })
 
+  it('styles failed work with failure emphasis and keeps it unstruck', () => {
+    const { container, getByRole } = render(() => (
+      <TodoList todos={[
+        {
+          rowKey: 'failed',
+          content: 'Verify build',
+          activeForm: '',
+          status: 'failed',
+        },
+      ]}
+      />
+    ))
+    expect(getByRole('img', { name: 'Failed' })).toBeVisible()
+    expect(container.textContent).toBe('Verify build')
+    const row = container.querySelector('[data-task-checkbox="failed"]')?.closest('div')?.parentElement
+    expect(row?.className).toMatch(/todoFailed/)
+    expect(row?.className).not.toMatch(/todoStruck/)
+  })
+
+  it('strikes through skipped rows with the skipped checkbox', () => {
+    const { container, getByRole } = render(() => (
+      <TodoList todos={[
+        {
+          rowKey: 'skipped',
+          content: 'Optional cleanup',
+          activeForm: '',
+          status: 'skipped',
+        },
+      ]}
+      />
+    ))
+    expect(getByRole('img', { name: 'Skipped' })).toBeVisible()
+    const row = container.querySelector('[data-task-checkbox="skipped"]')?.closest('div')?.parentElement
+    expect(row?.className).toMatch(/todoStruck/)
+  })
+
   it('renders the deleted checkbox + strike-through for a deleted row', () => {
     const { container } = render(() => (
       <TodoList todos={[

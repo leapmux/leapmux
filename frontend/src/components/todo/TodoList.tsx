@@ -51,6 +51,7 @@ export const TodoList: Component<TodoListProps> = (props) => {
               classList={{
                 [styles.todoStruck]: isFinishedTodoStatus(todo.status),
                 [styles.todoInProgress]: todo.status === 'in_progress',
+                [styles.todoFailed]: todo.status === 'failed',
               }}
             >
               <div class={styles.todoIcon}>

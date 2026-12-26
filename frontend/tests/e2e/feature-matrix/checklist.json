@@ -4862,11 +4862,11 @@
         "verified": true
       },
       "antigravity-cli": {
-        "support": "agent-limit",
-        "userNote": "Antigravity has no to-do tool, and its system prompt defines no task-list convention.",
-        "detailNote": "Antigravity has no to-do tool, and its system prompt defines no task-list convention. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
+        "support": "supported",
+        "userNote": "Antigravity tracks multi-step work through its `update_steps` tool. LeapMux renders each update as a checklist in the transcript and mirrors the latest list in the Goals & To-dos sidebar.",
+        "detailNote": "Antigravity's `update_steps` generic step carries the full ordered list in `metadata.toolCall.argumentsJson` (and `generic.args.steps`) with statuses `pending`, `in_progress`, `done`, `skipped`, and `failed`. The Worker extracts completed steps into `agent_todos` and the frontend renders open and finished steps through the shared `todo` renderer.",
         "spec": "frontend/tests/e2e/antigravity-cli/to-do-sidebar.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "verified": true,
         "testStatus": "passed"
       },

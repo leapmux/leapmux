@@ -482,7 +482,7 @@ func (h *OutputHandler) LoadTodos(ctx context.Context, agentID string) ([]todoev
 
 func accumulateTodoSummary(summary *todoCountSummary, item todoevents.Item) {
 	switch item.Status {
-	case todoevents.StatusDeleted:
+	case todoevents.StatusDeleted, todoevents.StatusSkipped:
 		return
 	case todoevents.StatusCompleted:
 		summary.completed++
@@ -495,7 +495,7 @@ func accumulateTodoSummary(summary *todoCountSummary, item todoevents.Item) {
 				summary.current = item.Content
 			}
 		}
-	case todoevents.StatusUnspecified, todoevents.StatusPending, todoevents.StatusBlocked:
+	case todoevents.StatusUnspecified, todoevents.StatusPending, todoevents.StatusBlocked, todoevents.StatusFailed:
 	}
 	summary.total++
 }

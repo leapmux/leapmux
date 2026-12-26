@@ -1094,7 +1094,7 @@ describe('validateCodingAgentMatrix', () => {
     it('records the audited support totals and the native question and compaction corrections', () => {
       const { features, checklist, providerContract } = readCodingAgentMatrix()
       expect(validateCodingAgentMatrix(features, checklist, providerContract)).toEqual([])
-      for (const feature of ['swarm-mode', 'smart-permissions-shortcut']) {
+      for (const feature of ['swarm-mode', 'smart-permissions-shortcut', 'to-do-sidebar']) {
         expect(checklist.cells[feature]['antigravity-cli']).toMatchObject({
           support: 'supported',
           audit: 'source-verified',
@@ -1136,7 +1136,7 @@ describe('validateCodingAgentMatrix', () => {
         'qoder-cli',
         'zcode',
       ])
-      expect(counts).toEqual({ 'supported': 726, 'agent-limit': 174, 'leapmux-limit': 0 })
+      expect(counts).toEqual({ 'supported': 727, 'agent-limit': 173, 'leapmux-limit': 0 })
       const singleRoot = new Set(['grok-build', 'hermes', 'pi'])
       for (const { id } of checklist.providerGroups.flat()) {
         expect(checklist.cells['agent-directories'][id]).toMatchObject({
