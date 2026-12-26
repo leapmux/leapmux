@@ -915,7 +915,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/chat/TurnRetryOfferBanner.test.tsx',
   'src/components/chat/agentComposerActionState.test.ts',
   'src/components/chat/agentMessageSender.test.ts',
-  'src/components/chat/attachments.test.ts',
   'src/components/chat/chatEntryCache.test.ts',
   'src/components/chat/chatFonts.test.ts',
   'src/components/chat/chatHiddenPremeasure.render.test.tsx',
