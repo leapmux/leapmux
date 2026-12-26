@@ -1661,3 +1661,43 @@ describe('createTerminalInstance link handling', () => {
     }
   })
 })
+
+describe('onTerminalInput', () => {
+  it('reports fromUser metadata synchronously across user input, live automatic replies, and replay', () => {
+    let fireUserInput: (() => void) | undefined
+    let fireData: ((data: string) => void) | undefined
+    const instance = {
+      replaying: false,
+      terminal: {
+        onUserInput: (cb: () => void) => {
+          fireUserInput = cb
+        },
+        onData: (cb: (data: string) => void) => {
+          fireData = cb
+        },
+      },
+    } as never
+
+    const received: Array<{ data: string, fromUser: boolean }> = []
+    onTerminalInput(instance, (data, meta) => {
+      received.push({ data, fromUser: meta.fromUser })
+    })
+
+    // User input sets fromUser: true, and the next live automatic reply resets it synchronously to false.
+    fireUserInput!()
+    fireData!('a')
+    fireData!('\x1B[1;1R')
+
+    // During replay, user input still delivers with fromUser: true while automatic replies are dropped.
+    ;(instance as { replaying: boolean }).replaying = true
+    fireUserInput!()
+    fireData!('b')
+    fireData!('\x1B[?1;2c')
+
+    expect(received).toEqual([
+      { data: 'a', fromUser: true },
+      { data: '\x1B[1;1R', fromUser: false },
+      { data: 'b', fromUser: true },
+    ])
+  })
+})

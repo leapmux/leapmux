@@ -307,4 +307,60 @@ describe('QuakeTerminalPanel', () => {
       expect(getByTestId('quake-panel').getAttribute('data-quake-orientation')).toBe('top')
     })
   })
+
+  it('preserves focusRequested during pointerdown and focusin inside the terminal key bar', () => {
+    const { getByTestId } = mount({ entry: OPEN })
+    const terminal = getByTestId('terminal-view')
+    expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+
+    const keyBar = document.createElement('div')
+    keyBar.setAttribute('data-terminal-key-bar', '')
+    const button = document.createElement('button')
+    const label = document.createTextNode('Esc')
+    button.appendChild(label)
+    keyBar.appendChild(button)
+    document.body.appendChild(keyBar)
+
+    try {
+      button.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+
+      label.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+
+      button.focus()
+      expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+
+      // An outside pointerdown flips focusRequested to false; subsequent key-bar
+      // taps must NOT steal focus back to the unfocused Quake terminal.
+      const outside = document.createElement('div')
+      const outsideText = document.createTextNode('outside')
+      outside.appendChild(outsideText)
+      document.body.appendChild(outside)
+      try {
+        outside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+
+        button.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+
+        // Re-focus inside Quake, then confirm outside Text node and document pointerdowns clear it.
+        terminal.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+        outsideText.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+
+        terminal.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+        document.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+      }
+      finally {
+        outside.remove()
+      }
+    }
+    finally {
+      keyBar.remove()
+    }
+  })
 })

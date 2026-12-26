@@ -396,6 +396,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/syntaxThemeState.test.ts',
   'src/lib/tabPayload.test.ts',
   'src/lib/tabTitles.test.ts',
+  'src/lib/terminalKeyBar.test.ts',
   'src/lib/terminalLinkLabel.test.ts',
   'src/lib/testResetHooks.test.ts',
   'src/lib/textTruncate.test.ts',

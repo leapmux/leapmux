@@ -12,6 +12,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { attachWebgl, detachWebgl, terminalThemeFor } from '~/lib/terminal'
+import { terminalKeyBarStore } from '~/lib/terminalKeyBar'
 import { createTerminalResizer } from '~/lib/terminalResizer'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -2522,5 +2523,258 @@ describe('TerminalView presence-based resize', () => {
     frames.runFrames()
     expect(onResize).toHaveBeenCalledTimes(1)
     expect(onResize).toHaveBeenCalledWith('background-term', 120, 40)
+  })
+})
+
+describe('TerminalView mobile key bar modifiers', () => {
+  beforeEach(() => {
+    resetTerminalViewMocks()
+    terminalKeyBarStore.clear()
+  })
+
+  const emitXtermData = (instance: TerminalInstance, data: string, kind: 'user' | 'reply') => {
+    if (kind === 'user') {
+      for (const [cb] of vi.mocked(instance.terminal.onUserInput).mock.calls)
+        cb()
+    }
+    for (const [cb] of vi.mocked(instance.terminal.onData).mock.calls)
+      cb(data)
+  }
+
+  const decodedInputs = (onInput: ReturnType<typeof vi.fn>, expectedId: string) =>
+    onInput.mock.calls.map(([id, data]) => {
+      expect(id).toBe(expectedId)
+      return new TextDecoder().decode(data as Uint8Array)
+    })
+
+  const mountSingle = async (id: string, onInput = vi.fn()) => {
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    const rendered = render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id,
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId={id}
+          visible
+          tileFocused
+          onInput={onInput}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getTerminalInstance(id)).toBe(instance))
+    onTestFinished(() => {
+      terminalKeyBarStore.clear()
+      disposeTerminalInstance(id)
+    })
+    return { instance, onInput, ...rendered }
+  }
+
+  it('transforms single ASCII user input across xterm onData, insertText, and single-char compositionend under Ctrl then clears', async () => {
+    const { instance, onInput } = await mountSingle('term-keybar-ctrl')
+    const textarea = instance.terminal.textarea!
+
+    terminalKeyBarStore.toggle('term-keybar-ctrl', 'ctrl')
+    emitXtermData(instance, 'c', 'user')
+    emitXtermData(instance, 'c', 'user')
+
+    terminalKeyBarStore.toggle('term-keybar-ctrl', 'ctrl')
+    textarea.dispatchEvent(new InputEvent('input', {
+      inputType: 'insertText',
+      data: 'r',
+      bubbles: true,
+      composed: true,
+    }))
+    textarea.dispatchEvent(new InputEvent('input', {
+      inputType: 'insertText',
+      data: 'r',
+      bubbles: true,
+      composed: true,
+    }))
+
+    terminalKeyBarStore.toggle('term-keybar-ctrl', 'ctrl')
+    textarea.dispatchEvent(new CompositionEvent('compositionend', {
+      data: 'd',
+      bubbles: true,
+      composed: true,
+    }))
+    textarea.dispatchEvent(new CompositionEvent('compositionend', {
+      data: 'd',
+      bubbles: true,
+      composed: true,
+    }))
+
+    expect(decodedInputs(onInput, 'term-keybar-ctrl')).toEqual(['\x03', 'c', '\x12', 'r', '\x04', 'd'])
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-ctrl')).toEqual({ ctrl: false, alt: false })
+  })
+
+  it('transforms single ASCII user input across direct and single-char IME commit under Alt then clears', async () => {
+    const { instance, onInput } = await mountSingle('term-keybar-alt')
+    const textarea = instance.terminal.textarea!
+
+    terminalKeyBarStore.toggle('term-keybar-alt', 'alt')
+    emitXtermData(instance, 'b', 'user')
+    emitXtermData(instance, 'b', 'user')
+
+    terminalKeyBarStore.toggle('term-keybar-alt', 'alt')
+    textarea.dispatchEvent(new CompositionEvent('compositionend', {
+      data: 'b',
+      bubbles: true,
+      composed: true,
+    }))
+    textarea.dispatchEvent(new CompositionEvent('compositionend', {
+      data: 'b',
+      bubbles: true,
+      composed: true,
+    }))
+
+    expect(decodedInputs(onInput, 'term-keybar-alt')).toEqual(['\x1Bb', 'b', '\x1Bb', 'b'])
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-alt')).toEqual({ ctrl: false, alt: false })
+  })
+
+  it('passes multi-character and non-ASCII compositionend commits through unchanged and clears active modifiers', async () => {
+    const { instance, onInput } = await mountSingle('term-keybar-ime-pass')
+    const textarea = instance.terminal.textarea!
+
+    for (const commit of ['hello', '안', '안녕']) {
+      terminalKeyBarStore.toggle('term-keybar-ime-pass', 'ctrl')
+      textarea.dispatchEvent(new CompositionEvent('compositionend', {
+        data: commit,
+        bubbles: true,
+        composed: true,
+      }))
+      expect(terminalKeyBarStore.modifiersFor('term-keybar-ime-pass')).toEqual({ ctrl: false, alt: false })
+    }
+
+    expect(decodedInputs(onInput, 'term-keybar-ime-pass')).toEqual(['hello', '안', '안녕'])
+  })
+
+  it('bypasses modifiers on automatic xterm query replies without clearing active modifiers', async () => {
+    const { instance, onInput } = await mountSingle('term-keybar-reply')
+
+    terminalKeyBarStore.toggle('term-keybar-reply', 'ctrl')
+    emitXtermData(instance, '\x1B[1;1R', 'reply')
+
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-reply')).toEqual({ ctrl: true, alt: false })
+
+    emitXtermData(instance, 'c', 'user')
+    expect(decodedInputs(onInput, 'term-keybar-reply')).toEqual(['\x1B[1;1R', '\x03'])
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-reply')).toEqual({ ctrl: false, alt: false })
+  })
+
+  it('routes writeToTerminalInstance through onInput and recordTerminalInput without double-applying modifiers', async () => {
+    const { onInput } = await mountSingle('term-keybar-write')
+
+    terminalKeyBarStore.toggle('term-keybar-write', 'ctrl')
+    writeToTerminalInstance('term-keybar-write', 'c')
+
+    expect(decodedInputs(onInput, 'term-keybar-write')).toEqual(['c'])
+    expect((window as unknown as Record<string, (() => string) | undefined>).__getActiveTerminalInputLog?.()).toBe('c')
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-write')).toEqual({ ctrl: true, alt: false })
+  })
+
+  it('blurs a focused terminal, clears owned modifiers, and notifies deactivation on disposeTerminalInstance', async () => {
+    const { instance } = await mountSingle('term-keybar-dispose')
+    const textarea = instance.terminal.textarea!
+    textarea.focus()
+    expect(document.activeElement).toBe(textarea)
+    expect(focusedTerminalId()).toBe('term-keybar-dispose')
+
+    terminalKeyBarStore.toggle('term-keybar-dispose', 'ctrl')
+    const seqBefore = terminalKeyBarStore.deactivatedTerminal()?.seq ?? 0
+
+    disposeTerminalInstance('term-keybar-dispose')
+
+    expect(document.activeElement).not.toBe(textarea)
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-dispose')).toEqual({ ctrl: false, alt: false })
+    const event = terminalKeyBarStore.deactivatedTerminal()
+    expect(event?.terminalId).toBe('term-keybar-dispose')
+    expect(event?.seq).toBeGreaterThan(seqBefore)
+  })
+
+  it('blurs and notifies deactivation when hiding or switching terminals, and excludes inactive or inert terminals from focusedTerminalId', async () => {
+    const instanceA = makeMockTerminalInstance()
+    const instanceB = makeMockTerminalInstance()
+    mockCreateTerminalInstance
+      .mockReturnValueOnce(instanceA)
+      .mockReturnValueOnce(instanceB)
+
+    const [visible, setVisible] = createSignal(true)
+    const [activeId, setActiveId] = createSignal<string | null>('term-keybar-A')
+    const baseTab = {
+      type: TabType.TERMINAL as const,
+      workspaceId: 'ws-1',
+      screen: new Uint8Array(),
+    }
+
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            { id: 'term-keybar-A', ...baseTab },
+            { id: 'term-keybar-B', ...baseTab },
+          ]}
+          activeTerminalId={activeId()}
+          visible={visible()}
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    onTestFinished(() => {
+      terminalKeyBarStore.clear()
+      disposeTerminalInstance('term-keybar-A')
+      disposeTerminalInstance('term-keybar-B')
+    })
+
+    await waitFor(() => {
+      expect(getTerminalInstance('term-keybar-A')).toBe(instanceA)
+      expect(getTerminalInstance('term-keybar-B')).toBe(instanceB)
+    })
+
+    // Focus terminal A, then hide TerminalView via visible={false}.
+    instanceA.terminal.textarea!.focus()
+    expect(focusedTerminalId()).toBe('term-keybar-A')
+    const seqBeforeHide = terminalKeyBarStore.deactivatedTerminal()?.seq ?? 0
+    setVisible(false)
+    expect(document.activeElement).not.toBe(instanceA.terminal.textarea)
+    expect(focusedTerminalId()).toBeUndefined()
+    expect(terminalKeyBarStore.deactivatedTerminal()?.terminalId).toBe('term-keybar-A')
+    expect(terminalKeyBarStore.deactivatedTerminal()?.seq).toBeGreaterThan(seqBeforeHide)
+
+    // Re-show, focus A, then switch activeTerminalId to B.
+    setVisible(true)
+    instanceA.terminal.textarea!.focus()
+    expect(focusedTerminalId()).toBe('term-keybar-A')
+    const seqBeforeSwitch = terminalKeyBarStore.deactivatedTerminal()?.seq ?? 0
+    setActiveId('term-keybar-B')
+    expect(document.activeElement).not.toBe(instanceA.terminal.textarea)
+    expect(focusedTerminalId()).toBeUndefined()
+    expect(terminalKeyBarStore.deactivatedTerminal()?.terminalId).toBe('term-keybar-A')
+    expect(terminalKeyBarStore.deactivatedTerminal()?.seq).toBeGreaterThan(seqBeforeSwitch)
+
+    // Even if an inactive wrapper's textarea is focused manually, focusedTerminalId ignores data-active="false".
+    instanceA.terminal.textarea!.focus()
+    expect(focusedTerminalId()).toBeUndefined()
+
+    // Marking an ancestor inert excludes an active terminal from focusedTerminalId.
+    instanceB.terminal.textarea!.focus()
+    expect(focusedTerminalId()).toBe('term-keybar-B')
+    container.setAttribute('inert', '')
+    expect(focusedTerminalId()).toBeUndefined()
+    container.removeAttribute('inert')
+    expect(focusedTerminalId()).toBe('term-keybar-B')
   })
 })

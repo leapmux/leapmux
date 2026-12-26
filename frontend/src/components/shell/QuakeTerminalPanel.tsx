@@ -99,11 +99,18 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
       // cancels the request even if the element it hits already has focus.
       const document = el.ownerDocument
       const isInTerminal = (target: EventTarget | null) => target instanceof Node && terminalBody?.contains(target) === true
+      const isInKeyBar = (target: EventTarget | null) =>
+        target instanceof Node
+        && (target instanceof Element
+          ? target
+          : target.parentElement)?.closest('[data-terminal-key-bar]') != null
       const onPointerDown = (event: PointerEvent) => {
+        if (isInKeyBar(event.target))
+          return
         setFocusRequested(isInTerminal(event.target))
       }
       const onFocusIn = (event: FocusEvent) => {
-        if (!isInTerminal(event.target))
+        if (!isInTerminal(event.target) && !isInKeyBar(event.target))
           setFocusRequested(false)
       }
       document.addEventListener('pointerdown', onPointerDown, true)

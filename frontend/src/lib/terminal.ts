@@ -508,7 +508,10 @@ function writeReplay(
  * Input of the user always passes, because xterm can yield to the event loop
  * in the middle of a replay.
  */
-export function onTerminalInput(instance: TerminalInstance, listener: (data: string) => void): void {
+export function onTerminalInput(
+  instance: TerminalInstance,
+  listener: (data: string, meta: { fromUser: boolean }) => void,
+): void {
   // xterm fires `onUserInput` and then `onData` in one synchronous call.
   let fromUser = false
   instance.terminal.onUserInput(() => {
@@ -519,7 +522,7 @@ export function onTerminalInput(instance: TerminalInstance, listener: (data: str
     fromUser = false
     if (automatic && instance.replaying)
       return
-    listener(data)
+    listener(data, { fromUser: !automatic })
   })
 }
 
