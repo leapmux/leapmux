@@ -22,8 +22,6 @@ export function canNotifyOnTabCompletion(state: LayoutState | null | undefined, 
   if (!ordinaryTabRecord(tab) || !isPlacedTile(state, tab.tileId))
     return false
   return resolveTabAttentionPolicy({
-    tabType: tab.tabType,
-    parentTabId: tab.parentTabId,
     nativeRootAgentId: tab.nativeRootAgentId,
     attentionMode: tab.attentionMode,
   }).allowTurnEndSound

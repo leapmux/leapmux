@@ -432,16 +432,18 @@ describe('TabContextMenu', () => {
     expect(screen.queryByTestId('tab-menu-attention')).not.toBeInTheDocument()
   })
 
-  it('renders a Notifications-only menu without requiring Close or Rename', () => {
+  it('renders a Notifications-only menu and normalizes UNSPECIFIED to Normal', () => {
     const onSetAttentionMode = vi.fn()
     render(() => (
       <TabContextMenu
-        attentionMode={TabAttentionMode.NORMAL}
+        attentionMode={TabAttentionMode.UNSPECIFIED}
         onSetAttentionMode={onSetAttentionMode}
       />
     ))
     expect(screen.getByTestId('tab-menu-attention')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('tab-menu-attention'))
+    expect(screen.getByTestId('tab-menu-attention-normal')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('tab-menu-attention-muted')).toHaveAttribute('aria-checked', 'false')
     fireEvent.click(screen.getByTestId('tab-menu-attention-muted'))
     expect(onSetAttentionMode).toHaveBeenCalledExactlyOnceWith(TabAttentionMode.MUTED)
   })

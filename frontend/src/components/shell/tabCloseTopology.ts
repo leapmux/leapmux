@@ -142,6 +142,7 @@ export function topologyTabs(view: TabView, topology: TabCloseTopology, state: L
         ? undefined
         : record.parentTabId,
       nativeRootAgentId: record.nativeRootAgentId || undefined,
+      attentionMode: record.attentionMode,
     }
     const local = view.getById(type, record.tabId)
     if (local) {

@@ -13,6 +13,7 @@ import {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import { getLayoutBridge } from '~/lib/layout'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 
@@ -39,7 +40,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       tileId: at.tileId ?? harness.rootTileId,
       position: at.position ?? 'n',
       parentTabId: at.parentTabId ?? '',
-      attentionMode: at.attentionMode ?? TabAttentionMode.NORMAL,
+      attentionMode: effectiveTabAttentionMode({ attentionMode: at.attentionMode }),
     })
   }
 
@@ -71,7 +72,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       parentTabId: at.nativeRootAgentId ? '' : result.parentTabId,
       parentRev: 0n,
       nativeRootAgentId: at.nativeRootAgentId ?? '',
-      attentionMode: at.attentionMode ?? TabAttentionMode.NORMAL,
+      attentionMode: result.attentionMode,
       displayMode: preferences?.displayMode ?? TabDisplayMode.UNSPECIFIED,
       fileViewMode: preferences?.fileViewMode ?? TabFileViewMode.UNSPECIFIED,
       fileDiffBase: preferences?.fileDiffBase ?? TabFileDiffBase.UNSPECIFIED,
@@ -93,6 +94,13 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       if (!existing)
         return state
       const parentChanged = patch.parentTabId !== undefined && patch.parentTabId !== existing.parentTabId
+      const nextParentTabId = patch.parentTabId ?? existing.parentTabId
+      const detached = patch.parentTabId === '' && existing.parentTabId !== ''
+      const nextAttentionMode = patch.attentionMode !== undefined
+        ? effectiveTabAttentionMode({ attentionMode: patch.attentionMode })
+        : detached && existing.attentionMode === TabAttentionMode.DELEGATED
+          ? TabAttentionMode.NORMAL
+          : existing.attentionMode
       return {
         ...state,
         tabs: {
@@ -112,14 +120,12 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
               ? { artifactViewMode: patch.artifactViewMode }
               : {}),
             ...(patch.parentTabId !== undefined
-              ? { parentTabId: patch.parentTabId }
+              ? { parentTabId: nextParentTabId }
               : {}),
             ...(patch.nativeRootAgentId !== undefined
               ? { nativeRootAgentId: patch.nativeRootAgentId }
               : {}),
-            ...(patch.attentionMode !== undefined
-              ? { attentionMode: patch.attentionMode }
-              : {}),
+            attentionMode: nextAttentionMode,
             ...(parentChanged
               ? { parentRev: existing.parentRev + 1n }
               : {}),

@@ -124,7 +124,8 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 	if destWorkspaceID != "" && destWS != destWorkspaceID {
 		return nil, cli.Usagef("tile %s does not belong to workspace %s", resolvedTileID, destWorkspaceID)
 	}
-	clearedCount := countSeparatedParentLinks(lc.bs.State, map[string]string{got.ID: destWS})
+	separated := separatedParentLinks(lc.bs.State, map[string]string{got.ID: destWS})
+	clearedCount := len(separated)
 	tabIdent := &leapmuxv1.TabIdent{TabType: tt, TabId: got.ID}
 	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_MoveTab{
@@ -138,6 +139,13 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
+	var detachedDelegated []*leapmuxv1.LayoutTabRecord
+	for _, child := range separated {
+		if child.GetAttentionMode() == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+			detachedDelegated = append(detachedDelegated, child)
+		}
+	}
+	ackTabAttentionBestEffort(s.ctx, s.c, detachedDelegated...)
 	if clearedCount != 0 {
 		_ = inv.Printer.Notice("Cleared %d tab parent link(s) across workspaces", clearedCount)
 	}

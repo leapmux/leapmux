@@ -197,7 +197,9 @@ describe('markTerminalExited and applyTerminalStatusChange', () => {
     })
     expect(metadata.get('term-bg')?.attentionEvent).toBeUndefined()
   })
+})
 
+describe('allowOsNotification filtering', () => {
   it('suppresses OS notifications and detached-Quake badges when allowOsNotification returns false', () => {
     const d = {
       ...deps({ detachedOwnerOf: () => 'owner-tab' }),

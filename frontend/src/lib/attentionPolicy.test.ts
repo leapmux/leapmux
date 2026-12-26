@@ -4,12 +4,15 @@ import { AgentActivityState, AgentStartupPromptSchema, AgentStatus } from '~/gen
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import {
+  allowsAttentionKind,
   classifyDelegatedParentHealth,
   DELEGATED_FAIL_OPEN_GRACE_MS,
   effectiveTabAttentionMode,
   isTabAttentionSuppressed,
   resolveTabAttentionPolicy,
+  resolveTabAttentionPolicyForTab,
 } from './attentionPolicy'
 
 describe('attentionPolicy', () => {
@@ -182,8 +185,8 @@ describe('attentionPolicy', () => {
 
   describe('resolveTabAttentionPolicy', () => {
     it('enables all surfaces for NORMAL ordinary tabs including children', () => {
-      const top = resolveTabAttentionPolicy({ tabType: TabType.AGENT, attentionMode: TabAttentionMode.NORMAL })
-      const child = resolveTabAttentionPolicy({ tabType: TabType.AGENT, parentTabId: 'p1', attentionMode: TabAttentionMode.NORMAL })
+      const top = resolveTabAttentionPolicy({ attentionMode: TabAttentionMode.NORMAL })
+      const child = resolveTabAttentionPolicyForTab({ attentionMode: TabAttentionMode.NORMAL })
       for (const policy of [top, child]) {
         expect(policy).toEqual({
           mode: TabAttentionMode.NORMAL,
@@ -192,19 +195,19 @@ describe('attentionPolicy', () => {
           showTier1Action: true,
           showTier2Error: true,
           showTier3Ready: true,
-          showDotForInput: true,
-          showDotForError: true,
-          showDotForReady: true,
           allowTurnEndSound: true,
           allowTerminalOsNotification: true,
+          allowUserNotification: true,
         })
         expect(isTabAttentionSuppressed(policy)).toBe(false)
+        expect(allowsAttentionKind(policy, 'input')).toBe(true)
+        expect(allowsAttentionKind(policy, 'completed')).toBe(true)
+        expect(allowsAttentionKind(policy, ProtoTabAttentionKind.ERROR)).toBe(true)
       }
     })
 
     it('suppresses all surfaces unconditionally for MUTED tabs including native subagents and live requests', () => {
       const policy = resolveTabAttentionPolicy({
-        tabType: TabType.AGENT,
         nativeRootAgentId: 'root-1',
         parentAgentId: 'root-1',
         attentionMode: TabAttentionMode.MUTED,
@@ -218,19 +221,19 @@ describe('attentionPolicy', () => {
         showTier1Action: false,
         showTier2Error: false,
         showTier3Ready: false,
-        showDotForInput: false,
-        showDotForError: false,
-        showDotForReady: false,
         allowTurnEndSound: false,
         allowTerminalOsNotification: false,
+        allowUserNotification: false,
       })
       expect(isTabAttentionSuppressed(policy)).toBe(true)
+      expect(allowsAttentionKind(policy, 'input')).toBe(false)
+      expect(allowsAttentionKind(policy, ProtoTabAttentionKind.INPUT)).toBe(false)
     })
 
     it('preserves the split rule for non-muted native subagents via either nativeRootAgentId or parentAgentId', () => {
       for (const input of [
-        { tabType: TabType.AGENT, nativeRootAgentId: 'root-1' },
-        { tabType: TabType.AGENT, parentAgentId: 'root-1' },
+        { nativeRootAgentId: 'root-1' },
+        { parentAgentId: 'root-1' },
       ]) {
         const policy = resolveTabAttentionPolicy(input)
         expect(policy).toEqual({
@@ -240,20 +243,18 @@ describe('attentionPolicy', () => {
           showTier1Action: true,
           showTier2Error: true,
           showTier3Ready: false,
-          showDotForInput: true,
-          showDotForError: true,
-          showDotForReady: false,
           allowTurnEndSound: false,
           allowTerminalOsNotification: false,
+          allowUserNotification: true,
         })
         expect(isTabAttentionSuppressed(policy)).toBe(false)
+        expect(allowsAttentionKind(policy, 'error')).toBe(true)
+        expect(allowsAttentionKind(policy, 'completed')).toBe(false)
       }
     })
 
     it('suppresses DELEGATED tabs until live Tier-1 fail-open activates', () => {
       const suppressed = resolveTabAttentionPolicy({
-        tabType: TabType.AGENT,
-        parentTabId: 'p1',
         attentionMode: TabAttentionMode.DELEGATED,
         hasLiveControlRequest: true,
         parentFailOpen: false,
@@ -265,17 +266,13 @@ describe('attentionPolicy', () => {
         showTier1Action: false,
         showTier2Error: false,
         showTier3Ready: false,
-        showDotForInput: false,
-        showDotForError: false,
-        showDotForReady: false,
         allowTurnEndSound: false,
         allowTerminalOsNotification: false,
+        allowUserNotification: true,
       })
       expect(isTabAttentionSuppressed(suppressed)).toBe(true)
 
       const noReq = resolveTabAttentionPolicy({
-        tabType: TabType.AGENT,
-        parentTabId: 'p1',
         attentionMode: TabAttentionMode.DELEGATED,
         hasLiveControlRequest: false,
         parentFailOpen: true,
@@ -285,8 +282,6 @@ describe('attentionPolicy', () => {
       expect(isTabAttentionSuppressed(noReq)).toBe(true)
 
       const failedOpen = resolveTabAttentionPolicy({
-        tabType: TabType.AGENT,
-        parentTabId: 'p1',
         attentionMode: TabAttentionMode.DELEGATED,
         hasLiveControlRequest: true,
         parentFailOpen: true,
@@ -298,13 +293,13 @@ describe('attentionPolicy', () => {
         showTier1Action: true,
         showTier2Error: false,
         showTier3Ready: false,
-        showDotForInput: true,
-        showDotForError: false,
-        showDotForReady: false,
         allowTurnEndSound: false,
         allowTerminalOsNotification: false,
+        allowUserNotification: true,
       })
       expect(isTabAttentionSuppressed(failedOpen)).toBe(false)
+      expect(allowsAttentionKind(failedOpen, ProtoTabAttentionKind.INPUT)).toBe(true)
+      expect(allowsAttentionKind(failedOpen, ProtoTabAttentionKind.ERROR)).toBe(false)
     })
   })
 })

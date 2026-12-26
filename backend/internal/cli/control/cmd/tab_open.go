@@ -721,7 +721,7 @@ func finishAgentLaunch(
 		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_AGENT),
 		Title:         result.Agent.GetTitle(),
 		ParentTabID:   p.ParentTabID,
-		AttentionMode: formatTabAttentionMode(p.AttentionMode),
+		AttentionMode: formatTabAttentionMode(publishedAttentionMode(result.AttentionMode, p.AttentionMode)),
 		WorkspaceID:   p.WorkspaceID,
 		WorkerID:      p.WorkerID,
 		TileID:        result.TileID,
@@ -1005,6 +1005,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	attentionMode := formatTabAttentionMode(publishedAttentionMode(result.AttentionMode, p.AttentionMode))
 	if wait {
 		target := tabTarget{
 			ID:          result.TerminalID,
@@ -1014,7 +1015,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 			TileID:      result.TileID,
 		}
 		waitSpec.openParentTabID = &p.ParentTabID
-		waitSpec.openAttentionMode = formatTabAttentionMode(p.AttentionMode)
+		waitSpec.openAttentionMode = attentionMode
 		return waitTerminalForTarget(inv, s, target, waitSpec)
 	}
 	return openedTab{
@@ -1022,7 +1023,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
 		Title:         result.Title,
 		ParentTabID:   p.ParentTabID,
-		AttentionMode: formatTabAttentionMode(p.AttentionMode),
+		AttentionMode: attentionMode,
 		WorkspaceID:   p.WorkspaceID,
 		WorkerID:      p.WorkerID,
 		TileID:        result.TileID,
@@ -1152,12 +1153,11 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	// tab with --ssh never leaks the local tab's working directory onto a
 	// remote SSH host. Explicit --dir values keep literal whitespace verbatim.
 	workingDir := s.explicitOrTabWorkingDir(workerID)
-	creation, err := resolveTabCreation(lc.ctx, lc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
+	creation, err := resolveTabCreation(lc.ctx, lc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.AttentionMode, p.Position)
 	if err != nil {
 		return nil, err
 	}
 	creation.Presentation = presentation
-	creation.AttentionMode = p.AttentionMode
 	focus := shouldFocusNewTab(inv)
 	var regResp *leapmuxv1.RegisterTabPayloadResponse
 	err = withWorkerChannel(lc.ctx, lc.c, workerID, func(w workerCall) error {
@@ -1178,7 +1178,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 		ID:            creation.GetTabId(),
 		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_FILE),
 		ParentTabID:   p.ParentTabID,
-		AttentionMode: formatTabAttentionMode(p.AttentionMode),
+		AttentionMode: formatTabAttentionMode(publishedAttentionMode(publication.GetAttentionMode(), p.AttentionMode)),
 		WorkspaceID:   p.WorkspaceID,
 		WorkerID:      workerID,
 		TileID:        publication.GetTileId(),

@@ -14,10 +14,11 @@ import {
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { setLayoutBridge } from '~/lib/layout'
 import { isFileTab } from '~/stores/tab.types'
-import { deferred, flush } from '~/test-support/async'
+import { useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
+import { deferred, flush, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
-import { createTestFloatingWindowStore, createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
+import { createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
 
 // No worker-RPC mocks: the move is layout-only, which is the property that makes
 // it work with every worker offline. `~/api/workerRpc` is deliberately NOT in
@@ -53,21 +54,24 @@ function setup(activeWsId: string = ACTIVE_WS) {
 
   const stores = createTestTabStores(activeWsId)
   stores.layoutStore.setFocusedTile(ACTIVE_TILE)
-  const floatingWindowStore = createTestFloatingWindowStore()
   const focusTile = vi.fn()
   const announceDetachedLinks = vi.fn()
   const ack = vi.fn()
   const attentionAck = { ack, pendingAckSeq: () => 0 }
+  useConfirmedAttentionPromotionAck({
+    confirmedState: harness.bridge.confirmedState,
+    metadata: stores.metadata,
+    attentionAck,
+  })
 
   const { move } = useCrossWorkspaceMove({
     getActiveWorkspaceId: () => activeWsId,
     view: stores.view,
     selection: stores.selection,
     layoutStore: stores.layoutStore,
-    floatingWindowStore,
+    floatingWindowStore: stores.floatingWindowStore,
     focusTile,
     announceDetachedLinks,
-    attentionAck,
   })
 
   let seq = 0
@@ -75,7 +79,6 @@ function setup(activeWsId: string = ACTIVE_WS) {
     ...stores,
     harness,
     publisher,
-    floatingWindowStore,
     focusTile,
     announceDetachedLinks,
     ack,
@@ -427,12 +430,10 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('defers focus, selection, floating-window cleanup, and prior-attention ack until Hub confirms when a cross-workspace move detaches a DELEGATED tab', async () => {
+  it('moves a DELEGATED child optimistically and acks its live attentionSeq only once Hub confirms', async () => {
     await createRoot(async (dispose) => {
       try {
         const h = setup()
-        const { windowId, tileId: floatingTileId } = h.floatingWindowStore.addWindow()!
-        h.harness.ackPending()
         addTestTab({ type: TabType.AGENT, id: 'resident', tileId: TARGET_TILE, position: 'a', workerId: 'w1' })
         h.selection.setActiveById(TabType.AGENT, 'resident')
         expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'resident'))
@@ -441,28 +442,26 @@ describe('useCrossWorkspaceMove', () => {
         addTestTab({
           type: TabType.AGENT,
           id: 'child',
-          tileId: floatingTileId,
+          tileId: ACTIVE_TILE,
           position: 'b',
           workerId: 'w1',
           parentTabId: 'parent',
           attentionMode: TabAttentionMode.DELEGATED,
         })
         h.metadata.patch('child', { attentionSeq: 7n, ackSeq: 2n })
-        expect(h.floatingWindowStore.getWindow(windowId)).not.toBeNull()
 
         const reply = deferred<LayoutCommandOutcome>()
         h.harness.onCommit = vi.fn(async () => reply.promise)
 
         h.move(TARGET_WS, key(TabType.AGENT, 'child'))
 
-        // Before Hub confirms: no premature focus, selection change, window disposal, or attention ack.
-        expect(h.focusTile).not.toHaveBeenCalled()
-        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'resident'))
-        expect(h.floatingWindowStore.getWindow(windowId)).not.toBeNull()
-        expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(ACTIVE_WS)
+        // Move lands optimistically and synchronously; Worker attention ack waits for Hub confirmation.
+        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
+        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'child'))
+        expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(TARGET_WS)
         expect(h.ack).not.toHaveBeenCalled()
 
-        // Reject first: focus, destination selection, source floating window, and attention stay untouched.
+        // Reject first: speculative move rolls back cleanly without any Worker attention ack.
         reply.resolve({
           kind: 'rejected',
           reason: create(LayoutCommandRejectedSchema, {
@@ -470,29 +469,26 @@ describe('useCrossWorkspaceMove', () => {
           }),
         })
         await flush()
-        expect(h.focusTile).not.toHaveBeenCalled()
-        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'resident'))
-        expect(h.floatingWindowStore.getWindow(windowId)).not.toBeNull()
         expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(ACTIVE_WS)
         expect(h.view.getById(TabType.AGENT, 'child')?.attentionMode).toBe(TabAttentionMode.DELEGATED)
         expect(h.announceDetachedLinks).not.toHaveBeenCalled()
         expect(h.ack).not.toHaveBeenCalled()
 
-        // Now commit: focus, destination activation, emptied window removal, announcement, and prior-attention ack all run.
-        h.harness.onCommit = vi.fn(async () => ({
+        // Now commit (with attentionSeq advancing mid-flight from 7 -> 11): live seq is acked on confirmation.
+        const commitReply = deferred<LayoutCommandOutcome>()
+        h.harness.onCommit = vi.fn(async () => commitReply.promise)
+        h.move(TARGET_WS, key(TabType.AGENT, 'child'))
+        h.metadata.patch('child', { attentionSeq: 11n })
+        commitReply.resolve({
           kind: 'committed' as const,
           value: create(LayoutCommandCommittedSchema, { rev: 2n }),
-        }))
-        h.move(TARGET_WS, key(TabType.AGENT, 'child'))
-        await flush()
+        })
+        await settle()
         expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(TARGET_WS)
         expect(h.view.getById(TabType.AGENT, 'child')?.parentTabId).toBe('')
         expect(h.view.getById(TabType.AGENT, 'child')?.attentionMode).toBe(TabAttentionMode.NORMAL)
-        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
-        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'child'))
-        expect(h.floatingWindowStore.getWindow(windowId)).toBeNull()
         expect(h.announceDetachedLinks).toHaveBeenCalledExactlyOnceWith(1)
-        expect(h.ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'agent', tabId: 'child' }, 7)
+        expect(h.ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'agent', tabId: 'child' }, 11)
       }
       finally {
         dispose()
@@ -500,17 +496,15 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('defers focus, selection, floating-window cleanup, and child attention ack until Hub confirms when moving a parent with a DELEGATED child', async () => {
+  it('moves optimistically and acks detached DELEGATED child live attentionSeq only once Hub confirms', async () => {
     await createRoot(async (dispose) => {
       try {
         const h = setup()
-        const { windowId, tileId: floatingTileId } = h.floatingWindowStore.addWindow()!
-        h.harness.ackPending()
         addTestTab({ type: TabType.AGENT, id: 'resident', tileId: TARGET_TILE, position: 'a', workerId: 'w1' })
         h.selection.setActiveById(TabType.AGENT, 'resident')
         expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'resident'))
 
-        addTestTab({ type: TabType.AGENT, id: 'parent', tileId: floatingTileId, position: 'a', workerId: 'w1' })
+        addTestTab({ type: TabType.AGENT, id: 'parent', tileId: ACTIVE_TILE, position: 'a', workerId: 'w1' })
         addTestTab({
           type: TabType.AGENT,
           id: 'delegated-child',
@@ -531,21 +525,19 @@ describe('useCrossWorkspaceMove', () => {
         })
         h.metadata.patch('delegated-child', { attentionSeq: 9n, ackSeq: 3n })
         h.metadata.patch('muted-child', { attentionSeq: 5n, ackSeq: 0n })
-        expect(h.floatingWindowStore.getWindow(windowId)).not.toBeNull()
 
         const reply = deferred<LayoutCommandOutcome>()
         h.harness.onCommit = vi.fn(async () => reply.promise)
 
         h.move(TARGET_WS, key(TabType.AGENT, 'parent'))
 
-        // Before Hub confirms: nothing mutates speculatively.
-        expect(h.focusTile).not.toHaveBeenCalled()
-        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'resident'))
-        expect(h.floatingWindowStore.getWindow(windowId)).not.toBeNull()
-        expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(ACTIVE_WS)
+        // Move applies optimistically; Worker attention ack waits for Hub confirmation.
+        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
+        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'parent'))
+        expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(TARGET_WS)
         expect(h.ack).not.toHaveBeenCalled()
 
-        // Reject first: parent, children, focus, selection, floating window, and attention remain untouched.
+        // Reject first: parent and children roll back without any Worker attention ack.
         reply.resolve({
           kind: 'rejected',
           reason: create(LayoutCommandRejectedSchema, {
@@ -553,9 +545,6 @@ describe('useCrossWorkspaceMove', () => {
           }),
         })
         await flush()
-        expect(h.focusTile).not.toHaveBeenCalled()
-        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'resident'))
-        expect(h.floatingWindowStore.getWindow(windowId)).not.toBeNull()
         expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(ACTIVE_WS)
         expect(h.view.getById(TabType.AGENT, 'delegated-child')?.parentTabId).toBe('parent')
         expect(h.view.getById(TabType.AGENT, 'delegated-child')?.attentionMode).toBe(TabAttentionMode.DELEGATED)
@@ -564,7 +553,7 @@ describe('useCrossWorkspaceMove', () => {
         expect(h.announceDetachedLinks).not.toHaveBeenCalled()
         expect(h.ack).not.toHaveBeenCalled()
 
-        // Now commit: parent activates in destination, emptied floating window disappears, and only the detached DELEGATED child is acked.
+        // Now commit: only the detached DELEGATED child is acked on confirmation.
         h.harness.onCommit = vi.fn(async () => ({
           kind: 'committed' as const,
           value: create(LayoutCommandCommittedSchema, { rev: 2n }),
@@ -576,9 +565,6 @@ describe('useCrossWorkspaceMove', () => {
         expect(h.view.getById(TabType.AGENT, 'delegated-child')?.attentionMode).toBe(TabAttentionMode.NORMAL)
         expect(h.view.getById(TabType.AGENT, 'muted-child')?.parentTabId).toBe('')
         expect(h.view.getById(TabType.AGENT, 'muted-child')?.attentionMode).toBe(TabAttentionMode.MUTED)
-        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
-        expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'parent'))
-        expect(h.floatingWindowStore.getWindow(windowId)).toBeNull()
         expect(h.announceDetachedLinks).toHaveBeenCalledExactlyOnceWith(2)
         expect(h.ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'agent', tabId: 'delegated-child' }, 9)
       }

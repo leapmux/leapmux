@@ -26,8 +26,11 @@ import { monotonicNow } from '~/lib/monotonicNow'
  *     PresenceUpdate frame arrives) → play only if this document is currently
  *     visible and focused so hidden/unfocused clients never double-ding.
  *
- * Completion sounds require canonical placement at the top level. A child
- * tab or an agent with unresolved placement does not consume the cooldown.
+ * Completion sounds follow the unified `TabAttentionMode` policy (`canNotify`):
+ * ordinary tabs in `NORMAL` mode (top-level or child) ring when they settle,
+ * while `DELEGATED`, `MUTED`, native subagents, and unresolved tabs do not
+ * consume the cooldown. Delegated fail-open escalations call `playAlertSound`
+ * directly to share the closing, presence, leader, cooldown, and sound checks.
  *
  * `isAgentClosing` is late-bound (the caller initializes it after
  * useTabOperations is constructed); the returned handler reads it on
@@ -49,10 +52,15 @@ export interface UseAgentSettledOpts {
   isDocumentFocused?: () => boolean
   ownClientId: () => string
   isAgentClosing: (agentId: string) => boolean
-  /**
-   * Whether this tab is a child, or `undefined` while canonical placement is unresolved.
-   */
-  isSubagent: (agentId: string) => boolean | undefined
+  /** Whether this tab's attention policy allows a turn-end completion sound. */
+  canNotify: (agentId: string) => boolean
+}
+
+export interface AgentSettledSoundHandlers {
+  /** Handles an agent busy -> idle settle event, checking `canNotify` and `numToolUses`. */
+  onAgentSettled: (agentId: string, numToolUses?: number) => void
+  /** Plays the doorbell alert directly (e.g. delegated Tier-1 fail-open) with shared closing/presence/leader/cooldown checks. */
+  playAlertSound: (agentId: string) => void
 }
 
 const TURN_END_SOUND_COOLDOWN_MS = 60_000
@@ -68,7 +76,7 @@ function defaultIsDocumentFocused(): boolean {
 
 export function useAgentSettled(
   opts: UseAgentSettledOpts,
-): (agentId: string, numToolUses?: number, callOpts?: { bypassEligibility?: boolean }) => void {
+): AgentSettledSoundHandlers {
   if (!turnEndAudio)
     turnEndAudio = new Audio('/sounds/benkirb-electronic-doorbell-262895.mp3')
 
@@ -77,24 +85,8 @@ export function useAgentSettled(
   let lastSoundPlayedAt: number | undefined
   const isDocumentFocused = opts.isDocumentFocused ?? defaultIsDocumentFocused
 
-  return (agentId: string, numToolUses?: number, callOpts?: { bypassEligibility?: boolean }) => {
+  const playAlertSound = (agentId: string) => {
     if (opts.isAgentClosing(agentId))
-      return
-    // A delegated/muted tab or native subagent settles for its own step of the
-    // parent's work. Check eligibility BEFORE the cooldown: a suppressed tab
-    // that spent the cooldown would silence the user's own tab within the same
-    // minute. Fail-open alerts bypass eligibility while still respecting
-    // closing, presence, leader, cooldown, and turnEndSound preference.
-    if (!callOpts?.bypassEligibility) {
-      const subagent = opts.isSubagent(agentId)
-      if (subagent !== false)
-        return
-    }
-    // Skip the audible notification for a trivial single-exchange turn.
-    // UNDEFINED is not zero here: a settle that no turn end caused (a permission
-    // prompt, a process exit) carries no count and must still ring, as must a
-    // provider that cannot report one.
-    if (numToolUses !== undefined && numToolUses === 0)
       return
     if (!opts.isPresenceConnected())
       return
@@ -112,9 +104,8 @@ export function useAgentSettled(
       return
     const sound = opts.preferences.turnEndSound()
     if (sound === 'ding-dong') {
-      // Only a known root reaches here (the early return above already excludes
-      // children and tabs whose lineage has not arrived), so only root settles
-      // spend the cooldown.
+      // Only eligible settles and fail-open alerts reach here, so suppressed
+      // tabs never spend the 60s cooldown.
       lastSoundPlayedAt = now
       turnEndAudio!.currentTime = 0
       turnEndAudio!.volume = opts.preferences.turnEndSoundVolume() / 100
@@ -133,4 +124,23 @@ export function useAgentSettled(
       }))
     }
   }
+
+  const onAgentSettled = (agentId: string, numToolUses?: number) => {
+    if (opts.isAgentClosing(agentId))
+      return
+    // Check attention-policy eligibility BEFORE the cooldown so a delegated,
+    // muted, native-subagent, or unresolved tab cannot silence the user's own
+    // tabs within the same minute.
+    if (!opts.canNotify(agentId))
+      return
+    // Skip the audible notification for a trivial single-exchange turn.
+    // UNDEFINED is not zero here: a settle that no turn end caused (a permission
+    // prompt, a process exit) carries no count and must still ring, as must a
+    // provider that cannot report one.
+    if (numToolUses !== undefined && numToolUses === 0)
+      return
+    playAlertSound(agentId)
+  }
+
+  return { onAgentSettled, playAlertSound }
 }

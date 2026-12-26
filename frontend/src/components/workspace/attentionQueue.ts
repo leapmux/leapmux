@@ -7,7 +7,7 @@ import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
-import { resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
+import { resolveTabAttentionPolicyForTab } from '~/lib/attentionPolicy'
 import { tildifyForWorker } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
 import { tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -138,7 +138,7 @@ function isStartupFailed(tab: Tab): boolean {
 /**
  * Pure cross-workspace attention queue builder.
  *
- * Tiers (gated by `resolveTabAttentionPolicy`):
+ * Tiers (controlled by `resolveTabAttentionPolicy`):
  * - Tier 1 (`action`, FIFO, non-dismissable): agents with ≥1 pending control
  *   request whose policy enables Tier 1 (`NORMAL` tabs, native subagents, and
  *   `DELEGATED` children currently in fail-open; never `MUTED` or supervised
@@ -168,14 +168,7 @@ function classifyAttentionTab(
   const requests = isAgentTab(tab)
     ? opts.getControlRequests(tab.id)
     : []
-  const policy = resolveTabAttentionPolicy({
-    tabType: tab.type,
-    parentTabId: tab.parentTabId,
-    nativeRootAgentId: tab.nativeRootAgentId,
-    parentAgentId: isAgentTab(tab)
-      ? tab.parentAgentId
-      : undefined,
-    attentionMode: tab.attentionMode,
+  const policy = resolveTabAttentionPolicyForTab(tab, {
     hasLiveControlRequest: requests.length > 0,
     parentFailOpen: opts.isDelegatedFailOpen?.(tab.id) ?? false,
   })
@@ -213,7 +206,7 @@ function classifyAttentionTab(
   const kind = tab.attentionKind
   if (kind === undefined || kind === TabAttentionKind.UNSPECIFIED)
     return null
-  // Tier 1 above lists a request that waits. After that, only the badge of the tab states that it asked.
+  // Tier 1 above lists a live pending request; once the last request clears, the Worker acknowledges INPUT attention.
   if (kind === TabAttentionKind.INPUT)
     return null
   const timestamp = Number(tab.attentionOccurredAtMs ?? 0n)

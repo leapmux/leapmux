@@ -238,15 +238,16 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
       setLoading: props.setNewShellLoading,
     })
 
-  const handleTerminalInput = async (terminalId: string, data: Uint8Array) => {
+  const handleTerminalInput = async (terminalId: string, data: Uint8Array, meta?: { fromUser?: boolean }) => {
     if (!props.isActiveWorkspaceMutatable())
       return
     const tab = props.view.getTerminalTab(terminalId)
     if (!tab)
       return
+    const fromUser = meta?.fromUser !== false
 
     if (terminalDisplayStatus(tab, props.isWorkerStreamOnline) === TerminalStatus.READY) {
-      if (!props.isQuakeTerminal(terminalId))
+      if (fromUser && !props.isQuakeTerminal(terminalId))
         props.onDirectInput?.(tab)
       return terminalInputQueues.enqueue(terminalId, data, terminalInputDrain)
     }
@@ -262,12 +263,11 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     // On an exited terminal, Enter restarts the shell and Ctrl+D closes the
     // tab through the normal tab-close flow. Other input is silently swallowed.
     if (tab.status === TerminalStatus.EXITED) {
-      if (data.length !== 1)
+      if (!fromUser || data.length !== 1)
         return
       if (restartInflight.has(terminalId))
         return
       if (data[0] === ENTER_KEY_CR) {
-        props.onDirectInput?.(tab)
         try {
           await restartInflight.run(terminalId, async () => {
             await workerTerminal.restartTerminal(tab.workerId ?? '', {
@@ -276,6 +276,7 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
               rows: tab.rows ?? DEFAULT_TERMINAL_ROWS,
             })
           })
+          props.onDirectInput?.(tab)
         }
         catch (err) {
           showWarnToast('Failed to restart terminal', err)

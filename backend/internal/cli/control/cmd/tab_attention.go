@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"context"
+	"math"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
 
@@ -35,24 +39,51 @@ func formatTabAttentionMode(mode leapmuxv1.TabAttentionMode) string {
 	return enumToken(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL)
 }
 
+func publishedAttentionMode(published, requested leapmuxv1.TabAttentionMode) leapmuxv1.TabAttentionMode {
+	if published != leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		return published
+	}
+	return requested
+}
+
 // resolveLaunchAttentionMode resolves the effective TabAttentionMode for a tab
 // creation command: explicit --attention wins, otherwise parented tabs default
 // to DELEGATED and top-level tabs default to NORMAL.
-func resolveLaunchAttentionMode(inv *cli.Invocation, parentTabID string) (leapmuxv1.TabAttentionMode, error) {
+func resolveLaunchAttentionMode(inv *cli.Invocation, hasParent bool) (leapmuxv1.TabAttentionMode, error) {
 	if inv != nil && inv.Command != nil && inv.Command.Flag("attention") != nil && inv.Changed("attention") {
 		mode, err := parseTabAttentionModeFlag(stringFlag(inv, "attention"))
 		if err != nil {
 			return leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED, err
 		}
-		if mode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED && parentTabID == "" {
+		if mode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED && !hasParent {
 			return leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED, cli.Usagef("--attention delegated requires --child or --parent")
 		}
 		return mode, nil
 	}
-	if parentTabID != "" {
+	if hasParent {
 		return leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, nil
 	}
 	return leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, nil
+}
+
+// ackTabAttentionBestEffort acknowledges prior Worker tab_attention rows when a
+// CLI command promotes or detaches a previously suppressed tab to NORMAL so
+// historical suppressed events do not surface in connected or future browsers.
+func ackTabAttentionBestEffort(ctx context.Context, c control.Peer, tabs ...*leapmuxv1.LayoutTabRecord) {
+	for _, tab := range tabs {
+		if tab == nil || tab.GetWorkerId() == "" || tab.GetTab().GetTabId() == "" {
+			continue
+		}
+		tt := tab.GetTab().GetTabType()
+		if tt != leapmuxv1.TabType_TAB_TYPE_AGENT && tt != leapmuxv1.TabType_TAB_TYPE_TERMINAL {
+			continue
+		}
+		var resp leapmuxv1.AckTabAttentionResponse
+		_ = callInnerRPC(ctx, c, tab.GetWorkerId(), leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, &leapmuxv1.AckTabAttentionRequest{
+			Tab:        tab.GetTab(),
+			ThroughSeq: math.MaxInt64,
+		}, &resp)
+	}
 }
 
 func completeTabSetAttentionArgs(cmd *cobra.Command, spec cli.ArgSpec, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -117,6 +148,11 @@ func runTabSetAttention(inv *cli.Invocation) (any, error) {
 	}
 	if err := lc.submitCommands(cmd); err != nil {
 		return nil, err
+	}
+	if mode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL &&
+		(subjectRecord.GetAttentionMode() == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED ||
+			subjectRecord.GetAttentionMode() == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED) {
+		ackTabAttentionBestEffort(s.ctx, s.c, subjectRecord)
 	}
 	return struct {
 		ID            string `json:"id"`

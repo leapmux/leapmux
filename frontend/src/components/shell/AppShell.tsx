@@ -4,7 +4,6 @@ import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ClosedTabReopener } from './useClosedTabReopen'
-import type { WorkerStreamDiagnostic } from './useWorkerPrivateStreams'
 import type { AutoWorkspaceCreationRequest, WorkspacePinIntent } from './useWorkspaceCreation'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
@@ -31,7 +30,6 @@ import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { createStore, reconcile } from 'solid-js/store'
 import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
@@ -84,7 +82,7 @@ import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { isTabOnScreen } from '~/hooks/watchPlan'
 import { assertNever } from '~/lib/assertNever'
-import { effectiveTabAttentionMode, isTabAttentionSuppressed, resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
+import { effectiveTabAttentionMode, isTabAttentionSuppressed } from '~/lib/attentionPolicy'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
@@ -138,7 +136,7 @@ import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { attentionTabKindFromProto, createTabAttentionAckStore } from '~/stores/tabAttentionAck.store'
 import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
-import { ackTabPriorAttention, emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, setTabParent } from '~/stores/tabOps'
+import { emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, setTabParent, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
@@ -146,6 +144,7 @@ import { createTabView } from '~/stores/tabView'
 import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
+import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
 import { srOnly } from '~/styles/shared.css'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
@@ -303,6 +302,7 @@ export const AppShell: Component = () => {
 
   const {
     layoutState,
+    confirmedLayoutState,
     projection,
     effectiveClientId,
     setEffectiveClientId,
@@ -385,15 +385,24 @@ export const AppShell: Component = () => {
   const tabTunnels = createTabTunnelStore()
   const tabAttentionAck = createTabAttentionAckStore({ metadata: tabMetadata })
   onCleanup(auth.onAccountEnd(tabAttentionAck.reset))
+  useConfirmedAttentionPromotionAck({
+    confirmedState: confirmedLayoutState,
+    metadata: tabMetadata,
+    attentionAck: tabAttentionAck,
+  })
   // The workers whose private stream this client lost. `useWorkerPrivateStreams`
   // writes it, and each surface that shows a terminal status reads it.
   const workerOnline = createWorkerOnlineStore()
-  const [workerStreamStatuses, setWorkerStreamStatuses] = createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
-  onCleanup(auth.onAccountEnd(() => setWorkerStreamStatuses(reconcile({}))))
+  const workerStreamStatus = createWorkerStreamStatusStore()
+  onCleanup(auth.onAccountEnd(workerStreamStatus.reset))
   const isWorkerOnlineForPolicy = (workerId: string) =>
-    !workerId || (workerOnlineState(workerSection.workers(), workerId) !== false && workerOnline.isOnline(workerId))
-  const isWorkerStreamReady = (workerId: string) =>
-    !workerId || workerStreamStatuses[workerId] === 'ready'
+    !workerId
+    || (
+      workerOnlineState(workerSection.workers(), workerId) === true
+      && workerOnline.isOnline(workerId)
+      && workerStreamStatus.status(workerId) !== 'disconnected'
+      && workerStreamStatus.status(workerId) !== 'key_pin_rejected'
+    )
   // The quake store is built BEFORE the tab view, and the back-reference to the
   // view is filled in after. The order is load-bearing and the reverse does not
   // work: `createMemo` runs its body once at CREATION time to collect
@@ -455,11 +464,13 @@ export const AppShell: Component = () => {
     getControlRequests: agentId => controlStore.getRequests(agentId),
     agentActivityStore,
     isWorkerOnline: isWorkerOnlineForPolicy,
-    isWorkerStreamReady,
+    isWorkerStreamReady: workerStreamStatus.isReady,
+    isWorkspaceArchived,
   })
   const tabView = createTabView({
     projection,
     state: layoutState,
+    confirmedState: confirmedLayoutState,
     metadata: tabMetadata,
     statuses: tabStatuses,
     detachedTerminals: () => quakeStore.detachedTerminals(),
@@ -715,7 +726,7 @@ export const AppShell: Component = () => {
   // Late-bound ref: set once useTabOperations is initialized (after useWorkspaceConnection).
   let isAgentClosing: (agentId: string) => boolean = () => false
   const canNotifyOnCompletion = (agentId: string) => canNotifyOnTabCompletion(getLayoutBridge()?.speculativeState(), agentId)
-  const handleAgentSettled = useAgentSettled({
+  const agentSettled = useAgentSettled({
     preferences: {
       turnEndSound: () => preferences.turnEndSound(),
       turnEndSoundVolume: () => preferences.turnEndSoundVolume(),
@@ -725,7 +736,7 @@ export const AppShell: Component = () => {
     isPresenceConnected: userEvents.bootstrapped,
     ownClientId,
     isAgentClosing: agentId => isAgentClosing(agentId),
-    isSubagent: agentId => !canNotifyOnCompletion(agentId),
+    canNotify: canNotifyOnCompletion,
   })
 
   // The turn-end refresh, restricted and coalesced: which turn end can show in
@@ -769,7 +780,7 @@ export const AppShell: Component = () => {
     chatStore,
     agentSessionStore,
     workerOnline,
-    streamStatuses: [workerStreamStatuses, setWorkerStreamStatuses],
+    workerStreamStatus,
     repoGit: repoGitStore,
     agentActivityStore,
     controlStore,
@@ -785,7 +796,7 @@ export const AppShell: Component = () => {
         return false
       return isTabOnScreen(tab, workspace.activeWorkspaceId(), tileId => selection.activeKeyForTile(tileId))
     },
-    onAgentSettled: handleAgentSettled,
+    onAgentSettled: agentSettled.onAgentSettled,
     onAgentTurnEnd: (_workerId, agentId) => turnEndRefresh.notify(agentId),
     onTerminalSignal: (_workerId, evt) => {
       const badgeDeps = {
@@ -805,18 +816,12 @@ export const AppShell: Component = () => {
             revealTab(tab)
         },
         allowOsNotification: (tabId: string) => {
-          const tab = tabView.all().find(candidate => candidate.id === tabId)
+          const tab = tabView.getTerminalTab(tabId)
+            ?? tabView.getAgentTab(tabId)
+            ?? tabView.all().find(candidate => candidate.id === tabId)
           if (!tab)
             return true
-          return resolveTabAttentionPolicy({
-            tabType: tab.type,
-            parentTabId: tab.parentTabId,
-            nativeRootAgentId: tab.nativeRootAgentId,
-            parentAgentId: tab.type === TabType.AGENT
-              ? tab.parentAgentId
-              : undefined,
-            attentionMode: tab.attentionMode,
-          }).allowTerminalOsNotification
+          return tabView.attentionPolicyFor(tab).allowTerminalOsNotification
         },
       }
       if (evt.signal.case === 'notification')
@@ -1437,7 +1442,7 @@ export const AppShell: Component = () => {
       return
     if (effectiveTabAttentionMode(tab) !== TabAttentionMode.DELEGATED)
       return
-    promoteTabToNormalWithAck(tab, tabAttentionAck)
+    promoteTabToNormalWithAck(tab, tabAttentionAck, tabMetadata)
   }
 
   // Terminal operations hook
@@ -1490,7 +1495,6 @@ export const AppShell: Component = () => {
     busyProbe,
     view: tabView,
     metadata: tabMetadata,
-    attentionAck: tabAttentionAck,
     selection,
     chatStore,
     layoutStore,
@@ -1603,8 +1607,8 @@ export const AppShell: Component = () => {
     graceWaitingTabIds: delegatedFailOpen.graceWaitingTabIds,
     isWorkerOnline: isWorkerOnlineForPolicy,
     isLayoutBootstrapped: isBootstrapped,
-    isWorkerBootstrapped: isWorkerStreamReady,
-    onFailOpenActivated: tabId => handleAgentSettled(tabId, undefined, { bypassEligibility: true }),
+    isWorkerBootstrapped: workerStreamStatus.hasBootstrapped,
+    onFailOpenActivated: agentSettled.playAlertSound,
   })
 
   function waitForProjectedTile(workspaceId: string, draftId: string, generation: number): Promise<{ workspaceId: string, tileId: string } | undefined> {
@@ -2153,7 +2157,6 @@ export const AppShell: Component = () => {
     layoutStore,
     floatingWindowStore,
     focusTile,
-    attentionAck: tabAttentionAck,
     announceDetachedLinks: (count) => {
       setTabLocationStatus(count === 1
         ? 'Moving the tab detached 1 parent link.'
@@ -2304,20 +2307,7 @@ export const AppShell: Component = () => {
     isTabVisible,
     isWorkspaceArchived,
     canWriteTab: tab => Boolean(auth.user()) && isWorkspaceMutatableById(tab.workspaceId),
-    shouldAutoAck: (tab) => {
-      const hasLiveControlRequest = tab.type === TabType.AGENT && controlStore.getRequests(tab.id).length > 0
-      return !isTabAttentionSuppressed(resolveTabAttentionPolicy({
-        tabType: tab.type,
-        parentTabId: tab.parentTabId,
-        nativeRootAgentId: tab.nativeRootAgentId,
-        parentAgentId: tab.type === TabType.AGENT
-          ? tab.parentAgentId
-          : undefined,
-        attentionMode: tab.attentionMode,
-        hasLiveControlRequest,
-        parentFailOpen: delegatedFailOpen.isFailOpen(tab.id),
-      }))
-    },
+    shouldAutoAck: tab => !isTabAttentionSuppressed(tabView.attentionPolicyFor(tab)),
   })
 
   function handleSelectAttentionItem(item: AttentionItem) {
@@ -2791,12 +2781,8 @@ export const AppShell: Component = () => {
   const moveTabInSidebar = async (tab: Tab, parentId: string) => {
     if (!isWorkspaceMutatableById(tab.workspaceId))
       return false
-    const shouldAck = parentId === '' && effectiveTabAttentionMode(tab) === TabAttentionMode.DELEGATED
-    const priorSeq = tab.attentionSeq
     if (!await setTabParent(tab, parentId))
       return false
-    if (shouldAck)
-      ackTabPriorAttention(tab, tabAttentionAck, priorSeq)
     const parent = parentId
       ? tabView.forWorkspace(tab.workspaceId).find(tab => tab.id === parentId)
       : undefined
@@ -2947,8 +2933,10 @@ export const AppShell: Component = () => {
       if (!isWorkspaceMutatableById(tab.workspaceId))
         return
       const currentMode = effectiveTabAttentionMode(tab)
+      if (mode === currentMode)
+        return
       if (mode === TabAttentionMode.NORMAL && (currentMode === TabAttentionMode.DELEGATED || currentMode === TabAttentionMode.MUTED)) {
-        promoteTabToNormalWithAck(tab, tabAttentionAck)
+        promoteTabToNormalWithAck(tab, tabAttentionAck, tabMetadata)
         return
       }
       emitSetTabAttentionMode(tab.type, tab.id, mode)

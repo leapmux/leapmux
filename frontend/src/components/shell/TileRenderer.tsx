@@ -388,6 +388,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const floatingWindowStore = opts.floatingWindow?.store
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
+  const notifyDirectInput = (tab: Tab | undefined) => {
+    if (tab)
+      opts.onDirectInput?.(tab)
+  }
 
   const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi }>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
@@ -1595,9 +1599,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 return current !== undefined && !isSubagentTab(current) && current.agentStatus === AgentStatus.ACTIVE
               })
               const approveAutoReviewDenial = (messageId: string, reviewId: string) => {
-                const currentTab = agent()
-                if (currentTab)
-                  opts.onDirectInput?.(currentTab)
+                notifyDirectInput(agent())
                 return agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
               }
               const savePickCrop = async (tabId: string, pickId: string) => {
@@ -2543,9 +2545,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       handler: (...args: Args) => Result,
     ): ((...args: Args) => Result) => (...args: Args) => {
       chatHandlers.get(agentId())?.api.noteReaderInput()
-      const currentTab = focusedAgentTab()
-      if (currentTab)
-        opts.onDirectInput?.(currentTab)
+      notifyDirectInput(focusedAgentTab())
       return handler(...args)
     }
     return (
@@ -2788,9 +2788,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             <AgentStartupPromptDialog
               prompt={entry.prompt}
               onRespond={(proceed) => {
-                const currentTab = view.getAgentTab(entry.agentId)
-                if (currentTab)
-                  opts.onDirectInput?.(currentTab)
+                notifyDirectInput(view.getAgentTab(entry.agentId))
                 return agentOps.handleRespondAgentStartupPrompt(entry.agentId, entry.prompt.promptId, proceed)
               }}
             />

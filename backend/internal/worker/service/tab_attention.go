@@ -117,11 +117,10 @@ func (svc *Service) recordTabAttentionLocked(
 	}
 }
 
-// recordInputTabAttentionIfPending records TAB_ATTENTION_KIND_INPUT for agentID
-// only while at least one control request is still pending. Serializing under
-// WORKER_STATE_DOMAIN_ATTENTION with ackInputTabAttentionIfClear prevents a
-// fast concurrent cancel or answer from leaving a stale INPUT row behind.
-func (svc *Service) recordInputTabAttentionIfPending(ctx context.Context, agentID string) {
+// withAgentAttentionPendingCheck serializes under WORKER_STATE_DOMAIN_ATTENTION,
+// checks whether agentID currently has any pending control requests, and runs fn
+// while holding the entity publish lock.
+func (svc *Service) withAgentAttentionPendingCheck(ctx context.Context, agentID, action string, fn func(hasPending bool)) {
 	if svc == nil || svc.Queries == nil || svc.Output == nil || agentID == "" {
 		return
 	}
@@ -132,74 +131,69 @@ func (svc *Service) recordInputTabAttentionIfPending(ctx context.Context, agentI
 		)
 		defer unlock()
 	}
-	pending, err := svc.Output.ListControlRequests(ctx, agentID)
+	hasPending, err := svc.Output.HasPendingControlRequests(ctx, agentID)
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.Warn("failed to check pending control requests before recording input attention", "agent_id", agentID, "error", err)
+			slog.Warn("failed to check pending control requests before "+action, "agent_id", agentID, "error", err)
 		}
 		return
 	}
-	if len(pending) == 0 {
-		return
-	}
-	svc.recordTabAttentionLocked(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
+	fn(hasPending)
+}
+
+// recordInputTabAttentionIfPending records TAB_ATTENTION_KIND_INPUT for agentID
+// only while at least one control request is still pending. Serializing under
+// WORKER_STATE_DOMAIN_ATTENTION with ackInputTabAttentionIfClear prevents a
+// fast concurrent cancel or answer from leaving a stale INPUT row behind.
+func (svc *Service) recordInputTabAttentionIfPending(ctx context.Context, agentID string) {
+	svc.withAgentAttentionPendingCheck(ctx, agentID, "recording input attention", func(hasPending bool) {
+		if !hasPending {
+			return
+		}
+		svc.recordTabAttentionLocked(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
+	})
 }
 
 // ackInputTabAttentionIfClear acknowledges an unacked TAB_ATTENTION_KIND_INPUT
 // row once agentID has no remaining pending control requests. Higher-severity
 // unacked rows (ERROR, EXIT, COMPLETED, ACTIVITY) stay untouched.
 func (svc *Service) ackInputTabAttentionIfClear(ctx context.Context, agentID string) {
-	if svc == nil || svc.Queries == nil || svc.Output == nil || agentID == "" {
-		return
-	}
-	if svc.PrivateEvents != nil {
-		unlock := svc.PrivateEvents.LockEntityPublish(
-			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION,
-			tabAttentionEntityKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID),
-		)
-		defer unlock()
-	}
-	pending, err := svc.Output.ListControlRequests(ctx, agentID)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("failed to check pending control requests before acking input attention", "agent_id", agentID, "error", err)
+	svc.withAgentAttentionPendingCheck(ctx, agentID, "acking input attention", func(hasPending bool) {
+		if hasPending {
+			return
 		}
-		return
-	}
-	if len(pending) > 0 {
-		return
-	}
-	row, err := svc.Queries.GetTabAttention(ctx, db.GetTabAttentionParams{
-		TabID:   agentID,
-		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+		row, err := svc.Queries.GetTabAttention(ctx, db.GetTabAttentionParams{
+			TabID:   agentID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("failed to read tab attention before acking cleared input", "agent_id", agentID, "error", err)
+			}
+			return
+		}
+		if row.AttentionSeq <= row.AckSeq || row.AttentionKind == nil || *row.AttentionKind != leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT {
+			return
+		}
+		updated, err := svc.Queries.AckTabAttention(ctx, db.AckTabAttentionParams{
+			ThroughSeq: row.AttentionSeq,
+			UpdatedAt:  sqltime.NewSQLiteTime(svc.Clock.Now()),
+			TabID:      agentID,
+			TabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
+		})
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
+				slog.Warn("failed to ack cleared input tab attention", "agent_id", agentID, "error", err)
+			}
+			return
+		}
+		if svc.PrivateEvents != nil {
+			svc.PrivateEvents.PublishTabAttention(svc.agentPublicationOwner(agentID), tabAttentionProto(updated))
+		}
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("failed to read tab attention before acking cleared input", "agent_id", agentID, "error", err)
-		}
-		return
-	}
-	if row.AttentionSeq <= row.AckSeq || row.AttentionKind == nil || *row.AttentionKind != leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT {
-		return
-	}
-	updated, err := svc.Queries.AckTabAttention(ctx, db.AckTabAttentionParams{
-		ThroughSeq: row.AttentionSeq,
-		UpdatedAt:  sqltime.NewSQLiteTime(svc.Clock.Now()),
-		TabID:      agentID,
-		TabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
-	})
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
-			slog.Warn("failed to ack cleared input tab attention", "agent_id", agentID, "error", err)
-		}
-		return
-	}
-	if svc.PrivateEvents != nil {
-		svc.PrivateEvents.PublishTabAttention(svc.agentPublicationOwner(agentID), tabAttentionProto(updated))
-	}
 }
 
 // ClearTabAttention deletes any tab_attention row for a closing agent or

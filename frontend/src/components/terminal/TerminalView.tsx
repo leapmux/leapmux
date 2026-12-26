@@ -54,7 +54,7 @@ interface TerminalViewProps {
    * account-wide join per output chunk. See `TerminalMeta.lastOffset`.
    */
   getLastOffset?: (id: string) => number | undefined
-  onInput: (id: string, data: Uint8Array) => void
+  onInput: (id: string, data: Uint8Array, meta?: { fromUser?: boolean }) => void
   /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizer`. */
   onResize: (id: string, cols: number, rows: number) => Promise<void>
   /** Called once the terminal has painted any non-whitespace content. */
@@ -355,7 +355,7 @@ interface TerminalContainerProps {
   contentReady: boolean
   exited: boolean
   startupMessage?: string
-  onInput: (id: string, data: Uint8Array) => void
+  onInput: (id: string, data: Uint8Array, meta?: { fromUser?: boolean }) => void
   /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizer`. */
   onResize: (id: string, cols: number, rows: number) => Promise<void>
   onContentReady: (id: string) => void
@@ -487,17 +487,17 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // input log records each of them. It drops nothing: only xterm can
       // answer replayed output, and `onTerminalInput` drops those replies
       // before they reach it.
-      const send = (data: Uint8Array) => {
+      const send = (data: Uint8Array, fromUser = true) => {
         recordTerminalInput(id, data)
-        onInput(id, data)
+        onInput(id, data, { fromUser })
       }
-      const emit = (data: string) => send(utf8Encoder.encode(data))
-      const emitUserText = (data: string) => emit(terminalKeyBarStore.consume(id, data))
+      const emit = (data: string, fromUser = true) => send(utf8Encoder.encode(data), fromUser)
+      const emitUserText = (data: string) => emit(terminalKeyBarStore.consume(id, data), true)
 
       // Programmatic writes (keyboard shortcuts via writeToFocusedTerminal,
       // the e2e input hook, and mobile key-bar buttons) take the same path as
       // keystrokes without re-applying one-shot key-bar modifiers.
-      inst.sendInput = send
+      inst.sendInput = data => send(data, true)
 
       // Attached on every platform: the IME rules, clipboard/OS shortcut
       // pass-throughs (required because Kitty keyboard mode otherwise cancels
@@ -511,7 +511,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
         if (meta.fromUser)
           emitUserText(data)
         else
-          emit(data)
+          emit(data, false)
       })
 
       // Take over composed input, which xterm mishandles badly enough that CJK

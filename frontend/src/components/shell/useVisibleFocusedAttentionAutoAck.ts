@@ -62,13 +62,13 @@ export function useVisibleFocusedAttentionAutoAck(opts: VisibleFocusedAttentionA
         continue
       if (opts.canWriteTab && !opts.canWriteTab(tab))
         continue
-      if (opts.shouldAutoAck && !opts.shouldAutoAck(tab))
-        continue
       const ackSeq = Number(tab.ackSeq ?? 0n)
       // Read pendingAckSeq untracked so a permanent rejection pruning it back
       // to 0 never re-triggers this effect in a tight retry loop.
       const pending = untrack(() => opts.attentionAck.pendingAckSeq(workerId, tabType, tab.id))
       if (attentionSeq <= Math.max(ackSeq, pending))
+        continue
+      if (opts.shouldAutoAck && !opts.shouldAutoAck(tab))
         continue
       toAck.push({
         ref: { workerId, tabType, tabId: tab.id },

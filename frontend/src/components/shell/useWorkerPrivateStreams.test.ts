@@ -1,5 +1,3 @@
-import type { WorkerStreamDiagnostic } from './useWorkerPrivateStreams'
-/// <reference types="vitest/globals" />
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type {
   AgentControlsState,
@@ -24,7 +22,6 @@ import type { WorkerNotification, WorkerPrivateEventMeta, WorkerTabTunnel } from
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
-import { createStore } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalSnapshotSchema, AgentProvider, AgentStatus, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -79,6 +76,7 @@ import { useMetadataSweep } from '~/stores/tabMetadata.store'
 import { emitRemoveTab } from '~/stores/tabOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
+import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
@@ -3623,11 +3621,11 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           create(WorkerSchema, { id: 'w1', online: true }),
           create(WorkerSchema, { id: 'w2', online: true }),
         ])
-        const [streamStatuses, setStreamStatuses] = createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
+        const workerStreamStatus = createWorkerStreamStatusStore()
 
         const result = useWorkerPrivateStreams({
           workers,
-          streamStatuses: [streamStatuses, setStreamStatuses],
+          workerStreamStatus,
           state: () => getLayoutBridge()?.speculativeState() ?? null,
           view: stores.view,
           metadata: stores.metadata,
@@ -3639,9 +3637,10 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         })
         await flush()
 
-        // Connecting -> ready -> disconnected -> connecting -> ready on the lifted store.
-        expect(streamStatuses.w1).toBe('connecting')
-        expect(streamStatuses.w2).toBe('connecting')
+        // Connecting -> ready -> disconnected -> connecting -> ready on the shared store.
+        expect(workerStreamStatus.status('w1')).toBe('connecting')
+        expect(workerStreamStatus.status('w2')).toBe('connecting')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(false)
         expect(result.workerStreamStatus('w1')).toBe('connecting')
 
         const w1Stream = opened.find(s => s.workerId === 'w1' && !s.closed)!
@@ -3650,30 +3649,35 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         w1Stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
         w2Stream.onSubscribed()
         w2Stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-2' }))
-        expect(streamStatuses.w1).toBe('ready')
-        expect(streamStatuses.w2).toBe('ready')
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+        expect(workerStreamStatus.status('w2')).toBe('ready')
+        expect(workerStreamStatus.isReady('w1')).toBe(true)
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(true)
         expect(result.workerStreamStatus('w1')).toBe('ready')
 
         w1Stream.onDisconnected?.()
-        expect(streamStatuses.w1).toBe('disconnected')
+        expect(workerStreamStatus.status('w1')).toBe('disconnected')
+        expect(workerStreamStatus.isReady('w1')).toBe(false)
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(true)
         expect(result.workerStreamStatus('w1')).toBe('disconnected')
 
         w1Stream.onSubscribed()
-        expect(streamStatuses.w1).toBe('connecting')
+        expect(workerStreamStatus.status('w1')).toBe('connecting')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(true)
         w1Stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-3' }))
-        expect(streamStatuses.w1).toBe('ready')
+        expect(workerStreamStatus.status('w1')).toBe('ready')
 
         // Bulk reset via closeAllStreams() when workers.size === 0.
         setWorkers([])
         await flush()
         expect(w1Stream.closed).toBe(true)
         expect(w2Stream.closed).toBe(true)
-        expect(Object.keys(streamStatuses)).toEqual([])
-        expect(streamStatuses.w1).toBeUndefined()
-        expect(streamStatuses.w2).toBeUndefined()
+        expect(workerStreamStatus.status('w1')).toBe('idle')
+        expect(workerStreamStatus.status('w2')).toBe('idle')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(false)
         expect(result.workerStreamStatus('w1')).toBe('idle')
 
-        // Repopulate and reach ready again, then verify account switch resets streamStatuses via closeAllStreams().
+        // Repopulate and reach ready again, then verify account switch resets workerStreamStatus via closeAllStreams().
         setWorkers([
           create(WorkerSchema, { id: 'w1', online: true }),
           create(WorkerSchema, { id: 'w2', online: true }),
@@ -3685,17 +3689,17 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         reopenedW1.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-4' }))
         reopenedW2.onSubscribed()
         reopenedW2.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-5' }))
-        expect(streamStatuses.w1).toBe('ready')
-        expect(streamStatuses.w2).toBe('ready')
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+        expect(workerStreamStatus.status('w2')).toBe('ready')
 
         // Switching storage account triggers the account-change closeAllStreams() branch before the new layout matches.
         setStorageAccountForTests('account-b')
         await flush()
         expect(reopenedW1.closed).toBe(true)
         expect(reopenedW2.closed).toBe(true)
-        expect(Object.keys(streamStatuses)).toEqual([])
-        expect(streamStatuses.w1).toBeUndefined()
-        expect(streamStatuses.w2).toBeUndefined()
+        expect(workerStreamStatus.status('w1')).toBe('idle')
+        expect(workerStreamStatus.status('w2')).toBe('idle')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(false)
       }
       finally {
         dispose()
@@ -3714,7 +3718,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         const [workers] = createSignal([
           create(WorkerSchema, { id: 'w1', online: true }),
         ])
-        const [streamStatuses, setStreamStatuses] = createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
+        const workerStreamStatus = createWorkerStreamStatusStore()
 
         let recording = false
         const readyObservations: Array<{
@@ -3726,7 +3730,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
 
         useWorkerPrivateStreams({
           workers,
-          streamStatuses: [streamStatuses, setStreamStatuses],
+          workerStreamStatus,
           agentActivityStore,
           controlStore,
           state: () => getLayoutBridge()?.speculativeState() ?? null,
@@ -3741,7 +3745,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
 
         // Reactive observer mirroring useDelegatedFailOpen: must never see 'ready' alongside stale controls or removed agents.
         createEffect(() => {
-          if (streamStatuses.w1 !== 'ready')
+          if (!workerStreamStatus.isReady('w1'))
             return
           const snapshot = {
             a1Requests: controlStore.getRequests('a1').length,
@@ -3793,7 +3797,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           ],
         }))
         stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
-        expect(streamStatuses.w1).toBe('ready')
+        expect(workerStreamStatus.status('w1')).toBe('ready')
         expect(controlStore.getRequests('a1')).toHaveLength(1)
         expect(controlStore.getRequests('a-removed')).toHaveLength(1)
         expect(stores.metadata.get('a-removed')).toBeDefined()
@@ -3801,13 +3805,13 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
 
         // Disconnect and reconnect: a1's controls cleared and a-removed disappeared while disconnected.
         stream.onDisconnected?.()
-        expect(streamStatuses.w1).toBe('disconnected')
+        expect(workerStreamStatus.status('w1')).toBe('disconnected')
         // Pre-disconnect stale controls are still in controlStore until bootstrap reconciliation runs.
         expect(controlStore.getRequests('a1')).toHaveLength(1)
         expect(controlStore.getRequests('a-removed')).toHaveLength(1)
 
         stream.onSubscribed()
-        expect(streamStatuses.w1).toBe('connecting')
+        expect(workerStreamStatus.status('w1')).toBe('connecting')
         stream.onAgentState(create(AgentStateLevelSchema, {
           agentId: 'a1',
           status: AgentStatus.ACTIVE,
@@ -3819,7 +3823,7 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-2' }))
         await flush()
 
-        expect(streamStatuses.w1).toBe('ready')
+        expect(workerStreamStatus.status('w1')).toBe('ready')
         expect(readyObservations).toEqual([
           {
             a1Requests: 0,

@@ -89,7 +89,7 @@ type openAgentResult struct {
 // tabID is the id of the new tab. The Worker takes a repeated creation of one
 // tab id as the same creation, so the caller chooses it: a fresh id, or one
 // that a request id derives.
-func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID, tileID, parentTabID string, spec positionSpec) (*leapmuxv1.TabCreation, error) {
+func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID, tileID, parentTabID string, attentionMode leapmuxv1.TabAttentionMode, spec positionSpec) (*leapmuxv1.TabCreation, error) {
 	placement := &leapmuxv1.TabPlacement{WorkspaceId: workspaceID, RelativeTabId: spec.refID, ParentTabId: parentTabID}
 	switch spec.kind {
 	case positionFirst:
@@ -122,13 +122,22 @@ func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID,
 	} else {
 		placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: tileID}
 	}
-	return &leapmuxv1.TabCreation{TabId: tabID, Placement: placement}, nil
+	return &leapmuxv1.TabCreation{TabId: tabID, Placement: placement, AttentionMode: attentionMode}, nil
 }
 
 // validateTabPublication checks the result before the CLI reports a usable tab.
 func validateTabPublication(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType, publication *leapmuxv1.PublishedTab) error {
 	if publication.GetTab().GetTabId() != creation.GetTabId() || publication.GetTab().GetTabType() != kind || publication.GetWorkspaceId() != creation.GetPlacement().GetWorkspaceId() || publication.GetParentTabId() != creation.GetPlacement().GetParentTabId() {
 		return errors.New("the Worker returned a publication for a different tab")
+	}
+	if gotMode := publication.GetAttentionMode(); gotMode != leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		wantMode := creation.GetAttentionMode()
+		if wantMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+			wantMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+		if gotMode != wantMode {
+			return errors.New("the Worker returned a publication for a different tab")
+		}
 	}
 	if publication.GetTileId() == "" || publication.GetPosition() == "" {
 		return errors.New("the Worker returned an incomplete tab publication")
@@ -147,11 +156,10 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	if scope == "" {
 		scope = requestScopeAgentOpen
 	}
-	creation, err := resolveTabCreation(ctx, c, requestScopedID(args.RequestID, scope, args.WorkerID), args.WorkspaceID, args.TileID, args.ParentTabID, args.Position)
+	creation, err := resolveTabCreation(ctx, c, requestScopedID(args.RequestID, scope, args.WorkerID), args.WorkspaceID, args.TileID, args.ParentTabID, args.AttentionMode, args.Position)
 	if err != nil {
 		return nil, err
 	}
-	creation.AttentionMode = args.AttentionMode
 	if args.SessionID != "" && args.ForkSource != nil {
 		return nil, cli.Usagef("cannot both resume a session and fork from an agent")
 	}
@@ -251,11 +259,10 @@ func openTerminalAndAddTab(ctx context.Context, c control.Peer, w workerCall, ar
 	if args.WorkspaceID == "" || args.WorkerID == "" {
 		return nil, cli.Usagef("a terminal needs a workspace and a Worker")
 	}
-	creation, err := resolveTabCreation(ctx, c, id.Generate(), args.WorkspaceID, args.TileID, args.ParentTabID, args.Position)
+	creation, err := resolveTabCreation(ctx, c, id.Generate(), args.WorkspaceID, args.TileID, args.ParentTabID, args.AttentionMode, args.Position)
 	if err != nil {
 		return nil, err
 	}
-	creation.AttentionMode = args.AttentionMode
 	var response leapmuxv1.OpenTerminalResponse
 	if err := w.Call(ctx, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, terminalOpenRequest(args, creation), &response); err != nil {
 		return nil, err

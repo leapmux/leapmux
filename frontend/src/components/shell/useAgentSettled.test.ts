@@ -34,7 +34,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function makeHandler(overrides: Partial<UseAgentSettledOpts> = {}) {
+function makeHandlers(overrides: Partial<UseAgentSettledOpts> = {}) {
   const activeClient = overrides.activeClient ?? createActiveClientStore()
   if (!overrides.activeClient)
     activeClient.update('client-a')
@@ -49,9 +49,13 @@ function makeHandler(overrides: Partial<UseAgentSettledOpts> = {}) {
     isDocumentFocused: () => true,
     ownClientId: () => 'client-a',
     isAgentClosing: () => false,
-    isSubagent: () => false,
+    canNotify: () => true,
     ...overrides,
   })
+}
+
+function makeHandler(overrides: Partial<UseAgentSettledOpts> = {}) {
+  return makeHandlers(overrides).onAgentSettled
 }
 
 describe('useAgentSettled', () => {
@@ -90,23 +94,23 @@ describe('useAgentSettled', () => {
     expect(rang).toHaveLength(0)
   })
 
-  describe('subagent tabs', () => {
-    it('stays quiet when the settled agent is a subagent transcript', () => {
+  describe('attention policy eligibility', () => {
+    it('stays quiet when canNotify returns false', () => {
       makeHandler({
-        isSubagent: (id: string) => id === 'child-1',
+        canNotify: (id: string) => id !== 'child-1',
       })('child-1')
 
       expect(play).not.toHaveBeenCalled()
       expect(rang).toHaveLength(0)
     })
 
-    it('leaves the cooldown unspent, so the ROOT still rings right after', () => {
-      // The settle order a spawn produces: the subagent finishes, and the
-      // parent settles a moment later because that child was its last work. A
-      // child that spent the 60s cooldown would silence the settle the user is
-      // actually waiting for.
+    it('leaves the cooldown unspent, so an eligible tab still rings right after', () => {
+      // The settle order a spawn produces: the delegated/subagent child finishes,
+      // and the parent settles a moment later because that child was its last work.
+      // A suppressed tab that spent the 60s cooldown would silence the settle the
+      // user is actually waiting for.
       const settled = makeHandler({
-        isSubagent: (id: string) => id.startsWith('child-'),
+        canNotify: (id: string) => !id.startsWith('child-'),
       })
       settled('child-1')
       vi.advanceTimersByTime(50)
@@ -118,19 +122,15 @@ describe('useAgentSettled', () => {
 
     it('stays quiet until the canonical tab placement arrives', () => {
       makeHandler({
-        isSubagent: () => undefined,
+        canNotify: () => false,
       })('a-1')
 
       expect(rang).toEqual([])
     })
 
-    it('leaves the cooldown unspent for a tab whose lineage has not arrived', () => {
-      // The same settle can turn out to be a child's once hydration lands, and
-      // a child must never take the minute the root's own settle needs.
+    it('leaves the cooldown unspent for a tab whose placement has not arrived', () => {
       const settled = makeHandler({
-        isSubagent: (id: string) => (id === 'unknown-1'
-          ? undefined
-          : false),
+        canNotify: (id: string) => id !== 'unknown-1',
       })
       settled('unknown-1')
       vi.advanceTimersByTime(50)
@@ -139,9 +139,9 @@ describe('useAgentSettled', () => {
       expect(rang.map(e => e.detail.agentId)).toEqual(['root-1'])
     })
 
-    it('still rings for the root when a sibling child is open', () => {
+    it('still rings for the root when a sibling child is suppressed', () => {
       const settled = makeHandler({
-        isSubagent: (id: string) => id === 'child-1',
+        canNotify: (id: string) => id !== 'child-1',
       })
       settled('root-1')
 
@@ -299,40 +299,40 @@ describe('useAgentSettled', () => {
     })
   })
 
-  describe('bypassEligibility', () => {
-    it('bypasses isSubagent for fail-open alerts while still honoring closing, presence, leadership, and cooldown', () => {
-      const disconnected = makeHandler({
-        isSubagent: () => true,
+  describe('playAlertSound', () => {
+    it('plays fail-open alerts directly while still honoring closing, presence, leadership, and cooldown', () => {
+      const disconnected = makeHandlers({
+        canNotify: () => false,
         isPresenceConnected: () => false,
       })
-      disconnected('delegated-1', undefined, { bypassEligibility: true })
+      disconnected.playAlertSound('delegated-1')
       expect(play).not.toHaveBeenCalled()
 
       const otherLeader = createActiveClientStore()
       otherLeader.update('client-b')
-      const follower = makeHandler({
-        isSubagent: () => true,
+      const follower = makeHandlers({
+        canNotify: () => false,
         activeClient: otherLeader,
       })
-      follower('delegated-1', undefined, { bypassEligibility: true })
+      follower.playAlertSound('delegated-1')
       expect(play).not.toHaveBeenCalled()
 
-      const settled = makeHandler({
-        isSubagent: () => true,
+      const handlers = makeHandlers({
+        canNotify: () => false,
         isAgentClosing: id => id === 'closing-1',
       })
 
-      settled('delegated-1')
+      handlers.onAgentSettled('delegated-1')
       expect(play).not.toHaveBeenCalled()
 
-      settled('closing-1', undefined, { bypassEligibility: true })
+      handlers.playAlertSound('closing-1')
       expect(play).not.toHaveBeenCalled()
 
-      settled('delegated-1', undefined, { bypassEligibility: true })
+      handlers.playAlertSound('delegated-1')
       expect(play).toHaveBeenCalledTimes(1)
 
       // Still shares the 60s cooldown.
-      settled('delegated-2', undefined, { bypassEligibility: true })
+      handlers.playAlertSound('delegated-2')
       expect(play).toHaveBeenCalledTimes(1)
     })
   })

@@ -1983,26 +1983,50 @@ describe('tabView', () => {
           metadata.patch('delegated-term-exit', { attentionEvent: { kind: 'exit', at: 50, exitCode: 1 } })
 
           expect(view.getAgentTab('root-a')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('root-a')?.attentionEvent).toEqual({ kind: 'completed', at: 10 })
           expect(view.getAgentTab('normal-child-done')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('normal-child-done')?.attentionEvent).toEqual({ kind: 'completed', at: 20 })
           expect(view.getTerminalTab('normal-child-bell')?.hasNotification).toBe(true)
+          expect(view.getTerminalTab('normal-child-bell')?.attentionEvent).toEqual({ kind: 'activity', at: 40 })
 
           // DELEGATED suppresses all dots without fail-open; MUTED suppresses unconditionally.
           expect(view.getAgentTab('delegated-done')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('delegated-done')?.attentionEvent).toBeUndefined()
           expect(view.getAgentTab('delegated-err')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('delegated-err')?.attentionEvent).toBeUndefined()
           expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('delegated-input')?.attentionEvent).toBeUndefined()
           expect(view.getAgentTab('muted-input')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('muted-input')?.attentionEvent).toBeUndefined()
           expect(view.getTerminalTab('delegated-term-exit')?.hasNotification).toBe(false)
+          expect(view.getTerminalTab('delegated-term-exit')?.attentionEvent).toBeUndefined()
 
           // parentAgentId-only native subagent suppresses COMPLETED while preserving ERROR.
           expect(view.getAgentTab('native-parent-agent-only')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('native-parent-agent-only')?.attentionEvent).toBeUndefined()
           metadata.patch('native-parent-agent-only', { attentionEvent: { kind: 'error', at: 39 } })
           expect(view.getAgentTab('native-parent-agent-only')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('native-parent-agent-only')?.attentionEvent).toEqual({ kind: 'error', at: 39 })
 
           // Activating fail-open surfaces dot ONLY for delegated-input (live control request), never delegated-err or muted-input.
           setFailOpenIds(new Set(['delegated-input', 'delegated-err', 'muted-input']))
           expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('delegated-input')?.attentionEvent).toEqual({ kind: 'input', at: 35 })
           expect(view.getAgentTab('delegated-err')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('delegated-err')?.attentionEvent).toBeUndefined()
           expect(view.getAgentTab('muted-input')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('muted-input')?.attentionEvent).toBeUndefined()
+
+          // Synced fail-open dot surfaces even when a non-blocking question's turn completion overwrote INPUT -> COMPLETED, and clears once acked (SCAN-7).
+          metadata.patch('delegated-input', {
+            attentionEvent: null,
+            attentionKind: TabAttentionKind.COMPLETED,
+            attentionSeq: 5n,
+            ackSeq: 0n,
+          })
+          expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(true)
+          metadata.patch('delegated-input', { ackSeq: 5n })
+          expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(false)
           dispose()
         })
       })

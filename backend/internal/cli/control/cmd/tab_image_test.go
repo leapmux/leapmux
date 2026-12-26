@@ -29,6 +29,10 @@ func (w *imageOpenWorker) DispatchWith(_ context.Context, _ channel.Caller, req 
 		var in leapmuxv1.RegisterTabPayloadRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.register = append(w.register, &in)
+		attentionMode := in.GetCreation().GetAttentionMode()
+		if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+			attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
 		writeProtoResponse(rw, &leapmuxv1.RegisterTabPayloadResponse{
 			Publication: &leapmuxv1.PublishedTab{
 				Tab: &leapmuxv1.TabIdent{
@@ -38,7 +42,7 @@ func (w *imageOpenWorker) DispatchWith(_ context.Context, _ channel.Caller, req 
 				WorkspaceId:   in.GetCreation().GetPlacement().GetWorkspaceId(),
 				TileId:        in.GetCreation().GetPlacement().GetTileId(),
 				Position:      "n",
-				AttentionMode: in.GetCreation().GetAttentionMode(),
+				AttentionMode: attentionMode,
 			},
 		})
 	case leapmuxv1connect.WorkerPrivateServiceRevealTabProcedure:

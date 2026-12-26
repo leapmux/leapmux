@@ -50,3 +50,6 @@ SELECT * FROM control_requests WHERE agent_id = ? AND request_id = ?;
 
 -- name: GetControlRequestClaim :one
 SELECT claim_token FROM control_requests WHERE agent_id = ? AND request_id = ?;
+
+-- name: HasControlRequestsByAgentID :one
+SELECT EXISTS(SELECT 1 FROM control_requests WHERE agent_id = ?) AS has_pending;

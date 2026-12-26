@@ -131,7 +131,7 @@ describe('tabHierarchy', () => {
     expect(canSetTabParent(state, 'native-sub', 'agent-root')).toBe(false)
   })
 
-  it('gates completion sound by unified attentionMode policy (NORMAL children notify, DELEGATED/MUTED/native stay silent)', () => {
+  it('controls completion sound by unified attentionMode policy (NORMAL children notify, DELEGATED/MUTED/native stay silent)', () => {
     const state = hierarchyState()
     expect(canNotifyOnTabCompletion(state, 'agent-root')).toBe(true)
     expect(canNotifyOnTabCompletion(state, 'child-file')).toBe(true)

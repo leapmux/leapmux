@@ -9,11 +9,12 @@ import type {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import type {
   TabArtifactViewMode,
+  TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 
 export interface LayoutCheckoutPin {
   readonly pinId: string
@@ -129,12 +130,6 @@ export function floatingWindowFromProto(rec: LayoutFloatingWindowRecord): Layout
   }
 }
 
-export function normalizeAttentionMode(mode: TabAttentionMode | undefined): TabAttentionMode {
-  if (mode === TabAttentionMode.DELEGATED || mode === TabAttentionMode.MUTED)
-    return mode
-  return TabAttentionMode.NORMAL
-}
-
 export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
   const tabId = rec.tab?.tabId ?? ''
   if (!tabId)
@@ -149,7 +144,7 @@ export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
     parentTabId: rec.parentTabId,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId,
-    attentionMode: normalizeAttentionMode(rec.attentionMode),
+    attentionMode: effectiveTabAttentionMode({ attentionMode: rec.attentionMode }),
     displayMode: rec.displayMode,
     fileViewMode: rec.fileViewMode,
     fileDiffBase: rec.fileDiffBase,

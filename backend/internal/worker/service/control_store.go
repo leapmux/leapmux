@@ -139,6 +139,15 @@ func (s *controlRequestStore) hasBlocking(agentID string) bool {
 	return len(s.blocking[agentID]) > 0
 }
 
+// hasPending reports whether agentID has at least one pending control request
+// in memory or in SQLite without loading payloads or sorting rows.
+func (s *controlRequestStore) hasPending(ctx context.Context, queries *db.Queries, agentID string) (bool, error) {
+	if s.hasBlocking(agentID) {
+		return true, nil
+	}
+	return queries.HasControlRequestsByAgentID(ctx, agentID)
+}
+
 func (s *controlRequestStore) rangeBlockingAgentIDs(fn func(agentID string)) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

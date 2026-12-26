@@ -604,8 +604,6 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
           isTabVisible: () => true,
           isWorkspaceArchived: () => false,
           shouldAutoAck: tab => !isTabAttentionSuppressed(resolveTabAttentionPolicy({
-            tabType: tab.type,
-            parentTabId: tab.parentTabId,
             attentionMode: tab.attentionMode,
             hasLiveControlRequest: tab.id === 'a-delegated' || tab.id === 'a-muted',
             parentFailOpen: failOpenIds().has(tab.id),

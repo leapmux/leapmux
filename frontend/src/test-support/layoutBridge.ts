@@ -10,6 +10,7 @@ import {
   NodeKind,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import {
   applyLayoutCommand,
   emptyLayoutState,
@@ -179,7 +180,7 @@ export function addTestTab(params: {
             : (params.parentTabId ?? ''),
           parentRev: 0n,
           nativeRootAgentId: params.nativeRootAgentId ?? '',
-          attentionMode: params.attentionMode ?? 1,
+          attentionMode: effectiveTabAttentionMode({ attentionMode: params.attentionMode }),
           displayMode: 0,
           fileViewMode: 0,
           fileDiffBase: 0,

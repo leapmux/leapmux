@@ -339,7 +339,7 @@ describe('buildAttentionQueue', () => {
       ['child-done', 'Ready', 'Core · Planner'],
     ])
 
-    // With fail-open active on delegated-blocked and delegated-err: ONLY live Tier-1 surfaces; Tier-2 error stays suppressed; MUTED stays suppressed.
+    // With fail-open active on delegated-blocked and delegated-err, only live Tier-1 surfaces. Tier-2 errors and MUTED tabs stay suppressed.
     const failedOpenItems = buildAttentionQueue({
       workspaces: [ws],
       isWorkspaceArchived: () => false,

@@ -21,6 +21,14 @@ func NormalizeUsername(s string) string { return strings.ToLower(s) }
 // NormalizeEmail returns a lowercased email for case-insensitive storage.
 func NormalizeEmail(s string) string { return strings.ToLower(s) }
 
+// NormalizeTabAttentionMode coerces TAB_ATTENTION_MODE_UNSPECIFIED to NORMAL.
+func NormalizeTabAttentionMode(m leapmuxv1.TabAttentionMode) leapmuxv1.TabAttentionMode {
+	if m == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		return leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
+	return m
+}
+
 // FoldSearchText returns the case-folded form of a searchable field used for the
 // admin user search. Folding in Go (Unicode-aware strings.ToLower) and querying a
 // pre-folded stored column with a plain LIKE makes the search match case-

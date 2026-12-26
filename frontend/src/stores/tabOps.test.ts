@@ -6,6 +6,7 @@ import type { SyncCommandEnvelope } from '~/lib/sync/syncEngine'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
+import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
@@ -21,6 +22,7 @@ import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { tabKey } from './tab.helpers'
+import { createTabMetadataStore } from './tabMetadata.store'
 import {
   ackTabPriorAttention,
   emitMergeTabsIntoTile,
@@ -38,6 +40,7 @@ import {
   promoteTabToNormalWithAck,
   removeArtifactTabConfirmed,
   setTabParent,
+  useConfirmedAttentionPromotionAck,
 } from './tabOps'
 
 function seedLeafChild(harness: TestLayoutBridgeHandle, leafId: string) {
@@ -513,9 +516,12 @@ describe('tabOps', () => {
         expect(ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'terminal', tabId: 't1' }, 4)
         ack.mockClear()
 
-        // Unacked delegated agent -> acks prior seq and promotes to NORMAL.
-        promoteTabToNormalWithAck({ type: TabType.AGENT, id: 'c1', workerId: 'w1', attentionSeq: 5n, ackSeq: 2n }, attentionAck)
+        // Unacked delegated agent with stale local attentionEvent -> acks prior seq, clears local event, and promotes to NORMAL.
+        const metadata = createTabMetadataStore()
+        metadata.patch('c1', { attentionEvent: { kind: 'activity', at: 100 } })
+        promoteTabToNormalWithAck({ type: TabType.AGENT, id: 'c1', workerId: 'w1', attentionSeq: 5n, ackSeq: 2n }, attentionAck, metadata)
         expect(ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'agent', tabId: 'c1' }, 5)
+        expect(metadata.get('c1')?.attentionEvent).toBeNull()
         expect(harness.speculativeState.tabs.c1?.attentionMode).toBe(TabAttentionMode.NORMAL)
         ack.mockClear()
 
@@ -529,6 +535,48 @@ describe('tabOps', () => {
           expect(cmd.kind.value.tab?.tabId).toBe('t1')
           expect(cmd.kind.value.attentionMode).toBe(TabAttentionMode.NORMAL)
         }
+      })
+    })
+
+    it('acks live attentionSeq and clears local attentionEvent on confirmed DELEGATED/MUTED -> NORMAL transitions including remote sync', () => {
+      withTestLayoutBridge((harness) => {
+        createRoot((dispose) => {
+          addTestTab({ type: TabType.AGENT, id: 'p1', tileId: harness.rootTileId, position: 'a', workerId: 'w1' })
+          addTestTab({ type: TabType.AGENT, id: 'c-del', tileId: harness.rootTileId, position: 'b', workerId: 'w1', parentTabId: 'p1', attentionMode: TabAttentionMode.DELEGATED })
+          addTestTab({ type: TabType.TERMINAL, id: 't-mut', tileId: harness.rootTileId, position: 'c', workerId: 'w1', attentionMode: TabAttentionMode.MUTED })
+
+          const metadata = createTabMetadataStore()
+          metadata.patch('c-del', { attentionSeq: 4n, ackSeq: 1n, attentionEvent: { kind: 'completed', at: 50 } })
+          metadata.patch('t-mut', { attentionSeq: 6n, ackSeq: 0n, attentionEvent: { kind: 'activity', at: 60 } })
+          const ack = vi.fn()
+
+          useConfirmedAttentionPromotionAck({
+            confirmedState: harness.bridge.confirmedState,
+            metadata,
+            attentionAck: { ack, pendingAckSeq: () => 0 },
+          })
+
+          // Initial bootstrap observation does not ack.
+          expect(ack).not.toHaveBeenCalled()
+
+          // Advance attentionSeq before remote confirmation lands -> live seq 9 is acked.
+          metadata.patch('c-del', { attentionSeq: 9n })
+          harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: {
+              ...state.tabs,
+              'c-del': { ...state.tabs['c-del']!, parentTabId: '', attentionMode: TabAttentionMode.NORMAL },
+              't-mut': { ...state.tabs['t-mut']!, attentionMode: TabAttentionMode.NORMAL },
+            },
+          }))
+
+          expect(ack).toHaveBeenCalledTimes(2)
+          expect(ack).toHaveBeenCalledWith({ workerId: 'w1', tabType: 'agent', tabId: 'c-del' }, 9)
+          expect(ack).toHaveBeenCalledWith({ workerId: 'w1', tabType: 'terminal', tabId: 't-mut' }, 6)
+          expect(metadata.get('c-del')?.attentionEvent).toBeNull()
+          expect(metadata.get('t-mut')?.attentionEvent).toBeNull()
+          dispose()
+        })
       })
     })
   })
@@ -624,8 +672,8 @@ describe('tabOps', () => {
       })
     })
 
-    it('uses submitConfirmed when separating a DELEGATED link with onDetachedLinks omitted and fires onCommitted on commit', async () => {
-      await withTestLayoutBridge(async (harness) => {
+    it('enqueues optimistically when onDetachedLinks is omitted, even for a DELEGATED child', () => {
+      withTestLayoutBridge((harness) => {
         seedWorkspace(harness, 'ws-2', 'tile-W2')
         addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
         addTestTab({
@@ -636,34 +684,18 @@ describe('tabOps', () => {
           parentTabId: 'parent',
           attentionMode: TabAttentionMode.DELEGATED,
         })
-        const reply = deferred<LayoutCommandOutcome>()
-        harness.onCommit = vi.fn(async () => reply.promise)
-        const onCommitted = vi.fn()
 
-        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', undefined, onCommitted)
+        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M')
 
-        expect(seq).toBe(1)
-        expect(harness.onCommit).toHaveBeenCalledTimes(1)
-        expect(onCommitted).not.toHaveBeenCalled()
-        // Speculative state stays in the source workspace and DELEGATED until Hub confirms.
-        expect(harness.speculativeState.tabs.child?.tileId).toBe(harness.rootTileId)
-        expect(harness.speculativeState.tabs.child?.parentTabId).toBe('parent')
-        expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
-
-        reply.resolve({
-          kind: 'committed',
-          value: create(LayoutCommandCommittedSchema, { rev: 1n }),
-        })
-        await settle()
-
-        expect(onCommitted).toHaveBeenCalledTimes(1)
+        expect(seq).toBeGreaterThan(0)
         expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
         expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
         expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
+        expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
       })
     })
 
-    it('skips onCommitted and onDetachedLinks when a DELEGATED cross-workspace move is rejected', async () => {
+    it('announces detached links on commit and rolls back without announcing on rejection', async () => {
       await withTestLayoutBridge(async (harness) => {
         seedWorkspace(harness, 'ws-2', 'tile-W2')
         addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
@@ -678,9 +710,9 @@ describe('tabOps', () => {
         const reply = deferred<LayoutCommandOutcome>()
         harness.onCommit = vi.fn(async () => reply.promise)
         const onDetachedLinks = vi.fn()
-        const onCommitted = vi.fn()
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks, onCommitted)
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+        expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
 
         reply.resolve({
           kind: 'rejected',
@@ -690,7 +722,6 @@ describe('tabOps', () => {
         })
         await settle()
 
-        expect(onCommitted).not.toHaveBeenCalled()
         expect(onDetachedLinks).not.toHaveBeenCalled()
         expect(harness.speculativeState.tabs.child?.tileId).toBe(harness.rootTileId)
         expect(harness.speculativeState.tabs.child?.parentTabId).toBe('parent')
@@ -698,7 +729,7 @@ describe('tabOps', () => {
       })
     })
 
-    it('skips onCommitted and onDetachedLinks when the layout bridge swaps before a DELEGATED move commits', async () => {
+    it('skips onDetachedLinks when the layout bridge swaps before a move commits', async () => {
       await withTestLayoutBridge(async (harness) => {
         seedWorkspace(harness, 'ws-2', 'tile-W2')
         addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
@@ -713,9 +744,8 @@ describe('tabOps', () => {
         const reply = deferred<LayoutCommandOutcome>()
         harness.onCommit = vi.fn(async () => reply.promise)
         const onDetachedLinks = vi.fn()
-        const onCommitted = vi.fn()
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks, onCommitted)
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
 
         setLayoutBridge({ ...harness.bridge })
         try {
@@ -729,7 +759,6 @@ describe('tabOps', () => {
           setLayoutBridge(harness.bridge)
         }
 
-        expect(onCommitted).not.toHaveBeenCalled()
         expect(onDetachedLinks).not.toHaveBeenCalled()
       })
     })
@@ -935,7 +964,7 @@ describe('setTabParent', () => {
     })
   })
 
-  it('uses submitConfirmed when detaching a DELEGATED tab so speculative state does not flip before Hub confirms', async () => {
+  it('commits a DELEGATED detach optimistically, keeping confirmedState DELEGATED until Hub confirms and rolling back on rejection', async () => {
     await withTestLayoutBridge(async (harness) => {
       addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
       addTestTab({
@@ -957,9 +986,10 @@ describe('setTabParent', () => {
       } as Tab
       const detaching = setTabParent(tabRef, '')
 
-      // Speculative state stays DELEGATED + parented until Hub confirms.
-      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('parent')
-      expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      // Speculative state reflects the detach optimistically while confirmedState stays DELEGATED.
+      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
+      expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
 
       reply.resolve({
         kind: 'rejected',
@@ -969,10 +999,11 @@ describe('setTabParent', () => {
       })
       await expect(detaching).resolves.toBe(false)
       expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
     })
   })
 
-  it('commits a DELEGATED detach via submitConfirmed and resolves true once Hub confirms', async () => {
+  it('commits a DELEGATED detach and resolves true once Hub confirms', async () => {
     await withTestLayoutBridge(async (harness) => {
       addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
       addTestTab({
@@ -994,17 +1025,15 @@ describe('setTabParent', () => {
       } as Tab
       const detaching = setTabParent(tabRef, '')
 
-      // Speculative state stays DELEGATED + parented until Hub confirms.
-      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('parent')
-      expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
 
       reply.resolve({
         kind: 'committed',
         value: create(LayoutCommandCommittedSchema, { rev: 1n }),
       })
       await expect(detaching).resolves.toBe(true)
-      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
-      expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
+      expect(harness.confirmedState.tabs.child?.parentTabId).toBe('')
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
     })
   })
 

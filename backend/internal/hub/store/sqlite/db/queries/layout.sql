@@ -350,19 +350,11 @@ WHERE user_id = sqlc.arg(user_id)
 
 -- name: UpdateLayoutTabParent :exec
 UPDATE layout_tabs
-SET parent_tab_id = sqlc.arg(parent_tab_id),
-    parent_rev    = parent_rev + 1,
-    updated_rev   = sqlc.arg(updated_rev)
-WHERE user_id = sqlc.arg(user_id)
-  AND tab_id = sqlc.arg(tab_id);
-
--- name: DetachLayoutTabParent :exec
-UPDATE layout_tabs
-SET parent_tab_id  = '',
+SET parent_tab_id  = sqlc.arg(parent_tab_id),
     parent_rev     = parent_rev + 1,
     updated_rev    = sqlc.arg(updated_rev),
     attention_mode = CASE
-        WHEN attention_mode = sqlc.arg(delegated_mode) THEN sqlc.arg(normal_mode)
+        WHEN CAST(sqlc.arg(parent_tab_id) AS TEXT) = '' AND attention_mode = sqlc.arg(delegated_mode) THEN sqlc.arg(normal_mode)
         ELSE attention_mode
     END
 WHERE user_id = sqlc.arg(user_id)

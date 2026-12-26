@@ -43,9 +43,9 @@ async function setTabAttentionViaMenu(
   await expect(async () => {
     await target.click({ button: 'right' })
     const submenuTrigger = page.locator('[data-testid="tab-menu-attention"]:visible').first()
-    await submenuTrigger.click({ timeout: 2_000 })
+    await submenuTrigger.click()
     const option = page.locator(`[data-testid="tab-menu-attention-${mode}"]:visible`).first()
-    await option.click({ timeout: 2_000 })
+    await option.click()
   }).toPass()
 }
 
@@ -86,7 +86,7 @@ async function waitForPendingRequest(cli: CLIConfigDir, agentId: string): Promis
   return requestId
 }
 
-test('defaults CLI children to delegated, fails open when parent goes idle, and clears INPUT dot on CLI answer', async ({ page, leapmuxServer, modelScript }) => {
+test('defaults CLI children to delegated, fails open when parent goes idle, and clears escalated UI surfaces on CLI answer', async ({ page, leapmuxServer, modelScript }) => {
   const { adminToken, adminUserId, dataDir, hubUrl, workerId } = leapmuxServer
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const repo = createGitRepo(dataDir, 'child-notifications-delegated')
@@ -200,24 +200,32 @@ test('defaults CLI children to delegated, fails open when parent goes idle, and 
     const childTask = backgroundTaskRows(page, { kind: 'subagent', taskId: `tab:${child.id}` }).first()
     await expect(childTask).toHaveAttribute('data-child-tab-id', child.id)
     await expect(childTask).toContainText('Waiting for input')
+    await expectDoorbellCount(page, 0)
     await expect(childTab.getByTestId('tab-notification')).toHaveCount(0)
+    await expect(rootTab.getByTestId('tab-notification')).toHaveCount(0)
     await expect(rootRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
     await expect(needsAttentionRows(page).filter({ hasText: 'Notification child' })).toHaveCount(0)
     await expect(controlBanner(page)).toHaveCount(0)
 
-    // Release parent turn so parent goes IDLE -> after 5s fail-open grace, live question surfaces.
+    // Release parent turn so parent goes IDLE -> after 5s fail-open grace, live question surfaces and rings doorbell.
     await modelScript.releaseGate(parentGate)
     await expect(needsAttentionRows(page).filter({ hasText: 'Notification child' })).toBeVisible()
     await expect(childTab.getByTestId('tab-notification')).toBeVisible()
     await expect(rootRow.getByTestId('sidebar-tab-notification')).toBeVisible()
+    await expectDoorbellCount(page, 1)
 
     // Expanding parent moves the dot from the collapsed parent row to the child row.
     await disclosure.click()
     await expect(rootRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
     await expect(childRow.getByTestId('sidebar-tab-notification')).toBeVisible()
 
-    // Preserving a local draft while jumping to the child still reveals its live question banner.
+    // Preserving a local draft while clicking the child's sidebar row or task row clears the draft overlay and reveals its live question banner.
     const local = await openLocalDraft(page, 'Preserve text while revealing a delegated fail-open child')
+    await local.getByRole('tab').click()
+    await expect(controlBanner(page)).toHaveCount(0)
+    await childRow.click()
+    await expect(childTab).toHaveAttribute('aria-selected', 'true')
+    await expect(await waitForControlBanner(page)).toContainText('Which branch should I use?')
     await rootTab.click()
     await childTask.click()
     await expect(childTab).toHaveAttribute('aria-selected', 'true')
@@ -225,7 +233,7 @@ test('defaults CLI children to delegated, fails open when parent goes idle, and 
     await local.getByRole('tab').click()
     await expect(controlBanner(page)).toHaveCount(0)
 
-    // Answering via CLI clears both the live request and the Worker INPUT unread dot.
+    // Answering via CLI clears the live request and leaves all UI notification surfaces clear.
     const afterAnswer = await soundReceiptCursor(page)
     await runCLI(cli, ['agent', 'answer', child.id, requestId, '--option', '1'])
     await waitForIdleSoundReceipt(page, { agentId: child.id, after: afterAnswer })

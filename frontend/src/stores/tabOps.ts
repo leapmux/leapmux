@@ -1,7 +1,10 @@
 import type { ArtifactViewMode, BaseTab, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
 import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.store'
+import type { TabMetadataStore } from './tabMetadata.store'
 import type { LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
+import { batch, createComputed, untrack } from 'solid-js'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   CloseTabsCommandSchema,
@@ -315,44 +318,103 @@ export function ackTabPriorAttention(
 }
 
 /**
- * Synchronously acks any unacked prior `attentionSeq` and switches the tab to
- * `TabAttentionMode.NORMAL`.
+ * Synchronously acks any unacked prior `attentionSeq`, clears any stale local
+ * `attentionEvent`, and switches the tab to `TabAttentionMode.NORMAL`.
  */
 export function promoteTabToNormalWithAck(
   tab: Pick<BaseTab, 'id' | 'workerId' | 'attentionSeq' | 'ackSeq'> & { type: TabType },
   attentionAck: AttentionAckLike | undefined,
+  metadata?: Pick<TabMetadataStore, 'get' | 'patch'>,
 ): number {
+  if (metadata && untrack(() => metadata.get(tab.id)?.attentionEvent))
+    metadata.patch(tab.id, { attentionEvent: null })
   ackTabPriorAttention(tab, attentionAck)
   return emitSetTabAttentionMode(tab.type, tab.id, TabAttentionMode.NORMAL)
 }
 
-function separatedParentLinks(
+export interface ConfirmedAttentionPromotionAckOpts {
+  confirmedState: () => LayoutState | null
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>
+  attentionAck: AttentionAckLike
+}
+
+/**
+ * Synchronously acknowledges live prior Worker `attentionSeq` and clears stale
+ * local `attentionEvent` whenever `confirmedState` transitions an existing tab
+ * from `DELEGATED` or `MUTED` to `NORMAL` (local commit, `unknown` recovery,
+ * or CLI / cross-device `UserSyncDelta`).
+ */
+export function useConfirmedAttentionPromotionAck(opts: ConfirmedAttentionPromotionAckOpts): void {
+  let prev: LayoutState | null = null
+  createComputed(() => {
+    const next = opts.confirmedState()
+    const previous = prev
+    prev = next
+    if (!previous || !next || previous.userId !== next.userId || previous.tabs === next.tabs)
+      return
+    untrack(() => {
+      const toAck: Array<{
+        id: string
+        type: TabType
+        workerId: string | undefined
+        attentionSeq: bigint | undefined
+        ackSeq: bigint | undefined
+      }> = []
+      const toClearLocal: string[] = []
+      for (const [tabId, nextTab] of Object.entries(next.tabs)) {
+        const prevTab = previous.tabs[tabId]
+        if (!prevTab)
+          continue
+        const prevMode = effectiveTabAttentionMode(prevTab)
+        if (prevMode !== TabAttentionMode.DELEGATED && prevMode !== TabAttentionMode.MUTED)
+          continue
+        if (effectiveTabAttentionMode(nextTab) !== TabAttentionMode.NORMAL)
+          continue
+        const meta = opts.metadata.get(tabId)
+        if (meta?.attentionEvent)
+          toClearLocal.push(tabId)
+        if (meta?.attentionSeq !== undefined && meta.attentionSeq > 0n) {
+          toAck.push({
+            id: tabId,
+            type: nextTab.tabType,
+            workerId: nextTab.workerId || undefined,
+            attentionSeq: meta.attentionSeq,
+            ackSeq: meta.ackSeq,
+          })
+        }
+      }
+      if (toClearLocal.length === 0 && toAck.length === 0)
+        return
+      batch(() => {
+        for (const tabId of toClearLocal)
+          opts.metadata.patch(tabId, { attentionEvent: null })
+        for (const entry of toAck)
+          ackTabPriorAttention(entry, opts.attentionAck)
+      })
+    })
+  })
+}
+
+function separatedParentLinkCount(
   state: NonNullable<ReturnType<NonNullable<ReturnType<typeof getLayoutBridge>>['speculativeState']>>,
   tabId: string,
   targetWorkspaceId: string,
-): { count: number, hasDelegated: boolean } {
+): number {
   const workspaceOf = tabWorkspaces(state)
   const moved = state.tabs[tabId]
   if (!ordinaryTabRecord(moved))
-    return { count: 0, hasDelegated: false }
+    return 0
   let count = 0
-  let hasDelegated = false
   if (moved.parentTabId) {
     const parent = state.tabs[moved.parentTabId]
-    if (ordinaryTabRecord(parent) && workspaceOf(parent.tileId) !== targetWorkspaceId) {
+    if (ordinaryTabRecord(parent) && workspaceOf(parent.tileId) !== targetWorkspaceId)
       count++
-      if (moved.attentionMode === TabAttentionMode.DELEGATED)
-        hasDelegated = true
-    }
   }
   for (const child of Object.values(state.tabs)) {
-    if (ordinaryTabRecord(child) && child.parentTabId === tabId && workspaceOf(child.tileId) !== targetWorkspaceId) {
+    if (ordinaryTabRecord(child) && child.parentTabId === tabId && workspaceOf(child.tileId) !== targetWorkspaceId)
       count++
-      if (child.attentionMode === TabAttentionMode.DELEGATED)
-        hasDelegated = true
-    }
   }
-  return { count, hasDelegated }
+  return count
 }
 
 export function emitMoveTabToWorkspace(
@@ -361,7 +423,6 @@ export function emitMoveTabToWorkspace(
   tileId: string,
   position: string,
   onDetachedLinks?: (count: number) => void,
-  onCommitted?: () => void,
 ): number {
   const bridge = getLayoutBridge()
   if (!bridge)
@@ -370,34 +431,16 @@ export function emitMoveTabToWorkspace(
   const targetWorkspace = state
     ? tabWorkspaces(state)(tileId)
     : undefined
-  const { count: detachedCount, hasDelegated } = state && targetWorkspace
-    ? separatedParentLinks(state, id, targetWorkspace)
-    : { count: 0, hasDelegated: false }
+  const detachedCount = state && targetWorkspace
+    ? separatedParentLinkCount(state, id, targetWorkspace)
+    : 0
   const cmd = makeMoveTabCommand(type, id, tileId, position, true)
-  if (hasDelegated) {
-    // Wait for Hub confirmation before exposing the atomic DELEGATED -> NORMAL
-    // reset in speculative state so a rejected move never triggers premature
-    // auto-ack, historical badge flicker, or destination focus/selection churn.
-    void bridge.submitConfirmed(cmd, { reportRejection: true }).then((result) => {
-      if (result.kind === 'committed' && getLayoutBridge() === bridge) {
-        onCommitted?.()
-        if (detachedCount > 0)
-          onDetachedLinks?.(detachedCount)
-      }
-    })
-    return 1
-  }
-  if (!onDetachedLinks || detachedCount === 0) {
-    const seq = bridge.enqueue(cmd)
-    if (seq > 0)
-      onCommitted?.()
-    return seq
-  }
+  if (!onDetachedLinks || detachedCount === 0)
+    return bridge.enqueue(cmd)
   void bridge.commit(cmd, { reportRejection: true }).then((result) => {
     if (result.kind === 'committed' && getLayoutBridge() === bridge)
       onDetachedLinks(detachedCount)
   })
-  onCommitted?.()
   return 1
 }
 
@@ -415,10 +458,7 @@ export async function setTabParent(tab: Tab, parentId: string): Promise<boolean>
       }),
     },
   })
-  const detachingDelegated = parentId === '' && effectiveTabAttentionMode(tab) === TabAttentionMode.DELEGATED
-  const result = detachingDelegated
-    ? await bridge.submitConfirmed(cmd)
-    : await bridge.commit(cmd)
+  const result = await bridge.commit(cmd)
   return result.kind === 'committed' && getLayoutBridge() === bridge
 }
 

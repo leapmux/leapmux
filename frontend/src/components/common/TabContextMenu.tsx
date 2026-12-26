@@ -200,7 +200,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               <DropdownMenuCheckableItem
                 kind="radio"
                 label="Normal"
-                checked={(props.attentionMode ?? TabAttentionMode.NORMAL) === TabAttentionMode.NORMAL}
+                checked={effectiveTabAttentionMode({ attentionMode: props.attentionMode }) === TabAttentionMode.NORMAL}
                 leading={<Bell size={12} aria-hidden="true" />}
                 data-testid="tab-menu-attention-normal"
                 onSelect={() => setMode()(TabAttentionMode.NORMAL)}
@@ -209,7 +209,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
                 <DropdownMenuCheckableItem
                   kind="radio"
                   label="Delegated to Parent"
-                  checked={props.attentionMode === TabAttentionMode.DELEGATED}
+                  checked={effectiveTabAttentionMode({ attentionMode: props.attentionMode }) === TabAttentionMode.DELEGATED}
                   leading={<CornerUpLeft size={12} aria-hidden="true" />}
                   data-testid="tab-menu-attention-delegated"
                   onSelect={() => setMode()(TabAttentionMode.DELEGATED)}
@@ -218,7 +218,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               <DropdownMenuCheckableItem
                 kind="radio"
                 label="Muted"
-                checked={props.attentionMode === TabAttentionMode.MUTED}
+                checked={effectiveTabAttentionMode({ attentionMode: props.attentionMode }) === TabAttentionMode.MUTED}
                 leading={<BellOff size={12} aria-hidden="true" />}
                 data-testid="tab-menu-attention-muted"
                 onSelect={() => setMode()(TabAttentionMode.MUTED)}

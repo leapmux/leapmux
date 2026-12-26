@@ -86,7 +86,7 @@ LeapMux does not play the sound every time:
 
 - Only the window that you used last plays it. Your other devices stay quiet.
 - LeapMux plays it at most once per minute.
-- A turn in which the agent used no tool makes no sound. A subagent, a delegated tab, or a muted tab makes no sound (see [Tab notifications](/docs/workspace/tabs/#tab-notifications)).
+- A turn in which the agent used no tool makes no sound. A subagent or a muted tab makes no sound. A delegated tab makes no sound on turn end, and rings only when a pending question or approval escalates to you because its parent stops or stays idle (see [Tab notifications](/docs/workspace/tabs/#tab-notifications)).
 
 With **Desktop notifications** on, two things show a notification:
 

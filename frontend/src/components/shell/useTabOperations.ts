@@ -23,7 +23,6 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
-import type { AttentionAckLike } from '~/stores/tabOps'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { equals } from '@bufbuild/protobuf'
@@ -98,7 +97,6 @@ interface UseTabOperationsOpts {
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
   onTabsClosed?: ((workspaceId: string, items: readonly ClosedTabItem[], opts: { showUndoToast: boolean }) => void) | undefined
-  attentionAck?: AttentionAckLike | undefined
 }
 
 /** A Browser tab to open: where its browser runs, and what it opens. */
@@ -621,7 +619,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     busyProbe: opts.busyProbe,
     addClosingTabKey,
     removeClosingTabKey,
-    attentionAck: opts.attentionAck,
   })
 
   const worktreeClose = useWorktreeCloseReview(topologyDeps)

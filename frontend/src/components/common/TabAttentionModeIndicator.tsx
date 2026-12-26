@@ -29,15 +29,16 @@ export interface TabAttentionModeIndicatorProps {
  */
 export const TabAttentionModeIndicator: Component<TabAttentionModeIndicatorProps> = (props) => {
   const details = () => {
-    if (props.mode === TabAttentionMode.MUTED) {
+    const attr = tabAttentionModeAttr(props.mode)
+    if (attr === 'muted') {
       return {
-        attr: 'muted' as const,
+        attr,
         label: 'Notifications muted',
       }
     }
-    if (props.mode === TabAttentionMode.DELEGATED) {
+    if (attr === 'delegated') {
       return {
-        attr: 'delegated' as const,
+        attr,
         label: 'Notifications delegated to parent',
       }
     }

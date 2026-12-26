@@ -1011,7 +1011,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 						}
 						openedCount.Add(1)
 					case "file":
-						creation, cerr := resolveTabCreation(gctx, s.c, id.Generate(), wsID, tileID, "", positionSpec{kind: positionLast})
+						creation, cerr := resolveTabCreation(gctx, s.c, id.Generate(), wsID, tileID, "", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, positionSpec{kind: positionLast})
 						if cerr != nil {
 							failedIdx = item.index
 							return cerr

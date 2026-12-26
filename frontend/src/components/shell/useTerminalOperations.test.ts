@@ -1136,11 +1136,16 @@ describe('useTerminalOperations.handleterminalinput', () => {
     expect(showWarnToastMock.mock.calls[0]?.[0]).toMatch(/close/i)
   })
 
-  it('invokes onDirectInput only on accepted READY PTY input and EXITED Enter restart', async () => {
+  it('invokes onDirectInput only on accepted user READY PTY input and successful EXITED Enter restart', async () => {
     const onDirectInput = vi.fn()
     const ready = setup(TerminalStatus.READY, {}, true, () => false, onDirectInput)
     await ready.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
     expect(onDirectInput).toHaveBeenCalledTimes(1)
+
+    // Non-user xterm query/focus/mouse replies do not trigger onDirectInput.
+    onDirectInput.mockClear()
+    await ready.ops.handleTerminalInput('tid-1', new Uint8Array([0x1B, 0x5B, 0x49]), { fromUser: false })
+    expect(onDirectInput).not.toHaveBeenCalled()
 
     // Offline READY terminal does not fire onDirectInput.
     onDirectInput.mockClear()
@@ -1153,10 +1158,14 @@ describe('useTerminalOperations.handleterminalinput', () => {
     await quake.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
     expect(onDirectInput).not.toHaveBeenCalled()
 
-    // EXITED: swallowed keys and Ctrl+D do not fire onDirectInput; single CR restart does.
+    // EXITED: swallowed keys, non-user CR, Ctrl+D, and failed restart do not fire onDirectInput; successful CR restart does.
     const exited = setup(TerminalStatus.EXITED, {}, true, () => false, onDirectInput)
     await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
     await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x0D]), { fromUser: false })
+    expect(onDirectInput).not.toHaveBeenCalled()
+    restartTerminalMock.mockRejectedValueOnce(new Error('worker offline'))
+    await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x0D]))
     expect(onDirectInput).not.toHaveBeenCalled()
     await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x0D]))
     expect(onDirectInput).toHaveBeenCalledTimes(1)

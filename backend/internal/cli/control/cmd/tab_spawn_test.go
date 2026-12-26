@@ -82,10 +82,14 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		_ = w.SendError(int32(codes.Unavailable), "publication outcome remains unknown")
 		return
 	}
+	attentionMode := creation.GetAttentionMode()
+	if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
 	publication := &leapmuxv1.PublishedTab{
 		Tab: &leapmuxv1.TabIdent{TabType: kind, TabId: creation.GetTabId()}, WorkspaceId: creation.GetPlacement().GetWorkspaceId(),
 		TileId: "root-1", Position: "hub-rank", ParentTabId: creation.GetPlacement().GetParentTabId(),
-		AttentionMode: creation.GetAttentionMode(),
+		AttentionMode: attentionMode,
 	}
 	switch d.invalidReceipt {
 	case "id":
@@ -98,6 +102,8 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		publication.TileId = ""
 	case "position":
 		publication.Position = ""
+	case "attention":
+		publication.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
 	}
 	var response proto.Message
 	switch kind {
@@ -175,7 +181,7 @@ func TestTabCreationCLI_PassesPlacementAndUsesTheWorkerReceipt(t *testing.T) {
 
 func TestTabCreationCLI_RejectsAMismatchedOrIncompleteReceipt(t *testing.T) {
 	for _, transport := range tabOpenTransports {
-		for _, invalid := range []string{"id", "type", "workspace", "tile", "position"} {
+		for _, invalid := range []string{"id", "type", "workspace", "tile", "position", "attention"} {
 			t.Run(transport.name+"/"+invalid, func(t *testing.T) {
 				dispatcher := &creationPublicationDispatcher{invalidReceipt: invalid}
 				hub := &recordingHub{}

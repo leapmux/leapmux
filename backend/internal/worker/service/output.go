@@ -853,6 +853,12 @@ func (h *OutputHandler) ListControlRequests(ctx context.Context, agentID string)
 	return h.controls.list(ctx, h.queries, agentID)
 }
 
+// HasPendingControlRequests reports whether agentID has any pending control
+// request without fetching payloads or sorting rows.
+func (h *OutputHandler) HasPendingControlRequests(ctx context.Context, agentID string) (bool, error) {
+	return h.controls.hasPending(ctx, h.queries, agentID)
+}
+
 // claimControlResponseAnswer reserves one request instance before delivery.
 // A database failure must prevent delivery because the worker cannot establish ownership.
 func (h *OutputHandler) claimControlResponseAnswer(

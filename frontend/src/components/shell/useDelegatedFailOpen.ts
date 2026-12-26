@@ -2,7 +2,7 @@ import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { DelegatedParentDescriptor, DelegatedParentHealth } from '~/lib/attentionPolicy'
 import type { RenderedTab } from '~/lib/layout/project'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
-import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import {
   classifyDelegatedParentHealth,
@@ -10,6 +10,7 @@ import {
   effectiveTabAttentionMode,
 } from '~/lib/attentionPolicy'
 import { monotonicNow } from '~/lib/monotonicNow'
+import { shallowEqualSets } from '~/lib/shallowEqual'
 
 export interface UseDelegatedFailOpenOpts {
   renderedTabs: () => readonly RenderedTab[]
@@ -20,6 +21,7 @@ export interface UseDelegatedFailOpenOpts {
   }
   isWorkerOnline: (workerId: string) => boolean
   isWorkerStreamReady?: ((workerId: string) => boolean) | undefined
+  isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
   now?: () => number
   graceMs?: number
 }
@@ -43,15 +45,7 @@ export interface UseDelegatedFailOpenAlertsOpts {
   onFailOpenActivated: (tabId: string) => void
 }
 
-function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a.size !== b.size)
-    return false
-  for (const id of a) {
-    if (!b.has(id))
-      return false
-  }
-  return true
-}
+const EMPTY_TAB_ID_SET: ReadonlySet<string> = new Set()
 
 /**
  * Acyclic timed fail-open monitor for `DELEGATED` tabs.
@@ -69,16 +63,29 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
   const snapshot = createMemo(() => {
     tick()
     const tabs = opts.renderedTabs()
-    const tabsById = new Map<string, RenderedTab>()
     const delegatedTabs: RenderedTab[] = []
     const referencedParentIds = new Set<string>()
 
     for (const tab of tabs) {
-      tabsById.set(tab.tabId, tab)
-      if (!tab.nativeRootAgentId && effectiveTabAttentionMode(tab) === TabAttentionMode.DELEGATED) {
-        delegatedTabs.push(tab)
-        if (tab.parentTabId)
-          referencedParentIds.add(tab.parentTabId)
+      if (tab.nativeRootAgentId || effectiveTabAttentionMode(tab) !== TabAttentionMode.DELEGATED)
+        continue
+      if (opts.isWorkspaceArchived?.(tab.workspaceId))
+        continue
+      delegatedTabs.push(tab)
+      if (tab.parentTabId)
+        referencedParentIds.add(tab.parentTabId)
+    }
+
+    if (delegatedTabs.length === 0) {
+      graceSinceByParent.clear()
+      return { failOpen: EMPTY_TAB_ID_SET, graceWaiting: EMPTY_TAB_ID_SET, earliestRemaining: null }
+    }
+
+    const tabsById = new Map<string, RenderedTab>()
+    if (referencedParentIds.size > 0) {
+      for (const tab of tabs) {
+        if (referencedParentIds.has(tab.tabId))
+          tabsById.set(tab.tabId, tab)
       }
     }
 
@@ -163,14 +170,14 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
 
   const failOpenTabIds = createMemo<ReadonlySet<string>>(
     () => snapshot().failOpen,
-    new Set<string>(),
-    { equals: sameStringSet },
+    EMPTY_TAB_ID_SET,
+    { equals: shallowEqualSets },
   )
 
   const graceWaitingTabIds = createMemo<ReadonlySet<string>>(
     () => snapshot().graceWaiting,
-    new Set<string>(),
-    { equals: sameStringSet },
+    EMPTY_TAB_ID_SET,
+    { equals: shallowEqualSets },
   )
 
   return {
@@ -184,16 +191,21 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
  * Fires `onFailOpenActivated(tabId)` strictly on post-bootstrap `false -> true`
  * fail-open transitions, suppressing phantom alerts both at 0 ms during bootstrap
  * and after the 5 s grace window for tabs that were already waiting on a
- * `'grace'` parent during bootstrap/reconnect.
+ * `'grace'` parent during bootstrap.
  */
 export function useDelegatedFailOpenAlerts(opts: UseDelegatedFailOpenAlertsOpts): void {
   const prevFailOpen = new Set<string>()
   const bootstrapGraceSuppressed = new Set<string>()
 
   createEffect(() => {
-    const tabs = opts.renderedTabs()
     const failOpen = opts.failOpenTabIds()
     const graceWaiting = opts.graceWaitingTabIds()
+    if (failOpen.size === 0 && graceWaiting.size === 0) {
+      bootstrapGraceSuppressed.clear()
+      prevFailOpen.clear()
+      return
+    }
+    const tabs = opts.renderedTabs()
     const layoutBootstrapped = opts.isLayoutBootstrapped()
     const tabsById = new Map<string, RenderedTab>()
     for (const tab of tabs)
@@ -240,7 +252,7 @@ export function useDelegatedFailOpenAlerts(opts: UseDelegatedFailOpenAlertsOpts)
       if (!prevFailOpen.has(tabId)) {
         prevFailOpen.add(tabId)
         if (!bootstrapGraceSuppressed.has(tabId))
-          opts.onFailOpenActivated(tabId)
+          untrack(() => opts.onFailOpenActivated(tabId))
       }
     }
   })

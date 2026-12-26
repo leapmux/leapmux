@@ -891,4 +891,113 @@ describe('useDelegatedFailOpen', () => {
     vi.advanceTimersByTime(10_000)
     expect(h.onFailOpenActivated).not.toHaveBeenCalled()
   })
+
+  it('excludes archived workspaces from fail-open monitoring and alerts', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT, workspaceId: 'ws-archived' }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          workspaceId: 'ws-archived',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.INACTIVE },
+      })
+      const activity = createAgentActivityStore()
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req-1' }],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: () => true,
+        isWorkspaceArchived: wsId => wsId === 'ws-archived',
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: () => true,
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: () => true,
+        onFailOpenActivated,
+      })
+      return { monitor, onFailOpenActivated }
+    })
+
+    try {
+      expect(h.monitor.failOpenTabIds().size).toBe(0)
+      expect(h.monitor.graceWaitingTabIds().size).toBe(0)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('does not subscribe fail-open alert effect to reactive signals read inside onFailOpenActivated', () => {
+    let dispose!: () => void
+    const [externalSignal, setExternalSignal] = createSignal(0)
+    const onFailOpenActivated = vi.fn(() => {
+      externalSignal()
+    })
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta, setMeta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.ACTIVE },
+      })
+      const activity = createAgentActivityStore()
+      activity.seedPublished('parent', AgentActivityState.WORKING)
+      let renderedTabsReads = 0
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req-1' }],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: () => true,
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: () => {
+          renderedTabsReads++
+          return tabs()
+        },
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: () => true,
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: () => true,
+        onFailOpenActivated,
+      })
+      return { setMeta, getReads: () => renderedTabsReads }
+    })
+
+    try {
+      h.setMeta('parent', { agentStatus: AgentStatus.INACTIVE })
+      expect(onFailOpenActivated).toHaveBeenCalledExactlyOnceWith('child')
+      const readsBefore = h.getReads()
+      setExternalSignal(1)
+      expect(h.getReads()).toBe(readsBefore)
+    }
+    finally {
+      dispose()
+    }
+  })
 })

@@ -411,12 +411,19 @@ describe('MermaidBlock', () => {
 
     // Download SVG button exports a resolved SVG blob.
     const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
-    expect(createUrlSpy).toHaveBeenCalledOnce()
-    expect(anchorClickSpy).toHaveBeenCalledOnce()
-    const blob = createUrlSpy.mock.calls[0]?.[0] as Blob
-    expect(blob.type).toBe('image/svg+xml;charset=utf-8')
-    void revokeUrlSpy
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
+      expect(createUrlSpy).toHaveBeenCalledOnce()
+      expect(anchorClickSpy).toHaveBeenCalledOnce()
+      const blob = createUrlSpy.mock.calls[0]?.[0] as Blob
+      expect(blob.type).toBe('image/svg+xml;charset=utf-8')
+      vi.advanceTimersByTime(1000)
+      expect(revokeUrlSpy).toHaveBeenCalledWith('blob:export-svg')
+    }
+    finally {
+      vi.useRealTimers()
+    }
 
     // Toggle Diagram -> Source -> Diagram via PillGroup with persisted block UI state.
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
@@ -425,11 +432,19 @@ describe('MermaidBlock', () => {
     expect(container.querySelector('[data-mermaid-block] svg')).toBeNull()
 
     // Download SVG while in Source view resolves from cached markup off-screen.
-    fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
-    expect(createUrlSpy).toHaveBeenCalledTimes(2)
-    expect(anchorClickSpy).toHaveBeenCalledTimes(2)
-    const sourceBlob = createUrlSpy.mock.calls[1]?.[0] as Blob
-    expect(sourceBlob.type).toBe('image/svg+xml;charset=utf-8')
+    let sourceBlob: Blob
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
+      expect(createUrlSpy).toHaveBeenCalledTimes(2)
+      expect(anchorClickSpy).toHaveBeenCalledTimes(2)
+      sourceBlob = createUrlSpy.mock.calls[1]?.[0] as Blob
+      expect(sourceBlob.type).toBe('image/svg+xml;charset=utf-8')
+      vi.advanceTimersByTime(1000)
+    }
+    finally {
+      vi.useRealTimers()
+    }
     expect(await sourceBlob.text()).toContain('<svg')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Diagram' }))
@@ -712,23 +727,41 @@ describe('MermaidBlock', () => {
     expect(dialogSvg).not.toBeNull()
     expect(dialogSvg).not.toBe(inlineSvg)
 
-    fireEvent.click(dialog.querySelector('button[aria-label="Download SVG"]')!)
-    expect(downloadSpy).toHaveBeenCalledTimes(1)
-    expect(downloadSpy.mock.calls[0]![0].svgEl).toBe(dialogSvg)
-    expect(blobSpy.blobs).toHaveLength(1)
-    expect(blobSpy.blobs[0]!.type).toBe('image/svg+xml;charset=utf-8')
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(dialog.querySelector('button[aria-label="Download SVG"]')!)
+      expect(downloadSpy).toHaveBeenCalledTimes(1)
+      expect(downloadSpy.mock.calls[0]![0].svgEl).toBe(dialogSvg)
+      expect(blobSpy.blobs).toHaveLength(1)
+      expect(blobSpy.blobs[0]!.type).toBe('image/svg+xml;charset=utf-8')
+      vi.advanceTimersByTime(1000)
+    }
+    finally {
+      vi.useRealTimers()
+    }
     expect(await blobSpy.blobs[0]!.text()).toContain('<svg')
 
     vi.useFakeTimers()
-    fireEvent.click(dialog.querySelector('button[aria-label="Close"]')!)
-    vi.advanceTimersByTime(motion.fast)
-    vi.useRealTimers()
+    try {
+      fireEvent.click(dialog.querySelector('button[aria-label="Close"]')!)
+      vi.advanceTimersByTime(motion.fast)
+    }
+    finally {
+      vi.useRealTimers()
+    }
     expect(screen.queryByTestId('mermaid-expand-dialog')).toBeNull()
 
-    fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
-    expect(downloadSpy).toHaveBeenCalledTimes(2)
-    expect(downloadSpy.mock.calls[1]![0].svgEl).toBe(inlineSvg)
-    expect(blobSpy.blobs).toHaveLength(2)
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
+      expect(downloadSpy).toHaveBeenCalledTimes(2)
+      expect(downloadSpy.mock.calls[1]![0].svgEl).toBe(inlineSvg)
+      expect(blobSpy.blobs).toHaveLength(2)
+      vi.advanceTimersByTime(1000)
+    }
+    finally {
+      vi.useRealTimers()
+    }
     expect(await blobSpy.blobs[1]!.text()).toContain('<svg')
   })
 

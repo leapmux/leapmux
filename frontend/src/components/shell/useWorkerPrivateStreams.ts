@@ -1,4 +1,3 @@
-import type { SetStoreFunction } from 'solid-js/store'
 import type { NotificationToastContent } from '~/components/common/Toast'
 import type { AgentControlRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -24,19 +23,18 @@ import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import type { UsageStore } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
+import type { WorkerStreamDiagnostic, WorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 import { batch, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType as TabTypeEnum } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { clearPerTurnLiveState } from '~/hooks/agentEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
-import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { isKeyPinRejectedError } from '~/lib/channelError'
 import { sameKeys } from '~/lib/sameKeys'
@@ -52,6 +50,7 @@ import { attentionStorageTabKey, attentionTabKindFromProto } from '~/stores/tabA
 import { tabAttentionKey, tabPayloadMetadata } from '~/stores/tabMetadata.store'
 import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 
 type ControlStoreLike = Pick<ReturnType<typeof createControlStore>, 'reconcileAgentControls'> & Partial<Pick<ReturnType<typeof createControlStore>, 'clearProviderRequests'>>
 type ChatStoreLike = ReturnType<typeof createChatStore>
@@ -106,14 +105,11 @@ export interface UseWorkerPrivateStreamsOpts {
   /** Client-local online/offline state for each Worker's private stream. */
   workerOnline?: WorkerOnlineStore
   /**
-   * Optional lifted `[store, setStore]` pair for per-Worker stream diagnostics
-   * so earlier consumers (such as `useDelegatedFailOpen` in `AppShell.tsx`)
-   * read the exact same reactive readiness state without drift.
+   * Optional shared per-Worker stream status store so earlier consumers (such
+   * as `useDelegatedFailOpen` in `AppShell.tsx`) observe the exact same
+   * readiness and initial-bootstrap state.
    */
-  streamStatuses?: [
-    Record<string, WorkerStreamDiagnostic | undefined>,
-    SetStoreFunction<Record<string, WorkerStreamDiagnostic | undefined>>,
-  ]
+  workerStreamStatus?: WorkerStreamStatusStore
   /** Repo-keyed git store receiving pushed `GitRepoStateLevel` updates and reconnect pin releases. */
   repoGit?: Pick<RepoGitStore, 'applyWorkerGitRepo' | 'releaseBranchPinsForWorker'>
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
@@ -173,13 +169,7 @@ export interface WorkerBootstrapAttentionSnapshot {
   confirmedAttention: ReadonlyMap<string, ConfirmedAttentionSeq>
 }
 
-export type WorkerStreamDiagnostic
-  = | 'idle'
-    | 'connecting'
-    | 'ready'
-    | 'stalled'
-    | 'key_pin_rejected'
-    | 'disconnected'
+export type { WorkerStreamDiagnostic }
 
 /**
  * The placed tab `tabId` that `workerId` hosts, or undefined when this client
@@ -240,15 +230,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
   const lastKnownBootIdByWorker = new Map<string, string>()
-  const [streamStatuses, setStreamStatuses] = opts.streamStatuses
-    ?? createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
+  const streamStatusStore = opts.workerStreamStatus ?? createWorkerStreamStatusStore()
   const [persistentDisconnects, setPersistentDisconnects] = createStore<Record<string, boolean | undefined>>({})
   const [reopenVersion, setReopenVersion] = createSignal(0)
 
   const setWorkerStreamStatus = (workerId: string, next: WorkerStreamDiagnostic | undefined) => {
-    if (untrack(() => streamStatuses[workerId]) === next)
-      return
-    setStreamStatuses(workerId, next)
+    streamStatusStore.setStatus(workerId, next)
   }
 
   const setPersistentDisconnect = (workerId: string, next: boolean | undefined) => {
@@ -258,7 +245,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   }
 
   const readWorkerStreamStatus = (workerId: string): WorkerStreamDiagnostic =>
-    streamStatuses[workerId] ?? 'idle'
+    streamStatusStore.status(workerId)
 
   const isWorkerStreamPersistentlyDisconnected = (workerId: string): boolean =>
     Boolean(persistentDisconnects[workerId])
@@ -333,7 +320,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       entry.close()
     privateStreams.clear()
     lastKnownBootIdByWorker.clear()
-    setStreamStatuses(reconcile({}))
+    streamStatusStore.reset()
     setPersistentDisconnects(reconcile({}))
     metaSync.resetAll()
     opts.metadata.flushCachedTitles?.()
@@ -1048,7 +1035,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           const source = evt.sourceTabId
             ? placedTabOnWorker(opts.view, workerId, evt.sourceTabId)
             : undefined
-          if (source !== undefined && effectiveTabAttentionMode(source) === TabAttentionMode.MUTED)
+          if (source !== undefined && !opts.view.attentionPolicyFor(source).allowUserNotification)
             return
           showUserNotification({
             workerId,

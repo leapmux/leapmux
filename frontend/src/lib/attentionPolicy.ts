@@ -1,8 +1,10 @@
 import type { AgentStartupPrompt } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { BaseTab, TabAttentionKind } from '~/stores/tab.types'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 
 /**
  * Continuous grace window (milliseconds) before a live pending control request
@@ -31,8 +33,6 @@ export interface ClassifyDelegatedParentHealthOpts {
 }
 
 export interface TabAttentionPolicyInput {
-  readonly tabType?: TabType | undefined
-  readonly parentTabId?: string | undefined
   readonly nativeRootAgentId?: string | undefined
   readonly parentAgentId?: string | undefined
   readonly attentionMode?: TabAttentionMode | undefined
@@ -44,14 +44,15 @@ export interface TabAttentionSurfacePolicy {
   readonly mode: TabAttentionMode
   readonly isNativeSubagent: boolean
   readonly isFailOpenActive: boolean
+  /** Controls Tier-1 Needs Attention entries and input unread dots. */
   readonly showTier1Action: boolean
+  /** Controls Tier-2 Needs Attention entries and error/exit unread dots. */
   readonly showTier2Error: boolean
+  /** Controls Tier-3 Needs Attention entries and completion/activity unread dots. */
   readonly showTier3Ready: boolean
-  readonly showDotForInput: boolean
-  readonly showDotForError: boolean
-  readonly showDotForReady: boolean
   readonly allowTurnEndSound: boolean
   readonly allowTerminalOsNotification: boolean
+  readonly allowUserNotification: boolean
 }
 
 /**
@@ -123,11 +124,12 @@ export function classifyDelegatedParentHealth(
 }
 
 /**
- * Single source of truth for all four human-facing attention surfaces:
+ * Single source of truth for all five human-facing attention surfaces:
  * 1. Needs Attention queue (`attentionQueue.ts`)
  * 2. Unread dot and collapsed-parent roll-up (`tabView.ts`)
  * 3. Turn-end notification sound (`tabHierarchy.ts` / `useAgentSettled.ts`)
  * 4. Terminal bell / OSC OS notifications (`terminalEvents.ts`)
+ * 5. Explicit `leapmux notify` user notifications (`useWorkerPrivateStreams.ts`)
  */
 export function resolveTabAttentionPolicy(input: TabAttentionPolicyInput): TabAttentionSurfacePolicy {
   const mode = effectiveTabAttentionMode(input)
@@ -141,11 +143,9 @@ export function resolveTabAttentionPolicy(input: TabAttentionPolicyInput): TabAt
       showTier1Action: false,
       showTier2Error: false,
       showTier3Ready: false,
-      showDotForInput: false,
-      showDotForError: false,
-      showDotForReady: false,
       allowTurnEndSound: false,
       allowTerminalOsNotification: false,
+      allowUserNotification: false,
     }
   }
 
@@ -157,11 +157,9 @@ export function resolveTabAttentionPolicy(input: TabAttentionPolicyInput): TabAt
       showTier1Action: true,
       showTier2Error: true,
       showTier3Ready: false,
-      showDotForInput: true,
-      showDotForError: true,
-      showDotForReady: false,
       allowTurnEndSound: false,
       allowTerminalOsNotification: false,
+      allowUserNotification: true,
     }
   }
 
@@ -174,11 +172,9 @@ export function resolveTabAttentionPolicy(input: TabAttentionPolicyInput): TabAt
       showTier1Action: isFailOpenActive,
       showTier2Error: false,
       showTier3Ready: false,
-      showDotForInput: isFailOpenActive,
-      showDotForError: false,
-      showDotForReady: false,
       allowTurnEndSound: false,
       allowTerminalOsNotification: false,
+      allowUserNotification: true,
     }
   }
 
@@ -189,11 +185,57 @@ export function resolveTabAttentionPolicy(input: TabAttentionPolicyInput): TabAt
     showTier1Action: true,
     showTier2Error: true,
     showTier3Ready: true,
-    showDotForInput: true,
-    showDotForError: true,
-    showDotForReady: true,
     allowTurnEndSound: true,
     allowTerminalOsNotification: true,
+    allowUserNotification: true,
+  }
+}
+
+/**
+ * Resolves the surface attention policy directly from a `Tab`-shaped record
+ * plus optional dynamic fail-open / live-control inputs.
+ */
+export function resolveTabAttentionPolicyForTab(
+  tab: Pick<BaseTab, 'nativeRootAgentId' | 'attentionMode'> & { readonly parentAgentId?: string | undefined },
+  opts?: {
+    readonly hasLiveControlRequest?: boolean | undefined
+    readonly parentFailOpen?: boolean | undefined
+    readonly modeOverride?: TabAttentionMode | undefined
+  },
+): TabAttentionSurfacePolicy {
+  return resolveTabAttentionPolicy({
+    nativeRootAgentId: tab.nativeRootAgentId,
+    parentAgentId: tab.parentAgentId,
+    attentionMode: opts?.modeOverride ?? tab.attentionMode,
+    hasLiveControlRequest: opts?.hasLiveControlRequest,
+    parentFailOpen: opts?.parentFailOpen,
+  })
+}
+
+/**
+ * Reports whether a local or synced attention event kind may light a tab's
+ * unread indicator under `policy`.
+ */
+export function allowsAttentionKind(
+  policy: TabAttentionSurfacePolicy,
+  kind: TabAttentionKind | ProtoTabAttentionKind,
+): boolean {
+  switch (kind) {
+    case 'input':
+    case ProtoTabAttentionKind.INPUT:
+      return policy.showTier1Action
+    case 'error':
+    case 'exit':
+    case ProtoTabAttentionKind.ERROR:
+    case ProtoTabAttentionKind.EXIT:
+      return policy.showTier2Error
+    case 'completed':
+    case 'activity':
+    case ProtoTabAttentionKind.COMPLETED:
+    case ProtoTabAttentionKind.ACTIVITY:
+      return policy.showTier3Ready
+    default:
+      return false
   }
 }
 

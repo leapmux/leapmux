@@ -1519,6 +1519,124 @@ func TestTabSetParentDetachResetsDelegated(t *testing.T) {
 	assert.Equal(t, "muted", resMuted["attention_mode"])
 }
 
+type ackRecordingWorker struct {
+	mu    sync.Mutex
+	acked []*leapmuxv1.AckTabAttentionRequest
+}
+
+func (w *ackRecordingWorker) DispatchWith(_ context.Context, _ channel.Caller, r *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	if r.GetMethod() != leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure {
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+r.GetMethod())
+		return
+	}
+	var req leapmuxv1.AckTabAttentionRequest
+	if err := proto.Unmarshal(r.GetPayload(), &req); err != nil {
+		_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+		return
+	}
+	w.mu.Lock()
+	w.acked = append(w.acked, &req)
+	w.mu.Unlock()
+	writeProtoResponse(rw, &leapmuxv1.AckTabAttentionResponse{})
+}
+
+func TestTabSetParentReadsCommittedAttentionModeAndAcksOnDelegatedDetach(t *testing.T) {
+	parent := fullTestID("sp-parent")
+	child := fullTestID("sp-child")
+	concurrentChild := fullTestID("sp-conc")
+	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(child, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(concurrentChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(child).ParentTabId = parent
+	b.tabRecord(child).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+	b.tabRecord(concurrentChild).ParentTabId = parent
+	b.tabRecord(concurrentChild).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+
+	hub := &recordingHub{layout: b.st, canonicalPlacement: true, workers: workerRows("worker-A")}
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		cmd := env.GetCommand().GetSetTabParent()
+		require.NotNil(t, cmd)
+		rec := b.tabRecord(cmd.GetTab().GetTabId())
+		rec.ParentTabId = cmd.GetParentTabId()
+		if cmd.GetTab().GetTabId() == concurrentChild {
+			// Simulate another client muting the tab concurrently before SetTabParent committed.
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
+		} else if cmd.GetParentTabId() == "" && rec.AttentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+		return &leapmuxv1.LayoutCommandResult{}, nil
+	}
+
+	worker := &ackRecordingWorker{}
+	startSpawnIPC(t, hub, worker)
+
+	detached := runControl(t, "tab", "set-parent", "id:"+child, "--top-level").Data(t)
+	assert.Equal(t, "normal", detached["attention_mode"])
+
+	concurrent := runControl(t, "tab", "set-parent", "id:"+concurrentChild, "--top-level").Data(t)
+	assert.Equal(t, "muted", concurrent["attention_mode"], "CLI must report Hub-committed attention_mode, not stale pre-commit snapshot")
+
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	require.Len(t, worker.acked, 1, "only the delegated->normal detach should ack Worker attention")
+	assert.Equal(t, child, worker.acked[0].GetTab().GetTabId())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, worker.acked[0].GetTab().GetTabType())
+}
+
+func TestTabSetAttentionAndMoveAckWorkerAttentionOnPromotion(t *testing.T) {
+	parent := fullTestID("ack-parent")
+	child := fullTestID("ack-child")
+	movedChild := fullTestID("ack-moved")
+	b := newStateBuilder().
+		workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		workspace("ws-2", "root-2").leafNode("root-2", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(child, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(movedChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(child).ParentTabId = parent
+	b.tabRecord(child).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
+	b.tabRecord(movedChild).ParentTabId = parent
+	b.tabRecord(movedChild).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+
+	hub := &recordingHub{
+		layout:             b.st,
+		canonicalPlacement: true,
+		workers:            workerRows("worker-A"),
+		workspaces:         []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}, {Id: "ws-2", Title: "Two"}},
+	}
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		switch cmd := env.GetCommand().GetKind().(type) {
+		case *leapmuxv1.LayoutCommand_SetTabAttentionMode:
+			b.tabRecord(cmd.SetTabAttentionMode.GetTab().GetTabId()).AttentionMode = cmd.SetTabAttentionMode.GetAttentionMode()
+		case *leapmuxv1.LayoutCommand_MoveTab:
+			rec := b.tabRecord(cmd.MoveTab.GetTab().GetTabId())
+			rec.TileId = cmd.MoveTab.GetTargetTileId()
+			rec.ParentTabId = ""
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+		return &leapmuxv1.LayoutCommandResult{}, nil
+	}
+
+	worker := &ackRecordingWorker{}
+	startSpawnIPC(t, hub, worker)
+
+	// Switching NORMAL -> MUTED does not ack.
+	runControl(t, "tab", "set-attention", "id:"+parent, "muted").Data(t)
+	// Switching MUTED -> NORMAL acks Worker attention.
+	runControl(t, "tab", "set-attention", "id:"+child, "normal").Data(t)
+	// Moving a DELEGATED child across workspaces acks Worker attention.
+	runControl(t, "tab", "move", "id:"+movedChild, "--workspace", "id:ws-2").Data(t)
+
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	var ackedIDs []string
+	for _, req := range worker.acked {
+		ackedIDs = append(ackedIDs, req.GetTab().GetTabId())
+	}
+	assert.Equal(t, []string{child, movedChild}, ackedIDs)
+}
+
 func TestTabSetAttention(t *testing.T) {
 	parent := fullTestID("attn-parent")
 	child := fullTestID("attn-child")
