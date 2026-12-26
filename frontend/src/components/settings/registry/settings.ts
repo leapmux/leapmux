@@ -12,6 +12,7 @@ import {
 } from '~/generated/contracts/desktop'
 import { SUPPORTED_EXTERNAL_APP_IDS } from '~/generated/contracts/external-apps'
 import {
+  SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
   SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
   SETTING_KEY_EXPAND_AGENT_THOUGHTS,
   SETTING_KEY_QUAKE_ANIMATION_MS,
@@ -23,6 +24,7 @@ import {
   SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
   SETTING_KEY_TERMINAL_SEE_THROUGH,
+  SETTING_KEY_TRUSTED_LINK_DOMAINS,
 } from '~/generated/contracts/user-settings'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
@@ -856,6 +858,46 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.directoryPickerShowHidden),
+  },
+  {
+    id: 'files.confirmUntrustedLinks',
+    protoKey: SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
+    label: 'Confirm before opening untrusted links',
+    help: 'Ask before opening links whose text does not match the address or that use unencrypted http. Non-http(s) schemes stay blocked.',
+    keywords: [
+      'links',
+      'external',
+      'browser',
+      'untrusted',
+      'confirm',
+      'prompt',
+      'open',
+      'security',
+    ],
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.confirmUntrustedLinks),
+  },
+  {
+    id: 'files.trustedLinkDomains',
+    protoKey: SETTING_KEY_TRUSTED_LINK_DOMAINS,
+    label: 'Trusted link domains',
+    help: 'Open https links to these domains directly without prompting. Wildcards match subdomains only.',
+    keywords: [
+      'links',
+      'external',
+      'browser',
+      'domains',
+      'allowlist',
+      'whitelist',
+      'wildcard',
+      'trusted',
+      'github',
+    ],
+    scope: 'dual',
+    sentinel: 'nullable',
+    hiddenWhen: prefs => neitherTierEnables(prefs.dual.confirmUntrustedLinks),
+    bind: prefs => dualScalar(prefs.dual.trustedLinkDomains),
   },
 
   // --- Usage ---

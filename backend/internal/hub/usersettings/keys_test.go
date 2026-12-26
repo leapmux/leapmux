@@ -413,3 +413,100 @@ func TestDesktopBoolKeysDefaultOff(t *testing.T) {
 func TestTerminalSeeThroughDefaultsOn(t *testing.T) {
 	assert.Equal(t, true, KeyTerminalSeeThrough.Default())
 }
+
+func TestTrustedLinkDomainsValidation(t *testing.T) {
+	assert.Equal(t, true, KeyConfirmUntrustedLinks.Default())
+	assert.Equal(t, contracts.TrustedLinkDefaultDomains, KeyTrustedLinkDomains.Default())
+	require.NoError(t, KeyTrustedLinkDomains.Validate(KeyTrustedLinkDomains.Default()))
+	require.NoError(t, KeyTrustedLinkDomains.Validate([]string{}))
+
+	valid := []string{
+		"github.com",
+		"a.b.example.com",
+		"intranet",
+		"xn--bcher-kva.example",
+		"192.168.1.10",
+		"[::1]",
+		"[2001:db8::1]",
+		"*.github.com",
+		"*.example.co.uk",
+		"*.a.b.example.com",
+	}
+	require.NoError(t, KeyTrustedLinkDomains.Validate(valid))
+
+	invalid := []string{
+		"",
+		" github.com",
+		"github.com ",
+		"GitHub.com",
+		"github.com.",
+		".github.com",
+		"https://github.com",
+		"github.com:443",
+		"github.com/org/repo",
+		"github.com?foo=1",
+		"github.com#frag",
+		"*",
+		"*.com",
+		"*.co.uk",
+		"*.github.io",
+		"*.vercel.app",
+		"*.168.1.1",
+		"*.[::1]",
+		"a.*.example.com",
+		"*foo.example.com",
+		"foo..example.com",
+		"-foo.example.com",
+		"foo-.example.com",
+		"999.999.999.999",
+		"192.168.01.1",
+		"[::1",
+		"::1]",
+		"[0:0:0:0:0:0:0:1]",
+		"[::1%eth0]",
+		"github\x00.com",
+		"github\t.com",
+		"bücher.example",
+		strings.Repeat("a", 64) + ".com",
+		strings.Repeat("a.", 128) + "com",
+	}
+	for _, pattern := range invalid {
+		require.Errorf(t, KeyTrustedLinkDomains.Validate([]string{pattern}), "pattern %q must be rejected", pattern)
+	}
+
+	// normalizeTrustedLinkDomains converts nil slice into an explicit empty slice.
+	assert.Equal(t, []string{}, normalizeTrustedLinkDomains(nil, nil, nil))
+
+	// ApplyPartial refuses JSON null for trusted_link_domains.
+	_, err := Default.ApplyPartial("", contracts.SettingKeyTrustedLinkDomains, []byte(`null`))
+	require.Error(t, err)
+
+	require.ErrorContains(t, KeyTrustedLinkDomains.Validate([]string{"github.com", "github.com"}), "duplicate")
+
+	overCap := make([]string, contracts.MaxTrustedLinkDomains+1)
+	for i := range overCap {
+		overCap[i] = strings.Repeat("a", 3) + string(rune('a'+(i%26))) + "." + strings.Repeat("b", 1+(i/26)) + ".example"
+	}
+	require.ErrorContains(t, KeyTrustedLinkDomains.Validate(overCap), "too many trusted link domains")
+}
+
+func TestTrustedLinkDomainsPartialAndReset(t *testing.T) {
+	// Clearing the list stores an explicit empty array, distinct from unset defaults.
+	blob, err := Default.ApplyPartial("", contracts.SettingKeyTrustedLinkDomains, []byte(`[]`))
+	require.NoError(t, err)
+
+	state, ok := Default.State(blob, contracts.SettingKeyTrustedLinkDomains)
+	require.True(t, ok)
+	assert.True(t, state.Customized)
+	assert.Equal(t, []string{}, state.Value)
+	assert.JSONEq(t, `[]`, string(state.Raw))
+
+	// Resetting removes the stored entry and restores the curated defaults.
+	resetBlob, err := Default.Reset(blob, contracts.SettingKeyTrustedLinkDomains)
+	require.NoError(t, err)
+
+	resetState, ok := Default.State(resetBlob, contracts.SettingKeyTrustedLinkDomains)
+	require.True(t, ok)
+	assert.False(t, resetState.Customized)
+	assert.Equal(t, contracts.TrustedLinkDefaultDomains, resetState.Value)
+}

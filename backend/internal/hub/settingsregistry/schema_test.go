@@ -19,12 +19,13 @@ import (
 // CUSTOM_EDITORS table); a FieldCustom CustomID outside it would render
 // nothing in the preferences dialog.
 var knownCustomEditors = map[string]bool{
-	"keybindings":    true,
-	"terminalTheme":  true,
-	"syntaxTheme":    true,
-	"theme":          true,
-	"networkAccess":  true,
-	"trustedProxies": true,
+	"keybindings":        true,
+	"terminalTheme":      true,
+	"syntaxTheme":        true,
+	"theme":              true,
+	"networkAccess":      true,
+	"trustedProxies":     true,
+	"trustedLinkDomains": true,
 }
 
 // allDescriptors gathers BOTH descriptor sets the settings surface
@@ -93,7 +94,7 @@ func kindMatches(k settings.FieldKind, typ reflect.Type) bool {
 			return k == settings.FieldBytes
 		}
 		if typ.Elem().Kind() == reflect.String {
-			return k == settings.FieldStringList
+			return k == settings.FieldStringList || k == settings.FieldCustom
 		}
 		return k == settings.FieldStringList || k == settings.FieldCustom
 	default:

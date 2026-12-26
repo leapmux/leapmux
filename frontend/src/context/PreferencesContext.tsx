@@ -19,10 +19,16 @@ import {
   TRAY_ON_MINIMIZE_TRAY,
 } from '~/generated/contracts/desktop'
 import {
+  MAX_TRUSTED_LINK_DOMAINS,
+  TRUSTED_LINK_DEFAULT_DOMAINS,
+} from '~/generated/contracts/trusted-links'
+import {
+  SETTING_CONFIRM_UNTRUSTED_LINKS_DEFAULT,
   SETTING_DIFF_VIEW_DEFAULT,
   SETTING_DIFF_VIEW_VALUES,
   SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
   SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT,
+  SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
   SETTING_KEY_DEBUG_LOGGING,
   SETTING_KEY_DIFF_VIEW,
   SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
@@ -46,6 +52,7 @@ import {
   SETTING_KEY_TRAY_ENABLED,
   SETTING_KEY_TRAY_ON_CLOSE,
   SETTING_KEY_TRAY_ON_MINIMIZE,
+  SETTING_KEY_TRUSTED_LINK_DOMAINS,
   SETTING_KEY_TURN_END_SOUND,
   SETTING_KEY_TURN_END_SOUND_VOLUME,
   SETTING_KEY_UI_FONTS,
@@ -86,6 +93,7 @@ import { classifySyncRpcError } from '~/lib/sync/errorClassification'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { getTerminalRendererPreference } from '~/lib/terminal'
 import { applyTheme, DEFAULT_SYNTAX_THEME_VALUE, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
+import { parseTrustedDomainList, validateTrustedDomainPattern } from '~/lib/trustedLinkDomains'
 import { sanitizeName } from '~/lib/validate'
 import { useOptionalAuth } from './AuthContext'
 
@@ -213,6 +221,14 @@ export interface PreferencesState {
   /** Resolved preference for showing hidden files in the directory picker (default on). */
   directoryPickerShowHidden: () => boolean
   setDirectoryPickerShowHidden: (value: boolean) => Promise<void>
+  /** Resolved preference for confirming untrusted external links before opening (default on). */
+  confirmUntrustedLinks: () => boolean
+  setConfirmUntrustedLinks: (value: boolean) => Promise<void>
+  /** Resolved list of canonical domains trusted to open `https:` links without prompting. */
+  trustedLinkDomains: () => string[]
+  setTrustedLinkDomains: (value: string[]) => Promise<void>
+  /** Merge one or more canonical domain patterns into the active trusted-link-domains tier. */
+  addTrustedLinkDomains: (patterns: readonly string[]) => Promise<void>
 
   /**
    * Browser-level desktop notifications (default off): terminal OSC alerts,
@@ -275,6 +291,8 @@ export interface PreferencesState {
     steerOnSend: DualPreference<boolean>
     showComposerStatusBar: DualPreference<boolean>
     directoryPickerShowHidden: DualPreference<boolean>
+    confirmUntrustedLinks: DualPreference<boolean>
+    trustedLinkDomains: DualPreference<string[]>
   }
 
   /** Which account keys carry a stored (customized) value, by proto key. */
@@ -1338,6 +1356,18 @@ export const PreferencesProvider: ParentComponent = (props) => {
       fallback: SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
       parse: parseBoolean,
     }),
+    confirmUntrustedLinks: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
+      browserPrefKey: 'confirmUntrustedLinks',
+      fallback: SETTING_CONFIRM_UNTRUSTED_LINKS_DEFAULT,
+      parse: parseBoolean,
+    }),
+    trustedLinkDomains: createDualSetting<string[]>({
+      protoKey: SETTING_KEY_TRUSTED_LINK_DOMAINS,
+      browserPrefKey: 'trustedLinkDomains',
+      fallback: [...TRUSTED_LINK_DEFAULT_DOMAINS],
+      parse: parseTrustedDomainList,
+    }),
   }
 
   /**
@@ -1361,6 +1391,30 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const setSteerOnSend = (value: boolean) => writeActiveTier(dualSettings.steerOnSend, value)
   const setShowComposerStatusBar = (value: boolean) => writeActiveTier(dualSettings.showComposerStatusBar, value)
   const setDirectoryPickerShowHidden = (value: boolean) => writeActiveTier(dualSettings.directoryPickerShowHidden, value)
+  const setConfirmUntrustedLinks = (value: boolean) => writeActiveTier(dualSettings.confirmUntrustedLinks, value)
+  const setTrustedLinkDomains = (value: string[]) => writeActiveTier(dualSettings.trustedLinkDomains, value)
+  const addTrustedLinkDomains = (patterns: readonly string[]): Promise<void> => {
+    const current = dualSettings.trustedLinkDomains.resolved()
+    const next = [...current]
+    const seen = new Set(current)
+    let added = false
+    for (const pattern of patterns) {
+      if (validateTrustedDomainPattern(pattern) !== null)
+        continue
+      if (seen.has(pattern))
+        continue
+      if (next.length >= MAX_TRUSTED_LINK_DOMAINS) {
+        showWarnToast(`Trusted link domains list is full (max ${MAX_TRUSTED_LINK_DOMAINS}). Remove an entry in Preferences first.`)
+        return Promise.resolve()
+      }
+      seen.add(pattern)
+      next.push(pattern)
+      added = true
+    }
+    if (!added)
+      return Promise.resolve()
+    return writeActiveTier(dualSettings.trustedLinkDomains, next)
+  }
 
   // Keybindings live at the account tier only: an override that follows
   // the person is the whole point, so there is no browser half. Declared
@@ -1579,6 +1633,11 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setPreferredExternalAppId,
       directoryPickerShowHidden: dualSettings.directoryPickerShowHidden.resolved,
       setDirectoryPickerShowHidden,
+      confirmUntrustedLinks: dualSettings.confirmUntrustedLinks.resolved,
+      setConfirmUntrustedLinks,
+      trustedLinkDomains: dualSettings.trustedLinkDomains.resolved,
+      setTrustedLinkDomains,
+      addTrustedLinkDomains,
       desktopNotifications,
       setDesktopNotifications,
       showSidebarUsageStrip,

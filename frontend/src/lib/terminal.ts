@@ -2,7 +2,7 @@ import type { ITheme } from '@xterm/xterm'
 import type { BrowserPreferences, TerminalRendererPreference } from './browserPreferences'
 import type { TerminalImeHandle } from './terminalIme'
 import type { TerminalResizer, TerminalSize } from './terminalResizer'
-import type { UntrustedLinkConfirm } from './untrustedLinks'
+import type { UntrustedLinkConfirm, UntrustedLinkHandler } from './untrustedLinks'
 import type {
   ResolvedThemeMode,
   TerminalThemeMode,
@@ -30,7 +30,7 @@ import { readTerminalLinkLabel } from './terminalLinkLabel'
 import { correctReflow } from './terminalReflow'
 import { createTerminalResizer } from './terminalResizer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
-import { activateUntrustedLink } from './untrustedLinks'
+import { activateUntrustedLink, STRICT_UNTRUSTED_LINK_POLICY } from './untrustedLinks'
 
 const log = createLogger('terminal')
 // A token distinguishes successive loads even when the user returns to an earlier family.
@@ -135,7 +135,7 @@ export interface TerminalInstance {
    * replaced leaves the old prompt unable to render anything, so the newest
    * mount is the only one that can supply a live one.
    */
-  setConfirmLink: (confirm: UntrustedLinkConfirm) => void
+  setConfirmLink: (handler: UntrustedLinkHandler) => void
   /**
    * Moves the terminal to a new size together with its shell. Live output passes
    * through it too. The instance owns it, because a size can still be on its way
@@ -569,7 +569,10 @@ export function createTerminalInstance(
   const fontFamily = opts?.fontFamily || DEFAULT_MONO_FONT_FAMILY
   const fontSize = opts?.fontSize || SETTING_TERMINAL_FONT_SIZE_DEFAULT
 
-  let confirmLink = refuseLinkWithoutPrompt
+  let linkHandler: UntrustedLinkHandler = {
+    confirm: refuseLinkWithoutPrompt,
+    policy: () => STRICT_UNTRUSTED_LINK_POLICY,
+  }
   const terminal = new Terminal({
     cursorBlink: true,
     // The CLI's rendered `terminal read` keeps the same scrollback, so it
@@ -634,7 +637,7 @@ export function createTerminalInstance(
       // would still point at the shell that has since been torn down and
       // replaced, and the click would then wait on a dialog nobody renders.
       activate: (_event, uri, range) => {
-        void activateUntrustedLink(uri, readTerminalLinkLabel(terminal, range), confirmLink)
+        void activateUntrustedLink(uri, readTerminalLinkLabel(terminal, range), linkHandler.confirm, linkHandler.policy())
       },
     },
   })
@@ -687,8 +690,8 @@ export function createTerminalInstance(
     resizer: createTerminalResizer(terminal),
     webglAllowed,
     fontsReady,
-    setConfirmLink(confirm) {
-      confirmLink = confirm
+    setConfirmLink(handler) {
+      linkHandler = handler
     },
     dispose() {
       fontLoadTokens.delete(terminal)

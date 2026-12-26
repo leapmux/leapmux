@@ -73,6 +73,8 @@
     "steerOnSend": { "protoKey": "steer_on_send", "kind": "bool", "default": true },
     "showComposerStatusBar": { "protoKey": "show_composer_status_bar", "kind": "bool", "default": true },
     "directoryPickerShowHidden": { "protoKey": "directory_picker_show_hidden", "kind": "bool", "default": true },
+    "confirmUntrustedLinks": { "protoKey": "confirm_untrusted_links", "kind": "bool", "default": true },
+    "trustedLinkDomains": { "protoKey": "trusted_link_domains", "kind": "opaque" },
 
     "trayOnClose": {
       "protoKey": "tray_on_close",

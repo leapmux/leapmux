@@ -161,6 +161,17 @@ export interface BrowserPreferences {
    */
   directoryPickerShowHidden?: boolean
   /**
+   * Optional device override of the account `confirm_untrusted_links` tier.
+   * Whether clicking an untrusted external link prompts for confirmation. Default on.
+   */
+  confirmUntrustedLinks?: boolean
+  /**
+   * Optional device override of the account `trusted_link_domains` tier.
+   * Canonical exact hosts and strict `*.domain` patterns trusted for `https:` links.
+   * An explicit empty array overrides the account list to empty.
+   */
+  trustedLinkDomains?: string[]
+  /**
    * Whether the ambient Usage quota strip is shown in the left sidebar footer.
    * Default on.
    */

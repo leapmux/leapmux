@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -182,6 +182,8 @@ LeapMux가 암호 문구(passphrase)나 비밀번호를 묻는 대화 상자를 
 | **Preferred application** | 이 기기 | 비어 있음 | 폴더를 열 편집기나 파일 관리자를 정합니다. LeapMux Desktop에만 있습니다. |
 | **Reveal after download** | 이 기기 | 켜짐 | 다운로드한 파일을 파일 관리자에서 보여 줍니다. LeapMux Desktop에만 있습니다. |
 | **Hidden files in directory picker** | 계정 | 켜짐 | 폴더를 선택할 때 이름이 점으로 시작하는 파일을 표시합니다. |
+| **Confirm before opening untrusted links** | 계정 | 켜짐 | 표시 텍스트가 주소와 다르거나 암호화되지 않은 `http` 링크를 열기 전에 확인합니다. `http(s)` 외의 스킴은 계속 차단됩니다. |
+| **Trusted link domains** | 계정 | 주요 개발자 도메인 | 목록에 있는 도메인의 `https` 링크를 확인 없이 바로 엽니다. 와일드카드(`*.example.com`)는 하위 도메인에만 일치합니다. **Reset to Defaults**로 초기 목록을 복원하거나 **Clear List**로 모든 신뢰할 수 없는 링크에서 확인하도록 설정합니다. |
 
 ### 편집기에서 폴더 열기 {#open-a-folder-in-your-editor}
 

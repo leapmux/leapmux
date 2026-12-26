@@ -355,6 +355,29 @@
     ]
   },
   {
+    "key": "confirm_untrusted_links",
+    "category": "files",
+    "title": "Confirm before opening untrusted links",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
+    "key": "trusted_link_domains",
+    "category": "files",
+    "title": "Trusted link domains",
+    "fields": [
+      {
+        "name": "",
+        "kind": "custom",
+        "customId": "trustedLinkDomains"
+      }
+    ]
+  },
+  {
     "key": "keybindings",
     "category": "shortcuts",
     "title": "Keyboard shortcuts",

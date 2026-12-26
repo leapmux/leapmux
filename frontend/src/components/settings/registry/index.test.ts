@@ -325,6 +325,8 @@ describe('createBrowserRows without a loaded account schema', () => {
     expect(ids).not.toContain('chat.steerOnSend')
     expect(ids).not.toContain('chat.showComposerStatusBar')
     expect(ids).not.toContain('files.directoryPickerHiddenFiles')
+    expect(ids).not.toContain('files.confirmUntrustedLinks')
+    expect(ids).not.toContain('files.trustedLinkDomains')
     expect(ids).not.toContain('appearance.theme')
     expect(ids).not.toContain('appearance.uiFontStack')
     expect(ids).not.toContain('shortcuts.keybindings')
@@ -428,6 +430,36 @@ describe('createBrowserRows without a loaded account schema', () => {
     } as unknown as PreferencesState
     const row = descriptorsOf(silent, marked).find(d => d.id === 'notifications.turnEndSoundVolume')
     expect(row?.hidden?.()).toBe(true)
+  })
+
+  it('hides files.trustedLinkDomains only when neither tier confirms untrusted links', () => {
+    const base = makeFakePrefs()
+    const bothOff = {
+      ...base,
+      dual: {
+        ...base.dual,
+        confirmUntrustedLinks: {
+          ...base.dual.confirmUntrustedLinks,
+          resolved: () => false,
+          account: () => false,
+        },
+      },
+    } as unknown as PreferencesState
+    const deviceOffAccountOn = {
+      ...base,
+      dual: {
+        ...base.dual,
+        confirmUntrustedLinks: {
+          ...base.dual.confirmUntrustedLinks,
+          resolved: () => false,
+          account: () => true,
+        },
+      },
+    } as unknown as PreferencesState
+
+    expect(descriptorsOf(base as unknown as PreferencesState).find(d => d.id === 'files.trustedLinkDomains')?.hidden?.()).toBe(false)
+    expect(descriptorsOf(deviceOffAccountOn).find(d => d.id === 'files.trustedLinkDomains')?.hidden?.()).toBe(false)
+    expect(descriptorsOf(bothOff).find(d => d.id === 'files.trustedLinkDomains')?.hidden?.()).toBe(true)
   })
 })
 
@@ -637,6 +669,8 @@ describe('buildBrowserReset', () => {
     expect(fake.dual.steerOnSend.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.showComposerStatusBar.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.directoryPickerShowHidden.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.confirmUntrustedLinks.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.trustedLinkDomains.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.setEnterKeyMode).toHaveBeenCalledWith(null)
     expect(fake.dual.terminalFontSize.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.setTerminalRenderer).toHaveBeenCalledWith(null)

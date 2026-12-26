@@ -70,15 +70,15 @@ describe('terminal link dialog', () => {
     expect(screen.queryByTestId('untrusted-link-shown')).not.toBeInTheDocument()
   })
 
-  it('resolves true on open and false on cancel', () => {
+  it('resolves approved decision on open and false on cancel', () => {
     const onResolve = vi.fn()
     render(() => <UntrustedLinkDialog request={requestOf()} onResolve={onResolve} />)
 
     fireEvent.click(screen.getByTestId('untrusted-link-open'))
-    expect(onResolve).toHaveBeenCalledWith(true)
+    expect(onResolve).toHaveBeenCalledWith({ approved: true })
 
     fireEvent.click(screen.getByTestId('untrusted-link-cancel'))
-    expect(onResolve).toHaveBeenLastCalledWith(false)
+    expect(onResolve).toHaveBeenLastCalledWith({ approved: false })
   })
 
   it('leaves a prose label unarmed: it states no destination to misstate', () => {
@@ -86,7 +86,7 @@ describe('terminal link dialog', () => {
     render(() => <UntrustedLinkDialog request={requestOf()} onResolve={onResolve} />)
 
     fireEvent.click(screen.getByTestId('untrusted-link-open'))
-    expect(onResolve).toHaveBeenCalledWith(true)
+    expect(onResolve).toHaveBeenCalledWith({ approved: true })
   })
 
   it('arms the open button for a plaintext address too', () => {
@@ -106,7 +106,7 @@ describe('terminal link dialog', () => {
     fireEvent.click(screen.getByTestId('untrusted-link-open'))
     expect(onResolve).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('untrusted-link-open'))
-    expect(onResolve).toHaveBeenCalledWith(true)
+    expect(onResolve).toHaveBeenCalledWith({ approved: true })
   })
 
   it('arms the open button for the deceptive case', () => {
@@ -124,6 +124,107 @@ describe('terminal link dialog', () => {
     expect(onResolve).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByTestId('untrusted-link-open'))
-    expect(onResolve).toHaveBeenCalledWith(true)
+    expect(onResolve).toHaveBeenCalledWith({ approved: true })
+  })
+
+  it('offers exact host, parent wildcard, and global disable options for a subdomain https link', () => {
+    const onResolve = vi.fn()
+    render(() => (
+      <UntrustedLinkDialog
+        request={requestOf({ uri: 'https://review.acme.example/pull/472', label: 'PR #472' })}
+        onResolve={onResolve}
+      />
+    ))
+
+    expect(screen.queryByTestId('untrusted-link-remember-scope')).not.toBeInTheDocument()
+
+    // Checking "Don't ask again" defaults to the exact host.
+    fireEvent.click(screen.getByTestId('untrusted-link-remember'))
+    expect(screen.getByTestId('untrusted-link-remember-scope')).toBeInTheDocument()
+    expect(screen.getByTestId('untrusted-link-scope-exact')).toBeChecked()
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).toHaveBeenLastCalledWith({
+      approved: true,
+      trust: { kind: 'domains', patterns: ['review.acme.example'] },
+    })
+
+    // Choosing wildcard emits the strict parent wildcard pattern.
+    fireEvent.click(screen.getByTestId('untrusted-link-scope-wildcard'))
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).toHaveBeenLastCalledWith({
+      approved: true,
+      trust: { kind: 'domains', patterns: ['*.acme.example'] },
+    })
+
+    // Choosing global disable emits disable-all.
+    fireEvent.click(screen.getByTestId('untrusted-link-scope-all'))
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).toHaveBeenLastCalledWith({
+      approved: true,
+      trust: { kind: 'disable-all' },
+    })
+
+    // Cancelling never emits a trust action even while "Don't ask again" is checked.
+    fireEvent.click(screen.getByTestId('untrusted-link-cancel'))
+    expect(onResolve).toHaveBeenLastCalledWith({ approved: false })
+
+    // Unchecking "Don't ask again" reverts Open Link to a one-time approval with no trust action.
+    fireEvent.click(screen.getByTestId('untrusted-link-remember'))
+    expect(screen.queryByTestId('untrusted-link-remember-scope')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).toHaveBeenLastCalledWith({ approved: true })
+  })
+
+  it('adds both apex and wildcard patterns when choosing wildcard on an apex domain', () => {
+    const onResolve = vi.fn()
+    render(() => (
+      <UntrustedLinkDialog
+        request={requestOf({ uri: 'https://acme.example/pull/1', label: 'PR #1' })}
+        onResolve={onResolve}
+      />
+    ))
+
+    fireEvent.click(screen.getByTestId('untrusted-link-remember'))
+    fireEvent.click(screen.getByTestId('untrusted-link-scope-wildcard'))
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).toHaveBeenCalledWith({
+      approved: true,
+      trust: { kind: 'domains', patterns: ['acme.example', '*.acme.example'] },
+    })
+  })
+
+  it('omits wildcard option for IP literals and omits domain options for unencrypted http links', () => {
+    const onResolve = vi.fn()
+    const ipView = render(() => (
+      <UntrustedLinkDialog
+        request={requestOf({ uri: 'https://192.168.1.10/ui', label: 'Dashboard' })}
+        onResolve={onResolve}
+      />
+    ))
+    fireEvent.click(screen.getByTestId('untrusted-link-remember'))
+    expect(screen.getByTestId('untrusted-link-scope-exact')).toBeInTheDocument()
+    expect(screen.queryByTestId('untrusted-link-scope-wildcard')).not.toBeInTheDocument()
+    expect(screen.getByTestId('untrusted-link-scope-all')).toBeInTheDocument()
+    ipView.unmount()
+
+    render(() => (
+      <UntrustedLinkDialog
+        request={requestOf({ uri: 'http://acme.example/plain', label: 'Plain', insecure: true })}
+        onResolve={onResolve}
+      />
+    ))
+    fireEvent.click(screen.getByTestId('untrusted-link-remember'))
+    expect(screen.queryByTestId('untrusted-link-scope-exact')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('untrusted-link-scope-wildcard')).not.toBeInTheDocument()
+    expect(screen.getByTestId('untrusted-link-scope-all')).toBeChecked()
+
+    // Still requires two clicks on the danger ConfirmButton.
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('untrusted-link-open'))
+    expect(onResolve).toHaveBeenCalledWith({
+      approved: true,
+      trust: { kind: 'disable-all' },
+    })
   })
 })

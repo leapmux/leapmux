@@ -149,4 +149,27 @@ describe('interceptUntrustedLinkClicks', () => {
     expect(click(el)).toBe(true)
     expect(confirm).not.toHaveBeenCalled()
   })
+
+  it('leaves clicks on trusted https domains unintercepted so native opening keeps user activation', () => {
+    detach()
+    let policy = { confirm: true, trustedDomains: ['github.com', '*.acme.example'] }
+    detach = interceptUntrustedLinkClicks(root, confirm, () => policy)
+
+    expect(click(anchor('PR #472', 'https://github.com/org/repo/pull/472'))).toBe(true)
+    expect(click(anchor('Review', 'https://a.b.acme.example/pr/1'))).toBe(true)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(openExternalUrl).not.toHaveBeenCalled()
+
+    // Apex is not matched by *.acme.example and still intercepts.
+    expect(click(anchor('Apex', 'https://acme.example/'))).toBe(false)
+
+    // Unencrypted http still intercepts even on a trusted host.
+    expect(click(anchor('Plaintext', 'http://github.com/org/repo'))).toBe(false)
+
+    // Disabling confirmation globally leaves both http and https unintercepted.
+    policy = { confirm: false, trustedDomains: [] }
+    expect(click(anchor('Plaintext', 'http://evil.example/'))).toBe(true)
+    // Non-http(s) schemes stay blocked.
+    expect(click(anchor('Local file', 'file:///etc/passwd'))).toBe(false)
+  })
 })

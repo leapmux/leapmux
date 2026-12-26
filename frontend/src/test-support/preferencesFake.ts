@@ -1,8 +1,11 @@
 import type { DualPreference } from '~/context/PreferencesContext'
 import { vi } from 'vitest'
+import { TRUSTED_LINK_DEFAULT_DOMAINS } from '~/generated/contracts/trusted-links'
 import {
+  SETTING_CONFIRM_UNTRUSTED_LINKS_DEFAULT,
   SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
   SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT,
+  SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
   SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
   SETTING_KEY_EXPAND_AGENT_THOUGHTS,
   SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
@@ -11,6 +14,7 @@ import {
   SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
   SETTING_KEY_TERMINAL_SEE_THROUGH,
+  SETTING_KEY_TRUSTED_LINK_DOMAINS,
   SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
   SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
   SETTING_STEER_ON_SEND_DEFAULT,
@@ -77,6 +81,8 @@ export function makeFakePrefs() {
       steerOnSend: fakeDual(SETTING_KEY_STEER_ON_SEND, SETTING_STEER_ON_SEND_DEFAULT),
       showComposerStatusBar: fakeDual(SETTING_KEY_SHOW_COMPOSER_STATUS_BAR, SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT),
       directoryPickerShowHidden: fakeDual(SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN, SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT),
+      confirmUntrustedLinks: fakeDual(SETTING_KEY_CONFIRM_UNTRUSTED_LINKS, SETTING_CONFIRM_UNTRUSTED_LINKS_DEFAULT),
+      trustedLinkDomains: fakeDual(SETTING_KEY_TRUSTED_LINK_DOMAINS, [...TRUSTED_LINK_DEFAULT_DOMAINS]),
     },
     accountCustomized: () => ({} as Record<string, boolean>),
     resetUserSetting: vi.fn(async () => {}),
@@ -92,6 +98,11 @@ export function makeFakePrefs() {
     setShowComposerStatusBar: vi.fn(),
     setSteerOnSend: vi.fn(),
     setDirectoryPickerShowHidden: vi.fn(),
+    confirmUntrustedLinks: () => SETTING_CONFIRM_UNTRUSTED_LINKS_DEFAULT,
+    setConfirmUntrustedLinks: vi.fn(),
+    trustedLinkDomains: () => [...TRUSTED_LINK_DEFAULT_DOMAINS],
+    setTrustedLinkDomains: vi.fn(),
+    addTrustedLinkDomains: vi.fn(),
     setDesktopNotifications: vi.fn(),
     setShowHiddenMessages: vi.fn(),
     showSidebarUsageStrip: () => true,

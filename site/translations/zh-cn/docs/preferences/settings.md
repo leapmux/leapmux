@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -182,6 +182,8 @@ LeapMux 用于询问密码短语或密码的对话框需要 OpenSSH 8.5 或更�
 | **Preferred application** | 此设备 | 空 | 设置用于打开文件夹的编辑器或文件管理器。仅限 LeapMux Desktop。 |
 | **Reveal after download** | 此设备 | 开启 | 在文件管理器中显示已下载的文件。仅限 LeapMux Desktop。 |
 | **Hidden files in directory picker** | 账户 | 开启 | 在您选择文件夹时，显示名称以点开头的文件。 |
+| **Confirm before opening untrusted links** | 账户 | 开启 | 在打开文本与地址不匹配或使用未加密 `http` 的链接前进行确认。非 `http(s)` 协议仍然会被阻止。 |
+| **Trusted link domains** | 账户 | 常见开发者域名 | 无需确认，直接打开指向列表中域名的 `https` 链接。通配符（`*.example.com`）仅匹配子域名。使用 **Reset to Defaults** 恢复初始列表，或使用 **Clear List** 在打开每个不受信任的链接时都进行确认。 |
 
 ### 在编辑器中打开文件夹 {#open-a-folder-in-your-editor}
 

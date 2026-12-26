@@ -1,6 +1,6 @@
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AllowedDeclaration, AttributeValue, ProjectionControlValue, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
-import type { UntrustedLinkConfirm } from '~/lib/untrustedLinks'
+import type { UntrustedLinkConfirm, UntrustedLinkPolicy } from '~/lib/untrustedLinks'
 import { MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
 import { isAnimationKeyword } from '~/lib/artifactHtmlCss'
 import { BODY_PROJECTION_NODE_ID, classifyArtifactHtmlHref, HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
@@ -8,7 +8,7 @@ import { base64ToUint8Array } from '~/lib/base64'
 import { LOCAL_LINK_ATTRIBUTE, tooltipPathForLocalLink } from '~/lib/localLinks'
 import { composedContains, getSelectionComposedRanges, isShadowRoot } from '~/lib/shadowDomSelection'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
-import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText } from '~/lib/untrustedLinks'
+import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText, STRICT_UNTRUSTED_LINK_POLICY } from '~/lib/untrustedLinks'
 import { inspectArtifactRaster } from './artifactRasterSource'
 
 const namespace = 'http://www.w3.org/2000/svg'
@@ -24,6 +24,7 @@ type InputHandler = (nodeId: string, event: ProjectionEvent, value?: string, che
 
 export interface ArtifactHtmlProjectionOptions {
   confirmExternal?: UntrustedLinkConfirm | undefined
+  readLinkPolicy?: (() => UntrustedLinkPolicy) | undefined
   localLinks?: MarkdownLocalLinkContextValue | undefined
   reducedMotion?: boolean | undefined
   onFragmentNavigation?: (() => void) | undefined
@@ -126,6 +127,7 @@ export function mountArtifactHtmlProjection(
   const localAnchors: Array<{ element: HTMLAnchorElement, href: string, authoredTitle: boolean }> = []
   const urls: string[] = []
   const confirmExternal = options.confirmExternal ?? denyExternalLink
+  const readLinkPolicy = options.readLinkPolicy ?? (() => STRICT_UNTRUSTED_LINK_POLICY)
   let currentLocalLinks = options.localLinks
   const keyframes = new Map(tree.keyframes.map(frame => [frame.name, `${scope}-${frame.name}`]))
   const cssValue = ({ property, value }: AllowedDeclaration) => {
@@ -333,10 +335,11 @@ export function mountArtifactHtmlProjection(
         return
       const uri = anchor.href
       const label = linkLabelFromText(anchor.textContent ?? '')
-      if (classifyUntrustedLink(uri, label).kind === 'open')
+      const policy = readLinkPolicy()
+      if (classifyUntrustedLink(uri, label, policy).kind === 'open')
         return
       event.preventDefault()
-      void activateUntrustedLink(uri, label, confirmExternal)
+      void activateUntrustedLink(uri, label, confirmExternal, policy)
       return
     }
     if (event.type !== 'click' || event.button !== 0 || hasSelectionInSurface(surface))

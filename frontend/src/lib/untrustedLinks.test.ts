@@ -330,3 +330,55 @@ describe('activateUntrustedLink', () => {
     expect(openExternalUrl).not.toHaveBeenCalled()
   })
 })
+
+describe('trusted link policy', () => {
+  const confirm = vi.fn(async () => true)
+
+  beforeEach(() => {
+    openExternalUrl.mockClear()
+    confirm.mockClear()
+  })
+
+  it('opens https links on trusted exact and strict wildcard domains without prompting, including filename labels', () => {
+    const policy = { confirm: true, trustedDomains: ['github.com', '*.acme.example'] }
+
+    expect(classifyUntrustedLink('https://github.com/org/repo/pull/472', placementOf('PR #472'), policy))
+      .toEqual({ kind: 'open' })
+    expect(classifyUntrustedLink('https://github.com/org/repo/blob/main/README.md', placementOf('README.md'), policy))
+      .toEqual({ kind: 'open' })
+    expect(classifyUntrustedLink('https://a.acme.example/pr/1', placementOf('View PR'), policy))
+      .toEqual({ kind: 'open' })
+    expect(classifyUntrustedLink('https://a.b.acme.example/pr/1', placementOf('View PR'), policy))
+      .toEqual({ kind: 'open' })
+
+    // Strict wildcard does not match the apex domain.
+    expect(classifyUntrustedLink('https://acme.example/pr/1', placementOf('View PR'), policy))
+      .toMatchObject({ kind: 'confirm', labelMismatch: true })
+  })
+
+  it('still prompts for unencrypted http links even when the host is in trustedDomains', () => {
+    const policy = { confirm: true, trustedDomains: ['github.com', '*.acme.example'] }
+
+    expect(classifyUntrustedLink('http://github.com/org/repo', placementOf('PR #472'), policy))
+      .toMatchObject({ kind: 'confirm', insecure: true })
+    expect(classifyUntrustedLink('http://a.acme.example/pr/1', placementOf('View PR'), policy))
+      .toMatchObject({ kind: 'confirm', insecure: true })
+  })
+
+  it('opens both https and http links when confirm is false, while still blocking non-http(s) schemes', async () => {
+    const policy = { confirm: false, trustedDomains: [] }
+
+    expect(classifyUntrustedLink('https://evil.example/steal', placementOf('https://good.example'), policy))
+      .toEqual({ kind: 'open' })
+    expect(classifyUntrustedLink('http://evil.example/steal', placementOf('http://evil.example/steal'), policy))
+      .toEqual({ kind: 'open' })
+    expect(classifyUntrustedLink('file:///etc/passwd', placementOf('passwords'), policy))
+      .toEqual({ kind: 'block' })
+    expect(classifyUntrustedLink('javascript:alert(1)', placementOf('run'), policy))
+      .toEqual({ kind: 'block' })
+
+    await activateUntrustedLink('https://evil.example/steal', placementOf('Click here'), confirm, policy)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(openExternalUrl).toHaveBeenCalledWith('https://evil.example/steal')
+  })
+})

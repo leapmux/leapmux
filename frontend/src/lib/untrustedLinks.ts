@@ -1,5 +1,6 @@
 import { openExternalUrl } from '~/api/platformBridge'
 import { createLogger } from './logger'
+import { isTrustedLinkHost } from './trustedLinkDomains'
 
 const log = createLogger('untrustedLinks')
 
@@ -117,6 +118,26 @@ export interface UntrustedLinkConfirmRequest extends UntrustedLinkRisk {
 /** Asks the user whether to open a link. Resolves false to refuse it. */
 export type UntrustedLinkConfirm = (request: UntrustedLinkConfirmRequest) => Promise<boolean>
 
+/** Live user preference policy governing which external links bypass prompts. */
+export interface UntrustedLinkPolicy {
+  /** When false, all http(s) links open without prompting. Non-http(s) stay blocked. */
+  readonly confirm: boolean
+  /** Canonical exact hosts and strict `*.domain` patterns trusted for `https:` links. */
+  readonly trustedDomains: readonly string[]
+}
+
+/** Fail-closed policy used outside AppShell or when a caller supplies no policy. */
+export const STRICT_UNTRUSTED_LINK_POLICY: UntrustedLinkPolicy = {
+  confirm: true,
+  trustedDomains: [],
+}
+
+/** Combined confirmation prompt and live policy accessor shared across all link surfaces. */
+export interface UntrustedLinkHandler {
+  readonly confirm: UntrustedLinkConfirm
+  readonly policy: () => UntrustedLinkPolicy
+}
+
 /**
  * The placement of a label that sits on one line and nothing else -- every
  * label outside a terminal.
@@ -223,8 +244,12 @@ function misleadingLabelAt(placement: UntrustedLinkLabel, uri: string): string |
   return null
 }
 
-/** Decide what a click on `uri` may do, given the text the terminal shows for it. */
-export function classifyUntrustedLink(uri: string, placement: UntrustedLinkLabel | null): UntrustedLinkAction {
+/** Decide what a click on `uri` may do, given the text shown for it and the active link policy. */
+export function classifyUntrustedLink(
+  uri: string,
+  placement: UntrustedLinkLabel | null,
+  policy: UntrustedLinkPolicy = STRICT_UNTRUSTED_LINK_POLICY,
+): UntrustedLinkAction {
   let parsed: URL
   try {
     parsed = new URL(uri)
@@ -234,6 +259,12 @@ export function classifyUntrustedLink(uri: string, placement: UntrustedLinkLabel
   }
   if (!ALLOWED_LINK_PROTOCOLS.includes(parsed.protocol))
     return { kind: 'block' }
+
+  if (!policy.confirm)
+    return { kind: 'open' }
+
+  if (parsed.protocol === 'https:' && isTrustedLinkHost(parsed.hostname, policy.trustedDomains))
+    return { kind: 'open' }
 
   const insecure = parsed.protocol === 'http:' && !isLoopbackHost(parsed)
   // A missing placement means the row scrolled out of the buffer, so the label
@@ -265,8 +296,9 @@ export async function activateUntrustedLink(
   uri: string,
   placement: UntrustedLinkLabel | null,
   confirm: UntrustedLinkConfirm,
+  policy: UntrustedLinkPolicy = STRICT_UNTRUSTED_LINK_POLICY,
 ): Promise<void> {
-  const action = classifyUntrustedLink(uri, placement)
+  const action = classifyUntrustedLink(uri, placement, policy)
   if (action.kind === 'block') {
     log.debug('refused a terminal link outside the allowed schemes', { uri })
     return

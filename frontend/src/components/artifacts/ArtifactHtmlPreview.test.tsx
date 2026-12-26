@@ -569,8 +569,9 @@ describe('ArtifactHtmlPreview', () => {
       </nav>
       <section id="details">Details body</section>
     `
+    const linkPolicy = { confirm: true, trustedDomains: [] as string[] }
     render(() => (
-      <UntrustedLinkConfirmProvider value={confirmLink}>
+      <UntrustedLinkConfirmProvider value={{ confirm: confirmLink, policy: () => linkPolicy }}>
         <MarkdownLocalLinkProvider value={{
           workerId: 'w-1',
           baseDir: '/repo',
@@ -654,8 +655,9 @@ describe('ArtifactHtmlPreview', () => {
       <a id="custom-tip" href="./README.md" title="Project README">README</a>
       <a id="missing-frag" href="#does-not-exist">Missing</a>
     `
+    let linkPolicy = { confirm: true, trustedDomains: [] as string[] }
     render(() => (
-      <UntrustedLinkConfirmProvider value={confirmLink}>
+      <UntrustedLinkConfirmProvider value={{ confirm: confirmLink, policy: () => linkPolicy }}>
         <MarkdownLocalLinkProvider value={{
           get workerId() { return workerId() },
           baseDir: '/repo',
@@ -696,6 +698,17 @@ describe('ArtifactHtmlPreview', () => {
     prePrevented.preventDefault()
     deceptive.dispatchEvent(prePrevented)
     await Promise.resolve()
+    expect(confirmLink).toHaveBeenCalledOnce()
+
+    // Trusted domain in policy leaves the click unintercepted with no prompt.
+    linkPolicy = { confirm: true, trustedDomains: ['evil.test'] }
+    let trustedPrevented: boolean | undefined
+    previewRoot().addEventListener('click', (event) => {
+      trustedPrevented = event.defaultPrevented
+      event.preventDefault()
+    }, { once: true })
+    deceptive.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    expect(trustedPrevented).toBe(false)
     expect(confirmLink).toHaveBeenCalledOnce()
 
     // Reactive local-link activation preserves authored title and updates role/tabindex without restarting worker.

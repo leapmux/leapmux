@@ -30,6 +30,7 @@ export const CUSTOM_EDITOR_IDS = [
   'keyPins',
   'networkAccess',
   'trustedProxies',
+  'trustedLinkDomains',
   'theme',
   'terminalTheme',
   'syntaxTheme',

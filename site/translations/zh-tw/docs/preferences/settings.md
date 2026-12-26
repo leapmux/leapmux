@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
+source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -182,6 +182,8 @@ LeapMux 要求輸入密碼片語或密碼的對話方塊需要 OpenSSH 8.5 或�
 | **Preferred application** | 此裝置 | 空白 | 設定用來開啟資料夾的編輯器或檔案管理程式。僅限 LeapMux Desktop。 |
 | **Reveal after download** | 此裝置 | 開啟 | 在檔案管理程式中顯示已下載的檔案。僅限 LeapMux Desktop。 |
 | **Hidden files in directory picker** | 帳號 | 開啟 | 在您選擇資料夾時，顯示以點開頭的檔案。 |
+| **Confirm before opening untrusted links** | 帳號 | 開啟 | 開啟文字與位址不符或使用未加密 `http` 的連結前先詢問確認。非 `http(s)` 配置會維持封鎖。 |
+| **Trusted link domains** | 帳號 | 常見開發者網域 | 不詢問確認，直接開啟指向清單中網域的 `https` 連結。萬用字元（`*.example.com`）僅符合子網域。使用 **Reset to Defaults** 還原初始清單，或使用 **Clear List** 在開啟每個不受信任的連結時都詢問確認。 |
 
 ### 在編輯器中開啟資料夾 {#open-a-folder-in-your-editor}
 

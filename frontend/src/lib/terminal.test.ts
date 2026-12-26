@@ -1412,10 +1412,14 @@ describe('createTerminalInstance link handling', () => {
   })
 
   /** An instance whose buffer already holds `text` on its first row. */
-  async function instanceShowing(text: string, confirmLink?: (request: UntrustedLinkConfirmRequest) => Promise<boolean>) {
+  async function instanceShowing(
+    text: string,
+    confirmLink?: (request: UntrustedLinkConfirmRequest) => Promise<boolean>,
+    policy: () => { readonly confirm: boolean, readonly trustedDomains: readonly string[] } = () => ({ confirm: true, trustedDomains: [] }),
+  ) {
     const instance = createTerminalInstance()
     if (confirmLink)
-      instance.setConfirmLink(confirmLink)
+      instance.setConfirmLink({ confirm: confirmLink, policy })
     await new Promise<void>(resolve => instance.terminal.write(text, resolve))
     return instance
   }
@@ -1467,7 +1471,7 @@ describe('createTerminalInstance link handling', () => {
     const stale = vi.fn(async () => true)
     const live = vi.fn(async () => true)
     const instance = await instanceShowing('Click here', stale)
-    instance.setConfirmLink(live)
+    instance.setConfirmLink({ confirm: live, policy: () => ({ confirm: true, trustedDomains: [] }) })
 
     instance.terminal.options.linkHandler?.activate(new MouseEvent('click'), 'https://evil.example/', linkRange(1, 10))
     await flush()
@@ -1483,6 +1487,21 @@ describe('createTerminalInstance link handling', () => {
     await flush()
 
     expect(openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  it('opens a mismatched https terminal link without prompting when its domain is trusted', async () => {
+    const confirmLink = vi.fn(async () => true)
+    const instance = await instanceShowing(
+      'PR #472',
+      confirmLink,
+      () => ({ confirm: true, trustedDomains: ['github.com'] }),
+    )
+
+    instance.terminal.options.linkHandler?.activate(new MouseEvent('click'), 'https://github.com/org/repo/pull/472', linkRange(1, 7))
+    await flush()
+
+    expect(confirmLink).not.toHaveBeenCalled()
+    expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/org/repo/pull/472')
   })
 
   it('clears sticky alt-screen, mouse, bracketed-paste, and Kitty keyboard modes without erasing normal scrollback', async () => {

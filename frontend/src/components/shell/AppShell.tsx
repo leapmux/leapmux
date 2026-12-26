@@ -18,8 +18,9 @@ import type { BranchRef, PendingReason } from '~/components/workspace/workspaceT
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
-import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
+import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { UntrustedLinkHandler } from '~/lib/untrustedLinks'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
@@ -522,7 +523,22 @@ export const AppShell: Component = () => {
   // a program printed into a terminal, and an anchor an agent wrote into
   // markdown. Both carry the same risk -- text that states one address over a
   // link that opens another -- so both must answer it the same way.
-  const confirmLink = createLinkConfirm(confirmLinkDialog)
+  const applyLinkTrust = (trust: UntrustedLinkTrustAction) => {
+    if (trust.kind === 'disable-all') {
+      void preferences.setConfirmUntrustedLinks(false)
+      return
+    }
+    void preferences.addTrustedLinkDomains(trust.patterns)
+  }
+  const confirmLink = createLinkConfirm(confirmLinkDialog, applyLinkTrust)
+  const readLinkPolicy = () => ({
+    confirm: preferences.confirmUntrustedLinks(),
+    trustedDomains: preferences.trustedLinkDomains(),
+  })
+  const untrustedLinkHandler: UntrustedLinkHandler = {
+    confirm: confirmLink,
+    policy: readLinkPolicy,
+  }
   // The session-goal editor. Carries the agent it acts on and the objective to
   // start from, so REPLACE opens with the current text rather than an empty box.
   const setGoalDialog = createDialogState<SetGoalState>()
@@ -559,7 +575,7 @@ export const AppShell: Component = () => {
   // open with no prompt at all. The listener runs in the CAPTURE phase and
   // stops nothing that the policy would open anyway -- see
   // `interceptUntrustedLinkClicks`.
-  onMount(() => onCleanup(interceptUntrustedLinkClicks(document.body, confirmLink)))
+  onMount(() => onCleanup(interceptUntrustedLinkClicks(document.body, confirmLink, readLinkPolicy)))
 
   // Publish `--vvh` / `--vv-shift` (the visible region's size and place) for
   // the mobile layout, and report whether the soft keyboard is up. No-op on a
@@ -3572,7 +3588,7 @@ export const AppShell: Component = () => {
         <WorkerRegistryProvider registry={workerSection.registry}>
           <TunnelProvider store={workerSection.tunnelStore}>
             <TabTunnelProvider actions={tabTunnelActions}>
-              <UntrustedLinkConfirmProvider value={confirmLink}>
+              <UntrustedLinkConfirmProvider value={untrustedLinkHandler}>
                 <DesktopResetRecovery />
                 {/*
           Workspace selection lives inside the shell. When there is no valid

@@ -121,7 +121,8 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         `${identity}-${generation}`,
         (id, event, input, checked) => client?.input(id, event, input, checked),
         {
-          confirmExternal: confirmLink,
+          confirmExternal: confirmLink.confirm,
+          readLinkPolicy: confirmLink.policy,
           localLinks: untrack(() => localLinks),
           reducedMotion: isReducedMotion(),
           onFragmentNavigation: () => props.onFragmentNavigation?.(),
