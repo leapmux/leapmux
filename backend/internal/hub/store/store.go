@@ -439,6 +439,7 @@ type LayoutStore interface {
 	DetachTabsByParentIDs(ctx context.Context, p DetachTabsByParentIDsParams) (int64, error)
 	UpdateTabPresentation(ctx context.Context, p UpdateTabPresentationParams) error
 	UpdateTabAttentionMode(ctx context.Context, p UpdateTabAttentionModeParams) error
+	UpdateTabPinned(ctx context.Context, p UpdateTabPinnedParams) error
 	DeleteTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) error
 	DeleteTabsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
 

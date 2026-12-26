@@ -146,6 +146,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
     git.diffStats.untracked,
     t.tileId ?? '',
     t.position ?? '',
+    t.pinned ? '1' : '0',
   ].join('\0')
 }
 
@@ -1009,8 +1010,10 @@ export function buildTree(
   if (viewerNodes.length > 0) {
     const orderedViewerNodes = viewerNodes.length > 1
       ? [
-          ...viewerNodes.filter(n => n.tab.type === TabType.ARTIFACTS),
-          ...viewerNodes.filter(n => n.tab.type !== TabType.ARTIFACTS),
+          ...viewerNodes.filter(n => Boolean(n.tab.pinned) && n.tab.type === TabType.ARTIFACTS),
+          ...viewerNodes.filter(n => Boolean(n.tab.pinned) && n.tab.type !== TabType.ARTIFACTS),
+          ...viewerNodes.filter(n => !n.tab.pinned && n.tab.type === TabType.ARTIFACTS),
+          ...viewerNodes.filter(n => !n.tab.pinned && n.tab.type !== TabType.ARTIFACTS),
         ]
       : viewerNodes
     viewerPlaces.push({
@@ -1054,8 +1057,8 @@ export function buildTree(
 }
 
 /**
- * Order tabs by their visual position in the workspace: tile index (top-left
- * first), then LexoRank `position`, then `id`.
+ * Order tabs by pinned state first, then visual position in the workspace:
+ * tile index (top-left first), then LexoRank `position`, then `id`.
  */
 function sortTabs(tabs: Tab[], tileIndex: Map<string, number>): Tab[] {
   const rank = (tileId: string | undefined): number => {
@@ -1067,6 +1070,9 @@ function sortTabs(tabs: Tab[], tileIndex: Map<string, number>): Tab[] {
       : idx
   }
   return tabs.toSorted((a, b) => {
+    const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    if (pinDiff !== 0)
+      return pinDiff
     const ra = rank(a.tileId)
     const rb = rank(b.tileId)
     if (ra !== rb)

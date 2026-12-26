@@ -149,5 +149,6 @@ func layoutTabToWorkspaceTabProto(row *store.LayoutTab) *leapmuxv1.WorkspaceTab 
 		WorkspaceId:   row.WorkspaceID,
 		ParentTabId:   row.ParentTabID,
 		AttentionMode: row.AttentionMode,
+		Pinned:        row.Pinned,
 	}
 }

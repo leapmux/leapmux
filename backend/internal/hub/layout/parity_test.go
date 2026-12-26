@@ -120,6 +120,14 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 				}))
 			}
 			for _, tab := range initial.GetTabs() {
+				if tab.GetNativeRootAgentId() != "" {
+					require.NoError(t, st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+						UserID:      owner,
+						TabID:       tab.GetTab().GetTabId(),
+						WorkerID:    tab.GetWorkerId(),
+						RootAgentID: tab.GetNativeRootAgentId(),
+					}))
+				}
 				require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 					UserID:           owner,
 					TabID:            tab.GetTab().GetTabId(),
@@ -136,6 +144,7 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 					FileDiffBase:     tab.FileDiffBase,
 					ArtifactViewMode: tab.ArtifactViewMode,
 					AttentionMode:    tab.GetAttentionMode(),
+					Pinned:           tab.GetPinned(),
 				}))
 				if tab.GetNativeRootAgentId() != "" {
 					require.NoError(t, st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{

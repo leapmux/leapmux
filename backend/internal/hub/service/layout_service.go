@@ -152,6 +152,9 @@ func (s *LayoutService) CloseArtifactViewer(
 		if errors.Is(err, layout.ErrArtifactViewerDenied) {
 			return nil, wrappedConnectError(connect.CodePermissionDenied, err)
 		}
+		if errors.Is(err, layout.ErrTabPinned) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "tab is pinned; unpin it before closing")
+		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	return &leapmuxv1.CloseArtifactViewerResponse{}, nil

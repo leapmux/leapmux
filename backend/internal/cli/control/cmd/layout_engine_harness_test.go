@@ -222,6 +222,7 @@ func validateCommandsAgainstSnapshot(t *testing.T, state *leapmuxv1.LayoutStateS
 			FileViewMode:     fileViewMode,
 			FileDiffBase:     tab.FileDiffBase,
 			ArtifactViewMode: artifactViewMode,
+			Pinned:           tab.GetPinned(),
 			UpdatedRev:       1,
 		}))
 		if rootID := tab.GetNativeRootAgentId(); rootID != "" {

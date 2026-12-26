@@ -397,6 +397,7 @@ type LayoutTab struct {
 	FileDiffBase      *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode  *leapmuxv1.TabArtifactViewMode
 	AttentionMode     leapmuxv1.TabAttentionMode
+	Pinned            bool
 }
 
 // OwnedTab pairs a LayoutTab with its workspace's derived archive state for
@@ -1160,6 +1161,7 @@ type UpsertLayoutTabParams struct {
 	FileDiffBase     *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
 	AttentionMode    leapmuxv1.TabAttentionMode
+	Pinned           bool
 }
 
 type RepointTabTileParams struct {
@@ -1209,6 +1211,13 @@ type UpdateTabAttentionModeParams struct {
 	UpdatedRev    uint64
 }
 
+type UpdateTabPinnedParams struct {
+	UserID     userid.UserID
+	TabID      string
+	Pinned     bool
+	Position   string
+	UpdatedRev uint64
+}
 type ListLayoutTabsByIDPrefixParams struct {
 	UserID       userid.UserID
 	WorkspaceIDs []string // Optional: empty searches all non-deleted workspaces owned by UserID.

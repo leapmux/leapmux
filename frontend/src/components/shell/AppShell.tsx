@@ -2874,6 +2874,7 @@ export const AppShell: Component = () => {
   onCleanup(restart.reset)
   const sharedTabActions = {
     restartAction: restart.actionFor,
+    onTogglePin: tabOps.handleTogglePin,
     onNewWithSameSettings: (tab) => {
       if (!isWorkspaceMutatableById(tab.workspaceId) || tabOps.closingTabKeys().has(tabKey(tab)))
         return

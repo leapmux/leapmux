@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 
 	"connectrpc.com/connect/v2"
@@ -50,6 +51,43 @@ func tabIdentities(tabs []layoutTabRef) []*leapmuxv1.TabIdent {
 		ids = append(ids, identForTab(ref))
 	}
 	return ids
+}
+
+// checkNoPinnedTabs fails fast with cli.CodeConflict when any tab in tabs, or
+// any live native subagent view rooted on an ordinary tab in tabs, is pinned.
+func checkNoPinnedTabs(state *layoutSnapshot, tabs []layoutTabRef) error {
+	if state == nil || len(tabs) == 0 {
+		return nil
+	}
+	closingIDs := make(map[string]bool, len(tabs))
+	pinnedSet := make(map[string]struct{})
+	for _, ref := range tabs {
+		closingIDs[ref.TabID] = true
+		if row := state.Tabs[ref.TabID]; row != nil && row.GetPinned() {
+			pinnedSet[ref.TabID] = struct{}{}
+		}
+	}
+	for id, row := range state.Tabs {
+		if row == nil || !row.GetPinned() {
+			continue
+		}
+		rootID := row.GetNativeRootAgentId()
+		if rootID != "" && closingIDs[rootID] {
+			pinnedSet[id] = struct{}{}
+		}
+	}
+	if len(pinnedSet) == 0 {
+		return nil
+	}
+	pinnedIDs := make([]string, 0, len(pinnedSet))
+	for id := range pinnedSet {
+		pinnedIDs = append(pinnedIDs, id)
+	}
+	slices.Sort(pinnedIDs)
+	if len(pinnedIDs) == 1 {
+		return cli.Newf(cli.CodeConflict, "cannot close pinned tab %s; unpin it first with \"leapmux tab unpin %s\"", pinnedIDs[0], pinnedIDs[0])
+	}
+	return cli.Newf(cli.CodeConflict, "cannot close %d pinned tabs (%s); unpin them first with \"leapmux tab unpin <tab>\"", len(pinnedIDs), strings.Join(pinnedIDs, ", "))
 }
 
 // freezeTabClose expands selected tabs to include all ordinary descendants and
@@ -251,6 +289,9 @@ func closeLostWorkerTab(s *session, lc *layoutCall, target tabTarget) (*tabClose
 	if !ordinaryTabRecord(record) || workerID == "" || workerID != target.WorkerID {
 		return nil, cli.Usagef("--layout-only requires a stale tab with a deregistered Worker")
 	}
+	if err := checkNoPinnedTabs(lc.bs.State, []layoutTabRef{refForTab(record)}); err != nil {
+		return nil, err
+	}
 	err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
 		&leapmuxv1.GetWorkerRequest{WorkerId: workerID}, &leapmuxv1.GetWorkerResponse{})
 	switch {
@@ -292,6 +333,9 @@ func closeNativeTranscript(s *session, lc *layoutCall, target tabTarget) (*tabCl
 	refs = append(refs, layoutTabRef{TabType: target.Type, TabID: target.ID})
 	for _, id := range descendants {
 		refs = append(refs, layoutTabRef{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: id})
+	}
+	if err := checkNoPinnedTabs(lc.bs.State, refs); err != nil {
+		return nil, err
 	}
 	cmd := cmdCloseTabs(&leapmuxv1.CloseTabsCommand{
 		Tabs: tabIdentities(refs),

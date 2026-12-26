@@ -4,6 +4,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/cli"
 )
 
 // TestIsGridCell pins the `tile close` rejection check for grid
@@ -45,4 +49,32 @@ func TestIsGridCell(t *testing.T) {
 		assert.Equal(t, c.wantOK, ok, "isGridCell(%q) ok: %s", c.nodeID, c.why)
 		assert.Equal(t, c.wantGridID, got, "isGridCell(%q) gridID: %s", c.nodeID, c.why)
 	}
+}
+
+func TestTileRemoveGrid_PinnedTabsBlockCloseAndAllowMove(t *testing.T) {
+	state := newStateBuilder().
+		workspace("ws-1", "grid-1").
+		gridNode("grid-1", "", "").
+		leafNode("cell-00", "grid-1", "0,0").
+		leafNode("cell-01", "grid-1", "0,1").
+		tabOnWorker("grid-pinned", "cell-00", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		st
+	state.Tabs[0].Pinned = true
+
+	worker := &recordingBusyWorker{}
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+	startCustomSpawnIPC(t, hub, worker)
+
+	f := runControl(t, "tile", "remove-grid", "id:grid-1", "--with-tabs", "close").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "grid-pinned")
+	assert.Empty(t, hub.submitted)
+	assert.Empty(t, worker.queriedAgents)
+
+	data := runControl(t, "tile", "remove-grid", "id:grid-1", "--with-tabs", "move").Data(t)
+	assert.Equal(t, float64(1), data["tabs_moved"])
+	require.Len(t, hub.submitted, 1)
+	next := validateCommandsAgainstSnapshot(t, state, hub.submitted[0])
+	require.NotNil(t, next.Tabs["grid-pinned"])
+	assert.True(t, next.Tabs["grid-pinned"].GetPinned())
+	assert.Equal(t, "grid-1", next.Tabs["grid-pinned"].GetTileId())
 }

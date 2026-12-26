@@ -38,6 +38,8 @@ export function layoutRejectionLabel(reason: unknown, fallback = 'The Hub reject
         return 'Close or move tabs out of the floating window before moving it to another workspace.'
       case LayoutCommandRejectionReason.DUPLICATE_ID:
         return 'A layout item with that ID already exists.'
+      case LayoutCommandRejectionReason.TAB_PINNED:
+        return 'Unpin pinned tabs before closing them.'
       default:
         return reason.message || fallback
     }

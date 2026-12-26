@@ -5,6 +5,7 @@ import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import { createSignal, Show } from 'solid-js'
+import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { SubMenu } from '~/components/common/SubMenu'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -29,6 +30,10 @@ export interface TabPopAction {
 
 export interface TabContextMenuProps extends ContextMenuTargetProps {
   'trigger'?: DropdownMenuProps['trigger']
+  /** Whether the tab is currently pinned. */
+  'pinned'?: boolean
+  /** Toggle pinned state on the tab. Omit to hide Pin Tab / Unpin Tab. */
+  'onTogglePin'?: () => void
   /** Reveal this tab in the sidebar without selecting it. */
   'onLocate'?: () => void
   /** Start the inline rename. Omit to hide the item. */
@@ -52,6 +57,8 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'canReopenClosedTab'?: boolean
   /** Close the tab. Omit to hide the item -- a tab the surface refuses to close has no Close. */
   'onClose'?: () => void
+  /** Reason the Close item is disabled (for example, a pinned tab). Renders a disabled Close item with a tooltip. */
+  'closeDisabledReason'?: string
   /** A close is already in flight. The item stays visible, so the row's menu does not reshape mid-click. */
   'isClosing'?: boolean
   'pop'?: TabPopAction
@@ -68,7 +75,14 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
     actions.onSetAttentionMode
     && (isAgentTab(tab) || isTerminalTab(tab) || attentionMode !== TabAttentionMode.NORMAL),
   )
+  const pinAction: TabContextMenuProps = actions.onTogglePin
+    ? {
+        pinned: Boolean(tab.pinned),
+        onTogglePin: () => actions.onTogglePin?.(tab),
+      }
+    : {}
   return {
+    ...pinAction,
     ...(isOrdinary && {
       ...optionalProp('restartAction', isAgentTab(tab)
         ? actions.restartAction?.(tab)
@@ -113,7 +127,8 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
       && !props.isClosing && !held.disabled && !current.disabled
   }
   const hasPrimaryItems = () => Boolean(
-    props.onRename
+    props.onTogglePin
+    || props.onRename
     || props.onLocate
     || props.pop
     || props.onNewWithSameSettings
@@ -125,7 +140,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onJumpToSourceAgent
     || props.onSetAttentionMode,
   )
-  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
+  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose || props.closeDisabledReason)
 
   return (
     <Show when={hasAnyItem()}>
@@ -140,6 +155,22 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           ? { 'data-testid': props['data-testid'] }
           : {})}
       >
+        <Show when={props.onTogglePin}>
+          {togglePin => (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={props.pinned ? 'tab-menu-unpin' : 'tab-menu-pin'}
+              onClick={() => togglePin()()}
+            >
+              <DropdownMenuItemContent
+                label={props.pinned ? 'Unpin Tab' : 'Pin Tab'}
+                {...optionalProp('detail', getPrimaryShortcutHintText('app.togglePinTab'))}
+              />
+            </button>
+          )}
+        </Show>
+
         <Show when={props.onRename}>
           <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
             Rename
@@ -245,24 +276,40 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           </button>
         </Show>
 
-        <Show when={props.onClose}>
+        <Show when={props.closeDisabledReason || props.onClose}>
           {/* Only when something precedes it, so a Close-only menu has no leading rule. */}
           <Show when={hasPrimaryItems() || Boolean(props.onReopenClosedTab)}>
             <hr />
           </Show>
-          <button
-            type="button"
-            role="menuitem"
-            class={dangerMenuItem}
-            data-testid="tab-menu-close"
-            disabled={props.isClosing}
-            onClick={() => {
-              if (!props.isClosing)
-                props.onClose!()
-            }}
+          <Show
+            when={props.closeDisabledReason}
+            fallback={(
+              <button
+                type="button"
+                role="menuitem"
+                class={dangerMenuItem}
+                data-testid="tab-menu-close"
+                disabled={props.isClosing}
+                onClick={() => {
+                  if (!props.isClosing)
+                    props.onClose!()
+                }}
+              >
+                Close
+              </button>
+            )}
           >
-            Close
-          </button>
+            {reason => (
+              <DisabledReasonMenuItem
+                reason={reason()}
+                onClick={() => {}}
+                class={dangerMenuItem}
+                data-testid="tab-menu-close"
+              >
+                Close
+              </DisabledReasonMenuItem>
+            )}
+          </Show>
         </Show>
       </DropdownMenu>
     </Show>

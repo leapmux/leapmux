@@ -221,4 +221,39 @@ describe('useTileDragDrop.handleCrossTileMove drop position', () => {
       dispose()
     })
   })
+
+  it('clamps cross-tile drops to the dragged tab partition', () => {
+    createRoot((dispose) => {
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
+      const { view, selection, layoutStore } = createTestTabStores('ws-test')
+      const floatingWindowStore = createTestFloatingWindowStore()
+      const { fromTile, toTile } = twoTiles(layoutStore)
+
+      addTestTab({ type: TabType.AGENT, id: 'src-unpinned', tileId: fromTile, position: 'n', workerId: 'w-1', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'src-pinned', tileId: fromTile, position: 'a', workerId: 'w-1', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-pinned', tileId: toTile, position: 'b', workerId: 'w-1', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-unpinned', tileId: toTile, position: 'd', workerId: 'w-1', pinned: false })
+
+      const ops = useTileDragDrop({ view, selection, layoutStore, floatingWindowStore })
+
+      // Drop unpinned tab onto destination's pinned tab -> clamps to start of unpinned partition (after dst-pinned, before dst-unpinned).
+      ops.handleCrossTileMove(
+        fromTile,
+        toTile,
+        tabKey({ type: TabType.AGENT, id: 'src-unpinned' }),
+        tabKey({ type: TabType.AGENT, id: 'dst-pinned' }),
+      )
+      expect(view.forTile(toTile).map(t => t.id)).toEqual(['dst-pinned', 'src-unpinned', 'dst-unpinned'])
+
+      // Drop pinned tab onto destination's unpinned tab -> clamps to end of pinned partition (after dst-pinned, before src-unpinned).
+      ops.handleCrossTileMove(
+        fromTile,
+        toTile,
+        tabKey({ type: TabType.AGENT, id: 'src-pinned' }),
+        tabKey({ type: TabType.AGENT, id: 'dst-unpinned' }),
+      )
+      expect(view.forTile(toTile).map(t => t.id)).toEqual(['dst-pinned', 'src-pinned', 'src-unpinned', 'dst-unpinned'])
+      dispose()
+    })
+  })
 })

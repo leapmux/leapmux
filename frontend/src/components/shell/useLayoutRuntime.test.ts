@@ -24,6 +24,7 @@ import {
   LayoutStateSnapshotSchema,
   LayoutTabRecordSchema,
   NodeKind,
+  SetTabPinnedCommandSchema,
   SplitTileCommandSchema,
   UpdateFloatingWindowCommandSchema,
   UpdateSplitRatiosCommandSchema,
@@ -1070,6 +1071,53 @@ describe('useLayoutRuntime', () => {
       // does not race against the trailing WebSocket UserSyncDelta.
       expect(runtime.layoutState()?.tabs['term-1']).toBeUndefined()
       expect(runtime.confirmedLayoutState()?.tabs['term-1']).toBeUndefined()
+
+      dispose()
+    })
+  })
+
+  it('formats TAB_PINNED rejections and warns when setTabPinned cannot reach the Hub', async () => {
+    expect(rejectionLabel(create(LayoutCommandRejectedSchema, {
+      reason: LayoutCommandRejectionReason.TAB_PINNED,
+    }))).toBe('Unpin pinned tabs before closing them.')
+
+    await createRoot(async (dispose) => {
+      const executeLayoutCommands = vi.fn(async () => {
+        throw new ConnectError('offline', Code.Unavailable)
+      })
+      const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+      const runtime = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        client: { executeLayoutCommands } as never,
+      })
+
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot({
+          rev: 1n,
+          tabs: [
+            { tabId: 't-1', tabType: TabType.AGENT, tileId: 'root-1' },
+          ],
+        }),
+      }))
+      await flushMicrotasks()
+
+      const bridge = getLayoutBridge()!
+      bridge.enqueue(create(LayoutCommandSchema, {
+        kind: {
+          case: 'setTabPinned',
+          value: create(SetTabPinnedCommandSchema, {
+            tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
+            pinned: true,
+          }),
+        },
+      }))
+      await bridge.flushNow()
+      await flushMicrotasks()
+      expect(warnToastSpy).toHaveBeenCalledWith('The layout change could not reach the Hub. Try again.')
 
       dispose()
     })

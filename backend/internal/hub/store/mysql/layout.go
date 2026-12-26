@@ -85,6 +85,7 @@ func layoutTabFromDB(t gendb.LayoutTab, nativeRootAgentID string) store.LayoutTa
 		FileDiffBase:      t.FileDiffBase,
 		ArtifactViewMode:  t.ArtifactViewMode,
 		AttentionMode:     t.AttentionMode,
+		Pinned:            t.Pinned,
 	}
 }
 
@@ -629,6 +630,7 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		FileDiffBase:     p.FileDiffBase,
 		ArtifactViewMode: p.ArtifactViewMode,
 		AttentionMode:    store.NormalizeTabAttentionMode(p.AttentionMode),
+		Pinned:           p.Pinned,
 	}))
 }
 
@@ -725,6 +727,19 @@ func (s *layoutStore) UpdateTabAttentionMode(ctx context.Context, p store.Update
 	}))
 }
 
+func (s *layoutStore) UpdateTabPinned(ctx context.Context, p store.UpdateTabPinnedParams) error {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || p.TabID == "" || p.UpdatedRev > math.MaxInt64 {
+		return store.ErrInvalidArgument
+	}
+	return s.conn.queryError(s.conn.q.UpdateLayoutTabPinned(ctx, gendb.UpdateLayoutTabPinnedParams{
+		Pinned:     p.Pinned,
+		Position:   p.Position,
+		UpdatedRev: int64(p.UpdatedRev),
+		UserID:     owner,
+		TabID:      p.TabID,
+	}))
+}
 func (s *layoutStore) DeleteTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) error {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok {

@@ -525,6 +525,55 @@ describe('CloseTabTreeDialog', () => {
     const mainGroup = within(screen.getByRole('group', { name: 'main' }))
     expect(mainGroup.getByRole('img', { name: 'Branch' })).toBeInTheDocument()
   })
+
+  it('disables close submit and shows warning alert and Pinned badges when review contains pinned tabs (with and without onMove)', () => {
+    const pinnedReview: CloseTabTreeReview = {
+      tabs: [
+        { type: TabType.AGENT, id: 'a-1', title: 'Backend API', workspaceId: 'ws', pinned: true },
+        { type: TabType.TERMINAL, id: 't-1', title: 'Terminal — logs', workspaceId: 'ws', pinned: true },
+        { type: TabType.AGENT, id: 'a-2', title: 'Review PR', workspaceId: 'ws', pinned: false },
+      ],
+      busy: [],
+      checkouts: [],
+      hints: [],
+    }
+    const onMove = vi.fn()
+    const onCancel = vi.fn()
+    const onCloseTabs = vi.fn(async () => undefined)
+    const { unmount } = render(() => (
+      <CloseTabTreeDialog
+        review={pinnedReview}
+        onMove={onMove}
+        onCancel={onCancel}
+        onCloseTabs={onCloseTabs}
+        onPush={vi.fn()}
+      />
+    ))
+
+    const alert = screen.getByTestId('close-tab-tree-pinned-alert')
+    expect(alert).toHaveAttribute('data-variant', 'warning')
+    expect(alert).toHaveTextContent('2 pinned tabs cannot be closed. Unpin them first, or move all tabs to another tile.')
+    expect(screen.getAllByText('Pinned')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Close 3 Tabs' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move Tabs' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Move Tabs' }))
+    expect(onMove).toHaveBeenCalledOnce()
+    unmount()
+
+    render(() => (
+      <CloseTabTreeDialog
+        review={{ ...pinnedReview, tabs: [pinnedReview.tabs[0]!, pinnedReview.tabs[2]!] }}
+        onCancel={onCancel}
+        onCloseTabs={onCloseTabs}
+        onPush={vi.fn()}
+      />
+    ))
+    const singularAlert = screen.getByTestId('close-tab-tree-pinned-alert')
+    expect(singularAlert).toHaveTextContent('1 pinned tab cannot be closed. Unpin it first.')
+    expect(singularAlert.textContent).not.toContain('move all tabs')
+    expect(screen.getByRole('button', { name: 'Close 2 Tabs' })).toBeDisabled()
+  })
 })
 
 describe('RemoveStaleTabDialog', () => {

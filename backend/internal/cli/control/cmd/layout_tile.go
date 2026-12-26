@@ -109,6 +109,9 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 
 	var review bulkTabCloseReview
 	if policy != withTabsMove {
+		if err := checkNoPinnedTabs(lc.bs.State, topology.all()); err != nil {
+			return nil, err
+		}
 		if err := guardLayoutClose("tile "+tileID, topology.all(), allowSelf); err != nil {
 			return nil, err
 		}
@@ -342,6 +345,9 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 
 	var review bulkTabCloseReview
 	if policy != withTabsMove {
+		if err := checkNoPinnedTabs(lc.bs.State, topology.all()); err != nil {
+			return nil, err
+		}
 		if err := guardLayoutClose("grid "+gridID, topology.all(), allowSelf); err != nil {
 			return nil, err
 		}

@@ -34,7 +34,7 @@ export interface UseShortcutsProps {
   selection: Pick<TabSelectionStore, 'activeKeyForTile' | 'activeKeyForWorkspace'>
   getActiveWorkspaceId: () => string | null
   layoutStore: Pick<ReturnType<typeof createLayoutStore>, 'focusedTileId'>
-  tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect'>
+  tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect' | 'handleTogglePin'>
 
   launcher?: Launcher
   onReopenClosedTab?: () => void | Promise<boolean>
@@ -237,6 +237,14 @@ export function useShortcuts(props: UseShortcutsProps): void {
   }, 'Files')
   cmd('app.toggleHiddenFiles', 'Toggle Hidden Files', () => toggleHiddenFiles(), 'Files')
   cmd('app.toggleFloatingTab', 'Toggle Floating Tab', toggleFloatingTab, 'Tab')
+  cmd('app.togglePinTab', 'Toggle Pin Tab', () => {
+    if (currentDraft())
+      return
+    const tab = resolveFocusedTab()
+    if (!tab || props.isActiveWorkspaceArchived())
+      return
+    tabOps.handleTogglePin(tab)
+  }, 'Tab')
   cmd('app.closeActiveTab', 'Close Active Tab', () => {
     const draft = currentDraft()
     if (draft) {

@@ -260,6 +260,7 @@ message WorkspaceTab {
   string workspace_id = 5;
   string parent_tab_id = 6;
   TabAttentionMode attention_mode = 7;
+  bool pinned = 8;
 }
 
 message ListTabsRequest {

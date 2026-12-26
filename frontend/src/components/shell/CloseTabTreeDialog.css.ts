@@ -25,6 +25,38 @@ export const sectionHeading = style({
 export const tabs = style({
   marginBlock: 0,
   paddingInlineStart: 'var(--space-4)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+})
+
+export const tabListItem = style({
+  marginBlock: 0,
+})
+
+export const tabRow = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 'var(--space-2)',
+})
+
+export const pinnedAlert = style({
+  width: '100%',
+  marginBlock: 0,
+  fontSize: 'var(--text-7)',
+  lineHeight: 'var(--leading-normal)',
+})
+
+export const pinnedAlertBody = style({
+  display: 'inline-flex',
+  alignItems: 'flex-start',
+  gap: 'var(--space-2)',
+})
+
+export const pinnedAlertIcon = style({
+  flexShrink: 0,
+  marginTop: '2px',
 })
 
 export const checkoutCard = style({

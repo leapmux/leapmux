@@ -383,3 +383,47 @@ func TestLayoutCall_SubmitCloseCommandRejectsEmptyIdempotencyKey(t *testing.T) {
 	}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
 	require.Error(t, err, "empty idempotency_key from Hub must not be accepted as a confirmed close")
 }
+
+func TestLayoutCall_TabPinnedRejectionFormatting(t *testing.T) {
+	rejResult := &leapmuxv1.LayoutCommandResult{
+		ClientSeq: 1,
+		Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
+			Reason:  leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED,
+			Message: "1 pinned tab cannot be closed; unpin it first",
+		}},
+	}
+	cmdErr := layoutCommandError(rejResult)
+	require.Error(t, cmdErr)
+	assert.Equal(t, "1 pinned tab cannot be closed; unpin it first", cmdErr.Error())
+
+	client, _ := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+		env := req.GetCommands()[0]
+		return &leapmuxv1.ExecuteLayoutCommandsResponse{
+			Rev: 3,
+			Results: []*leapmuxv1.LayoutCommandResult{{
+				ClientSeq:      env.GetClientSeq(),
+				IdempotencyKey: env.GetIdempotencyKey(),
+				Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
+					Reason:  leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED,
+					Message: "1 pinned tab cannot be closed; unpin it first",
+				}},
+			}},
+		}, nil
+	})
+	lc := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{Rev: 2, ClientID: "cli-test:layout"}}
+
+	ok, reason, err := lc.trySubmitCommands(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{}))
+	assert.False(t, ok)
+	assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, reason)
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeConflict, cli.FromError(err).Code)
+	assert.NotContains(t, err.Error(), "conflict: conflict:")
+
+	closeErr := lc.submitCloseCommand(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{
+		Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "ag-1"}},
+	}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
+	require.Error(t, closeErr)
+	assert.Equal(t, cli.CodeConflict, cli.FromError(closeErr).Code)
+	assert.Contains(t, closeErr.Error(), "unpin it first")
+	assert.NotContains(t, closeErr.Error(), "the tabs changed before the close committed")
+}

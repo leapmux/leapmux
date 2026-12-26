@@ -225,12 +225,13 @@ func resolvePositionSpec(
 	destTileID, movingTabID string,
 	spec positionSpec,
 ) (resolvedTileID, position string, err error) {
+	movingPinned := movingTabID != "" && state != nil && state.Tabs[movingTabID].GetPinned()
 	switch spec.kind {
 	case positionFirst, positionLast:
 		if destTileID == "" {
 			return "", "", cli.Usagef("%s needs a destination tile", flagLabelForPositionKind(spec.kind))
 		}
-		pos, err := computeRankedPosition(liveTabPeersOnTile(state, destTileID), movingTabID, spec, "tab")
+		pos, err := computeRankedPosition(liveTabPeersOnTile(state, destTileID, movingPinned), movingTabID, spec, "tab")
 		if err != nil {
 			return "", "", err
 		}
@@ -254,7 +255,21 @@ func resolvePositionSpec(
 		if destTileID != "" && destTileID != refTile {
 			return "", "", cli.Usagef("%s refers to tab %s on tile %s, but destination tile is %s", flag, spec.refID, refTile, destTileID)
 		}
-		pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile), movingTabID, spec, "tab")
+		if ref.GetPinned() != movingPinned {
+			if movingTabID != "" {
+				if movingPinned {
+					return "", "", cli.Usagef("cannot place a pinned tab relative to an unpinned tab")
+				}
+				return "", "", cli.Usagef("cannot place an unpinned tab relative to a pinned tab")
+			}
+			// New tabs are always unpinned; place at the start of the unpinned partition.
+			pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile, false), "", positionSpec{kind: positionFirst}, "tab")
+			if err != nil {
+				return "", "", err
+			}
+			return refTile, pos, nil
+		}
+		pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile, movingPinned), movingTabID, spec, "tab")
 		if err != nil {
 			return "", "", err
 		}
@@ -263,14 +278,15 @@ func resolvePositionSpec(
 	return "", "", cli.Usagef("unknown position kind")
 }
 
-// liveTabPeersOnTile returns the live tabs anchored to tileID as ranked items.
-func liveTabPeersOnTile(state *layoutSnapshot, tileID string) []rankedItem {
+// liveTabPeersOnTile returns the live tabs anchored to tileID in the given pin
+// partition as ranked items.
+func liveTabPeersOnTile(state *layoutSnapshot, tileID string, pinned bool) []rankedItem {
 	if state == nil || tileID == "" {
 		return nil
 	}
 	var out []rankedItem
 	for _, t := range state.Tabs {
-		if t.GetTileId() != tileID {
+		if t.GetTileId() != tileID || t.GetPinned() != pinned {
 			continue
 		}
 		out = append(out, rankedItem{

@@ -436,6 +436,9 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 		return strings.Compare(a.TabID, b.TabID)
 	})
 	topology := freezeTabClose(lc.bs.State, tabs)
+	if err := checkNoPinnedTabs(lc.bs.State, topology.all()); err != nil {
+		return nil, err
+	}
 	if err := guardLayoutClose("floating window "+fw.GetWindowId(), topology.all(), boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}

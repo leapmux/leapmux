@@ -29,6 +29,12 @@ func tabsOnTile(state *layoutSnapshot, tileID string) []layoutTabRef {
 		}
 	}
 	slices.SortFunc(rows, func(a, b *leapmuxv1.LayoutTabRecord) int {
+		if a.GetPinned() != b.GetPinned() {
+			if a.GetPinned() {
+				return -1
+			}
+			return 1
+		}
 		if a.GetPosition() != b.GetPosition() {
 			if a.GetPosition() < b.GetPosition() {
 				return -1
@@ -149,6 +155,17 @@ func cmdUpdateFloatingWindow(cmd *leapmuxv1.UpdateFloatingWindowCommand) *leapmu
 func cmdCloseTabs(cmd *leapmuxv1.CloseTabsCommand) *leapmuxv1.LayoutCommand {
 	return &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: cmd},
+	}
+}
+
+func cmdSetTabPinned(tabType leapmuxv1.TabType, tabID string, pinned bool) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabPinned{
+			SetTabPinned: &leapmuxv1.SetTabPinnedCommand{
+				Tab:    &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID},
+				Pinned: pinned,
+			},
+		},
 	}
 }
 
@@ -296,6 +313,12 @@ func tabsInSubtree(state *layoutSnapshot, rootID string) []layoutTabRef {
 	slices.SortFunc(rows, func(a, b *leapmuxv1.LayoutTabRecord) int {
 		if a.GetTileId() != b.GetTileId() {
 			if a.GetTileId() < b.GetTileId() {
+				return -1
+			}
+			return 1
+		}
+		if a.GetPinned() != b.GetPinned() {
+			if a.GetPinned() {
 				return -1
 			}
 			return 1

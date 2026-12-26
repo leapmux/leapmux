@@ -1007,4 +1007,40 @@ describe('pinned places', () => {
       pinIds: ['pin-offline'],
     })
   })
+
+  it('includes pinned in tabBuildKey and sorts pinned tabs first across places, children, native subagents, and viewers', () => {
+    const unpinned = makeAgent({ id: 'a1', workerId: 'w1', workingDir: '/home/dev/dir', position: 'a', pinned: false })
+    const pinned = { ...unpinned, pinned: true }
+    expect(tabBuildKey(unpinned, repoGitStore)).not.toBe(tabBuildKey(pinned, repoGitStore))
+
+    // Split tiles in the same directory place: pinned tab in tile-2 sorts ahead of unpinned tab in tile-1.
+    const rootU = makeAgent({ id: 'u1', workerId: 'w1', workingDir: '/home/dev/dir', tileId: 'tile-1', position: 'a', pinned: false })
+    const rootP = makeAgent({ id: 'p1', workerId: 'w1', workingDir: '/home/dev/dir', tileId: 'tile-2', position: 'z', pinned: true })
+    // Ordinary children under rootU: pinned child sorts ahead of earlier unpinned child.
+    const childU = makeTerminal({ id: 'cu1', workerId: 'w1', workingDir: '/home/dev/dir', parentTabId: 'u1', tileId: 'tile-1', position: 'a', pinned: false })
+    const childP = makeTerminal({ id: 'cp1', workerId: 'w1', workingDir: '/home/dev/dir', parentTabId: 'u1', tileId: 'tile-1', position: 'z', pinned: true })
+    // Native subagent children under rootP: pinned subagent sorts ahead of earlier unpinned subagent.
+    const subU = makeAgent({ id: 'su1', workerId: 'w1', workingDir: '/home/dev/dir', parentTabId: undefined, parentAgentId: 'p1', nativeRootAgentId: 'p1', tileId: 'tile-2', position: 'a', pinned: false })
+    const subP = makeAgent({ id: 'sp1', workerId: 'w1', workingDir: '/home/dev/dir', parentTabId: undefined, parentAgentId: 'p1', nativeRootAgentId: 'p1', tileId: 'tile-2', position: 'z', pinned: true })
+
+    // Viewers: pinned artifact and pinned artifacts-library precede unpinned artifacts-library and unpinned image.
+    const libUnpinned: Tab = { type: TabType.ARTIFACTS, id: 'lib-u', workspaceId: 'ws-1', tileId: 'tile-1', position: 'a', pinned: false }
+    const artPinned = makeArtifact({ id: 'art-p', workerId: 'w1', tileId: 'tile-1', position: 'z', pinned: true })
+    const libPinned: Tab = { type: TabType.ARTIFACTS, id: 'lib-p', workspaceId: 'ws-1', tileId: 'tile-1', position: 'z', pinned: true }
+    const imgUnpinned = makeImage({ id: 'img-u', workerId: 'w1', tileId: 'tile-1', position: 'b', pinned: false })
+
+    const tree = buildTree(
+      [rootU, rootP, childU, childP, subU, subP, libUnpinned, artPinned, libPinned, imgUnpinned],
+      repoGitStore,
+      ['tile-1', 'tile-2'],
+    )
+
+    const dirPlace = directoriesOf(tree)[0]!
+    expect(dirPlace.nodes.map(n => n.tab.id)).toEqual(['p1', 'u1'])
+    expect(dirPlace.nodes[0]!.children.map(n => n.tab.id)).toEqual(['sp1', 'su1'])
+    expect(dirPlace.nodes[1]!.children.map(n => n.tab.id)).toEqual(['cp1', 'cu1'])
+
+    const viewersPlace = viewersOf(tree)[0]!
+    expect(viewersPlace.nodes.map(n => n.tab.id)).toEqual(['lib-p', 'art-p', 'lib-u', 'img-u'])
+  })
 })
