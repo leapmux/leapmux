@@ -65,9 +65,6 @@ describe('UsageHeatmap', () => {
     // Earlier than rangeStartDayKey -> no-data
     expect(byDate('2026-12-14')).toHaveAttribute('data-heatmap-state', 'no-data')
 
-    // Older than retentionDays (30d before Dec 26) -> no-data
-    expect(byDate('2026-11-10')).toHaveAttribute('data-heatmap-state', 'no-data')
-
     // Future day (Sun Dec 27)
     expect(byDate('2026-12-27')).toHaveAttribute('data-heatmap-state', 'future')
     expect(byDate('2026-12-27')).toHaveAttribute('aria-label', 'Dec 27: Future')
@@ -145,5 +142,21 @@ describe('UsageHeatmap', () => {
     expect(emptyText).toContain('Slashed cell = no Worker data')
     expect(emptyText).not.toContain('Best day:')
     expect(emptyText).not.toContain('pattern')
+  })
+
+  it('marks zero-token days older than retentionDays as no-data independently of rangeStartDayKey', () => {
+    // 30-day retention inclusive of Dec 26 sets cutoff at Nov 27 (Nov 26 is outside retention).
+    const { container } = render(() => (
+      <UsageHeatmap
+        buckets={[dayBucket('2026-11-25', 25_000n)]}
+        now={FIXED_TODAY}
+        retentionDays={30}
+      />
+    ))
+    const byDate = (date: string) => container.querySelector<HTMLButtonElement>(`button[data-heatmap-date="${date}"]`)!
+    expect(byDate('2026-11-26')).toHaveAttribute('data-heatmap-state', 'no-data')
+    expect(byDate('2026-11-27')).toHaveAttribute('data-heatmap-state', 'zero')
+    // Active data older than retentionDays still renders as active
+    expect(byDate('2026-11-25')).toHaveAttribute('data-heatmap-state', 'active')
   })
 })

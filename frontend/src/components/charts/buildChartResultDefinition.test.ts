@@ -111,6 +111,22 @@ describe('buildChartResultDefinition', () => {
     const lineScene = createChartScene(buildChartResultDefinition(lineSource, { interactive: false }), { width: 560, height: 315 })
 
     expect(areaScene.scales.y!.domain).toEqual(lineScene.scales.y!.domain)
+
+    // Verify multi-series areaY points draw unstacked (baseline y1=0, top y2=datum.value)
+    // and align to the exact same pixel Y as the corresponding lineY points.
+    const areaPoints = areaScene.points.filter(p => p.markId.startsWith('chart-area-'))
+    const linePoints = lineScene.points.filter(p => p.markId.startsWith('chart-line-'))
+    expect(areaPoints).toHaveLength(6)
+    expect(linePoints).toHaveLength(6)
+    for (const areaPoint of areaPoints) {
+      const datum = areaPoint.datum as { id: string, value: number }
+      expect((areaPoint as { y1Value?: number }).y1Value).toBe(0)
+      expect((areaPoint as { y2Value?: number }).y2Value).toBe(datum.value)
+      const matchingLine = linePoints.find(lp => (lp.datum as { id: string }).id === datum.id)!
+      expect(matchingLine).toBeDefined()
+      expect(areaPoint.y).toBeCloseTo(matchingLine.y, 3)
+    }
+
     const areaSvg = renderChartSvg(areaScene, { ariaLabel: 'Area' })
     assertCleanSvg(areaSvg)
     expect(areaSvg).toContain('fill-opacity="0.18"')
@@ -229,6 +245,47 @@ describe('buildChartResultDefinition', () => {
     expect(barTooltip.rows[0]?.label).toBe('Sales')
     expect(barTooltip.rows[0]?.value).toBe('10')
 
+    // Coincident pixel-X: middle bar 'B' and two bubbles at x=10 share the exact midpoint pixel X
+    const coincidentMixed: ChartResult = {
+      shape: 'bar',
+      labels: ['A', 'B', 'C'],
+      series: [
+        { label: 'Sales', values: [10, 40, 20] },
+        {
+          label: 'Targets',
+          shape: 'bubble',
+          points: [
+            { x: 0, y: 5, r: 5 },
+            { x: 10, y: 12, r: 6 },
+            { x: 10, y: 30, r: 6 },
+            { x: 20, y: 20, r: 5 },
+          ],
+        },
+      ],
+    }
+    const coinDef = buildChartResultDefinition(coincidentMixed, { interactive: true })
+    const coinScene = createChartScene(coinDef, { width: 560, height: 315 })
+    const coinStrategy = coinDef.focus as ChartFocusStrategy<any, any, any>
+    const midBar = coinScene.points.find(p => (p.datum as { rowKind?: string, categoryIndex?: number }).rowKind === 'category' && (p.datum as { categoryIndex?: number }).categoryIndex === 1)!
+    const midBubbles = coinScene.points.filter(p => (p.datum as { rowKind?: string, x?: number }).rowKind === 'coordinate' && (p.datum as { x?: number }).x === 10)
+    expect(midBar).toBeDefined()
+    expect(midBubbles).toHaveLength(2)
+    expect(midBubbles[0]!.x).toBeCloseTo(midBar.x, 3)
+    expect(midBubbles[1]!.x).toBeCloseTo(midBar.x, 3)
+
+    // Direct hit on each coincident bubble selects only that bubble, never merging with the bar
+    expect(coinStrategy.resolve(coinScene.points, { x: midBubbles[0]!.x, y: midBubbles[0]!.y, maxDistance: 48 })).toEqual([midBubbles[0]])
+    expect(coinStrategy.resolve(coinScene.points, { x: midBubbles[1]!.x, y: midBubbles[1]!.y, maxDistance: 48 })).toEqual([midBubbles[1]])
+    // Hit at bar's top (far from bubbles vertically) resolves only the categorical bar
+    expect(coinStrategy.resolve(coinScene.points, { x: midBar.x, y: midBar.y, maxDistance: 48 })).toEqual([midBar])
+    // Grouping keeps categorical and coordinate points separate even at the exact same pixel X
+    expect(coinStrategy.group(coinScene.points, { point: midBar })).toEqual([midBar])
+    expect(coinStrategy.group(coinScene.points, { point: midBubbles[0]! })).toEqual([midBubbles[0]])
+    // Navigation keeps all 4 coordinate points (never deduplicating same-X bubbles) and all 3 categories
+    const coinNav = coinStrategy.navigation(coinScene.points)
+    expect(coinNav.filter(p => (p.datum as { rowKind?: string }).rowKind === 'coordinate')).toHaveLength(4)
+    expect(coinNav.filter(p => (p.datum as { rowKind?: string }).rowKind === 'category')).toHaveLength(3)
+
     // Merging tooltip input accepts both bare extension token and `{ use, ... }` objects
     const bareToken = { id: 'test-tooltip', create: () => ({}) } as unknown as NonNullable<Parameters<typeof buildChartResultDefinition>[1]['tooltip']>
     const withBareTooltip = buildChartResultDefinition(mixedBarBubble, { interactive: true, tooltip: bareToken })
@@ -254,6 +311,45 @@ describe('buildChartResultDefinition', () => {
     const dupPaths = dupSvg.match(/<g [^>]*class="[^"]*ts-chart__bar-y[^"]*"[\s\S]*?<\/g>/)?.[0]?.match(/<path\b/g) ?? []
     expect(dupPaths).toHaveLength(2)
 
+    // Empty-string labels stay distinct (2 bars, never collapsed)
+    const emptyStrBar: ChartResult = {
+      shape: 'bar',
+      labels: ['', ''],
+      series: [{ label: 'S', values: [10, 30] }],
+    }
+    const emptyStrSvg = renderChartResultSvg(emptyStrBar)
+    assertCleanSvg(emptyStrSvg)
+    const emptyStrPaths = emptyStrSvg.match(/<g [^>]*class="[^"]*ts-chart__bar-y[^"]*"[\s\S]*?<\/g>/)?.[0]?.match(/<path\b/g) ?? []
+    expect(emptyStrPaths).toHaveLength(2)
+
+    // Absent labels (`labels: []`) fall back to #1, #2 in axes, angleGrid, and tooltip titles
+    const unlabeledBar: ChartResult = {
+      shape: 'bar',
+      labels: [],
+      series: [{ label: 'S', values: [10, 30] }],
+    }
+    const unlabeledBarScene = createChartScene(buildChartResultDefinition(unlabeledBar, { interactive: true }), { width: 560, height: 315 })
+    const unlabeledBarSvg = renderChartSvg(unlabeledBarScene, { ariaLabel: 'Unlabeled Bar' })
+    assertCleanSvg(unlabeledBarSvg)
+    expect(unlabeledBarSvg).toContain('>#1<')
+    expect(unlabeledBarSvg).toContain('>#2<')
+    const unlabeledBarTip = createChartResultTooltipContent(unlabeledBar)(
+      [unlabeledBarScene.points[0]!],
+      { ...EMPTY_TOOLTIP_CONTEXT, primaryPoint: unlabeledBarScene.points[0]! },
+    )
+    expect(unlabeledBarTip.title).toBe('#1')
+
+    const unlabeledRadar: ChartResult = {
+      shape: 'radar',
+      labels: [],
+      series: [{ label: 'R', values: [10, 20, 30] }],
+    }
+    const unlabeledRadarSvg = renderChartResultSvg(unlabeledRadar)
+    assertCleanSvg(unlabeledRadarSvg)
+    expect(unlabeledRadarSvg).toContain('>#1<')
+    expect(unlabeledRadarSvg).toContain('>#2<')
+    expect(unlabeledRadarSvg).toContain('>#3<')
+
     const radar: ChartResult = {
       shape: 'radar',
       labels: ['Latency', 'Memory', 'CPU'],
@@ -268,11 +364,36 @@ describe('buildChartResultDefinition', () => {
     expect(radarSvg).not.toContain('>0<')
     expect(radarSvg).not.toContain('>1<')
 
-    // Negative radar value sits at floor (center) rather than flipping onto opposite spoke
+    // Negative radar value sits at floor (polar center) rather than flipping onto opposite spoke
+    const centerX = radarScene.chart.x + radarScene.chart.width / 2
+    const centerY = radarScene.chart.y + radarScene.chart.height / 2
     const negDot = radarScene.points.find(p => (p.datum as { value?: number }).value === -10)!
     expect(negDot).toBeDefined()
-    expect(Number.isFinite(negDot.x)).toBe(true)
-    expect(Number.isFinite(negDot.y)).toBe(true)
+    expect(negDot.x).toBeCloseTo(centerX, 3)
+    expect(negDot.y).toBeCloseTo(centerY, 3)
+
+    // Intermediate negative value stays on its true spoke (same ray as a positive value on spoke 1)
+    const intermediateNegRadar: ChartResult = {
+      shape: 'radar',
+      labels: ['Latency', 'Memory', 'CPU'],
+      series: [
+        { label: 'Neg', values: [-20, -10, 40] },
+        { label: 'Pos', values: [0, 20, 40] },
+      ],
+    }
+    const interScene = createChartScene(buildChartResultDefinition(intermediateNegRadar, { interactive: false }), { width: 560, height: 315 })
+    const interCx = interScene.chart.x + interScene.chart.width / 2
+    const interCy = interScene.chart.y + interScene.chart.height / 2
+    const spoke1Neg = interScene.points.find(p => (p.datum as { value?: number, categoryIndex?: number }).categoryIndex === 1 && (p.datum as { value?: number }).value === -10)!
+    const spoke1Pos = interScene.points.find(p => (p.datum as { value?: number, categoryIndex?: number }).categoryIndex === 1 && (p.datum as { value?: number }).value === 20)!
+    expect(spoke1Neg).toBeDefined()
+    expect(spoke1Pos).toBeDefined()
+    const negDx = spoke1Neg.x - interCx
+    const negDy = spoke1Neg.y - interCy
+    const posDx = spoke1Pos.x - interCx
+    const posDy = spoke1Pos.y - interCy
+    // Positive dot product proves -10 is in the same spoke direction as +20, never flipped 180°
+    expect(negDx * posDx + negDy * posDy).toBeGreaterThan(0)
 
     // 2-axis radar closes cleanly without NaN
     const twoAxisRadar: ChartResult = {
@@ -328,6 +449,14 @@ describe('buildChartResultDefinition', () => {
     }
 
     assertCleanSvg(renderChartResultSvg({ shape: 'bar', labels: [], series: [] }))
+    assertCleanSvg(renderChartResultSvg({ shape: 'radar', labels: [], series: [] }))
+    assertCleanSvg(renderChartResultSvg({ shape: 'radar', labels: ['A', 'B'], series: [{ values: [] }] }))
+    assertCleanSvg(renderChartResultSvg({ shape: 'radar', labels: ['A', 'B'], series: [{ points: [{ x: 1, y: 2 }] }] }))
+    const emptyInteractiveRadar = createChartScene(
+      buildChartResultDefinition({ shape: 'radar', labels: ['A', 'B'], series: [] }, { interactive: true }),
+      { width: 560, height: 315 },
+    )
+    assertCleanSvg(renderChartSvg(emptyInteractiveRadar, { ariaLabel: 'Empty Radar' }))
 
     // Singleton ±1e150 and signed [-1e150, 0, 1e150]
     assertCleanSvg(renderChartResultSvg({
@@ -346,10 +475,26 @@ describe('buildChartResultDefinition', () => {
       series: [{ values: [-1e150, 0, 1e150] }],
     }))
 
-    // Extreme ±1e308 never overflows max - min to Infinity
+    // Extreme ±1e308 never overflows max - min to Infinity and never returns an inverted singleton extent
     const extreme = computeFiniteExtent([-1e308, 1e308])
     expect(extreme).toBeDefined()
+    expect(extreme!.min).toBeLessThan(extreme!.max)
     expect(Number.isFinite(extreme!.max - extreme!.min)).toBe(true)
+
+    for (const singleton of [[1e308], [-1e308]]) {
+      const ext = computeFiniteExtent(singleton)
+      expect(ext).toBeDefined()
+      expect(ext!.min).toBeLessThan(ext!.max)
+      expect(Number.isFinite(ext!.max - ext!.min)).toBe(true)
+
+      const val = singleton[0]!
+      const scene = createChartScene(
+        buildChartResultDefinition({ shape: 'scatter', labels: [], series: [{ points: [{ x: val, y: val }] }] }, { interactive: false }),
+        { width: 560, height: 315 },
+      )
+      assertCleanSvg(renderChartSvg(scene, { ariaLabel: 'Extreme Scatter' }))
+      expect(scene.scales.x!.domain[0]).toBeLessThan(scene.scales.x!.domain[1] as number)
+    }
 
     // 130,000 values and 130,000 points compile without stack-overflow RangeError
     const manyValues = Array.from({ length: 130_000 }, (_, i) => i)

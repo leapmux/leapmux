@@ -149,10 +149,10 @@ export function computeFiniteExtent(values: Iterable<number>): { min: number, ma
     let lo = clampExtentBound(min - pad)
     let hi = clampExtentBound(max + pad)
     if (lo === hi) {
-      if (min > 0)
-        lo = min * 0.9
+      if (lo > 0)
+        lo = lo * 0.9
       else
-        hi = max * 0.9
+        hi = hi * 0.9
     }
     return { min: lo, max: hi }
   }
@@ -823,6 +823,16 @@ function buildRadarDefinition(
       }),
     )
   })
+
+  if (polarMarks.length === 0) {
+    polarMarks.push(
+      radialLine([], {
+        id: 'chart-radar-empty',
+        angle: 'categoryKey',
+        radius: 'value',
+      }),
+    )
+  }
 
   const tooltipContent = createChartResultTooltipContent(source)
   const mergedTooltip = mergeTooltipInput(options.tooltip, tooltipContent)

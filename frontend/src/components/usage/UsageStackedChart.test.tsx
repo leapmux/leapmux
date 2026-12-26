@@ -113,34 +113,48 @@ describe('usageStackedChart', () => {
   })
 
   it('preserves zero-token middle buckets on the X-axis and renders a single 0 tick when all series are hidden', () => {
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
-    const { container, getByTestId } = render(() => (
-      <UsageStackedChart timeSeries={SERIES} totals={SERIES_TOTALS} metric="tokens" granularity="day" />
-    ))
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
 
-    const svg = getByTestId('usage-chart-svg')
-    const xTickLabels = Array.from(svg.querySelectorAll('text[data-ts-key^="x-tick-label:"]'))
-      .map(el => el.textContent)
-    expect(xTickLabels).toContain('Dec 2')
+    try {
+      const { container, getByTestId } = render(() => (
+        <UsageStackedChart timeSeries={SERIES} totals={SERIES_TOTALS} metric="tokens" granularity="day" />
+      ))
 
-    // Hide all 5 token categories -> single '0' Y-axis tick (no duplicate 0, 0, 1, 1)
-    for (const key of ['cacheRead', 'cacheWrite', 'uncachedInput', 'output', 'reasoning']) {
-      const btn = container.querySelector(`button[data-series="${key}"]`) as HTMLButtonElement
-      fireEvent.click(btn)
+      const svg = getByTestId('usage-chart-svg')
+      const xTickLabels = Array.from(svg.querySelectorAll('text[data-ts-key^="x-tick-label:"]'))
+        .map(el => el.textContent)
+      expect(xTickLabels).toContain('Dec 2')
+
+      // Hide all 5 token categories -> settled single '0' Y-axis tick (no duplicate 0, 0, 1, 1)
+      for (const key of ['cacheRead', 'cacheWrite', 'uncachedInput', 'output', 'reasoning']) {
+        const btn = container.querySelector(`button[data-series="${key}"]`) as HTMLButtonElement
+        fireEvent.click(btn)
+      }
+
+      expect(getByTestId('usage-chart-y-max')).toHaveTextContent('0')
+      expect(container.querySelectorAll('[data-testid="usage-chart-y-max"]')).toHaveLength(1)
+      const yTickTexts = Array.from(svg.querySelectorAll('text[data-ts-key^="y-tick-label:"]'))
+        .map(el => el.textContent)
+      expect(yTickTexts).toEqual(['0'])
+
+      // Middle empty day stays on the X-axis even when all series are hidden
+      const xTickLabelsAfter = Array.from(svg.querySelectorAll('text[data-ts-key^="x-tick-label:"]'))
+        .map(el => el.textContent)
+      expect(xTickLabelsAfter).toContain('Dec 2')
     }
-
-    expect(getByTestId('usage-chart-y-max')).toHaveTextContent('0')
-    expect(container.querySelectorAll('[data-testid="usage-chart-y-max"]')).toHaveLength(1)
-    const yTickTexts = Array.from(svg.querySelectorAll('text[data-ts-key^="y-tick-label:"]'))
-      .filter(el => el.getAttribute('data-ts-exiting') !== 'true')
-      .map(el => el.textContent)
-    expect(yTickTexts).toContain('0')
-    expect(yTickTexts).not.toContain('1')
-
-    // Middle empty day stays on the X-axis even when all series are hidden
-    const xTickLabelsAfter = Array.from(svg.querySelectorAll('text[data-ts-key^="x-tick-label:"]'))
-      .map(el => el.textContent)
-    expect(xTickLabelsAfter).toContain('Dec 2')
+    finally {
+      window.matchMedia = originalMatchMedia
+    }
   })
 
   it('switches between tokens and cost metrics and hides token legend chips in cost mode', () => {
@@ -186,6 +200,13 @@ describe('usageStackedChart', () => {
     expect(tip.textContent).toContain('Dec 1')
     expect(tip.textContent).toContain('60.0M tok')
     expect(tip.textContent).toContain('~$120.00')
+
+    // Advancing keyboard focus to the next non-empty bucket updates the tooltip content reactively
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    const updatedTip = await findByTestId('usage-chart-tooltip')
+    expect(updatedTip.textContent).toContain('Dec 3')
+    expect(updatedTip.textContent).toContain('10.0M tok')
+    expect(updatedTip.textContent).toContain('~$20.00')
   })
 
   it('renders an empty state when timeSeries is empty', () => {
