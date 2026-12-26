@@ -20,7 +20,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 )
@@ -36,14 +35,53 @@ import (
 // hand-written here, but WSReadLimit reads the contract's chunk cap so the
 // two cannot drift apart.
 const (
-	// MaxDevelopmentChunk limits each exec or file transfer payload.
+	// MaxDevelopmentChunk limits each file transfer payload.
 	MaxDevelopmentChunk = 64 << 10
+
+	// ExecMaxChunkBytes caps one streaming ExecuteProcess stdout, stderr, or
+	// stdin payload so each frame fits inside one E2EE chunk
+	// (contracts.MaxPlaintextPerChunk = 65511).
+	ExecMaxChunkBytes = 32 << 10
+
+	// ExecInitialOutputCredit is the number of stdout/stderr frames a Worker
+	// may emit before the client replenishes output credit.
+	ExecInitialOutputCredit = 128
+
+	// ExecOutputCreditBatch is how many consumed stdout/stderr frames the
+	// client accumulates before sending an output_credit replenishment.
+	ExecOutputCreditBatch = 16
+
+	// ExecClientEventBuf is the capacity of the client's ExecuteProcess event
+	// queue. It exceeds ExecInitialOutputCredit so the channel receive loop
+	// never blocks while holding a full in-flight output window.
+	ExecClientEventBuf = 256
+
+	// ExecInitialInputCredit is the number of stdin frames a client may keep in
+	// flight before the Worker replenishes input credit.
+	ExecInitialInputCredit = 64
+
+	// ExecInputCreditBatch is how many written stdin frames the Worker
+	// accumulates before sending an input_credit replenishment.
+	ExecInputCreditBatch = 16
+
+	// ExecMaxOrderedRelayFrames caps the FIFO queue of a cross-worker stream
+	// controller forwarding ExecuteProcessInput frames.
+	ExecMaxOrderedRelayFrames = 256
 
 	// WSReadLimit is the WebSocket per-message read limit for channel relays.
 	// It must exceed contracts.MaxCiphertextForChunk to accommodate the
 	// 4-byte length prefix and protobuf framing of a ChannelMessage; the
 	// 4096 slack covers that framing.
 	WSReadLimit = contracts.MaxCiphertextForChunk + 4096
+)
+
+// Compile-time checks for ExecuteProcess flow-control invariants.
+const (
+	_ = uint(contracts.MaxPlaintextPerChunk - ExecMaxChunkBytes - 1)                                                   // ExecMaxChunkBytes < contracts.MaxPlaintextPerChunk
+	_ = uint(ExecClientEventBuf - ExecInitialOutputCredit - 1)                                                         // ExecInitialOutputCredit < ExecClientEventBuf
+	_ = uint(ExecInitialOutputCredit - ExecOutputCreditBatch - 1)                                                      // ExecOutputCreditBatch < ExecInitialOutputCredit
+	_ = uint(ExecInitialInputCredit - ExecInputCreditBatch - 1)                                                        // ExecInputCreditBatch < ExecInitialInputCredit
+	_ = uint(ExecMaxOrderedRelayFrames - (ExecInitialInputCredit + ExecInitialOutputCredit/ExecOutputCreditBatch) - 1) // in-flight stdin + credit grants < ExecMaxOrderedRelayFrames
 )
 
 // ResolveMaxMessageSize maps a configured max_message_size to the effective
@@ -975,15 +1013,4 @@ func ReadUserEventsFrames(ctx context.Context, ws *websocket.Conn, stripPrefix b
 			return err
 		}
 	}
-}
-
-// IsProcessInputWrite identifies a process call that can wait for the child
-// to consume stdin. The invocation and process lifetime limit this wait.
-func IsProcessInputWrite(method string, payload []byte) bool {
-	if method != leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure {
-		return false
-	}
-	var req leapmuxv1.ExecuteProcessRequest
-	return proto.Unmarshal(payload, &req) == nil && req.GetStart() == nil && !req.GetCancel() &&
-		(req.GetEof() || len(req.GetInput()) > 0)
 }

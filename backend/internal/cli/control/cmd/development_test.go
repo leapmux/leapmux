@@ -8,19 +8,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coder/quartz"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/development"
-	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/protobuf/proto"
 )
 
 type developmentIPC struct{ manager *development.Manager }
@@ -35,10 +37,7 @@ func (d developmentIPC) DispatchWith(ctx context.Context, c channel.Caller, req 
 		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
 		return
 	}
-	res, err := d.manager.ExecuteProcess(ctx, c, &r, 16384)
-	if err != nil {
-		// Match the Worker: a retired process session is NotFound. The CLI
-		// ignores that code on a late stdin write after the final read.
+	if err := d.manager.ExecuteProcess(ctx, c, &r, 16384, w); err != nil {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			_ = w.SendError(int32(codes.NotFound), err.Error())
@@ -47,13 +46,15 @@ func (d developmentIPC) DispatchWith(ctx context.Context, c channel.Caller, req 
 		default:
 			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
 		}
-		return
 	}
-	writeProtoResponse(w, res)
 }
+
 func TestDevelopmentCLI(t *testing.T) {
 	for _, args := range [][]string{
-		{"worker", "exec", "self", "git"}, {"worker", "exec", "--", "git"}, {"file", "put", "a", "b"},
+		{"worker", "exec", "self", "git"},
+		{"worker", "exec", "--shell", "--", "a", "b"},
+		{"worker", "exec", "a", "b", "--", "git"},
+		{"file", "put", "a", "b"},
 		{"wt", "preview", "branch:a"}, {"wt", "preview", "branch:a", "--base", "main", "--committed", "--working"},
 		{"wt", "verify", "--snapshot", "s_abcdef", "--base", "main", "--", "git"},
 		{"wt", "verify", "--base", "main", "branch:a", "--on", "remote", "--", "git"},
@@ -88,6 +89,7 @@ func TestDevelopmentCLI(t *testing.T) {
 	require.EqualValues(t, 7, events[2]["exit_code"])
 	require.Contains(t, events[2]["message"], "observed descendants")
 }
+
 func TestDevelopmentCLIOverlap(t *testing.T) {
 	t.Parallel()
 	r := &pb.CompareWorktreesResponse{Checkouts: []*pb.CheckoutChanges{{Branch: "a", Staged: []string{"f"}, Unstaged: []string{"f"}}, {Branch: "b", Committed: []string{"g"}}}}
@@ -99,45 +101,104 @@ func TestDevelopmentCLIOverlap(t *testing.T) {
 	require.Equal(t, 7, overlapOf("w", r, true).exit("overlap"))
 }
 
-type execFrames struct{ frames []*pb.ExecuteProcessResponse }
-
-func (d *execFrames) DispatchWith(_ context.Context, _ channel.Caller, _ *pb.InnerRpcRequest, w channel.ResponseWriter) {
-	frame := d.frames[0]
-	d.frames = d.frames[1:]
-	writeProtoResponse(w, frame)
+type creditRecordingCtrl struct {
+	mu      sync.Mutex
+	credits []uint32
+	gotCh   chan uint32
 }
 
-func TestDevelopmentCLIIdleFrame(t *testing.T) {
-	dispatcher := &execFrames{frames: []*pb.ExecuteProcessResponse{
-		{Id: "session", ChunkLimit: 16384},
-		{Stdout: []byte("once"), NextReadToken: "first"},
-		{NextReadToken: "second"},
-		{ExitCode: proto.Int32(0)},
-	}}
-	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+func (c *creditRecordingCtrl) OnClientFrame(payload []byte) {
+	var in pb.ExecuteProcessInput
+	if proto.Unmarshal(payload, &in) == nil && in.GetOutputCredit() > 0 {
+		credit := in.GetOutputCredit()
+		c.mu.Lock()
+		c.credits = append(c.credits, credit)
+		c.mu.Unlock()
+		select {
+		case c.gotCh <- credit:
+		default:
+		}
+	}
+}
+
+func (*creditRecordingCtrl) OnCancel() {}
+
+func TestDevelopmentCLIExecCreditReplenishment(t *testing.T) {
+	ctrl := &creditRecordingCtrl{gotCh: make(chan uint32, 8)}
+	disp := funcDispatcher(func(ctx context.Context, _ channel.Caller, _ *pb.InnerRpcRequest, w channel.ResponseWriter) {
+		release, _ := w.BindStream(ctrl)
+		if release != nil {
+			defer release()
+		}
+		if err := sendExecEvent(w, &pb.ExecuteProcessEvent{
+			Event: &pb.ExecuteProcessEvent_Started{
+				Started: &pb.ProcessStarted{
+					Id:                  "session",
+					ChunkLimit:          8192,
+					InitialOutputCredit: channelwire.ExecInitialOutputCredit,
+				},
+			},
+		}, false); err != nil {
+			return
+		}
+		for range channelwire.ExecOutputCreditBatch + 2 {
+			if err := sendExecEvent(w, &pb.ExecuteProcessEvent{
+				Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("x")},
+			}, false); err != nil {
+				return
+			}
+		}
+		// Wait until the client sends its OutputCredit replenishment before finishing.
+		select {
+		case <-ctrl.gotCh:
+		case <-ctx.Done():
+			return
+		}
+		_ = sendExecEvent(w, &pb.ExecuteProcessEvent{
+			Event: &pb.ExecuteProcessEvent_Exited{Exited: &pb.ProcessExited{ExitCode: proto.Int32(0)}},
+		}, true)
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	out := runControlText(t, "worker", "exec", "self", "--", "program")
 	require.Equal(t, 0, out.Code, out.Stderr)
-	require.Equal(t, "once", out.Stdout)
+	require.Equal(t, strings.Repeat("x", channelwire.ExecOutputCreditBatch+2), out.Stdout)
+	ctrl.mu.Lock()
+	require.NotEmpty(t, ctrl.credits)
+	require.EqualValues(t, channelwire.ExecOutputCreditBatch, ctrl.credits[0])
+	ctrl.mu.Unlock()
 }
 
-func TestDevelopmentCLIInvalidReadToken(t *testing.T) {
-	for _, token := range []string{"", "first"} {
-		t.Run("token="+token, func(t *testing.T) {
-			dispatcher := &execFrames{frames: []*pb.ExecuteProcessResponse{
-				{Id: "session", ChunkLimit: 16384},
-				{Stdout: []byte("once"), NextReadToken: "first"},
-				{Stdout: []byte("invalid"), NextReadToken: token},
-				{ExitCode: proto.Int32(0)},
-			}}
-			startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
-			t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-			out := runControlText(t, "worker", "exec", "self", "--", "program")
-			require.Equal(t, cli.ExitFailure, out.Code)
-			require.Contains(t, out.Stderr, "invalid process output token")
-			require.Equal(t, "once", out.Stdout)
-		})
-	}
+func TestDevelopmentCLIExecMalformedEvents(t *testing.T) {
+	disp := funcDispatcher(func(_ context.Context, _ channel.Caller, _ *pb.InnerRpcRequest, w channel.ResponseWriter) {
+		release, _ := w.BindStream(noopStreamCtrl{})
+		if release != nil {
+			defer release()
+		}
+		if err := sendExecEvent(w, &pb.ExecuteProcessEvent{
+			Event: &pb.ExecuteProcessEvent_Started{
+				Started: &pb.ProcessStarted{
+					Id:                  "session",
+					ChunkLimit:          8192,
+					InitialOutputCredit: channelwire.ExecInitialOutputCredit,
+				},
+			},
+		}, false); err != nil {
+			return
+		}
+		if err := sendExecEvent(w, &pb.ExecuteProcessEvent{
+			Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("once")},
+		}, false); err != nil {
+			return
+		}
+		_ = w.SendStream(&pb.InnerStreamMessage{Payload: []byte{0xff, 0xff}})
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	out := runControlText(t, "worker", "exec", "self", "--", "program")
+	require.Equal(t, cli.ExitFailure, out.Code)
+	require.Contains(t, out.Stderr, "malformed process event")
+	require.Equal(t, "once", out.Stdout)
 }
 
 type overlapSequence struct {
@@ -197,7 +258,7 @@ func TestDevelopmentOperatorHelp(t *testing.T) {
 		group, verb string
 		terms       []string
 	}{
-		{"worker", "exec", []string{"observed descendants", "60 seconds"}},
+		{"worker", "exec", []string{"observed descendants", "--shell"}},
 		{"worktree", "verify", []string{"15 minutes", "64 KiB", "same request ID"}},
 		{"worktree", "status", []string{"observed descendants", "unconfirmed"}},
 		{"file", "put", []string{"2 GiB", "100,000"}},
@@ -208,6 +269,9 @@ func TestDevelopmentOperatorHelp(t *testing.T) {
 			require.Zero(t, out.Code, out.Stderr)
 			for _, term := range tc.terms {
 				require.Contains(t, out.Stdout, term)
+			}
+			if tc.group == "worker" && tc.verb == "exec" {
+				require.NotContains(t, out.Stdout, "60 seconds")
 			}
 		})
 	}

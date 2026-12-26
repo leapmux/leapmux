@@ -99,13 +99,17 @@ func lookupRun(dir string, run *pb.VerificationRun, budget int64) (*pb.VerifyInt
 	return &pb.VerifyIntegrationResponse{State: "missing"}, nil
 }
 
+func validateVerifyCommand(spec *pb.ProcessSpec) bool {
+	return spec != nil && len(spec.Argv) > 0 && spec.Dir == "" && !spec.Stdin && !spec.UseShell && spec.Shell == ""
+}
+
 func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
 	reply, err := existingReservation(dir, req, budget)
 	if err != nil || reply.Run != nil {
 		return reply, err
 	}
 	run := proto.CloneOf(req.Run)
-	if len(run.Targets) == 0 || run.Command == nil || run.Command.Dir != "" || run.Command.Stdin {
+	if len(run.Targets) == 0 || !validateVerifyCommand(run.Command) {
 		return nil, errors.New("incomplete verification request")
 	}
 	if _, err = command(ctx, run.Command, dir); err != nil {
@@ -371,7 +375,7 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 	err = load(path, job)
 	if errors.Is(err, fs.ErrNotExist) && (r.Action == "prepare" || r.Action == "cancel") {
 		run := r.Run
-		if run == nil || r.Id != run.Id || run.Size <= 0 || run.Size > transfer.MaxBytes || len(run.GetCommand().GetArgv()) == 0 || run.Command.Dir != "" || run.Command.Stdin {
+		if run == nil || r.Id != run.Id || run.Size <= 0 || run.Size > transfer.MaxBytes || !validateVerifyCommand(run.GetCommand()) {
 			return nil, errors.New("invalid candidate or launch parameters")
 		}
 		if !validCandidateID(run.Candidate, run.ObjectFormat) {

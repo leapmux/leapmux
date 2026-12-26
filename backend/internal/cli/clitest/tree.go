@@ -40,6 +40,9 @@ type TreeRules struct {
 	// local flags to organize them into named sections via cli.SetFlagGroup.
 	// Zero disables the check.
 	RequireFlagGroupsAt int
+	// OptionalMutatingTargets maps a full command path (such as "leapmux worker exec")
+	// to target argument names permitted to be optional even when Mutates is true.
+	OptionalMutatingTargets map[string][]string
 }
 
 // CheckTree checks every leaf under root that cli.NewLeaf built. root is the
@@ -145,7 +148,7 @@ func checkTargets(t TestingT, leaf *cobra.Command, rules TreeRules) {
 		}
 		hasTarget = true
 		assert.NotEmptyf(t, spec.Help, "<%s> of %s states no forms", spec.Name, leaf.CommandPath())
-		if cli.IsMutating(leaf) {
+		if cli.IsMutating(leaf) && !slices.Contains(rules.OptionalMutatingTargets[leaf.CommandPath()], spec.Name) {
 			assert.Truef(t, spec.Required,
 				"%s changes state, so its <%s> must be required: an optional one acts on the caller's own object", leaf.CommandPath(), spec.Name)
 		}

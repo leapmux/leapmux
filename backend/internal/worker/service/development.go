@@ -18,7 +18,7 @@ import (
 )
 
 func registerDevelopmentHandlers(d ownerOnlyRegistrar, svc *Service) {
-	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, svc.development.ExecuteProcess)
+	registerOwnerGuarded(d, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, dispatchTracked, svc.handleExecuteProcess)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceUploadFilesProcedure, svc.development.UploadFiles)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceDownloadFilesProcedure, svc.development.DownloadFiles)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, svc.development.InspectWorktreeActivity)
@@ -34,6 +34,13 @@ func registerDevelopment[T any, R decodedRequest[T], Out proto.Message](d ownerO
 		out, err := call(ctx, c, r, budget)
 		sendDevelopmentResult(w, method, out, err)
 	})
+}
+
+func (svc *Service) handleExecuteProcess(ctx context.Context, c channel.Caller, req *pb.ExecuteProcessRequest, w channel.ResponseWriter) {
+	const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
+	if err := svc.development.ExecuteProcess(ctx, c, req, svc.payloadBudget(w), w); err != nil {
+		sendDevelopmentError(w, method, err)
+	}
 }
 
 func sendDevelopmentResult(w channel.ResponseWriter, method string, out proto.Message, err error) {

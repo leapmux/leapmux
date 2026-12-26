@@ -74,12 +74,16 @@ func LoginShellArgs(shellPath string) []string {
 
 // CommandArgs is the argv after the shell path for one command string.
 // loginShell adds LoginShellArgs, except tcsh/csh login which uses -ic
-// because tcsh rejects -l combined with any other flag.
+// because tcsh rejects -l combined with any other flag, and cmd.exe which
+// always uses /D /C to suppress registry AutoRun.
 //
 // A caller that starts this argv through a plain exec.Cmd (no pty) must
 // call procutil.DetachFromTerminal on that command.
 func CommandArgs(shellPath string, loginShell bool, command string) []string {
 	name := ShellBaseName(shellPath)
+	if name == "cmd" {
+		return []string{"/D", "/C", command}
+	}
 	if loginShell && (name == "tcsh" || name == "csh") {
 		return []string{"-ic", command}
 	}

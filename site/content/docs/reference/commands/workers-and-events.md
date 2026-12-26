@@ -137,32 +137,35 @@ leapmux worker shell --keep
 
 Run one program on a Worker without a terminal, and exit with its exit status.
 
-Select the Worker with the first argument or with `--ssh`. Write the program and its arguments after "--". The Worker starts the program directly. For shell syntax, start a shell: `leapmux worker exec self -- sh -c 'cd web && npm test'`. Your own shell handles a redirection of the output, on this machine.
+Select the Worker with the optional first argument, with `--ssh`, or omit it to use the default Worker. Write the program and its arguments after "--". By default, the Worker starts the program directly. Pass `--shell` (or --shell=&lt;shell&gt;) with a single command string after "--" to evaluate shell syntax on the Worker. Your own shell handles a redirection of the output on this machine.
 
 The text output passes both output streams through as they are. With `--json`, the command prints records: each output record holds base64 data, and exit_code of the last record is the exit status of the program. The command itself then exits 1 for every program that failed.
 
 A LeapMux failure also exits with a status, such as 7. To tell it from the exit status of the program, pass `--status-file` and read the file.
 
-On Unix, cleanup covers only the command and its observed descendants. When the connection breaks during the start, the Worker stops the program after 60 seconds. Check the Worker before you run the command again.
+On Unix, cleanup covers only the command and its observed descendants. When the connection breaks or you cancel the command, the Worker stops the program right away. Check the Worker before you run the command again.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
-leapmux worker exec <worker> [flags] -- <program> [arg...]
+leapmux worker exec [worker] [flags] -- <program> [arg...]
 ```
 
 | Flag | Description |
 |---|---|
-| `--dir string` | absolute path of the working directory on the Worker (default: the home directory of its user) |
+| `--dir string` | working directory on the Worker: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: the home directory of its user) |
 | `--env string` | set an environment variable of the program, as KEY=VALUE (repeatable) |
+| `--shell string` | run the command string in a shell on the Worker (pass `--shell` for the Worker's default shell, or --shell=&lt;shell&gt; to pick one) |
 | `-i, --stdin` | forward standard input and close it at EOF |
 | `--status-file string` | write the result of the program, or the LeapMux failure, to this new local file |
 | `--timeout duration` | stop the program after this long, at most 24h; 0 sets no limit (default: 0s) |
 
-_Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `[worker]` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
+leapmux worker exec -- uname -m
 leapmux worker exec self -- uname -m
+leapmux worker exec --shell -- 'cd web && npm test'
 leapmux worker exec name:build --stdin -- gzip -c < data > data.gz
 leapmux worker exec --ssh build -- uname -m
 ```

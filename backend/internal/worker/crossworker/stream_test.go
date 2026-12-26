@@ -2,9 +2,11 @@ package crossworker
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -12,6 +14,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -21,9 +24,11 @@ import (
 // the response handler, on a goroutine of its own, as tunnel.Channel's
 // dispatcher does.
 type scriptedStreamChannel struct {
-	ctx      context.Context
-	frames   []*leapmuxv1.InnerStreamMessage
-	response *leapmuxv1.InnerRpcResponse
+	ctx       context.Context
+	closedErr error
+	frames    []*leapmuxv1.InnerStreamMessage
+	response  *leapmuxv1.InnerRpcResponse
+	onSendReq func(context.Context, uint64, []byte) error
 
 	mu                  sync.Mutex
 	sent                *leapmuxv1.InnerRpcRequest
@@ -33,7 +38,20 @@ type scriptedStreamChannel struct {
 
 func (c *scriptedStreamChannel) Context() context.Context { return c.ctx }
 
-func (*scriptedStreamChannel) SendStreamRequest(context.Context, uint64, []byte) error {
+func (c *scriptedStreamChannel) ClosedErr() error {
+	c.mu.Lock()
+	err := c.closedErr
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return c.ctx.Err()
+}
+
+func (c *scriptedStreamChannel) SendStreamRequest(ctx context.Context, id uint64, payload []byte) error {
+	if c.onSendReq != nil {
+		return c.onSendReq(ctx, id, payload)
+	}
 	return nil
 }
 
@@ -247,4 +265,212 @@ func TestRunStream_AbortsAndReturnsOnMsgError(t *testing.T) {
 	}, nil)
 	require.ErrorIs(t, err, sendErr)
 	assert.Equal(t, 1, seen, "frames after a delivery error must not be forwarded")
+}
+
+func TestRunStream_OrderedExecuteProcessAndOnErrorTeardown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ordered FIFO delivery and overflow while onMsg holds sendMu", func(t *testing.T) {
+		t.Parallel()
+		chCtx, cancelCh := context.WithCancel(t.Context())
+		defer cancelCh()
+
+		firstSendStarted := make(chan struct{})
+		releaseSends := make(chan struct{})
+		var sendOnce sync.Once
+		var sentMu sync.Mutex
+		var sentPayloads []string
+
+		ch := &scriptedStreamChannel{
+			ctx:    chCtx,
+			frames: []*leapmuxv1.InnerStreamMessage{{Payload: []byte("started")}},
+			onSendReq: func(ctx context.Context, _ uint64, payload []byte) error {
+				sendOnce.Do(func() { close(firstSendStarted) })
+				select {
+				case <-releaseSends:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				sentMu.Lock()
+				sentPayloads = append(sentPayloads, string(payload))
+				sentMu.Unlock()
+				return nil
+			},
+		}
+
+		inOnMsg := make(chan struct{})
+		releaseOnMsg := make(chan struct{})
+		var framesMu sync.Mutex
+		var gotFrames []*leapmuxv1.InnerStreamMessage
+
+		ctrlCh := make(chan channel.StreamController, 1)
+		errCh := make(chan error, 1)
+		req := &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure}
+		go func() {
+			errCh <- runStream(testutil.DeadlineContext(t), ch, req, func(m *leapmuxv1.InnerStreamMessage) error {
+				framesMu.Lock()
+				first := len(gotFrames) == 0
+				gotFrames = append(gotFrames, m)
+				framesMu.Unlock()
+				if first {
+					close(inOnMsg)
+					<-releaseOnMsg
+				}
+				return nil
+			}, func(ctrl channel.StreamController) {
+				ctrlCh <- ctrl
+			})
+		}()
+
+		ctrl := testutil.Receive(t, ctrlCh, "bound stream controller")
+		<-inOnMsg
+
+		// Block first send, then overflow the ordered queue while onMsg holds sendMu.
+		ctrl.OnClientFrame([]byte("first"))
+		<-firstSendStarted
+		for range channelwire.ExecMaxOrderedRelayFrames {
+			ctrl.OnClientFrame([]byte("queued"))
+		}
+		// Must not block waiting on sendMu held by in-flight onMsg.
+		overflowReturned := make(chan struct{})
+		go func() {
+			ctrl.OnClientFrame([]byte("overflow"))
+			close(overflowReturned)
+		}()
+		testutil.Receive(t, overflowReturned, "OnClientFrame must not block on sendMu")
+
+		close(releaseOnMsg)
+		close(releaseSends)
+
+		err := testutil.Receive(t, errCh, "runStream overflow completion")
+		var rpcErr *channelwire.RPCError
+		require.ErrorAs(t, err, &rpcErr)
+		assert.Equal(t, int32(connect.CodeResourceExhausted), rpcErr.Code)
+
+		framesMu.Lock()
+		require.Len(t, gotFrames, 2)
+		assert.Equal(t, []byte("started"), gotFrames[0].GetPayload())
+		assert.True(t, gotFrames[1].GetEnd())
+		require.NotNil(t, gotFrames[1].GetError())
+		assert.Equal(t, int32(connect.CodeResourceExhausted), gotFrames[1].GetError().GetCode())
+		framesMu.Unlock()
+	})
+
+	t.Run("ordered SendStreamRequest transport error settles via ctrlErrCh", func(t *testing.T) {
+		t.Parallel()
+		chCtx, cancelCh := context.WithCancel(t.Context())
+		defer cancelCh()
+
+		writeErr := errors.New("sibling relay write failed")
+		ch := &scriptedStreamChannel{
+			ctx: chCtx,
+			onSendReq: func(context.Context, uint64, []byte) error {
+				return writeErr
+			},
+		}
+
+		recorder := &frameRecorder{}
+		ctrlCh := make(chan channel.StreamController, 1)
+		errCh := make(chan error, 1)
+		req := &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure}
+		go func() {
+			errCh <- runStream(testutil.DeadlineContext(t), ch, req, recorder.onMsg, func(ctrl channel.StreamController) {
+				ctrlCh <- ctrl
+			})
+		}()
+
+		ctrl := testutil.Receive(t, ctrlCh, "bound stream controller")
+		ctrl.OnClientFrame([]byte("stdin-1"))
+
+		err := testutil.Receive(t, errCh, "runStream transport error completion")
+		var rpcErr *channelwire.RPCError
+		require.ErrorAs(t, err, &rpcErr)
+		assert.Equal(t, int32(connect.CodeUnavailable), rpcErr.Code)
+		assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, rpcErr.Reason)
+		assert.Contains(t, rpcErr.Message, writeErr.Error())
+
+		frames := recorder.recorded()
+		require.Len(t, frames, 1)
+		assert.True(t, frames[0].GetEnd())
+		require.NotNil(t, frames[0].GetError())
+		assert.Equal(t, int32(connect.CodeUnavailable), frames[0].GetError().GetCode())
+		assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, frames[0].GetError().GetReason())
+	})
+}
+
+func TestRunStream_ChannelCloseForwardsRelayDisconnected(t *testing.T) {
+	t.Parallel()
+	chCtx, cancelCh := context.WithCancel(t.Context())
+	transportErr := errors.New("peer websocket closed unexpectedly")
+	ch := &scriptedStreamChannel{
+		ctx:       chCtx,
+		closedErr: transportErr,
+	}
+
+	recorder := &frameRecorder{}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runStream(testutil.DeadlineContext(t), ch, &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure,
+		}, recorder.onMsg, nil)
+	}()
+
+	cancelCh()
+
+	err := testutil.Receive(t, errCh, "runStream channel close completion")
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, err, &rpcErr)
+	assert.Equal(t, int32(connect.CodeUnavailable), rpcErr.Code)
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, rpcErr.Reason)
+	assert.Contains(t, rpcErr.Message, transportErr.Error())
+
+	frames := recorder.recorded()
+	require.Len(t, frames, 1)
+	assert.True(t, frames[0].GetEnd())
+	require.NotNil(t, frames[0].GetError())
+	assert.Equal(t, int32(connect.CodeUnavailable), frames[0].GetError().GetCode())
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, frames[0].GetError().GetReason())
+}
+
+func TestRunStream_CleanEndNotOverwrittenByChannelClose(t *testing.T) {
+	t.Parallel()
+	chCtx, cancelCh := context.WithCancel(t.Context())
+	ch := &scriptedStreamChannel{
+		ctx:       chCtx,
+		closedErr: errors.New("late transport drop"),
+		frames: []*leapmuxv1.InnerStreamMessage{
+			{Payload: []byte("done"), End: true},
+		},
+	}
+
+	inEndFrame := make(chan struct{})
+	releaseEndFrame := make(chan struct{})
+	var mu sync.Mutex
+	var got []*leapmuxv1.InnerStreamMessage
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runStream(testutil.DeadlineContext(t), ch, &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure,
+		}, func(m *leapmuxv1.InnerStreamMessage) error {
+			mu.Lock()
+			got = append(got, m)
+			mu.Unlock()
+			close(inEndFrame)
+			<-releaseEndFrame
+			return nil
+		}, nil)
+	}()
+
+	<-inEndFrame
+	// Trigger channel close while End: true is still inside onMsg holding sendMu.
+	cancelCh()
+	close(releaseEndFrame)
+
+	err := testutil.Receive(t, errCh, "runStream clean end")
+	require.NoError(t, err)
+	mu.Lock()
+	require.Len(t, got, 1, "no trailing relay disconnect frame may follow clean End: true")
+	assert.True(t, got[0].GetEnd())
+	assert.Nil(t, got[0].GetError())
+	mu.Unlock()
 }

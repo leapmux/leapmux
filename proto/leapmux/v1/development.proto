@@ -5,7 +5,10 @@ import "leapmux/v1/access.proto";
 
 service WorkerDevelopmentService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
-  rpc ExecuteProcess(ExecuteProcessRequest) returns (ExecuteProcessResponse) {
+  // Server-streaming non-PTY process execution over the E2EE channel.
+  // Follow-up client frames (stdin chunks, EOF, output credits, and signals)
+  // ride InnerStreamRequest (or ControlIPCService.UpdateStream) as ExecuteProcessInput.
+  rpc ExecuteProcess(ExecuteProcessRequest) returns (stream ExecuteProcessEvent) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_EXEC };
   }
   rpc UploadFiles(UploadFilesRequest) returns (UploadFilesResponse) {
@@ -37,27 +40,53 @@ message ProcessSpec {
   repeated string env = 3;
   int64 timeout_ms = 4;
   bool stdin = 5;
+  // When true, argv must contain a single command string evaluated by a shell on the Worker.
+  bool use_shell = 6;
+  // Optional shell name or path when use_shell is true; empty uses the Worker's default shell.
+  string shell = 7;
 }
 message ExecuteProcessRequest {
-  ProcessSpec start = 1;
-  string id = 2;
-  bytes input = 3;
-  bool eof = 4;
-  bool cancel = 5;
-  // Empty for the first output read. Echo next_read_token on each later read.
-  string read_token = 6;
+  ProcessSpec spec = 1;
 }
-message ExecuteProcessResponse {
+enum ProcessSignal {
+  PROCESS_SIGNAL_UNSPECIFIED = 0;
+  PROCESS_SIGNAL_INT = 1;
+  PROCESS_SIGNAL_TERM = 2;
+  PROCESS_SIGNAL_KILL = 3;
+  PROCESS_SIGNAL_HUP = 4;
+}
+message ProcessStdinChunk {
+  bytes data = 1;
+  bool eof = 2;
+}
+message ExecuteProcessInput {
+  oneof action {
+    ProcessStdinChunk stdin = 1;
+    uint32 output_credit = 2;
+    ProcessSignal signal = 3;
+  }
+}
+message ProcessStarted {
   string id = 1;
-  bytes stdout = 2;
-  bytes stderr = 3;
-  optional int32 exit_code = 4;
-  string failure = 5;
-  bool timed_out = 6;
-  int32 signal = 7;
-  int32 chunk_limit = 8;
-  // Only output and idle replies carry a token for the next read.
-  string next_read_token = 9;
+  int32 chunk_limit = 2;
+  uint32 initial_output_credit = 3;
+  uint32 initial_input_credit = 4;
+}
+message ProcessExited {
+  optional int32 exit_code = 1;
+  string failure = 2;
+  bool timed_out = 3;
+  int32 signal = 4;
+}
+message ExecuteProcessEvent {
+  oneof event {
+    ProcessStarted started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    uint32 input_credit = 4;
+    bool input_closed = 5;
+    ProcessExited exited = 6;
+  }
 }
 message TransferOptions {
   string path = 1;

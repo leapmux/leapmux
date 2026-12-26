@@ -716,6 +716,13 @@ func (ch *Channel) transportCloseErr() error {
 	return ch.closeErr
 }
 
+// ClosedErr returns the recorded transport close error when present, falling
+// back to ch.ctx.Err(). Streaming callers use it after <-ch.Context().Done()
+// to distinguish a transport drop (*TransportClosedError) from local closure.
+func (ch *Channel) ClosedErr() error {
+	return ch.closedErr()
+}
+
 // closedErr returns the recorded transport close error when present, falling
 // back to ch.ctx.Err().
 func (ch *Channel) closedErr() error {
@@ -776,8 +783,7 @@ func (ch *Channel) CloseDone() <-chan struct{} {
 // ensureRekeyed before the wait starts. CallRequest preserves an explicit
 // caller deadline (including budgets longer than 30s, such as SSH bootstrap)
 // and applies defaultCallRPCTimeout (30s) to ordinary calls with no deadline.
-// A process input write waits for acknowledgement, caller cancellation, or
-// channel closure. The rekey Ack wait uses the channel lifetime and Ack timer.
+// The rekey Ack wait uses the channel lifetime and Ack timer.
 func (ch *Channel) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
 	return ch.CallRequest(ctx, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload})
 }
@@ -798,12 +804,12 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
-	return ch.waitForRPCResponse(ctx, respCh, channelwire.IsProcessInputWrite(req.GetMethod(), req.GetPayload()))
+	return ch.waitForRPCResponse(ctx, respCh)
 }
 
-func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmuxv1.InnerRpcResponse, processInputWrite bool) (*leapmuxv1.InnerRpcResponse, error) {
+func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
 	var fallbackCh <-chan time.Time
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline && !processInputWrite {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
 		defer fallbackTimer.Stop(callRequestTimeoutTag)
 		fallbackCh = fallbackTimer.C

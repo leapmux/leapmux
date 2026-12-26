@@ -3,6 +3,7 @@ package cmd
 import (
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -80,6 +81,11 @@ func TestRejectBlankTargets_PositionalAndScopeFlagsBeforeDialing(t *testing.T) {
 			args:    []string{"workspace", "unarchive", "ws-1", "--section", "  "},
 			wantMsg: "--section is empty",
 		},
+		{
+			name:    "blank --ssh flag on worker exec",
+			args:    []string{"--json", "worker", "exec", "--ssh", "", "--", "uname"},
+			wantMsg: "--ssh is empty",
+		},
 	}
 
 	for _, tc := range cases {
@@ -91,6 +97,23 @@ func TestRejectBlankTargets_PositionalAndScopeFlagsBeforeDialing(t *testing.T) {
 			assert.Empty(t, hub.called(), "blank target must fail locally before any RPC")
 		})
 	}
+
+	t.Run("ignores blank post-dash arguments when validating positional targets", func(t *testing.T) {
+		execCmd, _, err := NewCommand().Find([]string{"worker", "exec"})
+		require.NoError(t, err)
+		require.NoError(t, execCmd.ParseFlags([]string{"--ssh", "build", "--", " "}))
+		require.NoError(t, execCmd.ValidateArgs(execCmd.Flags().Args()))
+
+		wrapped := cli.NewLeaf(cli.Leaf{
+			Use:   "run [worker] -- <arg>",
+			Short: "Run a test command",
+			Run:   func(*cli.Invocation) (any, error) { return nil, nil },
+		})
+		wrapped.Args = func(*cobra.Command, []string) error { return nil }
+		configureControlTree(wrapped)
+		require.NoError(t, wrapped.ParseFlags([]string{"--", " "}))
+		require.NoError(t, wrapped.ValidateArgs(wrapped.Flags().Args()))
+	})
 }
 
 func TestScopeTargetFlags_UnifiedCompletionRegistration(t *testing.T) {

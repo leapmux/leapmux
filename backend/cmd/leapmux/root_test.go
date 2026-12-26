@@ -756,9 +756,10 @@ func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
 	}
 	require.Contains(t, targets, "worker", "the loop must reach the last kind")
 	clitest.CheckTree(t, newRootCommand(testCLIRunners(t)), clitest.TreeRules{
-		Targets:                targets,
-		RequireCompleteTargets: true,
-		RequireFlagGroupsAt:    8,
+		Targets:                 targets,
+		RequireCompleteTargets:  true,
+		RequireFlagGroupsAt:     8,
+		OptionalMutatingTargets: map[string][]string{"leapmux worker exec": {"worker"}},
 	})
 }
 
@@ -1061,7 +1062,7 @@ sidebar:
 | Request structured JSON from an agent | ` + "`leapmux agent send <agent> \"...\" --wait --output-schema schema.json`" + ` |
 | Wait for any agent to finish or ask for input | ` + "`leapmux agent wait <a1> <a2> --any`" + ` |
 | Answer a pending permission or question prompt | ` + "`leapmux agent approve <agent> [request]` / `leapmux agent deny <agent> [request]` / `leapmux agent answer <agent> [request]`" + ` |
-| Run a command on a Worker and get its exit code | ` + "`leapmux worker exec <worker> -- make test`" + ` |
+| Run a command on a Worker and get its exit code | ` + "`leapmux worker exec [worker] -- make test`" + ` |
 | Open an interactive shell on a Worker | ` + "`leapmux worker shell [worker]`" + ` |
 | Inspect git status and diffs on a Worker | ` + "`leapmux git status`" + ` |
 | Print each event, and continue after an interruption | ` + "`leapmux events --checkpoint \"$LEAPMUX_DIR/tmp/events.ckpt\"`" + ` |

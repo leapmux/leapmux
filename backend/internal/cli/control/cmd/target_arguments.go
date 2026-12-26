@@ -53,6 +53,7 @@ type scopeTargetFlag struct {
 // a resolve.Kind.
 var scopeTargetFlags = []scopeTargetFlag{
 	{name: "hub"},
+	{name: "ssh"},
 	{name: "workspace", kind: resolve.KindWorkspace, hasKind: true},
 	{name: "worker", kind: resolve.KindWorker, hasKind: true},
 	{name: "tile", kind: resolve.KindTile, hasKind: true},
@@ -94,12 +95,18 @@ func configureControlTree(cmd *cobra.Command) {
 // An omitted selector can have a contextual default. A supplied blank value
 // must fail before any request, even if another selector comes first.
 func rejectBlankTargets(cmd *cobra.Command, specs []cli.ArgSpec, args []string) error {
-	for i, value := range args {
-		// The argument count was validated. Extra values belong to the last
-		// argument, which is variadic in that case.
-		spec := specs[min(i, len(specs)-1)]
-		if isTargetArgument(spec.Name) && strings.TrimSpace(value) == "" {
-			return cli.Usagef("the %s is empty", spec.Name)
+	positional := args
+	if dash := cmd.ArgsLenAtDash(); dash >= 0 {
+		positional = args[:min(dash, len(args))]
+	}
+	if len(specs) > 0 {
+		for i, value := range positional {
+			// The argument count was validated. Extra values belong to the last
+			// argument, which is variadic in that case.
+			spec := specs[min(i, len(specs)-1)]
+			if isTargetArgument(spec.Name) && strings.TrimSpace(value) == "" {
+				return cli.Usagef("the %s is empty", spec.Name)
+			}
 		}
 	}
 	for _, entry := range scopeTargetFlags {
