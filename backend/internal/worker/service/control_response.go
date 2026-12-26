@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 type controlResponseRequestMetadata struct {
@@ -231,6 +232,9 @@ type workerAnswer struct {
 	secretDelivery []byte
 	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
 	originClientID string
+	// uploadBatch holds planned control-attachment files to write right before
+	// claiming the answer and roll back if claiming or definite delivery fails.
+	uploadBatch uploads.Batch
 }
 
 // redactWorkerAnswer prepares chosen for a prompt that asks for a secret. The
@@ -377,9 +381,16 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if plan.resolution.FollowUp.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER && !plan.resolution.LeapMuxOwned {
 		return errors.New("a question-answer follow-up requires a question that LeapMux owns")
 	}
-	if followUp := plan.resolution.FollowUp; followUp.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
+	if followUp := plan.resolution.FollowUp; followUp != (agent.ControlFollowUp{}) {
 		if err := inputqueue.ValidateContent(followUp.Kind, followUp.Text, nil); err != nil {
 			return fmt.Errorf("validate the response input: %w", err)
+		}
+	}
+	if plan.isPlanPrompt() && plan.behavior() == contracts.ControlAnswerBehaviorDeny {
+		if feedback := plan.rejectionMessage(); feedback != "" {
+			if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, feedback, nil); err != nil {
+				return fmt.Errorf("validate the response input: %w", err)
+			}
 		}
 	}
 	if plan.settings != nil && (!plan.hasDecision || plan.behavior() != contracts.ControlAnswerBehaviorAllow ||
@@ -396,6 +407,15 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err != nil {
 		return err
 	}
+	if err := chosen.uploadBatch.Write(); err != nil {
+		return fmt.Errorf("write control attachments: %w", err)
+	}
+	removeUploadBatch := func() {
+		if removeErr := chosen.uploadBatch.Remove(); removeErr != nil {
+			slog.Warn("remove rolled-back control attachments", "agent_id", agentID, "request_id", requestID, "dir", chosen.uploadBatch.Dir(), "error", removeErr)
+		}
+	}
+
 	candidateDeliveryID := id.Generate()
 	unregisterDelivery := svc.registerActiveControlDelivery(candidateDeliveryID, chosen.originClientID)
 	defer unregisterDelivery()
@@ -413,9 +433,11 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		Decision:             storedDecision,
 	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID)
 	if err != nil {
+		removeUploadBatch()
 		return fmt.Errorf("reserve the control response: %w", err)
 	}
 	if deliveryID == "" {
+		removeUploadBatch()
 		answer, err := readAnswer()
 		if errors.Is(err, sql.ErrNoRows) {
 			latest, lookupErr := svc.loadControlResponseRequestMetadata(agentID, requestID)
@@ -437,6 +459,9 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err := svc.deliverControlOperation(deliveryID, func() error {
 		return svc.executeControlResponse(agentID, dbAgent, plan)
 	}); err != nil {
+		if !errors.Is(err, agent.ErrDeliveryUncertain) {
+			removeUploadBatch()
+		}
 		return err
 	}
 	answer, err := readAnswer()

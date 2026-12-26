@@ -2,6 +2,7 @@
 
 import type { AttachmentCapabilities } from './providers/registry'
 import type { AttachmentKind } from '~/generated/contracts/attachment-media'
+import { createSignal } from 'solid-js'
 import { MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM, MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
 import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME, ATTACHMENT_MEDIA_IMAGE_MIME, ATTACHMENT_MEDIA_KIND } from '~/generated/contracts/attachment-media'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
@@ -48,8 +49,25 @@ export const MAX_TOTAL_ATTACHMENT_SIZE = MAX_AGENT_INPUT_ITEM_BYTES
 export const MAX_ATTACHMENTS_PER_ITEM = MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM
 export const DRAFT_ATTACHMENT_KEY_PREFIX = 'draft:'
 
+/**
+ * Capability set accepting any file type. Used for control requests, where the
+ * Worker stages files under `.leapmux/uploads/` and passes their absolute paths
+ * rather than provider-specific multimodal blocks.
+ */
+export const ANY_FILE_ATTACHMENT_CAPABILITIES: AttachmentCapabilities = {
+  text: true,
+  image: true,
+  pdf: true,
+  audio: true,
+  binary: true,
+}
+
 export function draftAttachmentKey(draftId: string): string {
   return `${DRAFT_ATTACHMENT_KEY_PREFIX}${draftId}`
+}
+
+export function controlAttachmentKeyPrefix(agentId: string): string {
+  return `${agentId}-ctrl-`
 }
 
 /**
@@ -446,41 +464,58 @@ export async function collectDroppedAttachmentFiles(
 
 const attachmentCache = new Map<string, FileAttachment[]>()
 const pastedImageCounters = new Map<string, number>()
+const [attachmentCacheVersion, setAttachmentCacheVersion] = createSignal(0)
+
+function notifyAttachmentCacheChanged(): void {
+  setAttachmentCacheVersion(v => v + 1)
+}
 
 // The files belong to unsent messages of the account. They stay in memory when a
 // session expires, so the user finds them after the next sign-in.
 onAccountDataDeleted(() => {
   attachmentCache.clear()
   pastedImageCounters.clear()
+  notifyAttachmentCacheChanged()
 })
 
 export function getAttachments(agentId: string): FileAttachment[] {
+  attachmentCacheVersion()
   return attachmentCache.get(agentId) ?? []
 }
 
 export function setAttachments(agentId: string, attachments: FileAttachment[]): void {
   attachmentCache.set(agentId, attachments)
+  notifyAttachmentCacheChanged()
 }
 
 export function clearAttachments(agentId: string): void {
   attachmentCache.delete(agentId)
   pastedImageCounters.delete(agentId)
+  notifyAttachmentCacheChanged()
 }
 
 export function clearAttachmentsWithPrefix(prefix: string): void {
+  let changed = false
   for (const key of attachmentCache.keys()) {
-    if (key.startsWith(prefix))
+    if (key.startsWith(prefix)) {
       attachmentCache.delete(key)
+      changed = true
+    }
   }
   for (const key of pastedImageCounters.keys()) {
-    if (key.startsWith(prefix))
+    if (key.startsWith(prefix)) {
       pastedImageCounters.delete(key)
+      changed = true
+    }
   }
+  if (changed)
+    notifyAttachmentCacheChanged()
 }
 
 export function forgetAgentAttachments(agentId: string): void {
   clearAttachments(agentId)
   clearAttachmentsWithPrefix(queueEditDraftKeyPrefix(agentId))
+  clearAttachmentsWithPrefix(controlAttachmentKeyPrefix(agentId))
 }
 
 // ---------------------------------------------------------------------------

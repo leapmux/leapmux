@@ -11,6 +11,7 @@ import { editorViewCtx } from '@milkdown/core'
 import { replaceAll } from '@milkdown/utils'
 import { children, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { showWarnToast } from '~/components/common/Toast'
 import { usePreferences } from '~/context/PreferencesContext'
 import { hasStorageAccount, onBeforeStorageFlush } from '~/lib/browserStorage'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
@@ -233,6 +234,8 @@ interface MarkdownEditorProps {
    */
   onDocChange?: (hasText: boolean) => void
   banner?: JSX.Element
+  /** Optional content rendered between `banner` and the text input row inside the composer box. */
+  aboveInput?: JSX.Element
   /**
    * The action row for the box, and the layout it needs.
    *
@@ -954,44 +957,42 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
 
     // Intercept paste/drop file events before ProseMirror processes them.
     // This keeps files in the attachment flow instead of inserting inline
-    // content into the editor body.
+    // Base64 images into the editor body, even when attachments are disabled.
     const handlePaste = (e: ClipboardEvent) => {
-      const onPaste = props.attachments?.onPaste
-      if (!onPaste)
-        return
       const dt = e.clipboardData
       if (!dt)
         return
       const action = decidePasteHandling(dt, isTauriApp())
-      if (action.kind === 'forward') {
-        e.preventDefault()
-        e.stopPropagation()
-        onPaste(action.files)
-        return
-      }
       if (action.kind === 'defer')
         return
+      e.preventDefault()
+      e.stopPropagation()
+      const onPaste = props.attachments?.onPaste
+      if (action.kind === 'forward') {
+        if (onPaste)
+          onPaste(action.files)
+        else
+          showWarnToast('Attachments are not available right now')
+        return
+      }
       // Exhaustiveness guard — a new PasteAction variant must be handled
       // explicitly above instead of silently falling into this branch.
       action satisfies { kind: 'tauri-clipboard' }
+      if (!onPaste)
+        return
       // WebKitGTK (Tauri on Linux) delivers an entirely empty DataTransfer
       // for image pastes even though the OS clipboard holds a PNG. Bypass
       // the web layer via the Tauri clipboard plugin.
-      e.preventDefault()
-      e.stopPropagation()
       void readClipboardImage().then((file) => {
         if (file)
           onPaste([file])
       })
     }
     const handleDrop = (e: DragEvent) => {
-      const onDrop = props.attachments?.onDrop
-      if (!onDrop)
-        return
       if (e.dataTransfer?.files.length) {
         e.preventDefault()
         e.stopPropagation()
-        onDrop(e.dataTransfer)
+        props.attachments?.onDrop?.(e.dataTransfer)
       }
     }
     editorRef?.addEventListener('paste', handlePaste, true)
@@ -1191,6 +1192,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   // mounts two copies of it. `children` memoizes the resolved node, which is
   // what makes the question below safe to ask.
   const plusNode = children(() => props.plus)
+  const aboveInputNode = children(() => props.aboveInput)
+
+  const hasAboveInput = () =>
+    aboveInputNode.toArray().some(node => node != null && node !== false && node !== '')
 
   /**
    * Whether the `[+]` slot renders anything at all.
@@ -1238,6 +1243,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       }}
     >
       {props.banner}
+      <Show when={hasAboveInput()}>
+        <div class={styles.aboveInputSlot}>{aboveInputNode()}</div>
+      </Show>
       {/* The box is unusable when the build failed, and it looks identical to
           an empty one. Say what happened, so the reader knows to reload rather
           than retyping into a field that will never send. */}

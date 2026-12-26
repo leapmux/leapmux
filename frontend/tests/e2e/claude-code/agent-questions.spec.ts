@@ -2,10 +2,13 @@ import type { Page } from '@playwright/test'
 import type { ModelScript } from '../helpers/modelScriptFixture'
 import type { NativeScenarioContext } from '../helpers/nativeScenario'
 import type { QuestionRequest } from '../helpers/providerToolCalls'
+import { Buffer } from 'node:buffer'
+import { existsSync, readFileSync } from 'node:fs'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from '../helpers/api'
+import { attachmentPills } from '../helpers/attachments'
 import { withCleanup } from '../helpers/cleanup'
 import { ASKED_QUESTIONS_CALL_ID, askQuestions, exerciseQuestionAnswer, exerciseQuestionPages, exerciseQuestionPreviews, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
@@ -333,4 +336,44 @@ claudeTest('preserves native option previews in a narrow layout after reload', a
 
 claudeTest('returns a custom native answer after its draft survives reload', async ({ native }) => {
   await exerciseTypedQuestionAnswer(native)
+})
+
+claudeTest('attaches a file to a native question answer and delivers its staged upload path', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const { result } = await exerciseQuestionAnswer(claude(page, modelScript), {
+    questions: [COLOR_Q_2],
+    callId: 'claude-question-attachment',
+    reply: async (banner) => {
+      await expect(banner.getByText('Pick a color')).toBeVisible()
+      await page.getByTestId('file-input').setInputFiles({
+        name: 'question-evidence.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Question evidence payload'),
+      })
+      await expect(attachmentPills(page)).toContainText('question-evidence.txt')
+      const ordered = await page.evaluate(() => {
+        const box = [...document.querySelectorAll('[data-testid="composer-box"]')].find(el => (el as HTMLElement).offsetParent !== null)
+        if (!box)
+          return false
+        const b = box.querySelector('[data-testid="control-banner"]')
+        const s = box.querySelector('[data-testid="attachment-strip"]')
+        const e = box.querySelector('[data-testid="composer-editor"]')
+        if (!b || !s || !e)
+          return false
+        return Boolean(b.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
+          && Boolean(s.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)
+      })
+      expect(ordered).toBe(true)
+      await submitAnswers(page)
+    },
+    readResult: (request, callId) => {
+      expect(request.protocol).toBe('anthropic-messages')
+      return nativeToolResult(request, callId)
+    },
+  })
+
+  expect(result).toContain('Attached file (read with your tools):')
+  const match = result.match(/(\/[^\s"'`<>\\]+\/\.leapmux\/uploads\/[^\s"'`<>\\]+question-evidence\.txt)/)
+  expect(match?.[1]).toBeTruthy()
+  expect(existsSync(match![1]!)).toBe(true)
+  expect(readFileSync(match![1]!, 'utf8')).toBe('Question evidence payload')
 })

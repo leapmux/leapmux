@@ -16,6 +16,7 @@ import { clearDraft } from '~/lib/editor/draftPersistence'
 import { isObject } from '~/lib/jsonPick'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
+import { clearAttachments, getAttachments as getCachedAttachments } from './attachments'
 import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
 import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
@@ -59,6 +60,39 @@ export interface QuestionGroupPage {
   request: ControlRequest
   question: ControlQuestion
   questionIndex: number
+}
+
+/**
+ * Shared eligibility predicate for whether a control request accepts file
+ * attachments on `currentPage`.
+ */
+export function controlRequestAcceptsAttachments(request: ControlRequest, currentPage = 0): boolean {
+  if (request.payloadFault || !canAnswerControlRequest(request) || request.editorRole === 'none')
+    return false
+  if (request.prompt.kind === 'question')
+    return request.prompt.questions[currentPage]?.allowCustomText !== false
+  return true
+}
+
+/**
+ * Resolve the attachment cache key for question `flatPage`, handling both
+ * multi-request non-blocking question groups (`activePages`) and single
+ * question requests (`activeRequest`).
+ */
+export function controlPageAttachmentKey(
+  agentId: string,
+  activePages: readonly QuestionGroupPage[],
+  activeRequest: ControlRequest | null,
+  flatPage: number,
+): string | undefined {
+  if (!agentId)
+    return undefined
+  const groupPage = activePages[flatPage]
+  if (groupPage)
+    return `${agentId}-ctrl-${requestInstanceId(groupPage.request)}-q-${groupPage.questionIndex}`
+  if (!activeRequest)
+    return undefined
+  return `${agentId}-ctrl-${requestInstanceId(activeRequest)}-q-${flatPage}`
 }
 
 export interface ControlResponseHandlingResult {
@@ -237,6 +271,17 @@ export function useControlResponseHandling(
       return undefined
     return pages[answerState.currentPage()] ?? pages[0]
   })
+  const pageAttachmentKey = (page: number) =>
+    controlPageAttachmentKey(props.agentId, activeQuestionPages(), activeControlRequest(), page)
+  answerState.pageAttachments = (page: number) => {
+    const key = pageAttachmentKey(page)
+    return key ? getCachedAttachments(key) : []
+  }
+  answerState.clearPageAttachments = (page: number) => {
+    const key = pageAttachmentKey(page)
+    if (key)
+      clearAttachments(key)
+  }
   // The provider of the active request, and the prompt that the Worker read from it.
   // Derived ONCE here, for the composer and for both halves of the banner.
   const activeSurface = createMemo<ControlPrompt | undefined>(() => {
@@ -692,16 +737,20 @@ export function useControlResponseHandling(
     localStorageStore(answerKey(owner), value)
   })
 
-  // Discards every draft of ONE answered request: its editor text, its per-page
-  // question answers, and its saved selection state.
+  // Discards every draft of ONE answered request: its editor text, its cached
+  // attachments, its per-page question answers, and its saved selection state.
   const cleanupControlRequestDrafts = (request: ControlRequest) => {
     if (!request.agentId)
       return
     const instanceId = requestInstanceId(request)
-    clearDraft(`${request.agentId}-ctrl-${instanceId}`)
+    const baseKey = `${request.agentId}-ctrl-${instanceId}`
+    clearDraft(baseKey)
+    clearAttachments(baseKey)
     const pages = questionFor(request)?.questions.length ?? 0
     for (let page = 0; page < pages; page++) {
-      clearDraft(`${request.agentId}-ctrl-${instanceId}-q-${page}`)
+      const pageKey = `${baseKey}-q-${page}`
+      clearDraft(pageKey)
+      clearAttachments(pageKey)
     }
     localStorageDrop(answerKey(request))
     if (answerOwner === request)
@@ -927,7 +976,10 @@ export function useControlResponseHandling(
       // still has to send.
       return sending
     }
-    const decision = composerDecision(req.prompt, content)
+    const controlAttachments = req.agentId
+      ? getCachedAttachments(`${req.agentId}-ctrl-${requestInstanceId(req)}`)
+      : []
+    const decision = composerDecision(req.prompt, content, controlAttachments)
     if (!decision)
       return false
     return submitResponse(req, { kind: 'decision', decision })

@@ -17,6 +17,12 @@ export interface UseChatAttachmentsOptions {
   agentProvider: Accessor<AgentProvider>
   /** Display label for the current provider, used in attachment-rejection toasts. */
   providerLabel: Accessor<string>
+  /** Optional capability override (e.g., any file type during eligible control requests). */
+  capabilitiesOverride?: Accessor<AttachmentCapabilities | undefined>
+  /** Count of attachments on sibling buckets sharing the per-item limit. */
+  extraCount?: () => number
+  /** Byte size of attachments on sibling buckets sharing the per-item limit. */
+  extraBytes?: () => number
 }
 
 export interface UseChatAttachmentsResult {
@@ -24,6 +30,7 @@ export interface UseChatAttachmentsResult {
   activeDraftKey: Accessor<string>
   capabilities: Accessor<AttachmentCapabilities | undefined>
   acceptAttribute: Accessor<string | undefined>
+  invalidateReads: () => void
   addFiles: (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => Promise<number>
   removeAttachment: (id: string) => void
   clearAllAttachments: () => void
@@ -40,7 +47,10 @@ export interface UseChatAttachmentsResult {
  * file-input/drop/paste pathways.
  */
 export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAttachmentsResult {
-  const [attachments, setAttachments] = createSignal<FileAttachment[]>([])
+  const attachments = createMemo(() => {
+    const id = opts.agentId()
+    return id ? getAttachments(id) : []
+  })
   const [activeDraftKey, setActiveDraftKey] = createSignal('')
   let draftLifetime = {}
   let disposed = false
@@ -53,18 +63,18 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     invalidateReads()
   })
 
-  // Each mutation updates the cache. A draft switch only loads its next owner.
+  // Each mutation updates the reactive cache directly. A draft switch only
+  // invalidates in-flight reads and moves `activeDraftKey`.
   createEffect(on(opts.agentId, (agentId, previousAgentId) => {
     if (agentId === previousAgentId)
       return
     invalidateReads()
-    setAttachments(agentId
-      ? getAttachments(agentId)
-      : [])
     setActiveDraftKey(agentId)
   }))
 
-  const capabilities = createMemo(() => providerFor(opts.agentProvider())?.configuration?.attachments)
+  const capabilities = createMemo(() =>
+    opts.capabilitiesOverride?.() ?? providerFor(opts.agentProvider())?.configuration?.attachments,
+  )
   const acceptAttribute = createMemo(() => buildAcceptAttribute(capabilities()))
 
   const captureDraft = () => ({
@@ -81,7 +91,6 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     if (!ownsDraft(draft))
       return false
     setAttachmentsCache(draft.key, next)
-    setAttachments(next)
     return true
   }
 
@@ -92,6 +101,12 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     write: writeAttachments,
     capabilities: draft => draft.capabilities,
     providerLabel: draft => draft.providerLabel,
+    ...(opts.extraCount !== undefined
+      ? { extraCount: opts.extraCount }
+      : {}),
+    ...(opts.extraBytes !== undefined
+      ? { extraBytes: opts.extraBytes }
+      : {}),
   })
 
   const removeAttachment = (id: string) => {
@@ -106,7 +121,6 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     const id = opts.agentId()
     if (id)
       clearAttachments(id)
-    setAttachments([])
   }
 
   const replaceAttachments = (next: FileAttachment[]) => {
@@ -126,6 +140,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     activeDraftKey,
     capabilities,
     acceptAttribute,
+    invalidateReads,
     addFiles,
     removeAttachment,
     clearAllAttachments,

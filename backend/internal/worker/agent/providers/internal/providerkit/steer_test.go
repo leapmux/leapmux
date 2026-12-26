@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 	"github.com/leapmux/leapmux/util/repopaths"
 )
 
@@ -40,11 +41,12 @@ func TestPlanSteerImagesSplitsTheImagesFromTheOtherAttachments(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []agent.ClassifiedAttachment{steerTestText("a.txt"), pdf}, others)
-	require.Len(t, images.batch.files, 2)
-	assert.Equal(t, "shot.png", images.batch.files[0].Leaf)
-	assert.Equal(t, "photo.jpg", images.batch.files[1].Leaf)
-	assert.Contains(t, images.Text(""), filepath.Join(images.batch.dir, "shot.png"))
-	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(images.batch.dir))
+	paths := images.batch.Paths()
+	require.Len(t, paths, 2)
+	assert.Equal(t, "shot.png", filepath.Base(paths[0]))
+	assert.Equal(t, "photo.jpg", filepath.Base(paths[1]))
+	assert.Contains(t, images.Text(""), filepath.Join(images.batch.Dir(), "shot.png"))
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(images.batch.Dir()))
 	_, statErr := os.Stat(filepath.Join(dir, ".leapmux"))
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "planning writes nothing")
 }
@@ -108,8 +110,8 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 	})
 	require.NoError(t, err)
 	var names []string
-	for _, file := range images.batch.files {
-		names = append(names, file.Leaf)
+	for _, path := range images.batch.Paths() {
+		names = append(names, filepath.Base(path))
 	}
 	assert.Equal(t, []string{
 		"pick-e12.png",
@@ -128,13 +130,21 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 // start of the content stays there, and an image alone still makes a text.
 func TestSteerImagesText(t *testing.T) {
 	t.Parallel()
-	one := SteerImages{batch: UploadBatch{dir: filepath.FromSlash("/repo/.leapmux/uploads/x"), files: []UploadFile{{Leaf: "a.png"}}}}
-	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/x/a.png"),
+	dir := t.TempDir()
+	oneBatch, err := PlanUploadBatch(dir, []UploadFile{{Leaf: "a.png"}})
+	require.NoError(t, err)
+	one := SteerImages{batch: oneBatch}
+	onePath := oneBatch.Paths()[0]
+	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- "+onePath,
 		one.Text("/review this"))
-	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/x/a.png"),
+	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- "+onePath,
 		one.Text(" \n"), "content of white space alone is no content")
-	two := SteerImages{batch: UploadBatch{dir: filepath.FromSlash("/r"), files: []UploadFile{{Leaf: "a.png"}, {Leaf: "b.png"}}}}
-	assert.Equal(t, "Look.\n\nAttached images, saved as files. Read each file to see its image:\n- "+filepath.FromSlash("/r/a.png")+"\n- "+filepath.FromSlash("/r/b.png"),
+
+	twoBatch, err := PlanUploadBatch(dir, []UploadFile{{Leaf: "a.png"}, {Leaf: "b.png"}})
+	require.NoError(t, err)
+	two := SteerImages{batch: twoBatch}
+	twoPaths := twoBatch.Paths()
+	assert.Equal(t, "Look.\n\nAttached images, saved as files. Read each file to see its image:\n- "+twoPaths[0]+"\n- "+twoPaths[1],
 		two.Text("Look."))
 }
 
@@ -157,7 +167,7 @@ func TestSteerImagesWriteWritesEachFileUnderTheRepositoryUploadsDirectory(t *tes
 		name string
 		data string
 	}{{"a.png", "\x89PNG"}, {"b.gif", "GIF"}} {
-		path := filepath.Join(images.batch.dir, want.name)
+		path := filepath.Join(images.batch.Dir(), want.name)
 		assert.Equal(t, uploadsDir, filepath.Dir(filepath.Dir(path)))
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
@@ -182,10 +192,10 @@ func TestSteerImagesWriteOutsideARepository(t *testing.T) {
 	images, _, err := PlanSteerImages(dir, []agent.ClassifiedAttachment{steerTestImage("a.png", contracts.AttachmentMediaImageMIMEPng, 1)})
 	require.NoError(t, err)
 	require.NoError(t, images.Write())
-	data, err := os.ReadFile(filepath.Join(images.batch.dir, "a.png"))
+	data, err := os.ReadFile(filepath.Join(images.batch.Dir(), "a.png"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte{1}, data)
-	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(images.batch.dir))
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(images.batch.Dir()))
 }
 
 // The files exist once they are written, so a repository whose exclude file
@@ -204,13 +214,13 @@ func TestSteerImagesWriteKeepsTheFilesWhenTheExcludeFileCannotBeWritten(t *testi
 	require.NoError(t, err)
 	require.NoError(t, images.Write(), "a failed exclude entry does not fail the steer")
 
-	data, err := os.ReadFile(filepath.Join(images.batch.dir, "a.png"))
+	data, err := os.ReadFile(filepath.Join(images.batch.Dir(), "a.png"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte{1}, data)
 	info, err := os.Stat(exclude)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir(), "the exclude path stays as it was")
-	require.Error(t, repopaths.EnsureExcludedIfInside(images.batch.dir), "precondition: the exclude entry cannot be written")
+	require.Error(t, repopaths.EnsureExcludedIfInside(images.batch.Dir()), "precondition: the exclude entry cannot be written")
 }
 
 // An agent's file reader decides by the extension whether a file is an image.
@@ -234,22 +244,24 @@ func TestSteerImageExtensionsCoverEveryImageType(t *testing.T) {
 		"image/x-icon",
 		"image/svg+xml",
 	}
+	imageExtensions := uploads.ImageExtensions()
 	imageTypes := 0
 	for _, mimeType := range candidates {
 		classified := agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot", MimeType: mimeType, Data: []byte{0x89}}})
 		require.Len(t, classified, 1)
 		if classified[0].Kind != contracts.AttachmentMediaKindImage {
-			assert.NotContains(t, steerImageExtensions, mimeType, "%s is no image type, so it needs no extension", mimeType)
+			assert.NotContains(t, imageExtensions, mimeType, "%s is no image type, so it needs no extension", mimeType)
 			continue
 		}
 		imageTypes++
-		extensions := steerImageExtensions[mimeType]
+		extensions := imageExtensions[mimeType]
 		require.NotEmpty(t, extensions, "the image type %s has no file extension", mimeType)
 
 		images, _, err := PlanSteerImages(t.TempDir(), classified)
 		require.NoError(t, err)
-		require.Len(t, images.batch.files, 1)
-		assert.Equal(t, "shot"+extensions[0], images.batch.files[0].Leaf, "a name without an extension takes the first one of %s", mimeType)
+		paths := images.batch.Paths()
+		require.Len(t, paths, 1)
+		assert.Equal(t, "shot"+extensions[0], filepath.Base(paths[0]), "a name without an extension takes the first one of %s", mimeType)
 
 		for _, extension := range extensions {
 			byName := agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot" + extension, Data: []byte{0x89}}})
@@ -257,7 +269,7 @@ func TestSteerImageExtensionsCoverEveryImageType(t *testing.T) {
 			assert.Equal(t, mimeType, byName[0].MIMEType, "the extension %s reads back as %s", extension, mimeType)
 		}
 	}
-	assert.Len(t, steerImageExtensions, imageTypes, "steerImageExtensions holds exactly the image types")
+	assert.Len(t, imageExtensions, imageTypes, "imageExtensions holds exactly the image types")
 }
 
 // A failed write leaves no directory behind and makes the steer unsupported,
@@ -276,7 +288,7 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 			target := t.TempDir()
 			switch change {
 			case "linked category":
-				category := filepath.Dir(images.batch.dir)
+				category := filepath.Dir(images.batch.Dir())
 				require.NoError(t, os.MkdirAll(filepath.Dir(category), 0o700))
 				if err := os.Symlink(target, category); err != nil {
 					if os.IsPermission(err) || runtime.GOOS == "windows" {
@@ -312,20 +324,20 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 		require.NoError(t, err)
 		err = images.Write()
 		require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-		assert.Contains(t, err.Error(), images.batch.dir)
+		assert.Contains(t, err.Error(), images.batch.Dir())
 	})
 	t.Run("a file cannot be written", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		images, _, err := PlanSteerImages(dir, []agent.ClassifiedAttachment{
-			steerTestImage("a.png", contracts.AttachmentMediaImageMIMEPng, 1),
-			steerTestImage("b.png", contracts.AttachmentMediaImageMIMEPng, 2),
+		dupBatch, err := PlanUploadBatch(dir, []UploadFile{
+			{Leaf: "a.png", Data: []byte{1}},
+			{Leaf: "a.png", Data: []byte{2}},
 		})
 		require.NoError(t, err)
 		// Two files of one path: the second create finds the first.
-		images.batch.files[1].Leaf = images.batch.files[0].Leaf
+		images := SteerImages{batch: dupBatch}
 		require.ErrorIs(t, images.Write(), agent.ErrSteeringUnsupported)
-		_, statErr := os.Stat(images.batch.dir)
+		_, statErr := os.Stat(images.batch.Dir())
 		assert.ErrorIs(t, statErr, os.ErrNotExist, "the failed steer leaves no directory")
 	})
 	t.Run("the directory of the steer exists", func(t *testing.T) {
@@ -335,9 +347,9 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, images.Write())
 		require.ErrorIs(t, images.Write(), agent.ErrSteeringUnsupported, "a steer never writes into the directory of another")
-		saved, err := os.ReadFile(filepath.Join(images.batch.dir, "a.png"))
+		saved, err := os.ReadFile(filepath.Join(images.batch.Dir(), "a.png"))
 		require.NoError(t, err, "the rejected write keeps the existing image")
-		assert.Equal(t, images.batch.files[0].Data, saved)
+		assert.Equal(t, []byte{1}, saved)
 	})
 }
 
@@ -361,8 +373,8 @@ func TestSteerImagesWriteConcurrently(t *testing.T) {
 	dirs := map[string]bool{}
 	for i, images := range plans {
 		require.NoError(t, errs[i])
-		dirs[images.batch.dir] = true
-		data, err := os.ReadFile(filepath.Join(images.batch.dir, "a.png"))
+		dirs[images.batch.Dir()] = true
+		data, err := os.ReadFile(filepath.Join(images.batch.Dir(), "a.png"))
 		require.NoError(t, err)
 		assert.Equal(t, []byte{byte(i)}, data)
 	}

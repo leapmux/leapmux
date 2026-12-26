@@ -1,3 +1,4 @@
+import type { FileAttachment } from '../attachments'
 import type { ControlPrompt, PermissionOption } from '../model/controlPrompt'
 import type { ControlQuestion } from '../model/question'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
@@ -13,6 +14,7 @@ import {
   permissionDecision,
   planChoiceDecision,
   questionDecision,
+  questionDecisionFromSlice,
   refusePlanDecision,
   typedWithOptions,
 } from './controlDecision'
@@ -31,6 +33,18 @@ function valueOf<K extends DecisionKind>(decision: ControlDecision | undefined, 
 
 const APPROVAL = { permissionMode: 'acceptEdits', clearContext: true }
 
+function makeAttachment(filename = 'note.png', mimeType = 'image/png', bytes = [0x89, 0x50]): FileAttachment {
+  const data = new Uint8Array(bytes)
+  return {
+    id: `att-${filename}`,
+    file: new File([data], filename, { type: mimeType }),
+    filename,
+    mimeType,
+    data,
+    size: data.byteLength,
+  }
+}
+
 describe('permissionDecision', () => {
   it('chooses the option with no reason by default', () => {
     expect(valueOf(permissionDecision('allow_once'), 'permission')).toMatchObject({ optionId: 'allow_once', feedback: '' })
@@ -38,6 +52,19 @@ describe('permissionDecision', () => {
 
   it('carries the reason of a refusal', () => {
     expect(valueOf(permissionDecision('reject_once', 'use the other file'), 'permission')).toMatchObject({ optionId: 'reject_once', feedback: 'use the other file' })
+  })
+
+  it('carries attachments on a refusal', () => {
+    const file = makeAttachment('shot.png')
+    const decision = valueOf(permissionDecision('reject_once', '', [file]), 'permission')
+    expect(decision.optionId).toBe('reject_once')
+    expect(decision.feedback).toBe('')
+    expect(decision.attachments).toHaveLength(1)
+    expect(decision.attachments[0]).toMatchObject({
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      data: file.data,
+    })
   })
 })
 
@@ -75,6 +102,19 @@ describe('refusePlanDecision', () => {
 
   it('refuses with no text', () => {
     expect(valueOf(refusePlanDecision(), 'plan')).toMatchObject({ approve: false, feedback: '' })
+  })
+
+  it('refuses with attachments and empty text', () => {
+    const file = makeAttachment('spec.pdf', 'application/pdf', [0x25, 0x50])
+    const decision = valueOf(refusePlanDecision('', [file]), 'plan')
+    expect(decision.approve).toBe(false)
+    expect(decision.feedback).toBe('')
+    expect(decision.attachments).toHaveLength(1)
+    expect(decision.attachments[0]).toMatchObject({
+      filename: 'spec.pdf',
+      mimeType: 'application/pdf',
+      data: file.data,
+    })
   })
 })
 
@@ -192,6 +232,39 @@ describe('questionDecision', () => {
     }), { questions: [] })
     expect(valueOf(decision, 'question')).toMatchObject({ answers: [], cancelled: false })
   })
+
+  it('omits attachments beside a single-select option and keeps them on an attachment-only page', () => {
+    const stray = makeAttachment('stray.png')
+    const kept = makeAttachment('diagram.pdf', 'application/pdf', [0x25, 0x50])
+    const state = createControlAnswerState({
+      selections: {
+        1: ['S'],
+      },
+      pageAttachments: (page) => {
+        if (page === 1)
+          return [stray]
+        if (page === 2)
+          return [kept]
+        return []
+      },
+    })
+    const slice = questions.slice(1)
+    const answers = valueOf(questionDecisionFromSlice(state, slice, 1), 'question').answers
+    expect(answers).toHaveLength(2)
+    expect(answers[0]).toMatchObject({
+      selected: ['S'],
+      customText: '',
+      attachments: [],
+    })
+    expect(answers[1]?.selected).toEqual([])
+    expect(answers[1]?.customText).toBe('')
+    expect(answers[1]?.attachments).toHaveLength(1)
+    expect(answers[1]?.attachments[0]).toMatchObject({
+      filename: 'diagram.pdf',
+      mimeType: 'application/pdf',
+      data: kept.data,
+    })
+  })
 })
 
 describe('typedWithOptions', () => {
@@ -295,6 +368,25 @@ describe('composerDecision', () => {
     const plan: ControlPrompt = { kind: 'plan', text: '1. Do it' }
     expect(valueOf(composerDecision(plan, 'smaller steps'), 'plan')).toMatchObject({ approve: false, feedback: 'smaller steps' })
     expect(valueOf(composerDecision(plan, ''), 'plan')).toMatchObject({ approve: false, feedback: '' })
+  })
+
+  it('refuses a permission or plan when text is empty and attachments are present', () => {
+    const file = makeAttachment('error.png')
+    const permOnce = valueOf(composerDecision(permission(allowOnce, rejectAlways, rejectOnce), '', [file]), 'permission')
+    expect(permOnce.optionId).toBe('r1')
+    expect(permOnce.feedback).toBe('')
+    expect(permOnce.attachments).toHaveLength(1)
+    expect(permOnce.attachments[0]?.filename).toBe('error.png')
+
+    const permAlways = valueOf(composerDecision(permission(allowOnce, rejectAlways), '   ', [file]), 'permission')
+    expect(permAlways.optionId).toBe('r2')
+    expect(permAlways.attachments).toHaveLength(1)
+
+    const planDecision = valueOf(composerDecision({ kind: 'plan', text: '1. Do it' }, '', [file]), 'plan')
+    expect(planDecision.approve).toBe(false)
+    expect(planDecision.feedback).toBe('')
+    expect(planDecision.attachments).toHaveLength(1)
+    expect(planDecision.attachments[0]?.filename).toBe('error.png')
   })
 
   it.each<ControlPrompt>([

@@ -1,12 +1,24 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { FileAttachment } from '../attachments'
 import type { ControlPrompt, PermissionOption, PlanChoice } from '../model/controlPrompt'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState } from './types'
 import type { McpElicitationAction } from '~/generated/contracts/mcp-elicitation'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { create } from '@bufbuild/protobuf'
 import { ACP_PERMISSION_KIND } from '~/generated/contracts/acp-protocol'
 import { MCP_ELICITATION_ACTION } from '~/generated/contracts/mcp-elicitation'
 import { ControlDecisionSchema, DialogAction, ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
+
+/** Convert client file attachments to protobuf `Attachment` init shapes. */
+export function toProtoAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof AttachmentSchema>[] {
+  return attachments.map(a => ({
+    filename: a.filename,
+    mimeType: a.mimeType,
+    data: a.data,
+  }))
+}
 
 /**
  * The decisions that answer a control request.
@@ -17,12 +29,22 @@ import { ControlDecisionSchema, DialogAction, ElicitationAction } from '~/genera
  * spelled, so the banner and the composer cannot answer one request in two shapes.
  */
 
-/** Choose one option of a permission prompt, with the reason of a refusal. */
-export function permissionDecision(optionId: string, feedback = ''): ControlDecision {
+/** Choose one option of a permission prompt, with the reason and attachments of a refusal. */
+export function permissionDecision(
+  optionId: string,
+  feedback = '',
+  attachments: readonly FileAttachment[] = [],
+): ControlDecision {
   return create(ControlDecisionSchema, {
     kind: {
       case: 'permission',
-      value: { optionId, feedback },
+      value: {
+        optionId,
+        feedback,
+        ...(attachments.length > 0
+          ? { attachments: toProtoAttachments(attachments) }
+          : {}),
+      },
     },
   })
 }
@@ -48,12 +70,21 @@ export function approvePlanDecision(approval: PlanApproval, choiceId = ''): Cont
   })
 }
 
-/** Refuse a plan, with what to change. */
-export function refusePlanDecision(feedback = ''): ControlDecision {
+/** Refuse a plan, with what to change and any attached files. */
+export function refusePlanDecision(
+  feedback = '',
+  attachments: readonly FileAttachment[] = [],
+): ControlDecision {
   return create(ControlDecisionSchema, {
     kind: {
       case: 'plan',
-      value: { approve: false, feedback },
+      value: {
+        approve: false,
+        feedback,
+        ...(attachments.length > 0
+          ? { attachments: toProtoAttachments(attachments) }
+          : {}),
+      },
     },
   })
 }
@@ -110,11 +141,18 @@ export function questionDecisionFromSlice(
           const selected = [
             ...(selections[index] ?? []),
           ]
+          const dropCustom = selected.length > 0 && !typedWithOptions(question)
+          const pageAttachments = dropCustom
+            ? []
+            : (state.pageAttachments?.(index) ?? [])
           return {
             selected,
-            customText: selected.length > 0 && !typedWithOptions(question)
+            customText: dropCustom
               ? ''
               : customTexts[index] ?? '',
+            ...(pageAttachments.length > 0
+              ? { attachments: toProtoAttachments(pageAttachments) }
+              : {}),
           }
         }),
       },
@@ -207,21 +245,32 @@ function firstOptionOf(options: readonly PermissionOption[], ...kinds: string[])
  * A question answers through its own form (`questionDecision`), and a form or a
  * dialog draws its own fields.
  */
-export function composerDecision(prompt: ControlPrompt, text: string): ControlDecision | undefined {
+export function composerDecision(
+  prompt: ControlPrompt,
+  text: string,
+  attachments: readonly FileAttachment[] = [],
+): ControlDecision | undefined {
+  const hasFeedback = text.trim() !== '' || attachments.length > 0
   switch (prompt.kind) {
     case 'permission': {
       const options = prompt.permission.options
-      const option = text.trim() === ''
+      const option = !hasFeedback
         ? firstOptionOf(options, ACP_PERMISSION_KIND.AllowOnce)
         : firstOptionOf(options, ACP_PERMISSION_KIND.RejectOnce, ACP_PERMISSION_KIND.RejectAlways)
       if (!option)
         return undefined
-      return permissionDecision(option.optionId, text.trim() === ''
-        ? ''
-        : text)
+      return permissionDecision(
+        option.optionId,
+        text.trim() === ''
+          ? ''
+          : text,
+        hasFeedback
+          ? attachments
+          : [],
+      )
     }
     case 'plan':
-      return refusePlanDecision(text)
+      return refusePlanDecision(text, attachments)
     case 'question':
     case 'elicitation':
     case 'dialog':

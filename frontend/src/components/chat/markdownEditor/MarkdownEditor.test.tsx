@@ -2,6 +2,8 @@ import type { EditorFocusRequest } from './MarkdownEditor'
 import { render, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { flushStorageWrites, localStorageLoad, PREFIX_COMPOSER_SCHEDULE_DRAFT } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
@@ -25,6 +27,23 @@ let gateCompleted = false
 // A WRITE SEAM for one draft key. `saveDraft` throws for the key that the case
 // names, as storage does when a key is not registered. Every other key writes for real.
 let failingSaveKey: string | null = null
+
+vi.mock('~/components/common/Toast', async (importActual) => {
+  const actual = await importActual<typeof import('~/components/common/Toast')>()
+  return {
+    ...actual,
+    showWarnToast: vi.fn(),
+  }
+})
+
+vi.mock('~/api/platformBridge', async (importActual) => {
+  const actual = await importActual<typeof import('~/api/platformBridge')>()
+  return {
+    ...actual,
+    isTauriApp: vi.fn(() => false),
+    readClipboardImage: vi.fn(async () => null),
+  }
+})
 
 vi.mock('~/lib/editor/draftPersistence', async (importActual) => {
   const actual = await importActual<typeof import('~/lib/editor/draftPersistence')>()
@@ -1560,5 +1579,165 @@ describe('MarkdownEditor draft metadata', () => {
     expect((await loadDraft('metadata-b')).content).toBe('text b')
     expect(await localStorageLoad(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}metadata-b`)).toBe('changed schedule b')
     view.unmount()
+  })
+})
+
+describe('MarkdownEditor paste and drop', () => {
+  afterEach(() => {
+    vi.mocked(showWarnToast).mockClear()
+    vi.mocked(isTauriApp).mockReturnValue(false)
+    vi.mocked(readClipboardImage).mockClear()
+  })
+
+  function makePasteEvent(data: { files?: File[], types?: string[], text?: string }): ClipboardEvent {
+    const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
+    const files = data.files ?? []
+    Object.defineProperty(event, 'clipboardData', {
+      value: {
+        files,
+        items: [],
+        types: data.types ?? (files.length > 0 ? ['Files'] : []),
+        getData: (type: string) => (type === 'text/plain' ? (data.text ?? '') : ''),
+      },
+    })
+    return event
+  }
+
+  function makeDropEvent(files: File[]): DragEvent {
+    const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        files,
+        types: files.length > 0 ? ['Files'] : [],
+      },
+    })
+    return event
+  }
+
+  it('blocks pasted image files and warns when attachments are omitted', async () => {
+    let ready = false
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+
+    const editorEl = getByTestId('composer-editor')
+    const proseMirror = editorEl.querySelector('.ProseMirror') as HTMLElement
+    const stopPropagation = vi.fn()
+    const event = makePasteEvent({
+      files: [new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })],
+    })
+    event.stopPropagation = stopPropagation
+
+    proseMirror.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(stopPropagation).toHaveBeenCalledOnce()
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Attachments are not available right now')
+  })
+
+  it('blocks empty Tauri clipboard image pastes silently when attachments are omitted', async () => {
+    vi.mocked(isTauriApp).mockReturnValue(true)
+    let ready = false
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+
+    const proseMirror = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
+    const stopPropagation = vi.fn()
+    const event = makePasteEvent({ files: [], types: [] })
+    event.stopPropagation = stopPropagation
+
+    proseMirror.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(stopPropagation).toHaveBeenCalledOnce()
+    expect(readClipboardImage).not.toHaveBeenCalled()
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('blocks dropped files when attachments are omitted', async () => {
+    let ready = false
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+
+    const proseMirror = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
+    const stopPropagation = vi.fn()
+    const event = makeDropEvent([new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })])
+    event.stopPropagation = stopPropagation
+
+    proseMirror.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(stopPropagation).toHaveBeenCalledOnce()
+  })
+
+  it('allows plain-text paste to pass through when attachments are omitted', async () => {
+    let ready = false
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          imperative={{ onReady: () => { ready = true } }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+
+    const proseMirror = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
+    const event = makePasteEvent({ files: [], types: ['text/plain'], text: 'hello world' })
+    proseMirror.dispatchEvent(event)
+
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('renders aboveInput between banner and editorRow when non-empty and omits the wrapper when empty', async () => {
+    const [showStrip, setShowStrip] = createSignal(true)
+    const { getByTestId, queryByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          banner={<div data-testid="test-banner">Banner</div>}
+          aboveInput={showStrip() ? <div data-testid="test-above-input">Strip</div> : undefined}
+        />
+      </PreferencesProvider>
+    ))
+
+    const box = getByTestId('composer-box')
+    const banner = getByTestId('test-banner')
+    const above = getByTestId('test-above-input')
+    const aboveWrapper = above.parentElement!
+    const editor = getByTestId('composer-editor')
+    const countWithAbove = box.children.length
+    expect(banner.compareDocumentPosition(above) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(above.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    setShowStrip(false)
+    await waitFor(() => expect(queryByTestId('test-above-input')).toBeNull())
+    expect(aboveWrapper.isConnected).toBe(false)
+    expect(box.children).toHaveLength(countWithAbove - 1)
   })
 })

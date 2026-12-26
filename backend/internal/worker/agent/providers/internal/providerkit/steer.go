@@ -2,28 +2,17 @@ package providerkit
 
 import (
 	"fmt"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 // A provider whose native steer route takes no image writes each image of a
 // steer to a new file under uploads/ in the LeapMux directory, and the steer
 // text states the path of each file. The agent then reads the image from the
 // file with its own tools.
-
-// steerImageExtensions are the file extensions of each image type that a steer
-// carries. A file whose name has none of them gets the first one, because an
-// agent's file reader decides by the extension whether a file is an image.
-var steerImageExtensions = map[string][]string{
-	contracts.AttachmentMediaImageMIMEPng:  {".png"},
-	contracts.AttachmentMediaImageMIMEJpeg: {".jpg", ".jpeg"},
-	contracts.AttachmentMediaImageMIMEGif:  {".gif"},
-	contracts.AttachmentMediaImageMIMEWebp: {".webp"},
-}
 
 // SteerImages are the image files of one steer. PlanSteerImages chooses their
 // paths, Text states the paths in the steer text, and Write writes the files.
@@ -75,15 +64,7 @@ func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment
 // them, and unique within the steer. A name with no stem, such as ".png",
 // becomes "image".
 func steerImageFileName(image agent.ClassifiedAttachment, taken map[string]bool) string {
-	base := attachmentBaseName(image.Filename, "image")
-	if strings.TrimSuffix(base, filepath.Ext(base)) == "" {
-		base = "image"
-	}
-	if extensions := steerImageExtensions[image.MIMEType]; len(extensions) > 0 &&
-		!slices.Contains(extensions, strings.ToLower(filepath.Ext(base))) {
-		base += extensions[0]
-	}
-	return uniqueAttachmentName(base, taken)
+	return uploads.FileNameForAttachment(image.Filename, image.MIMEType, contracts.AttachmentMediaKindImage, taken)
 }
 
 // Text returns content, then a paragraph that states the path of each image
@@ -91,7 +72,8 @@ func steerImageFileName(image agent.ClassifiedAttachment, taken map[string]bool)
 // paragraph comes after content, so a slash command at the start of content
 // stays at the start.
 func (s SteerImages) Text(content string) string {
-	if len(s.batch.files) == 0 {
+	paths := s.batch.Paths()
+	if len(paths) == 0 {
 		return content
 	}
 	var b strings.Builder
@@ -99,14 +81,14 @@ func (s SteerImages) Text(content string) string {
 		b.WriteString(content)
 		b.WriteString("\n\n")
 	}
-	if len(s.batch.files) == 1 {
+	if len(paths) == 1 {
 		b.WriteString("Attached image, saved as a file. Read the file to see the image:")
 	} else {
 		b.WriteString("Attached images, saved as files. Read each file to see its image:")
 	}
-	for _, file := range s.batch.files {
+	for _, path := range paths {
 		b.WriteString("\n- ")
-		b.WriteString(filepath.Join(s.batch.dir, file.Leaf))
+		b.WriteString(path)
 	}
 	return b.String()
 }
@@ -122,7 +104,7 @@ func (s SteerImages) Text(content string) string {
 // the uploads category, as each other upload does.
 func (s SteerImages) Write() error {
 	if err := s.batch.Write(); err != nil {
-		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.batch.dir, err)
+		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.batch.Dir(), err)
 	}
 	return nil
 }

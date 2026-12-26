@@ -236,19 +236,29 @@ func TestPermissionDecisionOf(t *testing.T) {
 		{OptionId: "later", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_OTHER},
 		{OptionId: "never", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ALWAYS},
 	}}}}
-	decide := func(optionID, feedback string) (*leapmuxv1.PermissionDecision, *leapmuxv1.PermissionOption, error) {
-		return PermissionDecisionOf(ControlAnswerInput{Prompt: prompt, Decision: permission(optionID, feedback)})
+	decide := func(optionID, feedback string, attachments ...*leapmuxv1.Attachment) (*leapmuxv1.PermissionDecision, *leapmuxv1.PermissionOption, error) {
+		return PermissionDecisionOf(ControlAnswerInput{
+			Prompt: prompt,
+			Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Permission{
+				Permission: &leapmuxv1.PermissionDecision{OptionId: optionID, Feedback: feedback, Attachments: attachments},
+			}},
+		})
 	}
+	file := &leapmuxv1.Attachment{Filename: "shot.png", MimeType: "image/png", Data: []byte{1}}
 	decision, option, err := decide("never", "Too broad.")
 	require.NoError(t, err)
 	assert.Equal(t, "Too broad.", decision.GetFeedback())
 	assert.Equal(t, "never", option.GetOptionId())
+	_, _, err = decide("never", "", file)
+	require.NoError(t, err, "attachments beside a refusing option")
 	for _, optionID := range []string{"once", "later"} {
 		_, option, err := decide(optionID, "")
 		require.NoError(t, err, optionID)
 		assert.Equal(t, optionID, option.GetOptionId())
 		_, _, err = decide(optionID, "a note")
 		assert.ErrorIs(t, err, ErrInvalidControlDecision, "feedback beside %s", optionID)
+		_, _, err = decide(optionID, "", file)
+		assert.ErrorIs(t, err, ErrInvalidControlDecision, "attachments beside %s", optionID)
 	}
 	_, _, err = decide("always", "")
 	assert.ErrorIs(t, err, ErrInvalidControlDecision, "an option that the prompt does not offer")

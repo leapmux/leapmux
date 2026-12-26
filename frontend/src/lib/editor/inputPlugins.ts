@@ -1,9 +1,9 @@
-import type { Node, Slice } from '@milkdown/prose/model'
+import type { Node } from '@milkdown/prose/model'
 import type { EditorState } from '@milkdown/prose/state'
 import type { PluginRefs } from './keyboardPlugins'
 
 import { parserCtx, schemaCtx, serializerCtx } from '@milkdown/core'
-import { DOMParser, DOMSerializer } from '@milkdown/prose/model'
+import { DOMParser, DOMSerializer, Fragment, Slice } from '@milkdown/prose/model'
 import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
 import { afterLineIndent } from '~/lib/regexp'
@@ -185,19 +185,76 @@ function copiedText(slice: Slice, state: EditorState, serialize: (document: Node
     : ''
 }
 
+function isDataUrlImage(node: Node): boolean {
+  if (node.type.name !== 'image')
+    return false
+  const src = node.attrs.src
+  return typeof src === 'string' && src.trimStart().toLowerCase().startsWith('data:')
+}
+
+function stripDataUrlImagesFromFragment(fragment: Fragment): Fragment {
+  let changed = false
+  const kept: Node[] = []
+  fragment.forEach((child) => {
+    if (isDataUrlImage(child)) {
+      changed = true
+      return
+    }
+    if (child.childCount > 0) {
+      const stripped = stripDataUrlImagesFromFragment(child.content)
+      if (stripped !== child.content) {
+        changed = true
+        kept.push(child.copy(stripped))
+        return
+      }
+    }
+    kept.push(child)
+  })
+  return changed ? Fragment.fromArray(kept) : fragment
+}
+
+/**
+ * Remove inline `data:` image nodes from a ProseMirror slice while preserving
+ * non-`data:` image URLs and all surrounding text and formatting.
+ */
+function stripDataUrlImages(slice: Slice): Slice {
+  const content = stripDataUrlImagesFromFragment(slice.content)
+  return content === slice.content
+    ? slice
+    : new Slice(content, slice.openStart, slice.openEnd)
+}
+
 /**
  * Override paste to always parse plain text as markdown.
  * Milkdown's clipboard plugin only uses its markdown parser when
  * `text/html` is empty, but many apps put HTML in the clipboard
  * even for plain-text content, bypassing the markdown path.
  * This plugin always tries the markdown parser first when the plain
- * text contains markdown block-level syntax.
+ * text contains markdown block-level syntax, and strips inline `data:`
+ * images across pasted HTML, Markdown, and plugin transactions.
  */
 export function createMarkdownPastePlugin() {
   return $prose((ctx) => {
     const schema = ctx.get(schemaCtx)
     return new Plugin({
       key: new PluginKey('markdown-paste'),
+      appendTransaction(transactions, _oldState, newState) {
+        if (!transactions.some(tr => tr.docChanged))
+          return null
+        const ranges: Array<{ from: number, to: number }> = []
+        newState.doc.descendants((node, pos) => {
+          if (isDataUrlImage(node))
+            ranges.push({ from: pos, to: pos + node.nodeSize })
+        })
+        if (ranges.length === 0)
+          return null
+        const tr = newState.tr
+        for (let i = ranges.length - 1; i >= 0; i--) {
+          const range = ranges[i]!
+          tr.delete(range.from, range.to)
+        }
+        return tr
+      },
       props: {
         // Override milkdown's clipboardTextSerializer so that inline marks
         // (bold, italic, etc.) are preserved as markdown in text/plain.
@@ -205,6 +262,7 @@ export function createMarkdownPastePlugin() {
         // text" even when they have marks, stripping formatting.
         clipboardTextSerializer: (slice, view) =>
           copiedText(slice, view.state, ctx.get(serializerCtx)),
+        transformPasted: slice => stripDataUrlImages(slice),
         handlePaste: (view, event) => {
           const { clipboardData } = event
           if (!clipboardData)
@@ -247,7 +305,7 @@ export function createMarkdownPastePlugin() {
 
             const dom = DOMSerializer.fromSchema(schema).serializeFragment(slice.content)
             const domParser = DOMParser.fromSchema(schema)
-            const parsedSlice = domParser.parseSlice(dom)
+            const parsedSlice = stripDataUrlImages(domParser.parseSlice(dom))
 
             view.dispatch(view.state.tr.replaceSelection(parsedSlice))
             return true

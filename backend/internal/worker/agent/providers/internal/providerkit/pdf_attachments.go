@@ -3,7 +3,6 @@ package providerkit
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -30,7 +29,7 @@ type PDFInput struct {
 }
 
 // HasPDFs reports whether this plan needs a new batch of files.
-func (p PDFInput) HasPDFs() bool { return len(p.batch.files) > 0 }
+func (p PDFInput) HasPDFs() bool { return len(p.batch.Paths()) > 0 }
 
 // ValidateRemaining checks every remaining classified attachment against the provider validator.
 func (p PDFInput) ValidateRemaining(validate func(agent.ClassifiedAttachment) error) error {
@@ -84,12 +83,12 @@ func pdfPromptText(content string, batch UploadBatch, labels []string) string {
 		text.WriteString("\n\n")
 	}
 	text.WriteString("Attached PDF files. Read the files with your tools if needed.")
-	for i, file := range batch.files {
+	for i, path := range batch.Paths() {
 		// A pair of strings always has a JSON representation.
 		line, _ := json.Marshal(struct {
 			Name string `json:"name"`
 			Path string `json:"path"`
-		}{labels[i], filepath.Join(batch.dir, file.Leaf)})
+		}{labels[i], path})
 		text.WriteByte('\n')
 		text.Write(line)
 	}
@@ -99,7 +98,7 @@ func pdfPromptText(content string, batch UploadBatch, labels []string) string {
 // Write saves one batch. Completed uploads remain available for later turns.
 func (p PDFInput) Write() error {
 	if err := p.batch.Write(); err != nil {
-		return fmt.Errorf("save PDF attachments in %q: %w", p.batch.dir, err)
+		return fmt.Errorf("save PDF attachments in %q: %w", p.batch.Dir(), err)
 	}
 	return nil
 }
