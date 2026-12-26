@@ -474,6 +474,25 @@ func attachmentBytes(attachments []Attachment) int64 {
 	return total
 }
 
+// ValidateAttachments checks attachment count, metadata, and combined size
+// against the input limits.
+func ValidateAttachments(textBytes int64, attachments []Attachment) error {
+	if len(attachments) > MaxAttachmentsPerItem {
+		return fmt.Errorf("%w: an input accepts at most %d attachments", ErrInvalidInput, MaxAttachmentsPerItem)
+	}
+	for i := range attachments {
+		filename, mimeType := attachments[i].Filename, attachments[i].MimeType
+		if filename == "" || len(filename) > MaxAttachmentFilenameBytes || len(mimeType) > MaxAttachmentMIMETypeBytes ||
+			strings.ContainsRune(filename, '\x00') || strings.ContainsRune(mimeType, '\x00') {
+			return fmt.Errorf("%w: attachment metadata is invalid", ErrInvalidInput)
+		}
+	}
+	if textBytes+attachmentBytes(attachments) > int64(MaxItemBytes) {
+		return ErrItemTooLarge
+	}
+	return nil
+}
+
 // ValidateContent checks the permanent content restrictions before an input is recorded.
 func ValidateContent(kind leapmuxv1.AgentInputKind, text string, attachments []Attachment) error {
 	if !validKind(kind) {
@@ -481,9 +500,6 @@ func ValidateContent(kind leapmuxv1.AgentInputKind, text string, attachments []A
 	}
 	if strings.ContainsRune(text, '\x00') {
 		return fmt.Errorf("%w: input text contains a null character", ErrInvalidInput)
-	}
-	if len(attachments) > MaxAttachmentsPerItem {
-		return fmt.Errorf("%w: an input accepts at most %d attachments", ErrInvalidInput, MaxAttachmentsPerItem)
 	}
 	if kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT ||
 		kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT {
@@ -494,17 +510,7 @@ func ValidateContent(kind leapmuxv1.AgentInputKind, text string, attachments []A
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return fmt.Errorf("%w: text or an attachment is required", ErrInvalidInput)
 	}
-	for i := range attachments {
-		filename, mimeType := attachments[i].Filename, attachments[i].MimeType
-		if filename == "" || len(filename) > MaxAttachmentFilenameBytes || len(mimeType) > MaxAttachmentMIMETypeBytes ||
-			strings.ContainsRune(filename, '\x00') || strings.ContainsRune(mimeType, '\x00') {
-			return fmt.Errorf("%w: attachment metadata is invalid", ErrInvalidInput)
-		}
-	}
-	if int64(len(text))+attachmentBytes(attachments) > int64(MaxItemBytes) {
-		return ErrItemTooLarge
-	}
-	return nil
+	return ValidateAttachments(int64(len(text)), attachments)
 }
 
 // steerableInputKind selects the kinds that the model can take inside a running

@@ -64,6 +64,7 @@ import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { ChatView } from '~/components/chat/ChatView'
+import { controlRequestAcceptsAttachments } from '~/components/chat/controlResponseHandling'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
 import { pluginFor } from '~/components/chat/providers/registry'
@@ -2462,7 +2463,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
       void triggerSendRef()?.()
   }
 
+  const [composerAcceptsAttachments, setComposerAcceptsAttachments] = createSignal<boolean | undefined>(undefined)
+
   const FocusedAgentEditorPanel: Component<{ containerHeight: number }> = (props) => {
+    onCleanup(() => setComposerAcceptsAttachments(undefined))
     const agentId = () => focusedAgentId()!
     const subagentReadOnly = () => isSubagentReadOnly(agentId())
     // The composer's WorkingTreeChip: one call answers both "can these actions
@@ -2568,6 +2572,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           addFilesRef={(fn) => { addFilesRef.set(fn) }}
           addDropDataTransferRef={(fn) => { addDropDataTransferRef.set(fn) }}
           triggerSendRef={(fn) => { triggerSendRef.set(fn) }}
+          onAcceptsAttachmentsChange={setComposerAcceptsAttachments}
           focusRef={(fn) => { focusEditorRef.set(fn) }}
           onControlAnswer={withReaderInput(agentOps.handleControlAnswer)}
           onControlAnswerGroup={withReaderInput(agentOps.handleControlAnswerGroup)}
@@ -2793,10 +2798,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const agentId = focusedAgentId()
       if (!agentId)
         return true
-      // The composer's own rule: a shown request takes over the input, so a
-      // drop would land where the question's answer goes. A closed
-      // non-blocking question keeps the composer free.
-      return controlStore.shownRequest(agentId) !== null
+      const panelAccepts = composerAcceptsAttachments()
+      if (panelAccepts !== undefined)
+        return !panelAccepts
+      const shown = controlStore.shownRequest(agentId)
+      return shown !== null && !controlRequestAcceptsAttachments(shown)
     },
     requestCloseFloatingWindow,
   }

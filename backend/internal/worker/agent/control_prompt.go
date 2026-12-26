@@ -228,7 +228,7 @@ func PermissionDecisionOf(input ControlAnswerInput) (*leapmuxv1.PermissionDecisi
 		return nil, nil, InvalidControlDecision("the prompt offers no option %q", decision.GetOptionId())
 	}
 	option := prompt.GetOptions()[i]
-	if decision.GetFeedback() != "" && !IsRefusalOption(option) {
+	if (decision.GetFeedback() != "" || len(decision.GetAttachments()) > 0) && !IsRefusalOption(option) {
 		return nil, nil, InvalidControlDecision("feedback is the reason of a refusal, and %q does not refuse the call", option.GetOptionId())
 	}
 	return decision, option, nil

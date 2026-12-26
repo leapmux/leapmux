@@ -1,11 +1,15 @@
 import type { FileAttachment } from './attachments'
 import type { AttachmentCapabilities } from './providers/registry'
+import { createMemo, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import {
   buildAcceptAttribute,
   clearAttachments,
+  clearAttachmentsWithPrefix,
   collectDroppedAttachmentFiles,
+  controlAttachmentKeyPrefix,
   describeUnsupportedAttachment,
   forgetAgentAttachments,
   getAttachments,
@@ -204,22 +208,92 @@ describe('attachment cache', () => {
     expect(getAttachments('agent-2')).toEqual([])
   })
 
-  it('forgets normal and queue-edit attachments for a closed agent', () => {
+  it('forgets normal, queue-edit, and control-request attachments for a closed agent', () => {
     setAttachments('agent-3', [
       { id: 'normal' } as FileAttachment,
     ])
     setAttachments('agent-3-queue-input-1', [
       { id: 'queued' } as FileAttachment,
     ])
+    setAttachments(`${controlAttachmentKeyPrefix('agent-3')}inst1`, [
+      { id: 'ctrl-feedback' } as FileAttachment,
+    ])
+    setAttachments(`${controlAttachmentKeyPrefix('agent-3')}inst1-q-0`, [
+      { id: 'ctrl-question' } as FileAttachment,
+    ])
     setAttachments('agent-30', [
       { id: 'other' } as FileAttachment,
+    ])
+    setAttachments(`${controlAttachmentKeyPrefix('agent-30')}inst2`, [
+      { id: 'other-ctrl' } as FileAttachment,
     ])
 
     forgetAgentAttachments('agent-3')
 
     expect(getAttachments('agent-3')).toEqual([])
     expect(getAttachments('agent-3-queue-input-1')).toEqual([])
+    expect(getAttachments(`${controlAttachmentKeyPrefix('agent-3')}inst1`)).toEqual([])
+    expect(getAttachments(`${controlAttachmentKeyPrefix('agent-3')}inst1-q-0`)).toEqual([])
     expect(getAttachments('agent-30')).toHaveLength(1)
+    expect(getAttachments(`${controlAttachmentKeyPrefix('agent-30')}inst2`)).toHaveLength(1)
+    forgetAgentAttachments('agent-30')
+  })
+
+  it('notifies reactive readers on set, clear, prefix clear, and account deletion', async () => {
+    const key = 'reactive-agent'
+    const ctrlKey = `${controlAttachmentKeyPrefix(key)}inst-1-q-0`
+    let observedNormal!: () => FileAttachment[]
+    let observedCtrl!: () => FileAttachment[]
+    const dispose = createRoot((disposeRoot) => {
+      observedNormal = createMemo(() => getAttachments(key))
+      observedCtrl = createMemo(() => getAttachments(ctrlKey))
+      return disposeRoot
+    })
+    try {
+      expect(observedNormal()).toEqual([])
+      expect(observedCtrl()).toEqual([])
+
+      const first = { id: 'first', filename: 'a.txt' } as FileAttachment
+      const second = { id: 'second', filename: 'b.txt' } as FileAttachment
+      setAttachments(key, [first])
+      setAttachments(ctrlKey, [second])
+      expect(observedNormal()).toEqual([first])
+      expect(observedCtrl()).toEqual([second])
+
+      clearAttachmentsWithPrefix(controlAttachmentKeyPrefix(key))
+      expect(observedCtrl()).toEqual([])
+      expect(observedNormal()).toEqual([first])
+
+      clearAttachments(key)
+      expect(observedNormal()).toEqual([])
+    }
+    finally {
+      dispose()
+      forgetAgentAttachments(key)
+    }
+
+    // Re-import storage and attachments in a fresh module graph because the
+    // global Vitest setup clears module-level account listeners before each test.
+    vi.resetModules()
+    const storage = await import('~/lib/browserStorage')
+    storage.setStorageAccountForTests(TEST_USER_ID)
+    const freshAttachments = await import('./attachments')
+    const freshSolid = await import('solid-js')
+    let observedAfterDelete!: () => FileAttachment[]
+    const disposeFresh = freshSolid.createRoot((disposeRoot) => {
+      observedAfterDelete = freshSolid.createMemo(() => freshAttachments.getAttachments(key))
+      return disposeRoot
+    })
+    try {
+      const first = { id: 'first', filename: 'a.txt' } as FileAttachment
+      freshAttachments.setAttachments(key, [first])
+      expect(observedAfterDelete()).toEqual([first])
+      await storage.deleteAccountData(TEST_ACCOUNT)
+      expect(observedAfterDelete()).toEqual([])
+    }
+    finally {
+      disposeFresh()
+    }
   })
 })
 

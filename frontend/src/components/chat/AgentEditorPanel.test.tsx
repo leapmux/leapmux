@@ -12,11 +12,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { compactControl } from '~/components/common/CompactControl.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
-import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AttachmentSchema, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
-import { createControlStore } from '~/stores/control.store'
+import { createControlStore, requestInstanceId } from '~/stores/control.store'
 import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
@@ -29,7 +30,7 @@ import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { createAgentComposerActionStateStore } from './agentComposerActionState'
 import { AgentEditorPanel } from './AgentEditorPanel'
-import { clearAttachments, getAttachments, setAttachments } from './attachments'
+import { clearAttachments, forgetAgentAttachments, getAttachments, MAX_ATTACHMENTS_PER_ITEM, MAX_TOTAL_ATTACHMENT_SIZE, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { forgetAgentScheduleDrafts } from './composer/scheduleDrafts'
 import * as scheduleDrafts from './composer/scheduleDrafts'
@@ -113,6 +114,8 @@ afterEach(async () => {
     clearDraft(id)
     clearAttachments(id)
   }
+  forgetAgentAttachments('a1')
+  forgetAgentAttachments('a2')
   // The schedule drafts outlive a panel on purpose, so each case drops them.
   await Promise.all([
     forgetAgentScheduleDrafts('a1'),
@@ -1338,7 +1341,7 @@ describe('agent editor panel pending questions', () => {
     expect(screen.getByTestId('question-option-Rust').querySelector('input')).not.toBeChecked()
   })
 
-  it('rejects a file selection after a blocking request takes the composer', async () => {
+  it('rejects a file selection after an ineligible blocking request takes the composer', async () => {
     const controlStore = createControlStore()
     renderPanel({ controlStore })
     const input = screen.getByTestId('file-input')
@@ -1346,8 +1349,17 @@ describe('agent editor panel pending questions', () => {
     const read = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(() => undefined)
     try {
       addControlRequest(controlStore, {
-        requestId: 'late-request',
-        ...questionRequest(),
+        requestId: 'late-select-only',
+        prompt: {
+          kind: 'question',
+          questions: [
+            {
+              question: 'Pick one',
+              allowCustomText: false,
+              options: [{ label: 'Alpha' }],
+            },
+          ],
+        },
       })
       await fireEvent.change(input, {
         target: {
@@ -1363,6 +1375,34 @@ describe('agent editor panel pending questions', () => {
     finally {
       read.mockRestore()
     }
+  })
+
+  it('stores a file selection under the control-request draft key while keeping normal draft empty', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    renderPanel({ controlStore })
+    addControlRequest(controlStore, {
+      requestId: 'open-question',
+      claimToken: 'tok-open',
+      ...questionRequest(),
+    })
+    await waitForControlActionsReady()
+    const input = screen.getByTestId('file-input')
+    expect(input).not.toBeDisabled()
+
+    await fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['note'], 'note.txt', { type: 'text/plain' }),
+        ],
+      },
+    })
+
+    const req = controlStore.getRequests('a1')[0]!
+    const page0Key = `a1-ctrl-${requestInstanceId(req)}-q-0`
+    await waitFor(() => expect(getAttachments(page0Key)).toHaveLength(1))
+    expect(getAttachments(page0Key)[0]?.filename).toBe('note.txt')
+    expect(getAttachments('a1')).toEqual([])
   })
 
   it('accepts a file selection while a non-blocking question stays closed', async () => {
@@ -3547,5 +3587,457 @@ describe('agent editor panel send and steer', () => {
 
     fireEvent.click(screen.getByTestId('composer-plus-trigger'))
     expect(screen.getByRole('menuitemcheckbox', { name: 'Send and Steer', hidden: true })).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+describe('agent editor panel control request attachments', () => {
+  function pasteImage(target: Element, name = 'clip.png') {
+    const file = new File([new Uint8Array([137, 80, 78, 71])], name, { type: 'image/png' })
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', {
+      value: {
+        files: [file],
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+        types: ['Files'],
+        getData: () => '',
+      },
+    })
+    target.dispatchEvent(event)
+    return event
+  }
+
+  it('places AttachmentStrip inside MarkdownEditor aboveInput for normal chat and eligible questions, accepts any file type, submits on Enter, and isolates normal drafts', async () => {
+    vi.useRealTimers()
+    const normalAtt = {
+      id: 'normal-att',
+      file: new File(['normal'], 'normal.txt', { type: 'text/plain' }),
+      filename: 'normal.txt',
+      mimeType: 'text/plain',
+      data: new TextEncoder().encode('normal'),
+      size: 6,
+    }
+    setAttachments('a1', [normalAtt])
+
+    const controlStore = createControlStore()
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(true)
+    renderPanel({
+      controlStore,
+      agentProvider: AgentProvider.CODEX,
+      onControlAnswer,
+    })
+
+    // Normal chat renders AttachmentStrip inside MarkdownEditor (composer-box), before .ProseMirror.
+    const normalPill = await screen.findByTestId('attachment-pill')
+    expect(normalPill).toHaveTextContent('normal.txt')
+    const composerBox = screen.getByTestId('composer-box')
+    // Wait for MarkdownEditor's attachEditor (which registers editorRef and paste/drop listeners) to complete.
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    const proseMirror = screen.getByTestId('composer-editor').querySelector('.ProseMirror')!
+    expect(composerBox.contains(normalPill)).toBe(true)
+    expect(normalPill.compareDocumentPosition(proseMirror) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+
+    // Activate a single-page Question prompt on Codex (whose normal chat rejects binary/pdf).
+    addControlRequest(controlStore, {
+      requestId: 'q-any',
+      claimToken: 'tok-any',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Share logs or artifacts',
+            options: [{ label: 'Skip' }],
+          },
+        ],
+      },
+    })
+    await waitForControlActionsReady()
+
+    // Normal-chat pill is hidden while control request has its own empty draft.
+    expect(screen.queryByTestId('attachment-pill')).toBeNull()
+    expect(screen.getByTestId('file-input')).not.toBeDisabled()
+    await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    expect(screen.getByTestId('composer-attach-file')).not.toBeDisabled()
+
+    // Paste an image into the composer editor: adds pill between banner and editor, zero base64 in editor.
+    const pasteEvent = pasteImage(proseMirror, 'screenshot.png')
+    expect(pasteEvent.defaultPrevented).toBe(true)
+    await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1))
+    const banner = screen.getByTestId('control-banner')
+    const controlPill = screen.getByTestId('attachment-pill')
+    expect(banner.compareDocumentPosition(controlPill) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(controlPill.compareDocumentPosition(proseMirror) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(proseMirror.textContent).not.toContain('data:image')
+
+    // Any file type (binary + pdf + audio) is accepted on a control request regardless of provider capabilities.
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [
+          new File([new Uint8Array([0, 255, 1])], 'dump.bin', { type: 'application/octet-stream' }),
+          new File([new Uint8Array([37, 80, 68, 70])], 'spec.pdf', { type: 'application/pdf' }),
+          new File([new Uint8Array([0, 1, 2])], 'clip.wav', { type: 'audio/wav' }),
+        ],
+      },
+    })
+    await waitFor(() => expect(screen.getAllByTestId('attachment-pill')).toHaveLength(4))
+
+    // Submit via keyboard send chord (allowEmptySend must permit attachment-only question answers).
+    fireEvent.keyDown(proseMirror, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledOnce())
+    const answer = onControlAnswer.mock.calls[0]?.[1]
+    expect(answer?.kind).toBe('decision')
+    if (answer?.kind === 'decision' && answer.decision.kind.case === 'question') {
+      const files = answer.decision.kind.value.answers[0]?.attachments.map(a => a.filename) ?? []
+      expect(files).toHaveLength(4)
+      expect(files).toContain('dump.bin')
+      expect(files).toContain('spec.pdf')
+      expect(files).toContain('clip.wav')
+    }
+    else {
+      throw new Error('expected question decision')
+    }
+
+    // After removing the completed request, normal chat attachments remain intact.
+    controlStore.removeRequest('a1', 'q-any', 'tok-any')
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('normal.txt'))
+    expect(getAttachments('a1')).toEqual([normalAtt])
+  })
+
+  it('isolates multi-question page attachments, preserves sibling radio selection across navigation, and enforces aggregate caps', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(true)
+    renderPanel({ controlStore, onControlAnswer })
+
+    addControlRequest(controlStore, {
+      requestId: 'q-multi',
+      claimToken: 'tok-multi',
+      ...questionRequest(),
+    })
+    await waitForControlActionsReady()
+    const req = controlStore.getRequests('a1')[0]!
+    const page0Key = `a1-ctrl-${requestInstanceId(req)}-q-0`
+    const page1Key = `a1-ctrl-${requestInstanceId(req)}-q-1`
+
+    // Pre-select a radio option on page 1 by navigating there first, then go back to page 0.
+    fireEvent.click(screen.getByRole('button', { name: '2' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Bun' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('radio', { name: 'Bun' }))
+    expect(screen.getByRole('radio', { name: 'Bun' })).toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Postgres' })).toBeInTheDocument())
+
+    // Attach a file on page 0 -> marks page 0 answered.
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['p0'], 'page0.txt', { type: 'text/plain' })],
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('page0.txt'))
+
+    // Navigate to page 1: strip is empty AND Bun radio stays checked (regression guard against stale-signal clearing).
+    fireEvent.click(screen.getByRole('button', { name: '2' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Bun' })).toBeInTheDocument())
+    expect(screen.queryByTestId('attachment-pill')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Bun' })).toBeChecked()
+
+    // Navigate back to page 0: page0.txt reappears.
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('page0.txt'))
+
+    // Enforce aggregate count cap across sibling pages: seed MAX_ATTACHMENTS_PER_ITEM - 1 on page 1,
+    // so page 0 already has 1 (total = MAX_ATTACHMENTS_PER_ITEM) and adding another file on page 0 is rejected.
+    const filler = Array.from({ length: MAX_ATTACHMENTS_PER_ITEM - 1 }, (_, i) => ({
+      id: `fill-${i}`,
+      file: new File(['x'], `f-${i}.txt`, { type: 'text/plain' }),
+      filename: `f-${i}.txt`,
+      mimeType: 'text/plain',
+      data: new Uint8Array([120]),
+      size: 1,
+    }))
+    setAttachments(page1Key, filler)
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['over'], 'overflow.txt', { type: 'text/plain' })],
+      },
+    })
+    expect(getAttachments(page0Key)).toHaveLength(1)
+
+    // Enforce aggregate byte cap across sibling pages.
+    setAttachments(page1Key, [{
+      id: 'huge',
+      file: new File(['x'], 'huge.bin', { type: 'application/octet-stream' }),
+      filename: 'huge.bin',
+      mimeType: 'application/octet-stream',
+      data: new Uint8Array([1]),
+      size: MAX_TOTAL_ATTACHMENT_SIZE - 2,
+    }])
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['12345'], 'too-big.txt', { type: 'text/plain' })],
+      },
+    })
+    expect(getAttachments(page0Key)).toHaveLength(1)
+
+    // Clear page 1 attachments and submit: page 0 carries page0.txt, page 1 carries selected Bun with no attachments.
+    clearAttachments(page1Key)
+    fireEvent.click(screen.getByTestId('control-submit-btn'))
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledOnce())
+    const answer = onControlAnswer.mock.calls[0]?.[1]
+    if (answer?.kind === 'decision' && answer.decision.kind.case === 'question') {
+      expect(answer.decision.kind.value.answers[0]?.attachments.map(a => a.filename)).toEqual(['page0.txt'])
+      expect(answer.decision.kind.value.answers[1]?.selected).toEqual(['Bun'])
+      expect(answer.decision.kind.value.answers[1]?.attachments).toEqual([])
+    }
+    else {
+      throw new Error('expected question decision')
+    }
+  })
+
+  it('clears single-select options on attach and clears page attachments on radio click, while preserving multi-select coexistence', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    renderPanel({ controlStore })
+
+    addControlRequest(controlStore, {
+      requestId: 'q-modes',
+      claimToken: 'tok-modes',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Single choice',
+            options: [{ label: 'One' }, { label: 'Two' }],
+          },
+          {
+            question: 'Multi choice',
+            multiSelect: true,
+            options: [{ label: 'Alpha' }, { label: 'Beta' }],
+          },
+        ],
+      },
+    })
+    await waitForControlActionsReady()
+
+    // Single-select: select One (auto-advances to page 2), return to page 1, then attach a file -> One is unchecked and options disable.
+    fireEvent.click(screen.getByRole('radio', { name: 'One' }))
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'One' })).toBeChecked())
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['a'], 'single.txt', { type: 'text/plain' })],
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('single.txt'))
+    expect(screen.getByRole('radio', { name: 'One' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: 'One' })).toBeDisabled()
+
+    // Remove the attachment -> options re-enable.
+    fireEvent.click(screen.getByTestId('attachment-remove'))
+    await waitFor(() => expect(screen.queryByTestId('attachment-pill')).toBeNull())
+    expect(screen.getByRole('radio', { name: 'One' })).not.toBeDisabled()
+
+    // Multi-select: select Alpha, attach a file -> both Alpha and attachment coexist.
+    fireEvent.click(screen.getByRole('button', { name: '2' }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alpha' }))
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked()
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['m'], 'multi.txt', { type: 'text/plain' })],
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('multi.txt'))
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Beta' })).not.toBeDisabled()
+  })
+
+  it('blocks paste and hides AttachmentStrip when allowCustomText is false or editorPurpose is none', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    renderPanel({ controlStore })
+
+    addControlRequest(controlStore, {
+      requestId: 'q-no-custom',
+      claimToken: 'tok-no-custom',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Select only',
+            allowCustomText: false,
+            options: [{ label: 'Yes' }],
+          },
+        ],
+      },
+    })
+    await waitForControlActionsReady()
+
+    expect(screen.getByTestId('file-input')).toBeDisabled()
+    expect(screen.queryByTestId('attachment-pill')).toBeNull()
+    const proseMirror = screen.getByTestId('composer-editor').querySelector('.ProseMirror')
+    if (proseMirror) {
+      const ev = pasteImage(proseMirror, 'blocked.png')
+      expect(ev.defaultPrevented).toBe(true)
+      expect(proseMirror.textContent).not.toContain('data:image')
+    }
+    expect(screen.queryByTestId('attachment-pill')).toBeNull()
+  })
+
+  it('switches permission and plan footers to Send Feedback on attachment and submits refusing decisions with attachments', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(true)
+    renderPanel({ controlStore, onControlAnswer })
+
+    // Permission prompt
+    addControlRequest(controlStore, {
+      requestId: 'perm-1',
+      claimToken: 'tok-perm',
+      editorRole: 'feedback',
+      ...permissionRequest('Bash'),
+    })
+    await waitForControlActionsReady()
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Send Feedback' })).toBeNull()
+
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['err'], 'error.png', { type: 'image/png' })],
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('error.png'))
+    const sendFeedback = await screen.findByRole('button', { name: 'Send Feedback' })
+    fireEvent.click(sendFeedback)
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledTimes(1))
+    const permAns = onControlAnswer.mock.calls[0]?.[1]
+    expect(permAns?.kind).toBe('decision')
+    if (permAns?.kind === 'decision' && permAns.decision.kind.case === 'permission') {
+      expect(permAns.decision.kind.value.optionId).toBe('leapmux:deny')
+      expect(permAns.decision.kind.value.feedback).toBe('')
+      expect(permAns.decision.kind.value.attachments.map(a => a.filename)).toEqual(['error.png'])
+    }
+    else {
+      throw new Error('expected permission decision')
+    }
+
+    // Plan prompt
+    controlStore.removeRequest('a1', 'perm-1', 'tok-perm')
+    addControlRequest(controlStore, {
+      requestId: 'plan-1',
+      claimToken: 'tok-plan',
+      editorRole: 'feedback',
+      ...planRequest(),
+    })
+    await waitForControlActionsReady()
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['mock'], 'mockup.png', { type: 'image/png' })],
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('mockup.png'))
+    const planSendFeedback = await screen.findByRole('button', { name: 'Send Feedback' })
+    fireEvent.click(planSendFeedback)
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledTimes(2))
+    const planAns = onControlAnswer.mock.calls[1]?.[1]
+    expect(planAns?.kind).toBe('decision')
+    if (planAns?.kind === 'decision' && planAns.decision.kind.case === 'plan') {
+      expect(planAns.decision.kind.value.approve).toBe(false)
+      expect(planAns.decision.kind.value.feedback).toBe('')
+      expect(planAns.decision.kind.value.attachments.map(a => a.filename)).toEqual(['mockup.png'])
+    }
+    else {
+      throw new Error('expected plan decision')
+    }
+  })
+
+  it('retains control attachments on failed submit, clears on retry success, and isolates queue-edit lifecycle', async () => {
+    vi.useRealTimers()
+    const normalAtt = {
+      id: 'normal-att',
+      file: new File(['normal'], 'normal.txt', { type: 'text/plain' }),
+      filename: 'normal.txt',
+      mimeType: 'text/plain',
+      data: new TextEncoder().encode('normal'),
+      size: 6,
+    }
+    setAttachments('a1', [normalAtt])
+
+    const queueSnapshot = (owner: string) => create(AgentInputQueueSnapshotSchema, {
+      revision: owner ? 2n : 1n,
+      pauseReason: AgentInputQueuePauseReason.MANUAL,
+      items: [
+        {
+          id: 'queued-1',
+          text: 'queued preview',
+          kind: AgentInputKind.USER_MESSAGE,
+          state: AgentInputState.QUEUED,
+          editOwnerClientId: owner,
+        },
+      ],
+    })
+    const [queue, setQueue] = createSignal(queueSnapshot('client-a'))
+    const controlStore = createControlStore()
+    addControlRequest(controlStore, {
+      requestId: 'q-retry',
+      claimToken: 'tok-retry',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Details?', options: [] }],
+      },
+    })
+
+    let succeed = false
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockImplementation(async () => succeed)
+
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent()}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          controlRequests={controlStore.getRequests('a1')}
+          onControlAnswer={onControlAnswer}
+          inputQueue={queue()}
+          queueClientId="client-a"
+          onBeginQueueEdit={() => Promise.resolve({
+            snapshot: queueSnapshot('client-a'),
+            attachments: [],
+            text: 'full queued',
+          })}
+        />
+      </PreferencesProvider>
+    ))
+    await waitForControlActionsReady()
+
+    await fireEvent.change(screen.getByTestId('file-input'), {
+      target: {
+        files: [new File(['retry'], 'retry.txt', { type: 'text/plain' })],
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt'))
+
+    // Losing queue-edit ownership while control request is open must leave control attachments and normal draft intact.
+    setQueue(queueSnapshot(''))
+    await Promise.resolve()
+    expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt')
+    expect(getAttachments('a1')).toEqual([normalAtt])
+
+    // Failed submit retains attachments for retry.
+    fireEvent.click(screen.getByTestId('control-submit-btn'))
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('control-submit-btn')).toBeEnabled())
+    expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt')
+
+    // Retry succeeds and clears control attachments.
+    succeed = true
+    fireEvent.click(screen.getByTestId('control-submit-btn'))
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledTimes(2))
+    const req = controlStore.getRequests('a1')[0]!
+    await waitFor(() => expect(getAttachments(`a1-ctrl-${requestInstanceId(req)}-q-0`)).toEqual([]))
+    expect(getAttachments('a1')).toEqual([normalAtt])
   })
 })

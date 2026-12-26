@@ -1,9 +1,11 @@
 import type { Accessor } from 'solid-js'
 import type { FileAttachment } from './attachments'
-import type { AgentInputQueueSnapshot, Attachment, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { Attachment } from '~/generated/proto/leapmux/v1/common_pb'
 import { batch, createEffect, createSignal, untrack } from 'solid-js'
 import { clearDraft, loadDraft } from '~/lib/editor/draftPersistence'
 import { randomUUID } from '~/lib/idGenerator'
+import { clearAttachments, getAttachments, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { clearScheduleDraft } from './composer/scheduleDrafts'
 
@@ -35,15 +37,10 @@ export type BeginQueueEdit = (agentId: string, item: QueuedAgentInput, takeover:
  * how the panel resolves that cycle.
  */
 export interface QueueEditAttachmentPorts {
-  /** The attachments that the composer shows now. */
-  attachments: Accessor<FileAttachment[]>
-  /**
-   * The bucket that the hook loaded last. It trails `attachmentDraftKey` by one
-   * effect, so the session waits for it before it swaps the attachments.
-   */
+  /** The bucket that `useChatAttachments` currently owns. */
   activeDraftKey: Accessor<string>
-  replaceAttachments: (attachments: FileAttachment[]) => void
-  clearAllAttachments: () => void
+  /** Cancels in-flight attachment reads when the session mutates the active bucket. */
+  invalidateReads: () => void
 }
 
 /**
@@ -250,7 +247,7 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
   const loadQueueEdit = (item: QueuedAgentInput, takeover: boolean, restoreDraft: boolean) => {
     // Resolve the handles here, not in the response handler below. Every caller
     // discards this function's rejections, so a throw inside the chain vanishes.
-    const ports = requirePorts()
+    requirePorts()
     const editAgentId = untrack(opts.agentId)
     const inputId = item.id
     const requestKey = queueInputKey(editAgentId, inputId)
@@ -300,7 +297,7 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
       normalAttachmentRestore = {
         key: editAgentId,
         attachments: [
-          ...untrack(ports.attachments),
+          ...getAttachments(editAgentId),
         ],
       }
       if (!restoreDraft)
@@ -326,7 +323,9 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
     clearDraft(draftKey)
     clearScheduleDraft(draftKey)
     if (untrack(activeEditingInput)?.id === item.id) {
-      ports.clearAllAttachments()
+      if (untrack(ports.activeDraftKey) === draftKey)
+        ports.invalidateReads()
+      clearAttachments(draftKey)
       setEditingInput()
     }
   }
@@ -349,19 +348,25 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
         loadQueueEdit(owned, false, true)
     })
 
-    // Swap the attachments in, and give the normal ones back. Both branches
-    // wait for the hook to load the new bucket, because a write before that
-    // load goes into the previous bucket.
+    // Swap the queue-edit attachments into their own bucket and restore the
+    // normal-chat bucket directly by key, so adopting or closing an edit while
+    // a control request is open never overwrites control-request attachments.
     createEffect(() => {
       const editing = activeEditingInput()
+      const currentAgentId = opts.agentId()
       const activeAttachmentKey = ports.activeDraftKey()
-      if (editing && activeAttachmentKey === queueEditDraftKey(opts.agentId(), editing.id) && pendingQueueEditAttachments !== undefined) {
-        ports.replaceAttachments(pendingQueueEditAttachments)
+      if (editing && pendingQueueEditAttachments !== undefined) {
+        const draftKey = queueEditDraftKey(currentAgentId, editing.id)
+        if (activeAttachmentKey === draftKey)
+          ports.invalidateReads()
+        setAttachments(draftKey, pendingQueueEditAttachments)
         pendingQueueEditAttachments = undefined
         return
       }
-      if (!editing && normalAttachmentRestore?.key === activeAttachmentKey) {
-        ports.replaceAttachments(normalAttachmentRestore.attachments)
+      if (!editing && normalAttachmentRestore?.key === currentAgentId) {
+        if (activeAttachmentKey === normalAttachmentRestore.key)
+          ports.invalidateReads()
+        setAttachments(normalAttachmentRestore.key, normalAttachmentRestore.attachments)
         normalAttachmentRestore = undefined
       }
     })
@@ -385,12 +390,14 @@ export function createQueueEditSession(opts: QueueEditSessionOptions): QueueEdit
         }
       }
       if ((!current || current.editOwnerClientId !== opts.clientId()) && !updateInFlight(opts.agentId(), initialEditing.id)) {
+        const draftKey = queueEditDraftKey(opts.agentId(), initialEditing.id)
         pendingQueueEditText = undefined
         pendingQueueEditAttachments = undefined
-        ports.clearAllAttachments()
+        if (untrack(ports.activeDraftKey) === draftKey)
+          ports.invalidateReads()
+        clearAttachments(draftKey)
         setEditingInput()
         queueMicrotask(() => {
-          const draftKey = queueEditDraftKey(opts.agentId(), initialEditing.id)
           clearDraft(draftKey)
           clearScheduleDraft(draftKey)
         })

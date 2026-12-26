@@ -27,6 +27,10 @@ export interface AttachmentIngestionOptions<TSnap extends { key: string }> {
   capabilities: (snap: TSnap) => AttachmentCapabilities | undefined
   providerLabel: (snap: TSnap) => string
   textBytes?: () => number
+  /** Count of attachments stored on sibling buckets that share the same per-item limit. */
+  extraCount?: () => number
+  /** Byte size of attachments stored on sibling buckets that share the same per-item limit. */
+  extraBytes?: () => number
 }
 
 /**
@@ -37,6 +41,8 @@ export interface AttachmentIngestionOptions<TSnap extends { key: string }> {
  */
 export function createAttachmentIngestion<TSnap extends { key: string }>(opts: AttachmentIngestionOptions<TSnap>) {
   const getTextBytes = () => opts.textBytes?.() ?? 0
+  const getExtraCount = () => opts.extraCount?.() ?? 0
+  const getExtraBytes = () => opts.extraBytes?.() ?? 0
 
   const readFiles = async (
     files: FileList | File[] | PendingAttachmentFile[],
@@ -46,8 +52,8 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
     if (!opts.owns(snap))
       return 0
     const initialTextBytes = getTextBytes()
-    let currentSize = totalAttachmentSize(opts.attachments())
-    let currentCount = opts.attachments().length
+    let currentSize = totalAttachmentSize(opts.attachments()) + getExtraBytes()
+    let currentCount = opts.attachments().length + getExtraCount()
 
     const accepted: FileAttachment[] = []
     const rejectionReasons = new Map<string, number>()
@@ -106,8 +112,8 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
     // Commit against the current list and check aggregate count and size again.
     const currentAttachments = opts.attachments()
     const latestTextBytes = getTextBytes()
-    currentCount = currentAttachments.length
-    currentSize = totalAttachmentSize(currentAttachments)
+    currentCount = currentAttachments.length + getExtraCount()
+    currentSize = totalAttachmentSize(currentAttachments) + getExtraBytes()
     const additions: FileAttachment[] = []
     for (const attachment of accepted) {
       const limitCheck = validateAttachmentCountAndSize(currentCount, currentSize, attachment.size, latestTextBytes)
@@ -152,7 +158,7 @@ export function createAttachmentIngestion<TSnap extends { key: string }>(opts: A
       return 0
     let collected: Awaited<ReturnType<typeof collectDroppedAttachmentFiles>>
     try {
-      collected = await collectDroppedAttachmentFiles(dataTransfer, getTextBytes() + totalAttachmentSize(opts.attachments()))
+      collected = await collectDroppedAttachmentFiles(dataTransfer, getTextBytes() + getExtraBytes() + totalAttachmentSize(opts.attachments()))
     }
     catch {
       if (opts.owns(snap))

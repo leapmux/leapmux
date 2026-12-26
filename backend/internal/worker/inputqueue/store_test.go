@@ -4788,3 +4788,51 @@ func TestSnapshotReportsAReadThatStopsEarly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, snapshot.Items, 3)
 }
+
+func TestValidateAttachmentsBoundaries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("accepts empty list and exact count and size caps", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, ValidateAttachments(0, nil))
+		require.NoError(t, ValidateAttachments(int64(MaxItemBytes), nil))
+
+		exactCount := make([]Attachment, MaxAttachmentsPerItem)
+		for i := range exactCount {
+			exactCount[i] = Attachment{Filename: "f.txt", MimeType: "text/plain", Data: []byte("a")}
+		}
+		require.NoError(t, ValidateAttachments(0, exactCount))
+
+		exactBytes := []Attachment{{Filename: "big.bin", MimeType: "application/octet-stream", Data: make([]byte, MaxItemBytes-4)}}
+		require.NoError(t, ValidateAttachments(4, exactBytes))
+	})
+
+	t.Run("rejects over count cap, over size cap, and invalid metadata", func(t *testing.T) {
+		t.Parallel()
+
+		overCount := make([]Attachment, MaxAttachmentsPerItem+1)
+		for i := range overCount {
+			overCount[i] = Attachment{Filename: "f.txt", MimeType: "text/plain", Data: []byte("a")}
+		}
+		require.ErrorIs(t, ValidateAttachments(0, overCount), ErrInvalidInput)
+
+		overSize := []Attachment{{Filename: "big.bin", MimeType: "application/octet-stream", Data: make([]byte, MaxItemBytes-3)}}
+		require.ErrorIs(t, ValidateAttachments(4, overSize), ErrItemTooLarge)
+
+		for _, tc := range []struct {
+			name string
+			att  Attachment
+		}{
+			{name: "empty filename", att: Attachment{Filename: "", MimeType: "text/plain", Data: []byte("x")}},
+			{name: "oversized filename", att: Attachment{Filename: strings.Repeat("a", MaxAttachmentFilenameBytes+1), MimeType: "text/plain", Data: []byte("x")}},
+			{name: "null byte in filename", att: Attachment{Filename: "a\x00b.txt", MimeType: "text/plain", Data: []byte("x")}},
+			{name: "oversized mime", att: Attachment{Filename: "a.txt", MimeType: strings.Repeat("m", MaxAttachmentMIMETypeBytes+1), Data: []byte("x")}},
+			{name: "null byte in mime", att: Attachment{Filename: "a.txt", MimeType: "text/\x00plain", Data: []byte("x")}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, ValidateAttachments(0, []Attachment{tc.att}), ErrInvalidInput)
+			})
+		}
+	})
+}

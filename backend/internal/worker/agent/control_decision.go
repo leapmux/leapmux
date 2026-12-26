@@ -80,7 +80,7 @@ func checkQuestionAnswer(n int, question *leapmuxv1.ControlQuestion, answer *lea
 			return InvalidControlDecision("question %d chooses %q twice", n, value)
 		}
 	}
-	typed := TrimJavaScriptSpace(answer.GetCustomText()) != ""
+	typed := TrimJavaScriptSpace(answer.GetCustomText()) != "" || len(answer.GetAttachments()) > 0
 	if typed && question.AllowCustomText != nil && !question.GetAllowCustomText() {
 		return InvalidControlDecision("question %d takes its options only", n)
 	}
@@ -155,7 +155,7 @@ func PlanDecisionOf(input ControlAnswerInput) (*leapmuxv1.PlanDecision, error) {
 		}
 		refuses = effect == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_REFUSE
 	}
-	if decision.GetFeedback() != "" && !refuses {
+	if (decision.GetFeedback() != "" || len(decision.GetAttachments()) > 0) && !refuses {
 		return nil, InvalidControlDecision("feedback says what to change in a refused plan, and this decision does not refuse it")
 	}
 	if !decision.GetApprove() && (decision.GetPermissionMode() != "" || decision.GetClearContext()) {

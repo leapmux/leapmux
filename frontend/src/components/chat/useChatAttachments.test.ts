@@ -2,7 +2,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { forgetAgentAttachments, getAttachments, MAX_TOTAL_ATTACHMENT_SIZE } from './attachments'
+import { ANY_FILE_ATTACHMENT_CAPABILITIES, forgetAgentAttachments, getAttachments, MAX_ATTACHMENTS_PER_ITEM, MAX_TOTAL_ATTACHMENT_SIZE } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { useChatAttachments } from './useChatAttachments'
 
@@ -443,5 +443,94 @@ describe('useChatAttachments', () => {
     expect(added).toBe(100)
     expect(state.attachments()).toHaveLength(100)
     expect(showWarnToast).toHaveBeenCalledWith(expect.stringContaining('100'))
+  })
+
+  it('applies capabilitiesOverride for control requests and restores provider caps when cleared', async () => {
+    const [override, setOverride] = createSignal<typeof ANY_FILE_ATTACHMENT_CAPABILITIES | undefined>(ANY_FILE_ATTACHMENT_CAPABILITIES)
+    const state = createRoot((dispose) => {
+      disposals.push(dispose)
+      return useChatAttachments({
+        agentId: () => 'draft-a',
+        agentProvider: () => AgentProvider.CODEX,
+        providerLabel: () => 'Codex',
+        capabilitiesOverride: override,
+      })
+    })
+
+    expect(state.acceptAttribute()).toBeUndefined()
+    const added = await state.addFiles([
+      new File([new Uint8Array([0, 255])], 'dump.bin', { type: 'application/octet-stream' }),
+      new File([new Uint8Array([37, 80, 68, 70])], 'spec.pdf', { type: 'application/pdf' }),
+      new File([new Uint8Array([0, 255])], 'clip.flac', { type: 'audio/flac' }),
+    ])
+    expect(added).toBe(3)
+    expect(state.attachments().map(f => f.filename)).toEqual(['dump.bin', 'spec.pdf', 'clip.flac'])
+
+    setOverride(undefined)
+    expect(state.acceptAttribute()).toContain('audio/wav')
+    const rejected = await state.addFiles([
+      new File([new Uint8Array([0, 255])], 'more.bin', { type: 'application/octet-stream' }),
+    ])
+    expect(rejected).toBe(0)
+    expect(showWarnToast).toHaveBeenCalledWith('Codex does not support binary attachments')
+  })
+
+  it('enforces sibling extraCount and extraBytes during pre-check, post-await commit, and drop collection', async () => {
+    const [extraCount, setExtraCount] = createSignal(MAX_ATTACHMENTS_PER_ITEM - 1)
+    const [extraBytes, setExtraBytes] = createSignal(0)
+    const state = createRoot((dispose) => {
+      disposals.push(dispose)
+      return useChatAttachments({
+        agentId: () => 'draft-a',
+        agentProvider: () => AgentProvider.CODEX,
+        providerLabel: () => 'Codex',
+        extraCount,
+        extraBytes,
+      })
+    })
+
+    // Only 1 slot remains across sibling buckets.
+    const added = await state.addFiles([
+      new File(['a'], 'one.txt', { type: 'text/plain' }),
+      new File(['b'], 'two.txt', { type: 'text/plain' }),
+    ])
+    expect(added).toBe(1)
+    expect(state.attachments().map(f => f.filename)).toEqual(['one.txt'])
+    expect(showWarnToast).toHaveBeenCalledWith(expect.stringContaining('100'))
+
+    // Post-await recheck: sibling bytes grow while a read is in flight.
+    vi.mocked(showWarnToast).mockClear()
+    setExtraCount(0)
+    const reads = controlledFileReads()
+    const pending = state.addFiles([
+      new File(['1234'], 'late.txt', { type: 'text/plain' }),
+    ])
+    setExtraBytes(MAX_TOTAL_ATTACHMENT_SIZE - 2)
+    reads.finish(0)
+    expect(await pending).toBe(0)
+    expect(state.attachments().map(f => f.filename)).toEqual(['one.txt'])
+    expect(showWarnToast).toHaveBeenCalledWith(expect.stringContaining('10.0 MiB'))
+
+    // Drop collection includes extraBytes in its budget.
+    vi.mocked(showWarnToast).mockClear()
+    const dropped = await state.addDroppedDataTransfer({
+      files: [new File(['1234'], 'drop.txt', { type: 'text/plain' })],
+      items: [],
+    } as unknown as DataTransfer)
+    expect(dropped).toBe(0)
+    expect(showWarnToast).toHaveBeenCalledWith(expect.stringContaining('10.0 MiB'))
+  })
+
+  it('invalidates only in-flight reads when invalidateReads is called directly', async () => {
+    const { state } = attachmentDraft()
+    await state.addFiles([new File(['kept'], 'kept.txt', { type: 'text/plain' })])
+    const reads = controlledFileReads()
+    const pending = state.addFiles([new File(['stale'], 'stale.txt', { type: 'text/plain' })])
+
+    state.invalidateReads()
+    reads.finish(0)
+
+    expect(await pending).toBe(0)
+    expect(state.attachments().map(f => f.filename)).toEqual(['kept.txt'])
   })
 })

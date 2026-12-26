@@ -27,6 +27,7 @@ function toggleSelection(state: ControlAnswerState, qIdx: number, value: string,
         return prev
       return { ...prev, [qIdx]: '' }
     })
+    state.clearPageAttachments?.(qIdx)
   }
   state.setSelections((prev) => {
     const current = prev[qIdx] ?? []
@@ -89,13 +90,15 @@ export function selectionCountPhrase(question: ControlQuestion): string | null {
 /** An answer needs content unless the provider accepts an explicit empty answer. */
 function isPageAnsweredWithOption(state: ControlAnswerState, qIdx: number, question?: ControlQuestion): boolean {
   const sel = state.selections()[qIdx] ?? []
-  // A selection outside the native counts is not an answer, whatever text sits
-  // beside it: the text is a NOTE on the selection, and the note cannot complete
-  // a partial selection. A selection within the counts is complete on its own.
+  // A selection outside the native counts is not an answer, whatever text or
+  // attachment sits beside it: custom input is a NOTE on the selection, and
+  // cannot complete a partial selection. A selection within the counts is
+  // complete on its own.
   if (sel.length > 0)
     return selectionWithinLimits(question, sel.length)
   const customText = state.customTexts()[qIdx]?.trim()
-  if (customText && question?.allowCustomText !== false)
+  const hasAttachments = (state.pageAttachments?.(qIdx).length ?? 0) > 0
+  if ((customText || hasAttachments) && question?.allowCustomText !== false)
     return true
   return question?.allowEmpty === true
 }
@@ -166,10 +169,11 @@ export function trySubmitAskUserQuestion(
 
   // Save current editor text to the current page.
   const page = state.currentPage()
-  if (questions[page]?.allowCustomText === false && currentContent.trim())
+  const hasAttachments = (state.pageAttachments?.(page).length ?? 0) > 0
+  if (questions[page]?.allowCustomText === false && (currentContent.trim() || hasAttachments))
     return false
   state.setCustomTexts(prev => ({ ...prev, [page]: currentContent }))
-  if (currentContent.trim() && !typedWithOptions(questions[page])) {
+  if ((currentContent.trim() || hasAttachments) && !typedWithOptions(questions[page])) {
     state.setSelections(prev => ({ ...prev, [page]: [] }))
   }
 
@@ -478,6 +482,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
     for (let i = 0; i < qs.length; i++) {
       if (!isPageAnsweredWithOption(props.answerState, i, qs[i])) {
         const question = qs[i]!
+        props.answerState.clearPageAttachments?.(i)
         if (question.allowCustomText === false) {
           const count = Math.max(1, question.minimumSelections ?? 1)
           props.answerState.setCustomTexts(prev => ({ ...prev, [i]: '' }))

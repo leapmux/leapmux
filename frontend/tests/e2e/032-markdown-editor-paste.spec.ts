@@ -1,7 +1,9 @@
+import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { attachmentPills } from './helpers/attachments'
 import { codeBlockText, pasteText } from './helpers/composer'
-import { focusComposer, PLATFORM_MOD } from './helpers/ui'
+import { focusComposer, PLATFORM_MOD, visibleOnly } from './helpers/ui'
 
 test.describe('Markdown Paste', () => {
   test('pasting markdown list text creates a bullet list', async ({ page, authenticatedWorkspace }) => {
@@ -113,5 +115,66 @@ test.describe('Paste Into Code Context', () => {
 
     // The paste reaches the document after the event returns, so the read retries.
     await expect.poll(() => codeBlockText(editor)).toBe('just plain text')
+  })
+})
+
+test.describe('Base64 Image Paste Blocking', () => {
+  test('pasting rich HTML with a data:image URL strips the image and preserves surrounding text', async ({ page, authenticatedWorkspace }) => {
+    const editor = await focusComposer(page)
+
+    await editor.evaluate((el) => {
+      const data = new DataTransfer()
+      data.setData('text/html', '<p>before<img src="data:image/png;base64,iVBORw0KGgo=">after</p>')
+      data.setData('text/plain', 'beforeafter')
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+
+    await expect(editor).toContainText('before')
+    await expect(editor).toContainText('after')
+    await expect(editor.locator('img')).toHaveCount(0)
+    await expect(editor).not.toContainText('data:image')
+  })
+
+  test('pasting markdown containing a data:image URL strips the image and preserves formatting', async ({ page, authenticatedWorkspace }) => {
+    const editor = await focusComposer(page)
+
+    await pasteText(page, '**Note:**\n![](data:image/png;base64,iVBORw0KGgo=)')
+
+    await expect(editor.locator('strong')).toHaveText('Note:')
+    // ProseMirror inserts `<img class="ProseMirror-separator">` (no `src`) beside `<br>` nodes;
+    // assert that zero real image nodes (`img[src]`) or `data:` image nodes exist.
+    await expect(editor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
+    await expect(editor.locator('img[src]')).toHaveCount(0)
+    await expect(editor).not.toContainText('data:image')
+  })
+
+  test('pasting and dropping an image file never inserts a data:image URL into the editor', async ({ page, authenticatedWorkspace }) => {
+    const editor = await focusComposer(page)
+    const pngBytes = [...Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])]
+
+    await editor.evaluate((el, bytes) => {
+      const file = new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' })
+      const data = new DataTransfer()
+      data.items.add(file)
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, pngBytes)
+
+    await expect(attachmentPills(page)).toHaveCount(1)
+    await expect(editor.locator('img')).toHaveCount(0)
+    await expect(editor).not.toContainText('data:image')
+
+    await editor.evaluate((el, bytes) => {
+      const file = new File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' })
+      const data = new DataTransfer()
+      data.items.add(file)
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
+    }, pngBytes)
+
+    await expect(attachmentPills(page)).toHaveCount(2)
+    await expect(editor.locator('img')).toHaveCount(0)
+    await expect(editor).not.toContainText('data:image')
+
+    while (await attachmentPills(page).count() > 0)
+      await visibleOnly(page.getByTestId('attachment-remove')).first().click()
   })
 })

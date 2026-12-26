@@ -192,3 +192,10 @@ message GitRepoStatus {
   // the primary working tree, or the common bare git directory for a bare repo).
   string repo_root = 15;
 }
+
+// Attachment represents a file attached to a user message or control decision.
+message Attachment {
+  string filename = 1;
+  string mime_type = 2;
+  bytes data = 3;  // Raw file bytes
+}

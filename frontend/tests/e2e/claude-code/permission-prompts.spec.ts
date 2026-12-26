@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
+import { attachmentPills } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
@@ -13,7 +14,7 @@ import { nativeToolResult } from '../helpers/nativeToolResult'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
-import { chatScrollContainer, chooseSettingsOption, savedControlAnswer, sendMessage, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { answerControl, chatScrollContainer, chooseSettingsOption, controlButton, expectNoControlBanner, savedControlAnswer, sendMessage, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 for (const decision of ['allow', 'deny'] as const) {
   claudeTest(`returns the actual native ${decision} decision before a protected file changes`, async ({ native }) => {
@@ -180,4 +181,57 @@ claudeTest('a session allow covers the tool for the rest of the session', async 
     secondProof: () => expect(readFileSync(secondFile, 'utf8')).toBe('two'),
     viewProof: () => expect(savedControlAnswer(native.page)).toHaveText('Allow for this session'),
   })
+})
+
+claudeTest('refuses a permission prompt with an attached file and delivers its staged upload path', async ({ native }) => {
+  await chooseSettingsOption(native.page, 'permissionMode-default')
+  await waitForSettingsIdle(native.page)
+  const protectedFile = join(createTestDirectory('claude-perm-attach-'), 'refused.txt')
+  const callId = 'native-permission-attach-refusal'
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        bashToolCall(native.provider, callId, `printf refused > ${quotePosixShellArgument(protectedFile)}`),
+      ],
+    },
+    { text: 'Received the attached refusal feedback.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Run the scripted permission probe.'))
+  await native.modelScript.waitForSteps(start + 1)
+  await waitForControlBanner(native.page)
+  expect(existsSync(protectedFile)).toBe(false)
+
+  await native.page.getByTestId('file-input').setInputFiles({
+    name: 'perm-evidence.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Permission refusal evidence'),
+  })
+  await expect(attachmentPills(native.page)).toContainText('perm-evidence.txt')
+  const ordered = await native.page.evaluate(() => {
+    const box = [...document.querySelectorAll('[data-testid="composer-box"]')].find(el => (el as HTMLElement).offsetParent !== null)
+    if (!box)
+      return false
+    const b = box.querySelector('[data-testid="control-banner"]')
+    const s = box.querySelector('[data-testid="attachment-strip"]')
+    const e = box.querySelector('[data-testid="composer-editor"]')
+    if (!b || !s || !e)
+      return false
+    return Boolean(b.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && Boolean(s.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+  expect(ordered).toBe(true)
+
+  await expect(controlButton(native.page, 'deny')).toHaveText('Send Feedback')
+  await answerControl(native.page, 'deny')
+  await expectNoControlBanner(native.page)
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
+  expect(existsSync(protectedFile)).toBe(false)
+
+  const result = nativeToolResult(await native.modelScript.requestAt(start + 1), callId)
+  expect(result).toContain('Attached file (read with your tools):')
+  const match = result.match(/(\/[^\s"'`<>\\]+\/\.leapmux\/uploads\/[^\s"'`<>\\]+perm-evidence\.txt)/)
+  expect(match?.[1]).toBeTruthy()
+  expect(existsSync(match![1]!)).toBe(true)
+  expect(readFileSync(match![1]!, 'utf8')).toBe('Permission refusal evidence')
 })

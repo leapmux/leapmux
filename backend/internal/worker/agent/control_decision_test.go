@@ -41,14 +41,19 @@ func TestQuestionDecisionOf(t *testing.T) {
 	}
 	pick := func(values ...string) *leapmuxv1.QuestionAnswer { return &leapmuxv1.QuestionAnswer{Selected: values} }
 	typed := func(text string) *leapmuxv1.QuestionAnswer { return &leapmuxv1.QuestionAnswer{CustomText: text} }
+	attached := func(name string) []*leapmuxv1.Attachment {
+		return []*leapmuxv1.Attachment{{Filename: name, MimeType: "text/plain", Data: []byte("body")}}
+	}
 	for name, decision := range map[string]*leapmuxv1.QuestionDecision{
-		"answers by value":                 answers(pick("b"), pick("X", "Y"), pick("Z")),
-		"typed answers":                    answers(typed("typed"), typed("W"), pick("Z"), typed("later")),
-		"a cancellation":                   {Cancelled: true, Feedback: "later"},
-		"options and text of many choices": answers(pick("A"), &leapmuxv1.QuestionAnswer{Selected: []string{"X"}, CustomText: "W"}, pick("Z")),
-		"blank text beside one choice":     answers(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: " \n"}, pick("X"), pick("Z")),
-		"blank text where options only":    answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Selected: []string{"Z"}, CustomText: "  "}),
-		"a byte order mark is white space": answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Selected: []string{"Z"}, CustomText: "\uFEFF"}),
+		"answers by value":                        answers(pick("b"), pick("X", "Y"), pick("Z")),
+		"typed answers":                           answers(typed("typed"), typed("W"), pick("Z"), typed("later")),
+		"attachment-only answers":                 answers(&leapmuxv1.QuestionAnswer{Attachments: attached("a.txt")}, &leapmuxv1.QuestionAnswer{Attachments: attached("b.txt")}, pick("Z")),
+		"a cancellation":                          {Cancelled: true, Feedback: "later"},
+		"options and text of many choices":        answers(pick("A"), &leapmuxv1.QuestionAnswer{Selected: []string{"X"}, CustomText: "W"}, pick("Z")),
+		"options and attachments of many choices": answers(pick("A"), &leapmuxv1.QuestionAnswer{Selected: []string{"X"}, Attachments: attached("note.txt")}, pick("Z")),
+		"blank text beside one choice":            answers(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: " \n"}, pick("X"), pick("Z")),
+		"blank text where options only":           answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Selected: []string{"Z"}, CustomText: "  "}),
+		"a byte order mark is white space":        answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Selected: []string{"Z"}, CustomText: "\uFEFF"}),
 	} {
 		_, _, err := QuestionDecisionOf(questionInput(questions, decision))
 		assert.NoError(t, err, name)
@@ -60,8 +65,11 @@ func TestQuestionDecisionOf(t *testing.T) {
 		"two options of one choice":         answers(pick("A", "b"), pick("X"), pick("Z")),
 		"one option twice":                  answers(pick("A"), pick("X", "X"), pick("Z")),
 		"text where options only":           answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Selected: []string{"Z"}, CustomText: "typed"}),
+		"attachment where options only":     answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Attachments: attached("nope.txt")}),
+		"attachment beside options only":    answers(pick("A"), pick("X"), &leapmuxv1.QuestionAnswer{Selected: []string{"Z"}, Attachments: attached("nope.txt")}),
 		"answers beside a cancel":           {Cancelled: true, Answers: []*leapmuxv1.QuestionAnswer{{}}},
 		"text beside one choice":            answers(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: "note"}, pick("X"), pick("Z")),
+		"attachment beside one choice":      answers(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, Attachments: attached("note.txt")}, pick("X"), pick("Z")),
 		"a question left out":               answers(pick("A"), pick("X")),
 		"no answers":                        {},
 		"blank text alone":                  answers(typed(" \t"), pick("X"), pick("Z")),
@@ -152,12 +160,15 @@ func planInput(choices []*leapmuxv1.PlanChoice, decision *leapmuxv1.PlanDecision
 
 func TestPlanDecisionOf(t *testing.T) {
 	choices := planChoices()
+	file := []*leapmuxv1.Attachment{{Filename: "mockup.png", MimeType: "image/png", Data: []byte{1}}}
 	for name, decision := range map[string]*leapmuxv1.PlanDecision{
 		"a plain approve":                {Approve: true},
 		"an approval with settings":      {Approve: true, PermissionMode: "acceptEdits", ClearContext: true},
 		"a plain refusal":                {Feedback: "no"},
+		"a refusal with attachments":     {Attachments: file},
 		"an approving choice":            {Approve: true, ChoiceId: "fast", ClearContext: true},
 		"a refusing choice":              {ChoiceId: "stop", Feedback: "Add a test."},
+		"a refusing choice with files":   {ChoiceId: "stop", Attachments: file},
 		"a choice of another effect":     {ChoiceId: "later"},
 		"a choice that states no effect": {ChoiceId: "legacy"},
 	} {
@@ -165,14 +176,16 @@ func TestPlanDecisionOf(t *testing.T) {
 		assert.NoError(t, err, name)
 	}
 	for name, decision := range map[string]*leapmuxv1.PlanDecision{
-		"an unknown choice":                {Approve: true, ChoiceId: "slow"},
-		"an approving choice refused":      {ChoiceId: "fast"},
-		"a refusing choice approved":       {Approve: true, ChoiceId: "stop"},
-		"another effect approved":          {Approve: true, ChoiceId: "later"},
-		"feedback beside an approval":      {Approve: true, Feedback: "Go."},
-		"feedback beside another effect":   {ChoiceId: "later", Feedback: "Keep it."},
-		"a permission mode with a refusal": {PermissionMode: "acceptEdits"},
-		"a fresh context with a refusal":   {ChoiceId: "stop", ClearContext: true},
+		"an unknown choice":                 {Approve: true, ChoiceId: "slow"},
+		"an approving choice refused":       {ChoiceId: "fast"},
+		"a refusing choice approved":        {Approve: true, ChoiceId: "stop"},
+		"another effect approved":           {Approve: true, ChoiceId: "later"},
+		"feedback beside an approval":       {Approve: true, Feedback: "Go."},
+		"attachments beside an approval":    {Approve: true, Attachments: file},
+		"feedback beside another effect":    {ChoiceId: "later", Feedback: "Keep it."},
+		"attachments beside another effect": {ChoiceId: "later", Attachments: file},
+		"a permission mode with a refusal":  {PermissionMode: "acceptEdits"},
+		"a fresh context with a refusal":    {ChoiceId: "stop", ClearContext: true},
 	} {
 		_, err := PlanDecisionOf(planInput(choices, decision))
 		assert.ErrorIs(t, err, ErrInvalidControlDecision, name)

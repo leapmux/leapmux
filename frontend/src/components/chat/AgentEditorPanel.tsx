@@ -50,7 +50,7 @@ import { useAgentInfoCard } from './AgentInfoCard'
 import { AgentInputQueue } from './AgentInputQueue'
 import { AgentInputQueuePauseBanner } from './AgentInputQueuePauseBanner'
 import { isDeliveryFailedState, queueHeadIndex, requiresLoginRecovery } from './agentInputQueuePolicy'
-import { clearAttachments as clearCachedAttachments } from './attachments'
+import { ANY_FILE_ATTACHMENT_CAPABILITIES, clearAttachments as clearCachedAttachments, totalAttachmentSize } from './attachments'
 import { AttachmentStrip } from './AttachmentStrip'
 import * as styles from './ChatView.css'
 import { ComposerPlusMenu } from './composer/ComposerPlusMenu'
@@ -209,6 +209,8 @@ export interface AgentEditorPanelProps {
    * awaits an RPC, so it answers a promise that the caller discards.
    */
   triggerSendRef?: (fn: () => void | Promise<void>) => void
+  /** Notifies the host whenever the composer's attachment eligibility changes. */
+  onAcceptsAttachmentsChange?: (accepts: boolean) => void
 }
 
 /**
@@ -472,23 +474,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       : EMPTY_SCHEDULE
   }
 
-  const att = useChatAttachments({
-    agentId: queueEdit.attachmentDraftKey,
-    agentProvider: () => props.agent?.agentProvider ?? AgentProvider.CLAUDE_CODE,
-    providerLabel: currentProviderLabel,
-  })
-  queueEdit.bindAttachments({
-    attachments: att.attachments,
-    activeDraftKey: att.activeDraftKey,
-    replaceAttachments: att.replaceAttachments,
-    clearAllAttachments: att.clearAllAttachments,
-  })
-  const attachments = att.attachments
-  const acceptAttribute = att.acceptAttribute
-  const addFiles = att.addFiles
-  const removeAttachment = att.removeAttachment
-  const clearAllAttachments = att.clearAllAttachments
-
   const editorHeight = useEditorMinHeight({
     agentId: () => props.agentId,
     containerHeight: () => props.containerHeight,
@@ -555,6 +540,10 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
 
   // The plan-mode toggle reads the current option values from its `agent` view,
   // derived here from the option groups.
+  // Assigned immediately after `useChatAttachments` below; the callbacks inside
+  // `useControlResponseHandling` only invoke it on user sends.
+  let attRef: ReturnType<typeof useChatAttachments> | undefined
+
   const ctrl = useControlResponseHandling(
     {
       get agentId() { return props.agentId },
@@ -580,7 +569,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     answerState,
     () => editorContentRef,
     editorHeight.resetEditorHeight,
-    () => attachments(),
+    () => attRef?.attachments() ?? [],
     async (content, fileAttachments, chord) => {
       if (!scheduleHydrated())
         return false
@@ -603,7 +592,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       const editSchedule = check.verdict === 'unchanged'
         ? undefined
         : check.wire
-      const sentAttachmentDraftKey = untrack(att.activeDraftKey)
+      const sentAttachmentDraftKey = attRef
+        ? untrack(attRef.activeDraftKey)
+        : ''
       state.sending.start()
       state.setEnqueueInFlight(true)
       try {
@@ -644,8 +635,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         // A successful send clears ONLY the schedule draft that it sent, even
         // when the panel moved to another agent while the send was in flight.
         clearScheduleDraft(sentScheduleDraftKey)
-        if (untrack(att.activeDraftKey) === sentAttachmentDraftKey)
-          clearAllAttachments()
+        if (attRef && untrack(attRef.activeDraftKey) === sentAttachmentDraftKey)
+          attRef.clearAllAttachments()
         else if (sentAttachmentDraftKey)
           clearCachedAttachments(sentAttachmentDraftKey)
       }
@@ -657,26 +648,121 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     },
   )
 
+  const activeDraftKey = createMemo(() => {
+    if (!props.agentId)
+      return undefined
+    const page = ctrl.activeQuestionPage()
+    if (page)
+      return `${props.agentId}-ctrl-${requestInstanceId(page.request)}-q-${page.questionIndex}`
+    const request = ctrl.activeControlRequest()
+    if (!request)
+      return queueEdit.attachmentDraftKey()
+    // Keyed on the request INSTANCE, so a re-ask that reuses the id opens an
+    // empty editor rather than the text the user typed for the instance that
+    // went away. `cleanupControlRequestDrafts` composes the same key.
+    const pageSuffix = ctrl.isAskUserQuestion()
+      ? `-q-${answerState.currentPage()}`
+      : ''
+    return `${props.agentId}-ctrl-${requestInstanceId(request)}${pageSuffix}`
+  })
+
+  const siblingControlAttachments = (): FileAttachment[] => {
+    const surface = ctrl.activeControlSurface()
+    if (surface?.kind !== 'question')
+      return []
+    const current = answerState.currentPage()
+    const siblings: FileAttachment[] = []
+    for (let flatPage = 0; flatPage < surface.questions.length; flatPage++) {
+      if (flatPage === current)
+        continue
+      siblings.push(...(answerState.pageAttachments?.(flatPage) ?? []))
+    }
+    return siblings
+  }
+  const siblingControlAttachmentCount = () => siblingControlAttachments().length
+  const siblingControlAttachmentBytes = () => totalAttachmentSize(siblingControlAttachments())
+
+  const att = useChatAttachments({
+    agentId: () => activeDraftKey() ?? '',
+    agentProvider: () => props.agent?.agentProvider ?? AgentProvider.CLAUDE_CODE,
+    providerLabel: currentProviderLabel,
+    capabilitiesOverride: () => ctrl.activeControlRequest()
+      ? ANY_FILE_ATTACHMENT_CAPABILITIES
+      : undefined,
+    extraCount: siblingControlAttachmentCount,
+    extraBytes: siblingControlAttachmentBytes,
+  })
+  attRef = att
+  queueEdit.bindAttachments({
+    activeDraftKey: att.activeDraftKey,
+    invalidateReads: att.invalidateReads,
+  })
+  const attachments = att.attachments
+  const acceptAttribute = att.acceptAttribute
+  const addFiles = att.addFiles
+  const removeAttachment = att.removeAttachment
+
   /**
    * The ONE predicate for whether the composer accepts attachments right now.
-   * A shown control request takes the input over, and an enqueue in flight must
-   * not change the list under the input being queued.
+   * Normal chat accepts attachments unless disabled or an enqueue is in flight;
+   * an active control request accepts attachments when its editor is active
+   * (`editorPurpose !== 'none'`), its persisted answer is ready, and no submit
+   * is in flight.
    */
-  const acceptsAttachments = () => !ctrl.activeControlRequest() && !enqueueInFlight()
+  const acceptsAttachments = () => !disabled() && !enqueueInFlight() && (
+    !ctrl.activeControlRequest()
+    || (ctrl.editorPurpose() !== 'none' && answerState.ready() && !answerState.responsePending())
+  )
+  createEffect(() => {
+    props.onAcceptsAttachmentsChange?.(acceptsAttachments())
+  })
+
+  const clearSingleSelectOnAttach = (addedCount: number, expectedDraftKey: string | undefined) => {
+    if (addedCount <= 0 || !expectedDraftKey)
+      return
+    if (untrack(att.activeDraftKey) !== expectedDraftKey || untrack(activeDraftKey) !== expectedDraftKey)
+      return
+    if (untrack(ctrl.isAskUserQuestion) && untrack(ctrl.editorTextReplacesOptions)) {
+      const page = untrack(answerState.currentPage)
+      answerState.setSelections(prev => (prev[page] ?? []).length > 0
+        ? { ...prev, [page]: [] }
+        : prev)
+    }
+  }
+  const addFilesAndSyncSelection = async (
+    files: FileList | File[] | PendingAttachmentFile[],
+    isPastedImage?: boolean,
+  ): Promise<number> => {
+    if (!acceptsAttachments())
+      return 0
+    const keyAtStart = untrack(activeDraftKey)
+    const addedCount = await addFiles(files, isPastedImage)
+    clearSingleSelectOnAttach(addedCount, keyAtStart)
+    return addedCount
+  }
+  const addDroppedDataTransferAndSyncSelection = async (dataTransfer: DataTransfer): Promise<number> => {
+    if (!acceptsAttachments())
+      return 0
+    const keyAtStart = untrack(activeDraftKey)
+    const addedCount = await att.addDroppedDataTransfer(dataTransfer)
+    clearSingleSelectOnAttach(addedCount, keyAtStart)
+    return addedCount
+  }
   const handleFileInputChange = () => {
+    if (!fileInputRef)
+      return
     if (!acceptsAttachments()) {
-      if (fileInputRef)
-        fileInputRef.value = ''
+      fileInputRef.value = ''
       return
     }
-    att.handleFileInputChange(fileInputRef)
+    if (fileInputRef.files?.length) {
+      const selected = [...fileInputRef.files]
+      fileInputRef.value = ''
+      void addFilesAndSyncSelection(selected)
+    }
   }
-  const addFilesWhenReady = (...args: Parameters<typeof addFiles>) => acceptsAttachments()
-    ? addFiles(...args)
-    : Promise.resolve(0)
-  const addDropDataTransferWhenReady = (dataTransfer: DataTransfer) => acceptsAttachments()
-    ? att.addDroppedDataTransfer(dataTransfer)
-    : Promise.resolve(0)
+  const addFilesWhenReady = (...args: Parameters<typeof addFiles>) => addFilesAndSyncSelection(...args)
+  const addDropDataTransferWhenReady = (dataTransfer: DataTransfer) => addDroppedDataTransferAndSyncSelection(dataTransfer)
 
   /**
    * Whether an EMPTY composer still submits something.
@@ -686,8 +772,14 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
    * disagreement has a name: `$mod+Enter` would steer the input queue at the
    * exact moment a control request waits for an approval this submits.
    */
-  const allowEmptySend = () =>
-    (!!ctrl.activeControlRequest() && !ctrl.isAskUserQuestion()) || attachments().length > 0
+  const allowEmptySend = () => {
+    if (ctrl.activeControlRequest()) {
+      if (ctrl.editorPurpose() === 'none')
+        return false
+      return !ctrl.isAskUserQuestion() || attachments().length > 0
+    }
+    return attachments().length > 0
+  }
 
   /**
    * Whether submitting right now would send anything.
@@ -776,23 +868,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   const modelContextWindow = createMemo(() =>
     selectedModelContextWindow(props.agent?.optionGroups, currentModel())?.tokens,
   )
-  const activeDraftKey = createMemo(() => {
-    if (!props.agentId)
-      return undefined
-    const page = ctrl.activeQuestionPage()
-    if (page)
-      return `${props.agentId}-ctrl-${requestInstanceId(page.request)}-q-${page.questionIndex}`
-    const request = ctrl.activeControlRequest()
-    if (!request)
-      return queueEdit.attachmentDraftKey()
-    // Keyed on the request INSTANCE, so a re-ask that reuses the id opens an
-    // empty editor rather than the text the user typed for the instance that
-    // went away. `cleanupControlRequestDrafts` composes the same key.
-    const pageSuffix = ctrl.isAskUserQuestion()
-      ? `-q-${answerState.currentPage()}`
-      : ''
-    return `${props.agentId}-ctrl-${requestInstanceId(request)}${pageSuffix}`
-  })
   createEffect(() => {
     const agentId = props.agentId
     const draftKey = activeDraftKey()
@@ -984,9 +1059,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           onSteer={item => fireQueueRpc(props.onSteerQueueItem?.(props.agentId, item))}
           onPreempt={item => fireQueueRpc(props.onPreemptQueueItem?.(props.agentId, item))}
         />
-        <Show when={!ctrl.activeControlRequest()}>
-          <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />
-        </Show>
         <input
           ref={fileInputRef}
           type="file"
@@ -1083,15 +1155,16 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               setEditorReady(true)
             },
           }}
-          // `acceptsAttachments` decides whether a control request blocks an
-          // attachment. `MarkdownEditor` reads these handlers at event time, so
-          // an absent `attachments` refuses the paste and the drop by itself.
+          // `acceptsAttachments` decides whether the composer accepts files right
+          // now (normal chat or an eligible control request). `MarkdownEditor`
+          // reads these handlers at event time and blocks raw Base64 file pastes
+          // even when `attachments` is absent.
           // `addFiles`'s second argument marks a pasted image, which changes its filename.
           {...(acceptsAttachments()
             ? {
                 attachments: {
-                  onPaste: files => addFiles(files, true),
-                  onDrop: dataTransfer => void att.addDroppedDataTransfer(dataTransfer),
+                  onPaste: files => void addFilesAndSyncSelection(files, true),
+                  onDrop: dataTransfer => void addDroppedDataTransferAndSyncSelection(dataTransfer),
                 },
               }
             : {})}
@@ -1119,7 +1192,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   request={request}
                   copyRequest={ctrl.activeQuestionPage()?.request ?? request}
                   answerState={answerState}
-                  optionsDisabled={ctrl.editorTextReplacesOptions() && hasContent()}
+                  optionsDisabled={ctrl.editorTextReplacesOptions() && (hasContent() || attachments().length > 0)}
                   controlSurface={ctrl.activeControlSurface()}
                   {...(props.agent?.workerId
                     ? { workerId: props.agent.workerId }
@@ -1136,9 +1209,14 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               )}
             </Show>
           )}
+          aboveInput={(
+            <Show when={!ctrl.activeControlRequest() || ctrl.editorPurpose() !== 'none'}>
+              <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />
+            </Show>
+          )}
           plus={(
             // The `[+]` menu stays available during control requests (settings/mode
-            // remain adjustable); only "Attach file" is disabled inside it.
+            // remain adjustable); "Attach file" follows `acceptsAttachments()`.
             <ComposerPlusMenu
               restartAction={props.restartAction}
               optionGroups={props.agent?.optionGroups}
@@ -1170,7 +1248,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                 : {})}
               {...(enqueueInFlight()
                 ? { attachmentDisabledReason: 'Queueing input…' }
-                : {})}
+                : answerState.responsePending()
+                  ? { attachmentDisabledReason: 'Submitting answer…' }
+                  : {})}
               {...(props.settingsLoading !== undefined
                 ? { settingsLoading: props.settingsLoading }
                 : {})}
@@ -1211,7 +1291,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         onSubmitQuestionGroup={ctrl.submitQuestionGroup}
                         onRejectQuestion={ctrl.rejectQuestion}
                         onRecordResponse={() => ctrl.recordResponse(request)}
-                        hasEditorContent={ctrl.editorPurpose() !== 'none' && hasContent()}
+                        hasEditorContent={ctrl.editorPurpose() !== 'none' && (hasContent() || attachments().length > 0)}
                         onTriggerSend={() => { void triggerSend?.() }}
                         editorContentRef={() => editorContentRef}
                         controlSurface={ctrl.activeControlSurface()}

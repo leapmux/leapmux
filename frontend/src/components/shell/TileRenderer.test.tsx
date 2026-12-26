@@ -16,7 +16,7 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -41,7 +41,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
-import { testControlRequest } from '~/test-support/controlRequests'
+import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -2294,8 +2294,9 @@ describe('TileRenderer tab rename', () => {
 
 /**
  * A drop lands where the composer's attachments go, so it obeys the composer's
- * own rule: a SHOWN request takes the input over, and a closed non-blocking
- * question keeps it free.
+ * own eligibility rule: closed non-blocking questions keep the composer free,
+ * eligible control requests (questions allowing custom text and feedback
+ * prompts) accept file drops, and ineligible control requests disable drops.
  */
 describe('TileRenderer fileDropDisabled', () => {
   function renderDropGuard() {
@@ -2341,7 +2342,7 @@ describe('TileRenderer fileDropDisabled', () => {
     expect(fileDropDisabled()).toBe(false)
   })
 
-  it('disables the drop while the reader has the question open', () => {
+  it('enables the drop while an open question allows custom text', () => {
     const { controlStore, fileDropDisabled } = renderDropGuard()
     controlStore.addRequest('a1', testControlRequest({
       agentId: 'a1',
@@ -2362,20 +2363,134 @@ describe('TileRenderer fileDropDisabled', () => {
       nonBlocking: true,
     }))
     controlStore.setQuestionsOpen('a1', true)
-    expect(fileDropDisabled()).toBe(true)
+    expect(fileDropDisabled()).toBe(false)
   })
 
-  it('disables the drop for a blocking request', () => {
+  it('enables the drop for a blocking permission or plan prompt with feedback editor', () => {
     const { controlStore, fileDropDisabled } = renderDropGuard()
     controlStore.addRequest('a1', testControlRequest({
       agentId: 'a1',
       requestId: 'b1',
       claimToken: 'tok-b1',
+      editorRole: 'feedback',
       payload: {
         request: { tool_name: 'Bash', input: {} },
       },
     }))
+    expect(fileDropDisabled()).toBe(false)
+
+    controlStore.removeRequest('a1', 'b1')
+    controlStore.addRequest('a1', testControlRequest({
+      agentId: 'a1',
+      requestId: 'p1',
+      claimToken: 'tok-p1',
+      editorRole: 'feedback',
+      prompt: { kind: 'plan', text: 'Plan steps' },
+    }))
+    expect(fileDropDisabled()).toBe(false)
+  })
+
+  it('disables the drop when editorRole is none', () => {
+    const { controlStore, fileDropDisabled } = renderDropGuard()
+    controlStore.addRequest('a1', testControlRequest({
+      agentId: 'a1',
+      requestId: 'd1',
+      claimToken: 'tok-d1',
+      editorRole: 'none',
+      prompt: { kind: 'dialog', dialog: { variant: 'confirm', title: 'Sure?' } },
+    }))
     expect(fileDropDisabled()).toBe(true)
+  })
+
+  it('disables the drop when the control request has a payload fault', () => {
+    const { controlStore, fileDropDisabled } = renderDropGuard()
+    controlStore.addRequest('a1', testFaultedControlRequest('malformed', {
+      agentId: 'a1',
+      requestId: 'f1',
+      claimToken: 'tok-f1',
+    }))
+    expect(fileDropDisabled()).toBe(true)
+  })
+
+  it('disables the drop when the control request cannot be answered', () => {
+    const { controlStore, fileDropDisabled } = renderDropGuard()
+    controlStore.addRequest('a1', testControlRequest({
+      agentId: 'a1',
+      requestId: 'p-pending',
+      claimToken: 'tok-pending',
+      editorRole: 'feedback',
+      responseState: ControlResponseState.PENDING,
+      originClientId: 'other-client',
+    }))
+    expect(fileDropDisabled()).toBe(true)
+  })
+
+  it('disables the drop for a question with allowCustomText set to false', () => {
+    const { controlStore, fileDropDisabled } = renderDropGuard()
+    controlStore.addRequest('a1', testControlRequest({
+      agentId: 'a1',
+      requestId: 'q-select-only',
+      claimToken: 'tok-select-only',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Choose one',
+            allowCustomText: false,
+            options: [{ label: 'Alpha' }],
+          },
+        ],
+      },
+    }))
+    expect(fileDropDisabled()).toBe(true)
+  })
+
+  it('tracks live composer acceptsAttachments across question pages and falls back on unmount', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    const controlStore = createControlStore()
+    const [composerShown, setComposerShown] = createSignal(true)
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, tileId, {
+      controlStore,
+      withComposer: true,
+      composerShown,
+      onRenderer: (r) => {
+        renderer = r
+      },
+    })
+    if (!renderer)
+      throw new Error('The renderer did not register.')
+
+    controlStore.addRequest('a1', testControlRequest({
+      agentId: 'a1',
+      requestId: 'q-mixed',
+      claimToken: 'tok-mixed',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Page one allows custom text',
+            options: [{ label: 'One' }],
+          },
+          {
+            question: 'Page two is select-only',
+            allowCustomText: false,
+            options: [{ label: 'Two' }],
+          },
+        ],
+      },
+    }))
+
+    await waitFor(() => expect(renderer!.fileDropDisabled()).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: '2' }))
+    await waitFor(() => expect(renderer!.fileDropDisabled()).toBe(true))
+
+    // Unmounting the composer clears the live signal and restores the fallback predicate
+    // (which inspects page 0 of the shown request, where custom text is allowed).
+    setComposerShown(false)
+    await waitFor(() => expect(renderer!.fileDropDisabled()).toBe(false))
   })
 })
 

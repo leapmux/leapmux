@@ -673,13 +673,6 @@ message PermissionPreset {
 
 // --- Agent Messaging ---
 
-// Attachment represents a file attached to a user message.
-message Attachment {
-  string filename = 1;
-  string mime_type = 2;
-  bytes data = 3;  // Raw file bytes
-}
-
 enum AgentInputKind {
   AGENT_INPUT_KIND_UNSPECIFIED = 0;
   AGENT_INPUT_KIND_USER_MESSAGE = 1;

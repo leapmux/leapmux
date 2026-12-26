@@ -1,6 +1,8 @@
 syntax = "proto3";
 package leapmux.v1;
 
+import "leapmux/v1/common.proto";
+
 // The neutral form of an agent's control requests and of their answers.
 //
 // Each provider states a prompt in its own wire format: Claude a tool name and
@@ -339,6 +341,9 @@ message PermissionDecision {
   // Why the user refused, for a refusing option. The Worker delivers it as
   // the runtime accepts it: in the answer, or as a message after it.
   string feedback = 2;
+  // Files attached to a refusal. The Worker stages them under .leapmux/uploads/
+  // and appends their paths to feedback before passing the decision to the provider.
+  repeated Attachment attachments = 3;
 }
 
 message PlanDecision {
@@ -352,6 +357,9 @@ message PlanDecision {
   string permission_mode = 4;
   // Start the implementation in a fresh context.
   bool clear_context = 5;
+  // Files attached to a refusal. The Worker stages them under .leapmux/uploads/
+  // and appends their paths to feedback before passing the decision to the provider.
+  repeated Attachment attachments = 6;
 }
 
 message QuestionDecision {
@@ -367,6 +375,10 @@ message QuestionAnswer {
   // The values of the selected options.
   repeated string selected = 1;
   string custom_text = 2;
+  // Files attached to this question's answer. The Worker stages them under
+  // .leapmux/uploads/ and appends their paths to custom_text before passing the
+  // decision to the provider.
+  repeated Attachment attachments = 3;
 }
 
 message ElicitationDecision {

@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/uploads"
 )
 
 var errInvalidControlArgument = errors.New("invalid control argument")
@@ -200,13 +201,28 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 		// The provider does not recognize the request (agent.UnrecognizedControlPrompt).
 		return nil, unanswerableControlRequest()
 	}
+	rawDecision := r.GetDecision()
+	rawHasRefusalAttachments := rawRefusalHasAttachments(rawDecision)
+	stagedDecision := rawDecision
+	var uploadBatch uploads.Batch
+	if native == nil {
+		stagedDecision, uploadBatch, err = stageControlDecisionAttachments(dbAgent.WorkingDir, reqInput, row.RequestID, prompt, rawDecision)
+		if err != nil {
+			return nil, err
+		}
+	}
 	input := agent.ControlAnswerInput{
 		Request:   reqInput,
 		RequestID: row.RequestID,
 		Prompt:    prompt,
-		Decision:  r.GetDecision(),
+		Decision:  stagedDecision,
 	}
-	chosen := workerAnswer{claimToken: r.GetClaimToken(), observedRequest: &meta, originClientID: r.GetClientId()}
+	chosen := workerAnswer{
+		claimToken:      r.GetClaimToken(),
+		observedRequest: &meta,
+		originClientID:  r.GetClientId(),
+		uploadBatch:     uploadBatch,
+	}
 	var answer agent.ControlAnswer
 	if native != nil {
 		answer, input.Decision, err = matchNativePermissionAnswer(plugin, input, native.GetContent())
@@ -228,6 +244,9 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	} else {
 		chosen.content = answer.Content
 		chosen.decision = deliveredControlDecision(plugin, meta, input, answer)
+	}
+	if rawHasRefusalAttachments && controlFeedback(chosen.decision) == "" {
+		return nil, agent.InvalidControlDecision("this prompt does not accept refusal attachments")
 	}
 	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
 	if err != nil {
@@ -334,10 +353,16 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		}, nil
 	}
 
+	type validatedGroupItem struct {
+		row      storedControlRequest
+		meta     controlResponseRequestMetadata
+		reqInput agent.ControlRequestInput
+		prompt   *leapmuxv1.ControlPrompt
+	}
+
 	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
-	prepared := make([]preparedGroupAnswer, 0, len(items))
-	replyItems := make([]agent.QuestionReplyItem, 0, len(items))
-	answerTexts := make([]string, 0, len(items))
+	validated := make([]validatedGroupItem, 0, len(items))
+	stageItems := make([]controlAttachmentItem, 0, len(items))
 	groupSessionID := ""
 
 	for _, item := range items {
@@ -383,11 +408,35 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		if controlprompt.AsksSecret(prompt) {
 			return nil, invalidControlArgument("grouped answers do not accept secret prompts")
 		}
+		validated = append(validated, validatedGroupItem{
+			row:      row,
+			meta:     meta,
+			reqInput: reqInput,
+			prompt:   prompt,
+		})
+		stageItems = append(stageItems, controlAttachmentItem{
+			reqInput:  reqInput,
+			requestID: row.RequestID,
+			prompt:    prompt,
+			decision:  item.GetDecision(),
+		})
+	}
+
+	stagedDecisions, uploadBatch, err := stageControlGroupAttachments(dbAgent.WorkingDir, stageItems)
+	if err != nil {
+		return nil, err
+	}
+
+	prepared := make([]preparedGroupAnswer, 0, len(validated))
+	replyItems := make([]agent.QuestionReplyItem, 0, len(validated))
+	answerTexts := make([]string, 0, len(validated))
+
+	for i, entry := range validated {
 		input := agent.ControlAnswerInput{
-			Request:   reqInput,
-			RequestID: row.RequestID,
-			Prompt:    prompt,
-			Decision:  item.GetDecision(),
+			Request:   entry.reqInput,
+			RequestID: entry.row.RequestID,
+			Prompt:    entry.prompt,
+			Decision:  stagedDecisions[i],
 		}
 		answer, err := plugin.AnswerControlRequest(input)
 		if err != nil {
@@ -396,7 +445,7 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		if answer.FollowUp != "" || answer.PlanApproval != nil {
 			return nil, invalidControlArgument("grouped answers require question-answer follow-ups only")
 		}
-		plan := resolveControlResponsePlan(plugin, meta, answer.Content, nil)
+		plan := resolveControlResponsePlan(plugin, entry.meta, answer.Content, nil)
 		if plan.resolution.Withhold {
 			return nil, plan.resolution.Refusal()
 		}
@@ -406,21 +455,21 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		if err := inputqueue.ValidateContent(plan.resolution.FollowUp.Kind, plan.resolution.FollowUp.Text, nil); err != nil {
 			return nil, invalidControlArgument(fmt.Sprintf("validate the response input: %v", err))
 		}
-		decision := deliveredControlDecision(plugin, meta, input, answer)
+		decision := deliveredControlDecision(plugin, entry.meta, input, answer)
 		storedDecision, err := encodeControlDecision(decision)
 		if err != nil {
 			return nil, err
 		}
 		prepared = append(prepared, preparedGroupAnswer{
-			requestID:      row.RequestID,
-			claimToken:     row.ClaimToken,
-			meta:           meta,
+			requestID:      entry.row.RequestID,
+			claimToken:     entry.row.ClaimToken,
+			meta:           entry.meta,
 			plan:           plan,
 			submitted:      answer.Content,
 			storedDecision: storedDecision,
 		})
 		replyItems = append(replyItems, agent.QuestionReplyItem{
-			RequestPayload: meta.Payload,
+			RequestPayload: entry.meta.Payload,
 			Answer:         plan.resolution.FollowUp.Text,
 		})
 		answerTexts = append(answerTexts, plan.resolution.FollowUp.Text)
@@ -432,6 +481,10 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 	}
 	if _, err := plugin.QuestionReply(replyItems); err != nil {
 		return nil, invalidControlArgument(err.Error())
+	}
+
+	if err := uploadBatch.Write(); err != nil {
+		return nil, fmt.Errorf("write control attachments: %w", err)
 	}
 
 	sharedInputID := id.Generate()
@@ -518,6 +571,11 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		}
 		return nil
 	})
+	if err != nil {
+		if removeErr := uploadBatch.Remove(); removeErr != nil {
+			slog.Warn("remove rolled-back control group attachments", "agent_id", dbAgent.ID, "dir", uploadBatch.Dir(), "error", removeErr)
+		}
+	}
 	if errors.Is(err, errControlGroupConflict) || errors.Is(err, errRetiredControlFollowUp) || errors.Is(err, agent.ErrInputSessionChanged) {
 		return &leapmuxv1.AnswerControlGroupResponse{
 			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED,

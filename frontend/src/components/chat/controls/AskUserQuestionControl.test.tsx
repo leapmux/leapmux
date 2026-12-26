@@ -1,4 +1,5 @@
 import type { Mock } from 'vitest'
+import type { FileAttachment } from '../attachments'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState, ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
@@ -892,5 +893,118 @@ describe('AskUserQuestionContent selection limits', () => {
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
     expect(state.selections()[0] ?? []).toEqual([])
     expect(state.customTexts()[0]?.trim()).not.toBe('')
+  })
+})
+
+describe('AskUserQuestionControl attachments', () => {
+  const sampleAttachment: FileAttachment = {
+    id: 'att-1',
+    file: new File(['img'], 'screen.png', { type: 'image/png' }),
+    filename: 'screen.png',
+    mimeType: 'image/png',
+    data: new Uint8Array([0x89, 0x50]),
+    size: 2,
+  }
+
+  const twoQuestions: ControlQuestion[] = [
+    {
+      question: 'Pick a color',
+      options: [
+        { label: 'Red' },
+        { label: 'Blue' },
+      ],
+    },
+    {
+      question: 'Pick two tools',
+      multiSelect: true,
+      minimumSelections: 2,
+      maximumSelections: 3,
+      options: [
+        { label: 'One' },
+        { label: 'Two' },
+        { label: 'Three' },
+      ],
+    },
+  ]
+
+  it('treats an attachment-only page as answered while keeping an out-of-range partial selection unanswered', async () => {
+    const pageFiles: Record<number, FileAttachment[]> = {
+      0: [sampleAttachment],
+      1: [sampleAttachment],
+    }
+    const clearPageAttachments = vi.fn((page: number) => {
+      delete pageFiles[page]
+    })
+    const state = createControlAnswerState({
+      currentPage: 0,
+      selections: {
+        1: ['One'],
+      },
+      pageAttachments: page => pageFiles[page] ?? [],
+      clearPageAttachments,
+    })
+
+    // Page 0 has only an attachment, so submitting advances to page 1 (which has only 1 of 2 required selections).
+    const submit = vi.fn().mockResolvedValue(undefined)
+    const editor = { get: () => '', set: vi.fn() }
+    expect(trySubmitAskUserQuestion(state, twoQuestions, '', submit, editor)).toBe(false)
+    expect(state.currentPage()).toBe(1)
+    expect(submit).not.toHaveBeenCalled()
+
+    // Render AskUserQuestionActions on page 1: Submit stays disabled, YOLO fills page 1 without overwriting page 0.
+    const request = questionRequest('att-yolo', twoQuestions)
+    render(() => (
+      <AskUserQuestionActions
+        request={request}
+        questions={twoQuestions}
+        answerState={state}
+        hasEditorContent={false}
+        onTriggerSend={vi.fn()}
+        onDecide={vi.fn()}
+        onSubmitAnswers={submit}
+        onReject={vi.fn()}
+        editorContentRef={() => editor}
+      />
+    ))
+
+    expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('control-yolo-btn'))
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+
+    // Page 0 kept its attachment and was NOT overwritten with YOLO text.
+    expect(state.customTexts()[0] ?? '').toBe('')
+    expect(pageFiles[0]).toEqual([sampleAttachment])
+    // Page 1's partial selection and stale attachment were cleared and replaced with YOLO text.
+    expect(clearPageAttachments).toHaveBeenCalledExactlyOnceWith(1)
+    expect(state.selections()[1]).toEqual([])
+    expect(state.customTexts()[1]).toBe('Go with the recommended option.')
+  })
+
+  it('clears page attachments when selecting a single-select option', () => {
+    const clearPageAttachments = vi.fn()
+    const state = createControlAnswerState({
+      pageAttachments: page => (page === 0 ? [sampleAttachment] : []),
+      clearPageAttachments,
+    })
+    const questions: ControlQuestion[] = [
+      {
+        question: 'Pick a color',
+        options: [
+          { label: 'Red' },
+          { label: 'Blue' },
+        ],
+      },
+    ]
+    render(() => (
+      <AskUserQuestionContent
+        request={questionRequest('single-clear', questions)}
+        answerState={state}
+        questions={questions}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Red' }))
+    expect(state.selections()[0]).toEqual(['Red'])
+    expect(clearPageAttachments).toHaveBeenCalledExactlyOnceWith(0)
   })
 })

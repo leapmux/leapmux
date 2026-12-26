@@ -1,6 +1,6 @@
 import type { FileAttachment } from './attachments'
 import type { ControlResponseHandlingProps } from './controlResponseHandling'
-import type { ControlAnswer, ControlAnswerHandler } from './controls/types'
+import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler } from './controls/types'
 import type { ControlQuestion } from './model/question'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { AsyncLocalKey } from '~/lib/browserStorage'
@@ -14,11 +14,12 @@ import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/l
 import { AgentActivityState, AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as browserStorage from '~/lib/browserStorage'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
-import { createControlStore } from '~/stores/control.store'
+import { createControlStore, requestInstanceId } from '~/stores/control.store'
 import { inRoot } from '~/test-support/async'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { useTestStorage } from '~/test-support/persistentStorage'
-import { useControlResponseHandling } from './controlResponseHandling'
+import { clearAttachments, forgetAgentAttachments, getAttachments, setAttachments } from './attachments'
+import { controlPageAttachmentKey, controlRequestAcceptsAttachments, useControlResponseHandling } from './controlResponseHandling'
 import { approvePlanDecision, permissionDecision, questionDecision } from './controls/controlDecision'
 import { createControlAnswerState } from './controls/types'
 
@@ -2326,6 +2327,184 @@ describe('a typed secret', () => {
     }
     finally {
       dispose()
+    }
+  })
+})
+
+describe('controlRequestAcceptsAttachments', () => {
+  it('accepts eligible question, permission, and plan requests', () => {
+    const question = questionRequest('q1', [
+      { question: 'First?', options: [] },
+      { question: 'Select only', allowCustomText: false, options: [{ label: 'A' }] },
+    ])
+    const permission = testControlRequest({
+      requestId: 'p1',
+      agentId: 'test-agent',
+      editorRole: 'feedback',
+      prompt: {
+        kind: 'permission',
+        permission: { options: [{ optionId: 'a1', kind: 'allow_once' }, { optionId: 'r1', kind: 'reject_once' }] },
+      },
+    })
+    const plan = testControlRequest({
+      requestId: 'pl1',
+      agentId: 'test-agent',
+      editorRole: 'feedback',
+      prompt: { kind: 'plan', text: 'Plan' },
+    })
+
+    expect(controlRequestAcceptsAttachments(question, 0)).toBe(true)
+    expect(controlRequestAcceptsAttachments(question, 1)).toBe(false)
+    expect(controlRequestAcceptsAttachments(permission)).toBe(true)
+    expect(controlRequestAcceptsAttachments(plan)).toBe(true)
+  })
+
+  it('rejects requests with editorRole none, payloadFault, or non-answerable responseState', () => {
+    const noEditor = testControlRequest({
+      requestId: 'e1',
+      agentId: 'test-agent',
+      editorRole: 'none',
+      prompt: { kind: 'dialog', dialog: { variant: 'confirm', title: 'Confirm?' } },
+    })
+    const faulted = testFaultedControlRequest('malformed', {
+      requestId: 'f1',
+      agentId: 'test-agent',
+    })
+    const peerPending = testControlRequest({
+      requestId: 'p2',
+      agentId: 'test-agent',
+      editorRole: 'feedback',
+      responseState: ControlResponseState.PENDING,
+      originClientId: 'other-client',
+    })
+
+    expect(controlRequestAcceptsAttachments(noEditor)).toBe(false)
+    expect(controlRequestAcceptsAttachments(faulted)).toBe(false)
+    expect(controlRequestAcceptsAttachments(peerPending)).toBe(false)
+  })
+})
+
+describe('control request attachment submission', () => {
+  it('submits a 2-request non-blocking question group with per-request attachments and clears keys only on success', async () => {
+    const reqA = questionRequest('group-a', [
+      { question: 'Question A?', options: [] },
+    ], { claimToken: 'tok-a', nonBlocking: true })
+    const reqB = questionRequest('group-b', [
+      { question: 'Question B?', options: [] },
+    ], { claimToken: 'tok-b', nonBlocking: true })
+
+    const keyA = `test-agent-ctrl-${requestInstanceId(reqA)}-q-0`
+    const keyB = `test-agent-ctrl-${requestInstanceId(reqB)}-q-0`
+    const attA = makeAttachment({ id: 'att-a', filename: 'a.png' })
+    const attB = makeAttachment({ id: 'att-b', filename: 'b.pdf', mimeType: 'application/pdf' })
+    setAttachments(keyA, [attA])
+    setAttachments(keyB, [attB])
+
+    let shouldSucceed = false
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>().mockImplementation(async () => shouldSucceed)
+    const state = createControlAnswerState()
+    const { result, dispose } = createRoot(dispose => ({
+      dispose,
+      result: useControlResponseHandling({
+        agentId: 'test-agent',
+        controlRequests: [reqA, reqB],
+        questionsOpen: true,
+        onControlAnswerGroup,
+        onSendMessage: vi.fn(),
+      }, state, () => undefined, vi.fn()),
+    }))
+
+    try {
+      await answersRestored(state)
+      expect(controlPageAttachmentKey('test-agent', [
+        { request: reqA, question: reqA.prompt.kind === 'question' ? reqA.prompt.questions[0]! : { question: '', options: [] }, questionIndex: 0 },
+        { request: reqB, question: reqB.prompt.kind === 'question' ? reqB.prompt.questions[0]! : { question: '', options: [] }, questionIndex: 0 },
+      ], reqA, 1)).toBe(keyB)
+      expect(state.pageAttachments?.(0)).toEqual([attA])
+      expect(state.pageAttachments?.(1)).toEqual([attB])
+
+      // Failed delivery retains cached attachments for retry.
+      expect(await result.handleControlSend('')).toBe(false)
+      expect(onControlAnswerGroup).toHaveBeenCalledTimes(1)
+      const firstEntries = onControlAnswerGroup.mock.calls[0]?.[0] ?? []
+      expect(firstEntries).toHaveLength(2)
+      expect(firstEntries[0]?.request.requestId).toBe('group-a')
+      expect(firstEntries[0]?.decision.kind.case === 'question' ? firstEntries[0].decision.kind.value.answers[0]?.attachments[0]?.filename : '').toBe('a.png')
+      expect(firstEntries[1]?.request.requestId).toBe('group-b')
+      expect(firstEntries[1]?.decision.kind.case === 'question' ? firstEntries[1].decision.kind.value.answers[0]?.attachments[0]?.filename : '').toBe('b.pdf')
+      expect(getAttachments(keyA)).toEqual([attA])
+      expect(getAttachments(keyB)).toEqual([attB])
+
+      // Successful delivery clears both requests' attachment keys.
+      shouldSucceed = true
+      expect(await result.handleControlSend('')).toBe(true)
+      expect(getAttachments(keyA)).toEqual([])
+      expect(getAttachments(keyB)).toEqual([])
+    }
+    finally {
+      dispose()
+      forgetAgentAttachments('test-agent')
+    }
+  })
+
+  it('reads permission and plan attachments synchronously for the captured request and clears after completion', async () => {
+    const req = testControlRequest({
+      requestId: 'perm-att',
+      agentId: 'test-agent',
+      claimToken: 'tok-perm',
+      editorRole: 'feedback',
+      prompt: {
+        kind: 'permission',
+        permission: {
+          title: 'Bash',
+          options: [
+            { optionId: 'a1', kind: 'allow_once' },
+            { optionId: 'r1', kind: 'reject_once' },
+          ],
+        },
+      },
+    })
+    const key = `test-agent-ctrl-${requestInstanceId(req)}`
+    const att = makeAttachment({ id: 'perm-file', filename: 'evidence.png' })
+    setAttachments(key, [att])
+
+    let finish!: (completed: boolean) => void
+    const onControlAnswer = vi.fn<ControlAnswerHandler>(() => new Promise<boolean>((resolve) => {
+      finish = resolve
+    }))
+    const state = createControlAnswerState()
+    const { result, dispose } = createRoot(dispose => ({
+      dispose,
+      result: useControlResponseHandling({
+        agentId: 'test-agent',
+        controlRequests: [req],
+        onControlAnswer,
+        onSendMessage: vi.fn(),
+      }, state, () => undefined, vi.fn()),
+    }))
+
+    try {
+      await answersRestored(state)
+      const pending = result.handleControlSend('')
+      expect(onControlAnswer).toHaveBeenCalledOnce()
+      const decision = decisionOf(onControlAnswer as unknown as ReturnType<typeof answerHandler>)
+      expect(decision.kind.case).toBe('permission')
+      if (decision.kind.case === 'permission') {
+        expect(decision.kind.value.optionId).toBe('r1')
+        expect(decision.kind.value.feedback).toBe('')
+        expect(decision.kind.value.attachments).toHaveLength(1)
+        expect(decision.kind.value.attachments[0]?.filename).toBe('evidence.png')
+      }
+      // Still cached until the Worker completes the answer.
+      expect(getAttachments(key)).toEqual([att])
+
+      finish(true)
+      expect(await pending).toBe(true)
+      expect(getAttachments(key)).toEqual([])
+    }
+    finally {
+      dispose()
+      clearAttachments(key)
     }
   })
 })
