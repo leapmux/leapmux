@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -34,6 +35,14 @@ import (
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
+
+func directLaunch(argv ...string) *pb.ProcessSpec_Direct {
+	return &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: argv}}
+}
+
+func shellLaunch(command, shell string) *pb.ProcessSpec_Shell {
+	return &pb.ProcessSpec_Shell{Shell: &pb.ShellProcessCommand{Command: command, Shell: shell}}
+}
 
 func advanceProcessClock(ctx context.Context, clock *quartz.Mock, duration time.Duration) {
 	for duration > 0 {
@@ -87,11 +96,7 @@ func (w *execStreamTestWriter) SendErrorWithDetails(code int32, message string, 
 	return nil
 }
 
-func (w *execStreamTestWriter) SendStream(msg *pb.InnerStreamMessage) error {
-	return w.SendStreamContext(context.Background(), msg)
-}
-
-func (w *execStreamTestWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
+func (w *execStreamTestWriter) SendStream(ctx context.Context, msg *pb.InnerStreamMessage) error {
 	w.mu.Lock()
 	w.sentCount++
 	fail := w.failSendAt > 0 && w.sentCount == w.failSendAt
@@ -328,9 +333,9 @@ func TestExecuteProcess(t *testing.T) {
 
 	for _, spec := range []*pb.ProcessSpec{
 		{},
-		{Argv: []string{"no-such-command-xy"}},
-		{Argv: []string{"git"}, TimeoutMs: -1},
-		{Argv: []string{"git"}, Env: []string{"LEAPMUX_CONTROL_SOCK=fixture"}},
+		{Launch: directLaunch("no-such-command-xy")},
+		{Launch: directLaunch("git"), TimeoutMs: -1},
+		{Launch: directLaunch("git"), Env: []string{"LEAPMUX_CONTROL_SOCK=fixture"}},
 	} {
 		err := m.ExecuteProcess(ctx, c, &pb.ExecuteProcessRequest{Spec: spec}, 16384, newExecStreamTestWriter())
 		require.Error(t, err)
@@ -339,9 +344,9 @@ func TestExecuteProcess(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	spec := &pb.ProcessSpec{
-		Argv:  []string{exe, "-test.run=^TestProcessFixture$"},
-		Env:   []string{"LM_EXEC_FIXTURE=child"},
-		Stdin: true,
+		Launch: directLaunch(exe, "-test.run=^TestProcessFixture$"),
+		Env:    []string{"LM_EXEC_FIXTURE=child"},
+		Stdin:  true,
 	}
 	stream := startExecStream(t, ctx, m, c, spec, 16384, nil)
 	started := stream.expectStarted(t, ctx)
@@ -396,7 +401,7 @@ func TestExecuteProcess(t *testing.T) {
 	deadlineTimer := clock.Trap().AfterFunc()
 	defer deadlineTimer.Close()
 	timeoutStream := startExecStream(t, ctx, m, c, &pb.ProcessSpec{
-		Argv:      []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
+		Launch:    directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
 		Env:       []string{"LM_EXEC_LIFETIME=blocked-input"},
 		TimeoutMs: 1000,
 	}, 16384, nil)
@@ -417,7 +422,7 @@ func TestExecuteProcess(t *testing.T) {
 func TestCommandEnvironment(t *testing.T) {
 	t.Setenv("LEAPMUX_CONTROL_SOCK", "sensitive")
 	t.Setenv("KEEP_THIS", "ordinary")
-	cmd, err := command(t.Context(), &pb.ProcessSpec{Argv: []string{"git", "version"}}, t.TempDir())
+	cmd, err := command(t.Context(), &pb.ProcessSpec{Launch: directLaunch("git", "version")}, t.TempDir())
 	require.NoError(t, err)
 	require.Contains(t, cmd.Env, "KEEP_THIS=ordinary")
 	require.NotContains(t, cmd.Env, "LEAPMUX_CONTROL_SOCK=sensitive")
@@ -425,6 +430,9 @@ func TestCommandEnvironment(t *testing.T) {
 
 func TestProcessLifetimeFixture(t *testing.T) {
 	mode := os.Getenv("LM_EXEC_LIFETIME")
+	if mode == "" && len(flag.Args()) > 0 {
+		mode = flag.Args()[0]
+	}
 	switch mode {
 	case "short-output":
 		_, _ = os.Stdout.Write([]byte{0, 255, 1, 254, 2, 253, 3, 252, 4, 251})
@@ -550,7 +558,7 @@ func TestProcessStartRejectsOversizedMetadata(t *testing.T) {
 	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 	marker := filepath.Join(t.TempDir(), "started")
 	spec := &pb.ProcessSpec{
-		Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
+		Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
 		Env: []string{
 			"LM_EXEC_LIFETIME=marker",
 			"LM_EXEC_MARKER=" + marker,
@@ -577,9 +585,9 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 			caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 			stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-				Argv:  []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
-				Env:   []string{"LM_EXEC_LIFETIME=" + mode},
-				Stdin: true,
+				Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
+				Env:    []string{"LM_EXEC_LIFETIME=" + mode},
+				Stdin:  true,
 			}, 16<<10, nil)
 			stream.expectStarted(t, ctx)
 			_, childRuns := stream.expectProcess(t, ctx)
@@ -620,9 +628,9 @@ func TestProcessInputClosesIndependently(t *testing.T) {
 	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 	stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-		Argv:  []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
-		Env:   []string{"LM_EXEC_LIFETIME=closed-input"},
-		Stdin: true,
+		Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
+		Env:    []string{"LM_EXEC_LIFETIME=closed-input"},
+		Stdin:  true,
 	}, 16<<10, nil)
 	stream.expectStarted(t, ctx)
 	_, frame := stream.writer.nextFrame(t, ctx)
@@ -632,7 +640,7 @@ func TestProcessInputClosesIndependently(t *testing.T) {
 		Action: &pb.ExecuteProcessInput_Stdin{Stdin: &pb.ProcessStdinChunk{Data: []byte("unused")}},
 	})
 	_, closedEv := stream.writer.nextFrame(t, ctx)
-	require.True(t, closedEv.GetInputClosed())
+	require.NotNil(t, closedEv.GetInputClosed())
 
 	stream.ctrl.OnCancel()
 	require.NoError(t, stream.waitDone(t, ctx))
@@ -649,8 +657,8 @@ func TestProcessInterleavedBackpressure(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "drained")
 
 	stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-		Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
-		Env:  []string{"LM_EXEC_LIFETIME=interleaved", "LM_EXEC_MARKER=" + marker},
+		Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
+		Env:    []string{"LM_EXEC_LIFETIME=interleaved", "LM_EXEC_MARKER=" + marker},
 	}, 16<<10, nil)
 	started := stream.expectStarted(t, ctx)
 
@@ -761,9 +769,9 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 			streamCtx, cancelStreamCtx := context.WithCancel(ctx)
 			defer cancelStreamCtx()
 			stream := startExecStream(t, streamCtx, m, caller, &pb.ProcessSpec{
-				Argv:  []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
-				Env:   []string{"LM_EXEC_LIFETIME=blocked-input"},
-				Stdin: true,
+				Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
+				Env:    []string{"LM_EXEC_LIFETIME=blocked-input"},
+				Stdin:  true,
 			}, 64<<10, nil)
 			stream.expectStarted(t, ctx)
 			_, childRuns := stream.expectProcess(t, ctx)
@@ -835,9 +843,9 @@ func TestProcessReportsSignal(t *testing.T) {
 	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 	stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-		Argv:  []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
-		Env:   []string{"LM_EXEC_LIFETIME=blocked-input"},
-		Stdin: true,
+		Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
+		Env:    []string{"LM_EXEC_LIFETIME=blocked-input"},
+		Stdin:  true,
 	}, 16<<10, nil)
 	stream.expectStarted(t, ctx)
 	child, _ := stream.expectProcess(t, ctx)
@@ -1021,7 +1029,7 @@ func TestCommandOverridePath(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	program := filepath.Base(exe)
-	cmd, err := command(t.Context(), &pb.ProcessSpec{Argv: []string{program}, Env: []string{"PATH=" + filepath.Dir(exe)}}, dir)
+	cmd, err := command(t.Context(), &pb.ProcessSpec{Launch: directLaunch(program), Env: []string{"PATH=" + filepath.Dir(exe)}}, dir)
 	require.NoError(t, err)
 	require.NoError(t, cmd.Err)
 	require.Equal(t, exe, cmd.Path)
@@ -1105,9 +1113,8 @@ func TestExecuteProcessShellAndTildeDir(t *testing.T) {
 			cmdStr = "print hi; pwd"
 		}
 		stdout, _, exited, err := runStreamToCompletion(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:     []string{cmdStr},
-			Dir:      "~/sub",
-			UseShell: true,
+			Launch: shellLaunch(cmdStr, ""),
+			Dir:    "~/sub",
 		}, 65536)
 		require.NoError(t, err)
 		require.NotNil(t, exited)
@@ -1128,10 +1135,8 @@ func TestExecuteProcessShellAndTildeDir(t *testing.T) {
 			cmdStr = "echo hi && cd"
 		}
 		stdout, _, exited, err := runStreamToCompletion(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:     []string{cmdStr},
-			Dir:      "~/sub",
-			UseShell: true,
-			Shell:    shellName,
+			Launch: shellLaunch(cmdStr, shellName),
+			Dir:    "~/sub",
 		}, 65536)
 		require.NoError(t, err)
 		require.NotNil(t, exited)
@@ -1152,10 +1157,8 @@ func TestExecuteProcessShellAndTildeDir(t *testing.T) {
 		testutil.WriteExecutable(t, scriptPath, "#!/bin/sh\necho \"custom:$*\"\n")
 
 		stdout, _, exited, err := runStreamToCompletion(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:     []string{"hello-from-path"},
-			Env:      []string{"PATH=" + binDir},
-			UseShell: true,
-			Shell:    "custom-sh",
+			Launch: shellLaunch("hello-from-path", "custom-sh"),
+			Env:    []string{"PATH=" + binDir},
 		}, 65536)
 		require.NoError(t, err)
 		require.NotNil(t, exited)
@@ -1170,9 +1173,9 @@ func TestExecuteProcessShellAndTildeDir(t *testing.T) {
 			name string
 			spec *pb.ProcessSpec
 		}{
-			{"missing shell", &pb.ProcessSpec{Argv: []string{"echo hi"}, UseShell: true, Shell: "no-such-shell-xy"}},
-			{"multi-arg with use_shell", &pb.ProcessSpec{Argv: []string{"a", "b"}, UseShell: true}},
-			{"shell without use_shell", &pb.ProcessSpec{Argv: []string{"echo"}, Shell: "sh"}},
+			{"missing shell", &pb.ProcessSpec{Launch: shellLaunch("echo hi", "no-such-shell-xy")}},
+			{"empty shell command", &pb.ProcessSpec{Launch: shellLaunch("", "sh")}},
+			{"missing launch oneof", &pb.ProcessSpec{}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1190,7 +1193,7 @@ func TestExecuteProcessShellAndTildeDir(t *testing.T) {
 			"~/../escape": validate.ErrTraversal,
 		} {
 			err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{
-				Spec: &pb.ProcessSpec{Argv: []string{"git"}, Dir: dir},
+				Spec: &pb.ProcessSpec{Launch: directLaunch("git"), Dir: dir},
 			}, 65536, newExecStreamTestWriter())
 			require.ErrorIs(t, err, want, dir)
 		}
@@ -1215,8 +1218,8 @@ func TestExecuteProcessOutputBackpressure(t *testing.T) {
 		const totalChunks = channelwire.ExecInitialOutputCredit + 2
 		marker := filepath.Join(t.TempDir(), "flooded")
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:  []string{"LM_EXEC_LIFETIME=flood-then-wait", fmt.Sprintf("LM_EXEC_CHUNKS=%d", totalChunks), "LM_EXEC_MARKER=" + marker},
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=flood-then-wait", fmt.Sprintf("LM_EXEC_CHUNKS=%d", totalChunks), "LM_EXEC_MARKER=" + marker},
 		}, 4096, nil)
 		stream.expectStarted(t, ctx)
 
@@ -1286,7 +1289,7 @@ func TestExecuteProcessOutputBackpressure(t *testing.T) {
 		deadlineTimer := clock.Trap().AfterFunc()
 		defer deadlineTimer.Close()
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:      []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
+			Launch:    directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
 			Env:       []string{"LM_EXEC_LIFETIME=flood-then-wait", fmt.Sprintf("LM_EXEC_CHUNKS=%d", totalChunks), "LM_EXEC_WAIT_AFTER_FLOOD=1", "LM_EXEC_MARKER=" + marker},
 			TimeoutMs: 1000,
 		}, 4096, nil)
@@ -1341,9 +1344,9 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 		caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=echo-stdin"},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=echo-stdin"},
+			Stdin:  true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 
@@ -1440,9 +1443,9 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 		writer.preBoundFrames = append(writer.preBoundFrames, eofRaw)
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=echo-stdin"},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=echo-stdin"},
+			Stdin:  true,
 		}, 16384, writer)
 		stream.expectStarted(t, ctx)
 
@@ -1472,9 +1475,9 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 		caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=closed-input"},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=closed-input"},
+			Stdin:  true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, readyEv := stream.writer.nextFrame(t, ctx)
@@ -1485,7 +1488,7 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 			Action: &pb.ExecuteProcessInput_Stdin{Stdin: &pb.ProcessStdinChunk{Data: []byte("first")}},
 		})
 		_, closedEv := stream.writer.nextFrame(t, ctx)
-		require.True(t, closedEv.GetInputClosed())
+		require.NotNil(t, closedEv.GetInputClosed())
 
 		// Sending > ExecInitialInputCredit trailing in-flight chunks must be discarded cleanly, not ResourceExhausted.
 		for range channelwire.ExecInitialInputCredit + 5 {
@@ -1498,7 +1501,7 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 		require.NoError(t, stream.waitDone(t, ctx))
 		require.Empty(t, stream.writer.recordedErrors())
 		for _, ev := range stream.writer.remainingEvents(t) {
-			require.False(t, ev.GetInputClosed(), "InputClosed must arrive only once")
+			require.Nil(t, ev.GetInputClosed(), "InputClosed must arrive only once")
 		}
 	})
 
@@ -1522,9 +1525,9 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 
 		marker := filepath.Join(t.TempDir(), "never-started")
 		err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
+			Stdin:  true,
 		}}, 16384, writer)
 		require.NoError(t, err)
 		require.NoFileExists(t, marker)
@@ -1542,9 +1545,9 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 		caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=blocked-input"},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=blocked-input"},
+			Stdin:  true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, childRuns := stream.expectProcess(t, ctx)
@@ -1579,8 +1582,8 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 		caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:  []string{"LM_EXEC_LIFETIME=blocked-input"},
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=blocked-input"},
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, readyEv := stream.writer.nextFrame(t, ctx)
@@ -1612,9 +1615,9 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 
 		// The clock does not advance, so only the signal can capture the descendant.
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=parent"},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=parent"},
+			Stdin:  true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, descendantRuns := stream.expectProcess(t, ctx)
@@ -1644,8 +1647,8 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "handled")
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:  []string{"LM_EXEC_LIFETIME=signal-group", "LM_EXEC_MARKER=" + marker},
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=signal-group", "LM_EXEC_MARKER=" + marker},
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, readyEv := stream.writer.nextFrame(t, ctx)
@@ -1679,9 +1682,9 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 		// The clock does not advance, so no observation captures the descendant.
 		delayOwnerCancel(t, m)
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=parent", promptRaceExit},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=parent", promptRaceExit},
+			Stdin:  true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, descendantRuns := stream.expectProcess(t, ctx)
@@ -1703,9 +1706,9 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "input-ended")
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=end-of-input-after-signal", "LM_EXEC_MARKER=" + marker},
-			Stdin: true,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=end-of-input-after-signal", "LM_EXEC_MARKER=" + marker},
+			Stdin:  true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
 		_, readyEv := stream.writer.nextFrame(t, ctx)
@@ -1730,7 +1733,7 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 		deadlineTimer := clock.Trap().AfterFunc()
 		defer deadlineTimer.Close()
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv:      []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
+			Launch:    directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
 			Env:       []string{"LM_EXEC_LIFETIME=echo-stdin", promptRaceExit},
 			Stdin:     true,
 			TimeoutMs: 1000,
@@ -1766,8 +1769,8 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 		writer.preBoundFrames = [][]byte{rawSig}
 
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:  []string{"LM_EXEC_LIFETIME=blocked-input"},
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=blocked-input"},
 		}, 16384, writer)
 		stream.expectStarted(t, ctx)
 
@@ -1801,9 +1804,9 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 			writer.failSendErr = errors.New("transport closed on started")
 
 			err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-				Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-				Env:   []string{"LM_EXEC_LIFETIME=" + lifetime},
-				Stdin: true,
+				Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+				Env:    []string{"LM_EXEC_LIFETIME=" + lifetime},
+				Stdin:  true,
 			}}, 16384, writer)
 			require.NoError(t, err)
 			require.NoError(t, ctx.Err(), "the child ran until the test limit")
@@ -1831,10 +1834,10 @@ func TestExecuteProcessProtocolValidation(t *testing.T) {
 		require.ErrorContains(t, m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{}, 16384, newExecStreamTestWriter()),
 			"process spec is required")
 		require.ErrorContains(t, m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{
-			Spec: &pb.ProcessSpec{Argv: []string{"echo"}},
+			Spec: &pb.ProcessSpec{Launch: directLaunch("echo")},
 		}, 512, newExecStreamTestWriter()), "invalid process chunk size")
 		require.ErrorContains(t, m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{
-			Spec: &pb.ProcessSpec{Argv: []string{"echo"}, UseShell: true, Shell: "sh\x00bad"},
+			Spec: &pb.ProcessSpec{Launch: shellLaunch("echo", "sh\x00bad")},
 		}, 16384, newExecStreamTestWriter()), "cannot contain NUL")
 	})
 
@@ -1853,9 +1856,9 @@ func TestExecuteProcessProtocolValidation(t *testing.T) {
 		writer.preBoundFrames = [][]byte{badStdin}
 
 		err = m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-			Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:   []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
-			Stdin: false,
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
+			Stdin:  false,
 		}}, 16384, writer)
 		require.NoError(t, err)
 		require.NoFileExists(t, marker)
@@ -1899,8 +1902,8 @@ func TestExecuteProcessProtocolValidation(t *testing.T) {
 				}
 
 				err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-					Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-					Env:  []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
+					Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+					Env:    []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
 				}}, 16384, writer)
 				require.NoError(t, err)
 				require.NoFileExists(t, marker)
@@ -1922,8 +1925,8 @@ func TestExecuteProcessProtocolValidation(t *testing.T) {
 		writer := newExecStreamTestWriter()
 		writer.heldExit = make(chan struct{}, 1)
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-			Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:  []string{"LM_EXEC_LIFETIME=short-output"},
+			Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+			Env:    []string{"LM_EXEC_LIFETIME=short-output"},
 		}, 16384, writer)
 		stream.expectStarted(t, ctx)
 		select {
@@ -2009,9 +2012,9 @@ func TestExecuteProcessProtocolValidation(t *testing.T) {
 			defer m.Close()
 
 			stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
-				Argv:  []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-				Env:   []string{"LM_EXEC_LIFETIME=blocked-input"},
-				Stdin: tc.stdin,
+				Launch: directLaunch(exe, "-test.run=^TestProcessLifetimeFixture$"),
+				Env:    []string{"LM_EXEC_LIFETIME=blocked-input"},
+				Stdin:  tc.stdin,
 			}, 16384, nil)
 			stream.expectStarted(t, ctx)
 			_, readyEv := stream.writer.nextFrame(t, ctx)
@@ -2080,8 +2083,8 @@ func TestExecuteProcessBindStreamRefusal(t *testing.T) {
 	writer := newExecStreamTestWriter()
 	writer.refuseBind = true
 	err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-		Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
-		Env:  []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
+		Launch: directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
+		Env:    []string{"LM_EXEC_LIFETIME=marker", "LM_EXEC_MARKER=" + marker},
 	}}, 16384, writer)
 	require.ErrorIs(t, err, ErrRefused)
 	require.NoFileExists(t, marker)
@@ -2207,10 +2210,8 @@ func TestExecuteProcessRelativeShellUsesSpecDir(t *testing.T) {
 	m := New(t.TempDir(), t.TempDir(), testutil.NewQuartzMock(t))
 	defer m.Close()
 	stream := startExecStream(t, ctx, m, channel.LocalIPCCaller(userid.MustNew("alice")), &pb.ProcessSpec{
-		Argv:     []string{"hello-dir"},
-		Dir:      workDir,
-		UseShell: true,
-		Shell:    "./bin/mysh",
+		Launch: shellLaunch("hello-dir", "./bin/mysh"),
+		Dir:    workDir,
 	}, 16<<10, nil)
 	stream.expectStarted(t, ctx)
 
@@ -2266,7 +2267,7 @@ type blockingSendWriter struct {
 	blocked    chan struct{}
 }
 
-func (w *blockingSendWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
+func (w *blockingSendWriter) SendStream(ctx context.Context, msg *pb.InnerStreamMessage) error {
 	w.mu.Lock()
 	shouldBlock := w.blockCount > 0
 	if shouldBlock {
@@ -2281,7 +2282,7 @@ func (w *blockingSendWriter) SendStreamContext(ctx context.Context, msg *pb.Inne
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	return w.execStreamTestWriter.SendStreamContext(ctx, msg)
+	return w.execStreamTestWriter.SendStream(ctx, msg)
 }
 
 func TestExecStreamSenderFinalFrameTimeout(t *testing.T) {
@@ -2364,7 +2365,7 @@ func TestExecuteProcessTimeoutArmedDuringBlockedProcessStarted(t *testing.T) {
 	go func() {
 		done <- m.ExecuteProcess(ctx, channel.LocalIPCCaller(userid.MustNew("alice")), &pb.ExecuteProcessRequest{
 			Spec: &pb.ProcessSpec{
-				Argv:      []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
+				Launch:    directLaunch(os.Args[0], "-test.run=^TestProcessLifetimeFixture$"),
 				Env:       []string{"LM_EXEC_LIFETIME=blocked-input", promptRaceExit},
 				Stdin:     true,
 				TimeoutMs: 500,

@@ -1324,9 +1324,11 @@ func (*wiringStubWriter) SendError(int32, string) error                  { retur
 func (*wiringStubWriter) SendErrorWithDetails(int32, string, leapmuxv1.RpcErrorDomain, leapmuxv1.RpcErrorReason) error {
 	return nil
 }
-func (*wiringStubWriter) SendStream(*leapmuxv1.InnerStreamMessage) error { return nil }
-func (*wiringStubWriter) ChannelID() string                              { return "" }
-func (*wiringStubWriter) MaxPayloadBudget() int                          { return 0 }
+func (*wiringStubWriter) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
+	return nil
+}
+func (*wiringStubWriter) ChannelID() string     { return "" }
+func (*wiringStubWriter) MaxPayloadBudget() int { return 0 }
 func (*wiringStubWriter) BindStream(channel.StreamController) (func(), bool) {
 	return func() {}, false
 }

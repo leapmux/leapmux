@@ -79,12 +79,12 @@ func configureControlTree(cmd *cobra.Command) {
 	}
 	registerScopeCompletions(cmd)
 	if validate := cmd.Args; validate != nil {
-		specs := cli.ParseArgSpecs(cmd.Use)
+		preSpecs, _, hasDash := cli.SplitArgSpecs(cmd.Use)
 		cmd.Args = func(cmd *cobra.Command, args []string) error {
 			if err := validate(cmd, args); err != nil {
 				return err
 			}
-			return rejectBlankTargets(cmd, specs, args)
+			return rejectBlankTargets(cmd, preSpecs, hasDash, args)
 		}
 	}
 	for _, child := range cmd.Commands() {
@@ -94,12 +94,14 @@ func configureControlTree(cmd *cobra.Command) {
 
 // An omitted selector can have a contextual default. A supplied blank value
 // must fail before any request, even if another selector comes first.
-func rejectBlankTargets(cmd *cobra.Command, specs []cli.ArgSpec, args []string) error {
+func rejectBlankTargets(cmd *cobra.Command, specs []cli.ArgSpec, hasDash bool, args []string) error {
 	positional := args
 	// Only a command that declares "--" gives the values after it to a program.
 	// In every other command, a value after "--" can still be a target.
-	if dash := cmd.ArgsLenAtDash(); dash >= 0 && cli.DeclaresDash(cmd.Use) {
-		positional = args[:min(dash, len(args))]
+	if hasDash {
+		if dash := cli.ArgsLenAtDash(cmd); dash >= 0 {
+			positional = args[:min(dash, len(args))]
+		}
 	}
 	if len(specs) > 0 {
 		for i, value := range positional {

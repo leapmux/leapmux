@@ -34,16 +34,23 @@ service WorkerDevelopmentService {
   }
 }
 
-message ProcessSpec {
+message DirectProcessCommand {
   repeated string argv = 1;
-  string dir = 2;
-  repeated string env = 3;
-  int64 timeout_ms = 4;
-  bool stdin = 5;
-  // When true, argv must contain a single command string evaluated by a shell on the Worker.
-  bool use_shell = 6;
-  // Optional shell name or path when use_shell is true; empty uses the Worker's default shell.
-  string shell = 7;
+}
+message ShellProcessCommand {
+  string command = 1;
+  // Optional shell name or path; empty uses the Worker's default shell.
+  string shell = 2;
+}
+message ProcessSpec {
+  oneof launch {
+    DirectProcessCommand direct = 1;
+    ShellProcessCommand shell = 2;
+  }
+  string dir = 3;
+  repeated string env = 4;
+  int64 timeout_ms = 5;
+  bool stdin = 6;
 }
 message ExecuteProcessRequest {
   ProcessSpec spec = 1;
@@ -78,13 +85,14 @@ message ProcessExited {
   bool timed_out = 3;
   int32 signal = 4;
 }
+message ProcessInputClosed {}
 message ExecuteProcessEvent {
   oneof event {
     ProcessStarted started = 1;
     bytes stdout = 2;
     bytes stderr = 3;
     uint32 input_credit = 4;
-    bool input_closed = 5;
+    ProcessInputClosed input_closed = 5;
     ProcessExited exited = 6;
   }
 }
@@ -226,11 +234,15 @@ message TargetResult {
   string platform = 5;
   string directory = 6;
 }
+message VerifyCommand {
+  repeated string argv = 1;
+  int64 timeout_ms = 2;
+}
 message VerificationRun {
   string id = 1;
   string snapshot_id = 2;
   repeated string targets = 3;
-  ProcessSpec command = 4;
+  VerifyCommand command = 4;
   string request_id = 5;
   string candidate = 6;
   int64 expires = 7;

@@ -1158,7 +1158,7 @@ func tunnelReadLoop(mgr *tunnelManager, connID string, tc *tunnelConn) {
 			// A failure is not a TunnelConnEvent: the stream error frame ends
 			// the stream, and the client reads its code as it reads every
 			// other stream error after `opened`.
-			if sendErr := tc.sender.SendStream(channelwire.NewStreamError(int32(codes.Unavailable),
+			if sendErr := tc.sender.SendStream(context.Background(), channelwire.NewStreamError(int32(codes.Unavailable),
 				"read tunnel target: "+err.Error())); sendErr != nil {
 				slog.Log(context.Background(), sendFailureLevel(sendErr),
 					"failed to relay target read error; closing tunnel conn",
@@ -1186,7 +1186,7 @@ func sendTunnelEvent(sender channel.ResponseWriter, event *leapmuxv1.TunnelConnE
 		slog.Error("failed to marshal tunnel event", "error", err)
 		return err
 	}
-	return sender.SendStream(&leapmuxv1.InnerStreamMessage{
+	return sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{
 		Payload: payload,
 	})
 }

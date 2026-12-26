@@ -1401,13 +1401,9 @@ func (b *boundSender) QueueStreamError(code int32, message string) {
 	b.sender.queueError(errorSend{requestID: b.requestID, method: b.method, code: code, message: message, stream: true})
 }
 
-func (b *boundSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
-	return b.SendStreamContext(context.Background(), msg)
-}
-
-// SendStreamContext allows a canceled caller to withdraw a stream message
+// SendStream allows a canceled caller to withdraw a stream message
 // that has yet to start sending. An in-progress message sends every chunk.
-func (b *boundSender) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+func (b *boundSender) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	if slog.Default().Enabled(ctx, slog.LevelDebug) {
 		attrs := make([]any, 0, 16)
 		attrs = append(attrs,

@@ -3007,8 +3007,8 @@ func (w *dispatchingHookWriter) err() error {
 	return w.hookErr
 }
 
-func (w *dispatchingHookWriter) SendStream(m *leapmuxv1.InnerStreamMessage) error {
-	err := w.testResponseWriter.SendStream(m)
+func (w *dispatchingHookWriter) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
+	err := w.testResponseWriter.SendStream(ctx, m)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ package clitest
 
 import (
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,12 +52,13 @@ type TreeRules struct {
 func CheckTree(t TestingT, root *cobra.Command, rules TreeRules) {
 	t.Helper()
 	leaves := 0
+	matchedOptional := map[string]map[string]bool{}
 	walkLeaves(root, func(leaf *cobra.Command) {
 		leaves++
 		path := leaf.CommandPath()
 		checkSummary(t, path, leaf.Short)
 		checkFlags(t, leaf, rules)
-		checkTargets(t, leaf, rules)
+		checkTargets(t, leaf, rules, matchedOptional)
 		examples := cli.ExamplesOf(leaf)
 		assert.NotEmptyf(t, examples, "%s has no example", path)
 		for _, ex := range examples {
@@ -64,6 +66,12 @@ func CheckTree(t TestingT, root *cobra.Command, rules TreeRules) {
 		}
 	})
 	assert.NotZero(t, leaves, "the walk must find the leaves of the tree")
+	for _, path := range slices.Sorted(maps.Keys(rules.OptionalMutatingTargets)) {
+		for _, arg := range rules.OptionalMutatingTargets[path] {
+			assert.Truef(t, matchedOptional[path][arg],
+				"OptionalMutatingTargets entry %q (%s) does not match any optional target on a mutating leaf", path, arg)
+		}
+	}
 }
 
 // walkLeaves calls fn for each runnable public command of the tree.
@@ -140,22 +148,32 @@ func startsWithCapitalizedWord(text string) bool {
 }
 
 // checkTargets checks the arguments that select an existing object.
-func checkTargets(t TestingT, leaf *cobra.Command, rules TreeRules) {
+func checkTargets(t TestingT, leaf *cobra.Command, rules TreeRules, matchedOptional map[string]map[string]bool) {
 	t.Helper()
+	path := leaf.CommandPath()
 	hasTarget := false
 	for _, spec := range cli.ArgsOf(leaf) {
 		if !slices.Contains(rules.Targets, spec.Name) {
 			continue
 		}
 		hasTarget = true
-		assert.NotEmptyf(t, spec.Help, "<%s> of %s states no forms", spec.Name, leaf.CommandPath())
-		if cli.IsMutating(leaf) && !slices.Contains(rules.OptionalMutatingTargets[leaf.CommandPath()], spec.Name) {
-			assert.Truef(t, spec.Required,
-				"%s changes state, so its <%s> must be required: an optional one acts on the caller's own object", leaf.CommandPath(), spec.Name)
+		assert.NotEmptyf(t, spec.Help, "<%s> of %s states no forms", spec.Name, path)
+		if cli.IsMutating(leaf) {
+			if slices.Contains(rules.OptionalMutatingTargets[path], spec.Name) {
+				if !spec.Required {
+					if matchedOptional[path] == nil {
+						matchedOptional[path] = map[string]bool{}
+					}
+					matchedOptional[path][spec.Name] = true
+				}
+			} else {
+				assert.Truef(t, spec.Required,
+					"%s changes state, so its <%s> must be required: an optional one acts on the caller's own object", path, spec.Name)
+			}
 		}
 	}
 	if hasTarget && rules.RequireCompleteTargets {
-		assert.NotNilf(t, leaf.ValidArgsFunction, "%s takes a target argument and must register Complete", leaf.CommandPath())
+		assert.NotNilf(t, leaf.ValidArgsFunction, "%s takes a target argument and must register Complete", path)
 	}
 }
 

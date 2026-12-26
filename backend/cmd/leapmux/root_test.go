@@ -757,10 +757,13 @@ func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
 	}
 	require.Contains(t, targets, "worker", "the loop must reach the last kind")
 	clitest.CheckTree(t, newRootCommand(testCLIRunners(t)), clitest.TreeRules{
-		Targets:                 targets,
-		RequireCompleteTargets:  true,
-		RequireFlagGroupsAt:     8,
-		OptionalMutatingTargets: map[string][]string{"leapmux worker exec": {"worker"}},
+		Targets:                targets,
+		RequireCompleteTargets: true,
+		RequireFlagGroupsAt:    8,
+		OptionalMutatingTargets: map[string][]string{
+			"leapmux worker exec":  {"worker"},
+			"leapmux worker shell": {"worker"},
+		},
 	})
 }
 

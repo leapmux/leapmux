@@ -116,7 +116,7 @@ func (w creationResponse) SendErrorWithDetails(code int32, message string, domai
 	w.flight.reason = reason
 	return nil
 }
-func (creationResponse) SendStream(*leapmuxv1.InnerStreamMessage) error {
+func (creationResponse) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
 	return errors.New("tab creation cannot stream")
 }
 func (creationResponse) ChannelID() string                                  { return "" }

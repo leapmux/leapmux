@@ -567,16 +567,7 @@ func TestManagerRefusesASessionPastTheLimit(t *testing.T) {
 // browserLoopsRunning reports whether a goroutine of this test binary reads a
 // browser's events or watches a browser's process.
 func browserLoopsRunning() bool {
-	stacks := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(stacks, true)
-		if n < len(stacks) {
-			stacks = stacks[:n]
-			break
-		}
-		stacks = make([]byte, 2*len(stacks))
-	}
-	text := string(stacks)
+	text := testutil.AllGoroutineStacks()
 	return strings.Contains(text, "(*Manager).routeTargetEvents") || strings.Contains(text, "(*Manager).watchProcess")
 }
 

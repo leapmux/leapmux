@@ -25,6 +25,7 @@ func newShellCommand() *cobra.Command {
 		Use:              "shell [worker]",
 		Aliases:          []string{"sh"},
 		Short:            "Open a new terminal on a Worker and attach to it interactively",
+		Mutates:          true,
 		QuietUnsupported: true,
 		Long: `Open a new terminal tab in a Worker user's home directory and attach to it
 interactively over the encrypted Worker channel.

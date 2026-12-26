@@ -129,7 +129,10 @@ func (w *testResponseWriter) SendErrorWithDetails(code int32, msg string, domain
 	return nil
 }
 
-func (w *testResponseWriter) SendStream(m *leapmuxv1.InnerStreamMessage) error {
+func (w *testResponseWriter) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.failStream {

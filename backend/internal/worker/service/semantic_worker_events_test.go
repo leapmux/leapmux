@@ -22,8 +22,8 @@ type workerSemanticTestWriter struct {
 	stop   func(*leapmuxv1.WatchWorkerSemanticEventsResponse)
 }
 
-func (w *workerSemanticTestWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	if err := w.testResponseWriter.SendStream(message); err != nil {
+func (w *workerSemanticTestWriter) SendStream(ctx context.Context, message *leapmuxv1.InnerStreamMessage) error {
+	if err := w.testResponseWriter.SendStream(ctx, message); err != nil {
 		return err
 	}
 	if len(message.GetPayload()) == 0 {

@@ -131,7 +131,7 @@ func (w *localEventHistoryWorker) DispatchWith(ctx context.Context, _ channel.Ca
 			_ = writer.SendError(13, err.Error())
 			return
 		}
-		_ = writer.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw, End: end})
+		_ = writer.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: raw, End: end})
 	}
 	send(&leapmuxv1.WatchSemanticEventsResponse{Event: &leapmuxv1.WatchSemanticEventsResponse_Ready{
 		Ready: &leapmuxv1.SemanticWatchReady{

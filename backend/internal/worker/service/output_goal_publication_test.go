@@ -190,7 +190,7 @@ func goalPublicationFixture(t *testing.T) (*Service, testRPCDispatcher, *turnAdm
 		if err != nil {
 			return
 		}
-		_ = writer.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
+		_ = writer.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: payload})
 	}
 	return svc, dispatcher, writer, services, process
 }

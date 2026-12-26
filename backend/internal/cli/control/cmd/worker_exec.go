@@ -77,12 +77,14 @@ before you run the command again.`,
 		FlagComplete: map[string]cobra.CompletionFunc{"shell": completeShellFlag},
 		Run:          runWorkerExec,
 	})
+	defaultArgs := cmd.Args
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
-		dash := cmd.ArgsLenAtDash()
-		if dash > 1 {
-			return cli.Usagef("select at most one Worker before --")
+		if err := defaultArgs(cmd, args); err != nil {
+			return err
 		}
-		if dash < 0 || dash >= len(args) || args[dash] == "" {
+		dash := cli.ArgsLenAtDash(cmd)
+		post := args[dash:]
+		if post[0] == "" {
 			return cli.Usagef("put -- before the program and its arguments")
 		}
 		if cmd.Flags().Changed("shell") {
@@ -90,7 +92,7 @@ before you run the command again.`,
 			if strings.TrimSpace(shellVal) == "" {
 				return cli.Usagef("--shell is empty")
 			}
-			if len(args)-dash != 1 {
+			if len(post) != 1 {
 				return cli.Usagef("pass one shell command string after -- when using --shell")
 			}
 		}
@@ -101,7 +103,7 @@ before you run the command again.`,
 }
 
 func splitCommand(inv *cli.Invocation) ([]string, []string, error) {
-	dash := inv.Command.ArgsLenAtDash()
+	dash := cli.ArgsLenAtDash(inv.Command)
 	if dash < 0 || dash >= len(inv.Args) || inv.Args[dash] == "" {
 		return nil, nil, cli.Usagef("put -- before the program and its arguments")
 	}
@@ -137,14 +139,11 @@ type execOutputRecord struct {
 }
 
 func runWorkerExec(inv *cli.Invocation) (any, error) {
-	targets, argv, err := splitCommand(inv)
+	_, argv, err := splitCommand(inv)
 	if err != nil {
 		return nil, err
 	}
-	var workerSelector string
-	if len(targets) > 0 {
-		workerSelector = targets[0]
-	}
+	workerSelector := inv.Arg("worker")
 	status := stringFlag(inv, "status-file")
 	if inv.Printer.Format == cli.FormatTSV || inv.Changed("status-file") && (status == "" || inv.Printer.Format != cli.FormatText) {
 		return nil, cli.Usagef("use text output with --status-file or use --json alone")
@@ -155,13 +154,19 @@ func runWorkerExec(inv *cli.Invocation) (any, error) {
 		shellVal = ""
 	}
 	spec := &pb.ProcessSpec{
-		Argv:      argv,
 		Dir:       stringFlag(inv, "dir"),
 		Env:       inv.StringArray("env"),
 		Stdin:     boolFlag(inv, "stdin"),
 		TimeoutMs: inv.Duration("timeout").Milliseconds(),
-		UseShell:  useShell,
-		Shell:     shellVal,
+	}
+	if useShell {
+		spec.Launch = &pb.ProcessSpec_Shell{
+			Shell: &pb.ShellProcessCommand{Command: argv[0], Shell: shellVal},
+		}
+	} else {
+		spec.Launch = &pb.ProcessSpec_Direct{
+			Direct: &pb.DirectProcessCommand{Argv: argv},
+		}
 	}
 	if status != "" {
 		return nil, runWorkerExecWithReceipt(inv, workerSelector, status, spec)

@@ -86,7 +86,7 @@ func TestDevelopmentAccess(t *testing.T) {
 
 	run := &pb.VerificationRun{
 		Source: svc.WorkerID, Targets: []string{svc.WorkerID}, SnapshotId: snapshot.Id, SnapshotSelector: snapshot.Id,
-		RequestId: "development-access", Command: &pb.ProcessSpec{Argv: []string{"git", "--version"}},
+		RequestId: "development-access", Command: &pb.VerifyCommand{Argv: []string{"git", "--version"}},
 	}
 	reserve := &pb.VerifyIntegrationRequest{Action: "reserve", Run: run}
 	reserveWriter := newTestWriter()
@@ -126,7 +126,7 @@ func TestDevelopmentAccess(t *testing.T) {
 		missing      string
 	}{
 		{"read-only execute", rpc.WorkerDevelopmentServiceExecuteProcessProcedure,
-			&pb.ExecuteProcessRequest{Spec: run.Command}, readOnly, "worker:exec"},
+			&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{Launch: &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: []string{"git", "--version"}}}}}, readOnly, "worker:exec"},
 		{"read-only upload", rpc.WorkerDevelopmentServiceUploadFilesProcedure,
 			&pb.UploadFilesRequest{Open: &pb.TransferOptions{Path: filepath.Join(repo, "upload"), DryRun: true}}, readOnly, "file:write"},
 		{"capture without file read", rpc.WorkerDevelopmentServicePreviewIntegrationProcedure,
@@ -250,13 +250,9 @@ type backpressuredExecWriter struct {
 	unblock  chan struct{}
 }
 
-func (w *backpressuredExecWriter) SendStream(msg *pb.InnerStreamMessage) error {
-	return w.SendStreamContext(context.Background(), msg)
-}
-
-func (w *backpressuredExecWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
+func (w *backpressuredExecWriter) SendStream(ctx context.Context, msg *pb.InnerStreamMessage) error {
 	if w.accepted.CompareAndSwap(false, true) || msg.GetEnd() {
-		return w.testResponseWriter.SendStream(msg)
+		return w.testResponseWriter.SendStream(ctx, msg)
 	}
 	select {
 	case w.waiting <- struct{}{}:
@@ -290,9 +286,9 @@ func TestDevelopmentExecuteProcessStream(t *testing.T) {
 				caller.SourceTabID = "source-tab"
 			}
 			body, err := proto.Marshal(&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-				Argv:  []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
-				Env:   []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
-				Stdin: true,
+				Launch: &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"}}},
+				Env:    []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
+				Stdin:  true,
 			}})
 			require.NoError(t, err)
 
@@ -358,9 +354,9 @@ func TestDevelopmentExecuteProcessStream(t *testing.T) {
 	t.Run("a cancellation withdraws a blocked output frame", func(t *testing.T) {
 		ctx := testutil.WallClockContext(t)
 		body, err := proto.Marshal(&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-			Argv:  []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
-			Env:   []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
-			Stdin: true,
+			Launch: &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"}}},
+			Env:    []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
+			Stdin:  true,
 		}})
 		require.NoError(t, err)
 		w := &backpressuredExecWriter{
@@ -383,8 +379,8 @@ func TestDevelopmentExecuteProcessStream(t *testing.T) {
 	t.Run("BindStream refusal fails cleanly", func(t *testing.T) {
 		ctx := testutil.WallClockContext(t)
 		body, err := proto.Marshal(&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
-			Argv: []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
-			Env:  []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
+			Launch: &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"}}},
+			Env:    []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
 		}})
 		require.NoError(t, err)
 		w := &refuseBindStreamWriter{testResponseWriter: newTestWriter()}

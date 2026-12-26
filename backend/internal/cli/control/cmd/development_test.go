@@ -191,7 +191,7 @@ func TestDevelopmentCLIExecMalformedEvents(t *testing.T) {
 		}, false); err != nil {
 			return
 		}
-		_ = w.SendStream(&pb.InnerStreamMessage{Payload: []byte{0xff, 0xff}})
+		_ = w.SendStream(context.Background(), &pb.InnerStreamMessage{Payload: []byte{0xff, 0xff}})
 	})
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")

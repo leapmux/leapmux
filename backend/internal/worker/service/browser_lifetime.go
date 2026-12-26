@@ -237,12 +237,15 @@ func (w browserWatchSender) sendEnd(msg *leapmuxv1.InnerStreamMessage) error {
 	}
 	endCtx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
-	return channel.SendStreamContext(endCtx, w.ResponseWriter, msg)
+	return w.ResponseWriter.SendStream(endCtx, msg)
 }
 
-func (w browserWatchSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+func (w browserWatchSender) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	if msg.GetEnd() {
 		return w.sendEnd(msg)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	err := sendStreamWhileActive(w.ctx, w.ResponseWriter, msg)
 	if err != nil && w.ctx.Err() != nil {
@@ -255,5 +258,5 @@ func sendStreamWhileActive(ctx context.Context, writer channel.ResponseWriter, m
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return channel.SendStreamContext(ctx, writer, msg)
+	return writer.SendStream(ctx, msg)
 }

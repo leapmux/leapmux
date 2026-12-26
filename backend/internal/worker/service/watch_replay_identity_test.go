@@ -48,8 +48,8 @@ func (writer *replayIdentityWriter) SendError(code int32, message string) error 
 	return writer.testResponseWriter.SendError(code, message)
 }
 
-func (writer *replayIdentityWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	if err := writer.testResponseWriter.SendStream(message); err != nil {
+func (writer *replayIdentityWriter) SendStream(ctx context.Context, message *leapmuxv1.InnerStreamMessage) error {
+	if err := writer.testResponseWriter.SendStream(ctx, message); err != nil {
 		return err
 	}
 	if writer.onSend != nil {

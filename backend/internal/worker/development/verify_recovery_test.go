@@ -40,14 +40,14 @@ func verificationRequest(snapshot *pb.PreviewIntegrationResponse) *pb.VerifyInte
 	return &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{
 		Source: "source", Targets: []string{"source"}, SnapshotId: snapshot.Id,
 		SnapshotSelector: snapshot.Id, RequestId: "receipt",
-		Command: &pb.ProcessSpec{Argv: []string{"git", "version"}},
+		Command: &pb.VerifyCommand{Argv: []string{"git", "version"}},
 	}}
 }
 
 func isolatedVerificationRun(id string, now time.Time) *pb.VerificationRun {
 	return &pb.VerificationRun{
 		Id: "r_" + strings.Repeat(id, 26), Candidate: strings.Repeat("a", 40), ObjectFormat: "sha1", Size: 1,
-		Expires: now.Add(launchWindow).Unix(), Command: &pb.ProcessSpec{Argv: []string{"git", "version"}},
+		Expires: now.Add(launchWindow).Unix(), Command: &pb.VerifyCommand{Argv: []string{"git", "version"}},
 	}
 }
 

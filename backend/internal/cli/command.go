@@ -142,6 +142,7 @@ type Leaf struct {
 
 // NewLeaf builds the cobra command for l.
 func NewLeaf(l Leaf) *cobra.Command {
+	preSpecs, postSpecs, hasDash := SplitArgSpecs(l.Use)
 	specs := ParseArgSpecs(l.Use)
 	for name := range l.Args {
 		if !slices.ContainsFunc(specs, func(s ArgSpec) bool { return s.Name == name }) {
@@ -154,7 +155,7 @@ func NewLeaf(l Leaf) *cobra.Command {
 		Short:   l.Short,
 		Long:    l.Long,
 		Example: formatExamples(l.Examples),
-		Args:    argsValidator(specs),
+		Args:    argsValidator(preSpecs, postSpecs, hasDash),
 	}
 	editCommandMeta(cmd, func(m *commandMeta) {
 		m.leaf = true
@@ -210,12 +211,15 @@ func NewLeaf(l Leaf) *cobra.Command {
 			defer stop()
 		}
 		inv := &Invocation{
-			Context: ctx,
-			Command: cmd,
-			Args:    args,
-			Printer: printer,
-			Stdin:   cmd.InOrStdin(),
-			specs:   specs,
+			Context:   ctx,
+			Command:   cmd,
+			Args:      args,
+			Printer:   printer,
+			Stdin:     cmd.InOrStdin(),
+			specs:     specs,
+			preSpecs:  preSpecs,
+			postSpecs: postSpecs,
+			hasDash:   hasDash,
 		}
 		result, err := l.Run(inv)
 		if err != nil {
@@ -230,7 +234,6 @@ func NewLeaf(l Leaf) *cobra.Command {
 		return inv.Printer.Result(result)
 	}
 	if l.Complete != nil {
-		preSpecs, postSpecs, hasDash := splitDashSpecs(l.Use)
 		cmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 			var spec ArgSpec
 			var ok bool

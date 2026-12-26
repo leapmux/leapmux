@@ -106,7 +106,7 @@ func (s *watchSession) run(release func()) {
 	for {
 		select {
 		case <-s.ctx.Done():
-			_ = s.sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
+			_ = s.sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 			return
 		case <-s.notify:
 			s.mu.Lock()

@@ -52,7 +52,7 @@ func (f *fakeLocalDispatcher) DispatchWith(_ context.Context, caller channel.Cal
 	f.mu.Unlock()
 
 	for _, frame := range stream {
-		_ = w.SendStream(&leapmuxv1.InnerStreamMessage{Payload: frame})
+		_ = w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: frame})
 	}
 	if final != nil {
 		_ = w.SendResponse(channelwire.NewPayloadResponse(final))
@@ -1110,7 +1110,7 @@ func (d *slowStreamDispatcher) DispatchWith(_ context.Context, _ channel.Caller,
 			_ = w.SendResponse(&leapmuxv1.InnerRpcResponse{})
 			return
 		case <-time.After(5 * time.Millisecond):
-			err := w.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("tick")})
+			err := w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: []byte("tick")})
 			d.emitted.Add(1)
 			if err != nil {
 				return
@@ -1143,7 +1143,7 @@ type asyncErrorDispatcher struct {
 func (d *asyncErrorDispatcher) DispatchWith(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 	go func() {
 		<-d.release
-		_ = w.SendStream(channelwire.NewStreamError(7, "boom"))
+		_ = w.SendStream(context.Background(), channelwire.NewStreamError(7, "boom"))
 	}()
 }
 
@@ -1217,7 +1217,7 @@ func TestRouter_StreamInner_InBandErrorKeepsItsCodeAsAConnectError(t *testing.T)
 		},
 		"a local error frame": {
 			router: local(func(w channel.ResponseWriter) {
-				_ = w.SendStream(channelwire.NewStreamError(int32(codes.NotFound), "no such agent"))
+				_ = w.SendStream(context.Background(), channelwire.NewStreamError(int32(codes.NotFound), "no such agent"))
 			}),
 			target: "A",
 		},
@@ -1621,7 +1621,7 @@ func TestRouter_StreamInner_EmptyClientReqIDAllowsBinding(t *testing.T) {
 				if ok {
 					release()
 				}
-				_ = w.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
+				_ = w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 			},
 		}
 		r := &controlipc.Router{
@@ -1648,7 +1648,7 @@ func TestRouter_StreamInner_LocalNonEndSendErrorSettlesImmediately(t *testing.T)
 	sendErr := errors.New("client socket broken")
 	local := &funcLocalDispatcher{
 		fn: func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
-			_ = w.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("chunk")})
+			_ = w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: []byte("chunk")})
 			// Handler returns without sending End when SendStream fails.
 		},
 	}

@@ -493,7 +493,7 @@ func runVerify(inv *cli.Invocation) (_ any, returnedErr error) {
 		}
 	}
 	run := &pb.VerificationRun{
-		Source: i.source, Command: &pb.ProcessSpec{Argv: input.argv, TimeoutMs: inv.Duration("timeout").Milliseconds()},
+		Source: i.source, Command: &pb.VerifyCommand{Argv: input.argv, TimeoutMs: inv.Duration("timeout").Milliseconds()},
 		RequestId: input.id, RequireCurrent: boolFlag(inv, "require-current"),
 		CaptureInputs: input.capture, SnapshotSelector: input.snapshot, TargetSelectors: inv.StringArray("on"),
 	}

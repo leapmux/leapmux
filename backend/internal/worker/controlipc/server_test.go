@@ -313,7 +313,7 @@ func TestServer_CloseCancelsActiveStream(t *testing.T) {
 	router := &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("u-1")}
 	router.LocalDispatcher = closeTestDispatcher(func(ctx context.Context, w channel.ResponseWriter) {
 		captured <- ctx
-		_ = w.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("ready")})
+		_ = w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: []byte("ready")})
 		<-ctx.Done()
 		close(exited)
 	})
@@ -535,7 +535,7 @@ type serverStreamIdentityDispatcher struct{ dispatched chan<- string }
 
 func (d serverStreamIdentityDispatcher) DispatchWith(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
 	d.dispatched <- writer.ChannelID()
-	_ = writer.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("frame-1")})
+	_ = writer.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: []byte("frame-1")})
 }
 
 func TestSocketURL_PlacesTheSocketInTheGivenDirectory(t *testing.T) {

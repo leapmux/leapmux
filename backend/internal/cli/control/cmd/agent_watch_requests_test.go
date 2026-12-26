@@ -180,7 +180,7 @@ func (w *requestWatchTestWorker) readRequests(ctx context.Context, payload []byt
 func (w *requestWatchTestWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
-		w.servePrivate(ctx, req.GetPayload(), rw.SendStream)
+		w.servePrivate(ctx, req.GetPayload(), func(msg *leapmuxv1.InnerStreamMessage) error { return rw.SendStream(ctx, msg) })
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		writeProtoResponse(rw, w.listAgents(req.GetPayload()))
 	case leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:

@@ -1934,7 +1934,7 @@ func TestSendStream_ReportsAGoneTransportAtDebug(t *testing.T) {
 		method:    leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure,
 	}
 
-	require.Error(t, sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+	require.Error(t, sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true}))
 
 	out := buf.String()
 	assert.NotContains(t, out, "level=WARN")
@@ -2038,7 +2038,7 @@ func TestBoundSenderLogsTheErrorOfAReply(t *testing.T) {
 
 	t.Run("an error stream frame", func(t *testing.T) {
 		buf := testutil.CaptureDefaultLogger(t)
-		require.NoError(t, newSender().SendStream(channelwire.NewStreamError(13, "broken")))
+		require.NoError(t, newSender().SendStream(context.Background(), channelwire.NewStreamError(13, "broken")))
 		out := buf.String()
 		assert.Contains(t, out, "end=true")
 		assert.Contains(t, out, "is_error=true")
@@ -2441,7 +2441,7 @@ func (w *queueTrackingWriter) SendErrorWithDetails(int32, string, leapmuxv1.RpcE
 	w.sent.Add(1)
 	return nil
 }
-func (w *queueTrackingWriter) SendStream(*leapmuxv1.InnerStreamMessage) error {
+func (w *queueTrackingWriter) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
 	w.sent.Add(1)
 	return nil
 }
@@ -3228,7 +3228,7 @@ func TestCloseSendsNothingFromAStreamThatEndsWithTheChannel(t *testing.T) {
 					ctrl := &streamRequestRecordingController{}
 					switch when {
 					case fromOnCancel:
-						ctrl.onCancelHook = func() { sendErr <- w.SendStream(end) }
+						ctrl.onCancelHook = func() { sendErr <- w.SendStream(context.Background(), end) }
 					case fromTheGoroutineThatOnCancelWakes:
 						ctrl.onCancelHook = func() {
 							endStream()
@@ -3248,11 +3248,11 @@ func TestCloseSendsNothingFromAStreamThatEndsWithTheChannel(t *testing.T) {
 						<-ctx.Done()
 					case fromTheGoroutineThatOnCancelWakes:
 						<-streamCtx.Done()
-						sendErr <- w.SendStream(end)
+						sendErr <- w.SendStream(context.Background(), end)
 						close(sent)
 					case afterTheSessionContextEnds:
 						<-ctx.Done()
-						sendErr <- w.SendStream(end)
+						sendErr <- w.SendStream(context.Background(), end)
 					}
 				})
 				mgr.SetDispatcher(dispatcher)
@@ -3412,8 +3412,8 @@ func TestBoundSenderRefusesCanceledStreamPayloadBeforeItsFirstFrame(t *testing.T
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, sender.SendStreamContext(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("sample")}), context.Canceled)
+	require.ErrorIs(t, sender.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("sample")}), context.Canceled)
 	assert.Zero(t, emitted)
-	require.NoError(t, sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+	require.NoError(t, sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true}))
 	assert.Equal(t, 1, emitted)
 }

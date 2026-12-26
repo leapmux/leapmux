@@ -13,8 +13,8 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/cli/control/innerstream"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
-	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -25,34 +25,22 @@ const execCancelTimeout = 3 * time.Second
 var errExecInputClosed = errors.New("process input closed")
 
 type execChannelTransport interface {
-	Context() context.Context
+	innerstream.Channel
 	ClosedErr() error
-	SendRPCNoWait(ctx context.Context, method string, payload []byte, handlers tunnel.RPCHandlers) (uint64, error)
-	SendStreamRequest(ctx context.Context, reqID uint64, payload []byte) error
-	CancelStream(ctx context.Context, reqID uint64) error
-	UnregisterPending(reqID uint64)
-	UnregisterStream(reqID uint64)
-}
-
-type execStreamTransport struct {
-	sendFrame    func(ctx context.Context, payload []byte) error
-	cancelRemote func(ctx context.Context)
-	closeReader  func()
 }
 
 type execProcessStream struct {
-	stdinEnabled  bool
-	cancelBaseCtx context.Context
-	tr            execStreamTransport
+	stdinEnabled    bool
+	classifySendErr func(error) error
 
 	mu                sync.Mutex
+	raw               *innerstream.Stream
 	inputWindow       *tunnelflow.Window
 	chunkLimit        int
 	outputCreditBatch int
 	unackedOutput     int
 	startedSeen       bool
 	closed            bool
-	remoteClosed      bool
 	err               error
 
 	events          chan *pb.ExecuteProcessEvent
@@ -63,18 +51,24 @@ type execProcessStream struct {
 	cancelOnce      sync.Once
 }
 
-func newExecProcessStream(stdinEnabled bool, cancelBaseCtx context.Context, tr execStreamTransport) *execProcessStream {
-	if cancelBaseCtx == nil {
-		cancelBaseCtx = context.Background()
-	}
+func newExecProcessStream(stdinEnabled bool, classifySendErr func(error) error) *execProcessStream {
 	return &execProcessStream{
 		stdinEnabled:      stdinEnabled,
-		cancelBaseCtx:     cancelBaseCtx,
-		tr:                tr,
+		classifySendErr:   classifySendErr,
 		outputCreditBatch: channelwire.ExecOutputCreditBatch,
 		events:            make(chan *pb.ExecuteProcessEvent, channelwire.ExecClientEventBuf),
 		done:              make(chan struct{}),
 		inputClosed:       make(chan struct{}),
+	}
+}
+
+func (s *execProcessStream) attach(raw *innerstream.Stream) {
+	s.mu.Lock()
+	s.raw = raw
+	alreadyClosed := s.closed
+	s.mu.Unlock()
+	if alreadyClosed {
+		raw.Cancel()
 	}
 }
 
@@ -102,52 +96,24 @@ func openExecProcessStream(ctx context.Context, w workerCall, req *pb.ExecutePro
 
 func openChannelExecStream(ctx context.Context, ch execChannelTransport, stdinEnabled bool, payload []byte) (*execProcessStream, error) {
 	const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
-	var reqID uint64
-	stream := newExecProcessStream(stdinEnabled, ctx, execStreamTransport{
-		sendFrame: func(sendCtx context.Context, framePayload []byte) error {
-			if err := ch.SendStreamRequest(sendCtx, reqID, framePayload); err != nil {
-				if sendCtx.Err() != nil {
-					return sendCtx.Err()
-				}
-				return channelStreamError(ch, err)
-			}
-			return nil
-		},
-		cancelRemote: func(cancelCtx context.Context) {
-			_ = ch.CancelStream(cancelCtx, reqID)
-		},
+	stream := newExecProcessStream(stdinEnabled, func(err error) error {
+		return channelStreamError(ch, err)
 	})
-	var err error
-	// Omit Response so tunnel.Channel routes unary Worker refusals through
-	// Stream in frame order, local channel rejections through StreamRejected,
-	// and channel closure through StreamClosed after draining queued frames.
-	reqID, err = ch.SendRPCNoWait(ctx, method, payload, tunnel.RPCHandlers{
-		Stream: stream.handleFrame,
-		StreamRejected: func(rejErr error) {
-			stream.failRemote(&codedRPCError{Code: stageRPCFailed, Cause: inBandError(rejErr)})
+	raw, err := innerstream.OpenChannel(ctx, ch, method, payload, innerstream.Callbacks{
+		OnFrame: stream.handleFrame,
+		OnRejected: func(rejErr error) {
+			stream.fail(&codedRPCError{Code: stageRPCFailed, Cause: inBandError(rejErr)})
 		},
-		StreamClosed: func(closeErr error) {
-			if ctx.Err() != nil {
-				stream.failRemote(ctx.Err())
-				return
-			}
-			stream.failRemote(channelStreamError(ch, closeErr))
+		OnClosed: func(closeErr error) {
+			stream.fail(channelStreamError(ch, closeErr))
 		},
+		OnCancel:      stream.fail,
+		CancelTimeout: execCancelTimeout,
 	})
 	if err != nil {
 		return nil, channelRPCError(err)
 	}
-
-	go func() {
-		defer ch.UnregisterPending(reqID)
-		defer ch.UnregisterStream(reqID)
-		select {
-		case <-stream.done:
-		case <-ctx.Done():
-			stream.failLocal(ctx.Err())
-		}
-	}()
-
+	stream.attach(raw)
 	return stream, nil
 }
 
@@ -171,72 +137,32 @@ func channelStreamError(ch execChannelTransport, err error) *codedRPCError {
 
 func openLocalIPCClientExecStream(ctx context.Context, ipcClient rpc.ControlIPCServiceClient, workerID string, stdinEnabled bool, payload []byte) (*execProcessStream, error) {
 	const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
-	clientReqID := id.Generate()
-	streamCtx, cancelStream := context.WithCancel(ctx)
-	ipcStream, err := ipcClient.StreamInner(streamCtx, &pb.StreamInnerRequest{
-		Method:          "worker." + method,
-		Payload:         payload,
-		TargetWorkerId:  workerID,
-		ClientRequestId: clientReqID,
+	stream := newExecProcessStream(stdinEnabled, func(err error) error {
+		return classifyLocalIPCExecErr(err, true)
 	})
-	if err != nil {
-		cancelStream()
-		return nil, classifyLocalIPCExecErr(err, false)
-	}
-
-	stream := newExecProcessStream(stdinEnabled, ctx, execStreamTransport{
-		sendFrame: func(sendCtx context.Context, framePayload []byte) error {
-			_, err := ipcClient.UpdateStream(sendCtx, &pb.UpdateStreamRequest{
-				ClientRequestId: clientReqID,
-				Action:          &pb.UpdateStreamRequest_Payload{Payload: framePayload},
-			})
-			if err != nil {
-				if sendCtx.Err() != nil {
-					return sendCtx.Err()
-				}
-				return classifyLocalIPCExecErr(err, true)
-			}
-			return nil
-		},
-		closeReader: cancelStream,
-		cancelRemote: func(cancelCtx context.Context) {
-			_, _ = ipcClient.UpdateStream(cancelCtx, &pb.UpdateStreamRequest{
-				ClientRequestId: clientReqID,
-				Action:          &pb.UpdateStreamRequest_Cancel{Cancel: &pb.StreamCancel{}},
-			})
-		},
-	})
-
-	go func() {
-		defer func() {
-			_ = ipcStream.Close()
-			cancelStream()
-		}()
-		for {
-			msg, recvErr := ipcStream.Receive()
-			if recvErr != nil {
-				if errors.Is(recvErr, io.EOF) {
-					stream.closeRemote()
-					return
-				}
-				if ctx.Err() != nil {
-					stream.failLocal(ctx.Err())
-					return
-				}
-				stream.mu.Lock()
-				alreadyClosed := stream.closed
-				started := stream.startedSeen
-				stream.mu.Unlock()
-				if alreadyClosed {
-					return
-				}
-				stream.failRemote(classifyLocalIPCExecErr(recvErr, started))
+	raw, err := innerstream.OpenLocalIPC(ctx, ipcClient, workerID, method, payload, innerstream.Callbacks{
+		OnFrame: stream.handleFrame,
+		OnClosed: func(recvErr error) {
+			if recvErr == nil {
+				stream.closeStream()
 				return
 			}
-			stream.handleFrame(msg)
-		}
-	}()
-
+			stream.mu.Lock()
+			alreadyClosed := stream.closed
+			started := stream.startedSeen
+			stream.mu.Unlock()
+			if alreadyClosed {
+				return
+			}
+			stream.fail(classifyLocalIPCExecErr(recvErr, started))
+		},
+		OnCancel:      stream.fail,
+		CancelTimeout: execCancelTimeout,
+	})
+	if err != nil {
+		return nil, classifyLocalIPCExecErr(err, false)
+	}
+	stream.attach(raw)
 	return stream, nil
 }
 
@@ -247,11 +173,11 @@ func classifyLocalIPCExecErr(err error, startedSeen bool) error {
 		}
 		return &codedRPCError{Code: stageRPCFailed, Cause: err}
 	}
-	// After ProcessStarted, a dropped local IPC socket surfaces as CodeUnavailable,
-	// usually with io.ErrUnexpectedEOF as its cause. An aborted or failed handler
-	// surfaces as CodeInternal. Classify each one, and any error with no Connect
-	// code, as CodeUnavailable so outcome_unknown and ExitUnavailable hold.
-	if errors.Is(err, io.ErrUnexpectedEOF) || !errors.As(err, new(*connect.Error)) || connect.CodeOf(err) == connect.CodeInternal {
+	// After ProcessStarted, a dropped local IPC socket surfaces as CodeUnavailable
+	// or as a Connect error wrapping io.ErrUnexpectedEOF. Classify abrupt EOF and
+	// any uncoded client error as CodeUnavailable so outcome_unknown and
+	// ExitUnavailable hold, while preserving explicit server CodeInternal errors.
+	if errors.Is(err, io.ErrUnexpectedEOF) || !errors.As(err, new(*connect.Error)) {
 		return &codedRPCError{
 			Code:  stageRPCFailed,
 			Cause: connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err),
@@ -260,28 +186,28 @@ func classifyLocalIPCExecErr(err error, startedSeen bool) error {
 	return &codedRPCError{Code: stageRPCFailed, Cause: err}
 }
 
-func (s *execProcessStream) handleFrame(msg *pb.InnerStreamMessage) {
+func (s *execProcessStream) handleFrame(msg *pb.InnerStreamMessage) bool {
 	if msg == nil {
-		return
+		return false
 	}
 	if rpcErr := inBandRPCError(msg.GetError()); rpcErr != nil {
-		s.failRemote(rpcErr)
-		return
+		s.fail(rpcErr)
+		return true
 	}
 
 	var ev pb.ExecuteProcessEvent
 	hasPayload := len(msg.GetPayload()) > 0
 	if hasPayload {
 		if err := proto.Unmarshal(msg.GetPayload(), &ev); err != nil {
-			s.failLocal(errors.New("malformed process event"))
-			return
+			s.fail(errors.New("malformed process event"))
+			return msg.GetEnd()
 		}
 	}
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return
+		return msg.GetEnd()
 	}
 	var (
 		grantInput    uint64
@@ -293,16 +219,15 @@ func (s *execProcessStream) handleFrame(msg *pb.InnerStreamMessage) {
 		grantWin, grantInput, closeInputWin, protoErr = s.applyEventLocked(&ev)
 	}
 	if protoErr != nil {
-		win := s.failLocked(protoErr, false)
+		win := s.failLocked(protoErr)
 		s.mu.Unlock()
 		s.finishShutdown(win)
-		return
+		return msg.GetEnd()
 	}
 	var shutdownWin *tunnelflow.Window
 	end := msg.GetEnd()
 	if end {
 		s.closed = true
-		s.remoteClosed = true
 		shutdownWin = s.inputWindow
 	}
 	s.mu.Unlock()
@@ -317,6 +242,7 @@ func (s *execProcessStream) handleFrame(msg *pb.InnerStreamMessage) {
 	if end {
 		s.finishShutdown(shutdownWin)
 	}
+	return end
 }
 
 func (s *execProcessStream) applyEventLocked(ev *pb.ExecuteProcessEvent) (grantWin *tunnelflow.Window, grantInput uint64, closeInputWin *tunnelflow.Window, err error) {
@@ -355,7 +281,7 @@ func (s *execProcessStream) applyEventLocked(ev *pb.ExecuteProcessEvent) (grantW
 		if !s.startedSeen {
 			return nil, 0, nil, errors.New("process event received before started")
 		}
-		if !s.stdinEnabled || s.inputWindow == nil || !kind.InputClosed {
+		if !s.stdinEnabled || s.inputWindow == nil || kind.InputClosed == nil {
 			return nil, 0, nil, errors.New("invalid process input closed event")
 		}
 		return nil, 0, s.inputWindow, nil
@@ -399,45 +325,24 @@ func (s *execProcessStream) enqueueEventLocked(ev *pb.ExecuteProcessEvent) error
 	}
 }
 
-func (s *execProcessStream) failLocked(err error, remote bool) *tunnelflow.Window {
+func (s *execProcessStream) failLocked(err error) *tunnelflow.Window {
 	if !s.closed {
 		s.err = err
 	}
 	s.closed = true
-	if remote {
-		s.remoteClosed = true
-	}
 	return s.inputWindow
 }
 
-func (s *execProcessStream) failLocal(err error) {
+func (s *execProcessStream) fail(err error) {
 	s.mu.Lock()
-	win := s.failLocked(err, false)
+	win := s.failLocked(err)
 	s.mu.Unlock()
 	s.finishShutdown(win)
 }
 
-func (s *execProcessStream) failRemote(err error) {
-	s.mu.Lock()
-	win := s.failLocked(err, true)
-	s.mu.Unlock()
-	s.finishShutdown(win)
-}
-
-func (s *execProcessStream) closeLocal() (wasRemoteClosed bool) {
-	s.mu.Lock()
-	wasRemoteClosed = s.remoteClosed
-	s.closed = true
-	win := s.inputWindow
-	s.mu.Unlock()
-	s.finishShutdown(win)
-	return wasRemoteClosed
-}
-
-func (s *execProcessStream) closeRemote() {
+func (s *execProcessStream) closeStream() {
 	s.mu.Lock()
 	s.closed = true
-	s.remoteClosed = true
 	win := s.inputWindow
 	s.mu.Unlock()
 	s.finishShutdown(win)
@@ -547,10 +452,25 @@ func (s *execProcessStream) sendInputFrame(ctx context.Context, input *pb.Execut
 	if err != nil {
 		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
 	}
-	if s.tr.sendFrame == nil {
+	s.mu.Lock()
+	raw := s.raw
+	s.mu.Unlock()
+	if raw == nil {
 		return nil
 	}
-	return s.tr.sendFrame(ctx, payload)
+	if err := raw.Send(ctx, payload); err != nil {
+		if errors.Is(err, innerstream.ErrClosed) {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if s.classifySendErr != nil {
+			return s.classifySendErr(err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *execProcessStream) SendInput(ctx context.Context, data []byte, eof bool) error {
@@ -592,15 +512,12 @@ func (s *execProcessStream) AckOutput(ctx context.Context) error {
 
 func (s *execProcessStream) Cancel() {
 	s.cancelOnce.Do(func() {
-		wasRemoteClosed := s.closeLocal()
-		if s.tr.closeReader != nil {
-			s.tr.closeReader()
+		s.closeStream()
+		s.mu.Lock()
+		raw := s.raw
+		s.mu.Unlock()
+		if raw != nil {
+			raw.Cancel()
 		}
-		if wasRemoteClosed || s.tr.cancelRemote == nil {
-			return
-		}
-		cancelCtx, stop := context.WithTimeout(context.WithoutCancel(s.cancelBaseCtx), execCancelTimeout)
-		defer stop()
-		s.tr.cancelRemote(cancelCtx)
 	})
 }

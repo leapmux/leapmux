@@ -85,7 +85,7 @@ Press Ctrl-] (ASCII 0x1d, or the key set by `--detach`) to detach cleanly withou
 
 Outside a LeapMux tab, `--workspace` defaults to your CLI context workspace, else the first active workspace on the Hub; if you have no active workspaces, LeapMux creates one with a random three-word title.
 
-_Aliases: `sh` · Does not support `-q` / `--quiet`._
+_Aliases: `sh` · Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
 leapmux worker shell [worker] [flags]

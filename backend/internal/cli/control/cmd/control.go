@@ -851,13 +851,14 @@ func positionalArg(inv *cli.Invocation, name string) (string, bool) {
 	if inv == nil || inv.Command == nil || len(inv.Args) == 0 {
 		return "", false
 	}
+	pre, _, hasDash := cli.SplitArgSpecs(inv.Command.Use)
 	args := inv.Args
-	if cli.DeclaresDash(inv.Command.Use) {
+	if hasDash {
 		if dash := cli.ArgsLenAtDash(inv.Command); dash >= 0 && dash <= len(args) {
 			args = args[:dash]
 		}
 	}
-	for i, spec := range cli.ParseArgSpecs(inv.Command.Use) {
+	for i, spec := range pre {
 		if spec.Name == name {
 			if i < len(args) {
 				return args[i], true

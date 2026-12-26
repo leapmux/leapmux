@@ -139,12 +139,12 @@ type finalStatusReader struct {
 	once    sync.Once
 }
 
-func (w *finalStatusReader) SendStream(m *leapmuxv1.InnerStreamMessage) error {
+func (w *finalStatusReader) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
 	var resp leapmuxv1.WatchEventsResponse
 	if proto.Unmarshal(m.GetPayload(), &resp) == nil && w.isFinal(&resp) {
 		w.once.Do(w.read)
 	}
-	return w.testResponseWriter.SendStream(m)
+	return w.testResponseWriter.SendStream(ctx, m)
 }
 
 // awaitListed returns the writer that a finalStatusReader filled, or fails the

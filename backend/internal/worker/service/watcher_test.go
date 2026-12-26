@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -39,7 +40,7 @@ func (m *mockResponseWriter) SendError(_ int32, _ string) error                {
 func (m *mockResponseWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
 	return nil
 }
-func (m *mockResponseWriter) SendStream(_ *leapmuxv1.InnerStreamMessage) error {
+func (m *mockResponseWriter) SendStream(_ context.Context, _ *leapmuxv1.InnerStreamMessage) error {
 	if fn := m.onSend.Load(); fn != nil {
 		(*fn)()
 	}
@@ -1375,9 +1376,9 @@ type payloadCountingWriter struct {
 	payloadBytes atomic.Int64
 }
 
-func (m *payloadCountingWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+func (m *payloadCountingWriter) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	m.payloadBytes.Add(int64(len(msg.GetPayload())))
-	return m.mockResponseWriter.SendStream(msg)
+	return m.mockResponseWriter.SendStream(ctx, msg)
 }
 
 func TestBroadcast_LazyMarshalSkipsWhenNoMatchingWatcher(t *testing.T) {

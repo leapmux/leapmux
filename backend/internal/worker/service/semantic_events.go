@@ -423,7 +423,7 @@ func sendSemanticWatchFrame(sender channel.ResponseWriter, frame proto.Message, 
 		sendSemanticWatchError(sender, codes.FailedPrecondition, "a semantic event exceeds this connection's payload limit")
 		return false
 	}
-	return sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw, End: end}) == nil
+	return sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: raw, End: end}) == nil
 }
 
 func reportSemanticWatchError(ctx context.Context, sender channel.ResponseWriter, err error) {
@@ -447,5 +447,5 @@ func reportSemanticWatchError(ctx context.Context, sender channel.ResponseWriter
 }
 
 func sendSemanticWatchError(sender channel.ResponseWriter, code codes.Code, message string) {
-	_ = sender.SendStream(channelwire.NewStreamError(int32(code), message))
+	_ = sender.SendStream(context.Background(), channelwire.NewStreamError(int32(code), message))
 }

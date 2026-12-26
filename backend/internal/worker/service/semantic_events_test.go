@@ -31,8 +31,8 @@ type pausedSemanticWatchWriter struct {
 	resume    chan struct{}
 }
 
-func (w *pausedSemanticWatchWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	if err := w.testResponseWriter.SendStream(message); err != nil {
+func (w *pausedSemanticWatchWriter) SendStream(ctx context.Context, message *leapmuxv1.InnerStreamMessage) error {
+	if err := w.testResponseWriter.SendStream(ctx, message); err != nil {
 		return err
 	}
 	var frame leapmuxv1.WatchSemanticEventsResponse

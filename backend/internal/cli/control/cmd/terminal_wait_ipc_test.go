@@ -157,7 +157,7 @@ func sendTerminalWaitPrivateFrame(rw channel.ResponseWriter, evt *leapmuxv1.Work
 	if err != nil {
 		panic(err)
 	}
-	_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
+	_ = rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: payload})
 }
 
 // pushPrivate sends evt on every open WatchWorkerPrivateEvents stream.

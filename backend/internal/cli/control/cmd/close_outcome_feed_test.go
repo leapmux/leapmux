@@ -92,7 +92,7 @@ func (f *closeOutcomeFeed) serve(ctx context.Context, rw channel.ResponseWriter)
 		if err != nil {
 			return err
 		}
-		return rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: data})
+		return rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: data})
 	})
 }
 

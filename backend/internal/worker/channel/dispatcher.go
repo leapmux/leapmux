@@ -21,7 +21,7 @@ type ResponseWriter interface {
 	SendResponse(resp *leapmuxv1.InnerRpcResponse) error
 	SendError(code int32, message string) error
 	SendErrorWithDetails(code int32, message string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) error
-	SendStream(msg *leapmuxv1.InnerStreamMessage) error
+	SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error
 	// ChannelID returns the E2EE channel ID for this writer.
 	// Returns "" for non-channel writers (e.g. cleartext RPC-forward).
 	ChannelID() string
@@ -395,30 +395,12 @@ func (w shapedWriter) SendResponse(*leapmuxv1.InnerRpcResponse) error {
 
 // SendError sends the error as a stream frame instead of a unary response.
 func (w shapedWriter) SendError(code int32, message string) error {
-	return w.SendStream(channelwire.NewStreamError(code, message))
+	return w.SendStream(context.Background(), channelwire.NewStreamError(code, message))
 }
 
 // SendErrorWithDetails sends a domain- and reason-annotated error as a stream frame.
 func (w shapedWriter) SendErrorWithDetails(code int32, message string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) error {
-	return w.SendStream(channelwire.NewStreamErrorWithDetails(code, message, domain, reason))
-}
-
-// SendStreamContext forwards context-aware stream sends to the wrapped writer.
-func (w shapedWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
-	return SendStreamContext(ctx, w.ResponseWriter, msg)
-}
-
-// SendStreamContext sends a stream message that the end of ctx can withdraw,
-// when the writer supports that, and falls back to SendStream otherwise.
-// ResponseWriter does not declare the method, so a wrapper that embeds
-// ResponseWriter hides it. Such a wrapper must forward it with this function.
-func SendStreamContext(ctx context.Context, w ResponseWriter, msg *leapmuxv1.InnerStreamMessage) error {
-	if scoped, ok := w.(interface {
-		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
-	}); ok {
-		return scoped.SendStreamContext(ctx, msg)
-	}
-	return w.SendStream(msg)
+	return w.SendStream(context.Background(), channelwire.NewStreamErrorWithDetails(code, message, domain, reason))
 }
 
 // withReplyShape returns the writer that answers in a method's declared shape.

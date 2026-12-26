@@ -595,4 +595,33 @@ func TestCheckTree_OptionalMutatingTargetsAllowlist(t *testing.T) {
 		OptionalMutatingTargets: map[string][]string{"tool worker exec": {"worker"}},
 	})
 	assert.Contains(t, rDisallowed.all(), "must be required")
+	assert.Contains(t, rDisallowed.all(), `OptionalMutatingTargets entry "tool worker exec" (worker) does not match`)
+
+	// A stale allowlist entry for a non-mutating leaf or required target fails CheckTree.
+	nonMutating := cli.NewLeaf(cli.Leaf{
+		Use:      "info [worker]",
+		Short:    "Show a worker",
+		Args:     map[string]string{"worker": "A worker id."},
+		Examples: []cli.Example{{Command: "tool worker info"}},
+		Run:      noop,
+	})
+	requiredTarget := cli.NewLeaf(cli.Leaf{
+		Use:      "kill <worker>",
+		Short:    "Stop a worker",
+		Mutates:  true,
+		Args:     map[string]string{"worker": "A worker id."},
+		Examples: []cli.Example{{Command: "tool worker kill w-1"}},
+		Run:      noop,
+	})
+	rootStale := cli.Group("tool", "A tool", cli.Group("worker", "Workers", nonMutating, requiredTarget))
+	rStale := &recorder{}
+	CheckTree(rStale, rootStale, TreeRules{
+		Targets: []string{"worker"},
+		OptionalMutatingTargets: map[string][]string{
+			"tool worker info": {"worker"},
+			"tool worker kill": {"worker"},
+		},
+	})
+	assert.Contains(t, rStale.all(), `OptionalMutatingTargets entry "tool worker info" (worker) does not match`)
+	assert.Contains(t, rStale.all(), `OptionalMutatingTargets entry "tool worker kill" (worker) does not match`)
 }

@@ -270,7 +270,10 @@ type streamRecordingWriter struct {
 	frames []*leapmuxv1.InnerStreamMessage
 }
 
-func (w *streamRecordingWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+func (w *streamRecordingWriter) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.frames = append(w.frames, msg)
@@ -366,7 +369,7 @@ func TestDispatcher_StreamWriterForwardsEverythingButSendError(t *testing.T) {
 		assert.Equal(t, 4096, sender.MaxPayloadBudget())
 		_, ok := sender.BindStream(nil)
 		assert.True(t, ok)
-		assert.NoError(t, sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("data")}))
+		assert.NoError(t, sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: []byte("data")}))
 	})
 
 	d.DispatchWith(context.Background(), LocalAgentCaller(userid.MustNew("u")),
@@ -487,7 +490,7 @@ func (s *stubWriter) SendErrorWithDetails(int32, string, leapmuxv1.RpcErrorDomai
 	return nil
 }
 
-func (s *stubWriter) SendStream(*leapmuxv1.InnerStreamMessage) error {
+func (s *stubWriter) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
 	s.sent.Add(1)
 	return nil
 }
@@ -744,7 +747,7 @@ func (w *recordingWriter) SendErrorWithDetails(_ int32, _ string, domain leapmux
 	return nil
 }
 
-func (w *recordingWriter) SendStream(*leapmuxv1.InnerStreamMessage) error {
+func (w *recordingWriter) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
 	w.streams.Add(1)
 	return nil
 }
@@ -1010,53 +1013,36 @@ type contextAwareStreamWriter struct {
 	ctxCalls atomic.Int32
 }
 
-func (w *contextAwareStreamWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+func (w *contextAwareStreamWriter) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	w.ctxCalls.Add(1)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return w.SendStream(msg)
+	return w.streamRecordingWriter.SendStream(ctx, msg)
 }
 
 func TestShapedWriterForwardsSendStreamContext(t *testing.T) {
 	t.Parallel()
 
-	type contextStreamSender interface {
-		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
-	}
-
 	d := NewDispatcher()
 	var gotErr error
-	var sawContextSender bool
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	d.Handle("watch", Registration{Streaming: true}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, w ResponseWriter) {
-		scoped, ok := w.(contextStreamSender)
-		sawContextSender = ok
-		if !ok {
-			return
-		}
-		gotErr = scoped.SendStreamContext(canceledCtx, &leapmuxv1.InnerStreamMessage{Payload: []byte("blocked")})
+		gotErr = w.SendStream(canceledCtx, &leapmuxv1.InnerStreamMessage{Payload: []byte("blocked")})
 	})
 
 	aware := &contextAwareStreamWriter{}
 	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "watch"}, aware)
-	require.True(t, sawContextSender, "shapedWriter must expose SendStreamContext")
 	require.ErrorIs(t, gotErr, context.Canceled)
 	assert.Equal(t, int32(1), aware.ctxCalls.Load())
-	assert.Empty(t, aware.frames, "canceled context must withdraw the message before SendStream")
+	assert.Empty(t, aware.frames, "canceled context must withdraw the message before recording a frame")
 
-	// Fallback when the wrapped ResponseWriter does not implement SendStreamContext.
 	plain := &streamRecordingWriter{}
-	d.Handle("watch-fallback", Registration{Streaming: true}, func(ctx context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, w ResponseWriter) {
-		scoped, ok := w.(contextStreamSender)
-		require.True(t, ok)
-		require.NoError(t, scoped.SendStreamContext(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("fallback")}))
+	d.Handle("watch-live", Registration{Streaming: true}, func(ctx context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, w ResponseWriter) {
+		require.NoError(t, w.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("live")}))
 	})
-	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "watch-fallback"}, plain)
+	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "watch-live"}, plain)
 	require.Len(t, plain.frames, 1)
-	assert.Equal(t, []byte("fallback"), plain.frames[0].GetPayload())
+	assert.Equal(t, []byte("live"), plain.frames[0].GetPayload())
 }
 
 type embeddedResponseWriter struct {

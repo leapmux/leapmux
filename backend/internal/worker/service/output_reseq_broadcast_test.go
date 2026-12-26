@@ -34,7 +34,7 @@ func (*agentMessageCapturingWriter) MaxPayloadBudget() int { return 0 }
 func (*agentMessageCapturingWriter) BindStream(channel.StreamController) (func(), bool) {
 	return func() {}, false
 }
-func (w *agentMessageCapturingWriter) SendStream(s *leapmuxv1.InnerStreamMessage) error {
+func (w *agentMessageCapturingWriter) SendStream(_ context.Context, s *leapmuxv1.InnerStreamMessage) error {
 	resp := &leapmuxv1.WatchEventsResponse{}
 	if err := proto.Unmarshal(s.GetPayload(), resp); err != nil {
 		return nil

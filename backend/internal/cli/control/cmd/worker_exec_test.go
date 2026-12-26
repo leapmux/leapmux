@@ -51,7 +51,7 @@ func sendExecEvent(w channel.ResponseWriter, ev *pb.ExecuteProcessEvent, end boo
 	if err != nil {
 		return err
 	}
-	return w.SendStream(&pb.InnerStreamMessage{Payload: payload, End: end})
+	return w.SendStream(context.Background(), &pb.InnerStreamMessage{Payload: payload, End: end})
 }
 
 type noopStreamCtrl struct{}
@@ -121,8 +121,9 @@ func TestWorkerExecTargetsAndShellArgs(t *testing.T) {
 		{[]string{"--ssh", "", "--", "uname"}, false, "--ssh is empty"},
 		{[]string{"--shell=", "--", "echo"}, false, "--shell is empty"},
 		{[]string{"--shell", "--", "echo", "hi"}, false, "pass one shell command string"},
-		{[]string{"a", "b", "--", "uname"}, false, "at most one Worker"},
-		{[]string{"--ssh", "build", "--"}, false, "put -- before the program"},
+		{[]string{"a", "b", "--", "uname"}, false, `unexpected argument "b"`},
+		{[]string{"--ssh", "build", "--"}, false, "missing argument <program>"},
+		{[]string{"self"}, false, "missing -- and <program>"},
 	} {
 		cmd, _, err := NewCommand().Find([]string{"worker", "exec"})
 		require.NoError(t, err)
@@ -898,16 +899,9 @@ func (w execFrameCountingWriter) count(msg *pb.InnerStreamMessage) {
 	}
 }
 
-func (w execFrameCountingWriter) SendStream(msg *pb.InnerStreamMessage) error {
+func (w execFrameCountingWriter) SendStream(ctx context.Context, msg *pb.InnerStreamMessage) error {
 	w.count(msg)
-	return w.ResponseWriter.SendStream(msg)
-}
-
-// SendStreamContext keeps the context-aware send of the wrapped writer, which
-// the Worker prefers to SendStream.
-func (w execFrameCountingWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
-	w.count(msg)
-	return channel.SendStreamContext(ctx, w.ResponseWriter, msg)
+	return w.ResponseWriter.SendStream(ctx, msg)
 }
 
 // blockingWriter blocks its first write until the test calls unblock.
@@ -938,16 +932,7 @@ func (w *blockingWriter) unblock() { w.releaseOnce.Do(func() { close(w.released)
 // the window holds no credit, so the goroutine already sent a frame for each
 // credit that the client granted.
 func workerWaitsForOutputCredit() bool {
-	stacks := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(stacks, true)
-		if n < len(stacks) {
-			stacks = stacks[:n]
-			break
-		}
-		stacks = make([]byte, 2*len(stacks))
-	}
-	for goroutine := range strings.SplitSeq(string(stacks), "\n\n") {
+	for goroutine := range strings.SplitSeq(testutil.AllGoroutineStacks(), "\n\n") {
 		state, _, _ := strings.Cut(goroutine, "\n")
 		if strings.Contains(state, " [select") &&
 			strings.Contains(goroutine, "tunnelflow.(*Window).Acquire(") &&
@@ -1006,10 +991,12 @@ type fakeExecChannel struct {
 	ctx       context.Context
 	closedErr error
 
-	mu       sync.Mutex
-	handlers tunnel.RPCHandlers
-	sendErr  error
-	canceled bool
+	mu          sync.Mutex
+	handlers    tunnel.RPCHandlers
+	sendErr     error
+	onSend      func([]byte) error
+	canceled    bool
+	cancelCount int
 }
 
 func (f *fakeExecChannel) Context() context.Context { return f.ctx }
@@ -1027,14 +1014,20 @@ func (f *fakeExecChannel) SendRPCNoWait(_ context.Context, _ string, _ []byte, h
 	f.mu.Unlock()
 	return 1, nil
 }
-func (f *fakeExecChannel) SendStreamRequest(context.Context, uint64, []byte) error {
+func (f *fakeExecChannel) SendStreamRequest(_ context.Context, _ uint64, payload []byte) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sendErr
+	onSend := f.onSend
+	sendErr := f.sendErr
+	f.mu.Unlock()
+	if onSend != nil {
+		return onSend(payload)
+	}
+	return sendErr
 }
 func (f *fakeExecChannel) CancelStream(context.Context, uint64) error {
 	f.mu.Lock()
 	f.canceled = true
+	f.cancelCount++
 	f.mu.Unlock()
 	return nil
 }
@@ -1098,7 +1091,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		for _, tc := range badStarts {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				s := newExecProcessStream(tc.stdin, ctx, execStreamTransport{})
+				s := newExecProcessStream(tc.stdin, nil)
 				s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{
 					Event: &pb.ExecuteProcessEvent_Started{Started: tc.started},
 				}))
@@ -1114,16 +1107,16 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		for _, ev := range []*pb.ExecuteProcessEvent{
 			{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("early")}},
 			{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 1}},
-			{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true}},
+			{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: &pb.ProcessInputClosed{}}},
 			{Event: &pb.ExecuteProcessEvent_Exited{Exited: &pb.ProcessExited{ExitCode: proto.Int32(0)}}},
 		} {
-			s := newExecProcessStream(true, ctx, execStreamTransport{})
+			s := newExecProcessStream(true, nil)
 			s.handleFrame(marshalEvent(ev))
 			_, err := s.Next(ctx)
 			require.ErrorContains(t, err, "process event received before started", "%T", ev.Event)
 		}
 
-		s := newExecProcessStream(false, ctx, execStreamTransport{})
+		s := newExecProcessStream(false, nil)
 		s.handleFrame(marshalEvent(validStarted(false)))
 		s.handleFrame(marshalEvent(validStarted(false)))
 		ev, err := s.Next(ctx)
@@ -1134,7 +1127,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 		// Empty ProcessExited (no ExitCode, TimedOut=false, Failure="") must be rejected.
 		for _, badExit := range []*pb.ProcessExited{nil, {}} {
-			sEmpty := newExecProcessStream(false, ctx, execStreamTransport{})
+			sEmpty := newExecProcessStream(false, nil)
 			sEmpty.handleFrame(marshalEvent(validStarted(false)))
 			sEmpty.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{
 				Event: &pb.ExecuteProcessEvent_Exited{Exited: badExit},
@@ -1146,7 +1139,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("InputCredit and InputClosed validation when stdin disabled or false", func(t *testing.T) {
+	t.Run("InputCredit and InputClosed validation when stdin disabled", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
 		for _, tc := range []struct {
@@ -1156,11 +1149,10 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 			wantMsg string
 		}{
 			{"InputCredit without stdin", false, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 1}}, "invalid process input credit"},
-			{"InputClosed without stdin", false, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true}}, "invalid process input closed event"},
+			{"InputClosed without stdin", false, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: &pb.ProcessInputClosed{}}}, "invalid process input closed event"},
 			{"zero InputCredit", true, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 0}}, "invalid process input credit"},
-			{"false InputClosed", true, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: false}}, "invalid process input closed event"},
 		} {
-			s := newExecProcessStream(tc.stdin, ctx, execStreamTransport{})
+			s := newExecProcessStream(tc.stdin, nil)
 			s.handleFrame(marshalEvent(validStarted(tc.stdin)))
 			s.handleFrame(marshalEvent(tc.event))
 			_, err := s.Next(ctx)
@@ -1173,7 +1165,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 	t.Run("InputCredit and InputClosed bypass full events queue", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
-		s := newExecProcessStream(true, ctx, execStreamTransport{})
+		s := newExecProcessStream(true, nil)
 		s.handleFrame(marshalEvent(validStarted(true)))
 		// Exhaust all 4 input credits via SendInput.
 		for range 4 {
@@ -1190,7 +1182,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.NoError(t, s.SendInput(ctx, []byte("y"), false))
 
 		// InputClosed must still unblock while events is full.
-		s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true}}))
+		s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: &pb.ProcessInputClosed{}}}))
 		assert.True(t, s.InputEnded(), "InputClosed was not recorded while events queue was full")
 	})
 
@@ -1198,29 +1190,42 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
 		sendCalls := 0
-		forbidSend := execStreamTransport{
-			sendFrame: func(context.Context, []byte) error {
-				sendCalls++
-				return errors.New("must not send")
-			},
+		newForbidChannel := func() *fakeExecChannel {
+			return &fakeExecChannel{
+				ctx: ctx,
+				onSend: func([]byte) error {
+					sendCalls++
+					return errors.New("must not send")
+				},
+			}
 		}
-		s := newExecProcessStream(true, ctx, forbidSend)
-		s.handleFrame(marshalEvent(validStarted(true)))
+
+		ch1 := newForbidChannel()
+		s, err := openChannelExecStream(ctx, ch1, true, nil)
+		require.NoError(t, err)
+		t.Cleanup(s.Cancel)
+		ch1.handlers.Stream(marshalEvent(validStarted(true)))
 		// Still 4 unused tokens in inputWindow.
-		s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true}}))
+		ch1.handlers.Stream(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: &pb.ProcessInputClosed{}}}))
 		require.ErrorIs(t, s.SendInput(ctx, []byte("x"), true), errExecInputClosed)
 		assert.Zero(t, sendCalls)
 
-		s2 := newExecProcessStream(true, ctx, forbidSend)
-		s2.handleFrame(marshalEvent(validStarted(true)))
-		s2.closeLocal()
+		ch2 := newForbidChannel()
+		s2, err := openChannelExecStream(ctx, ch2, true, nil)
+		require.NoError(t, err)
+		t.Cleanup(s2.Cancel)
+		ch2.handlers.Stream(marshalEvent(validStarted(true)))
+		s2.closeStream()
 		require.ErrorIs(t, s2.SendInput(ctx, []byte("x"), true), errExecInputClosed)
 		assert.Zero(t, sendCalls)
 
 		// A protocol error fails the stream, and Next still reports that error.
-		s3 := newExecProcessStream(true, ctx, forbidSend)
-		s3.handleFrame(marshalEvent(validStarted(true)))
-		s3.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: make([]byte, 65)}}))
+		ch3 := newForbidChannel()
+		s3, err := openChannelExecStream(ctx, ch3, true, nil)
+		require.NoError(t, err)
+		t.Cleanup(s3.Cancel)
+		ch3.handlers.Stream(marshalEvent(validStarted(true)))
+		ch3.handlers.Stream(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: make([]byte, 65)}}))
 		require.ErrorIs(t, s3.SendInput(ctx, []byte("x"), true), errExecInputClosed)
 		assert.Zero(t, sendCalls)
 		ev, err := s3.Next(ctx)
@@ -1233,19 +1238,20 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 	t.Run("AckOutput short-circuits after End:true so buffered ProcessExited drains cleanly", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
-		s := newExecProcessStream(false, ctx, execStreamTransport{
-			sendFrame: func(context.Context, []byte) error {
-				return errors.New("transport closed after End")
-			},
-		})
-		s.handleFrame(marshalEvent(validStarted(false)))
+		chEnded := &fakeExecChannel{
+			ctx:     ctx,
+			sendErr: errors.New("transport closed after End"),
+		}
+		s, err := openChannelExecStream(ctx, chEnded, false, nil)
+		require.NoError(t, err)
+		chEnded.handlers.Stream(marshalEvent(validStarted(false)))
 		batch := s.outputCreditBatch
 		for range batch {
-			s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("o")}}))
+			chEnded.handlers.Stream(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("o")}}))
 		}
 		exitMsg := marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Exited{Exited: &pb.ProcessExited{ExitCode: proto.Int32(0)}}})
 		exitMsg.End = true
-		s.handleFrame(exitMsg)
+		chEnded.handlers.Stream(exitMsg)
 
 		// Drain Started + batch stdout frames, call AckOutput, then drain ProcessExited.
 		ev, err := s.Next(ctx)
@@ -1264,15 +1270,19 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 		// While the stream is live, AckOutput must send OutputCredit exactly on the batch threshold.
 		var sentCredits []uint32
-		sLive := newExecProcessStream(false, ctx, execStreamTransport{
-			sendFrame: func(_ context.Context, payload []byte) error {
+		chLive := &fakeExecChannel{
+			ctx: ctx,
+			onSend: func(payload []byte) error {
 				var in pb.ExecuteProcessInput
 				require.NoError(t, proto.Unmarshal(payload, &in))
 				sentCredits = append(sentCredits, in.GetOutputCredit())
 				return nil
 			},
-		})
-		sLive.handleFrame(marshalEvent(validStarted(false)))
+		}
+		sLive, err := openChannelExecStream(ctx, chLive, false, nil)
+		require.NoError(t, err)
+		t.Cleanup(sLive.Cancel)
+		chLive.handlers.Stream(marshalEvent(validStarted(false)))
 		liveBatch := sLive.outputCreditBatch
 		for range liveBatch - 1 {
 			require.NoError(t, sLive.AckOutput(ctx))
@@ -1285,7 +1295,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 	t.Run("Next checks canceled ctx before returning buffered events", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
-		s := newExecProcessStream(false, ctx, execStreamTransport{})
+		s := newExecProcessStream(false, nil)
 		s.handleFrame(marshalEvent(validStarted(false)))
 		exitMsg := marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Exited{Exited: &pb.ProcessExited{ExitCode: proto.Int32(0)}}})
 		exitMsg.End = true
@@ -1300,36 +1310,38 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 	t.Run("Cancel skips remote cancel RPC when stream is already remotely closed", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
-		remoteCancels := 0
-		tr := execStreamTransport{
-			cancelRemote: func(context.Context) { remoteCancels++ },
-		}
 
-		// After End: true, Cancel must not call cancelRemote.
-		s1 := newExecProcessStream(false, ctx, tr)
-		s1.handleFrame(&pb.InnerStreamMessage{End: true})
+		// After End: true, Cancel must not call CancelStream.
+		ch1 := &fakeExecChannel{ctx: ctx}
+		s1, err := openChannelExecStream(ctx, ch1, false, nil)
+		require.NoError(t, err)
+		ch1.handlers.Stream(&pb.InnerStreamMessage{End: true})
 		s1.Cancel()
-		assert.Zero(t, remoteCancels)
+		assert.Zero(t, ch1.cancelCount)
 
-		// After in-band error, Cancel must not call cancelRemote.
-		s2 := newExecProcessStream(false, ctx, tr)
-		s2.handleFrame(channelwire.NewStreamError(int32(codes.InvalidArgument), "bad spec"))
+		// After in-band error, Cancel must not call CancelStream.
+		ch2 := &fakeExecChannel{ctx: ctx}
+		s2, err := openChannelExecStream(ctx, ch2, false, nil)
+		require.NoError(t, err)
+		ch2.handlers.Stream(channelwire.NewStreamError(int32(codes.InvalidArgument), "bad spec"))
 		s2.Cancel()
-		assert.Zero(t, remoteCancels)
+		assert.Zero(t, ch2.cancelCount)
 
-		// On local abort while remote is still running, Cancel must call cancelRemote once.
-		s3 := newExecProcessStream(false, ctx, tr)
-		s3.handleFrame(marshalEvent(validStarted(false)))
+		// On local abort while remote is still running, Cancel must call CancelStream once.
+		ch3 := &fakeExecChannel{ctx: ctx}
+		s3, err := openChannelExecStream(ctx, ch3, false, nil)
+		require.NoError(t, err)
+		ch3.handlers.Stream(marshalEvent(validStarted(false)))
 		s3.Cancel()
 		s3.Cancel()
-		assert.Equal(t, 1, remoteCancels)
+		assert.Equal(t, 1, ch3.cancelCount)
 	})
 
 	t.Run("oversized stdout chunk, events overflow, and clean End without Exited", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
 		// Oversized stdout chunk (> chunkLimit=64)
-		s1 := newExecProcessStream(false, ctx, execStreamTransport{})
+		s1 := newExecProcessStream(false, nil)
 		s1.handleFrame(marshalEvent(validStarted(false)))
 		s1.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: make([]byte, 65)}}))
 		_, err := s1.Next(ctx)
@@ -1338,7 +1350,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.ErrorContains(t, err, "exceeds limit")
 
 		// Events overflow (> 256 unread frames) must not block handleFrame
-		s2 := newExecProcessStream(false, ctx, execStreamTransport{})
+		s2 := newExecProcessStream(false, nil)
 		s2.handleFrame(marshalEvent(validStarted(false)))
 		for range channelwire.ExecClientEventBuf {
 			s2.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("a")}}))
@@ -1351,7 +1363,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.ErrorContains(t, err, "output credit exceeded")
 
 		// Clean End: true without ProcessExited returns io.EOF
-		s3 := newExecProcessStream(false, ctx, execStreamTransport{})
+		s3 := newExecProcessStream(false, nil)
 		s3.handleFrame(marshalEvent(validStarted(false)))
 		s3.handleFrame(&pb.InnerStreamMessage{End: true})
 		_, err = s3.Next(ctx)
@@ -1451,23 +1463,28 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.ErrorAs(t, err, &coded)
 		assert.Equal(t, stageChannelOpenFailed, coded.Code)
 
-		// A post-start disconnect or internal error -> stageRPCFailed + CodeUnavailable
+		// A post-start disconnect reports CodeUnavailable while an explicit server CodeInternal stays CodeInternal.
 		startedPayload, err := proto.Marshal(validStarted(false))
 		require.NoError(t, err)
 		for _, tc := range []struct {
 			name string
 			// end ends the stream after the client received ProcessStarted.
 			end func(closeConnections func()) error
+			// wantCode is the Connect code expected by the CLI.
+			wantCode connect.Code
 			// wantErr is the transport error that the client keeps in the chain.
 			wantErr error
 		}{
 			{"abrupt socket close", func(closeConnections func()) error {
 				closeConnections()
 				return nil
-			}, io.ErrUnexpectedEOF},
+			}, connect.CodeUnavailable, io.ErrUnexpectedEOF},
+			{"unavailable error that the server reports", func(func()) error {
+				return connect.NewError(connect.CodeUnavailable, "relay transport closed")
+			}, connect.CodeUnavailable, nil},
 			{"internal error that the server reports", func(func()) error {
-				return connect.NewError(connect.CodeInternal, io.ErrUnexpectedEOF.Error())
-			}, nil},
+				return connect.NewError(connect.CodeInternal, "handler panicked")
+			}, connect.CodeInternal, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -1498,7 +1515,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 				var coded *codedRPCError
 				require.ErrorAs(t, err, &coded)
 				assert.Equal(t, stageRPCFailed, coded.Code)
-				assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+				assert.Equal(t, tc.wantCode, connect.CodeOf(err))
 				if tc.wantErr != nil {
 					assert.ErrorIs(t, err, tc.wantErr)
 				}
@@ -1517,7 +1534,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 			{8, 4},
 			{channelwire.ExecInitialOutputCredit, channelwire.ExecOutputCreditBatch},
 		} {
-			s := newExecProcessStream(false, ctx, execStreamTransport{})
+			s := newExecProcessStream(false, nil)
 			s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{
 				Event: &pb.ExecuteProcessEvent_Started{
 					Started: &pb.ProcessStarted{
@@ -1588,7 +1605,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		ipcClient.HTTPClient.Timeout = 40 * time.Millisecond
 
 		s, err := openExecProcessStream(ctx, workerCall{ipc: ipcClient, workerID: "worker-A"}, &pb.ExecuteProcessRequest{
-			Spec: &pb.ProcessSpec{Argv: []string{"true"}},
+			Spec: &pb.ProcessSpec{Launch: &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: []string{"true"}}}},
 		})
 		require.NoError(t, err)
 		ev, err := s.Next(ctx)
@@ -1635,7 +1652,7 @@ func TestWorkerExecInterruptBeforeStreamReportsInterrupted(t *testing.T) {
 		Command: cmd,
 		Printer: &cli.Printer{Format: cli.FormatJSON, Out: io.Discard, Err: io.Discard},
 	}
-	res, code, runErr := executeWorkerProcess(inv, "worker-A", &pb.ProcessSpec{Argv: []string{"true"}})
+	res, code, runErr := executeWorkerProcess(inv, "worker-A", &pb.ProcessSpec{Launch: &pb.ProcessSpec_Direct{Direct: &pb.DirectProcessCommand{Argv: []string{"true"}}}})
 	require.Error(t, runErr)
 	assert.Equal(t, cli.ExitInterrupted, code)
 	assert.Equal(t, "interrupted", res.Message)

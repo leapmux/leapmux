@@ -3,11 +3,14 @@ package controlipc
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"connectrpc.com/connect/v2"
+	"github.com/coder/websocket"
 	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -17,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/service"
+	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/ctxutil"
 )
 
@@ -183,15 +187,29 @@ func relayRequest(info TokenInfo, method string, payload []byte) *leapmuxv1.Inne
 // errors and worker handler errors stay in-band on CallInner instead, so the
 // CLI reads them the same way as a direct call.
 func relayError(err error) *connect.Error {
-	// An established sibling channel can return a wrapped context deadline without a Connect code.
+	// An established sibling channel can return a wrapped context deadline or
+	// transport failure without a Connect code.
 	code := connect.CodeOf(err)
 	if code == connect.CodeUnknown {
-		code = connect.CodeInternal
-		if errors.Is(err, context.DeadlineExceeded) {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
 			code = connect.CodeDeadlineExceeded
+		case isRelayTransportError(err):
+			code = connect.CodeUnavailable
+		default:
+			code = connect.CodeInternal
 		}
 	}
 	return connect.NewError(code, relayMessage(err)).WithCause(err)
+}
+
+func isRelayTransportError(err error) bool {
+	return errors.As(err, new(*tunnel.TransportClosedError)) ||
+		errors.As(err, new(*net.OpError)) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		websocket.CloseStatus(err) != -1
 }
 
 // relayMessage returns the text of err for a new Connect error. The text of a
@@ -479,7 +497,7 @@ func (c *responseCollector) SendErrorWithDetails(code int32, msg string, domain 
 	return nil
 }
 
-func (c *responseCollector) SendStream(*leapmuxv1.InnerStreamMessage) error {
+func (c *responseCollector) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
 	return errors.New("unary call cannot stream")
 }
 
@@ -599,7 +617,10 @@ func (c *streamCollector) SendErrorWithDetails(code int32, msg string, domain le
 	return nil
 }
 
-func (c *streamCollector) SendStream(m *leapmuxv1.InnerStreamMessage) error {
+func (c *streamCollector) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if c.ctx.Err() != nil {
 		return c.ctx.Err()
 	}

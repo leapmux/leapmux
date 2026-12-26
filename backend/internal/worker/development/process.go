@@ -76,7 +76,7 @@ func (s *execStreamSender) sendEvent(event *pb.ExecuteProcessEvent, end bool) er
 		s.mu.Unlock()
 		return err
 	}
-	err = channel.SendStreamContext(s.deliveryCtx, s.sender, msg)
+	err = s.sender.SendStream(s.deliveryCtx, msg)
 	if err != nil {
 		// A withdrawal caused by deliveryCtx cancellation (e.g. Manager.Close()
 		// or failProtocol) does not mean the underlying transport is dead, so
@@ -106,7 +106,7 @@ func (s *execStreamSender) sendFinalFrame(msg *pb.InnerStreamMessage, allowAfter
 	s.ended = true
 	finalCtx, stop := context.WithTimeout(context.Background(), s.finalTimeout())
 	defer stop()
-	_ = channel.SendStreamContext(finalCtx, s.sender, msg)
+	_ = s.sender.SendStream(finalCtx, msg)
 }
 
 func (s *execStreamSender) sendError(code codes.Code, message string) {
@@ -483,65 +483,96 @@ func buildCmdExeCommandLine(shellPath, command string) (string, error) {
 	return arg0 + ` /D /C "` + command + `"`, nil
 }
 
-func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, error) {
-	if spec == nil || !filepath.IsAbs(dir) || spec.TimeoutMs < 0 || spec.TimeoutMs > int64((24*time.Hour)/time.Millisecond) {
-		return nil, errors.New("invalid command, directory or timeout")
+func validateCommandBase(dir string, timeoutMs int64, env []string) error {
+	if !filepath.IsAbs(dir) || timeoutMs < 0 || timeoutMs > int64((24*time.Hour)/time.Millisecond) {
+		return errors.New("invalid command, directory or timeout")
 	}
-	if !spec.UseShell && spec.Shell != "" {
-		return nil, errors.New("shell requires use_shell")
-	}
-	for _, v := range spec.Env {
+	for _, v := range env {
 		key, _, ok := strings.Cut(v, "=")
 		if !ok || key == "" || strings.ContainsRune(v, 0) || strings.HasPrefix(strings.ToUpper(key), "LEAPMUX_CONTROL_") {
-			return nil, errors.New("invalid environment assignment")
+			return errors.New("invalid environment assignment")
 		}
 	}
-	var cmd *exec.Cmd
-	var cmdExeLine string
-	if spec.UseShell {
-		if len(spec.Argv) != 1 || spec.Argv[0] == "" {
-			return nil, errors.New("shell execution requires a single non-empty command string")
-		}
-		if strings.ContainsRune(spec.Argv[0], 0) || strings.ContainsRune(spec.Shell, 0) {
+	return nil
+}
+
+func directCommand(ctx context.Context, argv, env []string, timeoutMs int64, dir string) (*exec.Cmd, error) {
+	if err := validateCommandBase(dir, timeoutMs, env); err != nil {
+		return nil, err
+	}
+	if len(argv) == 0 || argv[0] == "" {
+		return nil, errors.New("invalid command, directory or timeout")
+	}
+	for _, arg := range argv {
+		if strings.ContainsRune(arg, 0) {
 			return nil, errors.New("command arguments cannot contain NUL")
 		}
-		shellPath, err := resolveShellPath(spec.Shell, dir, spec.Env)
+	}
+	program, err := resolveProgramInEnvPath(argv[0], env)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, program, argv[1:]...)
+	cmd.Args[0] = argv[0]
+	cmd.Dir = dir
+	cmd.Env = envutil.PinEnv(envutil.StripByPrefix(cmd.Environ(), "LEAPMUX_CONTROL_"), env...)
+	procutil.DetachFromTerminal(cmd)
+	procutil.HideConsoleWindow(cmd)
+	return cmd, nil
+}
+
+func verifyCommand(ctx context.Context, spec *pb.VerifyCommand, dir string) (*exec.Cmd, error) {
+	if spec == nil {
+		return nil, errors.New("invalid command, directory or timeout")
+	}
+	return directCommand(ctx, spec.Argv, nil, spec.TimeoutMs, dir)
+}
+
+func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, error) {
+	if spec == nil {
+		return nil, errors.New("invalid command, directory or timeout")
+	}
+	switch launch := spec.Launch.(type) {
+	case *pb.ProcessSpec_Direct:
+		return directCommand(ctx, launch.Direct.GetArgv(), spec.Env, spec.TimeoutMs, dir)
+	case *pb.ProcessSpec_Shell:
+		if err := validateCommandBase(dir, spec.TimeoutMs, spec.Env); err != nil {
+			return nil, err
+		}
+		shellCmd := launch.Shell.GetCommand()
+		shellOpt := launch.Shell.GetShell()
+		if shellCmd == "" {
+			return nil, errors.New("shell execution requires a non-empty command string")
+		}
+		if strings.ContainsRune(shellCmd, 0) || strings.ContainsRune(shellOpt, 0) {
+			return nil, errors.New("command arguments cannot contain NUL")
+		}
+		shellPath, err := resolveShellPath(shellOpt, dir, spec.Env)
 		if err != nil {
 			return nil, err
 		}
+		var cmd *exec.Cmd
+		var cmdExeLine string
 		if runtime.GOOS == "windows" && terminal.ShellBaseName(shellPath) == "cmd" {
-			cmdExeLine, err = buildCmdExeCommandLine(shellPath, spec.Argv[0])
+			cmdExeLine, err = buildCmdExeCommandLine(shellPath, shellCmd)
 			if err != nil {
 				return nil, err
 			}
 			cmd = exec.CommandContext(ctx, shellPath)
 		} else {
-			cmd = exec.CommandContext(ctx, shellPath, terminal.CommandArgs(shellPath, false, spec.Argv[0])...)
+			cmd = exec.CommandContext(ctx, shellPath, terminal.CommandArgs(shellPath, false, shellCmd)...)
 		}
-	} else {
-		if len(spec.Argv) == 0 || spec.Argv[0] == "" {
-			return nil, errors.New("invalid command, directory or timeout")
+		cmd.Dir = dir
+		cmd.Env = envutil.PinEnv(envutil.StripByPrefix(cmd.Environ(), "LEAPMUX_CONTROL_"), spec.Env...)
+		procutil.DetachFromTerminal(cmd)
+		procutil.HideConsoleWindow(cmd)
+		if cmdExeLine != "" {
+			applyCmdExeCommandLine(cmd, cmdExeLine)
 		}
-		for _, arg := range spec.Argv {
-			if strings.ContainsRune(arg, 0) {
-				return nil, errors.New("command arguments cannot contain NUL")
-			}
-		}
-		program, err := resolveProgramInEnvPath(spec.Argv[0], spec.Env)
-		if err != nil {
-			return nil, err
-		}
-		cmd = exec.CommandContext(ctx, program, spec.Argv[1:]...)
-		cmd.Args[0] = spec.Argv[0]
+		return cmd, nil
+	default:
+		return nil, errors.New("invalid command, directory or timeout")
 	}
-	cmd.Dir = dir
-	cmd.Env = envutil.PinEnv(envutil.StripByPrefix(cmd.Environ(), "LEAPMUX_CONTROL_"), spec.Env...)
-	procutil.DetachFromTerminal(cmd)
-	procutil.HideConsoleWindow(cmd)
-	if cmdExeLine != "" {
-		applyCmdExeCommandLine(cmd, cmdExeLine)
-	}
-	return cmd, nil
 }
 
 const processPipeReadTimeout = 5 * time.Second
@@ -949,7 +980,7 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 						if errors.Is(writeErr, os.ErrClosed) || processInputPipeClosed(writeErr) {
 							closeStdin()
 							_ = streamSender.sendEvent(&pb.ExecuteProcessEvent{
-								Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true},
+								Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: &pb.ProcessInputClosed{}},
 							}, false)
 						} else {
 							// Cancel the command before closing stdin so stopStdinCancel

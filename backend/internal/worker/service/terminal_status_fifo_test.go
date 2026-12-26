@@ -68,11 +68,11 @@ type statusHookWriter struct {
 	before  func()
 }
 
-func (w *statusHookWriter) SendStream(frame *leapmuxv1.InnerStreamMessage) error {
+func (w *statusHookWriter) SendStream(ctx context.Context, frame *leapmuxv1.InnerStreamMessage) error {
 	if _, isStatus := terminalStatusOf(frame); isStatus && w.claimed.CompareAndSwap(false, true) {
 		w.before()
 	}
-	return w.testResponseWriter.SendStream(frame)
+	return w.testResponseWriter.SendStream(ctx, frame)
 }
 
 // stallingWriter parks the first terminal status frame until the test releases
@@ -107,7 +107,7 @@ func runStalledTestWork(t *testing.T, writer *stallingWriter, work func()) <-cha
 	return done
 }
 
-func (w *stallingWriter) SendStream(frame *leapmuxv1.InnerStreamMessage) error {
+func (w *stallingWriter) SendStream(ctx context.Context, frame *leapmuxv1.InnerStreamMessage) error {
 	if _, isStatus := terminalStatusOf(frame); isStatus && w.claimed.CompareAndSwap(false, true) {
 		close(w.parked)
 		<-w.release
@@ -115,7 +115,7 @@ func (w *stallingWriter) SendStream(frame *leapmuxv1.InnerStreamMessage) error {
 	if w.sendErr != nil {
 		return w.sendErr
 	}
-	return w.testResponseWriter.SendStream(frame)
+	return w.testResponseWriter.SendStream(ctx, frame)
 }
 
 // openTerminalWatch subscribes writer to a terminal through the real WatchEvents
