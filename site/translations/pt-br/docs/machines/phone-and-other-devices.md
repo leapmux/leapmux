@@ -3,7 +3,7 @@ title: "Usar um celular ou outro computador"
 description: "Em um celular, um tablet ou um segundo computador, abra o LeapMux do seu computador, pela sua rede doméstica ou por uma VPN privada."
 type: docs
 weight: 6
-source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
+source_blob: 9352ad9186fb7ea578a2d6d05a33d5ada2138726
 ---
 
 Em um celular, um tablet ou um segundo computador, abra o LeapMux do seu computador. Você vê os mesmos workspaces e pode responder a um agente a partir desse dispositivo.
@@ -56,6 +56,7 @@ O LeapMux usa o layout para celular quando a janela tem menos de 768 pixels de l
 - **Um tile por vez:** Divisões, grades e janelas flutuantes ficam no computador. Toque no nome da aba atual, na parte superior, para escolher outra aba do mesmo tile.
 - **Barras laterais:** Deslize para a direita para abrir os workspaces, onde você encontra as abas dos outros tiles. Deslize para a esquerda para abrir os arquivos. Os botões na parte superior fazem o mesmo.
 - **Menus:** Mantenha uma aba ou uma linha pressionada para abrir o menu dela.
+- **Teclas do terminal:** Quando o teclado na tela está aberto em um terminal, uma barra acima do teclado oferece `Esc`, `Tab`, `^C`, as teclas de seta e os símbolos comuns do shell (`|`, `/`, `-`, `~`), além de `Ctrl` e `Alt`, que valem só para a próxima tecla. O teclado permanece aberto quando você toca no terminal. Para fechar o teclado, toque em **Hide Keyboard** na extremidade direita da barra.
 - **Notificações:** O LeapMux não envia notificações push. Abra a página para ver quais agentes aguardam você.
 
 ## Usar HTTPS {#use-https}

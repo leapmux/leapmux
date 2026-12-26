@@ -3,7 +3,7 @@ title: "Ein Smartphone oder einen anderen Computer verwenden"
 description: "Öffnen Sie die LeapMux-Instanz Ihres Computers auf einem Smartphone, einem Tablet oder einem zweiten Computer, über Ihr Heimnetzwerk oder ein privates VPN."
 type: docs
 weight: 6
-source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
+source_blob: 9352ad9186fb7ea578a2d6d05a33d5ada2138726
 ---
 
 Öffnen Sie die LeapMux-Instanz, die auf Ihrem Computer läuft, mit einem Smartphone, einem Tablet oder einem zweiten Computer. Sie sehen dieselben Workspaces und können einem Agent von dort aus antworten.
@@ -56,6 +56,7 @@ LeapMux verwendet das Layout für Smartphones, wenn das Fenster schmaler als 768
 - **Immer nur eine Kachel:** Teilungen, Raster und schwebende Fenster bleiben auf dem Computer. Tippen Sie oben auf den Namen des aktuellen Tabs, um einen anderen Tab derselben Kachel auszuwählen.
 - **Seitenleisten:** Wischen Sie nach rechts, um die Workspaces zu öffnen. Dort finden Sie die Tabs der anderen Kacheln. Wischen Sie nach links, um die Dateien zu öffnen. Die Schaltflächen oben tun dasselbe.
 - **Menüs:** Halten Sie einen Tab oder eine Zeile gedrückt, um das Menü zu öffnen.
+- **Terminal-Tasten:** Wenn die Bildschirmtastatur in einem Terminal geöffnet ist, finden Sie in einer Leiste über der Tastatur `Esc`, `Tab`, `^C`, Pfeiltasten und gängige Shell-Zeichen (`|`, `/`, `-`, `~`) sowie `Ctrl` und `Alt`, die jeweils nur für die nächste Taste gelten. Wenn Sie auf das Terminal tippen, bleibt die Tastatur geöffnet. Um sie zu schließen, tippen Sie am rechten Rand der Leiste auf **Hide Keyboard**.
 - **Benachrichtigungen:** LeapMux sendet keine Push-Benachrichtigungen. Öffnen Sie die Seite, um zu sehen, welche Agents auf Sie warten.
 
 ## HTTPS verwenden {#use-https}

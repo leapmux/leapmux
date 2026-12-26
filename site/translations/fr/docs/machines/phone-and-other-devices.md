@@ -3,7 +3,7 @@ title: "Utiliser un téléphone ou un autre ordinateur"
 description: "Ouvrez l’instance LeapMux de votre ordinateur depuis un téléphone, une tablette ou un second ordinateur, sur votre réseau domestique ou via un VPN privé."
 type: docs
 weight: 6
-source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
+source_blob: 9352ad9186fb7ea578a2d6d05a33d5ada2138726
 ---
 
 Ouvrez l’instance LeapMux qui s’exécute sur votre ordinateur depuis un téléphone, une tablette ou un second ordinateur. Vous y voyez les mêmes espaces de travail et vous pouvez répondre à un agent.
@@ -56,6 +56,7 @@ LeapMux utilise la disposition pour téléphone lorsque la fenêtre mesure moins
 - **Une tuile à la fois :** les divisions, les grilles et les fenêtres flottantes restent sur l’ordinateur. Appuyez sur le nom de l’onglet actuel, en haut, pour choisir un autre onglet de la même tuile.
 - **Barres latérales :** balayez l’écran vers la droite pour ouvrir les espaces de travail, où vous trouvez les onglets des autres tuiles. Balayez-le vers la gauche pour ouvrir les fichiers. Les boutons situés en haut ont le même effet.
 - **Menus :** maintenez le doigt appuyé sur un onglet ou une ligne pour ouvrir son menu.
+- **Touches du terminal :** lorsque le clavier à l’écran est ouvert dans un terminal, une barre située au-dessus du clavier propose `Esc`, `Tab`, `^C`, les touches fléchées et les symboles courants du shell (`|`, `/`, `-`, `~`), ainsi que `Ctrl` et `Alt`, qui ne s’appliquent qu’à la touche suivante. Le clavier reste ouvert lorsque vous appuyez sur le terminal. Pour fermer le clavier, appuyez sur **Hide Keyboard**, à l’extrémité droite de la barre.
 - **Notifications :** LeapMux n’envoie aucune notification push. Ouvrez la page pour voir quels agents vous attendent.
 
 ## Utiliser HTTPS {#use-https}
