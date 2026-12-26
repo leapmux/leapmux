@@ -1263,16 +1263,6 @@ function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<str
 // ---------------------------------------------------------------------------
 
 /**
- * Drop the queue and the cached connection. FOR TESTS ONLY.
- *
- * SYNCHRONOUS, and it ABANDONS an in-flight flush rather than awaiting it.
- * Awaiting looks tidier and is a trap: a test that installs fake timers leaves
- * IndexedDB requests that never complete, so the await would hang the NEXT
- * test's setup instead of the one that caused it. The generation counter is
- * what makes abandoning safe -- the flush cannot settle a promise or publish a
- * change once its generation is stale.
- */
-/**
  * Drop pending writes, reject new writes, and close open IndexedDB handles so
  * `indexedDB.deleteDatabase` can proceed without self-blocking or reopening.
  */
@@ -1306,6 +1296,16 @@ export function resumeKvAfterReset(): void {
   loggedUnavailable = false
 }
 
+/**
+ * Drop the queue and the cached connection. FOR TESTS ONLY.
+ *
+ * SYNCHRONOUS, and it ABANDONS an in-flight flush rather than awaiting it.
+ * Awaiting looks tidier and is a trap: a test that installs fake timers leaves
+ * IndexedDB requests that never complete, so the await would hang the NEXT
+ * test's setup instead of the one that caused it. The generation counter is
+ * what makes abandoning safe -- the flush cannot settle a promise or publish a
+ * change once its generation is stale.
+ */
 export function resetKvForTests(): void {
   suspendedForReset = false
   trustSuspendedForReset = false
