@@ -107,7 +107,7 @@ export interface SidebarSharedOptionalProps {
   // Artifacts section
   artifactWorkers?: readonly ArtifactCatalogWorkerTarget[] | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
-  activeArtifactTarget?: { workerId: string, artifactId: string } | undefined
+  activeArtifactTarget?: { workerId: string, artifactId: string, kind?: 'artifact' | 'group' | undefined } | undefined
   workspaceArchived?: boolean | undefined
   onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined

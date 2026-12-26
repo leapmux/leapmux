@@ -101,7 +101,16 @@ ORDER BY g.root_group_id, g.depth, g.sort_order, g.id;
 SELECT sqlc.embed(f), sqlc.embed(r),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
-    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height,
+    CAST(CASE
+        WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.revision_count
+        ELSE (
+            SELECT COUNT(*) FROM artifact_revisions AS v
+            WHERE v.artifact_id = f.id
+                AND NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+                AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1)
+        )
+    END AS INTEGER) AS visible_revision_count
 FROM artifact_families AS f
 JOIN artifact_revisions AS r ON r.id = CASE
     WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.latest_revision_id
@@ -232,6 +241,84 @@ WHERE (
                             AND (h.relative_path = '' OR substr(f.group_relative_path, 1, length(h.relative_path) + 1) = h.relative_path || '/')
                     )
                 ))
+        )
+    )
+    AND (
+        CAST(sqlc.arg(filter_kinds) AS INTEGER) = 0 AND CAST(sqlc.arg(source_path) AS TEXT) = ''
+        OR EXISTS (
+            SELECT 1 FROM artifact_families AS f
+            JOIN artifact_revisions AS r ON r.id = CASE
+                WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.latest_revision_id
+                ELSE (
+                    SELECT v.id FROM artifact_revisions AS v
+                    WHERE v.artifact_id = f.id
+                        AND NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+                        AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1)
+                    ORDER BY v.ordinal DESC LIMIT 1
+                )
+            END
+            JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
+            WHERE f.root_group_id = g.id AND f.parent_group_id IS NOT NULL
+                AND (CAST(sqlc.arg(include_hidden) AS INTEGER) = 1 OR (
+                    f.hidden_from_library_at IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM artifact_groups AS h
+                        WHERE h.root_group_id = f.root_group_id AND h.hidden_from_library_at IS NOT NULL
+                            AND (h.relative_path = '' OR substr(f.group_relative_path, 1, length(h.relative_path) + 1) = h.relative_path || '/')
+                    )
+                ))
+                AND (CAST(sqlc.arg(filter_kinds) AS INTEGER) = 0
+                    OR s.kind IN (SELECT CAST(je.value AS INTEGER) FROM json_each(CAST(sqlc.arg(kinds_json) AS TEXT)) AS je))
+                AND (CAST(sqlc.arg(source_path) AS TEXT) = ''
+                    OR (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 AND f.source_path <> '' AND f.source_path = CAST(sqlc.arg(source_path) AS TEXT))
+                    OR (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 1 AND r.source_path = CAST(sqlc.arg(source_path) AS TEXT)))
+        )
+    )
+    AND (
+        CAST(sqlc.arg(query_lower) AS TEXT) = ''
+        OR EXISTS (
+            SELECT 1 FROM artifact_groups AS d
+            WHERE d.root_group_id = g.id
+                AND (CAST(sqlc.arg(include_hidden) AS INTEGER) = 1 OR NOT EXISTS (
+                    SELECT 1 FROM artifact_groups AS h
+                    WHERE h.root_group_id = d.root_group_id AND h.hidden_from_library_at IS NOT NULL
+                        AND (h.id = d.id OR (h.relative_path = '' OR substr(d.relative_path, 1, length(h.relative_path) + 1) = h.relative_path || '/'))
+                ))
+                AND (
+                    instr(LOWER(d.title), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                    OR instr(LOWER(d.summary), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                    OR instr(LOWER(d.relative_path), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                )
+        )
+        OR EXISTS (
+            SELECT 1 FROM artifact_families AS f
+            JOIN artifact_revisions AS r ON r.id = CASE
+                WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.latest_revision_id
+                ELSE (
+                    SELECT v.id FROM artifact_revisions AS v
+                    WHERE v.artifact_id = f.id
+                        AND NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+                        AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1)
+                    ORDER BY v.ordinal DESC LIMIT 1
+                )
+            END
+            JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
+            WHERE f.root_group_id = g.id AND f.parent_group_id IS NOT NULL
+                AND (CAST(sqlc.arg(include_hidden) AS INTEGER) = 1 OR (
+                    f.hidden_from_library_at IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM artifact_groups AS h
+                        WHERE h.root_group_id = f.root_group_id AND h.hidden_from_library_at IS NOT NULL
+                            AND (h.relative_path = '' OR substr(f.group_relative_path, 1, length(h.relative_path) + 1) = h.relative_path || '/')
+                    )
+                ))
+                AND (
+                    instr(LOWER(r.title), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                    OR instr(LOWER(r.summary), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                    OR instr(LOWER(s.file_name), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                    OR instr(LOWER(CASE WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.source_path ELSE r.source_path END), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                    OR instr(LOWER(f.group_relative_path), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+                )
         )
     )
 ORDER BY g.updated_at DESC, g.id DESC

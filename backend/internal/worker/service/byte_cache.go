@@ -61,12 +61,17 @@ func (c *byteCache[V]) load(ctx context.Context, key string, build func() (V, er
 }
 
 // loadShared returns the value under key, or joins the build of key that already
-// runs, or starts that build.
+// runs, or starts that build. A waiting caller returns promptly when its own
+// context ends instead of waiting for another caller's build to finish.
 func (c *byteCache[V]) loadShared(ctx context.Context, key string, build func() (V, error)) (V, error) {
 	if value, ok := c.get(key); ok {
 		return value, nil
 	}
-	built, err, _ := c.builds.Do(key, func() (any, error) {
+	if err := ctx.Err(); err != nil {
+		var absent V
+		return absent, err
+	}
+	ch := c.builds.DoChan(key, func() (any, error) {
 		if value, ok := c.get(key); ok {
 			return value, nil
 		}
@@ -80,8 +85,14 @@ func (c *byteCache[V]) loadShared(ctx context.Context, key string, build func() 
 		c.put(key, value)
 		return value, nil
 	})
-	value, _ := built.(V)
-	return value, err
+	select {
+	case <-ctx.Done():
+		var absent V
+		return absent, ctx.Err()
+	case res := <-ch:
+		value, _ := res.Val.(V)
+		return value, res.Err
+	}
 }
 
 func (c *byteCache[V]) get(key string) (V, bool) {

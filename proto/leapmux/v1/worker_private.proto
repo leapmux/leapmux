@@ -44,7 +44,7 @@ service WorkerPrivateService {
   // followed by live events.
   // Each event on the stream is filtered by the caller's per-kind scope
   // (file:read for FILE tabs and quake directories, agent:read for AGENT/IMAGE,
-  // artifact:read for ARTIFACT/ARTIFACTS, browser:read for BROWSER,
+  // artifact:read for ARTIFACT/ARTIFACT_GROUP/ARTIFACTS, browser:read for BROWSER,
   // terminal:read for TERMINAL, etc.).
   rpc WatchWorkerPrivateEvents(WatchWorkerPrivateEventsRequest) returns (stream WorkerPrivateEvent) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
@@ -55,7 +55,7 @@ service WorkerPrivateService {
   // wire -- this RPC must travel via E2EE. Emits TabPayloadRegistered.
   // The method requires worker:read; the handler then requires workspace:write
   // plus the tab kind's own scope (file:read for FILE, agent:read for IMAGE,
-  // artifact:read for ARTIFACTS, artifact:write for ARTIFACT, browser:write
+  // artifact:read for ARTIFACTS, artifact:write for ARTIFACT/ARTIFACT_GROUP, browser:write
   // for BROWSER, and tunnel:open when a BROWSER tab routes through another
   // Worker).
   rpc RegisterTabPayload(RegisterTabPayloadRequest) returns (RegisterTabPayloadResponse) {

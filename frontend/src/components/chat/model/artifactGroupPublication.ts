@@ -10,7 +10,7 @@ import {
   MAX_ARTIFACT_TITLE_CHARS,
 } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
-import { artifactKindFromToken, isArtifactIdentifier } from './artifactPublication'
+import { artifactKindFromToken, isArtifactIdentifier, isCappedString } from './artifactPublication'
 
 /** One artifact of the card, with the exact version that the card shows. */
 export interface ArtifactGroupPublicationLeaf {
@@ -45,6 +45,8 @@ export interface ArtifactGroupPublicationRow {
   kindCounts: { kind: ArtifactKind, count: number }[]
   /** The first direct children of the group. */
   previewItems: ArtifactGroupPublicationItem[]
+  /** True when the group has more direct children than `previewItems` holds. */
+  previewTruncated?: boolean | undefined
   /** The first images and SVGs of the whole tree. */
   mediaPreviews: ArtifactGroupPublicationLeaf[]
 }
@@ -53,16 +55,12 @@ function isCount(value: unknown, maximum: number): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= maximum
 }
 
-function isText(value: unknown, maximum: number): value is string {
-  return typeof value === 'string' && Array.from(value).length <= maximum
-}
-
 function readItem(value: unknown): ArtifactGroupPublicationItem | undefined {
   if (!isObject(value))
     return undefined
   const { relativePath, title, isGroup } = value
-  if (!isText(relativePath, MAX_ARTIFACT_GROUP_PATH_CHARS) || relativePath.split('/').some(segment => segment === '')
-    || !isText(title, MAX_ARTIFACT_TITLE_CHARS) || typeof isGroup !== 'boolean') {
+  if (!isCappedString(relativePath, MAX_ARTIFACT_GROUP_PATH_CHARS) || relativePath.split('/').some(segment => segment === '')
+    || !isCappedString(title, MAX_ARTIFACT_TITLE_CHARS) || typeof isGroup !== 'boolean') {
     return undefined
   }
   if (isGroup) {
@@ -105,13 +103,14 @@ function readList<T>(value: unknown, maximum: number, read: (entry: unknown) => 
 export function readArtifactGroupPublication(value: unknown): ArtifactGroupPublicationRow | undefined {
   if (!isObject(value) || !isObject(value.artifactGroupPublication))
     return undefined
-  const { groupId, title, summary, itemCount, subgroupCount, totalSize, ...lists } = value.artifactGroupPublication
+  const { groupId, title, summary, itemCount, subgroupCount, totalSize, previewTruncated, ...lists } = value.artifactGroupPublication
   if (!isArtifactIdentifier(groupId)
-    || !isText(title, MAX_ARTIFACT_TITLE_CHARS) || title.trim() === ''
-    || !isText(summary, MAX_ARTIFACT_SUMMARY_CHARS)
+    || !isCappedString(title, MAX_ARTIFACT_TITLE_CHARS) || title.trim() === ''
+    || !isCappedString(summary, MAX_ARTIFACT_SUMMARY_CHARS)
     || !isCount(itemCount, MAX_ARTIFACT_GROUP_ITEMS)
     || !isCount(subgroupCount, MAX_ARTIFACT_GROUP_SUBGROUPS)
-    || !isCount(totalSize, MAX_ARTIFACT_GROUP_TOTAL_BYTES)) {
+    || !isCount(totalSize, MAX_ARTIFACT_GROUP_TOTAL_BYTES)
+    || (previewTruncated !== undefined && typeof previewTruncated !== 'boolean')) {
     return undefined
   }
   const kindCounts = readList(lists.kindCounts, MAX_ARTIFACT_GROUP_ITEMS, readKindCount)
@@ -134,6 +133,9 @@ export function readArtifactGroupPublication(value: unknown): ArtifactGroupPubli
     totalSize,
     kindCounts,
     previewItems,
+    ...(previewTruncated
+      ? { previewTruncated: true }
+      : {}),
     mediaPreviews,
   }
 }

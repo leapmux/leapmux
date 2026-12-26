@@ -42,7 +42,7 @@ func TestGetArtifactThumbnailAuthorizationCachingAndGC(t *testing.T) {
 	}})
 	messageID := published.GetGroup().GetOrigin().GetMessageId()
 	f.pinGroup(t, "viewer", published.GetGroup().GetGroupId())
-	large, small, notes := published.GetItems()[0].GetRevision().GetRef(), published.GetItems()[1].GetRevision().GetRef(), published.GetItems()[2].GetRevision().GetRef()
+	large, small, notes := published.GetItems()[0].GetView().GetRevision().GetRef(), published.GetItems()[1].GetView().GetRevision().GetRef(), published.GetItems()[2].GetView().GetRevision().GetRef()
 	for name, source := range map[string]*leapmuxv1.ArtifactSource{
 		"library":       artifactLibrarySource(),
 		"message":       artifactMessageSource(messageID),
@@ -72,7 +72,7 @@ func TestGetArtifactThumbnailAuthorizationCachingAndGC(t *testing.T) {
 		paged = append(paged, chunk.GetChunk()...)
 		if len(paged) > 700 {
 			// The pages of one thumbnail stay consistent when the cache loses it.
-			f.svc.PurgeThumbnailCache()
+			f.svc.PurgeArtifactCaches()
 		}
 	}
 	assert.Equal(t, whole, paged)
@@ -95,9 +95,12 @@ func TestGetArtifactThumbnailAuthorizationCachingAndGC(t *testing.T) {
 
 	f.exec(t, "DELETE FROM messages")
 	f.exec(t, "DELETE FROM worker_tab_payloads")
+	f.svc.archiveCache.put("stale-archive", []byte("zip"))
 	require.NotZero(t, cached())
-	runCleanup(t.Context(), f.svc.DB, f.svc.InputQueue, f.svc.Clock.Now().Add(2*cleanupRetention), f.svc.PurgeThumbnailCache)
+	runCleanup(t.Context(), f.svc.DB, f.svc.InputQueue, f.svc.Clock.Now().Add(2*cleanupRetention), f.svc.PurgeArtifactCaches)
 	assert.Zero(t, cached(), "the cleanup releases the thumbnails of deleted content")
+	_, archiveKept := f.svc.archiveCache.get("stale-archive")
+	assert.False(t, archiveKept, "the cleanup releases cached archives of deleted content")
 }
 
 func TestByteCacheBuildsOnceAndKeepsItsLimits(t *testing.T) {
@@ -181,8 +184,42 @@ func TestByteCacheBuildsAgainWhenTheFirstCallerGoesAway(t *testing.T) {
 		synctest.Wait()
 		leave()
 		callers.Wait()
-		require.ErrorContains(t, firstErr, "interrupted")
+		require.Error(t, firstErr)
 		require.NoError(t, secondErr)
 		assert.Equal(t, []byte("zip"), value)
+	})
+}
+
+func TestByteCacheWaitingCallerCancelsPromptly(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		cache := newByteCache(100, 3, func(value []byte) int { return len(value) })
+		release := make(chan struct{})
+		waiterCtx, cancelWaiter := context.WithCancel(t.Context())
+		var leaderVal []byte
+		var leaderErr, waiterErr error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			leaderVal, leaderErr = cache.load(t.Context(), "slow", func() ([]byte, error) {
+				<-release
+				return []byte("done"), nil
+			})
+		})
+		synctest.Wait()
+		waiterDone := make(chan struct{})
+		wg.Go(func() {
+			defer close(waiterDone)
+			_, waiterErr = cache.load(waiterCtx, "slow", func() ([]byte, error) {
+				return []byte("unused"), nil
+			})
+		})
+		synctest.Wait()
+		cancelWaiter()
+		<-waiterDone
+		require.ErrorIs(t, waiterErr, context.Canceled)
+		close(release)
+		wg.Wait()
+		require.NoError(t, leaderErr)
+		assert.Equal(t, []byte("done"), leaderVal)
 	})
 }

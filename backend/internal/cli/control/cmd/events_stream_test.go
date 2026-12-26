@@ -875,6 +875,7 @@ func TestEventStream_ArtifactVersionSwitchRenamesTheTab(t *testing.T) {
 
 // The title of a group tab comes from the details of the group.
 func TestEventStream_ArtifactGroupRevisionRenamesTheTab(t *testing.T) {
+	t.Parallel()
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, tabRecordOn(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, "group-1", "ws-1", "worker-F")))

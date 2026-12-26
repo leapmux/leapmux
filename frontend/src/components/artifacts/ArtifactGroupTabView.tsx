@@ -4,6 +4,7 @@ import type { ArtifactGroupFolderNode, ArtifactGroupLeafNode, ArtifactGroupLeafS
 import type { ArtifactRevisionMeta, ArtifactStepping, ArtifactViewerHandlers } from './ArtifactTabView'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import { create } from '@bufbuild/protobuf'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
@@ -38,7 +39,6 @@ import {
   isUnloadedFolder,
 } from './artifactGroupData'
 import { ArtifactGroupOverview, overviewIsFlat } from './ArtifactGroupOverview'
-import { clearGroupLeafSelection, pendingGroupLeafSelection } from './artifactGroupSelection'
 import * as styles from './artifactGroupTab.css'
 import { artifactGroupTabState, rootGroupSelection } from './artifactGroupTabState'
 import { ArtifactGroupTree } from './ArtifactGroupTree'
@@ -63,7 +63,11 @@ export interface ArtifactGroupMeta {
 export interface ArtifactGroupTabViewProps extends ArtifactViewerHandlers {
   /** The tab that shows the group. A preview without a tab leaves it out. */
   tabId?: string | undefined
-  /** The artifact that a preview without a tab shows first. A tab reads its pending selection instead. */
+  /** Pending leaf selection target from `TabMetadata.artifactGroupLeafTarget`. */
+  leafTarget?: ArtifactGroupLeafTarget | null | undefined
+  /** Called once `leafTarget` is consumed so the caller clears it if its nonce still matches. */
+  onLeafTargetConsumed?: ((nonce: number) => void) | undefined
+  /** The artifact that a preview without a tab shows first. */
   initialSelection?: ArtifactGroupLeafSelection | undefined
   workerId: string
   workspaceId: string
@@ -79,7 +83,16 @@ export interface ArtifactGroupTabViewProps extends ArtifactViewerHandlers {
 /** The tab of an artifact group: its tree on the left, and its gallery or one artifact on the right. */
 export function ArtifactGroupTabView(props: ArtifactGroupTabViewProps): JSX.Element {
   const session = createViewerSession()
-  return <Show when={session()} keyed>{_owner => <ArtifactGroupReader {...props} />}</Show>
+  const targetKey = () => `${props.workerId}\0${props.address.ref?.groupId ?? ''}`
+  return (
+    <Show when={session()} keyed>
+      {_owner => (
+        <Show when={targetKey()} keyed>
+          {_target => <ArtifactGroupReader {...props} />}
+        </Show>
+      )}
+    </Show>
+  )
 }
 
 function readTreeWidth(): number {
@@ -139,9 +152,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   let detailElement: HTMLDivElement | undefined
   let treeElement: HTMLElement | undefined
 
-  const pendingRequest = () => props.tabId
-    ? pendingGroupLeafSelection(props.tabId)
-    : undefined
+  const pendingRequest = () => props.leafTarget ?? undefined
   /** The artifact that somebody asked this tab to show and that it does not show yet. */
   const requested = () => pendingRequest()?.selection ?? previewSelection()
 
@@ -299,22 +310,31 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
         }
   })
 
-  // A live change can remove the entry that the tab shows, such as a group revision that
-  // prunes a file. Without this the right side would wait for an entry that never comes.
+  // A live change can remove the entry that the tab shows, or remove every artifact
+  // matching the active kind filter. Reset cleanly so the view is never stuck.
   createEffect(on(state.tree, (loaded) => {
+    if (!loaded)
+      return
     const shown = selection()
-    if (!loaded || (shown.kind === 'folder' && shown.groupId === rootId()))
-      return
-    const present = shown.kind === 'folder'
-      ? findFolder(loaded.nodes, shown.groupId)
-      : findLeaf(loaded.nodes, shown.artifactId)
-    if (present)
-      return
-    batch(() => {
-      setSelection(rootSelection())
-      setView(current => ({ ...current, kind: undefined }))
-      setNotice('The item that you viewed is no longer in this group.')
-    })
+    if (!(shown.kind === 'folder' && shown.groupId === rootId())) {
+      const present = shown.kind === 'folder'
+        ? findFolder(loaded.nodes, shown.groupId)
+        : findLeaf(loaded.nodes, shown.artifactId)
+      if (!present) {
+        batch(() => {
+          setSelection(rootSelection())
+          setView(current => ({ ...current, kind: undefined }))
+          setNotice('The item that you viewed is no longer in this group.')
+        })
+        return
+      }
+    }
+    const activeKind = view().kind
+    if (activeKind !== undefined) {
+      const folder = shownFolder()
+      if (folder && !folder.group.kindCounts.some(entry => entry.kind === activeKind && entry.count > 0))
+        setView(current => ({ ...current, kind: undefined }))
+    }
   }))
 
   createEffect(() => {
@@ -331,8 +351,8 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     }
     untrack(() => {
       const pending = pendingRequest()
-      if (props.tabId && pending)
-        clearGroupLeafSelection(props.tabId, pending)
+      if (pending)
+        props.onLeafTargetConsumed?.(pending.nonce)
       else
         setPreviewSelection(undefined)
       if (leaf) {

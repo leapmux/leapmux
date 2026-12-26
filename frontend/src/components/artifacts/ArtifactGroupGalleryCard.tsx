@@ -334,14 +334,28 @@ export function ArtifactGroupLeafCard(props: {
   )
 }
 
-/** Up to four images of a subgroup, taken from the tree that is loaded already. */
+/** Up to four images or SVGs of a subgroup, taken from the tree that is loaded already. */
 function FolderMosaic(props: { workerId: string, node: ArtifactGroupFolderNode }): JSX.Element {
   const media = createMemo(() => artifactGroupLeaves(props.node.children).filter(leaf => hasArtifactThumbnail(leaf.entry.value.latest?.revision?.kind ?? ArtifactKind.UNSPECIFIED)))
-  const mediaCount = () => props.node.entry.value.kindCounts.reduce((total, { kind, count }) => total + (hasArtifactThumbnail(kind)
-    ? count
-    : 0), 0)
-  // The last cell states how many images there are, unless four images fill the mosaic.
-  const cells = () => media().slice(0, mediaCount() === MOSAIC_CELLS
+  const mediaSummary = createMemo(() => {
+    let images = 0
+    let svgs = 0
+    for (const { kind, count } of props.node.entry.value.kindCounts) {
+      if (kind === ArtifactKind.IMAGE)
+        images += count
+      else if (kind === ArtifactKind.SVG)
+        svgs += count
+    }
+    const total = images + svgs
+    const label = svgs > 0 && images === 0
+      ? artifactKindCountLabel(ArtifactKind.SVG, svgs)
+      : images > 0 && svgs === 0
+        ? artifactKindCountLabel(ArtifactKind.IMAGE, images)
+        : pluralize(total, 'item')
+    return { total, label }
+  })
+  // The last cell states how many media items there are, unless four fill the mosaic.
+  const cells = () => media().slice(0, mediaSummary().total === MOSAIC_CELLS
     ? MOSAIC_CELLS
     : MOSAIC_CELLS - 1)
   return (
@@ -366,7 +380,7 @@ function FolderMosaic(props: { workerId: string, node: ArtifactGroupFolderNode }
             ? `${styles.mosaicLabel} ${styles.mosaicWide}`
             : styles.mosaicLabel}
           >
-            {artifactKindCountLabel(ArtifactKind.IMAGE, mediaCount())}
+            {mediaSummary().label}
           </span>
         </Show>
       </span>

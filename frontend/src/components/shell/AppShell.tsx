@@ -2451,13 +2451,19 @@ export const AppShell: Component = () => {
       if (source) {
         const { payload, artifactDetails, artifactGroupDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
         const pin = tabPayloadView(payload, artifactDetails, artifactGroupDetails)
-        const matches = isArtifactGroupLink(link)
-          ? pin?.kind === 'artifactGroup' && pin.address.ref?.groupId === link.groupId
-          : pin?.kind === 'artifact' && pin.address.ref?.artifactId === link.artifactId
-        if (!pin || !matches)
-          return false
-        tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
-        authorizedSourceTabId = source.id
+        if (isArtifactGroupLink(link)) {
+          if (pin?.kind !== 'artifactGroup')
+            return false
+          tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
+          if (pin.address.ref?.groupId === link.groupId)
+            authorizedSourceTabId = source.id
+        }
+        else {
+          if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId)
+            return false
+          tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
+          authorizedSourceTabId = source.id
+        }
       }
       if (!placementFor(link))
         return false
@@ -2628,19 +2634,16 @@ export const AppShell: Component = () => {
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
   })
 
-  const chooseArtifactParent = (
-    address: ArtifactAddress,
+  const openChildArtifactTarget = (
+    payload:
+      | { kind: 'artifact', address: ArtifactAddress, title?: string | undefined, mode?: ArtifactViewMode | undefined }
+      | { kind: 'artifactGroup', address: ArtifactGroupAddress, title?: string | undefined },
     at: { workerId: string, workspaceId: string, tileId: string },
-    title?: string,
-    mode?: ArtifactViewMode,
   ) => {
     if (!at.workspaceId || !at.workerId || !at.tileId || !isWorkspaceMutatableById(at.workspaceId))
       return
     openChildArtifactDialog.open({
-      kind: 'artifact',
-      address,
-      title,
-      mode,
+      ...payload,
       workspaceId: at.workspaceId,
       workerId: at.workerId,
       tileId: at.tileId,
@@ -2648,23 +2651,18 @@ export const AppShell: Component = () => {
     })
   }
 
+  const chooseArtifactParent = (
+    address: ArtifactAddress,
+    at: { workerId: string, workspaceId: string, tileId: string },
+    title?: string,
+    mode?: ArtifactViewMode,
+  ) => openChildArtifactTarget({ kind: 'artifact', address, title, mode }, at)
+
   const chooseArtifactGroupParent = (
     address: ArtifactGroupAddress,
     at: { workerId: string, workspaceId: string, tileId: string },
     title?: string,
-  ) => {
-    if (!at.workspaceId || !at.workerId || !at.tileId || !isWorkspaceMutatableById(at.workspaceId))
-      return
-    openChildArtifactDialog.open({
-      kind: 'artifactGroup',
-      address,
-      title,
-      workspaceId: at.workspaceId,
-      workerId: at.workerId,
-      tileId: at.tileId,
-      focusedTabId: activeTab()?.id,
-    })
-  }
+  ) => openChildArtifactTarget({ kind: 'artifactGroup', address, title }, at)
 
   const chooseFileParent = (path: string, at: { workerId: string, workingDir: string }, openSource?: FileOpenSource) => {
     const workspaceId = workspace.activeWorkspaceId()
@@ -3250,12 +3248,21 @@ export const AppShell: Component = () => {
     const active = wsId
       ? selection.activeTabForWorkspace(wsId)
       : undefined
-    if (active?.type !== TabType.ARTIFACT)
+    if (!active?.workerId)
       return undefined
-    const artifactId = active.artifactAddress?.ref?.artifactId
-    if (!active.workerId || !artifactId)
-      return undefined
-    return { workerId: active.workerId, artifactId }
+    if (active.type === TabType.ARTIFACT) {
+      const artifactId = active.artifactAddress?.ref?.artifactId
+      return artifactId
+        ? { workerId: active.workerId, artifactId, kind: 'artifact' as const }
+        : undefined
+    }
+    if (active.type === TabType.ARTIFACT_GROUP) {
+      const groupId = active.artifactGroupAddress?.ref?.groupId
+      return groupId
+        ? { workerId: active.workerId, artifactId: groupId, kind: 'group' as const }
+        : undefined
+    }
+    return undefined
   })
 
   const resolveArtifactTargetTileId = (wsId: string): string =>
@@ -3273,11 +3280,11 @@ export const AppShell: Component = () => {
     return { workspaceId: wsId, workerId, tileId }
   }
 
-  const handleSidebarOpenArtifact = (workerId: string, address: ArtifactAddress, title?: string) => {
+  const sidebarArtifactPlacement = (workerId: string, title?: string) => {
     const target = resolveSidebarArtifactTarget(workerId, false)
     if (!target)
-      return
-    void tabOps.handleArtifactOpen(address, {
+      return undefined
+    return {
       workerId: target.workerId,
       workspaceId: target.workspaceId,
       ...(target.tileId
@@ -3286,30 +3293,25 @@ export const AppShell: Component = () => {
       ...(title
         ? { title }
         : {}),
-    })
+    }
+  }
+
+  const handleSidebarOpenArtifact = (workerId: string, address: ArtifactAddress, title?: string) => {
+    const placement = sidebarArtifactPlacement(workerId, title)
+    if (placement)
+      void tabOps.handleArtifactOpen(address, placement)
   }
 
   const handleSidebarOpenArtifactAsChild = (workerId: string, address: ArtifactAddress, title?: string) => {
     const target = resolveSidebarArtifactTarget(workerId, true)
-    if (!target)
-      return
-    chooseArtifactParent(address, target, title)
+    if (target)
+      chooseArtifactParent(address, target, title)
   }
 
   const handleSidebarOpenArtifactGroup = (workerId: string, address: ArtifactGroupAddress, title?: string) => {
-    const target = resolveSidebarArtifactTarget(workerId, false)
-    if (!target)
-      return
-    void tabOps.handleArtifactGroupOpen(address, {
-      workerId: target.workerId,
-      workspaceId: target.workspaceId,
-      ...(target.tileId
-        ? { tileId: target.tileId }
-        : {}),
-      ...(title
-        ? { title }
-        : {}),
-    })
+    const placement = sidebarArtifactPlacement(workerId, title)
+    if (placement)
+      void tabOps.handleArtifactGroupOpen(address, placement)
   }
 
   const handleSidebarOpenArtifactGroupAsChild = (workerId: string, address: ArtifactGroupAddress, title?: string) => {

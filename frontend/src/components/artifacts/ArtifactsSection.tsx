@@ -42,7 +42,7 @@ import * as styles from './artifactsLibrary.css'
 export interface ArtifactsSectionHandle {
   refresh: () => void
   loading?: () => boolean
-  locateArtifact: (workerId: string, artifactId: string) => void
+  locateArtifact: (workerId: string, artifactId: string, kind?: 'artifact' | 'group') => void
 }
 
 export interface ArtifactsSectionProps extends CatalogOpenHandlers {
@@ -61,6 +61,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   const [pendingLocate, setPendingLocate] = createSignal<{
     workerId: string
     artifactId: string
+    kind?: 'artifact' | 'group' | undefined
     ready: boolean
     targetedAttempted?: boolean
   }>()
@@ -149,7 +150,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     })
   }
 
-  const locateArtifact = (workerId: string, artifactId: string) => {
+  const locateArtifact = (workerId: string, artifactId: string, kind?: 'artifact' | 'group') => {
     if (!workerId || !artifactId || !visible() || !online(workerId))
       return
     const present = batch(() => {
@@ -159,7 +160,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       if (!found)
         catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId })
       locateFilters = filters()
-      setPendingLocate({ workerId, artifactId, ready: false })
+      setPendingLocate({ workerId, artifactId, kind, ready: false })
       return found
     })
     if (present)
@@ -169,7 +170,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       if (generation !== locateGeneration || !pendingLocate())
         return
       if (ready)
-        setPendingLocate({ workerId, artifactId, ready })
+        setPendingLocate({ workerId, artifactId, kind, ready })
       else
         cancelLocate()
     })
@@ -207,7 +208,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       return
     }
     setPendingLocate({ ...target, targetedAttempted: true })
-    void readPin(workerId, artifactId)
+    void readPin(workerId, artifactId, target.kind)
   })
 
   function refreshPin(workerId: string) {
@@ -221,20 +222,25 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       setPinnedEntry(listed)
     }
     else {
-      void readPin(workerId, id)
+      void readPin(workerId, id, pin.kind)
     }
   }
 
-  async function readPin(workerId: string, artifactId: string) {
+  async function readPin(workerId: string, id: string, kind: 'artifact' | 'group' = 'artifact') {
     locateFetchController?.abort()
     const controller = new AbortController()
     locateFetchController = controller
     try {
-      const summary = await catalog.findExactArtifact(workerId, artifactId, controller.signal)
+      const workerName = props.workers.find(w => w.workerId === workerId)?.workerName
+      const item = kind === 'group'
+        ? await catalog.findExactGroup(workerId, id, controller.signal)
+        : await catalog.findExactArtifact(workerId, id, controller.signal).then(summary => summary
+            ? ({ kind: 'artifact', summary } as const)
+            : undefined)
       if (controller.signal.aborted || !catalog.canLocateWorker(workerId))
         return
-      if (summary)
-        setPinnedEntry({ kind: 'artifact', workerId, workerName: props.workers.find(w => w.workerId === workerId)?.workerName, summary })
+      if (item)
+        setPinnedEntry({ ...item, workerId, workerName })
       else
         cancelLocate()
     }

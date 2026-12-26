@@ -20,7 +20,6 @@ import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
-import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkWorkingDir } from '~/components/chat/markdownLocalLinks'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -386,12 +385,6 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     const copied = await copyArtifactRevisionLink(link, targetOrigin, { toast: false })
     setNotice(copied ? 'Version link copied.' : 'Could not copy the version link.')
   }
-
-  // The relative links of a version belong to the checkout that it came from.
-  const documentLocalLinks = withMarkdownLocalLinkWorkingDir(
-    useMarkdownLocalLinks(),
-    () => displayedBody()?.revision.workingDir ?? '',
-  )
 
   const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
 
@@ -799,21 +792,19 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               <Match when={displayedBody()}>
                 {(loaded) => {
                   const renderDocument = () => (
-                    <MarkdownLocalLinkProvider value={documentLocalLinks}>
-                      <ArtifactDocument
-                        body={loaded()}
-                        document={document()}
-                        workerId={props.workerId}
-                        visible={scrollVisible()}
-                        dataOnly={view() === 'data'}
-                        readiness={contentReadiness}
-                        onStaticMount={setStaticRegion}
-                        onFragmentNavigation={position.cancelRestore}
-                        onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
-                          ? openInOfflineBrowserTab
-                          : undefined}
-                      />
-                    </MarkdownLocalLinkProvider>
+                    <ArtifactDocument
+                      body={loaded()}
+                      document={document()}
+                      workerId={props.workerId}
+                      visible={scrollVisible()}
+                      dataOnly={view() === 'data'}
+                      readiness={contentReadiness}
+                      onStaticMount={setStaticRegion}
+                      onFragmentNavigation={position.cancelRestore}
+                      onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
+                        ? openInOfflineBrowserTab
+                        : undefined}
+                    />
                   )
                   return (
                     <Switch

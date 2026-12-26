@@ -1135,7 +1135,45 @@ describe('ArtifactsLibraryTabView groups', () => {
     expect(row('desktop')).toBe(kept)
   })
 
-  it('offers a retry for a group that does not load, and names an empty one', async () => {
+  it('reloads expanded groups on manual refresh, prunes removed groups, and invalidates collapsed caches', async () => {
+    const { list, tree, entries } = setup()
+    await waitFor(() => expect(rowIds()).toHaveLength(2))
+    expand('g1')
+    await waitFor(() => expect(rowIds()).toHaveLength(4))
+    expect(tree).toHaveBeenCalledTimes(1)
+
+    // Manual Refresh reloads expanded groups via onWorkerRefresh.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Artifacts' }))
+    await waitFor(() => expect(tree).toHaveBeenCalledTimes(2))
+
+    // Collapse g1, then trigger a library refresh: its cached tree must clear so re-expanding fetches fresh data.
+    fireEvent.click(within(row('g1')).getByRole('button', { name: 'Collapse Group' }))
+    expect(rowIds()).toEqual(['g1', 'plan'])
+    tree.mockImplementation(async () => create(GetArtifactGroupTreeResponseSchema, {
+      group: { groupId: 'g1' },
+      nodes: [leaf('fresh', 'fresh.md', 4n)],
+    }))
+    const listCallsBefore = list.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Artifacts' }))
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(listCallsBefore))
+    await settle()
+    expect(tree).toHaveBeenCalledTimes(2)
+    expand('g1')
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'fresh', 'plan']))
+    expect(tree).toHaveBeenCalledTimes(3)
+
+    // Remove g1 from the library listing: later history invalidations must not poll g1 again.
+    entries.current = [{ item: { case: 'artifact', value: summary({ id: 'plan', title: 'Plan', kind: ArtifactKind.MARKDOWN, ordinal: 3n }) } }]
+    invalidateArtifactHistory('A')
+    await waitFor(() => expect(rowIds()).toEqual(['plan']))
+    await settle()
+    const callsAfterRemoval = tree.mock.calls.length
+    invalidateArtifactHistory('A', { groupId: 'g1' })
+    await settle()
+    expect(tree).toHaveBeenCalledTimes(callsAfterRemoval)
+  })
+
+  it('offers a retry for a group that does not load, and labels an empty one', async () => {
     const { tree } = setup()
     tree.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(create(GetArtifactGroupTreeResponseSchema, { group: { groupId: 'g1' } }))
     await waitFor(() => expect(rowIds()).toHaveLength(2))

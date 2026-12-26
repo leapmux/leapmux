@@ -541,6 +541,18 @@ describe('artifacts section', () => {
     expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
   })
 
+  it('forwards the group kind when locating an active artifact group tab', () => {
+    const locateArtifact = vi.fn()
+    const ctx = context({
+      activeArtifactTarget: { workerId: 'w-1', artifactId: 'grp-1', kind: 'group' },
+      artifactsSectionHandle: () => ({ refresh: vi.fn(), locateArtifact }),
+    })
+    const definition = buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), ctx)
+    const { getByTestId } = render(() => definition.headerActions?.())
+    getByTestId('sidebar-artifacts-locate').click()
+    expect(locateArtifact).toHaveBeenCalledWith('w-1', 'grp-1', 'group')
+  })
+
   it('retains the mounted section when only the offline Worker has scoped artifacts', async () => {
     let deny = false
     const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id) => {

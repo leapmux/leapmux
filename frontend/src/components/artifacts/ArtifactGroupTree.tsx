@@ -68,11 +68,10 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
   const rootKey = () => folderKey(props.group.groupId)
   const elements = new Map<string, HTMLElement>()
 
-  /** Every entry of the tree by key, and the keys that are visible, in order. */
-  const entries = createMemo(() => {
-    const byKey = new Map<string, TreeEntry>()
-    const visible: string[] = []
-    const add = (nodes: readonly ArtifactGroupNode[], parentKey: string, depth: number, shown: boolean) => {
+  /** Every entry of the tree by key, independent of which folders are expanded. */
+  const byKey = createMemo(() => {
+    const map = new Map<string, TreeEntry>()
+    const add = (nodes: readonly ArtifactGroupNode[], parentKey: string, depth: number) => {
       for (const node of nodes) {
         const key = nodeKey(node)
         if (!key)
@@ -80,7 +79,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
         const folder = isArtifactGroupFolder(node)
           ? node
           : undefined
-        byKey.set(key, {
+        map.set(key, {
           key,
           parentKey,
           depth,
@@ -89,16 +88,32 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
             ? node
             : undefined,
         })
-        if (shown)
-          visible.push(key)
         if (folder)
-          add(folder.children, key, depth + 1, shown && props.expanded.has(folder.entry.value.groupId))
+          add(folder.children, key, depth + 1)
       }
     }
-    byKey.set(rootKey(), { key: rootKey(), parentKey: undefined, depth: 0 })
-    visible.push(rootKey())
-    add(props.nodes, rootKey(), 1, props.expanded.has(props.group.groupId))
-    return { byKey, visible }
+    map.set(rootKey(), { key: rootKey(), parentKey: undefined, depth: 0 })
+    add(props.nodes, rootKey(), 1)
+    return map
+  })
+
+  /** The keys that are currently visible, in tree order. */
+  const visible = createMemo(() => {
+    const keys: string[] = [rootKey()]
+    const add = (nodes: readonly ArtifactGroupNode[], shown: boolean) => {
+      if (!shown)
+        return
+      for (const node of nodes) {
+        const key = nodeKey(node)
+        if (!key)
+          continue
+        keys.push(key)
+        if (isArtifactGroupFolder(node))
+          add(node.children, props.expanded.has(node.entry.value.groupId))
+      }
+    }
+    add(props.nodes, props.expanded.has(props.group.groupId))
+    return keys
   })
 
   const selectedKey = createMemo(() => props.selection.kind === 'folder'
@@ -107,8 +122,8 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
   const [focusedKey, setFocusedKey] = createSignal<string>()
   /** The one row that the Tab key reaches. */
   const tabStop = createMemo(() => {
-    const { visible } = entries()
-    return [focusedKey(), selectedKey()].find(key => key !== undefined && visible.includes(key)) ?? rootKey()
+    const keys = visible()
+    return [focusedKey(), selectedKey()].find(key => key !== undefined && keys.includes(key)) ?? rootKey()
   })
 
   // Another part of the tab can change the selection, such as the next button.
@@ -119,7 +134,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
 
   const groupIdOf = (key: string) => key === rootKey()
     ? props.group.groupId
-    : entries().byKey.get(key)?.folder?.entry.value.groupId
+    : byKey().get(key)?.folder?.entry.value.groupId
   const isExpanded = (key: string) => {
     const groupId = groupIdOf(key)
     return groupId !== undefined && props.expanded.has(groupId)
@@ -127,7 +142,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
   const hasContent = (key: string) => {
     const group = key === rootKey()
       ? props.group
-      : entries().byKey.get(key)?.folder?.entry.value
+      : byKey().get(key)?.folder?.entry.value
     return group !== undefined && (group.itemCount > 0 || group.subgroupCount > 0)
   }
 
@@ -144,7 +159,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
       props.onSelectFolder(groupId)
       return
     }
-    const leaf = entries().byKey.get(key)?.leaf
+    const leaf = byKey().get(key)?.leaf
     if (leaf)
       props.onSelectLeaf(leaf)
   }
@@ -160,25 +175,26 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
     // A button inside a row handles its own keys.
     if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey)
       return
-    const { byKey, visible } = entries()
-    const index = visible.indexOf(key)
+    const map = byKey()
+    const keys = visible()
+    const index = keys.indexOf(key)
     switch (event.key) {
       case 'ArrowDown':
-        focusKey(visible[index + 1])
+        focusKey(keys[index + 1])
         break
       case 'ArrowUp':
-        focusKey(visible[index - 1])
+        focusKey(keys[index - 1])
         break
       case 'Home':
-        focusKey(visible[0])
+        focusKey(keys[0])
         break
       case 'End':
-        focusKey(visible.at(-1))
+        focusKey(keys.at(-1))
         break
       case 'ArrowRight':
         if (hasContent(key)) {
           if (isExpanded(key))
-            focusKey(visible.slice(index + 1).find(candidate => byKey.get(candidate)?.parentKey === key))
+            focusKey(keys.slice(index + 1).find(candidate => map.get(candidate)?.parentKey === key))
           else
             setExpanded(key, true)
         }
@@ -187,7 +203,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
         if (hasContent(key) && isExpanded(key))
           setExpanded(key, false)
         else
-          focusKey(byKey.get(key)?.parentKey)
+          focusKey(map.get(key)?.parentKey)
         break
       case 'Enter':
       case ' ':
@@ -201,7 +217,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
   }
 
   function Row(row: { key: string }): JSX.Element {
-    const entry = () => entries().byKey.get(row.key)
+    const entry = () => byKey().get(row.key)
     const isRoot = () => row.key === rootKey()
     const isFolder = () => groupIdOf(row.key) !== undefined
     const expanded = () => isExpanded(row.key)

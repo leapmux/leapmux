@@ -1,11 +1,13 @@
+import type { ArtifactGroupLeafSelection } from './artifactGroupData'
 import type { ArtifactGroupTabViewProps } from './ArtifactGroupTabView'
+import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import type { FakeGroupFiles } from '~/test-support/artifactGroupTree'
 import { create, toJsonString } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
-import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation, GetArtifactGroupTreeResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
 import { KEY_ARTIFACT_GROUP_TREE_WIDTH, localStorageGet, localStorageRemove, localStorageSet } from '~/lib/browserStorage'
@@ -18,7 +20,6 @@ import { installControllableIntersectionObserver, removeControllableIntersection
 import { clearArtifactBodyCache } from './artifactData'
 import { artifactGroupAddress } from './artifactGroupData'
 import * as artifactGroupData from './artifactGroupData'
-import { clearGroupLeafSelection, pendingGroupLeafSelection, requestGroupLeafSelection } from './artifactGroupSelection'
 import { ArtifactGroupTabView } from './ArtifactGroupTabView'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactGroupLinkHash } from './artifactLinks'
@@ -48,6 +49,11 @@ function renderTab(overrides: Partial<ArtifactGroupTabViewProps> = {}) {
     onRevisionMeta: vi.fn(),
   }
   const [visible, setVisible] = createSignal(true)
+  const [leafTarget, setLeafTarget] = createSignal<ArtifactGroupLeafTarget | null>(overrides.leafTarget ?? null)
+  let leafNonce = overrides.leafTarget?.nonce ?? 0
+  const requestLeaf = (selection: ArtifactGroupLeafSelection) => {
+    setLeafTarget({ selection, nonce: ++leafNonce })
+  }
   const view = render(() => (
     <ArtifactGroupTabView
       tabId={TAB_ID}
@@ -57,9 +63,15 @@ function renderTab(overrides: Partial<ArtifactGroupTabViewProps> = {}) {
       visible={visible()}
       {...handlers}
       {...overrides}
+      leafTarget={leafTarget()}
+      onLeafTargetConsumed={(nonce) => {
+        if (leafTarget()?.nonce === nonce)
+          setLeafTarget(null)
+        overrides.onLeafTargetConsumed?.(nonce)
+      }}
     />
   ))
-  return { ...view, ...handlers, setVisible }
+  return { ...view, ...handlers, setVisible, leafTarget, requestLeaf }
 }
 
 const overview = () => screen.findByTestId('artifact-group-overview')
@@ -80,7 +92,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  clearGroupLeafSelection(TAB_ID)
   clearArtifactBodyCache()
   localStorageRemove(KEY_ARTIFACT_GROUP_TREE_WIDTH)
   vi.unstubAllGlobals()
@@ -172,17 +183,28 @@ describe('ArtifactGroupTabView', () => {
           'four/deep/3.svg': { kind: ArtifactKind.SVG },
           'four/deep/4.png': { kind: ArtifactKind.IMAGE },
           'one/1.png': { kind: ArtifactKind.IMAGE },
+          'svgonly/1.svg': { kind: ArtifactKind.SVG },
+          'svgonly/2.svg': { kind: ArtifactKind.SVG },
           'text/a.md': { kind: ArtifactKind.MARKDOWN },
         },
       })
-      renderTab()
-      await overview()
-      await waitFor(() => expect(folderCard('four').querySelectorAll('img')).toHaveLength(4))
-      await waitFor(() => expect(folderCard('one').querySelectorAll('img')).toHaveLength(1))
-      expect(folderCard('one')).toHaveTextContent('1 Image')
-      expect(folderCard('text').querySelector('img')).toBeNull()
-      expect(getTree).toHaveBeenCalledTimes(1)
-      expect(getArtifact.mock.calls.every(([, request]) => request.representation === ArtifactRepresentation.THUMBNAIL)).toBe(true)
+      installControllableIntersectionObserver()
+      try {
+        renderTab()
+        await overview()
+        revealObservedElements()
+        await waitFor(() => expect(folderCard('four').querySelectorAll('img')).toHaveLength(4))
+        await waitFor(() => expect(folderCard('one').querySelectorAll('img')).toHaveLength(1))
+        expect(folderCard('one')).toHaveTextContent('1 Image')
+        await waitFor(() => expect(folderCard('svgonly').querySelectorAll('img')).toHaveLength(2))
+        expect(folderCard('svgonly')).toHaveTextContent('2 SVGs')
+        expect(folderCard('text').querySelector('img')).toBeNull()
+        expect(getTree).toHaveBeenCalledTimes(1)
+        expect(getArtifact.mock.calls.every(([, request]) => request.representation === ArtifactRepresentation.THUMBNAIL)).toBe(true)
+      }
+      finally {
+        removeControllableIntersectionObserver()
+      }
     })
   })
 
@@ -239,7 +261,7 @@ describe('ArtifactGroupTabView', () => {
       }
     })
 
-    it('previews a large CSV from a bounded source slice without its truncated row', async () => {
+    it('previews a large CSV from a size-capped source slice without its truncated row', async () => {
       const largeCsv = `metric,value\nalpha,10\nbeta,${'z'.repeat(4200)}\n`
       expect(new TextEncoder().encode(largeCsv).length).toBeGreaterThan(4096)
       const { getArtifact } = fakeArtifactGroupWorker({
@@ -268,23 +290,37 @@ describe('ArtifactGroupTabView', () => {
     it('keeps the metadata of a file that it cannot read', async () => {
       const { getArtifact } = fakeArtifactGroupWorker({ files: { 'a.md': { kind: ArtifactKind.MARKDOWN, title: 'Notes' } } })
       getArtifact.mockRejectedValue(new Error('offline'))
-      renderTab()
-      await overview()
-      await waitFor(() => expect(getArtifact).toHaveBeenCalled())
-      expect(leafCard('a.md')).toHaveTextContent('Notes')
+      installControllableIntersectionObserver()
+      try {
+        renderTab()
+        await overview()
+        revealObservedElements()
+        await waitFor(() => expect(getArtifact).toHaveBeenCalled())
+        expect(leafCard('a.md')).toHaveTextContent('Notes')
+      }
+      finally {
+        removeControllableIntersectionObserver()
+      }
     })
 
     it('reads a preview once, also after a live change of another file', async () => {
       const { worker, getArtifact } = fakeArtifactGroupWorker({ files: { 'a.md': { kind: ArtifactKind.MARKDOWN, text: '# One' }, 'b.bin': { kind: ArtifactKind.BINARY } } })
-      renderTab()
-      await overview()
-      await waitFor(() => expect(leafCard('a.md')).toHaveTextContent('One'))
-      const card = leafCard('a.md')
-      worker.files = { ...worker.files, 'b.bin': { kind: ArtifactKind.BINARY, ordinal: 2 } }
-      invalidateArtifactHistory(workerId, { groupId: fakeGroupId('') })
-      await waitFor(() => expect(leafCard('b.bin')).toHaveTextContent('v2'))
-      expect(leafCard('a.md')).toBe(card)
-      expect(getArtifact).toHaveBeenCalledTimes(1)
+      installControllableIntersectionObserver()
+      try {
+        renderTab()
+        await overview()
+        revealObservedElements()
+        await waitFor(() => expect(leafCard('a.md')).toHaveTextContent('One'))
+        const card = leafCard('a.md')
+        worker.files = { ...worker.files, 'b.bin': { kind: ArtifactKind.BINARY, ordinal: 2 } }
+        invalidateArtifactHistory(workerId, { groupId: fakeGroupId('') })
+        await waitFor(() => expect(leafCard('b.bin')).toHaveTextContent('v2'))
+        expect(leafCard('a.md')).toBe(card)
+        expect(getArtifact).toHaveBeenCalledTimes(1)
+      }
+      finally {
+        removeControllableIntersectionObserver()
+      }
     })
   })
 
@@ -487,33 +523,32 @@ describe('ArtifactGroupTabView', () => {
 
     it('shows the exact version of the request first, and consumes the request', async () => {
       fakeArtifactGroupWorker({ files: FILES })
-      requestGroupLeafSelection(TAB_ID, selection)
-      renderTab()
+      const { leafTarget } = renderTab({ leafTarget: { selection, nonce: 1 } })
       await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v1'))
-      expect(pendingGroupLeafSelection(TAB_ID)).toBeUndefined()
+      expect(leafTarget()).toBeNull()
       expect(treeItem('desktop')).toHaveAttribute('aria-expanded', 'true')
       expect(screen.getByText('3 / 5')).toBeInTheDocument()
     })
 
     it('follows a later request in a tab that is open, also for the same artifact', async () => {
       fakeArtifactGroupWorker({ files: FILES })
-      renderTab()
+      const { requestLeaf } = renderTab()
       await overview()
-      requestGroupLeafSelection(TAB_ID, selection)
+      requestLeaf(selection)
       await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v1'))
       fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
-      requestGroupLeafSelection(TAB_ID, selection)
+      requestLeaf(selection)
       await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v1'))
     })
 
     it('waits while the tab is hidden', async () => {
       const { getTree } = fakeArtifactGroupWorker({ files: FILES })
-      const { setVisible } = renderTab()
+      const { setVisible, leafTarget, requestLeaf } = renderTab()
       await overview()
       setVisible(false)
-      requestGroupLeafSelection(TAB_ID, selection)
+      requestLeaf(selection)
       await Promise.resolve()
-      expect(pendingGroupLeafSelection(TAB_ID)).toBeDefined()
+      expect(leafTarget()).not.toBeNull()
       setVisible(true)
       await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v1'))
       expect(getTree).toHaveBeenCalledTimes(2)
@@ -524,8 +559,7 @@ describe('ArtifactGroupTabView', () => {
         files: { 'a/b/c/deep.png': { kind: ArtifactKind.IMAGE }, 'z/other.png': { kind: ArtifactKind.IMAGE } },
         wholeTreeDepth: 1,
       })
-      requestGroupLeafSelection(TAB_ID, { artifactId: 'a-b-c-deep-png', revisionId: 'a-b-c-deep-png-v1', relativePath: 'a/b/c/deep.png' })
-      renderTab()
+      renderTab({ leafTarget: { selection: { artifactId: 'a-b-c-deep-png', revisionId: 'a-b-c-deep-png-v1', relativePath: 'a/b/c/deep.png' }, nonce: 1 } })
       await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('a-b-c-deep-png-v1'))
       const read = getTree.mock.calls.map(([, request]) => request.address?.ref?.groupId)
       expect(read).toEqual([fakeGroupId(''), fakeGroupId('a'), fakeGroupId('a/b'), fakeGroupId('a/b/c')])
@@ -534,11 +568,10 @@ describe('ArtifactGroupTabView', () => {
 
     it('shows the overview with a message when the artifact is gone', async () => {
       fakeArtifactGroupWorker({ files: FILES })
-      requestGroupLeafSelection(TAB_ID, { artifactId: 'gone', revisionId: 'gone-v1', relativePath: 'desktop/gone.png' })
-      renderTab()
+      const { leafTarget } = renderTab({ leafTarget: { selection: { artifactId: 'gone', revisionId: 'gone-v1', relativePath: 'desktop/gone.png' }, nonce: 1 } })
       await overview()
       expect(screen.getByText('The artifact is no longer in this group.')).toBeInTheDocument()
-      expect(pendingGroupLeafSelection(TAB_ID)).toBeUndefined()
+      expect(leafTarget()).toBeNull()
     })
   })
 
@@ -647,7 +680,7 @@ describe('ArtifactGroupTabView', () => {
       const answer = getTree.getMockImplementation()!
       getTree.mockImplementation(async (...call) => {
         const reply = await answer(...call)
-        return { ...reply, truncated: true, nodes: reply.nodes.slice(1) }
+        return { ...reply, truncated: true, directChildrenTruncated: true, nodes: reply.nodes.slice(1) }
       })
       renderTab()
       await overview()
@@ -824,6 +857,55 @@ describe('ArtifactGroupTabView', () => {
       renderTab()
       expect(await screen.findByText('The item that you viewed is no longer in this group.')).toBeInTheDocument()
       expect(leafCardIds()).toEqual(['summary-md'])
+    })
+
+    it('clears the active kind filter when a live revision removes every item of that kind', async () => {
+      const { worker } = fakeArtifactGroupWorker({ files: FILES })
+      renderTab()
+      await overview()
+      fireEvent.click(screen.getByRole('button', { name: '1 CSV' }))
+      expect(leafCardIds()).toEqual(['timings-csv'])
+
+      worker.files = { 'summary.md': FILES['summary.md']! }
+      invalidateArtifactHistory(workerId, { groupId: fakeGroupId('') })
+      await waitFor(() => expect(leafCardIds()).toEqual(['summary-md']))
+      expect(screen.queryByRole('button', { name: /CSV/ })).not.toBeInTheDocument()
+    })
+
+    it('loads an empty unloaded subgroup cleanly without showing a retry error', async () => {
+      const { getTree } = fakeArtifactGroupWorker({
+        files: { 'a/b/deep.png': { kind: ArtifactKind.IMAGE } },
+        wholeTreeDepth: 1,
+      })
+      const baseImpl = getTree.getMockImplementation()!
+      getTree.mockImplementation(async (wId, req, opts) => {
+        if (req.address?.ref?.groupId === fakeGroupId('a')) {
+          return create(GetArtifactGroupTreeResponseSchema, {
+            group: { groupId: fakeGroupId('a'), rootGroupId: fakeGroupId(''), relativePath: 'a', title: 'a', itemCount: 0 },
+            nodes: [],
+          })
+        }
+        return baseImpl(wId, req, opts)
+      })
+      renderTab()
+      await overview()
+      fireEvent.click(folderCard('a'))
+      await waitFor(() => expect(getTree).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText(/Could not load all items/)).not.toBeInTheDocument()
+      expect(screen.getByText('This group has no artifacts.')).toBeInTheDocument()
+    })
+
+    it('labels an SVG-only subgroup as SVGs in its folder mosaic tile', async () => {
+      fakeArtifactGroupWorker({
+        files: {
+          'diagrams/arch.svg': { kind: ArtifactKind.SVG, title: 'Arch' },
+          'diagrams/flow.svg': { kind: ArtifactKind.SVG, title: 'Flow' },
+        },
+      })
+      renderTab()
+      await overview()
+      expect(folderCard('diagrams')).toHaveTextContent('2 SVGs')
+      expect(folderCard('diagrams')).not.toHaveTextContent('Images')
     })
 
     it('starts on the overview in another tab, in another group and in a preview without a tab', async () => {

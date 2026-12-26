@@ -352,18 +352,37 @@ describe('buildCommonSidebarProps', () => {
 
   it('re-evaluates the archived-workspace handlers instead of freezing them', () => {
     let archived = false
+    let draft = false
+    const onFileOpenAsChild = vi.fn()
+    const onOpenArtifactAsChild = vi.fn()
+    const onOpenArtifactGroupAsChild = vi.fn()
     const opts = {
       ...trackedOpts().opts,
+      onFileOpenAsChild,
+      onOpenArtifactAsChild,
+      onOpenArtifactGroupAsChild,
       get isActiveWorkspaceArchived() { return archived },
+      get inspectingDraft() { return draft },
     } as unknown as SidebarElementsOpts
     const props = buildCommonSidebarProps(opts)
 
     expect(props.allowFileMention).toBe(true)
     expect(props.onOpenTerminal).toBeTypeOf('function')
+    expect(props.onFileOpenAsChild).toBe(onFileOpenAsChild)
+    expect(props.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
+    expect(props.onOpenArtifactGroupAsChild).toBe(onOpenArtifactGroupAsChild)
+
+    draft = true
+    expect(props.onFileOpenAsChild).toBeUndefined()
+    expect(props.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
+    draft = false
 
     archived = true
     expect(props.allowFileMention).toBe(false)
     expect(props.onOpenTerminal).toBeUndefined()
+    expect(props.onFileOpenAsChild).toBeUndefined()
+    expect(props.onOpenArtifactAsChild).toBeUndefined()
+    expect(props.onOpenArtifactGroupAsChild).toBeUndefined()
   })
 
   it('passes the inspected Worker and checkout when both Workers have the same path', () => {

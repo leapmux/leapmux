@@ -292,8 +292,8 @@ func TestArtifactLibraryQueriesAndRetention(t *testing.T) {
 	require.NoError(t, err)
 
 	// Exclude archived author agents/terminals.
-	nonArchived, err := q.ListArtifactFamilies(ctx, db.ListArtifactFamiliesParams{
-		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", ExcludeArchived: 1, PageSize: 10,
+	nonArchived, err := q.ListActiveArtifactFamilies(ctx, db.ListActiveArtifactFamiliesParams{
+		OwnerUserID: "user", KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", ArtifactIdsJson: "[]", GroupIdsJson: "[]", PageSize: 10,
 	})
 	require.NoError(t, err)
 	require.Len(t, nonArchived, 2)
@@ -431,8 +431,7 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 	for _, arg := range []string{
 		"owner_user_id", "include_hidden", "source_path", "filter_kinds", "kinds_json",
 		"query_lower", "enforce_scope", "filter_agents", "filter_working_dirs", "filter_artifact_ids",
-		"filter_group_ids", "top_level_only",
-		"agent_ids_json", "working_dirs_json", "artifact_ids_json", "exclude_archived",
+		"filter_group_ids", "agent_ids_json", "working_dirs_json", "artifact_ids_json", "group_ids_json",
 		"has_cursor", "cursor_created_at", "cursor_artifact_id", "page_size",
 	} {
 		stmt = strings.ReplaceAll(stmt, "sqlc.arg("+arg+")", ":"+arg)
@@ -450,11 +449,10 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 		sql.Named("filter_working_dirs", 0),
 		sql.Named("filter_artifact_ids", 0),
 		sql.Named("filter_group_ids", 0),
-		sql.Named("top_level_only", 1),
 		sql.Named("agent_ids_json", "[]"),
 		sql.Named("working_dirs_json", "[]"),
 		sql.Named("artifact_ids_json", "[]"),
-		sql.Named("exclude_archived", 0),
+		sql.Named("group_ids_json", "[]"),
 		sql.Named("has_cursor", 0),
 		sql.Named("cursor_created_at", "2026-01-01T00:00:00Z"),
 		sql.Named("cursor_artifact_id", ""),

@@ -1,7 +1,7 @@
 import type { MarkdownLocalLinkActivationSource } from './markdownLocalLinks'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { createMarkdownLocalLinkContext, withMarkdownLocalLinkBeforeActivate, withMarkdownLocalLinkWorkingDir } from './markdownLocalLinks'
+import { createMarkdownLocalLinkContext, createMarkdownLocalLinkWorkingDir, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 
 describe('createMarkdownLocalLinkContext', () => {
   it('memoizes each scalar field so unrelated metadata changes do not notify subscribers', () => {
@@ -143,7 +143,7 @@ describe('createMarkdownLocalLinkContext', () => {
   })
 })
 
-describe('withMarkdownLocalLinkWorkingDir', () => {
+describe('createMarkdownLocalLinkWorkingDir', () => {
   function links(getWorkingDir: () => string) {
     const onActivate = vi.fn<(href: string, source: MarkdownLocalLinkActivationSource) => void>()
     const parent = createMarkdownLocalLinkContext({
@@ -155,7 +155,7 @@ describe('withMarkdownLocalLinkWorkingDir', () => {
       getOnActivate: () => onActivate,
       canOpenChild: () => true,
     })
-    return { onActivate, parent, wrapped: withMarkdownLocalLinkWorkingDir(parent, getWorkingDir)! }
+    return { onActivate, parent, wrapped: createMarkdownLocalLinkWorkingDir(parent, getWorkingDir)! }
   }
 
   it('resolves links and clicks against the current directory, and falls back to the parent', () => {
@@ -169,7 +169,7 @@ describe('withMarkdownLocalLinkWorkingDir', () => {
 
       setDir('')
       expect([wrapped.baseDir, wrapped.workingDir]).toEqual(['/fallback/docs', '/fallback'])
-      wrapped.onActivate('a.md', 'child')
+      wrapped.onActivate('a.md', { placement: 'child' })
       expect(onActivate.mock.lastCall?.[1]).toMatchObject({ baseDir: '/fallback/docs', workingDir: '/fallback', placement: 'child' })
       dispose()
     })
@@ -183,9 +183,9 @@ describe('withMarkdownLocalLinkWorkingDir', () => {
       expect(before).toHaveBeenCalledOnce()
       expect(onActivate.mock.lastCall?.[1]).toMatchObject({ workingDir: '/repo' })
 
-      withMarkdownLocalLinkWorkingDir(withMarkdownLocalLinkBeforeActivate(wrapped, before), () => '/inner')!.onActivate('a.md')
+      createMarkdownLocalLinkWorkingDir(withMarkdownLocalLinkBeforeActivate(wrapped, before), () => '/inner')!.onActivate('a.md')
       expect(onActivate.mock.lastCall?.[1]).toMatchObject({ workingDir: '/inner' })
-      expect(withMarkdownLocalLinkWorkingDir(undefined, () => '/repo')).toBeUndefined()
+      expect(createMarkdownLocalLinkWorkingDir(undefined, () => '/repo')).toBeUndefined()
       dispose()
     })
   })

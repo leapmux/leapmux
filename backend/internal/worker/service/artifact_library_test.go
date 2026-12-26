@@ -1159,7 +1159,7 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 		{leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure, &leapmuxv1.PublishArtifactGroupRequest{
 			Input: &leapmuxv1.PublishArtifactGroupRequest_Batch{Batch: &leapmuxv1.ArtifactGroupBatch{RequestId: "scope-check", Title: "Group", AllowEmpty: true}},
 		}, true},
-		{leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: "Renamed"}, true},
+		{leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: new("Renamed")}, true},
 		{leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, &leapmuxv1.HideArtifactGroupRequest{GroupId: groupID}, true},
 		{leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure, &leapmuxv1.UnhideArtifactGroupRequest{GroupId: groupID}, true},
 		{leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, &leapmuxv1.GetArtifactGroupTreeRequest{Address: groupAddress}, false},

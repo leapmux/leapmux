@@ -83,12 +83,17 @@ function isValidSanitizedUrl(raw: string): boolean {
   }
 }
 
+/** Tell whether a value is a string within the given Unicode codepoint limit. */
+export function isCappedString(value: unknown, maxChars: number): value is string {
+  return typeof value === 'string' && Array.from(value).length <= maxChars
+}
+
 function readOptionalCappedString(value: unknown, maxChars: number): string | undefined {
   if (value === undefined)
     return ''
-  if (typeof value !== 'string' || Array.from(value).length > maxChars)
-    return undefined
-  return value
+  return isCappedString(value, maxChars)
+    ? value
+    : undefined
 }
 
 function readOptionalNonNegativeInt(value: unknown): number | undefined {
@@ -142,11 +147,11 @@ export function readArtifactPublication(value: unknown): ArtifactPublicationRow 
     return undefined
   if (!isArtifactIdentifier(artifactId) || !isArtifactIdentifier(revisionId)
     || typeof ordinal !== 'number' || ordinal < 1 || !Number.isSafeInteger(ordinal)
-    || typeof title !== 'string' || title.trim() === '' || Array.from(title).length > MAX_ARTIFACT_TITLE_CHARS
-    || typeof summary !== 'string' || Array.from(summary).length > MAX_ARTIFACT_SUMMARY_CHARS
+    || !isCappedString(title, MAX_ARTIFACT_TITLE_CHARS) || title.trim() === ''
+    || !isCappedString(summary, MAX_ARTIFACT_SUMMARY_CHARS)
     || typeof inline !== 'boolean' || (inline && (artifactKind === ArtifactKind.BINARY || artifactKind === ArtifactKind.HTML || artifactKind === ArtifactKind.PDF))
     || typeof mediaType !== 'string' || mediaType.length < 1 || mediaType.length > 127
-    || typeof fileName !== 'string' || Array.from(fileName).length > 255
+    || !isCappedString(fileName, 255)
     || typeof sourceSize !== 'number' || sourceSize < 1 || sourceSize > MAX_ARTIFACT_SOURCE_BYTES || !Number.isSafeInteger(sourceSize)) {
     return undefined
   }

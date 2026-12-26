@@ -93,8 +93,11 @@ func (w *fakeGroupWorker) publish(req *leapmuxv1.PublishArtifactGroupRequest) (p
 		},
 		CreatedCount: uint32(len(batch.GetItems())),
 	}
-	for i := range batch.GetItems() {
-		response.Items = append(response.Items, fakeArtifactView(fmt.Sprintf("a%d", i), fmt.Sprintf("r%d", i), 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "", "", "", 1, nil))
+	for i, item := range batch.GetItems() {
+		response.Items = append(response.Items, &leapmuxv1.PublishedArtifactGroupItem{
+			RelativePath: item.GetRelativePath(),
+			View:         fakeArtifactView(fmt.Sprintf("a%d", i), fmt.Sprintf("r%d", i), 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "", "", "", 1, nil),
+		})
 	}
 	return response, nil
 }
@@ -395,6 +398,7 @@ func TestArtifactCLIGroupPublishStagesALargeBatch(t *testing.T) {
 }
 
 func TestStageArtifactGroupBatchChecksTheAnswersOfTheWorker(t *testing.T) {
+	t.Parallel()
 	batch := &leapmuxv1.ArtifactGroupBatch{Title: "Site"}
 	for name, tc := range map[string]struct {
 		transferID string
@@ -438,19 +442,32 @@ func TestArtifactCLIGroupReviseAndCreate(t *testing.T) {
 
 	t.Run("only the metadata", func(t *testing.T) {
 		var updates []*leapmuxv1.UpdateArtifactGroupRequest
+		var treeReads int
 		w.setAnswer(groupTreeRPC, answerRPC(func(req *leapmuxv1.GetArtifactGroupTreeRequest) (proto.Message, error) {
+			treeReads++
 			return &leapmuxv1.GetArtifactGroupTreeResponse{Group: &leapmuxv1.ArtifactGroupSummary{GroupId: req.GetAddress().GetRef().GetGroupId(), Title: "Old", Summary: "Old summary"}}, nil
 		}))
 		w.setAnswer(groupUpdateRPC, answerRPC(func(req *leapmuxv1.UpdateArtifactGroupRequest) (proto.Message, error) {
 			updates = append(updates, req)
-			return &leapmuxv1.ArtifactGroupSummary{GroupId: req.GetGroupId(), Title: req.GetTitle()}, nil
+			title := "Old"
+			if req.Title != nil {
+				title = req.GetTitle()
+			}
+			return &leapmuxv1.ArtifactGroupSummary{GroupId: req.GetGroupId(), Title: title}, nil
 		}))
 		before := len(w.batches)
 		require.Zero(t, runControlText(t, "artifact", "group", "revise", "g1", "--title", "Final").Code)
 		require.Zero(t, runControlText(t, "artifact", "group", "revise", "g1", "--summary", "").Code)
+		assert.Zero(t, treeReads, "partial metadata updates need no pre-read tree RPC")
 		require.Len(t, updates, 2)
-		assert.Equal(t, []string{"g1", "Final", "Old summary"}, []string{updates[0].GetGroupId(), updates[0].GetTitle(), updates[0].GetSummary()})
-		assert.Equal(t, []string{"g1", "Old", ""}, []string{updates[1].GetGroupId(), updates[1].GetTitle(), updates[1].GetSummary()})
+		assert.Equal(t, "g1", updates[0].GetGroupId())
+		require.NotNil(t, updates[0].Title)
+		assert.Equal(t, "Final", updates[0].GetTitle())
+		assert.Nil(t, updates[0].Summary)
+		assert.Equal(t, "g1", updates[1].GetGroupId())
+		assert.Nil(t, updates[1].Title)
+		require.NotNil(t, updates[1].Summary)
+		assert.Equal(t, "", updates[1].GetSummary())
 		assert.Len(t, w.batches, before)
 		for _, args := range [][]string{{}, {"--prune", "--title", "x"}, {"--no-card", "--title", "x"}, {"--request-id", "x", "--title", "x"}, {"--exclude", "x", "--title", "x"}} {
 			refused := runControlText(t, append([]string{"artifact", "group", "revise", "g1"}, args...)...)
@@ -489,24 +506,25 @@ func artifactNode(path, id string) *leapmuxv1.ArtifactGroupNode {
 	}
 }
 
-func groupTree(id string, items, subgroups uint32, truncated bool, nodes ...*leapmuxv1.ArtifactGroupNode) *leapmuxv1.GetArtifactGroupTreeResponse {
+func groupTree(id string, items, subgroups uint32, truncated, directChildrenTruncated bool, nodes ...*leapmuxv1.ArtifactGroupNode) *leapmuxv1.GetArtifactGroupTreeResponse {
 	return &leapmuxv1.GetArtifactGroupTreeResponse{
-		Group: groupNode("", id, items, subgroups).GetGroup(), Nodes: nodes, Truncated: truncated,
+		Group: groupNode("", id, items, subgroups).GetGroup(), Nodes: nodes,
+		Truncated: truncated, DirectChildrenTruncated: directChildrenTruncated,
 	}
 }
 
 func TestArtifactCLIGroupGetPrintsTheTree(t *testing.T) {
 	w := startGroupIPC(t)
 	trees := map[string]*leapmuxv1.GetArtifactGroupTreeResponse{
-		"whole": groupTree("whole", 2, 1, false, artifactNode("a.md", "a"), groupNode("desktop", "d", 1, 0, artifactNode("desktop/b.md", "b"))),
+		"whole": groupTree("whole", 2, 1, false, false, artifactNode("a.md", "a"), groupNode("desktop", "d", 1, 0, artifactNode("desktop/b.md", "b"))),
 		// The first reply leaves out the content of s1, and s1 leaves out that of s2.
-		"large": groupTree("large", 3, 2, true, artifactNode("a.md", "a"), groupNode("one", "s1", 2, 1)),
-		"s1":    groupTree("s1", 2, 1, true, artifactNode("one/b.md", "b"), groupNode("one/two", "s2", 1, 0)),
-		"s2":    groupTree("s2", 1, 0, false, artifactNode("one/two/c.md", "c")),
+		"large": groupTree("large", 3, 2, true, false, artifactNode("a.md", "a"), groupNode("one", "s1", 2, 1)),
+		"s1":    groupTree("s1", 2, 1, true, false, artifactNode("one/b.md", "b"), groupNode("one/two", "s2", 1, 0)),
+		"s2":    groupTree("s2", 1, 0, false, false, artifactNode("one/two/c.md", "c")),
 		// The reply of lost cannot hold every direct child.
-		"lost":   groupTree("lost", 9, 0, true, artifactNode("a.md", "a")),
-		"nested": groupTree("nested", 5, 1, true, groupNode("in", "lost2", 5, 0)),
-		"lost2":  groupTree("lost2", 5, 0, true, artifactNode("in/a.md", "a")),
+		"lost":   groupTree("lost", 9, 0, true, true, artifactNode("a.md", "a")),
+		"nested": groupTree("nested", 5, 1, true, false, groupNode("in", "lost2", 5, 0)),
+		"lost2":  groupTree("lost2", 5, 0, true, true, artifactNode("in/a.md", "a")),
 	}
 	var requests []*leapmuxv1.GetArtifactGroupTreeRequest
 	w.setAnswer(groupTreeRPC, answerRPC(func(req *leapmuxv1.GetArtifactGroupTreeRequest) (proto.Message, error) {
@@ -617,9 +635,10 @@ func TestArtifactCLIGroupGetDownloadsTheArchive(t *testing.T) {
 	})
 	t.Run("an invalid reply", func(t *testing.T) {
 		for name, response := range map[string]*leapmuxv1.GetArtifactGroupArchiveResponse{
-			"an empty chunk": {TotalSize: 5, ArchiveEtag: "e"},
-			"too many bytes": {TotalSize: 1, ArchiveEtag: "e", Chunk: []byte("abc")},
-			"no etag":        {TotalSize: 3, Chunk: []byte("abc")},
+			"an empty chunk":      {TotalSize: 5, ArchiveEtag: "e"},
+			"too many bytes":      {TotalSize: 1, ArchiveEtag: "e", Chunk: []byte("abc")},
+			"no etag":             {TotalSize: 3, Chunk: []byte("abc")},
+			"total size past cap": {TotalSize: maxArtifactGroupArchiveBytes + 1, ArchiveEtag: "e", Chunk: []byte("abc")},
 		} {
 			w.setAnswer(groupArchiveRPC, func([]byte) (proto.Message, error) { return response, nil })
 			result := runControlText(t, "artifact", "group", "get", "g1", "--output", "-")
@@ -646,13 +665,9 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 	groupEntry := func(id string, hidden bool) *leapmuxv1.ArtifactCatalogEntry {
 		return &leapmuxv1.ArtifactCatalogEntry{Item: &leapmuxv1.ArtifactCatalogEntry_Group{Group: &leapmuxv1.ArtifactGroupSummary{GroupId: id, Title: "Title " + id, ItemCount: 3, TotalSize: 9, Hidden: hidden}}}
 	}
-	artifactEntry := func(id string) *leapmuxv1.ArtifactCatalogEntry {
-		return &leapmuxv1.ArtifactCatalogEntry{Item: &leapmuxv1.ArtifactCatalogEntry_Artifact{Artifact: artifactNode("", id).GetArtifact()}}
-	}
 	pages := map[string]*leapmuxv1.ListArtifactsResponse{
-		"":   {Entries: []*leapmuxv1.ArtifactCatalogEntry{groupEntry("g1", false), artifactEntry("a1")}, NextCursor: "p2"},
-		"p2": {Entries: []*leapmuxv1.ArtifactCatalogEntry{groupEntry("g2", true)}, NextCursor: "p3"},
-		"p3": {Entries: []*leapmuxv1.ArtifactCatalogEntry{artifactEntry("a2")}},
+		"":   {Entries: []*leapmuxv1.ArtifactCatalogEntry{groupEntry("g1", false), groupEntry("g2", true)}, NextCursor: "p2"},
+		"p2": {Entries: []*leapmuxv1.ArtifactCatalogEntry{}},
 	}
 	var requests []*leapmuxv1.ListArtifactsRequest
 	w.setAnswer(groupListRPC, answerRPC(func(req *leapmuxv1.ListArtifactsRequest) (proto.Message, error) {
@@ -664,14 +679,15 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 	rows := full["artifacts"].([]any)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "g1", rows[0].(map[string]any)["groupId"])
-	assert.Equal(t, "p3", full["nextCursor"])
-	require.Len(t, requests, 2)
+	assert.Equal(t, "p2", full["nextCursor"])
+	require.Len(t, requests, 1)
 	assert.True(t, requests[0].GetIncludeGroups())
+	assert.True(t, requests[0].GetGroupsOnly())
 	assert.True(t, requests[0].GetIncludeHidden())
 	assert.Equal(t, "title", requests[0].GetQuery())
-	assert.Equal(t, []uint32{2, 1}, []uint32{requests[0].GetLimit(), requests[1].GetLimit()}, "a page holds no more rows than the command still needs")
+	assert.Equal(t, uint32(2), requests[0].GetLimit())
 
-	last := runControlText(t, "artifact", "group", "list", "--cursor", "p3")
+	last := runControlText(t, "artifact", "group", "list", "--cursor", "p2")
 	assert.Equal(t, "No artifact groups found.\n", last.Stdout)
 	for _, limit := range []string{"0", "101"} {
 		assert.Equal(t, int(cli.ExitUsage), runControlText(t, "artifact", "group", "list", "--limit", limit).Code, limit)
@@ -680,7 +696,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 	w.setAnswer(groupTreeRPC, answerRPC(func(req *leapmuxv1.GetArtifactGroupTreeRequest) (proto.Message, error) {
 		assert.Equal(t, uint32(1), req.GetMaxDepth())
 		assert.True(t, req.GetAddress().GetSource().GetLibrary())
-		return groupTree("g1", 3, 1, false, artifactNode("a.md", "a"), groupNode("desktop", "d", 2, 0)), nil
+		return groupTree("g1", 3, 1, false, false, artifactNode("a.md", "a"), groupNode("desktop", "d", 2, 0)), nil
 	}))
 	children := runControlText(t, "artifact", "group", "list", "--parent", "g1")
 	require.Zero(t, children.Code, children.Stderr)
@@ -689,7 +705,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 	assert.Equal(t, int(cli.ExitUsage), runControlText(t, "artifact", "group", "list", "--parent", "g1", "--query", "x").Code)
 	assert.NotZero(t, runControlText(t, "artifact", "group", "list", "--parent", "").Code)
 	w.setAnswer(groupTreeRPC, answerRPC(func(*leapmuxv1.GetArtifactGroupTreeRequest) (proto.Message, error) {
-		return groupTree("g1", 3, 0, true, artifactNode("a.md", "a")), nil
+		return groupTree("g1", 3, 0, true, true, artifactNode("a.md", "a")), nil
 	}))
 	shortened := runControlText(t, "artifact", "group", "list", "--parent", "g1")
 	require.Zero(t, shortened.Code, shortened.Stderr)
@@ -719,6 +735,7 @@ func TestArtifactCLIGroupListAndHide(t *testing.T) {
 }
 
 func TestArtifactGroupParentFlagCompletesNoAgent(t *testing.T) {
+	t.Parallel()
 	root := NewCommand()
 	for _, command := range []string{"publish", "create", "list"} {
 		cmd, _, err := root.Find([]string{"artifact", "group", command})

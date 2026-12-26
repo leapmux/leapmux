@@ -134,6 +134,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
 
   const pageVisible = useDocumentVisibility()
   const visible = createMemo(() => pageVisible() && props.visible)
+  let reloadGroups: ((workerId: string, presentRootGroupIds: ReadonlySet<string>) => void) | undefined
   const catalog = createArtifactCatalogController({
     workspaceId: () => props.workspaceId,
     beforeEntriesChange,
@@ -142,6 +143,14 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     visible,
     loadErrorMessage: 'Could not load artifacts from this Worker.',
     onResetPage: resetPage,
+    onWorkerRefresh: (workerId) => {
+      const presentRootGroupIds = new Set<string>()
+      for (const entry of catalog.entries()) {
+        if (entry.workerId === workerId && entry.kind === 'group')
+          presentRootGroupIds.add(entry.group.rootGroupId || entry.group.groupId)
+      }
+      reloadGroups?.(workerId, presentRootGroupIds)
+    },
   })
 
   const linkOrigin = () => browserLinkOrigin()
@@ -150,9 +159,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
 
   const groups = createLibraryGroups({
     includeHidden: catalog.showHidden,
-    visible,
-    workerIds: () => props.workers.filter(worker => !worker.offline).map(worker => worker.workerId),
   })
+  reloadGroups = (workerId, presentRootGroupIds) => groups.reload(workerId, presentRootGroupIds)
 
   const sortedEntries = createMemo(() => {
     const raw = catalog.entries()
@@ -171,25 +179,25 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       labeled.sort((a, b) => dir * labelCollator.compare(a.label, b.label))
       return labeled.map(item => item.entry)
     }
-    return raw.toSorted((a, b) => {
-      const left = catalogItemDetails(a)
-      const right = catalogItemDetails(b)
+    const keyed = raw.map(entry => ({ entry, details: catalogItemDetails(entry) }))
+    keyed.sort((a, b) => {
       switch (col) {
         case 'title':
-          return dir * labelCollator.compare(left.title, right.title)
+          return dir * labelCollator.compare(a.details.title, b.details.title)
         case 'kind':
-          return dir * labelCollator.compare(left.kindLabel, right.kindLabel)
+          return dir * labelCollator.compare(a.details.kindLabel, b.details.kindLabel)
         case 'version':
-          return dir * Number((left.ordinal ?? 0n) - (right.ordinal ?? 0n))
+          return dir * Number((a.details.ordinal ?? 0n) - (b.details.ordinal ?? 0n))
         case 'worker':
-          return dir * labelCollator.compare(a.workerName || a.workerId, b.workerName || b.workerId)
+          return dir * labelCollator.compare(a.entry.workerName || a.entry.workerId, b.entry.workerName || b.entry.workerId)
         case 'size':
-          return dir * Number(left.size - right.size)
+          return dir * Number(a.details.size - b.details.size)
         case 'updated':
         default:
-          return dir * compareIsoTimestamps(left.updatedAt, right.updatedAt)
+          return dir * compareIsoTimestamps(a.details.updatedAt, b.details.updatedAt)
       }
     })
+    return keyed.map(item => item.entry)
   })
 
   const rows = createMemo<LibraryRow[]>(previous => groups.rows(sortedEntries(), previous), [])
@@ -366,8 +374,11 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   ])
 
   /** The actions of a table row, or of a card on a narrow screen. `status` is the last part of a card. */
-  const renderRowActions = (entry: ArtifactCatalogEntry, card?: { status: JSX.Element }) => {
-    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+  const renderRowActions = (
+    entry: ArtifactCatalogEntry,
+    info: () => ReturnType<typeof catalogEntryInfo>,
+    card?: { status: JSX.Element },
+  ) => {
     const verb = () => catalogEntryOpenVerb(info(), props.workspaceArchived)
     const openTitle = () => verb() === 'Focus Open Tab'
       ? `Focus Open Tab for ${info().title}`
@@ -544,19 +555,16 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     event.preventDefault()
   }
 
-  const renderBadges = (entry: ArtifactCatalogEntry) => {
-    const info = () => catalogEntryInfo(entry, props.openArtifacts)
-    return (
-      <>
-        <Show when={info().openBadge}>
-          {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
-        </Show>
-        <Show when={info().hidden}>
-          <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
-        </Show>
-      </>
-    )
-  }
+  const renderBadges = (info: () => ReturnType<typeof catalogEntryInfo>) => (
+    <>
+      <Show when={info().openBadge}>
+        {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
+      </Show>
+      <Show when={info().hidden}>
+        <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
+      </Show>
+    </>
+  )
 
   const renderEntryIcon = (entry: ArtifactCatalogEntry) => (
     <Icon
@@ -594,7 +602,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     const group = entry.kind === 'group'
       ? entry
       : undefined
-    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+    const info = createMemo(() => catalogEntryInfo(entry, props.openArtifacts))
     const isSelected = () => depth === 0 && isSelectedKey(row.key)
     return (
       <tr
@@ -672,7 +680,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             >
               <span>{info().title}</span>
             </button>
-            {renderBadges(entry)}
+            {renderBadges(info)}
           </div>
         </td>
         <td class={styles.libraryTd}>{kindText(entry)}</td>
@@ -689,7 +697,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           <RelativeTime timestamp={info().updatedAt} fallback="—" class={styles.libraryTime} />
         </td>
         <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>{formatBytes(info().size)}</td>
-        <td class={styles.libraryTd}>{renderRowActions(entry)}</td>
+        <td class={styles.libraryTd}>{renderRowActions(entry, info)}</td>
       </tr>
     )
   }
@@ -741,7 +749,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   }
 
   const renderMobileCard = (entry: ArtifactCatalogEntry) => {
-    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+    const info = createMemo(() => catalogEntryInfo(entry, props.openArtifacts))
     const key = catalogEntryKey(entry)
     const group: CatalogGroupEntry | undefined = entry.kind === 'group'
       ? entry
@@ -780,7 +788,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             >
               <span>{info().title}</span>
             </button>
-            {renderBadges(entry)}
+            {renderBadges(info)}
           </span>
           <Show when={group}>
             {current => (
@@ -810,7 +818,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           </span>
           <span class={styles.libraryNumeric}>{formatBytes(info().size)}</span>
         </div>
-        {renderRowActions(entry, { status: selectionStatus })}
+        {renderRowActions(entry, info, { status: selectionStatus })}
         <Show when={rowsBelow().get(key)?.length}>
           <ul class={styles.libraryMobileChildren} aria-label={`Contents of ${info().title}`}>
             <For each={rowsBelow().get(key)}>{renderMobileChild}</For>

@@ -745,7 +745,7 @@ CREATE TABLE worker_tab_payloads (
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
-    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE.
+    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE, 9 = ARTIFACT_GROUP.
     -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
     -- of TabPayload's oneof. Stored rather than derived from the payload so
     -- tab_locations can project it without decoding a blob, and so a row whose
@@ -830,6 +830,9 @@ CREATE INDEX idx_artifact_groups_parent
     ON artifact_groups(parent_group_id, sort_order, title, id);
 CREATE INDEX idx_artifact_groups_root
     ON artifact_groups(root_group_id, depth, sort_order, id);
+CREATE INDEX idx_artifact_groups_root_hidden
+    ON artifact_groups(root_group_id, depth)
+    WHERE hidden_from_library_at IS NOT NULL;
 
 CREATE TABLE artifact_families (
     id TEXT PRIMARY KEY CHECK (id <> ''),
@@ -863,6 +866,9 @@ CREATE INDEX idx_artifact_families_owner_hidden
     ON artifact_families(owner_user_id, hidden_from_library_at, latest_revision_created_at DESC, id DESC);
 CREATE INDEX idx_artifact_families_owner_latest
     ON artifact_families(owner_user_id, latest_revision_created_at DESC, id DESC);
+CREATE INDEX idx_artifact_families_owner_top_latest
+    ON artifact_families(owner_user_id, latest_revision_created_at DESC, id DESC)
+    WHERE parent_group_id IS NULL;
 CREATE INDEX idx_artifact_families_owner_source_path
     ON artifact_families(owner_user_id, source_path) WHERE source_path <> '';
 
@@ -952,11 +958,14 @@ BEGIN
             WHEN NEW.created_at > updated_at THEN NEW.created_at
             ELSE updated_at
         END
-    WHERE EXISTS (
+    WHERE root_group_id = (
+        SELECT f.root_group_id FROM artifact_families AS f
+        WHERE f.id = NEW.artifact_id AND f.parent_group_id IS NOT NULL
+    )
+      AND EXISTS (
         SELECT 1 FROM artifact_families AS f
         WHERE f.id = NEW.artifact_id
           AND f.parent_group_id IS NOT NULL
-          AND artifact_groups.root_group_id = f.root_group_id
           AND (
               artifact_groups.relative_path = ''
               OR artifact_groups.id = f.parent_group_id

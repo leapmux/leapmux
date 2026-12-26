@@ -113,19 +113,32 @@ func loadArtifactGroupForest(ctx context.Context, q *db.Queries, owner userid.Us
 			parent.artifacts = append(parent.artifacts, artifactRow)
 		}
 	}
-	for _, root := range roots {
-		root.prune(view, keep)
+	for id, root := range roots {
+		active, containsKeep := root.prune(view, keep)
+		if !containsKeep {
+			if !view.includeHidden && root.group.HiddenFromLibraryAt.Valid {
+				delete(roots, id)
+				continue
+			}
+			if !view.direct && !active {
+				delete(roots, id)
+			}
+		}
 	}
 	return roots, nil
 }
 
 // prune removes the subgroups that the view hides, and returns whether anything at
-// or below n has an origin that is not archived.
-func (n *artifactGroupNode) prune(view artifactGroupView, keep string) bool {
+// or below n has an origin that is not archived and whether n or any descendant
+// matches keep.
+func (n *artifactGroupNode) prune(view artifactGroupView, keep string) (bool, bool) {
 	active := !n.authorArchived || len(n.artifacts) > 0
+	containsKeep := keep != "" && n.group.ID == keep
 	n.groups = slices.DeleteFunc(n.groups, func(child *artifactGroupNode) bool {
-		childActive := child.prune(view, keep)
-		if child.group.ID != keep && child.find(keep) == nil {
+		childActive, childKeeps := child.prune(view, keep)
+		if childKeeps {
+			containsKeep = true
+		} else {
 			if !view.includeHidden && child.group.HiddenFromLibraryAt.Valid {
 				return true
 			}
@@ -136,7 +149,7 @@ func (n *artifactGroupNode) prune(view artifactGroupView, keep string) bool {
 		active = active || childActive
 		return false
 	})
-	return active
+	return active, containsKeep
 }
 
 // loadArtifactGroupTree returns the node of one group that the caller is allowed to
@@ -209,12 +222,45 @@ func (p *artifactGroupPresenter) artifact(row db.ListArtifactFamiliesRow) *leapm
 	return artifactSummary(row, p.view.direct, artifactSourceOfGroup(p.source), p.artifactOrigins[row.ArtifactRevision.ID])
 }
 
+type artifactGroupStats struct {
+	itemCount     uint32
+	subgroupCount uint32
+	totalSize     uint64
+	kindCounts    []*leapmuxv1.ArtifactKindCount
+}
+
+// stats aggregates the counts, total byte size, and kind breakdown of n and
+// every visible descendant below it.
+func (n *artifactGroupNode) stats() artifactGroupStats {
+	var stats artifactGroupStats
+	counts := map[leapmuxv1.ArtifactKind]uint32{}
+	n.walk(func(cur *artifactGroupNode) {
+		if cur != n {
+			stats.subgroupCount++
+		}
+		for _, row := range cur.artifacts {
+			stats.itemCount++
+			stats.totalSize += uint64(row.UncompressedSize)
+			counts[row.Kind]++
+		}
+	})
+	for kind, count := range counts {
+		stats.kindCounts = append(stats.kindCounts, &leapmuxv1.ArtifactKindCount{Kind: kind, Count: count})
+	}
+	// The most frequent kind comes first. The enum order separates equal counts.
+	slices.SortFunc(stats.kindCounts, func(a, b *leapmuxv1.ArtifactKindCount) int {
+		return cmp.Or(cmp.Compare(b.GetCount(), a.GetCount()), cmp.Compare(a.GetKind(), b.GetKind()))
+	})
+	return stats
+}
+
 // summary describes a group with the totals of everything visible below it.
 func (p *artifactGroupPresenter) summary(node *artifactGroupNode) *leapmuxv1.ArtifactGroupSummary {
 	if node.whole != nil {
 		node = node.whole
 	}
 	group := node.group
+	stats := node.stats()
 	summary := &leapmuxv1.ArtifactGroupSummary{
 		GroupId: group.ID, ParentGroupId: group.ParentGroupID.String, RootGroupId: group.RootGroupID,
 		Depth: uint32(group.Depth), RelativePath: group.RelativePath, Title: group.Title, Summary: group.Summary,
@@ -222,30 +268,14 @@ func (p *artifactGroupPresenter) summary(node *artifactGroupNode) *leapmuxv1.Art
 		Hidden:    group.HiddenFromLibraryAt.Valid,
 		CreatedAt: timefmt.Format(group.CreatedAt.Time), UpdatedAt: timefmt.Format(group.UpdatedAt.Time),
 		Source: p.source, Origin: p.groupOrigins[group.ID],
+		ItemCount: stats.itemCount, SubgroupCount: stats.subgroupCount,
+		TotalSize: stats.totalSize, KindCounts: stats.kindCounts,
 	}
 	if !p.view.direct && node.authorArchived {
 		// Another tab still contributes to the group. The archived tab that created
 		// it stays private.
 		summary.AuthorAgentId, summary.AuthorTerminalId, summary.WorkingDir = "", "", ""
 	}
-	counts := map[leapmuxv1.ArtifactKind]uint32{}
-	node.walk(func(n *artifactGroupNode) {
-		if n != node {
-			summary.SubgroupCount++
-		}
-		for _, row := range n.artifacts {
-			summary.ItemCount++
-			summary.TotalSize += uint64(row.UncompressedSize)
-			counts[row.Kind]++
-		}
-	})
-	for kind, count := range counts {
-		summary.KindCounts = append(summary.KindCounts, &leapmuxv1.ArtifactKindCount{Kind: kind, Count: count})
-	}
-	// The most frequent kind comes first. The enum order separates equal counts.
-	slices.SortFunc(summary.KindCounts, func(a, b *leapmuxv1.ArtifactKindCount) int {
-		return cmp.Or(cmp.Compare(b.GetCount(), a.GetCount()), cmp.Compare(a.GetKind(), b.GetKind()))
-	})
 	return summary
 }
 
@@ -325,7 +355,7 @@ func fitArtifactGroupTree(presenter *artifactGroupPresenter, node *artifactGroup
 	}
 	// Reserve the flag before the search, because it takes bytes too.
 	response.Truncated = true
-	presenter.fitNodes(node, depth, &response.Nodes, fits)
+	presenter.fitNodes(node, depth, &response.Nodes, fits, func() { response.DirectChildrenTruncated = true })
 	if len(response.Nodes) == 0 {
 		return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "channel has insufficient space for an artifact group"}
 	}
@@ -336,9 +366,9 @@ func fitArtifactGroupTree(presenter *artifactGroupPresenter, node *artifactGroup
 // them. It removes whole levels, the deepest first. A subgroup therefore lists
 // all of its children or none of them, and a client can recognize a subgroup
 // that it must load separately: it lists no child although its summary counts
-// some. When even the direct children do not fit, it removes direct children
-// from the end.
-func (p *artifactGroupPresenter) fitNodes(node *artifactGroupNode, depth uint32, nodes *[]*leapmuxv1.ArtifactGroupNode, fits func() bool) {
+// some. When even the direct children do not fit, it calls onDirectTruncated
+// and removes direct children from the end.
+func (p *artifactGroupPresenter) fitNodes(node *artifactGroupNode, depth uint32, nodes *[]*leapmuxv1.ArtifactGroupNode, fits func() bool, onDirectTruncated func()) {
 	if fits() {
 		return
 	}
@@ -348,6 +378,9 @@ func (p *artifactGroupPresenter) fitNodes(node *artifactGroupNode, depth uint32,
 		if fits() {
 			return
 		}
+	}
+	if onDirectTruncated != nil {
+		onDirectTruncated()
 	}
 	all := *nodes
 	keep := sort.Search(len(all), func(count int) bool {

@@ -199,6 +199,7 @@ func TestTabPresentationNumericEncodingAndPresence(t *testing.T) {
 }
 
 func TestIsArtifactViewerTabType(t *testing.T) {
+	t.Parallel()
 	for ordinal := range leapmuxv1.TabType_name {
 		kind := leapmuxv1.TabType(ordinal)
 		want := kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT || kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP

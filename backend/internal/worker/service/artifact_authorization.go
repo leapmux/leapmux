@@ -45,41 +45,6 @@ func (svc *Service) authorizeArtifactGroupViewerCreation(ctx context.Context, q 
 	return err
 }
 
-func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner userid.UserID, address *leapmuxv1.ArtifactAddress) error {
-	ownerID, ok := userid.OwnerFilter(owner)
-	if !ok {
-		return errArtifactAccess
-	}
-	source := address.GetSource()
-	switch path := source.GetReference().(type) {
-	case *leapmuxv1.ArtifactSource_Library:
-		if !path.Library {
-			return errArtifactAccess
-		}
-		return nil
-	case *leapmuxv1.ArtifactSource_TabId:
-		if path.TabId == "" {
-			return errArtifactAccess
-		}
-		return checkArtifactViewerTabNotArchived(ctx, q, owner, path.TabId)
-	case *leapmuxv1.ArtifactSource_MessageId:
-		if path.MessageId == "" {
-			return errArtifactAccess
-		}
-		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: ownerID, ArtifactID: address.GetRef().GetArtifactId(), MessageID: path.MessageId,
-		})
-		if err != nil {
-			return artifactNotFoundOrErr(err)
-		}
-		return checkArtifactMessageWorkspaceNotArchived(ctx, q, row.AgentID)
-	case *leapmuxv1.ArtifactSource_GroupTabId, *leapmuxv1.ArtifactSource_GroupMessageId:
-		return authorizeArtifactSource(ctx, q, owner, address.GetRef(), source, true)
-	default:
-		return errArtifactAccess
-	}
-}
-
 func checkArtifactMessageWorkspaceNotArchived(ctx context.Context, q *db.Queries, agentID string) error {
 	agent, err := q.GetAgentByID(ctx, agentID)
 	if err != nil {
@@ -471,23 +436,5 @@ func (svc *Service) readDirectUserArtifactBytes(
 	if err != nil {
 		return nil, nil, err
 	}
-	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
-	})
-	rev := revisionMeta(
-		row.ArtifactRevision, snap.Kind, snap.SchemaVersion,
-		snap.MediaType, snap.FileName, snap.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
-		row.ArtifactFamily.WorkingDir, prov,
-	)
-	return data, rev, nil
+	return data, artifactRevisionFromGetRow(row, true), nil
 }

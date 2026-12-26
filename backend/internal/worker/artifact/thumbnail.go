@@ -165,22 +165,46 @@ func encodeThumbnail(img *image.RGBA) (Thumbnail, error) {
 // 1, which means upright, when the image states no valid orientation.
 func jpegOrientation(source []byte) int {
 	const upright = 1
+	if len(source) < 2 || source[0] != 0xff || source[1] != 0xd8 {
+		return upright
+	}
 	offset := 2
-	for offset+4 <= len(source) && source[offset] == 0xff {
-		marker, length := source[offset+1], int(binary.BigEndian.Uint16(source[offset+2:]))
-		if marker == 0xda || length < 2 || offset+2+length > len(source) {
+	for offset < len(source) {
+		if source[offset] != 0xff {
 			return upright
 		}
-		if body := source[offset+4 : offset+2+length]; marker == 0xe1 && bytes.HasPrefix(body, []byte("Exif\x00\x00")) {
+		for offset < len(source) && source[offset] == 0xff {
+			offset++
+		}
+		if offset >= len(source) {
+			return upright
+		}
+		marker := source[offset]
+		offset++
+		if marker == 0x00 || marker == 0xda || marker == 0xd9 {
+			return upright
+		}
+		// Standalone markers (TEM and RST0..RST7, plus SOI) carry no length field.
+		if marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8) {
+			continue
+		}
+		if offset+2 > len(source) {
+			return upright
+		}
+		length := int(binary.BigEndian.Uint16(source[offset:]))
+		if length < 2 || offset+length > len(source) {
+			return upright
+		}
+		if body := source[offset+2 : offset+length]; marker == 0xe1 && bytes.HasPrefix(body, []byte("Exif\x00\x00")) {
 			return exifOrientation(body[6:])
 		}
-		offset += 2 + length
+		offset += length
 	}
 	return upright
 }
 
 func exifOrientation(tiff []byte) int {
-	const upright, orientationTag, entrySize = 1, 0x0112, 12
+	const upright, orientationTag, entrySize, tiffShort, tiffLong = 1, 0x0112, 12, 3, 4
 	if len(tiff) < 8 {
 		return upright
 	}
@@ -206,8 +230,20 @@ func exifOrientation(tiff []byte) int {
 		if order.Uint16(tiff[start:]) != orientationTag {
 			continue
 		}
-		if orientation := int(order.Uint16(tiff[start+8:])); orientation >= 1 && orientation <= 8 {
-			return orientation
+		if order.Uint32(tiff[start+4:]) != 1 {
+			return upright
+		}
+		var value uint32
+		switch order.Uint16(tiff[start+2:]) {
+		case tiffShort:
+			value = uint32(order.Uint16(tiff[start+8:]))
+		case tiffLong:
+			value = order.Uint32(tiff[start+8:])
+		default:
+			return upright
+		}
+		if value >= 1 && value <= 8 {
+			return int(value)
 		}
 		return upright
 	}

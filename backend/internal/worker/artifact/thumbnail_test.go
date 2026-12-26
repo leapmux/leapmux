@@ -270,6 +270,22 @@ func TestJPEGOrientationToleratesDamagedExifData(t *testing.T) {
 	for length := range len(valid) {
 		assert.NotPanics(t, func() { jpegOrientation(valid[:length]) })
 	}
+
+	// Fill 0xff bytes and lengthless markers (TEM 0x01, RST 0xd0..0xd7) before APP1.
+	withFill := slices.Insert(valid, 2, 0xff, 0xff, 0x01, 0xff, 0xd0)
+	assert.Equal(t, 3, jpegOrientation(withFill), "0xff fill bytes and standalone markers before APP1")
+
+	// TIFF LONG orientation tag (type 4, count 1) in big-endian and little-endian, and invalid type/count.
+	longEntry := func(order binary.AppendByteOrder, tag uint16, tagType uint16, count, value uint32) []byte {
+		e := order.AppendUint16(nil, tag)
+		e = order.AppendUint16(e, tagType)
+		e = order.AppendUint32(e, count)
+		return order.AppendUint32(e, value)
+	}
+	assert.Equal(t, 6, jpegOrientation(withExifData(plain, tiff("MM", big, longEntry(big, orientation, 4, 1, 6)))), "big-endian LONG orientation")
+	assert.Equal(t, 8, jpegOrientation(withExifData(plain, tiff("II", little, longEntry(little, orientation, 4, 1, 8)))), "little-endian LONG orientation")
+	assert.Equal(t, 1, jpegOrientation(withExifData(plain, tiff("MM", big, longEntry(big, orientation, 3, 2, 6<<16)))), "count != 1 must be ignored")
+	assert.Equal(t, 1, jpegOrientation(withExifData(plain, tiff("MM", big, longEntry(big, orientation, 2, 1, 6<<16)))), "unsupported TIFF type must be ignored")
 }
 
 func TestGenerateThumbnailOfVectorAndUnsupportedKinds(t *testing.T) {

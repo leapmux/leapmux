@@ -25,10 +25,15 @@ export interface MarkdownLocalLinkActivationSource extends LocalLinkResolveOptio
  * `filePath`, or `workerId` propagate to descendant `MarkdownText` instances
  * without remounting the pane or re-running effects on unrelated tab metadata.
  */
+export interface MarkdownLocalLinkActivateOptions {
+  placement?: 'child' | undefined
+  /** Resolve relative links against this directory instead of the context's directories. */
+  workingDir?: string | undefined
+}
+
 export interface MarkdownLocalLinkContextValue extends Readonly<LocalLinkResolveOptions> {
   readonly workerId: string
-  /** With `workingDir`, resolve the link against that directory and not against the ones of this context. */
-  readonly onActivate: (rawHref: string, placement?: 'child', workingDir?: string) => void
+  readonly onActivate: (rawHref: string, options?: MarkdownLocalLinkActivateOptions) => void
   readonly canOpenChild?: boolean
 }
 
@@ -68,19 +73,20 @@ export function createMarkdownLocalLinkContext(
     get homeDir() { return homeDir() },
     get flavor() { return flavor() },
     get canOpenChild() { return spec.canOpenChild?.() ?? false },
-    onActivate: (rawHref: string, placement?: 'child', workingDir?: string) => {
+    onActivate: (rawHref: string, options?: MarkdownLocalLinkActivateOptions) => {
       const handler = spec.getOnActivate()
       if (!handler)
         return
       const currentWorkerId = spec.workerId()
       const currentFlavor = flavorFromOs(spec.workerOs(currentWorkerId))
+      const overrideDir = options?.workingDir
       handler(rawHref, {
         workerId: currentWorkerId,
-        baseDir: workingDir || spec.baseDir(currentFlavor),
-        workingDir: workingDir || spec.workingDir(),
+        baseDir: overrideDir || spec.baseDir(currentFlavor),
+        workingDir: overrideDir || spec.workingDir(),
         homeDir: spec.homeDir(),
         flavor: currentFlavor,
-        ...(placement && { placement }),
+        ...(options?.placement && { placement: options.placement }),
         ...(spec.activateSource
           ? { activateSource: spec.activateSource }
           : {}),
@@ -107,12 +113,10 @@ export function withMarkdownLocalLinkBeforeActivate(
     get homeDir() { return parent.homeDir },
     get flavor() { return parent.flavor },
     get canOpenChild() { return parent.canOpenChild ?? false },
-    onActivate: (rawHref: string, placement?: 'child', workingDir?: string) => {
+    onActivate: (rawHref: string, options?: MarkdownLocalLinkActivateOptions) => {
       beforeActivate()
-      if (workingDir)
-        parent.onActivate(rawHref, placement, workingDir)
-      else if (placement)
-        parent.onActivate(rawHref, placement)
+      if (options)
+        parent.onActivate(rawHref, options)
       else
         parent.onActivate(rawHref)
     },
@@ -125,7 +129,7 @@ export function withMarkdownLocalLinkBeforeActivate(
  * from, which can differ from the directory of the tab. While the getter returns an
  * empty string, the directories of `parent` apply.
  */
-export function withMarkdownLocalLinkWorkingDir(
+export function createMarkdownLocalLinkWorkingDir(
   parent: MarkdownLocalLinkContextValue | undefined,
   getWorkingDir: () => string,
 ): MarkdownLocalLinkContextValue | undefined {
@@ -138,8 +142,17 @@ export function withMarkdownLocalLinkWorkingDir(
     get homeDir() { return parent.homeDir },
     get flavor() { return parent.flavor },
     get canOpenChild() { return parent.canOpenChild ?? false },
-    onActivate: (rawHref: string, placement?: 'child', workingDir?: string) =>
-      parent.onActivate(rawHref, placement, workingDir || getWorkingDir()),
+    onActivate: (rawHref: string, options?: MarkdownLocalLinkActivateOptions) => {
+      const workingDir = options?.workingDir || getWorkingDir()
+      const next: MarkdownLocalLinkActivateOptions = {
+        ...(options?.placement ? { placement: options.placement } : {}),
+        ...(workingDir ? { workingDir } : {}),
+      }
+      if (next.placement || next.workingDir)
+        parent.onActivate(rawHref, next)
+      else
+        parent.onActivate(rawHref)
+    },
   }
 }
 

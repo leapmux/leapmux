@@ -251,9 +251,10 @@ func TestPublishArtifactGroupAtomicTreeAndSingleChatCard(t *testing.T) {
 	assert.Equal(t, []string{"summary.md", "desktop/", "desktop/step-1.png", "desktop/step-2.png", "mobile/", "mobile/step-1.png"}, nodePaths(tree.GetNodes()))
 	assert.False(t, tree.GetTruncated())
 	for _, item := range published.GetItems() {
-		family := f.familyRow(t, item.GetRevision().GetRef().GetArtifactId())
+		family := f.familyRow(t, item.GetView().GetRevision().GetRef().GetArtifactId())
 		assert.Zero(t, family.RetainedInLibrary, "the root group owns the retention")
 		assert.Equal(t, group.GetGroupId(), family.RootGroupID)
+		assert.Equal(t, family.GroupRelativePath, item.GetRelativePath())
 	}
 
 	messageID := group.GetOrigin().GetMessageId()
@@ -642,8 +643,8 @@ func TestReviseArtifactGroupKeepsTheKindThatTheNameDoesNotTell(t *testing.T) {
 		TargetGroupId: published.GetGroup().GetGroupId(), Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("timings", "n\n2")},
 	})
 	require.EqualValues(t, 1, revised.GetRevisedCount())
-	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, revised.GetItems()[0].GetRevision().GetKind())
-	assert.EqualValues(t, 2, revised.GetItems()[0].GetRevision().GetOrdinal())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, revised.GetItems()[0].GetView().GetRevision().GetKind())
+	assert.EqualValues(t, 2, revised.GetItems()[0].GetView().GetRevision().GetOrdinal())
 	f.refuseBatch(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{TargetGroupId: published.GetGroup().GetGroupId(), Items: []*leapmuxv1.ArtifactGroupItemInput{
 		{RelativePath: "timings", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Source: []byte("# No table")},
 	}}, codes.InvalidArgument, "a stated kind that differs")
@@ -761,7 +762,7 @@ func TestPublishArtifactGroupCreateEmptyAndAdoptExisting(t *testing.T) {
 	require.Zero(t, f.groupRow(t, agentGroup.GetGroupId()).RetainedInLibrary)
 	adopted := f.publish(t, f.agent, &leapmuxv1.ArtifactGroupBatch{TargetGroupId: agentGroup.GetGroupId(), Items: []*leapmuxv1.ArtifactGroupItemInput{adopt(firstID)}})
 	assert.EqualValues(t, 1, adopted.GetCreatedCount())
-	assert.EqualValues(t, 2, adopted.GetItems()[0].GetRevision().GetOrdinal(), "adoption keeps every version")
+	assert.EqualValues(t, 2, adopted.GetItems()[0].GetView().GetRevision().GetOrdinal(), "adoption keeps every version")
 	family := f.familyRow(t, firstID)
 	assert.False(t, family.HiddenFromLibraryAt.Valid)
 	assert.Zero(t, family.RetainedInLibrary)
@@ -903,7 +904,7 @@ func TestArtifactGroupTotalSizeLimitsEveryWayToGrow(t *testing.T) {
 		{RelativePath: "sub/data.csv", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, Source: []byte("n\n1")},
 	}})
 	groupID := published.GetGroup().GetGroupId()
-	leaf := published.GetItems()[0]
+	leaf := published.GetItems()[0].GetView()
 	const headBytes = 3
 	f.fillGroup(t, groupID, contracts.MaxArtifactGroupTotalBytes-headBytes)
 
@@ -1040,7 +1041,7 @@ func TestLinkArtifactAcceptsEverySourceOfTheBase(t *testing.T) {
 		published := f.publish(t, f.agent, &leapmuxv1.ArtifactGroupBatch{Title: name, Items: []*leapmuxv1.ArtifactGroupItemInput{
 			{RelativePath: "data.csv", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, Source: []byte("n\n1")},
 		}})
-		group, leaf := published.GetGroup(), published.GetItems()[0].GetRevision().GetRef()
+		group, leaf := published.GetGroup(), published.GetItems()[0].GetView().GetRevision().GetRef()
 		id := strings.ReplaceAll(name, " ", "-")
 		var source *leapmuxv1.ArtifactSource
 		archive := ""
@@ -1087,7 +1088,7 @@ func TestLinkedVersionUnhidesItsGroup(t *testing.T) {
 	candidate := observeCSV(t, f.svc, f.direct, "observer", "table", "n\n12")
 	f.exec(t, "UPDATE artifact_groups SET hidden_from_library_at = '2026-01-01T00:00:00.000Z'")
 	changes := f.watchArtifactChanges(t)
-	leaf := published.GetItems()[0].GetRevision().GetRef()
+	leaf := published.GetItems()[0].GetView().GetRevision().GetRef()
 	var linked leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure, &leapmuxv1.LinkArtifactRevisionRequest{
 		Base:      &leapmuxv1.ArtifactAddress{Ref: leaf, Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_GroupTabId{GroupTabId: "viewer"}}},
@@ -1176,7 +1177,7 @@ func TestArtifactGroupArchiveBoundariesOfEachRPC(t *testing.T) {
 			}),
 			groupTreeProcedure:    &leapmuxv1.GetArtifactGroupTreeRequest{Address: libraryGroup(groupID)},
 			groupArchiveProcedure: &leapmuxv1.GetArtifactGroupArchiveRequest{Address: libraryGroup(groupID)},
-			leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure: &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: "Renamed"},
+			leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure: &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: new("Renamed")},
 			leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure:   &leapmuxv1.HideArtifactGroupRequest{GroupId: groupID},
 			leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure: &leapmuxv1.UnhideArtifactGroupRequest{GroupId: groupID},
 		}
@@ -1214,13 +1215,28 @@ func TestArtifactGroupArchiveBoundariesOfEachRPC(t *testing.T) {
 
 	var updated leapmuxv1.ArtifactGroupSummary
 	update := func(title, summary string) *leapmuxv1.UpdateArtifactGroupRequest {
-		return &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: title, Summary: summary}
+		return &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: new(title), Summary: new(summary)}
 	}
 	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, update("Final", "Reviewed"), &updated)
 	assert.Equal(t, "Final", updated.GetTitle())
 	assert.Equal(t, "Reviewed", updated.GetSummary())
+
+	// Partial updates preserve omitted fields, and an explicit empty summary clears it.
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, &leapmuxv1.UpdateArtifactGroupRequest{
+		GroupId: groupID, Title: new("Renamed Only"),
+	}, &updated)
+	assert.Equal(t, "Renamed Only", updated.GetTitle())
+	assert.Equal(t, "Reviewed", updated.GetSummary())
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, &leapmuxv1.UpdateArtifactGroupRequest{
+		GroupId: groupID, Summary: new(""),
+	}, &updated)
+	assert.Equal(t, "Renamed Only", updated.GetTitle())
+	assert.Empty(t, updated.GetSummary())
+
 	for name, request := range map[string]*leapmuxv1.UpdateArtifactGroupRequest{
-		"no title": update("", ""), "a long title": update(strings.Repeat("t", contracts.MaxArtifactTitleChars+1), ""),
+		"neither field":  {GroupId: groupID},
+		"no title":       update("", ""),
+		"a long title":   update(strings.Repeat("t", contracts.MaxArtifactTitleChars+1), ""),
 		"a long summary": update("T", strings.Repeat("s", contracts.MaxArtifactSummaryChars+1)),
 	} {
 		f.refuse(t, f.direct, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, request, codes.InvalidArgument, name)
@@ -1826,4 +1842,192 @@ func TestArtifactGroupViewerCreationRefusals(t *testing.T) {
 		Ref: leaf, Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_GroupTabId{GroupTabId: "library"}},
 	})
 	assert.Equal(t, "leaf", pinned.GetSource().GetTabId(), "the new tab has a pin of its own")
+}
+
+func TestArchiveManifestPreventsFileDirectoryAndSubgroupCollisions(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	published := f.publish(t, f.direct, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Collisions",
+		Items: []*leapmuxv1.ArtifactGroupItemInput{
+			groupItem("Foo", "# file foo"),
+			groupItem("foo/x.txt", "nested under foo"),
+			groupItem("a*b", "# file a*b"),
+			groupItem("a_b/y.txt", "nested under a_b"),
+			groupItem("c*d/one.txt", "nested under c*d"),
+			groupItem("c_d/one.txt", "nested under c_d"),
+		},
+	})
+	_, data := f.download(t, f.direct, libraryGroup(published.GetGroup().GetGroupId()), 0)
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	files := map[string]struct{}{}
+	dirs := map[string]struct{}{}
+	for _, entry := range reader.File {
+		lower := strings.ToLower(strings.TrimSuffix(entry.Name, "/"))
+		if strings.HasSuffix(entry.Name, "/") {
+			assert.NotContains(t, files, lower, "directory collides with file: %s", entry.Name)
+			dirs[lower] = struct{}{}
+			continue
+		}
+		assert.NotContains(t, files, lower, "duplicate file path: %s", entry.Name)
+		assert.NotContains(t, dirs, lower, "file collides with directory: %s", entry.Name)
+		files[lower] = struct{}{}
+		parts := strings.Split(lower, "/")
+		for i := 1; i < len(parts); i++ {
+			prefix := strings.Join(parts[:i], "/")
+			assert.NotContains(t, files, prefix, "directory prefix %q collides with file for %s", prefix, entry.Name)
+			dirs[prefix] = struct{}{}
+		}
+	}
+	assert.Len(t, reader.File, 6)
+}
+
+func TestArtifactGroupRevisionDetectsSourcePathAndBumpsSubgroupUpdatedAt(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	f := newGroupFixture(t, withClock(clock))
+	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Suite",
+		Items: []*leapmuxv1.ArtifactGroupItemInput{
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work/a.md"},
+			groupItem("sub/nested/b.md", "# Drop me"),
+		},
+	})
+	groupID := published.GetGroup().GetGroupId()
+	subID := findNode(t, f.tree(t, f.direct, libraryGroup(groupID)).GetNodes(), "sub").GetGroup().GetGroupId()
+	nestedID := findNode(t, f.tree(t, f.direct, libraryGroup(groupID)).GetNodes(), "sub/nested").GetGroup().GetGroupId()
+	beforeSub := f.groupRow(t, subID).UpdatedAt
+	beforeNested := f.groupRow(t, nestedID).UpdatedAt
+
+	clock.Advance(2 * time.Minute).MustWait(t.Context())
+	// Same bytes, different SourcePath must create revision 2 (SCAN-5).
+	revised := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: groupID,
+		Items: []*leapmuxv1.ArtifactGroupItemInput{
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work/renamed.md"},
+			groupItem("sub/nested/b.md", "# Drop me"),
+		},
+	})
+	assert.EqualValues(t, 1, revised.GetRevisedCount())
+	assert.EqualValues(t, 1, revised.GetUnchangedCount())
+
+	// Pruning b.md without writing any new revision must bump sub and sub/nested updated_at (RIPPLE-4).
+	clock.Advance(2 * time.Minute).MustWait(t.Context())
+	pruned := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: groupID,
+		PruneMissing:  true,
+		Items: []*leapmuxv1.ArtifactGroupItemInput{
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work/renamed.md"},
+		},
+	})
+	assert.EqualValues(t, 1, pruned.GetUnchangedCount())
+	assert.True(t, f.groupRow(t, subID).UpdatedAt.After(beforeSub.Time), "pruning inside sub/nested must bump sub.updated_at")
+	assert.True(t, f.groupRow(t, nestedID).UpdatedAt.After(beforeNested.Time), "pruning inside sub/nested must bump sub/nested.updated_at")
+}
+
+func TestArtifactListProjectedRevisionsGroupIdsGroupsOnlyAndArchivedRootShell(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	f := newGroupFixture(t, withClock(clock))
+
+	// Publish a standalone artifact from tabA, then revise from tabB, then archive tabB.
+	var standalone leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "s-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Doc", Source: []byte("# v1"),
+	}, &standalone)
+	clock.Advance(time.Minute).MustWait(t.Context())
+	var standaloneV2 leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, f.dispatcher, f.tabB, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "s-2", Base: testArtifactAddress(&standalone), Title: "Doc", Source: []byte("# v2"),
+	}, &standaloneV2)
+
+	// Publish a group with a subgroup and hide the active subgroup while archiving root author tabB.
+	clock.Advance(time.Minute).MustWait(t.Context())
+	rootByB := f.publish(t, f.tabB, &leapmuxv1.ArtifactGroupBatch{Title: "Archived Root", AllowEmpty: true}).GetGroup()
+	clock.Advance(time.Minute).MustWait(t.Context())
+	subByA := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		ParentGroupId: rootByB.GetGroupId(), SubgroupPath: "active-sub", Title: "Active Sub",
+		Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("note.md", "# Active")},
+	}).GetGroup()
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, &leapmuxv1.HideArtifactGroupRequest{GroupId: subByA.GetGroupId()}, &leapmuxv1.HideArtifactGroupResponse{})
+
+	// Publish a normal active group for GroupIds & GroupsOnly checks.
+	clock.Advance(time.Minute).MustWait(t.Context())
+	activeGroup := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Active Group",
+		Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("nested/leaf.md", "# Leaf")},
+	}).GetGroup()
+
+	// Archive tabB.
+	f.exec(t, "UPDATE terminals SET workspace_archived = 1 WHERE id = 'tab-b'")
+
+	// REMOVALS-1: !direct caller sees RevisionCount == 1 (only non-archived v1), not 2.
+	var flat leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
+		ArtifactIds: []string{standalone.GetRevision().GetRef().GetArtifactId()},
+	}, &flat)
+	require.Len(t, flat.GetArtifacts(), 1)
+	assert.EqualValues(t, 1, flat.GetArtifacts()[0].GetRevisionCount(), "archived revisions must not inflate RevisionCount for non-direct callers")
+
+	// REMOVALS-3: GroupIds filter with IncludeGroups=false returns grouped artifacts inside that group.
+	var byGroup leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
+		Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED, GroupIds: []string{activeGroup.GetGroupId()},
+	}, &byGroup)
+	require.Len(t, byGroup.GetArtifacts(), 1)
+	assert.Equal(t, "nested/leaf.md", byGroup.GetArtifacts()[0].GetGroupRelativePath())
+
+	// HANDOFF-3: !direct catalog listing excludes archived-author root group whose only active child is hidden.
+	catalog := f.catalog(t, f.tabA, &leapmuxv1.ListArtifactsRequest{})
+	assert.NotContains(t, entryIDs(catalog.GetEntries()), rootByB.GetGroupId())
+	assert.Contains(t, entryIDs(catalog.GetEntries()), activeGroup.GetGroupId())
+
+	// ALTITUDE-6: GroupsOnly returns only root groups and omits standalone artifacts.
+	var groupsOnly leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
+		IncludeGroups: true, GroupsOnly: true,
+	}, &groupsOnly)
+	for _, entry := range groupsOnly.GetEntries() {
+		assert.NotNil(t, entry.GetGroup(), "GroupsOnly must return only groups")
+	}
+	assert.NotContains(t, entryIDs(groupsOnly.GetEntries()), standalone.GetRevision().GetRef().GetArtifactId())
+	assert.Contains(t, entryIDs(groupsOnly.GetEntries()), activeGroup.GetGroupId())
+}
+
+func TestArtifactGroupCardMarksPreviewTruncatedForEmptySubgroups(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	var subgroups []*leapmuxv1.ArtifactGroupSubgroupInput
+	for i := range contracts.MaxArtifactGroupPreviewItems + 1 {
+		subgroups = append(subgroups, &leapmuxv1.ArtifactGroupSubgroupInput{RelativePath: fmt.Sprintf("dir-%02d", i)})
+	}
+	published := f.publish(t, f.agent, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Empty Subgroups", Subgroups: subgroups, AllowEmpty: true,
+	})
+	card := f.card(t, published.GetGroup().GetOrigin().GetMessageId())
+	assert.Len(t, card.PreviewItems, contracts.MaxArtifactGroupPreviewItems)
+	assert.True(t, card.PreviewTruncated, "truncating empty subgroups must set previewTruncated")
+}
+
+func TestArtifactRevisionOriginsExcludesArchivedAgentsForNonDirectCaller(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	var published leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, f.dispatcher, f.agent, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "orig-1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Card", Source: []byte("# Card"),
+	}, &published)
+	revID := published.GetRevision().GetRef().GetRevisionId()
+	// Make the revision authored by active tabA while its message belongs to the archived agent.
+	f.exec(t, "UPDATE artifact_revisions SET author_agent_id = '', author_terminal_id = 'tab-a' WHERE id = ?", revID)
+	f.exec(t, "UPDATE artifact_families SET author_agent_id = '', author_terminal_id = 'tab-a' WHERE id = ?", published.GetRevision().GetRef().GetArtifactId())
+	f.exec(t, "UPDATE agents SET workspace_archived = 1 WHERE id = ?", f.agent.SourceTabID)
+
+	directOrigins, err := batchArtifactOrigins(t.Context(), f.svc.Queries, f.direct.UserID, []string{revID}, artifactLibrarySource(), true)
+	require.NoError(t, err)
+	assert.Contains(t, directOrigins, revID, "direct owner sees archived agent origin")
+
+	activeOrigins, err := batchArtifactOrigins(t.Context(), f.svc.Queries, f.direct.UserID, []string{revID}, artifactLibrarySource(), false)
+	require.NoError(t, err)
+	assert.NotContains(t, activeOrigins, revID, "non-direct caller must not see archived agent message origin")
 }

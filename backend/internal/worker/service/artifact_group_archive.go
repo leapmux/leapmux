@@ -20,7 +20,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -46,32 +45,61 @@ type archiveEntry struct {
 
 // archiveManifest lists the entries of a group archive in a fixed order. An entry
 // path starts below the group, so the archive of a subgroup has no parent folders.
+// Every directory reserves names for its direct files and subgroups in one
+// case-folded namespace so a sanitized file name can never collide with a
+// directory prefix and distinct subgroups never merge into one directory.
 func archiveManifest(node *artifactGroupNode) []archiveEntry {
-	base := node.group.RelativePath
-	relative := func(full string) string {
-		if base == "" {
-			return full
-		}
-		return strings.TrimPrefix(full, base+"/")
-	}
 	var entries []archiveEntry
-	node.walk(func(n *artifactGroupNode) {
-		if n != node && len(n.groups) == 0 && len(n.artifacts) == 0 {
-			entries = append(entries, archiveEntry{name: relative(n.group.RelativePath) + "/"})
+	var collect func(cur *artifactGroupNode, prefix string)
+	collect = func(cur *artifactGroupNode, prefix string) {
+		type childItem struct {
+			sortKey  string
+			rawName  string
+			isGroup  bool
+			group    *artifactGroupNode
+			artifact db.ListArtifactFamiliesRow
 		}
-		for _, row := range n.artifacts {
-			entries = append(entries, archiveEntry{
-				name:       relative(row.ArtifactFamily.GroupRelativePath),
-				revisionID: row.ArtifactRevision.ID,
-				snapshotID: row.ArtifactRevision.SnapshotID,
+		items := make([]childItem, 0, len(cur.artifacts)+len(cur.groups))
+		for _, row := range cur.artifacts {
+			items = append(items, childItem{
+				sortKey:  row.ArtifactFamily.GroupRelativePath,
+				rawName:  baseName(row.ArtifactFamily.GroupRelativePath),
+				artifact: row,
 			})
 		}
-	})
-	slices.SortFunc(entries, func(a, b archiveEntry) int { return strings.Compare(a.name, b.name) })
-	names := newArchiveNames()
-	for i := range entries {
-		entries[i].name = names.reserve(entries[i].name)
+		for _, child := range cur.groups {
+			items = append(items, childItem{
+				sortKey: child.group.RelativePath + "/",
+				rawName: baseName(child.group.RelativePath),
+				isGroup: true,
+				group:   child,
+			})
+		}
+		slices.SortFunc(items, func(a, b childItem) int { return strings.Compare(a.sortKey, b.sortKey) })
+		names := newArchiveNames()
+		for _, item := range items {
+			segment := names.reserveSegment(item.rawName, item.isGroup)
+			entryPath := segment
+			if prefix != "" {
+				entryPath = prefix + "/" + segment
+			}
+			if item.isGroup {
+				if len(item.group.groups) == 0 && len(item.group.artifacts) == 0 {
+					entries = append(entries, archiveEntry{name: entryPath + "/"})
+				} else {
+					collect(item.group, entryPath)
+				}
+				continue
+			}
+			entries = append(entries, archiveEntry{
+				name:       entryPath,
+				revisionID: item.artifact.ArtifactRevision.ID,
+				snapshotID: item.artifact.ArtifactRevision.SnapshotID,
+			})
+		}
 	}
+	collect(node, "")
+	slices.SortFunc(entries, func(a, b archiveEntry) int { return strings.Compare(a.name, b.name) })
 	return entries
 }
 
@@ -122,13 +150,16 @@ func (svc *Service) getArtifactGroupArchive(ctx context.Context, caller channel.
 	if expected := req.GetExpectedArchiveEtag(); expected != "" && expected != etag {
 		return nil, &rpcStatusError{code: codes.Aborted, message: "the artifact group changed during the download"}
 	}
-	archive, err := svc.archiveCache.load(ctx, group.ID+"@"+etag, func() ([]byte, error) {
-		return buildArtifactArchive(ctx, q, caller.UserID, entries)
-	})
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	// Build the archive after the transaction ends, because Deflate compression
+	// and singleflight waits must hold no read transaction open. Each entry
+	// reads its immutable content-addressed snapshot by ID.
+	archive, err := svc.archiveCache.load(ctx, group.ID+"@"+etag, func() ([]byte, error) {
+		return buildArtifactArchive(ctx, svc.Queries, entries)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return archiveChunk(archiveFileName(group.Title), etag, archive, req.GetOffset(), req.GetLimit(), svc.payloadBudget(sender))
@@ -150,7 +181,7 @@ func archiveChunk(fileName, etag string, archive []byte, offset uint64, limit ui
 
 // buildArtifactArchive writes a ZIP file whose bytes depend on the entries only. The
 // pages of one download can come from two builds, so every header is fixed.
-func buildArtifactArchive(ctx context.Context, q *db.Queries, owner userid.UserID, entries []archiveEntry) ([]byte, error) {
+func buildArtifactArchive(ctx context.Context, q *db.Queries, entries []archiveEntry) ([]byte, error) {
 	var out bytes.Buffer
 	writer := zip.NewWriter(&out)
 	for _, entry := range entries {
@@ -167,7 +198,7 @@ func buildArtifactArchive(ctx context.Context, q *db.Queries, owner userid.UserI
 		if entry.revisionID == "" {
 			continue
 		}
-		data, err := readArchiveEntry(ctx, q, owner, entry)
+		data, err := readArchiveEntry(ctx, q, entry)
 		if err != nil {
 			return nil, err
 		}
@@ -181,35 +212,28 @@ func buildArtifactArchive(ctx context.Context, q *db.Queries, owner userid.UserI
 	return out.Bytes(), nil
 }
 
-func readArchiveEntry(ctx context.Context, q *db.Queries, owner userid.UserID, entry archiveEntry) ([]byte, error) {
-	ownerID, ok := userid.OwnerFilter(owner)
-	if !ok {
-		return nil, errArtifactAccess
-	}
-	row, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: ownerID, ID: entry.revisionID})
+func readArchiveEntry(ctx context.Context, q *db.Queries, entry archiveEntry) ([]byte, error) {
+	row, err := q.GetArtifactSnapshotSource(ctx, entry.snapshotID)
 	if err != nil {
 		return nil, artifactNotFoundOrErr(err)
 	}
-	return decodeArtifactSnapshot(row.ArtifactSnapshot)
+	return artifact.DecodeSnapshot(artifact.Snapshot{
+		Source: row.Source, Compression: row.ContentCompression, UncompressedSize: int(row.UncompressedSize),
+	})
 }
 
-// archiveNames gives every entry a name that is safe on each system and unique
-// without regard to letter case.
+// archiveNames gives every child of one directory a name that is safe on each
+// system and unique without regard to letter case.
 type archiveNames struct {
 	taken map[string]struct{}
 }
 
 func newArchiveNames() *archiveNames { return &archiveNames{taken: map[string]struct{}{}} }
 
-func (n *archiveNames) reserve(name string) string {
-	directory := strings.HasSuffix(name, "/")
-	segments := strings.Split(strings.TrimSuffix(name, "/"), "/")
-	for i, segment := range segments {
-		segments[i] = sanitizeArchiveSegment(segment)
-	}
-	safe := strings.Join(segments, "/")
-	extension := path.Ext(segments[len(segments)-1])
-	if directory || extension == segments[len(segments)-1] {
+func (n *archiveNames) reserveSegment(segment string, directory bool) string {
+	safe := sanitizeArchiveSegment(segment)
+	extension := path.Ext(safe)
+	if directory || extension == safe {
 		extension = ""
 	}
 	candidate := safe
@@ -217,14 +241,10 @@ func (n *archiveNames) reserve(name string) string {
 		key := strings.ToLower(candidate)
 		if _, exists := n.taken[key]; !exists {
 			n.taken[key] = struct{}{}
-			break
+			return candidate
 		}
 		candidate = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(safe, extension), number, extension)
 	}
-	if directory {
-		return candidate + "/"
-	}
-	return candidate
 }
 
 // sanitizeArchiveSegment replaces the characters that Windows refuses in a name, and

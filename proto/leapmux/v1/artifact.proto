@@ -266,8 +266,8 @@ enum ArtifactRepresentation {
   ARTIFACT_REPRESENTATION_DELIMITED_TABLE = 2;
   // The representation that the saved kind uses for its preview.
   ARTIFACT_REPRESENTATION_PREVIEW = 3;
-  // Bounded downscaled raster thumbnail (<= maxArtifactThumbnailDimension px,
-  // <= maxArtifactThumbnailBytes). Small rasters and bounded SVGs may return
+  // Capped downscaled raster thumbnail (<= maxArtifactThumbnailDimension px,
+  // <= maxArtifactThumbnailBytes). Small rasters and size-capped SVGs may return
   // ARTIFACT_REPRESENTATION_SOURCE instead of re-encoding.
   ARTIFACT_REPRESENTATION_THUMBNAIL = 4;
 }
@@ -347,6 +347,9 @@ message ListArtifactsRequest {
   // Open TAB_TYPE_ARTIFACT_GROUP IDs pinned into SCOPED workspace listings
   // (mirroring artifact_ids for TAB_TYPE_ARTIFACT).
   repeated string group_ids = 12;
+  // When true with include_groups, returns only root group entries and skips
+  // standalone artifacts so group-only listings paginate in one RPC per page.
+  bool groups_only = 13;
 }
 message ListArtifactsResponse {
   repeated ArtifactSummary artifacts = 1;
@@ -473,9 +476,13 @@ message PublishArtifactGroupRequest {
     string staged_transfer_id = 2;
   }
 }
+message PublishedArtifactGroupItem {
+  string relative_path = 1;
+  ArtifactRevisionView view = 2;
+}
 message PublishArtifactGroupResponse {
   ArtifactGroupSummary group = 1;
-  repeated ArtifactRevisionView items = 2;
+  repeated PublishedArtifactGroupItem items = 2;
   uint32 created_count = 3;
   uint32 revised_count = 4;
   uint32 unchanged_count = 5;
@@ -492,6 +499,9 @@ message GetArtifactGroupTreeResponse {
   ArtifactGroupSummary group = 1;
   repeated ArtifactGroupNode nodes = 2;
   bool truncated = 3;
+  // True when the payload budget forced omitting one or more direct children
+  // of `group` (not merely deeper nested descendants).
+  bool direct_children_truncated = 4;
 }
 message GetArtifactGroupArchiveRequest {
   ArtifactGroupAddress address = 1;
@@ -509,8 +519,8 @@ message GetArtifactGroupArchiveResponse {
 }
 message UpdateArtifactGroupRequest {
   string group_id = 1;
-  string title = 2;
-  string summary = 3;
+  optional string title = 2;
+  optional string summary = 3;
 }
 message HideArtifactGroupRequest {
   string group_id = 1;

@@ -527,7 +527,7 @@ func (p *artifactGroupPublication) present(ctx context.Context, q *db.Queries, c
 	source := artifactGroupLibrarySource()
 	messageID := sql.NullString{}
 	if change.mode.emitAgentMessage {
-		write, seq, err := p.writeCard(ctx, q, change, node, view, turn)
+		write, seq, err := p.writeCard(ctx, q, change, node, turn)
 		if err != nil {
 			return publishedArtifactGroup{}, err
 		}
@@ -546,9 +546,16 @@ func (p *artifactGroupPublication) present(ctx context.Context, q *db.Queries, c
 	response := &leapmuxv1.PublishArtifactGroupResponse{
 		Group: presenter.summary(node), CreatedCount: change.created, RevisedCount: change.revised, UnchangedCount: change.unchanged,
 	}
+	basePrefix := ""
+	if change.base.RelativePath != "" {
+		basePrefix = change.base.RelativePath + "/"
+	}
 	for _, artifactID := range change.itemArtifacts {
 		if row, ok := visible[artifactID]; ok {
-			response.Items = append(response.Items, presenter.artifact(row).GetLatest())
+			response.Items = append(response.Items, &leapmuxv1.PublishedArtifactGroupItem{
+				RelativePath: strings.TrimPrefix(row.ArtifactFamily.GroupRelativePath, basePrefix),
+				View:         presenter.artifact(row).GetLatest(),
+			})
 		}
 	}
 	budgetPublishArtifactGroupResponse(response, p.budget)
@@ -572,15 +579,16 @@ type artifactGroupPublicationEnvelope struct {
 }
 
 type artifactGroupCard struct {
-	GroupID       string                   `json:"groupId"`
-	Title         string                   `json:"title"`
-	Summary       string                   `json:"summary"`
-	ItemCount     uint32                   `json:"itemCount"`
-	SubgroupCount uint32                   `json:"subgroupCount"`
-	TotalSize     uint64                   `json:"totalSize"`
-	KindCounts    []artifactGroupCardKind  `json:"kindCounts"`
-	PreviewItems  []artifactGroupCardEntry `json:"previewItems"`
-	MediaPreviews []artifactGroupCardEntry `json:"mediaPreviews"`
+	GroupID          string                   `json:"groupId"`
+	Title            string                   `json:"title"`
+	Summary          string                   `json:"summary"`
+	ItemCount        uint32                   `json:"itemCount"`
+	SubgroupCount    uint32                   `json:"subgroupCount"`
+	TotalSize        uint64                   `json:"totalSize"`
+	KindCounts       []artifactGroupCardKind  `json:"kindCounts"`
+	PreviewItems     []artifactGroupCardEntry `json:"previewItems"`
+	PreviewTruncated bool                     `json:"previewTruncated,omitempty"`
+	MediaPreviews    []artifactGroupCardEntry `json:"mediaPreviews"`
 }
 
 type artifactGroupCardKind struct {
@@ -609,25 +617,27 @@ func cardEntryOf(row db.ListArtifactFamiliesRow) artifactGroupCardEntry {
 	}
 }
 
-func buildArtifactGroupCard(node *artifactGroupNode, presenter *artifactGroupPresenter) artifactGroupCard {
-	summary := presenter.summary(node)
+func buildArtifactGroupCard(node *artifactGroupNode) artifactGroupCard {
+	group := node.group
+	stats := node.stats()
 	card := artifactGroupCard{
-		GroupID: summary.GetGroupId(), Title: summary.GetTitle(), Summary: summary.GetSummary(),
-		ItemCount: summary.GetItemCount(), SubgroupCount: summary.GetSubgroupCount(), TotalSize: summary.GetTotalSize(),
+		GroupID: group.ID, Title: group.Title, Summary: group.Summary,
+		ItemCount: stats.itemCount, SubgroupCount: stats.subgroupCount, TotalSize: stats.totalSize,
 		KindCounts: []artifactGroupCardKind{}, PreviewItems: []artifactGroupCardEntry{}, MediaPreviews: []artifactGroupCardEntry{},
 	}
-	for _, count := range summary.GetKindCounts() {
+	for _, count := range stats.kindCounts {
 		card.KindCounts = append(card.KindCounts, artifactGroupCardKind{Kind: artifact.KindToken(count.GetKind()), Count: count.GetCount()})
 	}
 	for _, row := range node.artifacts {
 		card.PreviewItems = append(card.PreviewItems, cardEntryOf(row))
 	}
-	for _, group := range node.groups {
+	for _, child := range node.groups {
 		card.PreviewItems = append(card.PreviewItems, artifactGroupCardEntry{
-			RelativePath: group.group.RelativePath, Title: group.group.Title, IsGroup: true,
-			GroupID: group.group.ID, ItemCount: presenter.summary(group).GetItemCount(),
+			RelativePath: child.group.RelativePath, Title: child.group.Title, IsGroup: true,
+			GroupID: child.group.ID, ItemCount: child.stats().itemCount,
 		})
 	}
+	card.PreviewTruncated = len(card.PreviewItems) > contracts.MaxArtifactGroupPreviewItems
 	card.PreviewItems = card.PreviewItems[:min(len(card.PreviewItems), contracts.MaxArtifactGroupPreviewItems)]
 	for _, row := range node.leaves() {
 		if len(card.MediaPreviews) == contracts.MaxArtifactGroupThumbnailStrip {
@@ -643,8 +653,8 @@ func buildArtifactGroupCard(node *artifactGroupNode, presenter *artifactGroupPre
 // writeCard stores the chat message of the group. The message refers to the group
 // and to each revision that the card shows, so the card stays readable after a
 // later revision removes an entry from the group.
-func (p *artifactGroupPublication) writeCard(ctx context.Context, q *db.Queries, change *artifactGroupChange, node *artifactGroupNode, view artifactGroupView, turn *providerTurnAdmission) (messageWrite, int64, error) {
-	card := buildArtifactGroupCard(node, &artifactGroupPresenter{view: view, source: artifactGroupLibrarySource()})
+func (p *artifactGroupPublication) writeCard(ctx context.Context, q *db.Queries, change *artifactGroupChange, node *artifactGroupNode, turn *providerTurnAdmission) (messageWrite, int64, error) {
+	card := buildArtifactGroupCard(node)
 	content, err := json.Marshal(artifactGroupPublicationEnvelope{Publication: card})
 	if err != nil {
 		return messageWrite{}, 0, err
@@ -707,12 +717,28 @@ type artifactGroupChange struct {
 	nextOrder map[string]int64
 
 	created, revised, unchanged uint32
-	// changed tells that the batch altered a row that no new revision reports.
-	changed bool
+	// bumpedPaths lists each group path whose row or direct children changed
+	// without inserting a new artifact revision.
+	bumpedPaths map[string]struct{}
 	// adoptedRetained tells that the library kept an adopted artifact before.
 	adoptedRetained  bool
 	itemArtifacts    []string
 	changedArtifacts []string
+}
+
+func (c *artifactGroupChange) markUpdated(groupPath string) {
+	if c.bumpedPaths == nil {
+		c.bumpedPaths = map[string]struct{}{}
+	}
+	c.bumpedPaths[groupPath] = struct{}{}
+}
+
+func parentGroupPath(entryPath string) string {
+	directory := path.Dir(entryPath)
+	if directory == "." {
+		return ""
+	}
+	return directory
 }
 
 func (c *artifactGroupChange) apply(ctx context.Context) error {
@@ -757,12 +783,14 @@ func (c *artifactGroupChange) apply(ctx context.Context) error {
 	if err := unhideArtifactGroupsAt(ctx, c.q, c.caller.UserID, c.base.RootGroupID, c.base.RelativePath); err != nil {
 		return err
 	}
-	if !c.changed {
-		return nil
+	for _, bumpedPath := range sortedKeys(c.bumpedPaths) {
+		if err := c.q.BumpArtifactGroupUpdatedAt(ctx, db.BumpArtifactGroupUpdatedAtParams{
+			OwnerUserID: ownerID, RootGroupID: c.base.RootGroupID, Path: bumpedPath, UpdatedAt: c.now,
+		}); err != nil {
+			return err
+		}
 	}
-	return c.q.BumpArtifactGroupUpdatedAt(ctx, db.BumpArtifactGroupUpdatedAtParams{
-		OwnerUserID: ownerID, RootGroupID: c.base.RootGroupID, Path: c.base.RelativePath, UpdatedAt: c.now,
-	})
+	return nil
 }
 
 func (c *artifactGroupChange) resolveBase(ctx context.Context) error {
@@ -884,10 +912,13 @@ func (c *artifactGroupChange) createGroup(ctx context.Context, parent db.Artifac
 	if err := c.q.CreateArtifactGroup(ctx, params); err != nil {
 		return db.ArtifactGroup{}, err
 	}
-	c.changed = true
 	group, err := loadArtifactGroup(ctx, c.q, c.caller.UserID, groupID)
+	if err != nil {
+		return db.ArtifactGroup{}, err
+	}
 	c.groups[group.RelativePath] = group
-	return group, err
+	c.markUpdated(group.RelativePath)
+	return group, nil
 }
 
 // updateMetadata changes the title and the summary that the batch states. An empty
@@ -906,7 +937,7 @@ func (c *artifactGroupChange) updateMetadata(ctx context.Context, group db.Artif
 		return db.ArtifactGroup{}, err
 	}
 	group.Title, group.Summary = title, summary
-	c.changed = true
+	c.markUpdated(group.RelativePath)
 	return group, nil
 }
 
@@ -935,7 +966,7 @@ func (c *artifactGroupChange) applySubgroup(ctx context.Context, subgroup prepar
 		if _, err := c.q.UnhideArtifactGroup(ctx, db.UnhideArtifactGroupParams{OwnerUserID: ownerID, ID: existing.ID}); err != nil {
 			return err
 		}
-		c.changed = true
+		c.markUpdated(existing.RelativePath)
 	}
 	_, err := c.updateMetadata(ctx, existing, subgroup.input.GetTitle(), subgroup.input.GetSummary())
 	return err
@@ -1050,7 +1081,7 @@ func (c *artifactGroupChange) reviseArtifact(ctx context.Context, item *prepared
 		if _, err := c.q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{OwnerUserID: ownerID, ID: existing.ArtifactFamily.ID}); err != nil {
 			return err
 		}
-		c.changed = true
+		c.markUpdated(parentGroupPath(existing.ArtifactFamily.GroupRelativePath))
 		c.changedArtifacts = append(c.changedArtifacts, existing.ArtifactFamily.ID)
 	}
 	same, err := c.sameAsHead(ctx, item, existing)
@@ -1070,21 +1101,37 @@ func (c *artifactGroupChange) sameAsHead(ctx context.Context, item *preparedGrou
 	envelope, snapshot := item.publication.envelope, item.publication.snapshot
 	if envelope.Title != existing.ArtifactRevision.Title || envelope.Summary != existing.ArtifactRevision.Summary ||
 		envelope.MediaType != existing.MediaType || envelope.FileName != existing.FileName ||
+		item.publication.sourcePath != existing.ArtifactRevision.SourcePath ||
 		int64(snapshot.UncompressedSize) != existing.UncompressedSize {
 		return false, nil
 	}
-	row, err := loadArtifactRevision(ctx, c.q, c.caller.UserID, &leapmuxv1.ArtifactRef{
-		ArtifactId: existing.ArtifactFamily.ID, RevisionId: existing.ArtifactRevision.ID,
+	existingProv := artifactProvenanceFromColumns(artifactProvenanceColumns{
+		captureKind:      existing.CaptureKind,
+		browserTabID:     existing.BrowserTabID,
+		pageID:           existing.PageID,
+		sanitizedURL:     existing.SanitizedUrl,
+		pageTitle:        existing.PageTitle,
+		viewportWidth:    existing.ViewportWidth,
+		viewportHeight:   existing.ViewportHeight,
+		elementLabel:     existing.ElementLabel,
+		capturedAtUnixMs: existing.CapturedAtUnixMs,
+		imageWidth:       existing.ImageWidth,
+		imageHeight:      existing.ImageHeight,
 	})
-	if err != nil {
-		return false, err
+	if !proto.Equal(existingProv, item.publication.provenance) {
+		return false, nil
 	}
-	stored := row.ArtifactSnapshot
+	stored, err := c.q.GetArtifactSnapshotSource(ctx, existing.ArtifactRevision.SnapshotID)
+	if err != nil {
+		return false, artifactNotFoundOrErr(err)
+	}
 	if stored.ContentCompression == snapshot.Compression && bytes.Equal(stored.Source, snapshot.Source) {
 		return true, nil
 	}
 	// Another version of the encoder can store the same content in other bytes.
-	current, err := decodeArtifactSnapshot(stored)
+	current, err := artifact.DecodeSnapshot(artifact.Snapshot{
+		Source: stored.Source, Compression: stored.ContentCompression, UncompressedSize: int(stored.UncompressedSize),
+	})
 	if err != nil {
 		return false, err
 	}
@@ -1135,7 +1182,7 @@ func (c *artifactGroupChange) adoptArtifact(ctx context.Context, item *preparedG
 		return errArtifactPrecondition
 	}
 	c.created++
-	c.changed = true
+	c.markUpdated(parent.RelativePath)
 	c.adoptedRetained = c.adoptedRetained || family.RetainedInLibrary == 1
 	c.itemArtifacts = append(c.itemArtifacts, family.ID)
 	c.changedArtifacts = append(c.changedArtifacts, family.ID)
@@ -1179,7 +1226,7 @@ func (c *artifactGroupChange) prune(ctx context.Context) error {
 			return err
 		}
 		delete(c.artifacts, itemPath)
-		c.changed = true
+		c.markUpdated(parentGroupPath(itemPath))
 		c.changedArtifacts = append(c.changedArtifacts, row.ArtifactFamily.ID)
 	}
 	return c.pruneSubgroups(ctx, hiddenAt)
@@ -1223,7 +1270,7 @@ func (c *artifactGroupChange) pruneSubgroups(ctx context.Context, hiddenAt sqlti
 			}
 		}
 		delete(c.groups, groupPath)
-		c.changed = true
+		c.markUpdated(parentGroupPath(groupPath))
 	}
 	return nil
 }

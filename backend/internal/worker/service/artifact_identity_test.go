@@ -365,8 +365,8 @@ func TestArtifactOwnerFilteredReadsRefuseZeroOwner(t *testing.T) {
 			_, err := batchArtifactOrigins(ctx, q, owner, []string{ref.GetRevisionId()}, address.GetSource(), true)
 			return err
 		},
-		"checkArtifactViewerWorkspace": func(owner userid.UserID) error {
-			return checkArtifactViewerWorkspace(ctx, q, owner, address)
+		"authorizeArtifactSource": func(owner userid.UserID) error {
+			return authorizeArtifactSource(ctx, q, owner, address.GetRef(), address.GetSource(), true)
 		},
 		"loadLinkCandidateOccurrence": func(owner userid.UserID) error {
 			_, _, err := loadLinkCandidateOccurrence(ctx, q, owner, &leapmuxv1.LinkArtifactRevisionRequest{

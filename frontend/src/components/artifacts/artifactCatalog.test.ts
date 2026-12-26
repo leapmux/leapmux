@@ -22,6 +22,7 @@ import {
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import * as clipboard from '~/lib/clipboard'
 import { tabKey } from '~/stores/tab.helpers'
 import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, inRoot, settle } from '~/test-support/async'
@@ -29,6 +30,7 @@ import {
   artifactEntryKey,
   catalogItemDetails,
   compareIsoTimestamps,
+  copyCatalogEntryLink,
   createArtifactCatalogController,
   createOpenArtifactTabsIndex,
   createWorkspaceArtifactsPresence,
@@ -1265,6 +1267,44 @@ describe('artifact groups in the catalog', () => {
     await hideCatalogEntries('w-1', [rows[1]!])
     expect(notice.mock.lastCall![0].title).toBe('Hidden "g1"')
     stop()
+  })
+
+  it('invalidates rootGroupId when hiding a grouped artifact and skips empty IDs', async () => {
+    const hideArtifact = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
+    const hideGroup = vi.spyOn(workerArtifact, 'hideArtifactGroup').mockResolvedValue(create(HideArtifactGroupResponseSchema))
+    vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    const rootChanged = vi.fn()
+    const stop = onArtifactHistoryChange('w-1', { groupId: 'g-root' }, rootChanged)
+    const grouped = create(ArtifactSummarySchema, {
+      ...makeSummary('a-grouped', 'Grouped Leaf'),
+      rootGroupId: 'g-root',
+    })
+    await hideCatalogEntries('w-1', [
+      { kind: 'artifact', summary: grouped },
+      { kind: 'artifact', summary: makeSummary('', 'Missing ID') },
+      { kind: 'group', group: group('').item.value, matchingNodes: [], matchingNodesTruncated: false },
+    ])
+    expect(hideArtifact).toHaveBeenCalledExactlyOnceWith('w-1', { artifactId: 'a-grouped' })
+    expect(hideGroup).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(rootChanged).toHaveBeenCalledOnce())
+    stop()
+  })
+
+  it('does not copy a link for a group with an empty groupId', async () => {
+    const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    await copyCatalogEntryLink(
+      {
+        kind: 'group',
+        workerId: 'w-1',
+        workerName: 'Laptop',
+        group: group('').item.value,
+        matchingNodes: [],
+        matchingNodesTruncated: false,
+      },
+      'ws-1',
+      'https://hub.example',
+    )
+    expect(copySpy).not.toHaveBeenCalled()
   })
 })
 

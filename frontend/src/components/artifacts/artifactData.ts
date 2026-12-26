@@ -239,9 +239,12 @@ export async function readArtifactThumbnail(workerId: string, address: ArtifactA
   const key = artifactBodyCacheKey(workerId, address, ArtifactRepresentation.THUMBNAIL)
   if (key)
     thumbnailCache.set(key, body)
-  // The Worker returned the original file, so an artifact view needs no second read.
-  if (body.representation === ArtifactRepresentation.SOURCE)
+  // The Worker returned the original file, so an artifact view (which requests
+  // PREVIEW or SOURCE) needs no second read.
+  if (body.representation === ArtifactRepresentation.SOURCE) {
     storeCachedArtifactBody(workerId, address, ArtifactRepresentation.SOURCE, body)
+    storeCachedArtifactBody(workerId, address, ArtifactRepresentation.PREVIEW, body)
+  }
   return body
 }
 

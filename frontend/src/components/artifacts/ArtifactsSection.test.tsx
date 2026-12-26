@@ -1338,4 +1338,40 @@ describe('ArtifactsSection', () => {
     expect(await screen.findByRole('menuitem', { name: 'Download' })).toBeVisible()
     expect(onOpenArtifact).not.toHaveBeenCalled()
   })
+
+  it('pins an out-of-page artifact group when locateArtifact is called with kind group', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => {
+      if (request.groupIds?.includes('deep-group')) {
+        return artifactListPage({
+          entries: [{
+            item: {
+              case: 'group',
+              value: create(ArtifactGroupSummarySchema, {
+                groupId: 'deep-group',
+                rootGroupId: 'deep-group',
+                title: 'Pinned Group',
+                itemCount: 2,
+                updatedAt: '2026-01-01T00:00:00Z',
+              }),
+            },
+          }],
+        })
+      }
+      return artifactListPage()
+    })
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workspaceId="ws"
+        workers={[{ workerId: 'A' }]}
+        ref={value => handle = value}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('A', 'deep-group', 'group')
+    expect(await screen.findByText('Pinned Group')).toBeInTheDocument()
+    expect(list.mock.calls.some(([, req]) => req.includeGroups === true && req.groupIds?.includes('deep-group'))).toBe(true)
+    expect(scroll).toHaveBeenCalled()
+  })
 })

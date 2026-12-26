@@ -1,4 +1,5 @@
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind, UsageViewMode } from './tab.types'
+import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { AgentActivityState, AgentGoalSnapshot, AgentStartupPrompt, AvailableOptionGroup, BackgroundTaskStatus, PermissionPreset, PermissionPresetKind, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -313,6 +314,12 @@ export interface UsageMeta {
   usageModeTarget?: UsageModeRequest | null | undefined
 }
 
+export interface ArtifactGroupLeafTarget {
+  selection: ArtifactGroupLeafSelection
+  /** Distinguishes two requests for the same artifact, such as two clicks on one thumbnail. */
+  nonce: number
+}
+
 /**
  * Everything about a tab the CRDT does not carry. The intersection is what
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
@@ -321,6 +328,12 @@ export interface UsageMeta {
 export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & {
   artifactAddress?: ArtifactAddress | undefined
   artifactGroupAddress?: ArtifactGroupAddress | undefined
+  /**
+   * Client-local pending leaf selection target with a monotonic nonce (`null` clears).
+   * Read directly from metadata by `TileRenderer` (never by `tabView.assemble`)
+   * so updating it does not re-run the O(all-tabs) join or remount `ArtifactGroupTabView`.
+   */
+  artifactGroupLeafTarget?: ArtifactGroupLeafTarget | null | undefined
   artifactViewMode?: ArtifactViewMode | undefined
   artifactOriginAgentId?: string | undefined
   artifactRevisionOrdinal?: bigint | undefined

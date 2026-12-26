@@ -74,16 +74,31 @@ class ControllableIntersectionObserver {
   }
 }
 
+let savedOriginalObserver: { hadOwn: boolean, descriptor: PropertyDescriptor | undefined } | undefined
+
 /** Replace the global with the stub, and forget every previous observation. */
 export function installControllableIntersectionObserver() {
   observers = []
+  if (savedOriginalObserver === undefined) {
+    savedOriginalObserver = {
+      hadOwn: Object.hasOwn(globalThis, 'IntersectionObserver'),
+      descriptor: Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver'),
+    }
+  }
   globalThis.IntersectionObserver = ControllableIntersectionObserver as unknown as typeof IntersectionObserver
 }
 
-/** Remove the stub, so the next file sees the environment it expects. */
+/** Restore the global to what it held before the stub was installed. */
 export function removeControllableIntersectionObserver() {
   observers = []
-  Reflect.deleteProperty(globalThis, 'IntersectionObserver')
+  if (savedOriginalObserver === undefined)
+    return
+  const original = savedOriginalObserver
+  savedOriginalObserver = undefined
+  if (original.hadOwn && original.descriptor)
+    Object.defineProperty(globalThis, 'IntersectionObserver', original.descriptor)
+  else
+    Reflect.deleteProperty(globalThis, 'IntersectionObserver')
 }
 
 /** How many elements are under observation right now. */

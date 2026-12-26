@@ -78,6 +78,34 @@ func (r catalogRow) before(other catalogRow) bool {
 	return a.id > b.id
 }
 
+// queryArtifactFamilies runs the matching family listing query for the caller's
+// archive visibility and top-level scope.
+func queryArtifactFamilies(ctx context.Context, q *db.Queries, ownerID string, filter parsedArtifactFilter, topLevelOnly bool, position artifactListPosition, pageSize int64) ([]db.ListArtifactFamiliesRow, error) {
+	if filter.excludeArchived == 1 {
+		raw, err := q.ListActiveArtifactFamilies(ctx, filter.listActiveParams(ownerID, topLevelOnly, position, pageSize))
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]db.ListArtifactFamiliesRow, len(raw))
+		for i, r := range raw {
+			rows[i] = db.ListArtifactFamiliesRow(r)
+		}
+		return rows, nil
+	}
+	if topLevelOnly {
+		raw, err := q.ListTopLevelArtifactFamilies(ctx, filter.listTopLevelParams(ownerID, position, pageSize))
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]db.ListArtifactFamiliesRow, len(raw))
+		for i, r := range raw {
+			rows[i] = db.ListArtifactFamiliesRow(r)
+		}
+		return rows, nil
+	}
+	return q.ListArtifactFamilies(ctx, filter.listParams(ownerID, position, pageSize))
+}
+
 // scanArtifactFamilies returns up to need families after a position. SQLite folds
 // ASCII letters only, so Go filters a query with other letters across several reads.
 func scanArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, topLevelOnly bool, position artifactListPosition, need int) ([]db.ListArtifactFamiliesRow, error) {
@@ -85,22 +113,19 @@ func scanArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserI
 	if !ok {
 		return nil, errArtifactAccess
 	}
-	params := filter.listParams(ownerID, position, int64(need))
-	if topLevelOnly {
-		params.TopLevelOnly = 1
-	}
 	if !filter.unicodeFilterInGo {
-		return q.ListArtifactFamilies(ctx, params)
+		return queryArtifactFamilies(ctx, q, ownerID, filter, topLevelOnly, position, int64(need))
 	}
-	params.PageSize = catalogScanBatch
+	direct := filter.excludeArchived == 0
 	var rows []db.ListArtifactFamiliesRow
+	cursor := position
 	for {
-		batch, err := q.ListArtifactFamilies(ctx, params)
+		batch, err := queryArtifactFamilies(ctx, q, ownerID, filter, topLevelOnly, cursor, catalogScanBatch)
 		if err != nil {
 			return nil, err
 		}
 		for _, candidate := range batch {
-			if matchesArtifactQuery(candidate, filter.queryLower, filter.excludeArchived == 1) {
+			if matchesArtifactQuery(candidate, filter.queryLower, !direct) {
 				rows = append(rows, candidate)
 				if len(rows) >= need {
 					return rows, nil
@@ -111,21 +136,20 @@ func scanArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserI
 			return rows, nil
 		}
 		last := batch[len(batch)-1]
-		params.HasCursor = 1
-		params.CursorCreatedAt = last.ArtifactFamily.LatestRevisionCreatedAt
-		params.CursorArtifactID = last.ArtifactFamily.ID
+		cursor = artifactListPosition{set: true, at: artifactRowPositionTime(last, direct), rank: catalogRankArtifact, id: last.ArtifactFamily.ID}
 	}
 }
 
 // scanArtifactGroups returns up to need root groups after a position. SQL applies
-// the scope. Go applies the content filter, because it needs the visible tree.
+// the scope and ASCII content filters to skip non-matching trees, and Go verifies
+// the exact visible tree match (and handles Unicode case folding).
 func scanArtifactGroups(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, view artifactGroupView, position artifactListPosition, need int) ([]catalogRow, error) {
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {
 		return nil, errArtifactAccess
 	}
 	batchSize := need
-	if filter.filtersContent() {
+	if filter.unicodeFilterInGo {
 		batchSize = catalogScanBatch
 	}
 	params := db.ListRootArtifactGroupsParams{
@@ -134,6 +158,8 @@ func scanArtifactGroups(ctx context.Context, q *db.Queries, owner userid.UserID,
 		FilterArtifactIds: filter.filterArtifactIDs, FilterGroupIds: filter.filterGroupIDs,
 		AgentIdsJson: filter.agentIDsJSON, WorkingDirsJson: filter.workingDirsJSON,
 		ArtifactIdsJson: filter.artifactIDsJSON, GroupIdsJson: filter.groupIDsJSON,
+		FilterKinds: filter.filterKinds, KindsJson: filter.kindsJSON,
+		SourcePath: filter.sourcePath, QueryLower: filter.sqlQueryLower,
 		HasCursor: position.hasCursor(), CursorUpdatedAt: position.at, CursorGroupID: position.idFor(catalogRankGroup),
 		PageSize: int64(batchSize),
 	}
@@ -172,7 +198,8 @@ func scanArtifactGroups(ctx context.Context, q *db.Queries, owner userid.UserID,
 			return rows, nil
 		}
 		last := groups[len(groups)-1]
-		params.HasCursor, params.CursorUpdatedAt, params.CursorGroupID = 1, last.UpdatedAt, last.ID
+		batchSize = min(batchSize*2, catalogScanBatch)
+		params.HasCursor, params.CursorUpdatedAt, params.CursorGroupID, params.PageSize = 1, last.UpdatedAt, last.ID, int64(batchSize)
 	}
 }
 
@@ -240,14 +267,19 @@ func baseName(groupPath string) string {
 }
 
 // listArtifactCatalog lists standalone artifacts and root groups together. An
-// artifact inside a group appears only below its group.
-func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, position artifactListPosition, limit int, budget int64) (*leapmuxv1.ListArtifactsResponse, error) {
+// artifact inside a group appears only below its group. When groupsOnly is true,
+// standalone artifacts are omitted.
+func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, position artifactListPosition, limit int, budget int64, groupsOnly bool) (*leapmuxv1.ListArtifactsResponse, error) {
 	view := artifactGroupView{direct: filter.excludeArchived == 0, includeHidden: filter.includeHidden == 1}
 	// Read one row more than the page of each rank. The merge then knows whether
 	// another page follows.
-	families, err := scanArtifactFamilies(ctx, q, owner, filter, true, position, limit+1)
-	if err != nil {
-		return nil, err
+	var families []db.ListArtifactFamiliesRow
+	if !groupsOnly {
+		var err error
+		families, err = scanArtifactFamilies(ctx, q, owner, filter, true, position, limit+1)
+		if err != nil {
+			return nil, err
+		}
 	}
 	rows, err := scanArtifactGroups(ctx, q, owner, filter, view, position, limit+1)
 	if err != nil {
@@ -256,7 +288,7 @@ func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owne
 	for i := range families {
 		family := families[i].ArtifactFamily
 		rows = append(rows, catalogRow{
-			position: artifactListPosition{set: true, at: family.LatestRevisionCreatedAt, rank: catalogRankArtifact, id: family.ID},
+			position: artifactListPosition{set: true, at: artifactRowPositionTime(families[i], view.direct), rank: catalogRankArtifact, id: family.ID},
 			artifact: &families[i],
 		})
 	}
@@ -264,7 +296,10 @@ func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owne
 		if a.before(b) {
 			return -1
 		}
-		return 1
+		if b.before(a) {
+			return 1
+		}
+		return 0
 	})
 	page := rows[:min(len(rows), limit)]
 	presenter, err := newCatalogPresenter(ctx, q, owner, view, page)
@@ -347,7 +382,7 @@ func (p *catalogPresenter) entry(row catalogRow, fits func(*leapmuxv1.ArtifactCa
 	entry.MatchingNodes = p.groups.children(row.matches, depth)
 	if first && !fits(entry) {
 		entry.MatchingNodesTruncated = true
-		p.groups.fitNodes(row.matches, depth, &entry.MatchingNodes, func() bool { return fits(entry) })
+		p.groups.fitNodes(row.matches, depth, &entry.MatchingNodes, func() bool { return fits(entry) }, nil)
 	}
 	return entry
 }

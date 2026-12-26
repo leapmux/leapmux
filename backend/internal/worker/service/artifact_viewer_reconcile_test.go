@@ -95,7 +95,7 @@ func TestArtifactViewerReconcileClosesEachViewerAsItsStoredType(t *testing.T) {
 			openGroupViewer(tabID, library), &leapmuxv1.RegisterTabPayloadResponse{})
 	}
 	pinArtifactForTest(t, f.svc, f.dispatcher, f.direct, "leaf-closed", &leapmuxv1.ArtifactAddress{
-		Ref: published.GetItems()[0].GetRevision().GetRef(), Source: artifactLibrarySource(),
+		Ref: published.GetItems()[0].GetView().GetRevision().GetRef(), Source: artifactLibrarySource(),
 	})
 	statusKeys := map[string]ownedTabKey{}
 	for tabID, kind := range map[string]leapmuxv1.TabType{

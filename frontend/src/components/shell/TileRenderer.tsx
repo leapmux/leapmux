@@ -2262,6 +2262,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           workspaceArchived={isActiveWorkspaceArchived()}
                           address={address()}
                           visible={visible()}
+                          leafTarget={metadata.get(groupTabId)?.artifactGroupLeafTarget}
+                          onLeafTargetConsumed={(nonce) => {
+                            if (metadata.get(groupTabId)?.artifactGroupLeafTarget?.nonce === nonce)
+                              metadata.patch(groupTabId, { artifactGroupLeafTarget: null })
+                          }}
                           onGroupMeta={meta => metadata.patch(groupTabId, {
                             title: meta.title,
                             artifactOriginAgentId: meta.originAgentId,

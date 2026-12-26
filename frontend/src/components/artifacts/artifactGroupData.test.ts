@@ -2,11 +2,13 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArtifactGroupNodeSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { ArtifactKind, GetArtifactGroupArchiveResponseSchema, GetArtifactGroupTreeResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
 import * as fileDownload from '~/lib/fileDownload'
+import { deferred } from '~/test-support/async'
 import {
   artifactGroupAddress,
   ArtifactGroupChangedError,
@@ -16,10 +18,11 @@ import {
   groupCountsLabel,
   groupEntryName,
   isUnloadedFolder,
-  losesDirectChildren,
+  MAX_ARTIFACT_GROUP_ARCHIVE_BYTES,
   readArtifactGroupArchive,
   readArtifactGroupTree,
 } from './artifactGroupData'
+import { createGroupArchiveDownload } from './createGroupArchiveDownload'
 
 const address = artifactGroupAddress('g1', { case: 'library', value: true })
 const aborted = () => new ChannelError('rpc', 'the group changed', { code: Code.Aborted })
@@ -111,14 +114,13 @@ describe('the parts of a shortened tree', () => {
     expect(artifactGroupLeaves(nodes).map(node => node.relativePath)).toEqual(['loaded/a.md', 'b.md'])
   })
 
-  it.each([
-    ['holds every direct child', { group: { itemCount: 3, subgroupCount: 2 }, nodes: [leaf('a.md'), folder('b', 2, 1)], truncated: true }, false],
-    ['misses an artifact', { group: { itemCount: 4, subgroupCount: 2 }, nodes: [leaf('a.md'), folder('b', 2, 1)], truncated: true }, true],
-    ['misses an empty subgroup', { group: { itemCount: 3, subgroupCount: 3 }, nodes: [leaf('a.md'), folder('b', 2, 1)], truncated: true }, true],
-    ['is not shortened', { group: { itemCount: 9, subgroupCount: 9 }, nodes: [], truncated: false }, false],
-    ['has no group', { nodes: [], truncated: true }, false],
-  ])('tells whether a reply lost a direct child when it %s', (_, reply, expected) => {
-    expect(losesDirectChildren(treeReply(reply))).toBe(expected)
+  it('reports whether the reply truncated direct children', async () => {
+    vi.spyOn(workerArtifact, 'getArtifactGroupTree').mockResolvedValueOnce(
+      treeReply({ group: { groupId: 'g1' }, nodes: [leaf('a.md')], truncated: true, directChildrenTruncated: true }),
+    )
+    const tree = await readArtifactGroupTree('w1', address)
+    expect(tree.truncated).toBe(true)
+    expect(tree.directChildrenTruncated).toBe(true)
   })
 })
 
@@ -157,6 +159,14 @@ describe('readArtifactGroupArchive', () => {
   })
 
   it.each([
+    ['zero total size', archiveReply([1], 0)],
+    ['total size past cap', archiveReply([1], MAX_ARTIFACT_GROUP_ARCHIVE_BYTES + 1)],
+  ])('refuses a first chunk with %s', async (_, first) => {
+    vi.spyOn(workerArtifact, 'getArtifactGroupArchive').mockResolvedValueOnce(first)
+    await expect(readArtifactGroupArchive('w1', address)).rejects.toThrow('Worker returned an invalid archive range')
+  })
+
+  it.each([
     ['another archive', archiveReply([3], 3, 'etag-2')],
     ['another size', archiveReply([3], 4)],
     ['no progress', archiveReply([])],
@@ -180,5 +190,50 @@ describe('downloadArtifactGroupArchive', () => {
     const save = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(undefined as never)
     await expect(downloadArtifactGroupArchive('w1', address)).rejects.toThrow('offline')
     expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe('createGroupArchiveDownload', () => {
+  it('aborts an in-flight download and clears error state when the target changes', async () => {
+    const pending = deferred<ReturnType<typeof archiveReply>>()
+    const read = vi.spyOn(workerArtifact, 'getArtifactGroupArchive')
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('offline'))
+    const save = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(undefined as never)
+    const [workerId, setWorkerId] = createSignal<string | undefined>('w1')
+    const [target, setTarget] = createSignal(address)
+
+    let dispose!: () => void
+    let action!: ReturnType<typeof createGroupArchiveDownload>
+    createRoot((d) => {
+      dispose = d
+      action = createGroupArchiveDownload({ workerId, address: target })
+    })
+    try {
+      const firstRun = action.download()
+      expect(action.downloading()).toBe(true)
+      const firstSignal = read.mock.calls[0]![2]?.signal
+      expect(firstSignal?.aborted).toBe(false)
+
+      setTarget(artifactGroupAddress('g2', { case: 'library', value: true }))
+      await Promise.resolve()
+      expect(firstSignal?.aborted).toBe(true)
+      expect(action.downloading()).toBe(false)
+      expect(action.error()).toBe('')
+
+      pending.resolve(archiveReply([1, 2, 3]))
+      await firstRun
+      expect(save).not.toHaveBeenCalled()
+
+      await action.download()
+      expect(action.error()).toBe('The archive download failed. Try again.')
+
+      setWorkerId('w2')
+      await Promise.resolve()
+      expect(action.error()).toBe('')
+    }
+    finally {
+      dispose()
+    }
   })
 })

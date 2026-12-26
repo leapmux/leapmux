@@ -306,6 +306,7 @@ describe('readArtifactThumbnail', () => {
     const body = await readArtifactThumbnail('worker-1', address, signal())
     expect(body.contentMediaType).toBe('image/png')
     expect(peekCachedArtifactBody('worker-1', address, ArtifactRepresentation.SOURCE)).toBe(body)
+    expect(peekCachedArtifactBody('worker-1', address, ArtifactRepresentation.PREVIEW)).toBe(body)
   })
 
   it.each([

@@ -174,9 +174,7 @@ func artifactProvenanceFromColumns(cols artifactProvenanceColumns) *leapmuxv1.Ar
 	}
 }
 
-// artifactMessageView describes a revision that a chat message shows. direct tells
-// that the caller is the owner, who can see the work of an archived workspace.
-func artifactMessageView(row db.GetArtifactRevisionMetadataRow, direct bool, agentID, messageID string, seq int64) *leapmuxv1.ArtifactRevisionView {
+func artifactMetadataRevision(row db.GetArtifactRevisionMetadataRow, direct bool) *leapmuxv1.ArtifactRevision {
 	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
 		captureKind:      row.CaptureKind,
 		browserTabID:     row.BrowserTabID,
@@ -190,36 +188,47 @@ func artifactMessageView(row db.GetArtifactRevisionMetadataRow, direct bool, age
 		imageWidth:       row.ImageWidth,
 		imageHeight:      row.ImageHeight,
 	})
+	return revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
+		row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
+		visibleFamilyWorkingDir(direct, row.ArtifactFamily.WorkingDir), prov)
+}
+
+func artifactRevisionFromGetRow(row db.GetArtifactRevisionRow, direct bool) *leapmuxv1.ArtifactRevision {
+	snapshot := row.ArtifactSnapshot
+	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+		captureKind:      row.CaptureKind,
+		browserTabID:     row.BrowserTabID,
+		pageID:           row.PageID,
+		sanitizedURL:     row.SanitizedUrl,
+		pageTitle:        row.PageTitle,
+		viewportWidth:    row.ViewportWidth,
+		viewportHeight:   row.ViewportHeight,
+		elementLabel:     row.ElementLabel,
+		capturedAtUnixMs: row.CapturedAtUnixMs,
+		imageWidth:       row.ImageWidth,
+		imageHeight:      row.ImageHeight,
+	})
+	return revisionMeta(row.ArtifactRevision, snapshot.Kind, snapshot.SchemaVersion,
+		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
+		visibleFamilyWorkingDir(direct, row.ArtifactFamily.WorkingDir), prov)
+}
+
+// artifactMessageView describes a revision that a chat message shows. direct tells
+// that the caller is the owner, who can see the work of an archived workspace.
+func artifactMessageView(row db.GetArtifactRevisionMetadataRow, direct bool, agentID, messageID string, seq int64) *leapmuxv1.ArtifactRevisionView {
 	return &leapmuxv1.ArtifactRevisionView{
-		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
-			visibleFamilyWorkingDir(direct, row.ArtifactFamily.WorkingDir), prov),
-		Source: artifactMessageSource(messageID),
-		Origin: &leapmuxv1.ArtifactOrigin{AgentId: agentID, MessageId: messageID, MessageSeq: seq},
+		Revision: artifactMetadataRevision(row, direct),
+		Source:   artifactMessageSource(messageID),
+		Origin:   &leapmuxv1.ArtifactOrigin{AgentId: agentID, MessageId: messageID, MessageSeq: seq},
 	}
 }
 
 // artifactLibraryView describes a revision that no chat message shows. direct has the
 // same meaning as in artifactMessageView.
 func artifactLibraryView(row db.GetArtifactRevisionMetadataRow, direct bool) *leapmuxv1.ArtifactRevisionView {
-	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
-	})
 	return &leapmuxv1.ArtifactRevisionView{
-		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
-			visibleFamilyWorkingDir(direct, row.ArtifactFamily.WorkingDir), prov),
-		Source: artifactLibrarySource(),
+		Revision: artifactMetadataRevision(row, direct),
+		Source:   artifactLibrarySource(),
 	}
 }
 
@@ -272,8 +281,9 @@ func batchArtifactOrigins(
 		return nil, nil
 	}
 	rows, err := q.ListArtifactRevisionOrigins(ctx, db.ListArtifactRevisionOriginsParams{
-		OwnerUserID: ownerID,
-		RevisionIds: revisionIDs,
+		OwnerUserID:     ownerID,
+		RevisionIds:     revisionIDs,
+		ExcludeArchived: artifactGroupView{direct: direct}.excludeArchived(),
 	})
 	if err != nil {
 		return nil, err
@@ -401,23 +411,7 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	snapshot := row.ArtifactSnapshot
-	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
-	})
-	meta := revisionMeta(row.ArtifactRevision, snapshot.Kind, snapshot.SchemaVersion,
-		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID,
-		visibleFamilyWorkingDir(isDirectArtifactCaller(caller), row.ArtifactFamily.WorkingDir), prov)
+	meta := artifactRevisionFromGetRow(row, isDirectArtifactCaller(caller))
 	response := &leapmuxv1.GetArtifactResponse{
 		View: &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: address.GetSource(), Origin: origin},
 	}
@@ -815,12 +809,71 @@ func (f parsedArtifactFilter) listParams(owner string, position artifactListPosi
 		AgentIdsJson:      f.agentIDsJSON,
 		WorkingDirsJson:   f.workingDirsJSON,
 		ArtifactIdsJson:   f.artifactIDsJSON,
-		ExcludeArchived:   f.excludeArchived,
+		GroupIdsJson:      f.groupIDsJSON,
 		HasCursor:         position.hasCursor(),
 		CursorCreatedAt:   position.at,
 		CursorArtifactID:  position.idFor(catalogRankArtifact),
 		PageSize:          pageSize,
 	}
+}
+
+func (f parsedArtifactFilter) listTopLevelParams(owner string, position artifactListPosition, pageSize int64) db.ListTopLevelArtifactFamiliesParams {
+	return db.ListTopLevelArtifactFamiliesParams{
+		OwnerUserID:       owner,
+		IncludeHidden:     f.includeHidden,
+		SourcePath:        f.sourcePath,
+		FilterKinds:       f.filterKinds,
+		KindsJson:         f.kindsJSON,
+		QueryLower:        f.sqlQueryLower,
+		EnforceScope:      f.enforceScope,
+		FilterAgents:      f.filterAgents,
+		FilterWorkingDirs: f.filterWorkingDirs,
+		FilterArtifactIds: f.filterArtifactIDs,
+		FilterGroupIds:    f.filterGroupIDs,
+		AgentIdsJson:      f.agentIDsJSON,
+		WorkingDirsJson:   f.workingDirsJSON,
+		ArtifactIdsJson:   f.artifactIDsJSON,
+		HasCursor:         position.hasCursor(),
+		CursorCreatedAt:   position.at,
+		CursorArtifactID:  position.idFor(catalogRankArtifact),
+		PageSize:          pageSize,
+	}
+}
+
+func (f parsedArtifactFilter) listActiveParams(owner string, topLevelOnly bool, position artifactListPosition, pageSize int64) db.ListActiveArtifactFamiliesParams {
+	var topLevel int64
+	if topLevelOnly {
+		topLevel = 1
+	}
+	return db.ListActiveArtifactFamiliesParams{
+		OwnerUserID:       owner,
+		TopLevelOnly:      topLevel,
+		IncludeHidden:     f.includeHidden,
+		SourcePath:        f.sourcePath,
+		FilterKinds:       f.filterKinds,
+		KindsJson:         f.kindsJSON,
+		QueryLower:        f.sqlQueryLower,
+		EnforceScope:      f.enforceScope,
+		FilterAgents:      f.filterAgents,
+		FilterWorkingDirs: f.filterWorkingDirs,
+		FilterArtifactIds: f.filterArtifactIDs,
+		FilterGroupIds:    f.filterGroupIDs,
+		AgentIdsJson:      f.agentIDsJSON,
+		WorkingDirsJson:   f.workingDirsJSON,
+		ArtifactIdsJson:   f.artifactIDsJSON,
+		GroupIdsJson:      f.groupIDsJSON,
+		HasCursor:         position.hasCursor(),
+		CursorCreatedAt:   position.at,
+		CursorArtifactID:  position.idFor(catalogRankArtifact),
+		PageSize:          pageSize,
+	}
+}
+
+func artifactRowPositionTime(row db.ListArtifactFamiliesRow, direct bool) sqltime.SQLiteTime {
+	if direct {
+		return row.ArtifactFamily.LatestRevisionCreatedAt
+	}
+	return row.ArtifactRevision.CreatedAt
 }
 
 // artifactSummary describes one family by the revision in the row. For a caller
@@ -849,7 +902,7 @@ func artifactSummary(row db.ListArtifactFamiliesRow, direct bool, source *leapmu
 			Source: source,
 			Origin: origin,
 		},
-		RevisionCount:     uint64(row.ArtifactFamily.RevisionCount),
+		RevisionCount:     uint64(row.VisibleRevisionCount),
 		AuthorAgentId:     row.ArtifactFamily.AuthorAgentID,
 		AuthorTerminalId:  row.ArtifactFamily.AuthorTerminalID,
 		SourcePath:        row.ArtifactFamily.SourcePath,
@@ -900,8 +953,8 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		}
 	}
 	budget := svc.payloadBudget(sender)
-	if req.GetIncludeGroups() {
-		response, err := svc.listArtifactCatalog(ctx, q, caller.UserID, filter, position, int(limit), budget)
+	if req.GetIncludeGroups() || req.GetGroupsOnly() {
+		response, err := svc.listArtifactCatalog(ctx, q, caller.UserID, filter, position, int(limit), budget, req.GetGroupsOnly())
 		if err != nil {
 			return nil, err
 		}
@@ -940,7 +993,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 			return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact listing"}
 		}
 		response.NextCursor = encodeArtifactListCursor(artifactListPosition{
-			at: lastEmitted.ArtifactFamily.LatestRevisionCreatedAt, rank: catalogRankArtifact, id: lastEmitted.ArtifactFamily.ID,
+			at: artifactRowPositionTime(*lastEmitted, direct), rank: catalogRankArtifact, id: lastEmitted.ArtifactFamily.ID,
 		})
 	}
 	if err := tx.Commit(); err != nil {

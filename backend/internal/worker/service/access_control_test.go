@@ -405,7 +405,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.GetArtifactGroupArchiveRequest{Address: &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: "group-1"}, Source: artifactGroupLibrarySource()}}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, func() proto.Message {
-			return &leapmuxv1.UpdateArtifactGroupRequest{GroupId: "group-1", Title: "Renamed"}
+			return &leapmuxv1.UpdateArtifactGroupRequest{GroupId: "group-1", Title: new("Renamed")}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, func() proto.Message {
 			return &leapmuxv1.HideArtifactGroupRequest{GroupId: "group-1"}

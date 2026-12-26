@@ -18,7 +18,6 @@ import { create } from '@bufbuild/protobuf'
 import { batch, onCleanup } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
-import { clearGroupLeafSelection, requestGroupLeafSelection } from '~/components/artifacts/artifactGroupSelection'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -154,12 +153,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
   let fileNavNonce = 0
   let usageModeNonce = 0
+  let groupLeafNonce = 0
   const pendingRevisionSwitches = new Map<string, PendingRevisionSwitch>()
   const pendingArtifactCreates = new Set<PendingArtifactCreate>()
   const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
-  /** The artifact that a group tab shows first, by the key of its open, until the tab has an ID. */
-  const groupLeafSelections = new Map<string, ArtifactGroupLeafSelection>()
-  onCleanup(onStorageAccountChange(() => groupLeafSelections.clear()))
+  onCleanup(onStorageAccountChange(() => payloadOpenPatches.clear()))
   const pendingPayloadOpens = new Map<string, {
     attempt: PendingPayloadAttempt
     observers: PayloadOpenObserver[]
@@ -194,15 +192,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       metadata.patch(tabId, patch)
   }
 
-  /** Hand the newest selection of an open to its committed tab, or withdraw an older one. */
-  const promoteGroupLeafSelection = (key: string, tabId: string) => {
-    const leaf = groupLeafSelections.get(key)
-    groupLeafSelections.delete(key)
-    if (leaf)
-      requestGroupLeafSelection(tabId, leaf)
-    else
-      clearGroupLeafSelection(tabId)
-  }
+  const groupLeafTargetPatch = (selection: ArtifactGroupLeafSelection | undefined): Partial<TabMetadata> => ({
+    artifactGroupLeafTarget: selection
+      ? { selection, nonce: ++groupLeafNonce }
+      : null,
+  })
 
   // Repeated pending clicks share one attempt. Unknown results remain retryable
   // in the AppShell coordinator with the original request and placement, while
@@ -225,8 +219,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     explicitFile?: PayloadTabCreation['explicitFile']
     observer?: PayloadOpenObserver | undefined
     presentation?: MessageInitShape<typeof TabPresentationSchema>
-    /** The artifact that a new group tab shows first. */
-    groupLeafSelection?: ArtifactGroupLeafSelection | undefined
     origin?: { workspaceId: string, tileId: string } | PayloadOpenOrigin | undefined
   }) => {
     const workspaceId = open.origin?.workspaceId ?? open.workspaceId ?? getActiveWorkspaceId() ?? ''
@@ -269,17 +261,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       open.key,
       open.draftOrigin?.id,
     ])
-    // The newest open decides. One without a selection also withdraws the selection of
-    // an earlier open, because the user then asked for the overview.
-    if (open.groupLeafSelection)
-      groupLeafSelections.set(key, open.groupLeafSelection)
-    else
-      groupLeafSelections.delete(key)
-
     const pending = pendingPayloadOpens.get(key)
     if (pending) {
-      if (open.payload.kind?.case === 'artifactGroup' && pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.())
-        promoteGroupLeafSelection(key, pending.attempt.committedTabId)
       if (open.observer)
         pending.observers.push(open.observer)
       if (open.metadataPatch && Object.keys(open.metadataPatch).length > 0) {
@@ -342,10 +325,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           observer.onParentInvalid?.(parentTabId)
       },
       onError: (error) => {
-        if (isDefinitiveTabCreationError(error)) {
+        if (isDefinitiveTabCreationError(error))
           payloadOpenPatches.delete(key)
-          groupLeafSelections.delete(key)
-        }
         let handled = false
         for (const observer of observers) {
           if (observer.onError) {
@@ -379,7 +360,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             const groupId = open.payload.kind.value.ref?.groupId
             if (groupId)
               patchCommittedArtifactGroupMetadata(metadata, publication.tab.tabId, groupId)
-            promoteGroupLeafSelection(key, publication.tab.tabId)
           }
           applyPayloadPatch(publication.tab.tabId, patch)
         }
@@ -392,10 +372,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         ? open.origin.registerPayload(request)
         : creation.registerPayload({ ...request, workspaceId }))
         .then((ok) => {
-          if (ok) {
+          if (ok)
             payloadOpenPatches.delete(key)
-            groupLeafSelections.delete(key)
-          }
           return ok
         })
         .finally(() => {
@@ -765,11 +743,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       return Promise.resolve(false)
     const existing = findArtifactGroupTab(groupId, at.workerId, at.workspaceId, at.parentTabId)
     if (existing) {
-      if (initialSelection)
-        requestGroupLeafSelection(existing.id, initialSelection)
-      else
-        clearGroupLeafSelection(existing.id)
-      focusExistingTab(existing)
+      focusExistingTab(existing, groupLeafTargetPatch(initialSelection))
       observer?.onObserved?.(existing)
       return Promise.resolve(true)
     }
@@ -791,7 +765,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       parentTabId: at.parentTabId,
       payload: artifactGroupTabPayload(address),
       label: 'Cannot open the artifact group',
-      groupLeafSelection: initialSelection,
+      metadataPatch: groupLeafTargetPatch(initialSelection),
       observer,
       origin: { workspaceId: at.workspaceId, tileId: at.tileId },
     })

@@ -689,7 +689,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		setupReadyNudge,
 		// Hard-delete agents and terminals closed longer than retention, and
 		// inputs removed from a queue longer than the queue's own retention.
-		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeThumbnailCache),
+		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches),
 		svc.StartOrphanSweepLoop(periodicCtx),
 		svc.StartUsagePruneLoop(periodicCtx),
 		svc.ModelCatalog.Start(periodicCtx),

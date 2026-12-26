@@ -264,17 +264,29 @@ func (svc *Service) changeArtifactGroup(ctx context.Context, caller channel.Call
 	return nil
 }
 
-// updateArtifactGroup replaces the title and the summary. Both values are complete,
-// so an empty summary removes the summary.
+// updateArtifactGroup updates the title and/or summary fields present on req.
+// Omitted optional fields keep their existing values; an explicit empty summary
+// clears the summary.
 func (svc *Service) updateArtifactGroup(ctx context.Context, caller channel.Caller, req *leapmuxv1.UpdateArtifactGroupRequest, _ channel.ResponseWriter) (*leapmuxv1.ArtifactGroupSummary, error) {
+	if req.Title == nil && req.Summary == nil {
+		return nil, artifactInvalid("specify title or summary to update")
+	}
 	var summary *leapmuxv1.ArtifactGroupSummary
 	err := svc.changeArtifactGroup(ctx, caller, req.GetGroupId(), func(ctx context.Context, q *db.Queries, group db.ArtifactGroup) error {
 		ownerID, ok := userid.OwnerFilter(caller.UserID)
 		if !ok {
 			return errArtifactAccess
 		}
+		title := group.Title
+		if req.Title != nil {
+			title = req.GetTitle()
+		}
+		summaryText := group.Summary
+		if req.Summary != nil {
+			summaryText = req.GetSummary()
+		}
 		now := sqltime.NewSQLiteTime(svc.Clock.Now())
-		if err := updateArtifactGroupMetadata(ctx, q, caller.UserID, group.ID, req.GetTitle(), req.GetSummary(), now); err != nil {
+		if err := updateArtifactGroupMetadata(ctx, q, caller.UserID, group.ID, title, summaryText, now); err != nil {
 			return err
 		}
 		if err := q.BumpArtifactGroupUpdatedAt(ctx, db.BumpArtifactGroupUpdatedAtParams{

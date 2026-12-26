@@ -55,7 +55,7 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 			return nil, artifactLinkConflict()
 		}
 	case errors.Is(err, sql.ErrNoRows):
-		if err := checkArtifactViewerWorkspace(ctx, q, caller.UserID, base); err != nil {
+		if err := authorizeArtifactSource(ctx, q, caller.UserID, base.GetRef(), base.GetSource(), true); err != nil {
 			return nil, err
 		}
 		if err := checkLinkCandidateEligibility(ctx, q, occurrence); err != nil {

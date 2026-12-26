@@ -29,6 +29,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -815,29 +816,39 @@ func (r artifactCLIReceipt) RenderText(w io.Writer) error {
 
 func (r artifactCLIReceipt) QuietLines() []string { return []string{r.ArtifactID} }
 
-func readArtifactInput(stdin io.Reader, path string) (data []byte, err error) {
-	input := stdin
-	if path != "-" {
-		file, openErr := os.Open(path)
-		if openErr != nil {
-			return nil, fmt.Errorf("open artifact input: %w", openErr)
-		}
-		defer func() {
-			if closeErr := file.Close(); closeErr != nil && err == nil {
-				data = nil
-				err = fmt.Errorf("close artifact input: %w", closeErr)
-			}
-		}()
-		input = file
+func readArtifactInput(stdin io.Reader, path string) ([]byte, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = regularfile.ReadAll(stdin, contracts.MaxArtifactSourceBytes)
+	} else {
+		data, err = regularfile.Read(path, contracts.MaxArtifactSourceBytes)
 	}
-	data, err = io.ReadAll(io.LimitReader(input, contracts.MaxArtifactSourceBytes+1))
-	if err != nil {
+	switch {
+	case errors.Is(err, regularfile.ErrNotRegular):
+		return nil, cli.Usagef("%s is not a regular file", path)
+	case errors.Is(err, regularfile.ErrTooLarge):
+		return nil, cli.Usagef("artifact input must contain between 1 and %d bytes", contracts.MaxArtifactSourceBytes)
+	case err != nil:
 		return nil, fmt.Errorf("read artifact input: %w", err)
-	}
-	if len(data) == 0 || len(data) > contracts.MaxArtifactSourceBytes {
+	case len(data) == 0:
 		return nil, cli.Usagef("artifact input must contain between 1 and %d bytes", contracts.MaxArtifactSourceBytes)
 	}
 	return data, nil
+}
+
+func writeArtifactOutput(out io.Writer, destination string, data []byte) error {
+	if destination != "-" {
+		// Best effort, as for every CLI writer: a file under an excluded
+		// category of the LeapMux directory stays out of `git status`.
+		_ = repopaths.EnsureExcludedIfInside(destination)
+		return atomicfile.WriteFile(destination, data, 0o600)
+	}
+	written, err := out.Write(data)
+	if err == nil && written != len(data) {
+		err = io.ErrShortWrite
+	}
+	return err
 }
 
 func newArtifactGetCommand() *cobra.Command {
@@ -893,17 +904,7 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if out != "-" {
-		// Best effort, as for every CLI writer: a file under an excluded
-		// category of the LeapMux directory stays out of `git status`.
-		_ = repopaths.EnsureExcludedIfInside(out)
-		return nil, atomicfile.WriteFile(out, data, 0o600)
-	}
-	written, err := inv.Printer.Out.Write(data)
-	if err == nil && written != len(data) {
-		err = io.ErrShortWrite
-	}
-	return nil, err
+	return nil, writeArtifactOutput(inv.Printer.Out, out, data)
 }
 
 func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error)) ([]byte, error) {

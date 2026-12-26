@@ -15,6 +15,7 @@ import { deferred } from '~/test-support/async'
 import { installControllableIntersectionObserver, removeControllableIntersectionObserver, revealObservedElements } from '~/test-support/intersectionObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactGroupInline } from './ArtifactGroupInline'
+import { invalidateArtifactHistory } from './artifactHistory'
 
 function media(index: number): ArtifactGroupPublicationLeaf {
   return {
@@ -217,10 +218,17 @@ describe('ArtifactGroupInline', () => {
 
     it('keeps the icon when the Worker has no thumbnail', async () => {
       getArtifact.mockRejectedValue(new Error('no thumbnail'))
-      renderCard()
-      await waitFor(() => expect(getArtifact).toHaveBeenCalledTimes(4))
-      expect(strip().querySelectorAll('img')).toHaveLength(0)
-      expect(strip().querySelectorAll('svg')).toHaveLength(4)
+      installControllableIntersectionObserver()
+      try {
+        renderCard()
+        revealObservedElements()
+        await waitFor(() => expect(getArtifact).toHaveBeenCalledTimes(4))
+        expect(strip().querySelectorAll('img')).toHaveLength(0)
+        expect(strip().querySelectorAll('svg')).toHaveLength(4)
+      }
+      finally {
+        removeControllableIntersectionObserver()
+      }
     })
   })
 
@@ -284,6 +292,35 @@ describe('ArtifactGroupInline', () => {
     it('has no such link when the card lists the whole group', () => {
       renderCard({ expanded: true })
       expect(screen.queryByRole('button', { name: 'Show All in Tab' })).not.toBeInTheDocument()
+    })
+
+    it('shows "Show All in Tab" when previewTruncated is true even if item counts match', () => {
+      const { host } = renderCard({ expanded: true, publication: { previewTruncated: true } })
+      fireEvent.click(screen.getByRole('button', { name: 'Show All in Tab' }))
+      expect(host!.openGroup).toHaveBeenLastCalledWith(groupAddress('g1'), undefined)
+    })
+
+    it('reuses cached subgroup children across collapse/expand until history invalidates', async () => {
+      getTree.mockImplementation((_, request) => Promise.resolve(subgroupReply(request.address!.ref!.groupId!, [
+        leafNode('desktop/step-1-cart.png'),
+      ])))
+      renderCard({ expanded: true, context: context({ messageId: 'message-cache-reuse' }) })
+      const folder = within(contents()).getByRole('button', { name: /desktop/ })
+      fireEvent.click(folder)
+      expect(await within(contents()).findByRole('button', { name: /step-1-cart\.png/ })).toBeInTheDocument()
+      expect(getTree).toHaveBeenCalledTimes(1)
+
+      // Collapse and expand again: cached children render without another RPC.
+      fireEvent.click(folder)
+      fireEvent.click(folder)
+      expect(await within(contents()).findByRole('button', { name: /step-1-cart\.png/ })).toBeInTheDocument()
+      expect(getTree).toHaveBeenCalledTimes(1)
+
+      // Live invalidation clears the cached subtree so re-expanding fetches again.
+      invalidateArtifactHistory('worker-1', { groupId: 'g1' })
+      fireEvent.click(folder)
+      fireEvent.click(folder)
+      await waitFor(() => expect(getTree).toHaveBeenCalledTimes(2))
     })
   })
 

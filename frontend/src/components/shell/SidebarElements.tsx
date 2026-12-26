@@ -79,7 +79,7 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
   // mergeProps skips an undefined value and answers from the earlier source, so a
   // derived getter cannot withdraw a prop that `opts` also holds. The merge
   // therefore leaves that prop out of `opts`.
-  const [, passThrough] = splitProps(opts, ['onOpenArtifactGroupAsChild'])
+  const [, passThrough] = splitProps(opts, ['onFileOpenAsChild', 'onOpenArtifactAsChild', 'onOpenArtifactGroupAsChild'])
   const commonProps = mergeProps(passThrough, {
     get isCollapsed() { return display?.isCollapsed() ?? false },
     onExpand: display?.onExpand ?? (() => {}),

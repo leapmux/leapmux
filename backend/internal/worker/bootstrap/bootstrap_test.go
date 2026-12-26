@@ -211,6 +211,7 @@ func TestBuildTabSync_ReportsBrowserTabs(t *testing.T) {
 // BuildTabSync is a slice literal, which no linter checks, so this test compares
 // the report with the payload types that the database accepts.
 func TestBuildTabSync_ReportsEveryPayloadTabType(t *testing.T) {
+	t.Parallel()
 	queries := setupTestDB(t)
 	want := map[string]leapmuxv1.TabType{}
 	for ordinal := range leapmuxv1.TabType_name {

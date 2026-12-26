@@ -19,9 +19,12 @@ func newArtifactThumbnailCache() *artifactThumbnailCache {
 	return newByteCache(thumbnailCacheBytes, thumbnailCacheEntries, func(t artifact.Thumbnail) int { return len(t.Data) })
 }
 
-// PurgeThumbnailCache releases the thumbnails of deleted snapshots. The cleanup
-// loop calls it after it deletes a snapshot.
-func (svc *Service) PurgeThumbnailCache() { svc.thumbnailCache.purge() }
+// PurgeArtifactCaches releases cached thumbnails and group archives after the
+// cleanup loop deletes expired snapshots.
+func (svc *Service) PurgeArtifactCaches() {
+	svc.thumbnailCache.purge()
+	svc.archiveCache.purge()
+}
 
 // artifactThumbnail returns the thumbnail of a snapshot that the caller can read.
 // A snapshot never changes, so its ID identifies the thumbnail for good.

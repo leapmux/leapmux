@@ -350,6 +350,25 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			run:    func(t *testing.T) { listNoRootArtifactGroups(t, q, 1) },
 		},
 		{
+			name:  "ListArtifactGroupLabelsHiddenSubgroups",
+			index: "idx_artifact_groups_root_hidden",
+			seek:  "SEARCH h USING INDEX idx_artifact_groups_root_hidden (root_group_id=? AND depth>?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListArtifactGroupLabels(t.Context(), queries.ListArtifactGroupLabelsParams{
+					OwnerUserID: "user-1", GroupIds: []string{"group-1"},
+				})
+				require.NoError(t, err)
+				assert.Empty(t, rows)
+			},
+		},
+		{
+			name:   "ListTopLevelArtifactFamilies",
+			index:  "idx_artifact_families_owner_top_latest",
+			seek:   "SEARCH f USING INDEX idx_artifact_families_owner_top_latest (owner_user_id=?",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run:    func(t *testing.T) { listNoTopLevelArtifactFamilies(t, q, 0) },
+		},
+		{
 			name:  "GetArtifactFamilyByRootGroupPath",
 			index: "idx_artifact_families_root_group_path",
 			seek:  "SEARCH artifact_families USING INDEX idx_artifact_families_root_group_path (root_group_id=? AND group_relative_path=?)",
@@ -453,7 +472,19 @@ func listNoRootArtifactGroups(t *testing.T, q *queries.Queries, includeHidden in
 	t.Helper()
 	rows, err := q.ListRootArtifactGroups(t.Context(), queries.ListRootArtifactGroupsParams{
 		OwnerUserID: "user-1", IncludeHidden: includeHidden, ExcludeArchived: 1,
-		AgentIdsJson: "[]", WorkingDirsJson: "[]", GroupIdsJson: "[]", ArtifactIdsJson: "[]", PageSize: 51,
+		AgentIdsJson: "[]", WorkingDirsJson: "[]", GroupIdsJson: "[]", ArtifactIdsJson: "[]",
+		KindsJson: "[]", PageSize: 51,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+}
+
+func listNoTopLevelArtifactFamilies(t *testing.T, q *queries.Queries, includeHidden int64) {
+	t.Helper()
+	rows, err := q.ListTopLevelArtifactFamilies(t.Context(), queries.ListTopLevelArtifactFamiliesParams{
+		OwnerUserID: "user-1", IncludeHidden: includeHidden,
+		KindsJson: "[]", AgentIdsJson: "[]", WorkingDirsJson: "[]", ArtifactIdsJson: "[]",
+		PageSize: 51,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, rows)

@@ -10,7 +10,6 @@ import {
   artifactGroupLeaves,
   isArtifactGroupFolder,
   isUnloadedFolder,
-  losesDirectChildren,
   readArtifactGroupTree,
 } from './artifactGroupData'
 import { onArtifactHistoryChange } from './artifactHistory'
@@ -25,13 +24,13 @@ export interface LoadedGroupTree {
   incomplete: ReadonlySet<string>
 }
 
-function withChildren(nodes: readonly ArtifactGroupNode[], groupId: string, children: ArtifactGroupNode[]): ArtifactGroupNode[] {
+function withFolderReply(nodes: readonly ArtifactGroupNode[], groupId: string, reply: ArtifactGroupTree): ArtifactGroupNode[] {
   return nodes.map((node) => {
     if (!isArtifactGroupFolder(node))
       return node
     if (node.entry.value.groupId === groupId)
-      return { ...node, children }
-    const next = withChildren(node.children, groupId, children)
+      return { ...node, entry: { case: 'group', value: reply.group }, children: reply.nodes }
+    const next = withFolderReply(node.children, groupId, reply)
     return next.some((child, index) => child !== node.children[index])
       ? { ...node, children: next }
       : node
@@ -129,8 +128,8 @@ export function createArtifactGroupTreeState(options: {
   function withFolder(loaded: LoadedGroupTree, folderId: string, reply: ArtifactGroupTree): LoadedGroupTree {
     return {
       ...loaded,
-      nodes: withChildren(loaded.nodes, folderId, reply.nodes),
-      incomplete: losesDirectChildren(reply)
+      nodes: withFolderReply(loaded.nodes, folderId, reply),
+      incomplete: reply.directChildrenTruncated
         ? new Set([...loaded.incomplete, folderId])
         : loaded.incomplete,
     }
@@ -166,7 +165,7 @@ export function createArtifactGroupTreeState(options: {
       const next = await fill({
         group: reply.group,
         nodes: reply.nodes,
-        incomplete: losesDirectChildren(reply)
+        incomplete: reply.directChildrenTruncated
           ? new Set([reply.group.groupId])
           : NO_FOLDERS,
       }, signal)
@@ -213,7 +212,7 @@ export function createArtifactGroupTreeState(options: {
     const folder = findFolder(latest.nodes, folderId)
     if (!folder || !isUnloadedFolder(folder))
       return
-    if (reply && reply.nodes.length > 0)
+    if (reply)
       setTree(withFolder(latest, folderId, reply))
     else
       setFailedFolders(failed => new Set([...failed, folderId]))
@@ -255,5 +254,3 @@ export function createArtifactGroupTreeState(options: {
 
   return { tree, failure, failedFolders, refresh }
 }
-
-export type ArtifactGroupTreeState = ReturnType<typeof createArtifactGroupTreeState>

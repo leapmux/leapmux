@@ -2,13 +2,14 @@ import type { Accessor } from 'solid-js'
 import type { ArtifactCatalogEntry, CatalogGroupEntry } from './artifactCatalog'
 import type { ArtifactGroupTree } from './artifactGroupData'
 import type { ArtifactGroupNode } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { Code } from '@connectrpc/connect'
+import { createSignal, onCleanup, untrack } from 'solid-js'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { setWith, setWithout } from '~/lib/immutableCollections'
 import { pluralize } from '~/lib/plural'
 import { catalogEntryKey, preserveCatalogEntryIdentity } from './artifactCatalog'
-import { artifactGroupAddress, groupEntryName, isArtifactGroupFolder, isArtifactGroupLeaf, losesDirectChildren, readArtifactGroupTree } from './artifactGroupData'
-import { onArtifactHistoryChange } from './artifactHistory'
+import { artifactGroupAddress, groupEntryName, isArtifactGroupFolder, isArtifactGroupLeaf, readArtifactGroupTree } from './artifactGroupData'
 
 /** One line of the library: an artifact or a group at its depth, or a note about the children of a group. */
 export type LibraryRow
@@ -62,8 +63,6 @@ function childEntries(group: CatalogGroupEntry, nodes: readonly ArtifactGroupNod
  */
 export function createLibraryGroups(options: {
   includeHidden: Accessor<boolean>
-  visible: Accessor<boolean>
-  workerIds: Accessor<readonly string[]>
 }) {
   const [opened, setOpened] = createSignal<ReadonlyMap<string, CatalogGroupEntry>>(new Map())
   /** The search results that the user closed. */
@@ -78,6 +77,29 @@ export function createLibraryGroups(options: {
     ? !closed().has(catalogEntryKey(entry))
     : opened().has(catalogEntryKey(entry))
   const setState = (key: string, state: GroupState) => setStates(current => new Map(current).set(key, state))
+
+  function dropGroup(key: string) {
+    cancel(key)
+    setOpened((current) => {
+      if (!current.has(key))
+        return current
+      const next = new Map(current)
+      next.delete(key)
+      return next
+    })
+    setStates((current) => {
+      if (!current.has(key))
+        return current
+      const next = new Map(current)
+      next.delete(key)
+      return next
+    })
+  }
+
+  function isGone(error: unknown): boolean {
+    return error instanceof ChannelError && error.source === 'rpc'
+      && (error.code === Code.NotFound || error.code === Code.PermissionDenied)
+  }
 
   function cancel(key: string) {
     requests.get(key)?.abort()
@@ -108,9 +130,13 @@ export function createLibraryGroups(options: {
         { maxDepth: 1, includeHidden: untrack(options.includeHidden), signal: controller.signal },
       )
     }
-    catch {
+    catch (error) {
       if (!controller.signal.aborted) {
         requests.delete(key)
+        if (isGone(error)) {
+          dropGroup(key)
+          return
+        }
         setState(key, { children: prior, loading: false, failed: prior === undefined })
         if (announce)
           setAnnouncement(`Could not load ${entry.group.title}.`)
@@ -120,9 +146,23 @@ export function createLibraryGroups(options: {
     if (controller.signal.aborted)
       return
     requests.delete(key)
+    if (!untrack(options.includeHidden) && tree.group.hidden) {
+      dropGroup(key)
+      return
+    }
     const entries = preserveCatalogEntryIdentity(prior?.entries ?? [], childEntries(entry, tree.nodes, false))
+    if (prior) {
+      const present = new Set(entries.map(catalogEntryKey))
+      for (const oldChild of prior.entries) {
+        if (oldChild.kind === 'group') {
+          const childKey = catalogEntryKey(oldChild)
+          if (!present.has(childKey))
+            dropGroup(childKey)
+        }
+      }
+    }
     setState(key, {
-      children: { entries, incomplete: losesDirectChildren(tree) },
+      children: { entries, incomplete: tree.directChildrenTruncated },
       loading: false,
       failed: false,
     })
@@ -206,26 +246,38 @@ export function createLibraryGroups(options: {
     return list
   }
 
-  /** Load the open groups again, and keep what they show until the reply arrives. */
-  function reload(accepts: (entry: CatalogGroupEntry) => boolean = () => true) {
-    for (const entry of untrack(opened).values()) {
-      if (accepts(entry))
+  /** Load the open groups again, prune absent roots, and drop stale cached states for collapsed groups. */
+  function reload(workerId?: string, presentRootGroupIds?: ReadonlySet<string>) {
+    const matchesWorker = (key: string) => !workerId || key.startsWith(`${workerId}\0`)
+    if (presentRootGroupIds !== undefined) {
+      for (const [key, entry] of [...untrack(opened).entries()]) {
+        if (workerId && entry.workerId !== workerId)
+          continue
+        const rootId = entry.group.rootGroupId || entry.group.groupId
+        if (!presentRootGroupIds.has(rootId))
+          dropGroup(key)
+      }
+    }
+    const activeOpened = untrack(opened)
+    setStates((current) => {
+      let changed = false
+      const next = new Map(current)
+      for (const key of current.keys()) {
+        if (!activeOpened.has(key) && matchesWorker(key)) {
+          next.delete(key)
+          changed = true
+        }
+      }
+      return changed
+        ? next
+        : current
+    })
+    for (const entry of activeOpened.values()) {
+      if (!workerId || entry.workerId === workerId)
         void load(entry, false)
     }
   }
 
-  createEffect(on(options.includeHidden, () => reload(), { defer: true }))
-  createEffect(() => {
-    if (!options.visible())
-      return
-    for (const workerId of options.workerIds())
-      onCleanup(onArtifactHistoryChange(workerId, undefined, () => reload(entry => entry.workerId === workerId)))
-  })
-  // Changes that arrived while the library was hidden left no event here.
-  createEffect(on(options.visible, (visible, before) => {
-    if (visible && before === false)
-      reload()
-  }))
   onCleanup(onStorageAccountChange(reset))
   onCleanup(() => {
     for (const key of [...requests.keys()])
@@ -236,6 +288,7 @@ export function createLibraryGroups(options: {
     isExpanded,
     toggle,
     retry: (entry: CatalogGroupEntry) => void load(entry, true),
+    reload,
     rows,
     reset,
     /** The text of the live region of the table. */

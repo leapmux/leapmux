@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -22,8 +23,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
-	"github.com/leapmux/leapmux/util/atomicfile"
-	"github.com/leapmux/leapmux/util/repopaths"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
@@ -213,8 +212,8 @@ func runArtifactGroupRevise(inv *cli.Invocation) (any, error) {
 	return publishArtifactGroupBatch(inv, batch, "artifact group revise")
 }
 
-// updateArtifactGroupMetadata changes the title or the summary. The RPC replaces
-// both, so the command first reads the value that the caller did not give.
+// updateArtifactGroupMetadata updates only the title and/or summary flags given
+// on the command line.
 func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, error) {
 	if !inv.Changed("title") && !inv.Changed("summary") {
 		return nil, cli.Usagef("specify the paths to publish, --manifest, --title, or --summary")
@@ -229,24 +228,18 @@ func updateArtifactGroupMetadata(inv *cli.Invocation, groupID string) (any, erro
 		return nil, err
 	}
 	call := localArtifactCall(inv, peer)
-	var tree leapmuxv1.GetArtifactGroupTreeResponse
-	if err := call(leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, &leapmuxv1.GetArtifactGroupTreeRequest{
-		Address: &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: groupID}, Source: artifactGroupLibrarySource()}, MaxDepth: 1,
-	}, &tree); err != nil {
-		return nil, artifactGroupHintError(inv, err)
-	}
-	request := &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: tree.GetGroup().GetTitle(), Summary: tree.GetGroup().GetSummary()}
+	request := &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID}
 	if inv.Changed("title") {
-		request.Title = stringFlag(inv, "title")
+		request.Title = new(stringFlag(inv, "title"))
 	}
 	if inv.Changed("summary") {
-		request.Summary = stringFlag(inv, "summary")
+		request.Summary = new(stringFlag(inv, "summary"))
 	}
 	var summary leapmuxv1.ArtifactGroupSummary
 	if err := call(leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, request, &summary); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
-	return groupReceiptOf(&leapmuxv1.PublishArtifactGroupResponse{Group: &summary}, nil)
+	return groupReceiptOf(&leapmuxv1.PublishArtifactGroupResponse{Group: &summary})
 }
 
 func localArtifactCall(inv *cli.Invocation, peer *control.WorkerIPCClient) artifactCall {
@@ -311,7 +304,7 @@ func publishArtifactGroupBatch(inv *cli.Invocation, batch *leapmuxv1.ArtifactGro
 	if err := call(leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure, request, &response); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
-	return groupReceiptOf(&response, batch.GetItems())
+	return groupReceiptOf(&response)
 }
 
 // stageArtifactGroupBatch uploads a large batch in chunks. When a chunk fails, it
@@ -380,9 +373,9 @@ type artifactCLIGroupReceipt struct {
 	ItemsTruncated bool `json:"itemsTruncated,omitempty"`
 }
 
-func groupReceiptOf(response *leapmuxv1.PublishArtifactGroupResponse, inputs []*leapmuxv1.ArtifactGroupItemInput) (artifactCLIGroupReceipt, error) {
+func groupReceiptOf(response *leapmuxv1.PublishArtifactGroupResponse) (artifactCLIGroupReceipt, error) {
 	group := response.GetGroup()
-	if group.GetGroupId() == "" || len(response.GetItems()) > len(inputs) {
+	if group.GetGroupId() == "" {
 		return artifactCLIGroupReceipt{}, errors.New("the Worker returned an incomplete publication receipt")
 	}
 	receipt := artifactCLIGroupReceipt{
@@ -393,12 +386,10 @@ func groupReceiptOf(response *leapmuxv1.PublishArtifactGroupResponse, inputs []*
 	if messageID := group.GetSource().GetMessageId(); messageID != "" {
 		receipt.MessageID, receipt.Seq = messageID, strconv.FormatInt(group.GetOrigin().GetMessageSeq(), 10)
 	}
-	// The Worker lists the items in the order of the batch, and shortens the list
-	// from the end.
-	for i, view := range response.GetItems() {
-		revision := view.GetRevision()
+	for _, item := range response.GetItems() {
+		revision := item.GetView().GetRevision()
 		receipt.Items = append(receipt.Items, artifactCLIGroupItem{
-			Path: inputs[i].GetRelativePath(), ArtifactID: revision.GetRef().GetArtifactId(), RevisionID: revision.GetRef().GetRevisionId(),
+			Path: item.GetRelativePath(), ArtifactID: revision.GetRef().GetArtifactId(), RevisionID: revision.GetRef().GetRevisionId(),
 			Revision: revision.GetOrdinal(), Kind: artifact.KindToken(revision.GetKind()),
 		})
 	}
@@ -524,12 +515,17 @@ func runArtifactGroupGet(inv *cli.Invocation) (any, error) {
 	}); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
-	if tree.Truncated {
-		if err := inv.Printer.Notice("warning: the group has more entries than one reply of the Worker can hold; the list is incomplete"); err != nil {
-			return nil, err
-		}
+	if err := warnIfGroupTruncated(inv, tree.Truncated); err != nil {
+		return nil, err
 	}
 	return tree, nil
+}
+
+func warnIfGroupTruncated(inv *cli.Invocation, truncated bool) error {
+	if !truncated {
+		return nil
+	}
+	return inv.Printer.Notice("warning: the group has more entries than one reply of the Worker can hold; the list is incomplete")
 }
 
 func downloadArtifactGroup(inv *cli.Invocation, address *leapmuxv1.ArtifactGroupAddress, output string) error {
@@ -553,18 +549,12 @@ func downloadArtifactGroup(inv *cli.Invocation, address *leapmuxv1.ArtifactGroup
 	}); err != nil {
 		return artifactGroupHintError(inv, err)
 	}
-	if output != "-" {
-		// Best effort, as for every CLI writer: a file under an excluded
-		// category of the LeapMux directory stays out of `git status`.
-		_ = repopaths.EnsureExcludedIfInside(output)
-		return atomicfile.WriteFile(output, archive, 0o600)
-	}
-	written, err := inv.Printer.Out.Write(archive)
-	if err == nil && written != len(archive) {
-		err = io.ErrShortWrite
-	}
-	return err
+	return writeArtifactOutput(inv.Printer.Out, output, archive)
 }
+
+// maxArtifactGroupArchiveBytes caps an archive download above the maximum
+// uncompressed group payload plus generous ZIP framing overhead.
+const maxArtifactGroupArchiveBytes = contracts.MaxArtifactGroupTotalBytes + 2*1024*1024
 
 // readArtifactGroupArchive reads one archive completely. Every chunk must belong to
 // the archive of the first chunk.
@@ -579,6 +569,10 @@ func readArtifactGroupArchive(address *leapmuxv1.ArtifactGroupAddress, fetch fun
 		}
 		if etag == "" {
 			etag, total = response.GetArchiveEtag(), response.GetTotalSize()
+			if total == 0 || total > maxArtifactGroupArchiveBytes {
+				return nil, errors.New("the Worker returned an invalid archive range")
+			}
+			data = make([]byte, 0, int(total))
 		}
 		received := uint64(len(data) + len(response.GetChunk()))
 		if etag == "" || response.GetArchiveEtag() != etag || response.GetTotalSize() != total ||
@@ -662,8 +656,11 @@ func (r artifactCLIGroupTree) QuietLines() []string {
 	return ids
 }
 
+// maxTreeFetchConcurrency caps overlapping subgroup tree fetches in one CLI call.
+const maxTreeFetchConcurrency = 4
+
 // readArtifactGroupTree reads a complete tree. When the reply leaves out levels to
-// fit, it loads each subgroup without children by itself, once.
+// fit, it loads each subgroup without children in waves with capped concurrency.
 func readArtifactGroupTree(call artifactCall, address *leapmuxv1.ArtifactGroupAddress) (artifactCLIGroupTree, error) {
 	fetch := func(groupID string, depth uint32) (*leapmuxv1.GetArtifactGroupTreeResponse, error) {
 		var response leapmuxv1.GetArtifactGroupTreeResponse
@@ -677,25 +674,50 @@ func readArtifactGroupTree(call artifactCall, address *leapmuxv1.ArtifactGroupAd
 	if err != nil {
 		return artifactCLIGroupTree{}, err
 	}
-	incomplete := losesDirectChildren(root)
+	incomplete := root.GetDirectChildrenTruncated()
 	if root.GetTruncated() {
 		visited := map[string]struct{}{root.GetGroup().GetGroupId(): {}}
 		pending := unloadedSubgroups(root.GetNodes())
 		for len(pending) > 0 {
-			node := pending[0]
-			pending = pending[1:]
-			groupID := node.GetGroup().GetGroupId()
-			if _, seen := visited[groupID]; seen {
-				continue
+			var wave []*leapmuxv1.ArtifactGroupNode
+			for _, node := range pending {
+				groupID := node.GetGroup().GetGroupId()
+				if _, seen := visited[groupID]; seen {
+					continue
+				}
+				visited[groupID] = struct{}{}
+				wave = append(wave, node)
 			}
-			visited[groupID] = struct{}{}
-			response, err := fetch(groupID, 1)
-			if err != nil {
-				return artifactCLIGroupTree{}, err
+			pending = nil
+			if len(wave) == 0 {
+				break
 			}
-			node.Children = response.GetNodes()
-			incomplete = incomplete || losesDirectChildren(response)
-			pending = append(pending, unloadedSubgroups(node.Children)...)
+			type fetchResult struct {
+				response *leapmuxv1.GetArtifactGroupTreeResponse
+				err      error
+			}
+			results := make([]fetchResult, len(wave))
+			sem := make(chan struct{}, min(maxTreeFetchConcurrency, len(wave)))
+			var wg sync.WaitGroup
+			for i, node := range wave {
+				sem <- struct{}{}
+				wg.Add(1)
+				go func(idx int, groupID string) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					resp, fetchErr := fetch(groupID, 1)
+					results[idx] = fetchResult{response: resp, err: fetchErr}
+				}(i, node.GetGroup().GetGroupId())
+			}
+			wg.Wait()
+			for i, node := range wave {
+				if results[i].err != nil {
+					return artifactCLIGroupTree{}, results[i].err
+				}
+				node.Children = results[i].response.GetNodes()
+				incomplete = incomplete || results[i].response.GetDirectChildrenTruncated()
+				pending = append(pending, unloadedSubgroups(node.Children)...)
+			}
 		}
 	}
 	group := root.GetGroup()
@@ -721,25 +743,6 @@ func unloadedSubgroups(nodes []*leapmuxv1.ArtifactGroupNode) []*leapmuxv1.Artifa
 		unloaded = append(unloaded, unloadedSubgroups(node.GetChildren())...)
 	}
 	return unloaded
-}
-
-// losesDirectChildren tells whether the reply could not list every direct child of
-// its group. The totals of the listed children are then smaller than the totals of
-// the group.
-func losesDirectChildren(response *leapmuxv1.GetArtifactGroupTreeResponse) bool {
-	if !response.GetTruncated() {
-		return false
-	}
-	var items, subgroups uint32
-	for _, node := range response.GetNodes() {
-		if group := node.GetGroup(); group != nil {
-			items += group.GetItemCount()
-			subgroups += 1 + group.GetSubgroupCount()
-			continue
-		}
-		items++
-	}
-	return items < response.GetGroup().GetItemCount() || subgroups < response.GetGroup().GetSubgroupCount()
 }
 
 func groupNodesOf(nodes []*leapmuxv1.ArtifactGroupNode) []artifactCLIGroupNode {
@@ -803,27 +806,20 @@ func runArtifactGroupList(inv *cli.Invocation) (any, error) {
 	}
 	result := artifactCLIListResult{Artifacts: []artifactCLIListEntry{}, NextCursor: stringFlag(inv, "cursor"), empty: "No artifact groups found."}
 	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
-		// A page mixes groups with standalone artifacts, so read on until enough
-		// groups arrive. A page never holds more rows than the command still needs,
-		// so the cursor of the last page continues exactly after the last group.
-		for {
-			var page leapmuxv1.ListArtifactsResponse
-			if err := call(leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
-				IncludeGroups: true, IncludeHidden: includeHidden, Query: stringFlag(inv, "query"),
-				Cursor: result.NextCursor, Limit: limit - uint32(len(result.Artifacts)),
-			}, &page); err != nil {
-				return err
-			}
-			for _, entry := range page.GetEntries() {
-				if group := entry.GetGroup(); group != nil {
-					result.Artifacts = append(result.Artifacts, listEntryOfGroup(group))
-				}
-			}
-			result.NextCursor = page.GetNextCursor()
-			if result.NextCursor == "" || uint32(len(result.Artifacts)) >= limit {
-				return nil
+		var page leapmuxv1.ListArtifactsResponse
+		if err := call(leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
+			IncludeGroups: true, GroupsOnly: true, IncludeHidden: includeHidden, Query: stringFlag(inv, "query"),
+			Cursor: result.NextCursor, Limit: limit,
+		}, &page); err != nil {
+			return err
+		}
+		for _, entry := range page.GetEntries() {
+			if group := entry.GetGroup(); group != nil {
+				result.Artifacts = append(result.Artifacts, listEntryOfGroup(group))
 			}
 		}
+		result.NextCursor = page.GetNextCursor()
+		return nil
 	}); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
@@ -840,10 +836,8 @@ func listArtifactGroupChildren(inv *cli.Invocation, parent string, includeHidden
 	}); err != nil {
 		return nil, artifactGroupHintError(inv, err)
 	}
-	if losesDirectChildren(&response) {
-		if err := inv.Printer.Notice("warning: the group has more entries than one reply of the Worker can hold; the list is incomplete"); err != nil {
-			return nil, err
-		}
+	if err := warnIfGroupTruncated(inv, response.GetDirectChildrenTruncated()); err != nil {
+		return nil, err
 	}
 	result := artifactCLIListResult{Artifacts: []artifactCLIListEntry{}, empty: "The group is empty."}
 	for _, node := range response.GetNodes() {

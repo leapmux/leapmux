@@ -32,6 +32,7 @@ import {
   isArtifactGroupLeaf,
   readArtifactGroupTree,
 } from './artifactGroupData'
+import { onArtifactHistoryChange } from './artifactHistory'
 import { artifactKindIcon, artifactKindLabel, hasArtifactThumbnail } from './artifactKind'
 import {
   artifactActionGhost,
@@ -91,6 +92,15 @@ function rememberSubtree(key: string, tree: ArtifactGroupTree) {
   lruSet(subtrees, key, tree, MAX_CACHED_SUBTREES)
 }
 
+function forgetSubtreesFor(workerId: string, messageId: string) {
+  subtreeAccount.sync()
+  const prefix = `${JSON.stringify([workerId, messageId]).slice(0, -1)},`
+  for (const key of subtrees.keys()) {
+    if (key.startsWith(prefix))
+      subtrees.delete(key)
+  }
+}
+
 /** One row of the content: an entry of the message, or a node that the card loaded. */
 type GroupRowEntry
   = | { kind: 'group', groupId: string, name: string, title: string, itemCount: number }
@@ -134,6 +144,17 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
   const archive = createGroupArchiveDownload({
     workerId: () => props.context?.workerId,
     address: () => groupAddress(props.publication.groupId),
+  })
+  const [historyTick, setHistoryTick] = createSignal(0)
+  createEffect(() => {
+    const workerId = props.context?.workerId
+    const messageId = props.context?.messageId ?? ''
+    if (props.measure || !workerId)
+      return
+    onCleanup(onArtifactHistoryChange(workerId, { groupId: props.publication.groupId }, () => {
+      forgetSubtreesFor(workerId, messageId)
+      setHistoryTick(count => count + 1)
+    }))
   })
 
   const previewEntry = (item: ArtifactGroupPublicationItem): GroupRowEntry => item.isGroup
@@ -180,11 +201,17 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
     createEffect(() => {
       const workerId = props.context?.workerId
       const current = key()
+      void historyTick()
       void attempt()
       setLoaded(undefined)
       setFailed(false)
       if (props.measure || !workerId)
         return
+      const cached = cachedSubtree(current)
+      if (cached !== undefined) {
+        setLoaded(cached)
+        return
+      }
       const controller = new AbortController()
       onCleanup(() => controller.abort())
       readArtifactGroupTree(workerId, groupAddress(subtree.groupId), { maxDepth: 1, signal: controller.signal }).then((result) => {
@@ -345,7 +372,12 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
               </span>
             </h3>
             <p class={artifactCardSummary}>
-              <span class={clippedText}>{groupContentLabel(props.publication.kindCounts, props.publication.totalSize)}</span>
+              <Show
+                when={!props.measure}
+                fallback={<span class={clippedText}>{groupContentLabel(props.publication.kindCounts, props.publication.totalSize)}</span>}
+              >
+                <ClippedText text={groupContentLabel(props.publication.kindCounts, props.publication.totalSize)} />
+              </Show>
             </p>
             <Show when={props.publication.summary}>
               <p class={artifactGroupDescription}>{props.publication.summary}</p>
@@ -441,7 +473,14 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
             </button>
           </Show>
           <Show when={thumbnails().length > 0}>
-            <span class={artifactGroupHint}><span class={clippedText}>Click thumbnail to open image</span></span>
+            <span class={artifactGroupHint}>
+              <Show
+                when={!props.measure}
+                fallback={<span class={clippedText}>Click thumbnail to open image</span>}
+              >
+                <ClippedText text="Click thumbnail to open image" />
+              </Show>
+            </span>
           </Show>
         </div>
         <Show when={props.expanded}>
@@ -449,7 +488,7 @@ export function ArtifactGroupInline(props: ArtifactGroupInlineProps): JSX.Elemen
             <For each={props.publication.previewItems}>
               {item => <Row entry={previewEntry(item)} depth={0} />}
             </For>
-            <Show when={listedItems() < props.publication.itemCount}>
+            <Show when={props.publication.previewTruncated === true || listedItems() < props.publication.itemCount}>
               <li class={artifactGroupTreeFooter}>
                 <Show when={interactive()} fallback={<span class={artifactActionGhost}>Show All in Tab</span>}>
                   <button type="button" class={artifactActionGhost} onClick={() => openThisGroup()}>Show All in Tab</button>

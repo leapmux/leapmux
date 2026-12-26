@@ -6,11 +6,11 @@ import type {
   ArtifactKindCount,
   ArtifactSummary,
   GetArtifactGroupArchiveResponse,
-  GetArtifactGroupTreeResponse,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { workerArtifact } from '~/api/workerRpc'
+import { MAX_ARTIFACT_GROUP_TOTAL_BYTES } from '~/generated/contracts/artifacts'
 import { ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
 import { saveBytesFile } from '~/lib/fileDownload'
@@ -80,34 +80,11 @@ export function isUnloadedFolder(node: ArtifactGroupNode): node is ArtifactGroup
     && (node.entry.value.itemCount > 0 || node.entry.value.subgroupCount > 0)
 }
 
-/**
- * Tell whether the reply left out a direct child of its group.
- *
- * The Worker shortens a large tree to the size that one reply can hold. It then leaves
- * out deeper levels first, which are easy to load later. When it leaves out a direct
- * child, no request can bring that child back.
- */
-export function losesDirectChildren(response: Pick<GetArtifactGroupTreeResponse, 'group' | 'nodes' | 'truncated'>): boolean {
-  if (!response.truncated || response.group === undefined)
-    return false
-  let items = 0
-  let subgroups = 0
-  for (const node of response.nodes) {
-    if (isArtifactGroupFolder(node)) {
-      items += node.entry.value.itemCount
-      subgroups += 1 + node.entry.value.subgroupCount
-    }
-    else {
-      items++
-    }
-  }
-  return items < response.group.itemCount || subgroups < response.group.subgroupCount
-}
-
 export interface ArtifactGroupTree {
   group: ArtifactGroupSummary
   nodes: ArtifactGroupNode[]
   truncated: boolean
+  directChildrenTruncated: boolean
 }
 
 export async function readArtifactGroupTree(
@@ -129,6 +106,7 @@ export async function readArtifactGroupTree(
     group: reply.group,
     nodes: reply.nodes,
     truncated: reply.truncated,
+    directChildrenTruncated: reply.directChildrenTruncated,
   }
 }
 
@@ -143,6 +121,9 @@ export class ArtifactGroupChangedError extends Error {
 function isAborted(error: unknown): boolean {
   return error instanceof ChannelError && error.source === 'rpc' && error.code === Code.Aborted
 }
+
+/** Caps an archive download above the maximum uncompressed group payload plus ZIP framing overhead. */
+export const MAX_ARTIFACT_GROUP_ARCHIVE_BYTES = MAX_ARTIFACT_GROUP_TOTAL_BYTES + 2 * 1024 * 1024
 
 /** Read one archive completely. Every chunk must belong to the archive of the first chunk. */
 async function readArchive(workerId: string, address: ArtifactGroupAddress, signal: AbortSignal | undefined) {
@@ -160,6 +141,8 @@ async function readArchive(workerId: string, address: ArtifactGroupAddress, sign
       : undefined)
     signal?.throwIfAborted()
     if (first === undefined) {
+      if (reply.totalSize < 1n || reply.totalSize > BigInt(MAX_ARTIFACT_GROUP_ARCHIVE_BYTES))
+        throw new Error('Worker returned an invalid archive range')
       first = reply
       bytes = new Uint8Array(Number(reply.totalSize))
     }
