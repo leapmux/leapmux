@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/tunnel"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/stretchr/testify/assert"
@@ -382,6 +384,8 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 		"--wait", "hello remote agent",
 	}, baseEnv...)
 	assert.Contains(t, fmt.Sprint(agentData), "SSH_AGENT_E2E_REPLY_OK")
+	agentTabID, _ := agentData["id"].(string)
+	require.NotEmpty(t, agentTabID)
 
 	// 8. Disconnect & reconnect tab survival: open a persistent terminal tab,
 	// disconnect SSH (keeping remote Worker alive), reconnect, and verify the
@@ -596,16 +600,25 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 	t.Run("reviewed SSH restart and pause", func(t *testing.T) {
 		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cliConfigDir)
 		ctx := t.Context()
-		call := func(ch *tunnel.Channel, method string, in, out proto.Message) {
-			t.Helper()
+		callErr := func(ch *tunnel.Channel, method string, in, out proto.Message) error {
 			payload, err := proto.Marshal(in)
-			require.NoError(t, err)
+			if err != nil {
+				return err
+			}
 			op, cancel := context.WithTimeout(ctx, 4*time.Minute)
 			defer cancel()
 			resp, err := ch.CallRPC(op, method, payload)
-			require.NoError(t, err)
-			require.NoError(t, channelwire.ErrorOf(resp.GetError()))
-			require.NoError(t, proto.Unmarshal(resp.GetPayload(), out))
+			if err != nil {
+				return err
+			}
+			if err := channelwire.ErrorOf(resp.GetError()); err != nil {
+				return err
+			}
+			return proto.Unmarshal(resp.GetPayload(), out)
+		}
+		call := func(ch *tunnel.Channel, method string, in, out proto.Message) {
+			t.Helper()
+			require.NoError(t, callErr(ch, method, in, out))
 		}
 		var registeredHost *leapmuxv1.SshHost
 		for _, action := range []leapmuxv1.WorkerLifecycleAction{
@@ -645,7 +658,20 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 				}
 			}
 			var review leapmuxv1.ReviewWorkerLifecycleResponse
-			call(remote, rpc.WorkerSystemServiceReviewWorkerLifecycleProcedure, &leapmuxv1.ReviewWorkerLifecycleRequest{AttemptId: info.AttemptId, Action: action, StageId: apply.StageId}, &review)
+			var reviewErr error
+			require.Eventually(t, func() bool {
+				reviewErr = callErr(remote, rpc.WorkerSystemServiceReviewWorkerLifecycleProcedure, &leapmuxv1.ReviewWorkerLifecycleRequest{AttemptId: info.AttemptId, Action: action, StageId: apply.StageId}, &review)
+				if reviewErr == nil {
+					return true
+				}
+				var wireErr *channelwire.RPCError
+				if errors.As(reviewErr, &wireErr) && wireErr.Code == int32(codes.FailedPrecondition) && wireErr.Message == "could not verify all affected work" {
+					return false
+				}
+				// Stop polling immediately on any unexpected RPC error.
+				return true
+			}, 30*time.Second, 100*time.Millisecond, "worker lifecycle review stayed incomplete for action %v", action)
+			require.NoError(t, reviewErr)
 			apply.ReviewId = review.ReviewId
 			var result leapmuxv1.ApplySshWorkerLifecycleResponse
 			call(gateway, rpc.WorkerSystemServiceApplySshWorkerLifecycleProcedure, apply, &result)
@@ -682,9 +708,23 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 			}, 30*time.Second, 100*time.Millisecond)
 			var current leapmuxv1.GetWorkerSystemInfoResponse
 			call(replacement, rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &current)
-			replacement.Close()
 			require.Equal(t, result.ReplacementAttemptId, current.AttemptId)
 			require.Equal(t, review.OperationId, current.RestartOperationId)
+			// Wait for the replacement Worker's background AgentResumer to resume
+			// the open agent tab from step 7 before the next lifecycle review;
+			// otherwise ReviewWorkerLifecycle refuses while startup is in flight,
+			// or ApplySshWorkerLifecycle sees stale impact once resume completes.
+			var resumeErr error
+			require.Eventually(t, func() bool {
+				var listed leapmuxv1.ListAgentsResponse
+				resumeErr = callErr(replacement, rpc.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{agentTabID}}, &listed)
+				if resumeErr != nil {
+					return true
+				}
+				return len(listed.GetAgents()) == 1 && listed.GetAgents()[0].GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE
+			}, 30*time.Second, 100*time.Millisecond, "resumed agent %s did not return to active after SSH Worker restart", agentTabID)
+			require.NoError(t, resumeErr)
+			replacement.Close()
 		}
 		promotion.exercise(t, filepath.Dir(persistentStatePath), workerID, func(binary string, restart, refresh bool) (func(), error) {
 			t.Setenv(sshworker.EnvSSHWorkerBinary, binary)
