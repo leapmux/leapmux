@@ -2,6 +2,7 @@ import type { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_STEP_TYPE, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
 import { isObject, pickNumber, pickObject, pickString } from '~/lib/jsonPick'
 import { retainedRowIsFinal } from '../../registry'
+import { preprocessAntigravityPlannerMarkdown } from './plannerMarkdown'
 
 export interface AntigravityStep {
   type: string
@@ -34,12 +35,18 @@ export function antigravityPlannerContent(raw: Record<string, unknown> | undefin
   const modified = pickString(planner, 'modifiedResponse')
   const response = pickString(planner, 'response')
   const thinking = pickString(planner, 'thinking')
+  const rawText = !blankPlannerText.test(modified)
+    ? modified
+    : !blankPlannerText.test(response)
+        ? response
+        : ''
+  const processed = rawText
+    ? preprocessAntigravityPlannerMarkdown(rawText)
+    : ''
   return {
-    text: !blankPlannerText.test(modified)
-      ? modified
-      : !blankPlannerText.test(response)
-          ? response
-          : '',
+    text: !blankPlannerText.test(processed)
+      ? processed
+      : '',
     thinking: !blankPlannerText.test(thinking)
       ? thinking
       : '',

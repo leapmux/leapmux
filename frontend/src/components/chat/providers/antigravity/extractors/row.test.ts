@@ -26,6 +26,56 @@ describe('antigravityExtractRow', () => {
     })
   })
 
+  it('preprocesses inline plugin cards, links, and goal markers in planner responses', () => {
+    const koreanInput = [
+      'Google Drive 플러그인을 추가하세요. <plugin-card catalog-id="antigravity-plugins-official/plugin/gdrive"></plugin-card>',
+      'Chrome DevTools 플러그인도 사용할 수 있습니다. <plugin-card catalog-id="antigravity-plugins-official/plugin/chrome-devtools-plugin"></plugin-card>',
+      '참고: [row.ts](cci:7://file:///repo/row.ts:10:0-12:0) 및 [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312).',
+      '',
+      '<!-- GOAL_COMPLETE -->',
+    ].join('\n')
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: { modifiedResponse: koreanInput },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: {
+        kind: 'assistant-text',
+        text: [
+          'Google Drive 플러그인을 추가하세요. **Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`.',
+          'Chrome DevTools 플러그인도 사용할 수 있습니다. **Plugin:** `antigravity-plugins-official/plugin/chrome-devtools-plugin` — install via Antigravity `/plugin`.',
+          '참고: [row.ts](file:///repo/row.ts:10:0-12:0) 및 Researcher (51d620af).',
+        ].join('\n'),
+      },
+    })
+  })
+
+  it.each(['<!-- GOAL_COMPLETE -->', '  <!-- GOAL_CANCELLED -->  '])('hides a goal-marker-only planner step %j', (modifiedResponse) => {
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: { modifiedResponse },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: { kind: 'hidden' },
+    })
+  })
+
+  it('hides a planner step when modifiedResponse holds only a goal marker even if response is non-empty', () => {
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        modifiedResponse: '<!-- GOAL_COMPLETE -->',
+        response: 'raw fallback',
+      },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: { kind: 'hidden' },
+    })
+  })
+
   it.each(['CORTEX_STEP_STATUS_RUNNING', 'CORTEX_STEP_STATUS_CANCELED'])('keeps partial stdout on an interrupted command with status %s', (status) => {
     const call = providerToolCall(PROVIDER, {
       type: 'CORTEX_STEP_TYPE_RUN_COMMAND',

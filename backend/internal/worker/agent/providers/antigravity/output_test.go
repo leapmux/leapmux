@@ -199,6 +199,111 @@ func TestAntigravityConsumesTextlessPlannerStepsWithoutStoringRows(t *testing.T)
 	assert.JSONEq(t, `{"name":"antigravity_turn_end","num_tool_uses":0,"metadata":{"modelUsage":{"inputTokens":23,"outputTokens":5}}}`, string(divider.Content))
 }
 
+func TestAntigravityGoalMarkerOnlyStepConsumedWithoutStoringRow(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
+		plannerStep(contracts.AntigravityStepStatusDone, "  <!-- GOAL_COMPLETE -->  "),
+	}))
+	assert.Empty(t, transcriptMessages(sink))
+	a.Mu.Lock()
+	record := a.root.steps[0]
+	require.NotNil(t, record)
+	assert.True(t, record.consumed)
+	assert.False(t, record.replyText)
+	a.Mu.Unlock()
+}
+
+func TestAntigravityFlushingOpenGoalMarkerOnlyStepStoresNoRow(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	raw, err := json.Marshal(map[string]any{
+		"type":   contracts.AntigravityStepTypePlannerResponse,
+		"status": contracts.AntigravityStepStatusGenerating,
+		"plannerResponse": map[string]any{
+			"modifiedResponse": "<!-- GOAL_CANCELLED -->",
+			"response":         "raw fallback",
+		},
+	})
+	require.NoError(t, err)
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{raw}))
+	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
+	assert.Empty(t, transcriptMessages(sink))
+	a.Mu.Lock()
+	record := a.root.steps[0]
+	require.NotNil(t, record)
+	assert.True(t, record.consumed)
+	assert.False(t, record.replyText)
+	a.Mu.Unlock()
+}
+
+func TestAntigravityThinkingWithGoalMarkerOnlyPersistsSingleThinkingRow(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	raw, err := json.Marshal(map[string]any{
+		"type":   contracts.AntigravityStepTypePlannerResponse,
+		"status": contracts.AntigravityStepStatusDone,
+		"plannerResponse": map[string]any{
+			"modifiedResponse": "<!-- GOAL_COMPLETE -->",
+			"thinking":         "Checked tests.",
+		},
+	})
+	require.NoError(t, err)
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{raw}))
+	messages := transcriptMessages(sink)
+	require.Len(t, messages, 1)
+	var persisted antigravityStep
+	require.NoError(t, json.Unmarshal(messages[0].Content, &persisted))
+	assert.Equal(t, "Checked tests.", persisted.PlannerResponse.Thinking)
+	assert.Equal(t, "<!-- GOAL_COMPLETE -->", persisted.PlannerResponse.ModifiedResponse)
+}
+
+func TestAntigravityCustomTagStepPreservesRawJSONAndStreamsPreprocessed(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	partial := `Install this: <plugin-card catalog-id="antigravity-plugins-official/plugin/gdrive"></plugin`
+	complete := `Install this: <plugin-card catalog-id="antigravity-plugins-official/plugin/gdrive"></plugin-card>`
+	scope := stepMessageKey(a.root.id, 0)
+
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
+		plannerStep(contracts.AntigravityStepStatusGenerating, partial),
+	}))
+	assert.Contains(t, sink.ProgressUpdates(), agent.ModelTextProgress(scope, partial))
+
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
+		plannerStep(contracts.AntigravityStepStatusGenerating, complete),
+	}))
+	updates := sink.ProgressUpdates()
+	assert.Contains(t, updates, agent.ResetModelScopeProgress(scope))
+	assert.Contains(t, updates, agent.ModelTextProgress(scope, "Install this: **Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`."))
+
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
+		plannerStep(contracts.AntigravityStepStatusDone, complete),
+	}))
+	messages := transcriptMessages(sink)
+	require.Len(t, messages, 1)
+	var persisted antigravityStep
+	require.NoError(t, json.Unmarshal(messages[0].Content, &persisted))
+	assert.Equal(t, complete, persisted.PlannerResponse.ModifiedResponse)
+}
+
+func TestAntigravityGoalMarkerOnlyReplyResolvesModelRetry(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	a.beginTurn(a.root)
+	a.noteModelRetry(a.root, &modelRequestStatus{Attempt: 1, MaxAttempts: 4})
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
+		plannerStep(contracts.AntigravityStepStatusDone, "<!-- GOAL_COMPLETE -->"),
+	}))
+	assert.Empty(t, transcriptMessages(sink))
+	assert.Contains(t, sink.LeapMuxNotifications(), map[string]any{
+		contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved,
+	})
+	a.Mu.Lock()
+	assert.False(t, a.root.retryPending)
+	a.Mu.Unlock()
+}
+
 func TestAntigravityPlannerWithStructuredModelUsageSplitsScrubsAndCountsTokens(t *testing.T) {
 	a, sink := testAgent(t)
 	raw := json.RawMessage(`{
