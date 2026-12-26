@@ -20,9 +20,11 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -1491,4 +1493,39 @@ func TestTerminalRun_OffersNoScrollback(t *testing.T) {
 	f := runControl(t, "terminal", "run", fullTestID("term-run"), "echo hi", "--wait", "--text", "hi", "--scrollback",
 		"--hub", "https://stub.invalid").requireFailure(t, cli.CodeUsage)
 	assert.Contains(t, f.Message, "--scrollback")
+}
+
+func TestTerminalWaitOverIPC_JSONOmitsAttentionMode(t *testing.T) {
+	parentID := fullTestID("wait-parent-standalone")
+	termID := fullTestID("wait-term-standalone")
+	hub := &recordingHub{
+		workers: workerRows("worker-A"),
+		locateTab: &leapmuxv1.WorkspaceTab{
+			Tab:           &leapmuxv1.TabIdent{TabId: termID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+			WorkspaceId:   "ws-1",
+			TileId:        "root-1",
+			WorkerId:      "worker-A",
+			ParentTabId:   parentID,
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+		},
+	}
+	startSpawnIPC(t, hub, &codedWorkerDispatcher{fn: func(method string, _ []byte) (proto.Message, error) {
+		require.Equal(t, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, method)
+		return &leapmuxv1.ListTerminalsResponse{
+			Terminals: []*leapmuxv1.TerminalInfo{{
+				TerminalId: termID,
+				Cols:       80,
+				Rows:       24,
+				Status:     terminalExited,
+				ExitCode:   int32Ptr(0),
+			}},
+		}, nil
+	}})
+
+	data := runControl(t, "terminal", "wait", "id:"+termID, "--exit").Data(t)
+	assert.Equal(t, termID, data["id"])
+	assert.Equal(t, true, data["reached"])
+	assert.Equal(t, "exited", data["status"])
+	assert.NotContains(t, data, "attention_mode")
+	assert.NotContains(t, data, "parent_tab_id")
 }

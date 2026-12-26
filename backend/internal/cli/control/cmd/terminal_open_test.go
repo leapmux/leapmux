@@ -429,6 +429,8 @@ func TestTerminalOpenOverIPC_WaitForTextHappyPath(t *testing.T) {
 	assert.Equal(t, opened.GetCreation().GetTabId(), data["id"])
 	assert.Equal(t, parentID, data["parent_tab_id"])
 	assert.Equal(t, parentID, opened.GetCreation().GetPlacement().GetParentTabId())
+	assert.Equal(t, "delegated", data["attention_mode"])
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, opened.GetCreation().GetAttentionMode())
 	assert.Equal(t, true, data["reached"])
 	assert.Equal(t, "ready", data["status"])
 	assert.Equal(t, "$ server READY", data["line"])

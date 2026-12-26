@@ -7,7 +7,9 @@ import { createRenderEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useVisibleFocusedAttentionAutoAck } from '~/components/shell/useVisibleFocusedAttentionAutoAck'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { AckTabAttentionResponseSchema, TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { isTabAttentionSuppressed, resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
 import { KEY_PENDING_ATTENTION_ACKS, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { flush } from '~/test-support/async'
@@ -556,39 +558,68 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
     })
   })
 
-  it('skips visible focused tabs when shouldAutoAck returns false', async () => {
+  it('auto-acks NORMAL and fail-open DELEGATED tabs while skipping suppressed DELEGATED and MUTED tabs', async () => {
     stubDocumentVisibilityAndFocus({ visible: true, focused: true })
     await createRoot(async (dispose) => {
       try {
-        const sendAck = vi.fn().mockResolvedValue(makeAckResp(TabType.AGENT, 'a-normal', 2n, 2n))
-        const attentionAck = createTestAckStore(sendAck)
-        const [tabs] = createSignal<Tab[]>([
-          makeAgentTab({
-            id: 'a-suppressed',
-            workspaceId: 'ws-1',
-            attentionSeq: 2n,
-            ackSeq: 0n,
-            attentionKind: TabAttentionKind.COMPLETED,
-          }),
+        const [tabs, setTabs] = createSignal<Tab[]>([
           makeAgentTab({
             id: 'a-normal',
             workspaceId: 'ws-1',
+            attentionMode: TabAttentionMode.NORMAL,
             attentionSeq: 2n,
             ackSeq: 0n,
             attentionKind: TabAttentionKind.COMPLETED,
           }),
+          makeAgentTab({
+            id: 'a-delegated',
+            workspaceId: 'ws-1',
+            parentTabId: 'a-normal',
+            attentionMode: TabAttentionMode.DELEGATED,
+            attentionSeq: 3n,
+            ackSeq: 0n,
+            attentionKind: TabAttentionKind.INPUT,
+          }),
+          makeAgentTab({
+            id: 'a-muted',
+            workspaceId: 'ws-1',
+            attentionMode: TabAttentionMode.MUTED,
+            attentionSeq: 4n,
+            ackSeq: 0n,
+            attentionKind: TabAttentionKind.INPUT,
+          }),
         ])
+        const sendAck = vi.fn(async (_workerId: string, tab: { tabType: TabType, tabId: string }, seq: bigint) => {
+          setTabs(prev => prev.map(t => (t.id === tab.tabId
+            ? { ...t, ackSeq: seq }
+            : t)))
+          return makeAckResp(tab.tabType, tab.tabId, seq, seq)
+        })
+        const attentionAck = createTestAckStore(sendAck)
+        const [failOpenIds, setFailOpenIds] = createSignal<ReadonlySet<string>>(new Set())
 
         useVisibleFocusedAttentionAutoAck({
           attentionAck,
           activeWorkspaceTabs: tabs,
           isTabVisible: () => true,
           isWorkspaceArchived: () => false,
-          shouldAutoAck: tab => tab.id !== 'a-suppressed',
+          shouldAutoAck: tab => !isTabAttentionSuppressed(resolveTabAttentionPolicy({
+            tabType: tab.type,
+            parentTabId: tab.parentTabId,
+            attentionMode: tab.attentionMode,
+            hasLiveControlRequest: tab.id === 'a-delegated' || tab.id === 'a-muted',
+            parentFailOpen: failOpenIds().has(tab.id),
+          })),
         })
 
         await flush()
         expect(sendAck).toHaveBeenCalledExactlyOnceWith('w1', { tabType: TabType.AGENT, tabId: 'a-normal' }, 2n)
+
+        // Activating fail-open reactively auto-acks the DELEGATED tab; MUTED remains suppressed.
+        setFailOpenIds(new Set(['a-delegated', 'a-muted']))
+        await flush()
+        expect(sendAck).toHaveBeenCalledTimes(2)
+        expect(sendAck).toHaveBeenNthCalledWith(2, 'w1', { tabType: TabType.AGENT, tabId: 'a-delegated' }, 3n)
       }
       finally { dispose() }
     })

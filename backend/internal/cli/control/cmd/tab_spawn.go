@@ -76,9 +76,10 @@ func spawnOptions(model, effort, permissionMode string) map[string]string {
 
 // openAgentResult is what openAgentAndAddTab emits on success.
 type openAgentResult struct {
-	Agent    *leapmuxv1.AgentInfo
-	TileID   string
-	Position string
+	Agent         *leapmuxv1.AgentInfo
+	TileID        string
+	Position      string
+	AttentionMode leapmuxv1.TabAttentionMode
 }
 
 // resolveTabCreation captures placement before the Worker admits creation.
@@ -195,7 +196,12 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	if response.GetAgent().GetId() != creation.GetTabId() || response.GetAgent().GetWorkerId() != args.WorkerID {
 		return nil, cli.Newf(cli.CodeInternal, "the Worker returned a different agent identity")
 	}
-	return &openAgentResult{Agent: response.GetAgent(), TileID: response.GetPublication().GetTileId(), Position: response.GetPublication().GetPosition()}, nil
+	return &openAgentResult{
+		Agent:         response.GetAgent(),
+		TileID:        response.GetPublication().GetTileId(),
+		Position:      response.GetPublication().GetPosition(),
+		AttentionMode: response.GetPublication().GetAttentionMode(),
+	}, nil
 }
 
 // openTerminalArgs mirrors openAgentArgs for terminal spawns. Shell and
@@ -233,10 +239,11 @@ func terminalOpenRequest(args openTerminalArgs, creation *leapmuxv1.TabCreation)
 }
 
 type openTerminalResult struct {
-	TerminalID string
-	Title      string
-	TileID     string
-	Position   string
+	TerminalID    string
+	Title         string
+	TileID        string
+	Position      string
+	AttentionMode leapmuxv1.TabAttentionMode
 }
 
 // openTerminalAndAddTab returns the placement committed by the Worker operation.
@@ -259,5 +266,11 @@ func openTerminalAndAddTab(ctx context.Context, c control.Peer, w workerCall, ar
 	if response.GetTerminalId() != creation.GetTabId() {
 		return nil, cli.Newf(cli.CodeInternal, "the Worker returned a different terminal identity")
 	}
-	return &openTerminalResult{TerminalID: response.GetTerminalId(), Title: response.GetTitle(), TileID: response.GetPublication().GetTileId(), Position: response.GetPublication().GetPosition()}, nil
+	return &openTerminalResult{
+		TerminalID:    response.GetTerminalId(),
+		Title:         response.GetTitle(),
+		TileID:        response.GetPublication().GetTileId(),
+		Position:      response.GetPublication().GetPosition(),
+		AttentionMode: response.GetPublication().GetAttentionMode(),
+	}, nil
 }

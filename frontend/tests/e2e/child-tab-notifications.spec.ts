@@ -3,6 +3,7 @@ import type { CLIConfigDir } from './helpers/cli'
 import type { ModelScript } from './helpers/modelScriptFixture'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
@@ -401,13 +402,26 @@ test('treats --attention normal and UI-opened children as normal and silences mu
   await expect(normalChildRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
   await expect(needsAttentionRows(page).filter({ hasText: 'Normal child' })).toHaveCount(0)
 
+  // Reload to reset useAgentSettled's 60 s cooldown (spent by step 1) and the sound probe so step 3's
+  // zero-doorbell assertion genuinely proves MUTED suppresses sound rather than cooldown throttling.
+  await page.reload()
+  await expect(rootTab).toBeVisible()
+  await expect(normalChildRow).toHaveAttribute('data-attention-mode', 'muted')
+  await expect(normalChildTab).toHaveAttribute('data-attention-mode', 'muted')
+  await rootTab.click()
+
   // 3. Muted suppresses completion, Tier-2 error/exit, and live question unconditionally (no fail-open even with idle parent).
   const mutedCompletion = await sendCLIToolUsingTurn(page, cli, modelScript, normalChild.id)
   await waitForIdleSoundReceipt(page, mutedCompletion)
-  await expectDoorbellCount(page, 1)
+  await expectDoorbellCount(page, 0)
   await expect(normalChildTab.getByTestId('tab-notification')).toHaveCount(0)
   await expect(normalChildRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
   await expect(needsAttentionRows(page).filter({ hasText: 'Normal child' })).toHaveCount(0)
+
+  // Confirm the reloaded page's sound path is armed and the muted turn did not spend the 60 s cooldown.
+  const rootCompletionAfterMute = await sendCLIToolUsingTurn(page, cli, modelScript, root.id)
+  await waitForIdleSoundReceipt(page, rootCompletionAfterMute)
+  await expectDoorbellCount(page, 1)
 
   // Tier-2 error/exit on a muted child terminal stays reported by CLI --attention while every UI surface stays silent.
   const mutedTerminal = await runCLI(cli, [
@@ -437,6 +451,10 @@ test('treats --attention normal and UI-opened children as normal and silences mu
     }
     return listed.tabs.find(tab => tab.id === mutedTerminal.id)
   }).toMatchObject({ attention_mode: 'muted', attention_reason: 'exited' })
+  // Wait for the browser to observe the terminal exit from the Worker stream
+  // before asserting that all notification surfaces remain silent.
+  await expect(mutedTerminalTab).toHaveAttribute('data-terminal-status', String(TerminalStatus.EXITED))
+  await expect(mutedTerminalRow).toHaveAttribute('data-terminal-status', String(TerminalStatus.EXITED))
   await expect(mutedTerminalTab.getByTestId('tab-notification')).toHaveCount(0)
   await expect(mutedTerminalRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
   await expect(needsAttentionRows(page).filter({ hasText: 'Muted shell' })).toHaveCount(0)
@@ -458,7 +476,12 @@ test('treats --attention normal and UI-opened children as normal and silences mu
   })
   await runCLI(cli, ['agent', 'send', normalChild.id, modelScript.prompt('Ask a question while muted.')])
   const mutedRequestId = await waitForPendingRequest(cli, normalChild.id)
-  // Verify the live request exists in the CLI while all human surfaces remain silent (even past parent idle).
+  // Wait for the browser to observe the muted child's live request on rootTab's Background Tasks row
+  // before asserting that all human notification surfaces remain silent (even past parent idle).
+  await expandBackgroundTasksSection(page)
+  const mutedChildTask = backgroundTaskRows(page, { kind: 'subagent', taskId: `tab:${normalChild.id}` }).first()
+  await expect(mutedChildTask).toHaveAttribute('data-child-tab-id', normalChild.id)
+  await expect(mutedChildTask).toContainText('Waiting for input')
   await expect(normalChildTab.getByTestId('tab-notification')).toHaveCount(0)
   await expect(normalChildRow.getByTestId('sidebar-tab-notification')).toHaveCount(0)
   await expect(needsAttentionRows(page).filter({ hasText: 'Normal child' })).toHaveCount(0)

@@ -3270,6 +3270,45 @@ describe('StartupPromptDialog', () => {
     })
   })
 
+  it('invokes onDirectInput with the agent tab when responding to StartupPromptDialog', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const handleRespond = vi.fn(async () => {})
+    const onDirectInput = vi.fn()
+    s.addAgent('zcode-1', tileId, 'ZCode', 'worker-1')
+    s.metadata.patch('zcode-1', {
+      agentStatus: AgentStatus.STARTING,
+      startupMessage: 'Waiting for macOS Keychain confirmation…',
+      startupPrompt: makeStartupPrompt('prompt-direct-1'),
+    })
+
+    renderRenderer(s, tileId, {
+      handleRespondAgentStartupPrompt: handleRespond,
+      onDirectInput,
+    })
+
+    await screen.findByTestId('agent-startup-prompt-dialog')
+    fireEvent.click(screen.getByTestId('agent-startup-prompt-proceed'))
+    await waitFor(() => {
+      expect(handleRespond).toHaveBeenCalledWith('zcode-1', 'prompt-direct-1', true)
+    })
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
+    expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('zcode-1')
+
+    s.metadata.patch('zcode-1', {
+      startupPrompt: makeStartupPrompt('prompt-direct-2'),
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-startup-prompt-cancel')).not.toBeDisabled()
+    })
+    fireEvent.click(screen.getByTestId('agent-startup-prompt-cancel'))
+    await waitFor(() => {
+      expect(handleRespond).toHaveBeenCalledWith('zcode-1', 'prompt-direct-2', false)
+    })
+    expect(onDirectInput).toHaveBeenCalledTimes(2)
+    expect(onDirectInput.mock.calls[1]?.[0]?.id).toBe('zcode-1')
+  })
+
   it('keeps the dialog mounted across unrelated tab metadata updates', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

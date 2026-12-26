@@ -147,6 +147,13 @@ describe('attentionPolicy', () => {
         tabId: 't1',
         tabType: TabType.TERMINAL,
         workerId: 'w-1',
+        terminalStatus: TerminalStatus.UNSPECIFIED,
+      }, onlineOpts())).toBe('supervising')
+
+      expect(classifyDelegatedParentHealth({
+        tabId: 't1',
+        tabType: TabType.TERMINAL,
+        workerId: 'w-1',
         terminalStatus: TerminalStatus.STARTING,
       }, onlineOpts())).toBe('supervising')
 

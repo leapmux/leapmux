@@ -1550,6 +1550,17 @@ func TestTabSetAttention(t *testing.T) {
 		assert.Contains(t, res.Stderr, "normal, delegated, muted")
 	})
 
+	t.Run("rejects missing and extra positional arguments before dialing", func(t *testing.T) {
+		before := len(hub.called())
+		resMissing := runControl(t, "tab", "set-attention", "id:"+parent)
+		resMissing.requireFailure(t, cli.CodeUsage)
+
+		resExtra := runControl(t, "tab", "set-attention", "id:"+parent, "muted", "extra")
+		resExtra.requireFailure(t, cli.CodeUsage)
+
+		assert.Len(t, hub.called(), before)
+	})
+
 	t.Run("sets muted on top-level tab and delegated on ordinary child tab", func(t *testing.T) {
 		muted := runControl(t, "tab", "set-attention", "id:"+parent, "muted").Data(t)
 		assert.Equal(t, parent, muted["id"])
@@ -1751,7 +1762,11 @@ func (w *tabAttentionTestWorker) DispatchWith(_ context.Context, _ channel.Calle
 func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegradation(t *testing.T) {
 	t.Run("persisted attention, priority ordering, and acked suppression", func(t *testing.T) {
 		agReq := fullTestID("ag-req")
+		agDelegatedReq := fullTestID("ag-del-req")
+		agMutedReq := fullTestID("ag-mut-req")
 		agErr := fullTestID("ag-err")
+		agDelegatedErr := fullTestID("ag-del-err")
+		agMutedErr := fullTestID("ag-mut-err")
 		agComp := fullTestID("ag-comp")
 		tmExitUnacked := fullTestID("tm-exit-new")
 		tmExitAcked := fullTestID("tm-exit-ack")
@@ -1764,14 +1779,22 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExitAcked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExitUnacked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", ParentTabId: agComp, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, Tab: &leapmuxv1.TabIdent{TabId: agDelegatedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, Tab: &leapmuxv1.TabIdent{TabId: agMutedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", ParentTabId: agComp, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, Tab: &leapmuxv1.TabIdent{TabId: agDelegatedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, Tab: &leapmuxv1.TabIdent{TabId: agMutedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 			},
 		}
 		worker := &tabAttentionTestWorker{
 			workerName: "devbox",
 			agents: []*leapmuxv1.AgentInfo{
 				{Id: agReq, Title: "Needs Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
+				{Id: agDelegatedReq, Title: "Delegated Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
+				{Id: agMutedReq, Title: "Muted Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
 				{Id: agErr, Title: "Errored Agent", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: agDelegatedErr, Title: "Delegated Errored", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: agMutedErr, Title: "Muted Errored", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
 				{Id: agComp, Title: "Finished Turn", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
 			},
 			terminals: []*leapmuxv1.TerminalInfo{
@@ -1780,12 +1803,18 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 				{TerminalId: tmExitUnacked, Title: "Fresh Exit", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
 			},
 			controlRequests: map[string][]*leapmuxv1.AgentControlRequest{
-				agReq: {{RequestId: "r-1", ClaimToken: "claim-12345678"}},
+				agReq:          {{RequestId: "r-1", ClaimToken: "claim-12345678"}},
+				agDelegatedReq: {{RequestId: "r-del", ClaimToken: "claim-del12345"}},
+				agMutedReq:     {{RequestId: "r-mut", ClaimToken: "claim-mut12345"}},
 			},
 			attentionItems: []*leapmuxv1.TabAttentionState{
 				// Acked row on agReq must not hide its live pending control request.
 				{Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+				{Tab: &leapmuxv1.TabIdent{TabId: agDelegatedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT},
+				{Tab: &leapmuxv1.TabIdent{TabId: agMutedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT},
 				{Tab: &leapmuxv1.TabIdent{TabId: agErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
+				{Tab: &leapmuxv1.TabIdent{TabId: agDelegatedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
+				{Tab: &leapmuxv1.TabIdent{TabId: agMutedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
 				{Tab: &leapmuxv1.TabIdent{TabId: agComp, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 3, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
 				{Tab: &leapmuxv1.TabIdent{TabId: tmExitUnacked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 4, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
 				{Tab: &leapmuxv1.TabIdent{TabId: tmExitAcked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 5, AckSeq: 5, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
@@ -1797,25 +1826,31 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 		data := runControl(t, "tab", "list", "--attention").Data(t)
 		rawTabs, ok := data["tabs"].([]any)
 		require.True(t, ok)
-		require.Len(t, rawTabs, 5, "acked exited terminal must be suppressed")
+		require.Len(t, rawTabs, 9, "acked exited terminal must be suppressed while delegated and muted tabs remain visible")
 
-		var gotOrder [][2]string
+		var gotOrder [][3]string
 		for _, item := range rawTabs {
 			row := item.(map[string]any)
-			gotOrder = append(gotOrder, [2]string{row["id"].(string), row["attention_reason"].(string)})
+			gotOrder = append(gotOrder, [3]string{row["id"].(string), row["attention_reason"].(string), row["attention_mode"].(string)})
 		}
-		assert.Equal(t, [][2]string{
-			{agReq, "request"},
-			{agErr, "error"},
-			{tmExitUnacked, "exited"},
-			{agComp, "completed"},
-			{tmActivity, "activity"},
+		assert.Equal(t, [][3]string{
+			{agReq, "request", "normal"},
+			{agDelegatedReq, "request", "delegated"},
+			{agMutedReq, "request", "muted"},
+			{agErr, "error", "normal"},
+			{agDelegatedErr, "error", "delegated"},
+			{agMutedErr, "error", "muted"},
+			{tmExitUnacked, "exited", "normal"},
+			{agComp, "completed", "normal"},
+			{tmActivity, "activity", "normal"},
 		}, gotOrder)
 		assert.Equal(t, []any{cli.ShortID("claim-12345678")}, rawTabs[0].(map[string]any)["pending_requests"])
+		assert.Equal(t, []any{cli.ShortID("claim-del12345")}, rawTabs[1].(map[string]any)["pending_requests"])
+		assert.Equal(t, []any{cli.ShortID("claim-mut12345")}, rawTabs[2].(map[string]any)["pending_requests"])
 
 		worker.mu.Lock()
 		require.Len(t, worker.attentionReqIDs, 1)
-		assert.ElementsMatch(t, []string{agReq, agErr, agComp, tmActivity, tmExitAcked, tmExitUnacked}, worker.attentionReqIDs[0])
+		assert.ElementsMatch(t, []string{agReq, agDelegatedReq, agMutedReq, agErr, agDelegatedErr, agMutedErr, agComp, tmActivity, tmExitAcked, tmExitUnacked}, worker.attentionReqIDs[0])
 		worker.mu.Unlock()
 	})
 

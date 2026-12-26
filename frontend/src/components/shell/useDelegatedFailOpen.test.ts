@@ -94,14 +94,29 @@ describe('useDelegatedFailOpen', () => {
 
       // Parent goes IDLE again -> requires full fresh 5s window.
       h.activity.apply('parent', AgentActivityState.IDLE)
-      vi.advanceTimersByTime(4_900)
+      vi.advanceTimersByTime(4_999)
       expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
       expect(h.onFailOpenActivated).not.toHaveBeenCalled()
 
-      vi.advanceTimersByTime(100)
+      vi.advanceTimersByTime(1)
       expect(h.monitor.isFailOpen('child')).toBe(true)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
       expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
       expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
+
+      // Active fail-open deactivates immediately when parent resumes WORKING.
+      h.activity.apply('parent', AgentActivityState.WORKING)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+
+      // A subsequent IDLE cycle requires a fresh 5s grace window and fires the alert again.
+      h.activity.apply('parent', AgentActivityState.IDLE)
+      vi.advanceTimersByTime(4_999)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      vi.advanceTimersByTime(1)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
+      expect(h.onFailOpenActivated).toHaveBeenCalledTimes(2)
 
       // Clearing requests deactivates fail-open immediately.
       h.setRequests({})
@@ -115,13 +130,81 @@ describe('useDelegatedFailOpen', () => {
     }
   })
 
-  it('fails open immediately on INACTIVE agent, EXITED terminal, or blocking startupPrompt, and stays supervising on WAITING_FOR_USER', () => {
+  it('waits a full 5s grace window after STARTING with seeded IDLE transitions to ACTIVE + IDLE', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta, setMeta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.STARTING },
+      })
+      const activity = createAgentActivityStore()
+      // Mirrors useWorkerPrivateStreams seeding IDLE while an agent is still STARTING.
+      activity.seedPublished('parent', AgentActivityState.IDLE)
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req-1' }],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: () => true,
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: () => true,
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: () => true,
+        onFailOpenActivated,
+      })
+      return { monitor, setMeta, onFailOpenActivated }
+    })
+
+    try {
+      // Spending 6s in STARTING with seeded IDLE must not start or poison the grace clock.
+      vi.advanceTimersByTime(6_000)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+
+      // Transitioning to ACTIVE + IDLE begins a full 5,000ms grace window from now.
+      h.setMeta('parent', { agentStatus: AgentStatus.ACTIVE })
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+
+      vi.advanceTimersByTime(4_999)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
+      expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
+      expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('fails open immediately on INACTIVE agent, EXITED terminal, or blocking startupPrompt, and stays quiet past 10s on WAITING_FOR_USER and READY or STARTING terminals', () => {
     let dispose!: () => void
     const h = createRoot((d) => {
       dispose = d
       const [tabs] = createSignal<RenderedTab[]>([
         renderedTab({ tabId: 'parent-agent', tabType: TabType.AGENT }),
-        renderedTab({ tabId: 'parent-term', tabType: TabType.TERMINAL }),
+        renderedTab({ tabId: 'parent-term-ready', tabType: TabType.TERMINAL }),
+        renderedTab({ tabId: 'parent-term-starting', tabType: TabType.TERMINAL }),
         renderedTab({
           tabId: 'child-a',
           tabType: TabType.AGENT,
@@ -129,15 +212,22 @@ describe('useDelegatedFailOpen', () => {
           attentionMode: TabAttentionMode.DELEGATED,
         }),
         renderedTab({
-          tabId: 'child-t',
+          tabId: 'child-t-ready',
           tabType: TabType.AGENT,
-          parentTabId: 'parent-term',
+          parentTabId: 'parent-term-ready',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+        renderedTab({
+          tabId: 'child-t-starting',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent-term-starting',
           attentionMode: TabAttentionMode.DELEGATED,
         }),
       ])
       const [meta, setMeta] = createStore<Record<string, TabMetadata>>({
         'parent-agent': { agentStatus: AgentStatus.ACTIVE },
-        'parent-term': { terminalStatus: TerminalStatus.READY },
+        'parent-term-ready': { terminalStatus: TerminalStatus.READY },
+        'parent-term-starting': { terminalStatus: TerminalStatus.STARTING },
       })
       const activity = createAgentActivityStore()
       activity.seedPublished('parent-agent', AgentActivityState.WAITING_FOR_USER)
@@ -154,9 +244,13 @@ describe('useDelegatedFailOpen', () => {
     })
 
     try {
-      // WAITING_FOR_USER parent and READY terminal keep supervising.
+      // WAITING_FOR_USER agent and READY/STARTING terminals stay supervising past 10s.
+      vi.advanceTimersByTime(10_000)
       expect(h.monitor.isFailOpen('child-a')).toBe(false)
-      expect(h.monitor.isFailOpen('child-t')).toBe(false)
+      expect(h.monitor.isFailOpen('child-t-ready')).toBe(false)
+      expect(h.monitor.isFailOpen('child-t-starting')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
 
       // STARTING with blocking startupPrompt fails open immediately.
       h.setMeta('parent-agent', {
@@ -171,9 +265,109 @@ describe('useDelegatedFailOpen', () => {
 
       // INACTIVE agent and EXITED terminal fail open at 0ms.
       h.setMeta('parent-agent', { agentStatus: AgentStatus.INACTIVE })
-      h.setMeta('parent-term', { terminalStatus: TerminalStatus.EXITED })
+      h.setMeta('parent-term-ready', { terminalStatus: TerminalStatus.EXITED })
       expect(h.monitor.isFailOpen('child-a')).toBe(true)
-      expect(h.monitor.isFailOpen('child-t')).toBe(true)
+      expect(h.monitor.isFailOpen('child-t-ready')).toBe(true)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('fails open an offline Worker after 5s grace, preserves grace timing across onSubscribed, and deactivates on reconnect', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT, workerId: 'w-parent' }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          workerId: 'w-child',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta, setMeta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.ACTIVE },
+      })
+      const [parentOnline, setParentOnline] = createSignal(true)
+      const [parentStreamReady, setParentStreamReady] = createSignal(true)
+      const activity = createAgentActivityStore()
+      activity.seedPublished('parent', AgentActivityState.WORKING)
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req' }],
+        agentActivityStore: activity,
+        isWorkerOnline: id => id !== 'w-parent' || parentOnline(),
+        isWorkerStreamReady: id => id !== 'w-parent' || parentStreamReady(),
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: id => id !== 'w-parent' || parentOnline(),
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: id => id !== 'w-parent' || parentStreamReady(),
+        onFailOpenActivated,
+      })
+      return { monitor, setMeta, setParentOnline, setParentStreamReady, activity, onFailOpenActivated }
+    })
+
+    try {
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+
+      // Parent Worker goes offline with synthetic INACTIVE -> quiet at 4,999ms, active at 5,000ms.
+      h.setParentOnline(false)
+      h.setParentStreamReady(false)
+      h.setMeta('parent', { agentStatus: AgentStatus.INACTIVE })
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+
+      vi.advanceTimersByTime(4_999)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
+      expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
+
+      // Reconnecting parent Worker deactivates fail-open immediately.
+      h.setMeta('parent', { agentStatus: AgentStatus.ACTIVE })
+      h.activity.seedPublished('parent', AgentActivityState.WORKING)
+      h.setParentOnline(true)
+      h.setParentStreamReady(true)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+
+      // Second disconnect where onSubscribed flips workerOnline=true at 2,000ms while streamReady stays false:
+      // graceSinceByParent is preserved so fail-open activates at 5,000ms total (not 7,000ms).
+      h.setParentOnline(false)
+      h.setParentStreamReady(false)
+      h.setMeta('parent', { agentStatus: AgentStatus.INACTIVE })
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+
+      vi.advanceTimersByTime(2_000)
+      h.setParentOnline(true)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+
+      vi.advanceTimersByTime(2_999)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+
+      vi.advanceTimersByTime(1)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
+
+      // Completing bootstrap deactivates fail-open immediately.
+      h.setMeta('parent', { agentStatus: AgentStatus.ACTIVE })
+      h.activity.seedPublished('parent', AgentActivityState.WORKING)
+      h.setParentStreamReady(true)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
     }
     finally {
       dispose()
@@ -490,5 +684,211 @@ describe('useDelegatedFailOpen', () => {
     finally {
       dispose()
     }
+  })
+
+  it('suppresses phantom fail-open alerts for an offline-Worker parent present during bootstrap', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent-offline', tabType: TabType.AGENT, workerId: 'w-offline' }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          workerId: 'w-child',
+          parentTabId: 'parent-offline',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta] = createStore<Record<string, TabMetadata>>({
+        'parent-offline': { agentStatus: AgentStatus.INACTIVE },
+      })
+      const [requests, setRequests] = createSignal<Record<string, unknown[]>>({
+        child: [{ id: 'r1' }],
+      })
+      const [layoutBootstrapped, setLayoutBootstrapped] = createSignal(false)
+      const [childBootstrapped, setChildBootstrapped] = createSignal(false)
+      const activity = createAgentActivityStore()
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: id => requests()[id] ?? [],
+        agentActivityStore: activity,
+        isWorkerOnline: id => id !== 'w-offline',
+        isWorkerStreamReady: id => id !== 'w-offline',
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: id => id !== 'w-offline',
+        isLayoutBootstrapped: layoutBootstrapped,
+        isWorkerBootstrapped: id => id === 'w-child' && childBootstrapped(),
+        onFailOpenActivated,
+      })
+      return { monitor, setRequests, setLayoutBootstrapped, setChildBootstrapped, onFailOpenActivated }
+    })
+
+    try {
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+
+      // Layout and child worker finish bootstrapping at t=100ms while parent worker stays offline.
+      vi.advanceTimersByTime(100)
+      h.setLayoutBootstrapped(true)
+      h.setChildBootstrapped(true)
+
+      vi.advanceTimersByTime(4_899)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+
+      // At t=5,000ms, child surfaces in failOpenTabIds without firing a phantom alert.
+      vi.advanceTimersByTime(1)
+      expect(h.monitor.failOpenTabIds().has('child')).toBe(true)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+
+      // After requests clear, a fresh post-bootstrap request fires onFailOpenActivated normally.
+      h.setRequests({})
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      h.setRequests({ child: [{ id: 'r2' }] })
+      expect(h.monitor.failOpenTabIds().has('child')).toBe(true)
+      expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
+      expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('never fails open for MUTED tabs or DELEGATED tabs without live control requests', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent-dead', tabType: TabType.AGENT }),
+        renderedTab({ tabId: 'parent-idle', tabType: TabType.AGENT }),
+        renderedTab({
+          tabId: 'child-muted-dead',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent-dead',
+          attentionMode: TabAttentionMode.MUTED,
+        }),
+        renderedTab({
+          tabId: 'child-muted-idle',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent-idle',
+          attentionMode: TabAttentionMode.MUTED,
+        }),
+        renderedTab({
+          tabId: 'child-delegated-empty-dead',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent-dead',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+        renderedTab({
+          tabId: 'child-delegated-empty-idle',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent-idle',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta] = createStore<Record<string, TabMetadata>>({
+        'parent-dead': { agentStatus: AgentStatus.INACTIVE },
+        'parent-idle': { agentStatus: AgentStatus.ACTIVE },
+      })
+      const requests: Record<string, unknown[]> = {
+        'child-muted-dead': [{ id: 'r1' }],
+        'child-muted-idle': [{ id: 'r2' }],
+      }
+      const activity = createAgentActivityStore()
+      activity.seedPublished('parent-idle', AgentActivityState.IDLE)
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: id => requests[id] ?? [],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: () => true,
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: () => true,
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: () => true,
+        onFailOpenActivated,
+      })
+      return { monitor, onFailOpenActivated }
+    })
+
+    try {
+      vi.advanceTimersByTime(10_000)
+      expect(h.monitor.failOpenTabIds().size).toBe(0)
+      expect(h.monitor.graceWaitingTabIds().size).toBe(0)
+      expect(h.monitor.isFailOpen('child-muted-dead')).toBe(false)
+      expect(h.monitor.isFailOpen('child-muted-idle')).toBe(false)
+      expect(h.monitor.isFailOpen('child-delegated-empty-dead')).toBe(false)
+      expect(h.monitor.isFailOpen('child-delegated-empty-idle')).toBe(false)
+      expect(h.onFailOpenActivated).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('clears pending grace timers on disposal', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.ACTIVE },
+      })
+      const activity = createAgentActivityStore()
+      activity.seedPublished('parent', AgentActivityState.IDLE)
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req-1' }],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: () => true,
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: () => true,
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: () => true,
+        onFailOpenActivated,
+      })
+      return { monitor, onFailOpenActivated }
+    })
+
+    expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+    expect(vi.getTimerCount()).toBe(1)
+
+    dispose()
+    expect(vi.getTimerCount()).toBe(0)
+
+    vi.advanceTimersByTime(10_000)
+    expect(h.onFailOpenActivated).not.toHaveBeenCalled()
   })
 })

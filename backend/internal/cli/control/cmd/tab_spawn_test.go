@@ -650,7 +650,7 @@ func TestOpenAttentionDefaults(t *testing.T) {
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	t.Setenv(controlenv.WorkingDirVariable, "/repo")
 
-	t.Run("rejects --child combined with --parent and --attention delegated without parent", func(t *testing.T) {
+	t.Run("rejects invalid parent and attention flag combinations", func(t *testing.T) {
 		res := runControl(t, "agent", "open", "--provider", "claude", "--child", "--parent", "id:"+parentID)
 		res.requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, res.Stderr, "--child conflicts with --parent")
@@ -658,6 +658,14 @@ func TestOpenAttentionDefaults(t *testing.T) {
 		resDelegated := runControl(t, "agent", "open", "--provider", "claude", "--attention", "delegated")
 		resDelegated.requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, resDelegated.Stderr, "--attention delegated requires --child or --parent")
+
+		resTopDelegated := runControl(t, "agent", "open", "--provider", "claude", "--top-level", "--attention", "delegated")
+		resTopDelegated.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, resTopDelegated.Stderr, "--attention delegated requires --child or --parent")
+
+		resForkTopDelegated := runControl(t, "agent", "fork", "id:"+parentID, "--top-level", "--attention", "delegated")
+		resForkTopDelegated.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, resForkTopDelegated.Stderr, "--attention delegated requires --child or --parent")
 
 		resBad := runControl(t, "terminal", "open", "--attention", "invalid")
 		resBad.requireFailure(t, cli.CodeUsage)
@@ -682,5 +690,37 @@ func TestOpenAttentionDefaults(t *testing.T) {
 		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, calls[1].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
 		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[2].in.(*leapmuxv1.OpenTerminalRequest).GetCreation().GetAttentionMode())
 		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, calls[3].in.(*leapmuxv1.RegisterTabPayloadRequest).GetCreation().GetAttentionMode())
+	})
+
+	t.Run("agent fork defaults to normal without parent and delegated with --child or --parent, with explicit overrides", func(t *testing.T) {
+		before := len(dispatcher.recorded())
+
+		forkTop := runControl(t, "agent", "fork", "id:"+parentID).Data(t)
+		assert.Equal(t, "", forkTop["parent_tab_id"])
+		assert.Equal(t, "normal", forkTop["attention_mode"])
+
+		forkChild := runControl(t, "agent", "fork", "id:"+parentID, "--child").Data(t)
+		assert.Equal(t, parentID, forkChild["parent_tab_id"])
+		assert.Equal(t, "delegated", forkChild["attention_mode"])
+
+		forkParent := runControl(t, "agent", "fork", "id:"+parentID, "--parent", "id:"+parentID).Data(t)
+		assert.Equal(t, parentID, forkParent["parent_tab_id"])
+		assert.Equal(t, "delegated", forkParent["attention_mode"])
+
+		forkMuted := runControl(t, "agent", "fork", "id:"+parentID, "--attention", "muted").Data(t)
+		assert.Equal(t, "", forkMuted["parent_tab_id"])
+		assert.Equal(t, "muted", forkMuted["attention_mode"])
+
+		forkChildNormal := runControl(t, "agent", "fork", "id:"+parentID, "--child", "--attention", "normal").Data(t)
+		assert.Equal(t, parentID, forkChildNormal["parent_tab_id"])
+		assert.Equal(t, "normal", forkChildNormal["attention_mode"])
+
+		calls := dispatcher.recorded()[before:]
+		require.Len(t, calls, 5)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, calls[1].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, calls[2].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, calls[3].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[4].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
 	})
 }

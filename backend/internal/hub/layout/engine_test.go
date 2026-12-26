@@ -3101,16 +3101,40 @@ func TestEngine_SetTabAttentionMode(t *testing.T) {
 			}
 		}
 
-		// Valid transitions: top-level -> MUTED, child -> DELEGATED, native-sub -> MUTED -> NORMAL.
+		snapshotModes := func() map[string]leapmuxv1.TabAttentionMode {
+			t.Helper()
+			snap, err := f.engine.GetSnapshot(ctx, f.owner, []string{f.ws1})
+			require.NoError(t, err)
+			modes := make(map[string]leapmuxv1.TabAttentionMode, len(snap.GetTabs()))
+			for _, tab := range snap.GetTabs() {
+				modes[tab.GetTab().GetTabId()] = tab.GetAttentionMode()
+			}
+			return modes
+		}
+
+		// Valid transitions: top-level -> MUTED, child -> DELEGATED, native-sub -> MUTED.
 		resp := f.exec(t, "c1:layout",
 			env(1, "k1", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "root", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED)),
 			env(2, "k2", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "child", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED)),
 			env(3, "k3", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED)),
-			env(4, "k4", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL)),
 		)
 		for i, res := range resp.GetResults() {
 			require.NotNil(t, res.GetCommitted(), "cmd %d rejected: %v", i, res.GetRejected())
 		}
+		modes := snapshotModes()
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, modes["root"])
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, modes["child"])
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, modes["native-sub"])
+
+		// Transition native-sub from MUTED back to NORMAL and verify stored snapshot.
+		resp2 := f.exec(t, "c1:layout",
+			env(4, "k4", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL)),
+		)
+		require.NotNil(t, resp2.GetResults()[0].GetCommitted(), "cmd k4 rejected: %v", resp2.GetResults()[0].GetRejected())
+		modes = snapshotModes()
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, modes["root"])
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, modes["child"])
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, modes["native-sub"])
 
 		// Rejection cases.
 		rejectCases := []struct {

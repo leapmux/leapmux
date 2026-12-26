@@ -1455,6 +1455,66 @@ describe('tabView', () => {
       })
     })
 
+    it('updates attentionMode on a held tab and preserves its identity on unrelated writes', () => {
+      withTestLayoutBridge((harness) => {
+        createRoot((dispose) => {
+          const { view } = mountView()
+          addTestTab({
+            type: TabType.AGENT,
+            id: 'parent',
+            tileId: harness.rootTileId,
+            position: 'a',
+          })
+          addTestTab({
+            type: TabType.AGENT,
+            id: 'child',
+            tileId: harness.rootTileId,
+            position: 'b',
+            parentTabId: 'parent',
+            attentionMode: TabAttentionMode.DELEGATED,
+          })
+          expect(view.getAgentTab('child')?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+
+          // Move child onto an unknown tile so takeCandidate holds the row.
+          patchTab(harness, 'child', { tileId: 'not-yet' })
+          const heldDelegated = view.getAgentTab('child')
+          expect(heldDelegated).toMatchObject({
+            tileId: harness.rootTileId,
+            parentTabId: 'parent',
+            attentionMode: TabAttentionMode.DELEGATED,
+          })
+          patchTab(harness, 'parent', { workerId: 'wkr-2' })
+          expect(view.getAgentTab('child')).toBe(heldDelegated)
+
+          // Change only attentionMode while held (DELEGATED -> MUTED), verifying
+          // takeCandidate compares and copies attentionMode independently.
+          patchTab(harness, 'child', { attentionMode: TabAttentionMode.MUTED })
+          const heldMuted = view.getAgentTab('child')
+          expect(heldMuted).not.toBe(heldDelegated)
+          expect(heldMuted).toMatchObject({
+            tileId: harness.rootTileId,
+            parentTabId: 'parent',
+            attentionMode: TabAttentionMode.MUTED,
+          })
+          patchTab(harness, 'parent', { workerId: 'wkr-3' })
+          expect(view.getAgentTab('child')).toBe(heldMuted)
+
+          // Transition held row to NORMAL as well.
+          patchTab(harness, 'child', { attentionMode: TabAttentionMode.NORMAL })
+          const heldNormal = view.getAgentTab('child')
+          expect(heldNormal).not.toBe(heldMuted)
+          expect(heldNormal).toMatchObject({
+            tileId: harness.rootTileId,
+            parentTabId: 'parent',
+            attentionMode: TabAttentionMode.NORMAL,
+          })
+          patchTab(harness, 'parent', { workerId: 'wkr-4' })
+          expect(view.getAgentTab('child')).toBe(heldNormal)
+          dispose()
+        })
+      })
+    })
+
     it('forgets a held tab whose record is redacted out of the subscriber set', () => {
       withTestLayoutBridge((harness) => {
         createRoot((dispose) => {

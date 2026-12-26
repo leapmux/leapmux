@@ -300,7 +300,23 @@ describe('useAgentSettled', () => {
   })
 
   describe('bypassEligibility', () => {
-    it('bypasses isSubagent for fail-open alerts while still honoring closing and cooldown', () => {
+    it('bypasses isSubagent for fail-open alerts while still honoring closing, presence, leadership, and cooldown', () => {
+      const disconnected = makeHandler({
+        isSubagent: () => true,
+        isPresenceConnected: () => false,
+      })
+      disconnected('delegated-1', undefined, { bypassEligibility: true })
+      expect(play).not.toHaveBeenCalled()
+
+      const otherLeader = createActiveClientStore()
+      otherLeader.update('client-b')
+      const follower = makeHandler({
+        isSubagent: () => true,
+        activeClient: otherLeader,
+      })
+      follower('delegated-1', undefined, { bypassEligibility: true })
+      expect(play).not.toHaveBeenCalled()
+
       const settled = makeHandler({
         isSubagent: () => true,
         isAgentClosing: id => id === 'closing-1',

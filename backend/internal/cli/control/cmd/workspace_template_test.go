@@ -722,3 +722,39 @@ func TestWorkspaceApplyReportsDirectoryStartupRefusalAfterPublication(t *testing
 	assert.Contains(t, failure.Message, "agent "+refusedID+" failed to start: "+refusal)
 	assert.Contains(t, failure.Hints, `inspect workspace with "leapmux tab list --workspace `+workspaceID+`"`)
 }
+
+func TestWorkspaceApply_PopulatesTabAttentionMode(t *testing.T) {
+	const workspaceID = "ws-1"
+	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
+	hub := &recordingHub{
+		workers: workerRows("worker-A"),
+		layout:  state,
+		onExecuteCommand: func(*leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+			return &leapmuxv1.LayoutCommandResult{}, nil
+		},
+	}
+	worker := &creationPublicationDispatcher{}
+	startSpawnIPC(t, hub, worker)
+
+	const template = `tabs:
+  - type: agent
+    provider: claude
+    title: Build Agent
+  - type: terminal
+    title: Dev Shell
+  - type: file
+    path: /repo/README.md
+`
+	data := runControlIn(t, template, "workspace", "apply", "-", "--workspace", "id:"+workspaceID, "--worker", "id:worker-A", "--json").Data(t)
+	rawTabs, ok := data["tabs"].([]any)
+	require.True(t, ok)
+	require.Len(t, rawTabs, 3)
+
+	wantTypes := []string{"agent", "terminal", "file"}
+	for i, wantType := range wantTypes {
+		tab, ok := rawTabs[i].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, wantType, tab["type"])
+		assert.Equal(t, "normal", tab["attention_mode"], "tab %d (%s) must emit attention_mode", i, wantType)
+	}
+}
