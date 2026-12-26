@@ -139,6 +139,18 @@ test.describe('control CLI live broadcast', () => {
     expect(afterReload.tree.children).toHaveLength(3)
   })
 
+  test('refuses agent secrets commands for an agent without a secret store', async ({ authenticatedWorkspace, leapmuxServer }) => {
+    const { agentId } = authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+
+    await expect(runCLI(cli, ['agent', 'secrets', 'list', agentId])).rejects.toMatchObject({
+      message: expect.stringContaining('the agent stores no secrets that LeapMux can list'),
+    })
+    await expect(runCLI(cli, ['agent', 'secrets', 'remove', agentId, 'PROBE_API_KEY'])).rejects.toMatchObject({
+      message: expect.stringContaining('the agent stores no secrets that LeapMux can list'),
+    })
+  })
+
   test('two browsers viewing the same workspace both reflect the broadcast', async ({ browser, workspace, leapmuxServer }) => {
     const { workspaceId } = workspace
     const { adminToken, workerId } = leapmuxServer

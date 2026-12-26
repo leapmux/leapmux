@@ -2,6 +2,7 @@ import type { MultiWorkerHarness } from './helpers/multiWorker'
 import { test as base, expect } from '@playwright/test'
 import { openAgentViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { withExtraClients } from './helpers/multiClient'
 import { startMultiWorkerHarness } from './helpers/multiWorker'
 import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader } from './helpers/ui'
@@ -38,8 +39,8 @@ test.describe('Worker visual identity and customization', () => {
         const workersSection = sidebarSectionHeader(page, 'workers')
         await expandSidebarSection(workersSection)
 
-        const rowA = workersSection.locator(`[data-testid="worker-row"][data-worker-id="${workerA.id}"]:visible`)
-        const rowB = workersSection.locator(`[data-testid="worker-row"][data-worker-id="${workerB.id}"]:visible`)
+        const rowA = workersSection.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(workerA.id)}"]:visible`)
+        const rowB = workersSection.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(workerB.id)}"]:visible`)
         await expect(rowA).toBeVisible()
         await expect(rowB).toBeVisible()
 
@@ -103,8 +104,8 @@ test.describe('Worker visual identity and customization', () => {
         await openWorkspace(page, workspaceId)
         await expandSidebarSection(sidebarSectionHeader(page, 'workers'))
 
-        const reloadedA = page.locator(`[data-testid="worker-row"][data-worker-id="${workerA.id}"]:visible [data-testid="worker-icon"]`)
-        const reloadedB = page.locator(`[data-testid="worker-row"][data-worker-id="${workerB.id}"]:visible [data-testid="worker-icon"]`)
+        const reloadedA = page.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(workerA.id)}"]:visible [data-testid="worker-icon"]`)
+        const reloadedB = page.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(workerB.id)}"]:visible [data-testid="worker-icon"]`)
         await expect(reloadedA).toHaveAttribute('data-worker-icon', 'lucide:rocket')
         await expect(reloadedA).toHaveAttribute('data-worker-color', 'blue')
         await expect(reloadedB).toHaveAttribute('data-worker-icon', 'lucide:cpu')
