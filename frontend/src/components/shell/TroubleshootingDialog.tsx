@@ -54,20 +54,17 @@ export const TroubleshootingDialog: Component<TroubleshootingDialogProps> = (pro
               : 'Local browser storage'}
           </h3>
           <p>
-            {isDesktopApp()
-              ? 'Use this if local IndexedDB storage is corrupted. LeapMux Desktop reloads after clearing local storage; your Hub workspaces, running agents, and terminals are not affected.'
-              : 'Use this if local IndexedDB storage is corrupted. LeapMux reloads after clearing local storage; your Hub workspaces, running agents, and terminals are not affected.'}
+            Use this if local storage is corrupted. LeapMux then reloads. Your workspaces, agents, and terminals are not affected.
           </p>
           <p>
             {isDesktopApp()
-              ? 'This permanently deletes local-only data for all accounts in this app:'
-              : 'This permanently deletes local-only data for all accounts in this browser:'}
+              ? 'For all accounts in this app, this permanently deletes:'
+              : 'For all accounts in this browser, this permanently deletes:'}
           </p>
           <ul>
-            <li>Unsent message drafts, scheduled drafts, and draft tabs</li>
-            <li>Closed-tab history and pending unconfirmed actions</li>
-            <li>This-device preference overrides, sidebar layout, and cross-Worker usage links</li>
-            <li>Cached Markdown and syntax-highlight render artifacts</li>
+            <li>Unsent and scheduled drafts, and draft tabs</li>
+            <li>Closed-tab history and unconfirmed actions</li>
+            <li>Device preferences, sidebar layout, and usage links</li>
           </ul>
           <div class={styles.option}>
             <label class={styles.optionLabel}>
@@ -82,7 +79,7 @@ export const TroubleshootingDialog: Component<TroubleshootingDialogProps> = (pro
               <span>Also delete trusted Worker keys</span>
             </label>
             <span id={trustNoteId} class={styles.optionNote}>
-              Leave unchecked unless trusted Worker key storage itself is damaged. Deleting these keys makes LeapMux trust each Worker again on first contact.
+              Only if the key storage itself is damaged. LeapMux then trusts each Worker again on first contact.
             </span>
           </div>
           <Show when={error()}>

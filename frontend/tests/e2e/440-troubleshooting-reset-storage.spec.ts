@@ -12,6 +12,17 @@ import { readEntry, writeEntry } from './helpers/storage'
 import { openAppAs } from './helpers/ui'
 
 test.describe('troubleshooting reset local storage', () => {
+  test('shows the whole reset button without scrolling in a 1280x800 window', async ({ page, leapmuxServer }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openAppAs(page, leapmuxServer.adminToken)
+    await page.getByTestId('app-menu-trigger').click()
+    await page.getByRole('menuitem', { name: 'Troubleshooting…' }).click()
+
+    // The dialog body clips its overflow, so a partly hidden button has a ratio below 1.
+    await expect(page.getByTestId('troubleshooting-reset-storage'), 'the reset button must not need scrolling')
+      .toBeInViewport({ ratio: 1 })
+  })
+
   test('clears leapmux-kv while preserving leapmux-trust by default, and clears leapmux-trust when opted in', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
 
