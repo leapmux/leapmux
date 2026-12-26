@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import {
   artifactFamilyViewState,
+  artifactViewState,
   peekArtifactFamilyViewState,
+  peekArtifactViewState,
   peekInlinePreviewHeight,
   rememberInlinePreviewHeight,
 } from './artifactViewState'
@@ -48,6 +50,20 @@ describe('artifactFamilyViewState', () => {
 
     setStorageAccountForTests('acct-family-b')
     expect(peekArtifactFamilyViewState('worker-1', 'art-1')).toBeUndefined()
+  })
+})
+
+describe('artifactViewState', () => {
+  it('retains revision previewPan state and clears it on account change', () => {
+    setStorageAccountForTests('acct-rev-a')
+    const first = artifactViewState('worker-1', 'rev-1')
+    first.previewPan.point = { x: -40, y: 25 }
+
+    expect(peekArtifactViewState('worker-1', 'rev-1')?.previewPan.point).toEqual({ x: -40, y: 25 })
+    expect(artifactViewState('worker-1', 'rev-2').previewPan.point).toBeUndefined()
+
+    setStorageAccountForTests('acct-rev-b')
+    expect(peekArtifactViewState('worker-1', 'rev-1')).toBeUndefined()
   })
 })
 

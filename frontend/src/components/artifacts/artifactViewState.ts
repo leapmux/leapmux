@@ -41,9 +41,11 @@ export function createArtifactViewState() {
   })
   const scroll: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> = {}
   const pdf: ArtifactPdfViewState = {}
+  const previewPan: PanState = {}
   return {
     state,
     setState,
+    previewPan,
     getMarkdownBlockState: (key: string) => state.markdownBlocks[artifactViewKey(key)],
     setMarkdownBlockState: (key: string, value: string) => setState('markdownBlocks', artifactViewKey(key), value),
     scroll,

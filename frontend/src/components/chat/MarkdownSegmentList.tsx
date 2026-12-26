@@ -23,7 +23,7 @@ export interface MarkdownSegmentListProps {
   nonInteractive?: boolean | undefined
   imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
   mermaidDefer?: (() => boolean) | undefined
-  renderCarousel?: ((segment: () => MarkdownCarouselSegment, blockKey: string) => JSX.Element) | undefined
+  renderCarousel?: ((segment: () => MarkdownCarouselSegment, blockKey: () => string) => JSX.Element) | undefined
 }
 
 /**
@@ -45,7 +45,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
       {children()}
     </ArtifactOccurrence>
   )
-  const renderMermaid = (seg: () => MarkdownMermaidSegment, blockKey: string) => (
+  const renderMermaid = (seg: () => MarkdownMermaidSegment, blockKey: () => string) => (
     <ArtifactOccurrence
       context={props.context?.artifact}
       candidate={seg().artifact}
@@ -56,7 +56,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
           source={seg().source}
           sourceHtml={seg().sourceHtml}
           open={seg().open}
-          blockKey={blockKey}
+          blockKey={blockKey()}
           context={props.context}
           disableLinkTooltips={props.disableLinkTooltips}
           nonInteractive={props.nonInteractive}
@@ -66,7 +66,7 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
       )}
     />
   )
-  const renderCarousel = (seg: () => MarkdownCarouselSegment, blockKey: string) => withArtifact(seg, () => (
+  const renderCarousel = (seg: () => MarkdownCarouselSegment, blockKey: () => string) => withArtifact(seg, () => (
     <Switch>
       <Match when={props.renderCarousel}>
         {render => render()(seg, blockKey)}
@@ -145,13 +145,13 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
             ? (segment() as MarkdownMermaidSegment)
             : undefined}
           >
-            {mermaidSeg => withTopLevelSourceLines(mermaidSeg, () => renderMermaid(mermaidSeg, `${props.blockKeyPrefix}m:${index}`))}
+            {mermaidSeg => withTopLevelSourceLines(mermaidSeg, () => renderMermaid(mermaidSeg, () => `${props.blockKeyPrefix}m:${index}`))}
           </Match>
           <Match when={props.renderCarousel !== undefined && segment().kind === 'carousel'
             ? (segment() as MarkdownCarouselSegment)
             : undefined}
           >
-            {carouselSeg => withTopLevelSourceLines(carouselSeg, () => renderCarousel(carouselSeg, `${props.blockKeyPrefix}c:${index}`))}
+            {carouselSeg => withTopLevelSourceLines(carouselSeg, () => renderCarousel(carouselSeg, () => `${props.blockKeyPrefix}c:${index}`))}
           </Match>
           <Match when={segment().kind === 'table'
             ? (segment() as Extract<MarkdownRichSlot, { kind: 'table' }>)

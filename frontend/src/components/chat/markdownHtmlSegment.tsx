@@ -1071,7 +1071,7 @@ export interface MarkdownHtmlSegmentViewProps<TSlot extends MarkdownRichSlot = M
   blockKeyPrefix: string
   /** Document-scoped prefix for `<details>` UI state keys (stable across flat/rich segment splits). */
   detailsKeyPrefix?: string | undefined
-  renderNestedSlot?: ((slot: () => TSlot, blockKey: string) => JSX.Element) | undefined
+  renderNestedSlot?: ((slot: () => TSlot, blockKey: () => string) => JSX.Element) | undefined
 }
 
 /**
@@ -1133,7 +1133,7 @@ export function MarkdownHtmlSegmentView<TSlot extends MarkdownRichSlot = Markdow
             <Show when={slotElements().get(slotId)}>
               {mount => (
                 <Portal mount={mount()}>
-                  {props.renderNestedSlot?.(slotAccessor, `${props.blockKeyPrefix}n:${slotId}:`)}
+                  {props.renderNestedSlot?.(slotAccessor, () => `${props.blockKeyPrefix}n:${slotId}:`)}
                 </Portal>
               )}
             </Show>

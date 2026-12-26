@@ -198,7 +198,7 @@ function nodesContainPre(nodes: NodeList): boolean {
 export interface MessageBubbleHost {
   artifact?: ArtifactInlineContext | undefined
   /** Shared resolver for this agent's messages and live entities. */
-  messages?: MessageContextResolver
+  messages?: MessageContextResolver | undefined
   /** Open (or activate, or revive) a subagent's tab from its registry row. */
   onOpenSubagent?: ((item: BackgroundTaskItem) => void) | undefined
   /**
@@ -281,8 +281,8 @@ interface MessageBubbleProps {
    * category had never seen.
    */
   prepared?: PreparedMessage
-  workingDir?: string
-  homeDir?: string
+  workingDir?: string | undefined
+  homeDir?: string | undefined
   selectionDestination?: SelectionDestination | undefined
   /** Lifted state and lookups owned by the parent ChatView. */
   host?: MessageBubbleHost

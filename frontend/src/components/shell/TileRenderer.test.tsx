@@ -4214,6 +4214,61 @@ describe('StartupPromptDialog', () => {
       await waitFor(() => expect(chatViewState.props?.onSavePickCrop).toBeUndefined())
     })
 
+    it('keeps ChatView messageContext and onApproveAutoReviewDenial stable across metadata patches', () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a2', tileId, 'Agent 2', 'worker-1')
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId)
+
+      const props = chatViewState.props!
+      expect(props.agentId).toBe('a1')
+      expect(props.messageContext).toBeDefined()
+      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBeTypeOf('function')
+
+      const initialResolver = props.messageContext
+      const initialApprove = props.agentLifecycle!.onApproveAutoReviewDenial
+      let messageContextRuns = 0
+      let approveRuns = 0
+
+      createRoot((dispose) => {
+        onTestFinished(dispose)
+        createEffect(() => {
+          void props.messageContext
+          messageContextRuns++
+        })
+        createEffect(() => {
+          void props.agentLifecycle?.onApproveAutoReviewDenial
+          approveRuns++
+        })
+      })
+
+      expect(messageContextRuns).toBe(1)
+      expect(approveRuns).toBe(1)
+
+      // Patch the active agent's read position and a sibling tab's title.
+      s.metadata.patch('a1', { readSeq: 42n, readAtMs: 1_700_000_000_000n })
+      s.metadata.patch('a2', { title: 'Agent 2 updated' })
+
+      expect(props.messageContext).toBe(initialResolver)
+      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBe(initialApprove)
+      expect(messageContextRuns).toBe(1)
+      expect(approveRuns).toBe(1)
+
+      // Dropping out of ACTIVE clears approval and returning restores the same callback.
+      s.metadata.patch('a1', { agentStatus: AgentStatus.INACTIVE })
+      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBeUndefined()
+      expect(approveRuns).toBe(2)
+
+      s.metadata.patch('a1', { agentStatus: AgentStatus.ACTIVE })
+      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBe(initialApprove)
+      expect(approveRuns).toBe(3)
+      expect(messageContextRuns).toBe(1)
+    })
+
     it('warns when ChatView onFocusBrowserTab targets a closed tab and reveals cross-workspace tabs', async () => {
       const s = createSetup()
       const tileId = s.layoutStore.focusedTileId()!

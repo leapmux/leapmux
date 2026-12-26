@@ -113,6 +113,117 @@ describe('renderExtractedRow', () => {
     expect(container.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(1)
   })
 
+  it.each([false, true])('keeps an expanded mermaid diagram dialog open when reactive artifact context updates (sourceLines=%s)', async (sourceLines) => {
+    const diagram = '```mermaid\nflowchart LR\n  A --> B\n```'
+    const [tick, setTick] = createSignal(0)
+    const [hasArtifact, setHasArtifact] = createSignal(true)
+    const context = {
+      sourceLines,
+      get artifact() {
+        tick()
+        if (!hasArtifact())
+          return undefined
+        return {
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'msg-mmd',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: () => {},
+          visible: () => true,
+        }
+      },
+    }
+
+    const { container } = render(() => renderExtractedRow({
+      kind: 'row',
+      row: { kind: 'assistant-text', text: diagram },
+      completion: null,
+    }, context))
+    await settleWorkerReplies()
+
+    const card = container.querySelector('[data-mermaid-card]') as HTMLElement
+    expect(card).not.toBeNull()
+    if (sourceLines)
+      expect(card.closest('[data-md-line-start]')).not.toBeNull()
+    const expandBtn = card.querySelector<HTMLButtonElement>('button[aria-label="Expand Diagram"]')!
+    fireEvent.click(expandBtn)
+
+    const dialog = document.querySelector<HTMLDialogElement>('[data-testid="mermaid-expand-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.open).toBe(true)
+
+    setTick(1)
+
+    expect(card.isConnected).toBe(true)
+    expect(dialog?.isConnected).toBe(true)
+    expect(dialog?.open).toBe(true)
+
+    // Toggling artifact availability still updates artifactBlocks reactively without throwing.
+    setHasArtifact(false)
+    await settleWorkerReplies()
+    expect(container.querySelector('[data-mermaid-card]')).not.toBeNull()
+  })
+
+  it('keeps top-level carousels and nested mermaid diagrams mounted when reactive artifact context updates', async () => {
+    const markdown = [
+      '````carousel',
+      'Slide one',
+      '<!-- slide -->',
+      'Slide two',
+      '````',
+      '',
+      '<details open><summary>Nested</summary>',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  X --> Y',
+      '```',
+      '',
+      '</details>',
+    ].join('\n')
+    const [tick, setTick] = createSignal(0)
+    const context = {
+      get artifact() {
+        tick()
+        return {
+          workerId: 'worker-1',
+          workspaceId: 'workspace-1',
+          messageId: 'msg-nested',
+          messageSeq: 1n,
+          lookup: () => undefined,
+          failed: () => false,
+          retry: () => {},
+          visible: () => true,
+        }
+      },
+    }
+
+    const { container } = render(() => renderExtractedRow({
+      kind: 'row',
+      row: { kind: 'assistant-text', text: markdown },
+      completion: null,
+    }, context))
+    await settleWorkerReplies()
+
+    const carousel = container.querySelector('[data-carousel-block]') as HTMLElement
+    const nestedCard = container.querySelector('details [data-mermaid-card]') as HTMLElement
+    expect(carousel).not.toBeNull()
+    expect(nestedCard).not.toBeNull()
+
+    fireEvent.click(nestedCard.querySelector<HTMLButtonElement>('button[aria-label="Expand Diagram"]')!)
+    const dialog = document.querySelector<HTMLDialogElement>('[data-testid="mermaid-expand-dialog"]')
+    expect(dialog?.open).toBe(true)
+
+    setTick(1)
+
+    expect(carousel.isConnected).toBe(true)
+    expect(nestedCard.isConnected).toBe(true)
+    expect(dialog?.isConnected).toBe(true)
+    expect(dialog?.open).toBe(true)
+  })
+
   // A divider states the outcome of the turn in its own label. The marker states
   // truncated TEXT, so under a divider it claimed a cut that a turn with no text, or
   // with complete text, never had -- on every stopped turn of every provider whose

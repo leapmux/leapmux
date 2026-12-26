@@ -1499,7 +1499,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   throw new Error('The Worker is unavailable')
                 return id
               }
-              const messages = () => messageContext(agent()?.workerId ?? '', agentId)
+              // Memoize the per-agent resolver lookup so sibling-tab metadata
+              // patches that rebuild `contextIndex` do not re-notify ChatView
+              // when this agent keeps the same resolver instance.
+              const messages = createMemo(() => messageContext(agent()?.workerId ?? '', agentId))
               const timelineLabelFor = (seq: bigint) =>
                 landmarkLabels.get(agentId, seq, chatStore.getLoadedMessageRevision(agentId, seq))
               let pendingLabelRequests: LabelRequest[] = []
@@ -1582,6 +1585,37 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   : undefined
               })
 
+              // Control approval with a memoized boolean and reuse one callback so
+              // routine `agent()` patches (such as readSeq updates) do not
+              // allocate a fresh closure on every tick.
+              const canApproveAutoReviewDenial = createMemo(() => {
+                const current = agent()
+                return current !== undefined && !isSubagentTab(current) && current.agentStatus === AgentStatus.ACTIVE
+              })
+              const approveAutoReviewDenial = (messageId: string, reviewId: string) =>
+                agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
+              const savePickCrop = async (tabId: string, pickId: string) => {
+                const existing = view.getBrowserTab(tabId)
+                const targetWorkerId = existing?.workerId
+                if (!existing || !targetWorkerId) {
+                  showWarnToast('Cannot save element crop', 'The originating browser tab is no longer open.')
+                  return
+                }
+                const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
+                await publishBrowserCaptureArtifact({
+                  workerId: targetWorkerId,
+                  tabId,
+                  pageId: '',
+                  workingDir: existing.workingDir ?? '',
+                  capture: { case: 'pickId', value: pickId },
+                  toastMessage: 'Saved element crop to Artifacts',
+                  errorTitle: 'Cannot save element crop',
+                  onOpenArtifact: opts.onOpenArtifact
+                    ? (address, title) => openTileArtifact(targetWorkerId, cropWorkspaceId, address, { title })
+                    : undefined,
+                })
+              }
+
               // A named const with GETTERS, not an inline object literal in the
               // JSX. Solid compiles a literal passed as a prop into ONE getter for
               // the whole object, so any reader that touches one field inside a
@@ -1645,10 +1679,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 // takes the approval: a stopped agent has no process to record it, and
                 // Codex refuses it for a Multi-Agent V2 subagent.
                 get onApproveAutoReviewDenial() {
-                  const current = agent()
-                  if (current === undefined || isSubagentTab(current) || current.agentStatus !== AgentStatus.ACTIVE)
-                    return undefined
-                  return (messageId: string, reviewId: string) => agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
+                  return canApproveAutoReviewDenial()
+                    ? approveAutoReviewDenial
+                    : undefined
                 },
               }
 
@@ -1784,7 +1817,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         messages={chatStore.getMessages(agentId)}
                         messageVersion={chatStore.getMessageVersion(agentId)}
                         tabActive={agentTab()?.id === agentId}
-                        {...optionalProp('workingDir', agent()?.workingDir)}
+                        workingDir={agent()?.workingDir}
                         homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
                         pagination={{
                           hasOlderMessages: chatStore.hasOlderMessages(agentId),
@@ -1802,7 +1835,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         }}
                         landingRefillPages={chatStore.landingRefillPages.get(agentId)}
                         timeline={timelineProps()}
-                        {...optionalProp('savedViewportScroll', chatStore.viewportScroll.get(agentId))}
+                        savedViewportScroll={chatStore.viewportScroll.get(agentId)}
                         onClearSavedViewportScroll={() => chatStore.viewportScroll.clear(agentId)}
                         // Unmount save (tile split/merge, workspace switch): keep the
                         // reading position for the remount's restoreOnMount. The store gates
@@ -1819,7 +1852,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           chatHandlers.set(agentId, { tileId, api })
                           setScrollApiVersion(value => value + 1)
                         }}
-                        {...optionalProp('messageContext', messages())}
+                        messageContext={messages()}
                         tabTitle={agentTabTitle}
                         onFocusBrowserTab={(tabId) => {
                           const existing = view.getBrowserTab(tabId)
@@ -1829,31 +1862,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           }
                           revealTab(existing)
                         }}
-                        {...(!isActiveWorkspaceArchived()
-                          ? {
-                              onSavePickCrop: async (tabId: string, pickId: string) => {
-                                const existing = view.getBrowserTab(tabId)
-                                const targetWorkerId = existing?.workerId
-                                if (!existing || !targetWorkerId) {
-                                  showWarnToast('Cannot save element crop', 'The originating browser tab is no longer open.')
-                                  return
-                                }
-                                const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
-                                await publishBrowserCaptureArtifact({
-                                  workerId: targetWorkerId,
-                                  tabId,
-                                  pageId: '',
-                                  workingDir: existing.workingDir ?? '',
-                                  capture: { case: 'pickId', value: pickId },
-                                  toastMessage: 'Saved element crop to Artifacts',
-                                  errorTitle: 'Cannot save element crop',
-                                  onOpenArtifact: opts.onOpenArtifact
-                                    ? (address, title) => openTileArtifact(targetWorkerId, cropWorkspaceId, address, { title })
-                                    : undefined,
-                                })
-                              },
-                            }
-                          : {})}
+                        onSavePickCrop={isActiveWorkspaceArchived()
+                          ? undefined
+                          : savePickCrop}
                         selectionDestination={selectionDestination()}
                         agentLifecycle={agentLifecycle}
                       />

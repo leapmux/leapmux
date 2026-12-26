@@ -64,17 +64,24 @@ export function renderRowContent(
           readiness={context?.readiness}
         />
       )
-    case 'assistant-text':
+    case 'assistant-text': {
+      // Define `artifactBlocks` as a getter on a stable overlay object so
+      // reactive `context.artifact` changes do not allocate a new context object
+      // or force a Solid `_$mergeProps` spread around MarkdownText.
+      const markdownContext = context !== undefined
+        ? overlayRenderContext(context, {
+            get artifactBlocks() {
+              return context.artifact !== undefined
+            },
+          })
+        : undefined
       return (
         <MarkdownText
           text={row.text}
-          {...(context !== undefined
-            ? {
-                context: overlayRenderContext(context, { artifactBlocks: context.artifact !== undefined }),
-              }
-            : {})}
+          context={markdownContext}
         />
       )
+    }
     case 'assistant-thinking':
       return (
         <ThinkingMessage
