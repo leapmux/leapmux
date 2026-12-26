@@ -1695,22 +1695,60 @@ describe('MarkdownEditor paste and drop', () => {
 
   it('allows plain-text paste to pass through when attachments are omitted', async () => {
     let ready = false
+    let getContent: (() => string) | undefined
     const { getByTestId } = render(() => (
       <PreferencesProvider>
         <MarkdownEditor
           surface="chat"
           onSend={() => {}}
-          imperative={{ onReady: () => { ready = true } }}
+          imperative={{
+            contentRef: (get) => { getContent = get },
+            onReady: () => { ready = true },
+          }}
         />
       </PreferencesProvider>
     ))
     await waitFor(() => expect(ready).toBe(true))
 
     const proseMirror = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
+    const stopPropagation = vi.fn()
     const event = makePasteEvent({ files: [], types: ['text/plain'], text: 'hello world' })
+    event.stopPropagation = stopPropagation
     proseMirror.dispatchEvent(event)
 
+    expect(stopPropagation).not.toHaveBeenCalled()
     expect(showWarnToast).not.toHaveBeenCalled()
+    expect(proseMirror.textContent).toBe('hello world')
+    expect(getContent?.().trim()).toBe('hello world')
+  })
+
+  it('allows Markdown paste without data URL images to pass through when attachments are omitted', async () => {
+    let ready = false
+    let getContent: (() => string) | undefined
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          onSend={() => {}}
+          imperative={{
+            contentRef: (get) => { getContent = get },
+            onReady: () => { ready = true },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(ready).toBe(true))
+
+    const proseMirror = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
+    const stopPropagation = vi.fn()
+    const event = makePasteEvent({ files: [], types: ['text/plain'], text: '**bold**' })
+    event.stopPropagation = stopPropagation
+    proseMirror.dispatchEvent(event)
+
+    expect(stopPropagation).not.toHaveBeenCalled()
+    expect(showWarnToast).not.toHaveBeenCalled()
+    expect(proseMirror.querySelector('strong')?.textContent).toBe('bold')
+    expect(getContent?.().trim()).toBe('**bold**')
   })
 
   it('renders aboveInput between banner and editorRow when non-empty and omits the wrapper when empty', async () => {
