@@ -2381,3 +2381,44 @@ func TestExecuteProcessTimeoutArmedDuringBlockedProcessStarted(t *testing.T) {
 	ctrl.OnCancel()
 	require.NoError(t, testutil.Receive(t, done, "ExecuteProcess exit"))
 }
+
+func TestExecStreamController_StdinRingWraparound(t *testing.T) {
+	t.Parallel()
+	win := tunnelflow.NewWindow(1)
+	defer win.Close()
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctrl := newExecStreamController(true, 64, win, cancel)
+
+	push := func(s string) {
+		b, err := proto.Marshal(&pb.ExecuteProcessInput{
+			Action: &pb.ExecuteProcessInput_Stdin{Stdin: &pb.ProcessStdinChunk{Data: []byte(s)}},
+		})
+		require.NoError(t, err)
+		ctrl.OnClientFrame(b)
+	}
+
+	// Push and pop across > 2 full ring rotations to verify head/count wraparound.
+	const rounds = channelwire.ExecInitialInputCredit*2 + 17
+	nextPush := 0
+	for popIdx := range rounds {
+		for nextPush < rounds && ctrl.stdinPending() < channelwire.ExecInitialInputCredit {
+			push(fmt.Sprintf("chunk-%d", nextPush))
+			nextPush++
+		}
+		chunk, eof, closed := ctrl.popStdin()
+		require.False(t, closed)
+		require.False(t, eof)
+		require.Equal(t, fmt.Sprintf("chunk-%d", popIdx), string(chunk))
+	}
+	assert.Zero(t, ctrl.stdinPending())
+	assert.Nil(t, ctrl.protocolError())
+
+	// Exceeding the ring capacity must fail with ResourceExhausted.
+	for i := range channelwire.ExecInitialInputCredit + 1 {
+		push(fmt.Sprintf("fill-%d", i))
+	}
+	pe := ctrl.protocolError()
+	require.NotNil(t, pe)
+	assert.Equal(t, codes.ResourceExhausted, pe.code)
+}

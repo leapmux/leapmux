@@ -1261,6 +1261,25 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, ev.GetExited())
 		require.EqualValues(t, 0, ev.GetExited().GetExitCode())
+
+		// While the stream is live, AckOutput must send OutputCredit exactly on the batch threshold.
+		var sentCredits []uint32
+		sLive := newExecProcessStream(false, ctx, execStreamTransport{
+			sendFrame: func(_ context.Context, payload []byte) error {
+				var in pb.ExecuteProcessInput
+				require.NoError(t, proto.Unmarshal(payload, &in))
+				sentCredits = append(sentCredits, in.GetOutputCredit())
+				return nil
+			},
+		})
+		sLive.handleFrame(marshalEvent(validStarted(false)))
+		liveBatch := sLive.outputCreditBatch
+		for range liveBatch - 1 {
+			require.NoError(t, sLive.AckOutput(ctx))
+		}
+		assert.Empty(t, sentCredits)
+		require.NoError(t, sLive.AckOutput(ctx))
+		assert.Equal(t, []uint32{uint32(liveBatch)}, sentCredits)
 	})
 
 	t.Run("Next checks canceled ctx before returning buffered events", func(t *testing.T) {

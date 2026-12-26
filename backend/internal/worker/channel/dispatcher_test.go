@@ -1132,3 +1132,16 @@ func TestResponseWriter_SendErrorWithDetailsPreservesDomainAndReason(t *testing.
 	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, resp.GetError().GetDomain())
 	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED, resp.GetError().GetReason())
 }
+
+func TestShapedWriter_RejectsUnarySendResponse(t *testing.T) {
+	t.Parallel()
+	d := NewDispatcher()
+	var sendErr error
+	d.Handle("streaming-method", Registration{Streaming: true}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, w ResponseWriter) {
+		sendErr = w.SendResponse(channelwire.NewPayloadResponse([]byte("unexpected")))
+	})
+	w := &streamRecordingWriter{}
+	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "streaming-method"}, w)
+	require.ErrorContains(t, sendErr, "SendResponse is not valid on a server-streaming method")
+	assert.Empty(t, w.frames)
+}

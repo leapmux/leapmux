@@ -3,6 +3,7 @@ package crossworker
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -294,6 +295,8 @@ func (c *Client) openChannelWith(openCtx context.Context, targetWorkerID string,
 func isChannelTransportOpenErr(err error) bool {
 	return errors.As(err, new(*tunnel.TransportClosedError)) ||
 		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, context.Canceled) ||
 		websocket.CloseStatus(err) != -1
 }

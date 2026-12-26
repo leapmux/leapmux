@@ -395,3 +395,49 @@ func TestChannelBufferedPeerResponse(t *testing.T) {
 		require.Same(t, response, got)
 	}
 }
+
+func TestStreamCallback_DrainsQueuedFramesBeforeStreamClosed(t *testing.T) {
+	t.Parallel()
+	chDone := make(chan struct{})
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	closedCh := make(chan error, 1)
+
+	var order []string
+	cb := newStreamCallbackWithClose(func(msg *leapmuxv1.InnerStreamMessage) {
+		name := string(msg.GetPayload())
+		order = append(order, "frame:"+name)
+		if name == "first" {
+			close(firstEntered)
+			<-releaseFirst
+		}
+	}, nil, func(err error) {
+		order = append(order, "closed")
+		closedCh <- err
+	}, chDone)
+
+	cb.deliver(&leapmuxv1.InnerStreamMessage{Payload: []byte("first")})
+	testutil.Receive(t, firstEntered, "first frame entered")
+	cb.deliver(&leapmuxv1.InnerStreamMessage{Payload: []byte("exited"), End: true})
+
+	closeErr := errors.New("peer closed")
+	cb.closeChannel(closeErr)
+	close(chDone)
+	close(releaseFirst)
+
+	gotErr := testutil.Receive(t, closedCh, "StreamClosed callback")
+	assert.ErrorIs(t, gotErr, closeErr)
+	assert.Equal(t, []string{"frame:first", "frame:exited", "closed"}, order)
+
+	// Explicit stop (UnregisterStream) must not invoke StreamClosed.
+	synctest.Test(t, func(t *testing.T) {
+		stopClosed := make(chan error, 1)
+		cb2 := newStreamCallbackWithClose(func(*leapmuxv1.InnerStreamMessage) {}, nil, func(err error) {
+			stopClosed <- err
+		}, make(chan struct{}))
+		cb2.stop()
+		cb2.closeChannel(errors.New("late close"))
+		synctest.Wait()
+		assert.Empty(t, stopClosed)
+	})
+}

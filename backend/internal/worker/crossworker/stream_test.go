@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"sync"
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -639,4 +642,16 @@ func TestRunStream_CleanEndNotOverwrittenByChannelClose(t *testing.T) {
 	assert.True(t, got[0].GetEnd())
 	assert.Nil(t, got[0].GetError())
 	mu.Unlock()
+}
+
+func TestIsChannelTransportOpenErr(t *testing.T) {
+	t.Parallel()
+	assert.True(t, isChannelTransportOpenErr(net.ErrClosed))
+	assert.True(t, isChannelTransportOpenErr(io.EOF))
+	assert.True(t, isChannelTransportOpenErr(io.ErrUnexpectedEOF))
+	assert.True(t, isChannelTransportOpenErr(context.Canceled))
+	assert.True(t, isChannelTransportOpenErr(websocket.CloseError{Code: websocket.StatusGoingAway}))
+	assert.False(t, isChannelTransportOpenErr(errors.New("local bug")))
+	assert.False(t, isChannelTransportOpenErr(connect.NewError(connect.CodePermissionDenied, "denied")))
+	assert.False(t, isChannelTransportOpenErr(&channelwire.RPCError{Code: int32(connect.CodeNotFound), Message: "missing"}))
 }
