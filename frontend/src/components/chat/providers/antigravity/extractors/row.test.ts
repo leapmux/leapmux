@@ -97,6 +97,32 @@ describe('antigravityExtractRow', () => {
     expect(antigravityPlannerThinking(undefined)).toBe('')
   })
 
+  it('preprocesses planner thinking and hides goal-marker-only thinking rows', () => {
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        thinking: 'Check [row.ts](cci:7://file:///repo/row.ts:0:0-0:0) and [Peer](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312).\n\n<!-- GOAL_COMPLETE -->',
+      },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: {
+        kind: 'assistant-thinking',
+        text: 'Check [row.ts](file:///repo/row.ts) and Peer (51d620af).',
+      },
+    })
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        thinking: '<!-- GOAL_COMPLETE -->',
+      },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: { kind: 'hidden' },
+    })
+  })
+
   it.each(['CORTEX_STEP_STATUS_RUNNING', 'CORTEX_STEP_STATUS_CANCELED'])('keeps partial stdout on an interrupted command with status %s', (status) => {
     const call = providerToolCall(PROVIDER, {
       type: 'CORTEX_STEP_TYPE_RUN_COMMAND',

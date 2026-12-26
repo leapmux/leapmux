@@ -31,10 +31,23 @@ export function antigravityStepHeader(raw: Record<string, unknown> | undefined):
 // Match the Worker's Unicode whitespace and byte order mark handling.
 const blankPlannerText = /^[\p{White_Space}\uFEFF]*$/u
 
+export function isBlankPlannerText(text: string): boolean {
+  return blankPlannerText.test(text)
+}
+
+const memoizedAntigravityPlannerThinking = memoizeByObject((raw: Record<string, unknown>) => {
+  const rawThinking = pickString(pickObject(raw, 'plannerResponse'), 'thinking')
+  if (isBlankPlannerText(rawThinking))
+    return ''
+  const processed = preprocessAntigravityPlannerMarkdown(rawThinking)
+  return isBlankPlannerText(processed)
+    ? ''
+    : processed
+})
+
 export function antigravityPlannerThinking(raw: Record<string, unknown> | undefined): string {
-  const thinking = pickString(pickObject(raw, 'plannerResponse'), 'thinking')
-  return !blankPlannerText.test(thinking)
-    ? thinking
+  return raw
+    ? memoizedAntigravityPlannerThinking(raw)
     : ''
 }
 
@@ -42,16 +55,16 @@ const memoizedAntigravityPlannerContent = memoizeByObject((raw: Record<string, u
   const planner = pickObject(raw, 'plannerResponse')
   const modified = pickString(planner, 'modifiedResponse')
   const response = pickString(planner, 'response')
-  const rawText = !blankPlannerText.test(modified)
+  const rawText = !isBlankPlannerText(modified)
     ? modified
-    : !blankPlannerText.test(response)
+    : !isBlankPlannerText(response)
         ? response
         : ''
   const processed = rawText
     ? preprocessAntigravityPlannerMarkdown(rawText)
     : ''
   return {
-    text: !blankPlannerText.test(processed)
+    text: !isBlankPlannerText(processed)
       ? processed
       : '',
     thinking: antigravityPlannerThinking(raw),
