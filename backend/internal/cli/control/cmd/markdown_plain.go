@@ -1,20 +1,14 @@
 package cmd
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
-	stdhtml "html"
 	"strings"
 
 	"github.com/rivo/uniseg"
-	cjkfriendly "github.com/tats-u/goldmark-cjk-friendly/v2"
-	"github.com/yuin/goldmark/v2"
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
 	extensionast "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
-	"github.com/yuin/goldmark/v2/renderer/html"
 	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
 )
@@ -24,30 +18,60 @@ import (
 const markdownMIMEType = "text/markdown"
 
 // markdownParser reads Markdown as the browser does: CommonMark, with the
-// tables of GFM and the strikethrough of doubleTildeParser. The cjkfriendly
-// parsers also close a format between a sign and a Chinese, Japanese, or
-// Korean letter, as in "**굵게(bold)**은". CommonMark expects a space there, and
-// these scripts write none. See remarkCjkFormats.ts for the browser.
-var markdownParser = goldmark.New(
-	goldmark.WithExtensions(extension.Table, cjkfriendly.CJKFriendlyEmphasis),
-	goldmark.WithParserOptions(parser.WithInlineParsers(
-		// The priority that extension.Strikethrough has.
-		util.Prioritized(doubleTildeParser{cjkfriendly.NewCJKFriendlyStrikethroughParser()}, 500),
-	)),
-).Parser()
+// tables of GFM and the strikethrough of doubleTildeParser.
+// parseCJKFriendlyDelimiter also closes a format between a sign and a Chinese,
+// Japanese, or Korean letter, as in "**굵게(bold)**은". CommonMark expects a
+// space there, and these scripts write none. See remarkCjkFormats.ts for the
+// browser.
+var markdownParser = parser.New(
+	// parser.New already registers the CommonMark parsers. Never add
+	// parser.NewCommonMark as an extension: that registers each of them twice,
+	// and the second list parser nests a list in a list, which panics.
+	parser.WithParseDelimiterFunc(parseCJKFriendlyDelimiter),
+	parser.WithExtensions(extension.NewTableParser()),
+	parser.WithInlineParsers(
+		// The priority that extension.NewStrikethroughParser uses.
+		util.Prioritized[parser.InlineParser](doubleTildeParser{}, 500),
+	),
+)
+
+// doubleTildeDelimiterProcessor matches "~~" runs into GFM strikethrough nodes.
+type doubleTildeDelimiterProcessor struct{}
+
+func (doubleTildeDelimiterProcessor) IsDelimiter(b byte) bool {
+	return b == '~'
+}
+
+func (doubleTildeDelimiterProcessor) CanOpenCloser(opener, closer *parser.Delimiter) bool {
+	return opener.Char == closer.Char
+}
+
+func (doubleTildeDelimiterProcessor) OnMatch(_ int) ast.Node {
+	return extensionast.NewStrikethrough()
+}
 
 // doubleTildeParser strikes a text through only between "~~". GFM also lets a
 // single "~" do it, and the plain text then loses the character: "3~5, 10~15"
 // becomes "35, 1015", and "~/a:~/b" becomes "/a:/b".
-type doubleTildeParser struct {
-	parser.InlineParser
+type doubleTildeParser struct{}
+
+func (doubleTildeParser) Trigger() []byte {
+	return []byte{'~'}
 }
 
-func (p doubleTildeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	if line, _ := block.PeekLine(); !bytes.HasPrefix(line, []byte("~~")) {
+func (doubleTildeParser) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	if block.PrecedingCharacter() == '~' {
 		return nil
 	}
-	return p.InlineParser.Parse(parent, block, pc)
+	line, _ := block.PeekLine()
+	count := 0
+	for count < len(line) && line[count] == '~' {
+		count++
+	}
+	if count != 2 {
+		return nil
+	}
+	return parseCJKFriendlyDelimiter(block, 2, doubleTildeDelimiterProcessor{}, pc)
 }
 
 // markdownPlainText renders Markdown as plain text for a terminal:
@@ -65,7 +89,7 @@ func (p doubleTildeParser) Parse(parent ast.Node, block text.Reader, pc parser.C
 func markdownPlainText(markdown string) string {
 	source := []byte(markdown)
 	renderer := markdownPlainRenderer{source: source}
-	return strings.Join(renderer.blocks(markdownParser.Parse(text.NewReader(source))), "\n\n")
+	return strings.Join(renderer.blocks(markdownParser.Parse(source)), "\n\n")
 }
 
 type markdownPlainRenderer struct {
@@ -85,20 +109,15 @@ func (r markdownPlainRenderer) blocks(parent ast.Node) []string {
 
 func (r markdownPlainRenderer) block(node ast.Node) string {
 	switch node := node.(type) {
-	case *ast.Paragraph, *ast.TextBlock, *ast.Heading:
+	case *ast.Paragraph, *ast.Heading:
 		return r.inline(node)
 	case *ast.ThematicBreak:
 		return "----"
-	case *ast.FencedCodeBlock:
-		return markdownFence(string(node.Language(r.source)), r.lines(node))
 	case *ast.CodeBlock:
-		return markdownFence("", r.lines(node))
+		language, _ := node.Language(r.source)
+		return markdownFence(language, node.Value.Str(r.source))
 	case *ast.HTMLBlock:
-		raw := r.lines(node)
-		if node.HasClosure() {
-			raw += string(node.ClosureLine.Value(r.source))
-		}
-		return strings.TrimRight(raw, "\n")
+		return strings.TrimRight(node.Value.Str(r.source), "\n")
 	case *ast.Blockquote:
 		return markdownPrefixLines(strings.Join(r.blocks(node), "\n\n"), "> ", "> ")
 	case *ast.List:
@@ -108,16 +127,6 @@ func (r markdownPlainRenderer) block(node ast.Node) string {
 	default:
 		return strings.Join(r.blocks(node), "\n\n")
 	}
-}
-
-// lines is the raw text of the lines of a block.
-func (r markdownPlainRenderer) lines(node ast.Node) string {
-	var lines strings.Builder
-	for index := range node.Lines().Len() {
-		segment := node.Lines().At(index)
-		lines.Write(segment.Value(r.source))
-	}
-	return lines.String()
 }
 
 // list renders each item after its marker, with its later lines under its
@@ -148,18 +157,25 @@ func (r markdownPlainRenderer) list(list *ast.List) string {
 func (r markdownPlainRenderer) table(table *extensionast.Table) string {
 	var rows [][]string
 	header := false
-	for row := table.FirstChild(); row != nil; row = row.NextSibling() {
+	cellsOf := func(row ast.Node) []string {
 		var cells []string
 		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
 			cells = append(cells, strings.ReplaceAll(r.inline(cell), "\n", " "))
 		}
-		if _, isHeader := row.(*extensionast.TableHeader); isHeader {
-			if strings.Join(cells, "") == "" {
-				continue
+		return cells
+	}
+	for section := table.FirstChild(); section != nil; section = section.NextSibling() {
+		switch section := section.(type) {
+		case *extensionast.TableHeader:
+			if cells := cellsOf(section); strings.Join(cells, "") != "" {
+				rows = append(rows, cells)
+				header = true
 			}
-			header = true
+		case *extensionast.TableBody:
+			for row := section.FirstChild(); row != nil; row = row.NextSibling() {
+				rows = append(rows, cellsOf(row))
+			}
 		}
-		rows = append(rows, cells)
 	}
 	var widths []int
 	for _, row := range rows {
@@ -201,60 +217,36 @@ func (r markdownPlainRenderer) inline(parent ast.Node) string {
 	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
 		switch node := node.(type) {
 		case *ast.Text:
-			written.WriteString(r.text(node.Segment.Value(r.source), node.IsRaw()))
+			written.WriteString(node.Value.Value(r.source))
 			if node.SoftLineBreak() || node.HardLineBreak() {
 				written.WriteByte('\n')
 			}
-		case *ast.String:
-			written.WriteString(r.text(node.Value, node.IsRaw() || node.IsCode()))
 		case *ast.CodeSpan:
-			for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-				if text, ok := child.(*ast.Text); ok {
-					written.WriteString(strings.ReplaceAll(string(text.Segment.Value(r.source)), "\n", " "))
-				}
-			}
+			written.WriteString(node.Value.Value(r.source))
 		case *ast.AutoLink:
-			written.Write(node.URL(r.source))
+			written.WriteString(node.Label.Value(r.source))
 		case *ast.Link:
 			label := r.inline(node)
 			written.WriteString(label)
-			if destination := string(node.Destination); destination != "" && destination != label {
+			if destination := node.Destination.Value(r.source); destination != "" && destination != label {
 				written.WriteString(" (" + destination + ")")
 			}
 		case *ast.Image:
 			label := r.inline(node)
 			written.WriteString(label)
-			if destination := string(node.Destination); destination != "" {
+			if destination := node.Destination.Value(r.source); destination != "" {
 				if label != "" {
 					written.WriteByte(' ')
 				}
 				written.WriteString("(" + destination + ")")
 			}
 		case *ast.RawHTML:
-			for index := range node.Segments.Len() {
-				segment := node.Segments.At(index)
-				written.Write(segment.Value(r.source))
-			}
+			written.WriteString(node.Value.Str(r.source))
 		default:
 			written.WriteString(r.inline(node))
 		}
 	}
 	return strings.TrimRight(written.String(), "\n")
-}
-
-// text is the text of a segment: as it is when raw, else with its escapes
-// and entities resolved, as goldmark's HTML writer resolves them. The writer
-// escapes HTML too, which unescaping its output undoes.
-func (r markdownPlainRenderer) text(value []byte, raw bool) string {
-	if raw {
-		return string(value)
-	}
-	var escaped bytes.Buffer
-	writer := bufio.NewWriter(&escaped)
-	html.DefaultWriter.Write(writer, value)
-	// A bufio.Writer over a bytes.Buffer never fails.
-	_ = writer.Flush()
-	return stdhtml.UnescapeString(escaped.String())
 }
 
 // markdownFence is the source of a code block between fences of backticks

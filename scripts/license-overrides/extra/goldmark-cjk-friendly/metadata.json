@@ -1,0 +1,7 @@
+{
+  "name": "goldmark-cjk-friendly",
+  "version": "2.0.3",
+  "license": "MIT",
+  "url": "https://github.com/tats-u/goldmark-cjk-friendly",
+  "description": "The delimiter rules and the character ranges in `backend/internal/cli/control/cmd/markdown_cjk_delimiter.go` are adapted from this library."
+}

@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/yuin/goldmark/v2/ast"
-	"github.com/yuin/goldmark/v2/text"
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/skills"
@@ -110,16 +109,20 @@ type guideHeading struct {
 func guideHeadings(markdown string) []guideHeading {
 	source := []byte(markdown)
 	var headings []guideHeading
-	for node := markdownParser.Parse(text.NewReader(source)).FirstChild(); node != nil; node = node.NextSibling() {
+	for node := markdownParser.Parse(source).FirstChild(); node != nil; node = node.NextSibling() {
 		heading, ok := node.(*ast.Heading)
-		if !ok || heading.Lines().Len() == 0 {
+		if !ok {
 			continue
 		}
-		line := heading.Lines().At(0)
+		lines := heading.Source()
+		if len(lines) == 0 {
+			continue
+		}
+		line := lines[0]
 		headings = append(headings, guideHeading{
 			level: heading.Level,
 			start: strings.LastIndexByte(markdown[:line.Start], '\n') + 1,
-			title: strings.TrimSpace(string(line.Value(source))),
+			title: strings.TrimSpace(line.Str(source)),
 		})
 	}
 	return headings
