@@ -2559,6 +2559,8 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 	t.Parallel()
 
 	mgr, kp, sender := setupTestManager(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mgr.now = func() time.Time { return now }
 	initiator := performHandshake(t, mgr, kp, "ch-rekey", "user-rekey")
 
 	mgr.mu.RLock()
@@ -2608,14 +2610,13 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	kind, retryMs, _ := decryptOutcome(msgs[len(msgs)-1])
 	assert.Equal(t, "reject", kind)
-	assert.InDelta(t, contracts.MinRekeyInterval.Milliseconds(), retryMs,
-		float64(2*time.Second.Milliseconds()),
-		"fresh handshake Reject should advertise ~MinRekeyInterval")
+	assert.Equal(t, contracts.MinRekeyInterval.Milliseconds(), retryMs,
+		"fresh handshake Reject should advertise exact MinRekeyInterval")
 	// Receive advanced by the Request decrypt only; Rekey did not reset it.
 	assert.Equal(t, recvBeforeReject+1, sess.Session.Receive.Nonce())
 
 	// Age past MinRekeyInterval → Ack and both sides can continue.
-	sess.lastRekeyAt = time.Now().Add(-contracts.MinRekeyInterval - time.Second)
+	now = now.Add(contracts.MinRekeyInterval + time.Second)
 	msgsBefore = len(sender.messages())
 	ri := sendRekey(101)
 	msgs = sender.waitForMessages(msgsBefore + 1)

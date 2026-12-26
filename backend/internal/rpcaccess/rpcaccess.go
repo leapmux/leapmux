@@ -43,6 +43,14 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
 }
 
+// CoalescesClientStreamFrames reports whether a server-streaming procedure's
+// client-to-worker frames are full-state snapshots where only the latest frame
+// matters, allowing a cross-worker relay to drop superseded frames. Every other
+// streaming procedure relays client frames in strict FIFO order.
+func CoalescesClientStreamFrames(procedure string) bool {
+	return procedure == leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure
+}
+
 // Method is one declared leapmux.v1 method and its access options.
 type Method struct {
 	// Procedure is the Connect procedure path: /leapmux.v1.<Service>/<Method>.

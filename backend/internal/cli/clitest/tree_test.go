@@ -251,6 +251,48 @@ func TestCheckTree_DoesNotMutateLiveFlagsAndRejectsDisallowedInheritedFlags(t *t
 	assert.Contains(t, r2.all(), "does not parse")
 }
 
+func TestCheckTree_ExampleArgsSeesParsedFlagsAndDash(t *testing.T) {
+	t.Parallel()
+	makeRoot := func(example string) *cobra.Command {
+		leaf := cli.NewLeaf(cli.Leaf{
+			Use:   "exec [worker] [flags] -- <program> [arg...]",
+			Short: "Run a program",
+			Flags: func(fs *pflag.FlagSet) {
+				fs.String("shell", "", "shell")
+				fs.Lookup("shell").NoOptDefVal = "default"
+			},
+			Examples: []cli.Example{{Command: example}},
+			Run:      noop,
+		})
+		leaf.Args = func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Parsed() {
+				return fmt.Errorf("flags not parsed")
+			}
+			dash := cmd.ArgsLenAtDash()
+			if dash < 0 || dash >= len(args) {
+				return fmt.Errorf("missing --")
+			}
+			if cmd.Flags().Changed("shell") && len(args)-dash != 1 {
+				return fmt.Errorf("shell requires one command string")
+			}
+			return nil
+		}
+		return cli.Group("tool", "A tool", cli.Group("worker", "Workers", leaf))
+	}
+
+	rGood := &recorder{}
+	CheckTree(rGood, makeRoot("tool worker exec --shell -- 'echo hi'"), TreeRules{})
+	assert.Empty(t, rGood.failures, rGood.all())
+
+	rBad := &recorder{}
+	CheckTree(rBad, makeRoot("tool worker exec --shell -- echo hi"), TreeRules{})
+	assert.Contains(t, rBad.all(), "shell requires one command string")
+
+	rNoDash := &recorder{}
+	CheckTree(rNoDash, makeRoot("tool worker exec echo hi"), TreeRules{})
+	assert.Contains(t, rNoDash.all(), "missing --")
+}
+
 func TestCheckTree_ExampleRepeatedFlagsShorthandDisallowedAndTypedValues(t *testing.T) {
 	t.Run("repeated flags parse cleanly without mutating live slices", func(t *testing.T) {
 		var liveTags []string

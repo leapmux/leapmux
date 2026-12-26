@@ -108,6 +108,17 @@ func (w *execStreamTestWriter) SendStreamContext(ctx context.Context, msg *pb.In
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	if rpcErr := msg.GetError(); rpcErr != nil {
+		select {
+		case w.frames <- msg:
+			w.mu.Lock()
+			w.errors = append(w.errors, streamErrorRecord{code: rpcErr.GetCode(), message: rpcErr.GetMessage()})
+			w.mu.Unlock()
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	select {
 	case w.frames <- msg:
 		return nil
@@ -244,10 +255,9 @@ func (s *startedExecStream) expectStarted(t *testing.T, ctx context.Context) *pb
 	return started
 }
 
-// expectProcess reads the PID that a fixture prints. The result reports whether
-// that process still runs. An exited orphan keeps its PID until the system reaps
-// it, so the result compares the live state and not only the PID.
-func (s *startedExecStream) expectProcess(t *testing.T, ctx context.Context) (runs func() bool) {
+// expectProcess reads the PID that a fixture prints. It returns the process
+// identity and a live-state check (an exited orphan keeps its PID until reaped).
+func (s *startedExecStream) expectProcess(t *testing.T, ctx context.Context) (identity procutil.ProcessIdentity, runs func() bool) {
 	t.Helper()
 	_, ev := s.writer.nextFrame(t, ctx)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(ev.GetStdout())))
@@ -257,7 +267,8 @@ func (s *startedExecStream) expectProcess(t *testing.T, ctx context.Context) (ru
 	t.Cleanup(func() { _, _ = identity.Kill() })
 	live := procutil.InspectLiveProcess(pid)
 	require.True(t, live.Alive)
-	return func() bool { return procutil.InspectLiveProcess(pid).SameProcess(live.StartToken) }
+	require.Positive(t, live.StartToken)
+	return identity, func() bool { return procutil.InspectLiveProcess(pid).SameProcess(live.StartToken) }
 }
 
 // forbidSpawn fails the test when the Worker starts a command. A check of what the
@@ -274,28 +285,20 @@ func forbidSpawn(t *testing.T, m *Manager) {
 // was built with -race exits.
 const promptRaceExit = "GORACE=atexit_sleep_ms=0"
 
-// delayOwnerCancel delays the cancellation of the owner of each command, so that
-// a root that already lost its stdin exits first. Production must close stdin only
-// after the owner canceled the command. A delay that is too short can hide a wrong
-// order, but it cannot fail a correct one. Give the command promptRaceExit also,
-// because the root must exit within the delay.
+// delayOwnerCancel delays the cancellation of the owner of each command, wired
+// before cmd.Start so os/exec's watchCtx never races on cmd.Cancel and so any
+// premature stdin close lets the root exit before cancelOwner runs.
 func delayOwnerCancel(t *testing.T, m *Manager) {
 	t.Helper()
-	m.startCommand = func(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error) {
-		owned, err := startTrackedCommand(cmd, clock, stdout, stderr)
-		if err != nil {
-			return nil, err
+	m.beforeOwnerCancel = func(cmd *exec.Cmd) {
+		if cmd.Process == nil {
+			return
 		}
 		root, ok := procutil.IdentifyProcess(cmd.Process.Pid)
 		assert.True(t, ok)
-		cancelOwner := cmd.Cancel
-		cmd.Cancel = func() error {
-			for deadline := time.Now().Add(500 * time.Millisecond); root.Runs() && time.Now().Before(deadline); {
-				time.Sleep(5 * time.Millisecond)
-			}
-			return cancelOwner()
+		for deadline := time.Now().Add(500 * time.Millisecond); root.Runs() && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
 		}
-		return owned, nil
 	}
 }
 
@@ -397,8 +400,8 @@ func TestExecuteProcess(t *testing.T) {
 		Env:       []string{"LM_EXEC_LIFETIME=blocked-input"},
 		TimeoutMs: 1000,
 	}, 16384, nil)
-	timeoutStream.expectStarted(t, ctx)
 	require.Equal(t, time.Second, testutil.WaitForTimer(t, ctx, deadlineTimer))
+	timeoutStream.expectStarted(t, ctx)
 	_, readyEv := timeoutStream.writer.nextFrame(t, ctx)
 	require.NotEmpty(t, readyEv.GetStdout())
 	advanceProcessClock(ctx, clock, time.Second)
@@ -454,10 +457,12 @@ func TestProcessLifetimeFixture(t *testing.T) {
 				os.Exit(26)
 			}
 		}
-		if os.Getenv("LM_EXEC_WAIT_AFTER_FLOOD") == "1" {
-			if err := os.WriteFile(os.Getenv("LM_EXEC_MARKER"), nil, 0600); err != nil {
+		if marker := os.Getenv("LM_EXEC_MARKER"); marker != "" {
+			if err := os.WriteFile(marker, nil, 0600); err != nil {
 				os.Exit(28)
 			}
+		}
+		if os.Getenv("LM_EXEC_WAIT_AFTER_FLOOD") == "1" {
 			time.Sleep(time.Minute)
 		}
 		os.Exit(0)
@@ -577,15 +582,7 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 				Stdin: true,
 			}, 16<<10, nil)
 			stream.expectStarted(t, ctx)
-			_, outputEv := stream.writer.nextFrame(t, ctx)
-			pid, err := strconv.Atoi(strings.TrimSpace(string(outputEv.GetStdout())))
-			require.NoError(t, err)
-			child, ok := procutil.IdentifyProcess(pid)
-			require.True(t, ok)
-			defer func() { _, _ = child.Kill() }()
-			live := procutil.InspectLiveProcess(pid)
-			require.True(t, live.Alive)
-			require.Positive(t, live.StartToken)
+			_, childRuns := stream.expectProcess(t, ctx)
 			if mode == "parent" {
 				// Complete a process-table observation while the root waits on stdin.
 				advanceProcessClock(ctx, clock, time.Second)
@@ -608,7 +605,7 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 			require.Empty(t, result.Failure)
 			require.EqualValues(t, 7, result.GetExitCode())
 			// An exited orphan keeps its PID until the system reaps it.
-			require.False(t, procutil.InspectLiveProcess(pid).SameProcess(live.StartToken),
+			require.False(t, childRuns(),
 				"the Worker reported completion while the detached descendant still ran")
 		})
 	}
@@ -732,27 +729,66 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 				caller.ChannelLifetime = channel.NewChannelLifetime(lifetime)
 			}
 
+			var writeEntered, writeFinished sync.Mutex
+			inWrite := make(chan struct{}, 64)
+			writeDone := make(chan error, 64)
+			var activeWrites int
+			m.wrapStdin = func(w io.WriteCloser) io.WriteCloser {
+				return &observingWriteCloser{
+					WriteCloser: w,
+					beforeWrite: func() {
+						writeEntered.Lock()
+						activeWrites++
+						writeEntered.Unlock()
+						select {
+						case inWrite <- struct{}{}:
+						default:
+						}
+					},
+					afterWrite: func(err error) {
+						writeFinished.Lock()
+						if err != nil {
+							select {
+							case writeDone <- err:
+							default:
+							}
+						}
+						writeFinished.Unlock()
+					},
+				}
+			}
+
 			streamCtx, cancelStreamCtx := context.WithCancel(ctx)
 			defer cancelStreamCtx()
 			stream := startExecStream(t, streamCtx, m, caller, &pb.ProcessSpec{
 				Argv:  []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
 				Env:   []string{"LM_EXEC_LIFETIME=blocked-input"},
 				Stdin: true,
-			}, 16<<10, nil)
+			}, 64<<10, nil)
 			stream.expectStarted(t, ctx)
-			_, readyEv := stream.writer.nextFrame(t, ctx)
-			pid, err := strconv.Atoi(strings.TrimSpace(string(readyEv.GetStdout())))
-			require.NoError(t, err)
-			child, ok := procutil.IdentifyProcess(pid)
-			require.True(t, ok)
+			_, childRuns := stream.expectProcess(t, ctx)
 
-			// Saturate the child's stdin pipe buffer while staying within input credits.
-			chunk := bytes.Repeat([]byte("x"), 8192)
+			// Queue 1 MiB (32 x 32 KiB) so childStdin.Write fills the OS pipe
+			// buffer and blocks inside write(2) before we cancel.
+			chunk := bytes.Repeat([]byte("x"), 32<<10)
 			for range 32 {
 				stream.writer.sendInput(t, stream.ctrl, &pb.ExecuteProcessInput{
 					Action: &pb.ExecuteProcessInput_Stdin{Stdin: &pb.ProcessStdinChunk{Data: chunk}},
 				})
 			}
+			// Wait until the stdin helper has entered Write and is blocked on a full pipe.
+			testutil.Receive(t, inWrite, "stdin write start")
+			testutil.RequireEventually(t, func() bool {
+				return stream.ctrl.(*execStreamController).stdinPending() < 32
+			}, "stdin helper did not start draining queued chunks")
+			// Wait until at least 2 chunks (> 64 KiB pipe buffer) have been popped so
+			// childStdin.Write is parked in the kernel waiting for space.
+			testutil.RequireEventually(t, func() bool {
+				writeEntered.Lock()
+				n := activeWrites
+				writeEntered.Unlock()
+				return n >= 3
+			}, "stdin helper did not enter blocking write past OS pipe buffer")
 
 			switch mode {
 			case "direct disconnect":
@@ -765,7 +801,13 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 
 			require.NoError(t, stream.waitDone(t, ctx))
 			m.jobs.Wait()
-			require.False(t, child.Runs())
+			require.False(t, childRuns())
+			select {
+			case err := <-writeDone:
+				require.Error(t, err, "blocked stdin write must fail on cancellation")
+			default:
+				t.Fatal("blocked childStdin.Write did not fail on cancellation")
+			}
 			m.mu.Lock()
 			require.Empty(t, m.sessions)
 			m.mu.Unlock()
@@ -798,11 +840,7 @@ func TestProcessReportsSignal(t *testing.T) {
 		Stdin: true,
 	}, 16<<10, nil)
 	stream.expectStarted(t, ctx)
-	_, readyEv := stream.writer.nextFrame(t, ctx)
-	pid, err := strconv.Atoi(strings.TrimSpace(string(readyEv.GetStdout())))
-	require.NoError(t, err)
-	child, ok := procutil.IdentifyProcess(pid)
-	require.True(t, ok)
+	child, _ := stream.expectProcess(t, ctx)
 	sent, err := child.Signal(syscall.SIGTERM)
 	require.NoError(t, err)
 	require.True(t, sent)
@@ -831,14 +869,12 @@ func TestProcessOutputBackpressureAfterExit(t *testing.T) {
 		sender:         writer,
 		deliveryCtx:    deliveryCtx,
 		cancelDelivery: cancelDelivery,
-		outputWindow:   window,
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessLifetimeFixture$")
 	cmd.Env = append(os.Environ(), "LM_EXEC_LIFETIME=short-output")
 	owned, err := startTrackedCommand(cmd, testutil.NewQuartzMock(t), processWriter{
 		sender:       sender,
 		outputWindow: window,
-		deliveryCtx:  deliveryCtx,
 		startedSent:  startedSent,
 		size:         1,
 	}, io.Discard)
@@ -899,7 +935,6 @@ func TestProcessDeadlineAfterNativeExit(t *testing.T) {
 		sender:         writer,
 		deliveryCtx:    deliveryCtx,
 		cancelDelivery: cancelDelivery,
-		outputWindow:   window,
 	}
 	cmd := exec.CommandContext(execution, os.Args[0], "-test.run=^TestProcessLifetimeFixture$")
 	cmd.Env = append(os.Environ(), "LM_EXEC_LIFETIME=short-output")
@@ -907,7 +942,6 @@ func TestProcessDeadlineAfterNativeExit(t *testing.T) {
 	owned, err := startTrackedCommand(cmd, clock, processWriter{
 		sender:       sender,
 		outputWindow: window,
-		deliveryCtx:  deliveryCtx,
 		startedSent:  startedSent,
 		size:         64,
 	}, io.Discard)
@@ -1175,11 +1209,14 @@ func TestExecuteProcessOutputBackpressure(t *testing.T) {
 		defer m.Close()
 		caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 
-		// budget=4096 -> chunkLimit=2048; emit 160 chunks (> ExecInitialOutputCredit=128).
-		const totalChunks = channelwire.ExecInitialOutputCredit + 32
+		// budget=4096 -> chunkLimit=2048; emit 130 chunks (> ExecInitialOutputCredit=128)
+		// so the extra 2 chunks fit in the OS pipe buffer and the child writes marker
+		// while the Worker stays parked on outputWindow.Acquire.
+		const totalChunks = channelwire.ExecInitialOutputCredit + 2
+		marker := filepath.Join(t.TempDir(), "flooded")
 		stream := startExecStream(t, ctx, m, caller, &pb.ProcessSpec{
 			Argv: []string{exe, "-test.run=^TestProcessLifetimeFixture$"},
-			Env:  []string{"LM_EXEC_LIFETIME=flood-then-wait", fmt.Sprintf("LM_EXEC_CHUNKS=%d", totalChunks)},
+			Env:  []string{"LM_EXEC_LIFETIME=flood-then-wait", fmt.Sprintf("LM_EXEC_CHUNKS=%d", totalChunks), "LM_EXEC_MARKER=" + marker},
 		}, 4096, nil)
 		stream.expectStarted(t, ctx)
 
@@ -1188,14 +1225,30 @@ func TestExecuteProcessOutputBackpressure(t *testing.T) {
 			_, ev := stream.writer.nextFrame(t, ctx)
 			out = append(out, ev.GetStdout()...)
 		}
-		// With credit exhausted, no 129th frame should arrive until granted.
+		testutil.RequireEventually(t, func() bool {
+			_, err := os.Stat(marker)
+			return err == nil
+		}, "the child did not finish writing past the initial credit window")
+		// With credit exhausted and child output already buffered, no 129th frame may arrive.
 		select {
 		case msg := <-stream.writer.frames:
 			t.Fatalf("received frame %v while output credit was exhausted", msg)
-		case <-time.After(100 * time.Millisecond):
+		default:
 		}
 
-		// Grant remaining credits in batches.
+		// Grant 1 credit and verify exactly 1 chunk arrives before pausing again.
+		stream.writer.sendInput(t, stream.ctrl, &pb.ExecuteProcessInput{
+			Action: &pb.ExecuteProcessInput_OutputCredit{OutputCredit: 1},
+		})
+		_, ev129 := stream.writer.nextFrame(t, ctx)
+		out = append(out, ev129.GetStdout()...)
+		select {
+		case msg := <-stream.writer.frames:
+			t.Fatalf("received frame %v after exhausting single granted credit", msg)
+		default:
+		}
+
+		// Grant remaining credits to drain the final chunk and ProcessExited.
 		stream.writer.sendInput(t, stream.ctrl, &pb.ExecuteProcessInput{
 			Action: &pb.ExecuteProcessInput_OutputCredit{OutputCredit: 64},
 		})
@@ -1237,8 +1290,8 @@ func TestExecuteProcessOutputBackpressure(t *testing.T) {
 			Env:       []string{"LM_EXEC_LIFETIME=flood-then-wait", fmt.Sprintf("LM_EXEC_CHUNKS=%d", totalChunks), "LM_EXEC_WAIT_AFTER_FLOOD=1", "LM_EXEC_MARKER=" + marker},
 			TimeoutMs: 1000,
 		}, 4096, nil)
-		stream.expectStarted(t, ctx)
 		require.Equal(t, time.Second, testutil.WaitForTimer(t, ctx, deadlineTimer))
+		stream.expectStarted(t, ctx)
 
 		var out []byte
 		for range channelwire.ExecInitialOutputCredit {
@@ -1494,7 +1547,7 @@ func TestExecuteProcessInputBackpressureAndOverflow(t *testing.T) {
 			Stdin: true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
-		childRuns := stream.expectProcess(t, ctx)
+		_, childRuns := stream.expectProcess(t, ctx)
 
 		// The child never reads stdin. The extra chunks exceed what its stdin pipe
 		// holds, so the queue overflows on every run.
@@ -1564,7 +1617,7 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 			Stdin: true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
-		descendantRuns := stream.expectProcess(t, ctx)
+		_, descendantRuns := stream.expectProcess(t, ctx)
 
 		stream.writer.sendInput(t, stream.ctrl, &pb.ExecuteProcessInput{
 			Action: &pb.ExecuteProcessInput_Signal{Signal: pb.ProcessSignal_PROCESS_SIGNAL_TERM},
@@ -1631,7 +1684,7 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 			Stdin: true,
 		}, 16384, nil)
 		stream.expectStarted(t, ctx)
-		descendantRuns := stream.expectProcess(t, ctx)
+		_, descendantRuns := stream.expectProcess(t, ctx)
 
 		stream.ctrl.OnCancel()
 		require.NoError(t, stream.waitDone(t, ctx))
@@ -1682,8 +1735,8 @@ func TestExecuteProcessSignalAndDisconnectCleanup(t *testing.T) {
 			Stdin:     true,
 			TimeoutMs: 1000,
 		}, 16384, nil)
-		stream.expectStarted(t, ctx)
 		require.Equal(t, time.Second, testutil.WaitForTimer(t, ctx, deadlineTimer))
+		stream.expectStarted(t, ctx)
 		stream.writer.sendInput(t, stream.ctrl, &pb.ExecuteProcessInput{
 			Action: &pb.ExecuteProcessInput_Stdin{Stdin: &pb.ProcessStdinChunk{Data: []byte("ready")}},
 		})
@@ -2009,7 +2062,6 @@ func TestExecStreamFinishKeepsALateViolation(t *testing.T) {
 		sender:         writer,
 		deliveryCtx:    violatingContext{Context: ctx, violate: sync.OnceFunc(func() { ctrl.OnClientFrame([]byte{0xff, 0xff}) })},
 		cancelDelivery: cancel,
-		outputWindow:   window,
 	}
 	sender.finish(ctrl, &pb.ProcessExited{ExitCode: proto.Int32(0)})
 	assert.Equal(t, []streamErrorRecord{{code: int32(codes.InvalidArgument), message: "malformed process input frame"}}, writer.recordedErrors())
@@ -2097,4 +2149,235 @@ func TestResolveExecDirAndSignalQueueBoundaries(t *testing.T) {
 	}
 	require.Len(t, drained, maxQueuedProcessSignals)
 	assert.Equal(t, pb.ProcessSignal_PROCESS_SIGNAL_KILL, drained[len(drained)-1])
+}
+
+type observingWriteCloser struct {
+	io.WriteCloser
+	beforeWrite func()
+	afterWrite  func(error)
+}
+
+func (w *observingWriteCloser) Write(p []byte) (int, error) {
+	if w.beforeWrite != nil {
+		w.beforeWrite()
+	}
+	n, err := w.WriteCloser.Write(p)
+	if w.afterWrite != nil {
+		w.afterWrite(err)
+	}
+	return n, err
+}
+
+func (c *execStreamController) stdinPending() int {
+	c.stdinMu.Lock()
+	defer c.stdinMu.Unlock()
+	return c.stdinCount
+}
+
+func TestBuildCmdExeCommandLine(t *testing.T) {
+	t.Parallel()
+	line, err := buildCmdExeCommandLine(`C:\Windows\System32\cmd.exe`, `echo "hello world" && exit 0`)
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Windows\System32\cmd.exe /D /C "echo "hello world" && exit 0"`, line)
+
+	quoted, err := buildCmdExeCommandLine(`C:\Program Files\cmd.exe`, `echo "a b"`)
+	require.NoError(t, err)
+	assert.Equal(t, `"C:\Program Files\cmd.exe" /D /C "echo "a b""`, quoted)
+
+	_, err = buildCmdExeCommandLine("", "echo ok")
+	require.Error(t, err)
+	_, err = buildCmdExeCommandLine(`C:\cmd.exe\`, "echo ok")
+	require.Error(t, err)
+	_, err = buildCmdExeCommandLine(`C:\cmd.exe`, "echo hi\necho bye")
+	require.Error(t, err)
+}
+
+func TestExecuteProcessRelativeShellUsesSpecDir(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX script fixture")
+	}
+	ctx := testutil.WallClockContext(t)
+	workDir := t.TempDir()
+	binDir := filepath.Join(workDir, "bin")
+	require.NoError(t, os.MkdirAll(binDir, 0o755))
+	shellPath := filepath.Join(binDir, "mysh")
+	testutil.WriteExecutable(t, shellPath, "#!/bin/sh\nprintf 'from-rel-shell:%s' \"$2\"\n")
+
+	m := New(t.TempDir(), t.TempDir(), testutil.NewQuartzMock(t))
+	defer m.Close()
+	stream := startExecStream(t, ctx, m, channel.LocalIPCCaller(userid.MustNew("alice")), &pb.ProcessSpec{
+		Argv:     []string{"hello-dir"},
+		Dir:      workDir,
+		UseShell: true,
+		Shell:    "./bin/mysh",
+	}, 16<<10, nil)
+	stream.expectStarted(t, ctx)
+
+	var stdout bytes.Buffer
+	var exited *pb.ProcessExited
+	for exited == nil {
+		msg, ev := stream.writer.nextFrame(t, ctx)
+		switch kind := ev.Event.(type) {
+		case *pb.ExecuteProcessEvent_Stdout:
+			stdout.Write(kind.Stdout)
+		case *pb.ExecuteProcessEvent_Exited:
+			require.True(t, msg.GetEnd())
+			exited = kind.Exited
+		}
+	}
+	require.NoError(t, stream.waitDone(t, ctx))
+	assert.Equal(t, "from-rel-shell:hello-dir", stdout.String())
+	require.NotNil(t, exited.ExitCode)
+	assert.EqualValues(t, 0, exited.GetExitCode())
+}
+
+func TestTrackedCommandWaitPreservesNaturalNonZeroExitOnLateTimeout(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX exit fixture")
+	}
+	ctx := testutil.WallClockContext(t)
+	execCtx, stopExec := context.WithCancelCause(ctx)
+	defer stopExec(nil)
+
+	cmd := exec.CommandContext(execCtx, "/bin/sh", "-c", "exit 7")
+	owned, err := startTrackedCommand(cmd, testutil.NewQuartzMock(t), io.Discard, io.Discard)
+	require.NoError(t, err)
+
+	// Wait until the process exits naturally before firing the late deadline.
+	testutil.RequireEventually(t, func() bool {
+		live := procutil.InspectLiveProcess(cmd.Process.Pid)
+		return !live.Alive
+	}, "child process should exit before late timeout")
+	stopExec(context.DeadlineExceeded)
+
+	exited, cause := owned.wait(execCtx, nil)
+	assert.NoError(t, cause)
+	assert.False(t, exited.GetTimedOut())
+	assert.Empty(t, exited.GetFailure())
+	require.NotNil(t, exited.ExitCode)
+	assert.EqualValues(t, 7, exited.GetExitCode())
+}
+
+type blockingSendWriter struct {
+	*execStreamTestWriter
+	blockCount int
+	blocked    chan struct{}
+}
+
+func (w *blockingSendWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
+	w.mu.Lock()
+	shouldBlock := w.blockCount > 0
+	if shouldBlock {
+		w.blockCount--
+	}
+	w.mu.Unlock()
+	if shouldBlock {
+		select {
+		case w.blocked <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return w.execStreamTestWriter.SendStreamContext(ctx, msg)
+}
+
+func TestExecStreamSenderFinalFrameTimeout(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	w := &blockingSendWriter{
+		execStreamTestWriter: newExecStreamTestWriter(),
+		blockCount:           2,
+		blocked:              make(chan struct{}, 2),
+	}
+	sender := &execStreamSender{
+		sender:            w,
+		deliveryCtx:       ctx,
+		cancelDelivery:    cancel,
+		finalFrameTimeout: 25 * time.Millisecond,
+	}
+	sender.sendError(codes.InvalidArgument, "congested")
+	assert.True(t, sender.ended)
+
+	sender2 := &execStreamSender{
+		sender:            w,
+		deliveryCtx:       ctx,
+		cancelDelivery:    cancel,
+		finalFrameTimeout: 25 * time.Millisecond,
+	}
+	sender2.sendBestEffortEnd()
+	assert.True(t, sender2.ended)
+}
+
+func TestExecStreamSenderManagerCloseDuringOutputEmitsEnd(t *testing.T) {
+	t.Parallel()
+	deliveryCtx, cancelDelivery := context.WithCancel(t.Context())
+	w := &blockingSendWriter{
+		execStreamTestWriter: newExecStreamTestWriter(),
+		blockCount:           1,
+		blocked:              make(chan struct{}, 1),
+	}
+	win := tunnelflow.NewWindow(1)
+	defer win.Close()
+	ctrl := newExecStreamController(false, 64, win, cancelDelivery)
+	sender := &execStreamSender{
+		sender:            w,
+		deliveryCtx:       deliveryCtx,
+		cancelDelivery:    cancelDelivery,
+		finalFrameTimeout: time.Second,
+	}
+
+	sendErrCh := make(chan error, 1)
+	go func() {
+		sendErrCh <- sender.sendEvent(&pb.ExecuteProcessEvent{
+			Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("partial")},
+		}, false)
+	}()
+	testutil.Receive(t, w.blocked, "output send blocked")
+	cancelDelivery()
+	require.ErrorIs(t, testutil.Receive(t, sendErrCh, "withdrawn output send"), context.Canceled)
+
+	sender.finish(ctrl, nil)
+	frame := testutil.Receive(t, w.frames, "best-effort End frame")
+	assert.True(t, frame.GetEnd())
+	assert.Nil(t, frame.GetError())
+	assert.Empty(t, w.frames)
+}
+
+func TestExecuteProcessTimeoutArmedDuringBlockedProcessStarted(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.WallClockContext(t)
+	clock := testutil.NewQuartzMock(t)
+	m := New(t.TempDir(), t.TempDir(), clock)
+	defer m.Close()
+
+	w := &blockingSendWriter{
+		execStreamTestWriter: newExecStreamTestWriter(),
+		blockCount:           1,
+		blocked:              make(chan struct{}, 1),
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- m.ExecuteProcess(ctx, channel.LocalIPCCaller(userid.MustNew("alice")), &pb.ExecuteProcessRequest{
+			Spec: &pb.ProcessSpec{
+				Argv:      []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
+				Env:       []string{"LM_EXEC_LIFETIME=blocked-input", promptRaceExit},
+				Stdin:     true,
+				TimeoutMs: 500,
+			},
+		}, 16<<10, w)
+	}()
+
+	testutil.Receive(t, w.blocked, "ProcessStarted frame blocked")
+	// Advance the virtual clock past TimeoutMs while ProcessStarted is still stalled.
+	advanceProcessClock(ctx, clock, time.Second)
+
+	// Unblock ProcessStarted by canceling the stream via the bound controller.
+	ctrl := testutil.Receive(t, w.bound, "bound controller")
+	ctrl.OnCancel()
+	require.NoError(t, testutil.Receive(t, done, "ExecuteProcess exit"))
 }

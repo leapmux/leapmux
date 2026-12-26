@@ -1454,3 +1454,51 @@ func TestCompletionWorkerID_SshPrecedenceReadOnlyAndNoLocalLeak(t *testing.T) {
 		assert.Contains(t, joined, "name:Local GW")
 	})
 }
+
+func TestCompletion_WorkerExecDashAndShellFlagPositionalWorker(t *testing.T) {
+	var queriedShells atomic.Int32
+	dispatch := funcDispatcher(func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		if req.GetMethod() != leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure {
+			_ = w.SendError(int32(codes.Unimplemented), req.GetMethod())
+			return
+		}
+		queriedShells.Add(1)
+		payload, _ := proto.Marshal(&leapmuxv1.ListAvailableShellsResponse{Shells: []string{"/bin/zsh", "/bin/bash"}})
+		_ = w.SendResponse(channelwire.NewPayloadResponse(payload))
+	})
+	hub := &recordingHub{workers: []*leapmuxv1.Worker{
+		{Id: "worker-A", Online: true},
+		{Id: "worker-B", Online: true},
+	}}
+	startSpawnIPC(t, hub, dispatch)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+
+	// After "--", worker exec must not complete Worker IDs.
+	afterDash := runTree(t, NewCommand(), "", "__complete", "worker", "exec", "--", "")
+	require.Equal(t, cli.ExitOK, afterDash.Code, afterDash.Stderr)
+	assert.NotContains(t, afterDash.Stdout, "worker-A")
+	assert.NotContains(t, afterDash.Stdout, "worker-B")
+
+	// Before "--", worker exec completes Worker IDs.
+	beforeDash := runTree(t, NewCommand(), "", "__complete", "worker", "exec", "worker-")
+	require.Equal(t, cli.ExitOK, beforeDash.Code, beforeDash.Stderr)
+	assert.Contains(t, beforeDash.Stdout, "worker-B")
+
+	// Positional [worker] must be honored by completionWorkerIDForArgs for worker exec and worker shell.
+	for _, path := range [][]string{{"worker", "exec"}, {"worker", "shell"}} {
+		root := NewCommand()
+		cmd, _, err := root.Find(path)
+		require.NoError(t, err)
+		client, err := controlClientForCompletion(cmd)
+		require.NoError(t, err)
+		wid, err := completionWorkerIDForArgs(t.Context(), cmd, []string{"worker-B"}, client)
+		require.NoError(t, err)
+		assert.Equal(t, "worker-B", wid, "path=%v", path)
+	}
+
+	// End-to-end __complete on worker exec self --shell=/bin/ queries shells.
+	shellOut := runTree(t, NewCommand(), "", "__complete", "worker", "exec", "self", "--shell=/bin/")
+	require.Equal(t, cli.ExitOK, shellOut.Code, shellOut.Stderr)
+	assert.Contains(t, shellOut.Stdout, "/bin/zsh\n")
+	assert.Positive(t, queriedShells.Load())
+}

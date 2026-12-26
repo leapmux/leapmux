@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"runtime/debug"
 	"time"
@@ -384,6 +385,12 @@ func (d *Dispatcher) invoke(ctx context.Context, caller Caller, req *leapmuxv1.I
 // close.
 type shapedWriter struct {
 	ResponseWriter
+}
+
+// SendResponse rejects unary payloads on server-streaming methods so a handler
+// or shared helper cannot emit a unary InnerRpcResponse on a stream correlation ID.
+func (w shapedWriter) SendResponse(*leapmuxv1.InnerRpcResponse) error {
+	return errors.New("SendResponse is not valid on a server-streaming method")
 }
 
 // SendError sends the error as a stream frame instead of a unary response.

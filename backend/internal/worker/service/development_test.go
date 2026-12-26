@@ -433,3 +433,11 @@ func TestTerminalExecutionGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestSendDevelopmentErrorMapsContextCanceled(t *testing.T) {
+	t.Parallel()
+	w := newTestWriter()
+	sendDevelopmentError(w, "execute process", context.Canceled)
+	require.Len(t, w.errors, 1)
+	require.EqualValues(t, codes.Canceled, w.errors[0].code)
+}

@@ -29,14 +29,14 @@ type scriptedStreamChannel struct {
 	closedErr error
 	frames    []*leapmuxv1.InnerStreamMessage
 	response  *leapmuxv1.InnerRpcResponse
+	rejection error
 	onSendReq func(context.Context, uint64, []byte) error
 	// requestErr makes SendRequestNoWait fail, so the sibling answers nothing.
 	requestErr error
 
-	mu                  sync.Mutex
-	sent                *leapmuxv1.InnerRpcRequest
-	unregisteredStream  bool
-	unregisteredPending bool
+	mu                 sync.Mutex
+	sent               *leapmuxv1.InnerRpcRequest
+	unregisteredStream bool
 }
 
 func (c *scriptedStreamChannel) Context() context.Context { return c.ctx }
@@ -71,18 +71,23 @@ func (c *scriptedStreamChannel) SendRequestNoWait(_ context.Context, req *leapmu
 		for _, frame := range c.frames {
 			handlers.Stream(frame)
 		}
-		if c.response != nil {
-			handlers.Response <- c.response
+		if rpcErr := c.response.GetError(); rpcErr != nil {
+			handlers.Stream(channelwire.NewStreamErrorWithDetails(
+				rpcErr.GetCode(), rpcErr.GetMessage(), rpcErr.GetDomain(), rpcErr.GetReason(),
+			))
+		}
+		if c.rejection != nil && handlers.StreamRejected != nil {
+			handlers.StreamRejected(c.rejection)
+		}
+		<-c.ctx.Done()
+		if handlers.StreamClosed != nil {
+			handlers.StreamClosed(c.ClosedErr())
 		}
 	}()
 	return 1, nil
 }
 
-func (c *scriptedStreamChannel) UnregisterPending(uint64) {
-	c.mu.Lock()
-	c.unregisteredPending = true
-	c.mu.Unlock()
-}
+func (c *scriptedStreamChannel) UnregisterPending(uint64) {}
 
 func (c *scriptedStreamChannel) UnregisterStream(uint64) {
 	c.mu.Lock()
@@ -115,7 +120,6 @@ func runScriptedStream(t *testing.T, ch *scriptedStreamChannel) ([]*leapmuxv1.In
 	err := runStream(testutil.DeadlineContext(t), ch, watchRequest(), recorder.onMsg, nil)
 	ch.mu.Lock()
 	assert.True(t, ch.unregisteredStream, "the stream releases its stream handler")
-	assert.True(t, ch.unregisteredPending, "the stream releases its response handler")
 	ch.mu.Unlock()
 	return recorder.recorded(), err
 }
@@ -166,6 +170,7 @@ func TestRunStream_ForwardsEveryFrameOfACleanStream(t *testing.T) {
 // as a frame. The frame tells the CLI that the sibling answered: the local
 // socket reports its own refusal as a Connect error only.
 func TestRunStream_ForwardsAUnaryRefusalWithItsCode(t *testing.T) {
+	t.Parallel()
 	ch := &scriptedStreamChannel{
 		ctx:      t.Context(),
 		response: channelwire.NewErrorResponse(12, "unknown method"),
@@ -473,9 +478,12 @@ func TestRunStream_OrderedExecuteProcessAndOnErrorTeardown(t *testing.T) {
 		writeErr := errors.New("sibling relay write failed")
 		ch := &scriptedStreamChannel{
 			ctx: chCtx,
-			onSendReq: func(context.Context, uint64, []byte) error {
-				return writeErr
-			},
+		}
+		ch.onSendReq = func(context.Context, uint64, []byte) error {
+			ch.mu.Lock()
+			ch.closedErr = writeErr
+			ch.mu.Unlock()
+			return writeErr
 		}
 
 		recorder := &frameRecorder{}
@@ -504,6 +512,55 @@ func TestRunStream_OrderedExecuteProcessAndOnErrorTeardown(t *testing.T) {
 		require.NotNil(t, frames[0].GetError())
 		assert.Equal(t, int32(connect.CodeUnavailable), frames[0].GetError().GetCode())
 		assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, frames[0].GetError().GetReason())
+	})
+
+	t.Run("ordered SendStreamRequest live-channel rejection is not misclassified as relay disconnect", func(t *testing.T) {
+		t.Parallel()
+		chCtx, cancelCh := context.WithCancel(t.Context())
+		defer cancelCh()
+
+		sizeErr := errors.New("inner message too large")
+		ch := &scriptedStreamChannel{
+			ctx: chCtx,
+			onSendReq: func(context.Context, uint64, []byte) error {
+				return sizeErr
+			},
+		}
+
+		recorder := &frameRecorder{}
+		ctrlCh := make(chan channel.StreamController, 1)
+		errCh := make(chan error, 1)
+		req := &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure}
+		go func() {
+			errCh <- runStream(testutil.DeadlineContext(t), ch, req, recorder.onMsg, func(ctrl channel.StreamController) {
+				ctrlCh <- ctrl
+			})
+		}()
+
+		ctrl := testutil.Receive(t, ctrlCh, "bound stream controller")
+		ctrl.OnClientFrame([]byte("too-big"))
+
+		err := testutil.Receive(t, errCh, "runStream live-channel rejection completion")
+		var rpcErr *channelwire.RPCError
+		require.ErrorAs(t, err, &rpcErr)
+		assert.Equal(t, int32(connect.CodeInvalidArgument), rpcErr.Code)
+		assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, rpcErr.Reason)
+		assert.Contains(t, rpcErr.Message, sizeErr.Error())
+	})
+
+	t.Run("local channel StreamRejected surfaces without synthesizing Worker refusal frame", func(t *testing.T) {
+		t.Parallel()
+		ch := &scriptedStreamChannel{
+			ctx:       t.Context(),
+			rejection: &channelwire.RPCError{Code: int32(connect.CodeResourceExhausted), Message: "frame exceeds limit"},
+		}
+		recorder := &frameRecorder{}
+		err := runStream(testutil.DeadlineContext(t), ch, &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure,
+		}, recorder.onMsg, nil)
+		require.Error(t, err)
+		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+		assert.Empty(t, recorder.recorded())
 	})
 }
 

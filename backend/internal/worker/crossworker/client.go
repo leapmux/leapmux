@@ -3,16 +3,18 @@ package crossworker
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
 
 	"connectrpc.com/connect/v2"
+	"github.com/coder/websocket"
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -276,7 +278,24 @@ func (c *Client) openChannelWith(openCtx context.Context, targetWorkerID string,
 	}
 	// BaseURL, not HubURL: a `unix:`/`npipe:` hub presents the placeholder
 	// origin that its transport dials, and every other scheme is unchanged.
-	return tunnel.OpenChannel(openCtx, c.endpoint.BaseURL(), targetWorkerID, openOpts)
+	ch, err := tunnel.OpenChannel(openCtx, c.endpoint.BaseURL(), targetWorkerID, openOpts)
+	if err != nil {
+		if connect.CodeOf(err) == connect.CodeUnknown && openCtx.Err() == nil && isChannelTransportOpenErr(err) {
+			return nil, connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
+		}
+		return nil, err
+	}
+	return ch, nil
+}
+
+// isChannelTransportOpenErr reports whether an uncoded OpenChannel failure came
+// from the sibling channel dropping during handshake or session verification
+// (e.g., right after the open Ping reply) rather than a local bug.
+func isChannelTransportOpenErr(err error) bool {
+	return errors.As(err, new(*tunnel.TransportClosedError)) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, context.Canceled) ||
+		websocket.CloseStatus(err) != -1
 }
 
 // CallInner sends a unary inner RPC to a sibling worker. userID is the
@@ -348,7 +367,7 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 		})
 	}
 	// stopping drops queued frames as soon as teardown begins, while sendMu and
-	// closed act as the single settlement gate across all terminal paths so no
+	// closed act as the single settlement gate across all final paths so no
 	// frame is delivered after End: true or an error frame, and teardown waits
 	// for any in-flight onMsg before runStream returns.
 	var stopping atomic.Bool
@@ -385,18 +404,26 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 		<-done
 		return streamErr
 	}
-	// A streaming RPC can end with a unary error (InnerRpcResponse) instead of
-	// a stream frame -- "unknown method", "no dispatcher configured" or "too many
-	// incomplete chunked messages". Each comes from a layer that has no method
-	// registration to state the reply shape. A handler's SendError is not one of
-	// them: the dispatcher's shapedWriter turns it into a stream error frame,
-	// which the Stream handler below reads. tunnel.Channel delivers a unary error
-	// to respCh, which this registers, so the call returns the error instead of
-	// hanging until the caller's context expires. streamevents.ChannelTransport
-	// watches a response channel for the same reason.
-	respCh := make(chan *leapmuxv1.InnerRpcResponse, 1)
+	// settleTransportError ends the stream without synthesizing an in-band Worker
+	// refusal frame, so local channel rejections surface as transport errors rather
+	// than pretending the sibling Worker refused the call.
+	settleTransportError := func(err error) {
+		sendMu.Lock()
+		if closed {
+			sendMu.Unlock()
+			return
+		}
+		closed = true
+		stopping.Store(true)
+		sendMu.Unlock()
+		finish(err)
+	}
+	// Register Stream, StreamRejected, and StreamClosed without Response:
+	// tunnel.Channel.routeResponse converts unary Worker refusals into ordered
+	// stream error frames delivered on Stream, local channel frame rejections
+	// arrive on StreamRejected, and StreamClosed runs only after the callback
+	// dispatcher drains every already-queued frame (such as ProcessExited).
 	reqID, err := ch.SendRequestNoWait(ctx, req, tunnel.RPCHandlers{
-		Response: respCh,
 		Stream: func(m *leapmuxv1.InnerStreamMessage) {
 			settled, sendErr := forward(m)
 			if !settled {
@@ -409,6 +436,34 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 				finish(sendErr)
 			default:
 				finish(nil)
+			}
+		},
+		StreamRejected: func(rejErr error) {
+			if rpcErr, ok := errors.AsType[*channelwire.RPCError](rejErr); ok {
+				settleTransportError(connect.NewError(connect.Code(rpcErr.Code), rpcErr.Message).WithCause(rpcErr))
+				return
+			}
+			settleTransportError(rejErr)
+		},
+		StreamClosed: func(closeErr error) {
+			if err := ctx.Err(); err != nil {
+				settleTransportError(err)
+				return
+			}
+			if closeErr == nil {
+				closeErr = ch.ClosedErr()
+			}
+			if closeErr == nil {
+				closeErr = errors.New("sibling worker channel closed")
+			}
+			frame := channelwire.NewStreamErrorWithDetails(
+				int32(connect.CodeUnavailable),
+				closeErr.Error(),
+				leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED,
+				leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED,
+			)
+			if settled, _ := forward(frame); settled {
+				finish(relayDisconnected(closeErr))
 			}
 		},
 	})
@@ -426,55 +481,40 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 		closed = true
 		sendMu.Unlock()
 	}()
-	defer ch.UnregisterPending(reqID)
 	defer ch.UnregisterStream(reqID)
 	defer stopping.Store(true)
 	// Expose a controller so the local-IPC router can forward UpdateStream
 	// frames and cancellations onto this dedicated channel's correlation id.
 	var ctrlErrCh chan error
 	if bindCtrl != nil {
-		if req.GetMethod() == leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure {
+		if rpcaccess.CoalescesClientStreamFrames(req.GetMethod()) {
+			bindCtrl(newCoalescingStreamCtrl(ch, reqID))
+		} else {
 			ctrlErrCh = make(chan error, 1)
-			bindCtrl(newOrderedCrossWorkerStreamCtrl(ch, reqID, func(err error) {
+			bindCtrl(newOrderedStreamCtrl(ch, reqID, func(err error) {
 				select {
 				case ctrlErrCh <- err:
 				default:
 				}
 			}))
-		} else {
-			bindCtrl(newCrossWorkerStreamCtrl(ch, reqID))
 		}
 	}
 	select {
 	case <-done:
 		return streamErr
-	case resp := <-respCh:
-		// Server returned a non-stream response: for a streaming RPC this is an
-		// error envelope. Surface it instead of hanging.
-		//
-		// No nil branch: recvLoop never delivers nil and respCh is never closed, so a
-		// closed channel wakes the ch.Context().Done() branch below (see
-		// tunnel.Channel.Close), never this one.
-		if refusal, ok := errors.AsType[*channelwire.RPCError](channelwire.ErrorOf(resp.GetError())); ok {
-			return settleError(refusal)
-		}
-		return nil
 	case ctrlErr := <-ctrlErrCh:
 		if errors.Is(ctrlErr, errStreamQueueOverflow) {
 			return settleError(&channelwire.RPCError{Code: int32(connect.CodeResourceExhausted), Message: ctrlErr.Error()})
 		}
-		cause := ch.ClosedErr()
-		if cause == nil {
-			cause = ctrlErr
+		if cause := ch.ClosedErr(); cause != nil {
+			return settleError(relayDisconnected(cause))
 		}
-		return settleError(relayDisconnected(cause))
+		if _, ok := errors.AsType[*tunnel.TransportClosedError](ctrlErr); ok {
+			return settleError(relayDisconnected(ctrlErr))
+		}
+		return settleError(&channelwire.RPCError{Code: int32(connect.CodeInvalidArgument), Message: ctrlErr.Error()})
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-ch.Context().Done():
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return settleError(relayDisconnected(ch.ClosedErr()))
 	}
 }
 

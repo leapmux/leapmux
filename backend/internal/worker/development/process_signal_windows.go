@@ -11,11 +11,7 @@ func signalProcess(owner *procutil.ProcessOwner, sig pb.ProcessSignal) {
 	if owner == nil {
 		return
 	}
-	switch sig {
-	case pb.ProcessSignal_PROCESS_SIGNAL_INT,
-		pb.ProcessSignal_PROCESS_SIGNAL_TERM,
-		pb.ProcessSignal_PROCESS_SIGNAL_KILL,
-		pb.ProcessSignal_PROCESS_SIGNAL_HUP:
+	if validProcessSignal(sig) {
 		_ = owner.Terminate()
 	}
 }

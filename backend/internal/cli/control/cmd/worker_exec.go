@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,11 +23,16 @@ import (
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
-	"github.com/leapmux/leapmux/internal/tunnelflow"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 const execCleanupScope = "On Unix, cleanup covers only the command and its observed descendants."
+
+// execStartTimeout caps how long worker exec waits for ProcessStarted after
+// initiating the stream. Package tests may lower it to verify the timeout path.
+var execStartTimeout = defaultInnerRPCTimeout
+
+var errExecStartTimeout = errors.New("timed out waiting for process to start")
 
 func newWorkerExecCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
@@ -72,13 +78,6 @@ before you run the command again.`,
 		Run:          runWorkerExec,
 	})
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
-		// clitest.checkExample parses into a cloned FlagSet, leaving cmd.Flags().Parsed() false.
-		if !cmd.Flags().Parsed() {
-			if len(args) == 0 {
-				return cli.Usagef("put -- before the program and its arguments")
-			}
-			return nil
-		}
 		dash := cmd.ArgsLenAtDash()
 		if dash > 1 {
 			return cli.Usagef("select at most one Worker before --")
@@ -102,15 +101,15 @@ before you run the command again.`,
 }
 
 func splitCommand(inv *cli.Invocation) ([]string, []string, error) {
-	i := inv.Command.ArgsLenAtDash()
-	if i < 0 || i >= len(inv.Args) || inv.Args[i] == "" {
+	dash := inv.Command.ArgsLenAtDash()
+	if dash < 0 || dash >= len(inv.Args) || inv.Args[dash] == "" {
 		return nil, nil, cli.Usagef("put -- before the program and its arguments")
 	}
 	timeout := inv.Duration("timeout")
 	if timeout < 0 || timeout > 24*time.Hour || timeout > 0 && timeout < time.Millisecond {
 		return nil, nil, cli.Usagef("use a timeout between 1ms and 24h or zero")
 	}
-	return inv.Args[:i], inv.Args[i:], nil
+	return inv.Args[:dash], inv.Args[dash:], nil
 }
 
 type workerExecResult struct {
@@ -127,12 +126,25 @@ type workerExecResult struct {
 	Diagnostics string          `json:"diagnostics,omitempty"`
 }
 
+type execStartedRecord struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+type execOutputRecord struct {
+	Kind  string `json:"kind"`
+	Bytes []byte `json:"bytes"`
+}
+
 func runWorkerExec(inv *cli.Invocation) (any, error) {
 	targets, argv, err := splitCommand(inv)
 	if err != nil {
 		return nil, err
 	}
-	inv.Args = targets
+	var workerSelector string
+	if len(targets) > 0 {
+		workerSelector = targets[0]
+	}
 	status := stringFlag(inv, "status-file")
 	if inv.Printer.Format == cli.FormatTSV || inv.Changed("status-file") && (status == "" || inv.Printer.Format != cli.FormatText) {
 		return nil, cli.Usagef("use text output with --status-file or use --json alone")
@@ -152,9 +164,9 @@ func runWorkerExec(inv *cli.Invocation) (any, error) {
 		Shell:     shellVal,
 	}
 	if status != "" {
-		return nil, runWorkerExecWithReceipt(inv, status, spec)
+		return nil, runWorkerExecWithReceipt(inv, workerSelector, status, spec)
 	}
-	result, code, err := executeWorkerProcess(inv, spec)
+	result, code, err := executeWorkerProcess(inv, workerSelector, spec)
 	if inv.Printer.Format != cli.FormatText {
 		result.Kind = "result"
 		if printErr := inv.Printer.Record(result); printErr != nil {
@@ -189,7 +201,7 @@ func (d *execDiagnostics) text() string {
 	return strings.TrimSuffix(d.buf.String(), "\n")
 }
 
-func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.ProcessSpec) error {
+func runWorkerExecWithReceipt(inv *cli.Invocation, workerSelector, status string, spec *pb.ProcessSpec) error {
 	lock, err := lockControlOutput(status, false)
 	if err != nil {
 		return err
@@ -209,7 +221,7 @@ func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.Proce
 		printer.NoticeOut = &diagnostics
 		receiptInv.Printer = &printer
 		receiptInv.Context = logging.WithLogger(inv.Context, slog.New(slog.NewTextHandler(&diagnostics, &slog.HandlerOptions{Level: logging.Level})))
-		result, exitCode, runErr := executeWorkerProcess(&receiptInv, spec)
+		result, exitCode, runErr := executeWorkerProcess(&receiptInv, workerSelector, spec)
 		observed = result
 		code = exitCode
 		result.Diagnostics = diagnostics.text()
@@ -237,13 +249,13 @@ func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.Proce
 	return nil
 }
 
-func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExecResult, int, error) {
+func executeWorkerProcess(inv *cli.Invocation, workerSelector string, spec *pb.ProcessSpec) (workerExecResult, int, error) {
 	var last pb.ProcessExited
 	s, err := openStreamSession(inv)
 	if err == nil {
 		defer s.Close()
 		var worker string
-		worker, err = s.resolveOptionalWorker(inv.Arg("worker"))
+		worker, err = s.resolveOptionalWorker(workerSelector)
 		if err == nil {
 			err = withWorkerChannel(s.ctx, s.c, worker, func(w workerCall) error { return streamProcess(s.ctx, inv, w, spec, &last) })
 		}
@@ -266,6 +278,9 @@ func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExec
 	result := workerExecResult{Origin: "child", Outcome: "exited", Message: execCleanupScope, ExitCode: last.ExitCode, Signal: last.Signal}
 	code := int(last.GetExitCode())
 	if err != nil {
+		if cli.Interrupted(inv.Context) {
+			err = cli.ErrInterrupted
+		}
 		problem := cli.FromError(err)
 		code = problem.ExitCode()
 		if cli.Interrupted(inv.Context) {
@@ -285,7 +300,7 @@ func writeExecOutput(inv *cli.Invocation, kind string, data []byte) error {
 		return nil
 	}
 	if inv.Printer.Format != cli.FormatText {
-		return inv.Printer.Record(map[string]any{"kind": kind, "bytes": data})
+		return inv.Printer.Record(execOutputRecord{Kind: kind, Bytes: data})
 	}
 	out := invocationOutWriter(inv)
 	if kind == "stderr" {
@@ -310,8 +325,22 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 		return w.withVersion(ctx, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, err)
 	}
 
+	// Bound both stream open (e.g. Connect StreamInner waiting for response
+	// headers) and the wait for ProcessStarted, without capping the lifetime of
+	// the running process once ProcessStarted arrives.
+	var startedOnce atomic.Bool
+	startTimer := time.AfterFunc(execStartTimeout, func() {
+		if startedOnce.CompareAndSwap(false, true) {
+			cancel(errExecStartTimeout)
+		}
+	})
+	defer startTimer.Stop()
+
 	stream, err := openExecProcessStream(ctx, w, &pb.ExecuteProcessRequest{Spec: spec})
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errExecStartTimeout) {
+			return cli.Newf(cli.CodeTimeout, "%s", errExecStartTimeout.Error())
+		}
 		return streamError(err)
 	}
 	exited := false
@@ -322,7 +351,15 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 	}()
 
 	firstEvent, err := stream.Next(ctx)
+	if startedOnce.CompareAndSwap(false, true) {
+		startTimer.Stop()
+	} else if err == nil {
+		return cli.Newf(cli.CodeTimeout, "%s", errExecStartTimeout.Error())
+	}
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errExecStartTimeout) {
+			return cli.Newf(cli.CodeTimeout, "%s", errExecStartTimeout.Error())
+		}
 		if errors.Is(err, io.EOF) {
 			err = errors.New("process stream ended before start")
 		}
@@ -333,7 +370,7 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 		return errors.New("invalid process session")
 	}
 	if inv.Printer.Format != cli.FormatText {
-		if err := inv.Printer.Record(map[string]string{"kind": "started", "id": started.Id}); err != nil {
+		if err := inv.Printer.Record(execStartedRecord{Kind: "started", ID: started.Id}); err != nil {
 			return err
 		}
 	}
@@ -350,12 +387,8 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 			defer close(finished)
 			buf := make([]byte, started.ChunkLimit)
 			for ctx.Err() == nil {
-				select {
-				case <-stream.InputClosed():
+				if stream.InputEnded() {
 					return
-				case <-stream.Done():
-					return
-				default:
 				}
 				n, readErr := input.Read(buf)
 				if n == 0 && readErr != io.EOF {
@@ -368,24 +401,11 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 				if ctx.Err() != nil {
 					return
 				}
-				if n > 0 {
-					if err := stream.AcquireInputCredit(ctx); err != nil {
-						if !errors.Is(err, tunnelflow.ErrWindowClosed) && ctx.Err() == nil {
-							cancel(err)
-						}
-						return
-					}
-				}
 				eof := readErr == io.EOF
 				if err := stream.SendInput(ctx, buf[:n], eof); err != nil {
-					select {
-					case <-stream.InputClosed():
-						return
-					case <-stream.Done():
-						return
-					default:
+					if !errors.Is(err, errExecInputClosed) && ctx.Err() == nil {
+						cancel(err)
 					}
-					cancel(err)
 					return
 				}
 				if readErr != nil && readErr != io.EOF {
@@ -399,8 +419,6 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 		}()
 	}
 
-	batchSize := stream.OutputCreditBatch()
-	consumed := 0
 	for {
 		ev, err := stream.Next(ctx)
 		if err != nil {
@@ -414,25 +432,26 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 			if err := writeExecOutput(inv, "stdout", kind.Stdout); err != nil {
 				return err
 			}
-			consumed++
+			if err := stream.AckOutput(ctx); err != nil {
+				return streamError(err)
+			}
 		case *pb.ExecuteProcessEvent_Stderr:
 			if err := writeExecOutput(inv, "stderr", kind.Stderr); err != nil {
 				return err
 			}
-			consumed++
+			if err := stream.AckOutput(ctx); err != nil {
+				return streamError(err)
+			}
 		case *pb.ExecuteProcessEvent_Exited:
+			if err := ctx.Err(); err != nil {
+				return streamError(err)
+			}
 			proto.Reset(last)
 			proto.Merge(last, kind.Exited)
 			exited = true
 			return nil
 		default:
 			return errors.New("unexpected process stream event")
-		}
-		if consumed >= batchSize {
-			if err := stream.SendOutputCredit(ctx, consumed); err != nil {
-				return streamError(err)
-			}
-			consumed = 0
 		}
 	}
 }

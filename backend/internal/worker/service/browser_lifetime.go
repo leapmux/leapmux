@@ -227,22 +227,17 @@ type browserWatchSender struct {
 }
 
 func (w browserWatchSender) sendEnd(msg *leapmuxv1.InnerStreamMessage) error {
-	if scoped, ok := w.ResponseWriter.(interface {
-		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
-	}); ok {
-		timeout := w.endTimeout
-		if timeout <= 0 {
-			timeout = defaultBrowserWatchEndTimeout
-		}
-		base := w.ctx
-		if base == nil || base.Err() != nil {
-			base = context.Background()
-		}
-		endCtx, cancel := context.WithTimeout(base, timeout)
-		defer cancel()
-		return scoped.SendStreamContext(endCtx, msg)
+	timeout := w.endTimeout
+	if timeout <= 0 {
+		timeout = defaultBrowserWatchEndTimeout
 	}
-	return w.ResponseWriter.SendStream(msg)
+	base := w.ctx
+	if base == nil || base.Err() != nil {
+		base = context.Background()
+	}
+	endCtx, cancel := context.WithTimeout(base, timeout)
+	defer cancel()
+	return channel.SendStreamContext(endCtx, w.ResponseWriter, msg)
 }
 
 func (w browserWatchSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
@@ -260,10 +255,5 @@ func sendStreamWhileActive(ctx context.Context, writer channel.ResponseWriter, m
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if scoped, ok := writer.(interface {
-		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
-	}); ok {
-		return scoped.SendStreamContext(ctx, msg)
-	}
-	return writer.SendStream(msg)
+	return channel.SendStreamContext(ctx, writer, msg)
 }

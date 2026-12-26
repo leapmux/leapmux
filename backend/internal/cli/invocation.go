@@ -41,8 +41,12 @@ func ParseArgSpecs(use string) []ArgSpec {
 	if len(fields) < 2 {
 		return nil
 	}
+	return parseArgSpecFields(fields[1:])
+}
+
+func parseArgSpecFields(fields []string) []ArgSpec {
 	var out []ArgSpec
-	for _, f := range fields[1:] {
+	for _, f := range fields {
 		// Cobra appends [flags] after the child arguments unless Use places it
 		// explicitly before the delimiter. It is never a positional argument.
 		if f == "[flags]" {
@@ -71,6 +75,21 @@ func ParseArgSpecs(use string) []ArgSpec {
 		out = append(out, spec)
 	}
 	return out
+}
+
+// splitDashSpecs partitions the positional arguments declared by use into the
+// ones before "--" and the ones after it. When use does not declare "--",
+// hasDash is false and pre equals ParseArgSpecs(use).
+func splitDashSpecs(use string) (pre, post []ArgSpec, hasDash bool) {
+	fields := strings.Fields(use)
+	if len(fields) < 2 {
+		return nil, nil, false
+	}
+	dash := slices.Index(fields[1:], "--")
+	if dash < 0 {
+		return parseArgSpecFields(fields[1:]), nil, false
+	}
+	return parseArgSpecFields(fields[1 : 1+dash]), parseArgSpecFields(fields[2+dash:]), true
 }
 
 // DeclaresDash reports whether a Use line declares "--", as in

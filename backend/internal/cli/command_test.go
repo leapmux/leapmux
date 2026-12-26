@@ -35,11 +35,40 @@ func TestParseArgSpecs(t *testing.T) {
 }
 
 func TestDeclaresDash(t *testing.T) {
+	t.Parallel()
 	assert.True(t, DeclaresDash("exec [worker] [flags] -- <program> [arg...]"))
 	assert.True(t, DeclaresDash("run -- <arg>"))
 	assert.False(t, DeclaresDash("interrupt <agent>..."))
 	assert.False(t, DeclaresDash("list --all"), "a flag is not the separator")
 	assert.False(t, DeclaresDash(""))
+}
+
+func TestNewLeaf_ValidArgsFunctionRespectsDash(t *testing.T) {
+	t.Parallel()
+	var seen []string
+	leaf := NewLeaf(Leaf{
+		Use:   "exec [worker] [flags] -- <program> [arg...]",
+		Short: "Run",
+		Complete: func(_ *cobra.Command, spec ArgSpec, _ string) ([]string, cobra.ShellCompDirective) {
+			seen = append(seen, spec.Name)
+			return []string{"cand-" + spec.Name}, cobra.ShellCompDirectiveNoFileComp
+		},
+		Run: func(*Invocation) (any, error) { return nil, nil },
+	})
+
+	// Before "--": index 0 completes [worker], index 1 has no pre-dash spec.
+	cands, _ := leaf.ValidArgsFunction(leaf, nil, "")
+	assert.Equal(t, []string{"cand-worker"}, cands)
+	cands, _ = leaf.ValidArgsFunction(leaf, []string{"worker-A"}, "")
+	assert.Empty(t, cands)
+
+	// After "--" with no worker before "--": ArgsLenAtDash() == 0 -> <program>, then [arg...].
+	require.NoError(t, leaf.ParseFlags([]string{"--"}))
+	cands, _ = leaf.ValidArgsFunction(leaf, nil, "")
+	assert.Equal(t, []string{"cand-program"}, cands)
+	cands, _ = leaf.ValidArgsFunction(leaf, []string{"uname"}, "")
+	assert.Equal(t, []string{"cand-arg"}, cands)
+	assert.Equal(t, []string{"worker", "program", "arg"}, seen)
 }
 
 func TestNewLeaf_RefusesTheDescriptionOfAnUndeclaredArgument(t *testing.T) {

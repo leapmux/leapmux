@@ -183,15 +183,16 @@ func checkExample(t TestingT, root, leaf *cobra.Command, ex cli.Example) {
 	if !assert.Truef(t, reached, "an example of %s does not run it with full command names: %s", path, ex.Command) {
 		return
 	}
-	// Find leaves the flags and the arguments in rest. Clone the allowed flag
-	// specs into a fresh set with throwaway values so parsing an example never
-	// mutates the live flags attached to the command tree.
-	flags := CloneCommandFlags(leaf, false)
-	if !assert.NoErrorf(t, flags.Parse(rest), "an example of %s does not parse: %s", path, ex.Command) {
+	// Find leaves the flags and the arguments in rest. Parse them on a throwaway
+	// command carrying cloned flag specs so parsing never mutates the live tree
+	// while leaf.Args still sees Parsed(), Changed(), Get*, and ArgsLenAtDash().
+	parsed := &cobra.Command{Use: leaf.Use}
+	parsed.Flags().AddFlagSet(CloneCommandFlags(leaf, false))
+	if !assert.NoErrorf(t, parsed.ParseFlags(rest), "an example of %s does not parse: %s", path, ex.Command) {
 		return
 	}
 	if leaf.Args != nil {
-		assert.NoErrorf(t, leaf.Args(leaf, flags.Args()), "an example of %s has the wrong arguments: %s", path, ex.Command)
+		assert.NoErrorf(t, leaf.Args(parsed, parsed.Flags().Args()), "an example of %s has the wrong arguments: %s", path, ex.Command)
 	}
 }
 

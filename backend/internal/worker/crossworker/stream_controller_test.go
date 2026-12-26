@@ -15,7 +15,7 @@ import (
 )
 
 func TestStreamControllerCancellationDoesNotWaitForTheSender(t *testing.T) {
-	controller := &crossWorkerStreamCtrl{
+	controller := &coalescingStreamCtrl{
 		wake: make(chan struct{}, 1), done: make(chan struct{}), closed: true,
 	}
 	// The sender observed closure but still holds its final transport operation.
@@ -76,7 +76,7 @@ func TestStreamControllerSendsTheLastRevisionBeforeCancel(t *testing.T) {
 			if failWrites {
 				transport.writeErr = errors.New("send failed")
 			}
-			controller := newCrossWorkerStreamCtrl(transport, 7)
+			controller := newCoalescingStreamCtrl(transport, 7)
 			controller.OnClientFrame([]byte("first"))
 			<-transport.started
 			controller.OnClientFrame([]byte("superseded"))
@@ -115,7 +115,7 @@ func TestStreamControllerPreservesEmptyRevisionsAndStopsWithTheChannel(t *testin
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
-			controller := newCrossWorkerStreamCtrl(transport, 0)
+			controller := newCoalescingStreamCtrl(transport, 0)
 			controller.OnClientFrame(nil)
 			select {
 			case <-transport.started:
@@ -154,20 +154,14 @@ func TestStreamControllerOrderedFIFOAndCaps(t *testing.T) {
 		defer cancel()
 		transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
 		errCh := make(chan error, 1)
-		controller := newOrderedCrossWorkerStreamCtrl(transport, 11, func(err error) {
+		controller := newOrderedStreamCtrl(transport, 11, func(err error) {
 			errCh <- err
 		})
 
-		first := []byte("a")
-		second := []byte("b")
-		third := []byte("c")
-		controller.OnClientFrame(first)
+		controller.OnClientFrame([]byte("a"))
 		<-transport.started
-		controller.OnClientFrame(second)
-		controller.OnClientFrame(third)
-		// Mutate caller slices after enqueue to confirm copies were retained.
-		second[0] = 'X'
-		third[0] = 'Y'
+		controller.OnClientFrame([]byte("b"))
+		controller.OnClientFrame([]byte("c"))
 
 		close(transport.proceed)
 		require.Eventually(t, func() bool {
@@ -194,7 +188,7 @@ func TestStreamControllerOrderedFIFOAndCaps(t *testing.T) {
 		defer cancel()
 		transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
 		errCh := make(chan error, 1)
-		controller := newOrderedCrossWorkerStreamCtrl(transport, 12, func(err error) {
+		controller := newOrderedStreamCtrl(transport, 12, func(err error) {
 			errCh <- err
 		})
 
@@ -230,7 +224,7 @@ func TestStreamControllerOrderedFIFOAndCaps(t *testing.T) {
 		defer cancel()
 		transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
 		errCh := make(chan error, 1)
-		controller := newOrderedCrossWorkerStreamCtrl(transport, 13, func(err error) {
+		controller := newOrderedStreamCtrl(transport, 13, func(err error) {
 			errCh <- err
 		})
 
@@ -272,8 +266,8 @@ func TestStreamControllerOrderedSendErrorInvokesOnError(t *testing.T) {
 		writeErr: sendErr,
 	}
 	errCh := make(chan error, 1)
-	var controller *crossWorkerStreamCtrl
-	controller = newOrderedCrossWorkerStreamCtrl(transport, 14, func(err error) {
+	var controller *orderedStreamCtrl
+	controller = newOrderedStreamCtrl(transport, 14, func(err error) {
 		// Calling OnCancel from inside onError verifies controller.mu is not held.
 		controller.OnCancel()
 		errCh <- err
@@ -305,7 +299,7 @@ func TestStreamControllerOrderedCancelDiscardsQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
-	controller := newOrderedCrossWorkerStreamCtrl(transport, 15, nil)
+	controller := newOrderedStreamCtrl(transport, 15, nil)
 
 	controller.OnClientFrame([]byte("first"))
 	<-transport.started

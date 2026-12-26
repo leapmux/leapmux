@@ -255,6 +255,7 @@ func TestScreenFeed_FailsWhenTheWorkerRefusesAReopenForGood(t *testing.T) {
 // A Worker answers a refusal in-band. The command must report the code of that
 // answer, whichever transport carried it.
 func TestScreenFeed_ReportsTheCodeOfAnInBandRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeWatchTransport()
 	items := startTestScreenFeed(t, ctx, tr, testutil.NewQuartzMock(t), 0)

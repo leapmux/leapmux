@@ -68,6 +68,11 @@ type Manager struct {
 	// startCommand is startTrackedCommand in production. A test replaces it to
 	// act immediately before or after the spawn.
 	startCommand func(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error)
+	// beforeOwnerCancel, wrapStdin, and finalFrameTimeout are per-Manager test
+	// hooks that avoid mutating package-level state or cmd.Cancel after Start.
+	beforeOwnerCancel func(cmd *exec.Cmd)
+	wrapStdin         func(io.WriteCloser) io.WriteCloser
+	finalFrameTimeout time.Duration
 }
 
 func New(dataDir, home string, clock quartz.Clock) *Manager {
@@ -180,9 +185,9 @@ func lookup[T any](m *Manager, c channel.Caller, id string) (*session, *T, error
 	return s, v, nil
 }
 
-func chunkLimit(budget int64) int32 {
+func chunkLimit(budget, maxChunk int64) int32 {
 	if budget < 1024 {
 		return 0
 	}
-	return int32(min(MaxChunk, budget/2))
+	return int32(min(maxChunk, budget/2))
 }

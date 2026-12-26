@@ -13,11 +13,16 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/tunnel"
 )
+
+const execCancelTimeout = 3 * time.Second
+
+// errExecInputClosed reports that the remote process or stream stopped
+// accepting standard input before the caller finished sending it.
+var errExecInputClosed = errors.New("process input closed")
 
 type execChannelTransport interface {
 	Context() context.Context
@@ -29,16 +34,25 @@ type execChannelTransport interface {
 	UnregisterStream(reqID uint64)
 }
 
+type execStreamTransport struct {
+	sendFrame    func(ctx context.Context, payload []byte) error
+	cancelRemote func(ctx context.Context)
+	closeReader  func()
+}
+
 type execProcessStream struct {
-	stdinEnabled bool
+	stdinEnabled  bool
+	cancelBaseCtx context.Context
+	tr            execStreamTransport
 
 	mu                sync.Mutex
 	inputWindow       *tunnelflow.Window
 	chunkLimit        int
 	outputCreditBatch int
+	unackedOutput     int
 	startedSeen       bool
 	closed            bool
-	failed            bool
+	remoteClosed      bool
 	err               error
 
 	events          chan *pb.ExecuteProcessEvent
@@ -46,15 +60,17 @@ type execProcessStream struct {
 	doneOnce        sync.Once
 	inputClosed     chan struct{}
 	inputClosedOnce sync.Once
-
-	sendFrameFn func(ctx context.Context, payload []byte) error
-	cancelFn    func()
-	cancelOnce  sync.Once
+	cancelOnce      sync.Once
 }
 
-func newExecProcessStream(stdinEnabled bool) *execProcessStream {
+func newExecProcessStream(stdinEnabled bool, cancelBaseCtx context.Context, tr execStreamTransport) *execProcessStream {
+	if cancelBaseCtx == nil {
+		cancelBaseCtx = context.Background()
+	}
 	return &execProcessStream{
 		stdinEnabled:      stdinEnabled,
+		cancelBaseCtx:     cancelBaseCtx,
+		tr:                tr,
 		outputCreditBatch: channelwire.ExecOutputCreditBatch,
 		events:            make(chan *pb.ExecuteProcessEvent, channelwire.ExecClientEventBuf),
 		done:              make(chan struct{}),
@@ -72,7 +88,11 @@ func openExecProcessStream(ctx context.Context, w workerCall, req *pb.ExecutePro
 	}
 	stdinEnabled := req.GetSpec().GetStdin()
 	if w.ipc != nil {
-		return openLocalIPCExecStream(ctx, w.ipc, w.workerID, stdinEnabled, payload)
+		ipcClient, err := w.ipc.ControlIPCStreamService()
+		if err != nil {
+			return nil, &codedRPCError{Code: stageInvalidRequest, Cause: err}
+		}
+		return openLocalIPCClientExecStream(ctx, ipcClient, w.workerID, stdinEnabled, payload)
 	}
 	if w.ch == nil {
 		return nil, &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
@@ -82,33 +102,40 @@ func openExecProcessStream(ctx context.Context, w workerCall, req *pb.ExecutePro
 
 func openChannelExecStream(ctx context.Context, ch execChannelTransport, stdinEnabled bool, payload []byte) (*execProcessStream, error) {
 	const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
-	stream := newExecProcessStream(stdinEnabled)
-	respCh := make(chan *pb.InnerRpcResponse, 1)
-	reqID, err := ch.SendRPCNoWait(ctx, method, payload, tunnel.RPCHandlers{
-		Response: respCh,
-		Stream:   stream.handleFrame,
+	var reqID uint64
+	stream := newExecProcessStream(stdinEnabled, ctx, execStreamTransport{
+		sendFrame: func(sendCtx context.Context, framePayload []byte) error {
+			if err := ch.SendStreamRequest(sendCtx, reqID, framePayload); err != nil {
+				if sendCtx.Err() != nil {
+					return sendCtx.Err()
+				}
+				return channelStreamError(ch, err)
+			}
+			return nil
+		},
+		cancelRemote: func(cancelCtx context.Context) {
+			_ = ch.CancelStream(cancelCtx, reqID)
+		},
+	})
+	var err error
+	// Omit Response so tunnel.Channel routes unary Worker refusals through
+	// Stream in frame order, local channel rejections through StreamRejected,
+	// and channel closure through StreamClosed after draining queued frames.
+	reqID, err = ch.SendRPCNoWait(ctx, method, payload, tunnel.RPCHandlers{
+		Stream: stream.handleFrame,
 		StreamRejected: func(rejErr error) {
-			stream.failLocal(channelRPCError(rejErr))
+			stream.failRemote(&codedRPCError{Code: stageRPCFailed, Cause: inBandError(rejErr)})
+		},
+		StreamClosed: func(closeErr error) {
+			if ctx.Err() != nil {
+				stream.failRemote(ctx.Err())
+				return
+			}
+			stream.failRemote(channelStreamError(ch, closeErr))
 		},
 	})
 	if err != nil {
 		return nil, channelRPCError(err)
-	}
-
-	stream.sendFrameFn = func(sendCtx context.Context, framePayload []byte) error {
-		if err := ch.SendStreamRequest(sendCtx, reqID, framePayload); err != nil {
-			if sendCtx.Err() != nil {
-				return sendCtx.Err()
-			}
-			return channelRPCError(classifyChannelTransportErr(ch, err))
-		}
-		return nil
-	}
-	stream.cancelFn = func() {
-		stream.closeLocal()
-		cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer stop()
-		_ = ch.CancelStream(cancelCtx, reqID)
 	}
 
 	go func() {
@@ -116,18 +143,6 @@ func openChannelExecStream(ctx context.Context, ch execChannelTransport, stdinEn
 		defer ch.UnregisterStream(reqID)
 		select {
 		case <-stream.done:
-		case resp := <-respCh:
-			if rpcErr := channelwire.ErrorOf(resp.GetError()); rpcErr != nil {
-				stream.failLocal(channelRPCError(rpcErr))
-			} else {
-				stream.failLocal(&codedRPCError{Code: stageRPCFailed, Cause: errors.New("unexpected unary response on process stream")})
-			}
-		case <-ch.Context().Done():
-			if ctx.Err() != nil {
-				stream.failLocal(ctx.Err())
-				return
-			}
-			stream.failLocal(channelRPCError(classifyChannelTransportErr(ch, ch.Context().Err())))
 		case <-ctx.Done():
 			stream.failLocal(ctx.Err())
 		}
@@ -136,28 +151,22 @@ func openChannelExecStream(ctx context.Context, ch execChannelTransport, stdinEn
 	return stream, nil
 }
 
-func classifyChannelTransportErr(ch execChannelTransport, err error) error {
-	if errors.As(err, new(*channelwire.RPCError)) || errors.As(err, new(*tunnel.TransportClosedError)) {
-		return err
+func channelStreamError(ch execChannelTransport, err error) *codedRPCError {
+	if err == nil || (!errors.As(err, new(*channelwire.RPCError)) && !errors.As(err, new(*tunnel.TransportClosedError))) {
+		if closedErr := ch.ClosedErr(); closedErr != nil {
+			err = closedErr
+		}
 	}
-	if closedErr := ch.ClosedErr(); closedErr != nil {
-		err = closedErr
-	}
 	if errors.As(err, new(*channelwire.RPCError)) || errors.As(err, new(*tunnel.TransportClosedError)) {
-		return err
+		return channelRPCError(err)
 	}
 	if err == nil {
 		err = errors.New("worker channel closed")
 	}
-	return connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
-}
-
-func openLocalIPCExecStream(ctx context.Context, ipc *control.WorkerIPCClient, workerID string, stdinEnabled bool, payload []byte) (*execProcessStream, error) {
-	ipcClient, err := ipc.ControlIPCStreamService()
-	if err != nil {
-		return nil, &codedRPCError{Code: stageInvalidRequest, Cause: err}
+	return &codedRPCError{
+		Code:  stageRPCFailed,
+		Cause: connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err),
 	}
-	return openLocalIPCClientExecStream(ctx, ipcClient, workerID, stdinEnabled, payload)
 }
 
 func openLocalIPCClientExecStream(ctx context.Context, ipcClient rpc.ControlIPCServiceClient, workerID string, stdinEnabled bool, payload []byte) (*execProcessStream, error) {
@@ -175,30 +184,28 @@ func openLocalIPCClientExecStream(ctx context.Context, ipcClient rpc.ControlIPCS
 		return nil, classifyLocalIPCExecErr(err, false)
 	}
 
-	stream := newExecProcessStream(stdinEnabled)
-	stream.sendFrameFn = func(sendCtx context.Context, framePayload []byte) error {
-		_, err := ipcClient.UpdateStream(sendCtx, &pb.UpdateStreamRequest{
-			ClientRequestId: clientReqID,
-			Action:          &pb.UpdateStreamRequest_Payload{Payload: framePayload},
-		})
-		if err != nil {
-			if sendCtx.Err() != nil {
-				return sendCtx.Err()
+	stream := newExecProcessStream(stdinEnabled, ctx, execStreamTransport{
+		sendFrame: func(sendCtx context.Context, framePayload []byte) error {
+			_, err := ipcClient.UpdateStream(sendCtx, &pb.UpdateStreamRequest{
+				ClientRequestId: clientReqID,
+				Action:          &pb.UpdateStreamRequest_Payload{Payload: framePayload},
+			})
+			if err != nil {
+				if sendCtx.Err() != nil {
+					return sendCtx.Err()
+				}
+				return classifyLocalIPCExecErr(err, true)
 			}
-			return classifyLocalIPCExecErr(err, true)
-		}
-		return nil
-	}
-	stream.cancelFn = func() {
-		stream.closeLocal()
-		cancelStream()
-		cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer stop()
-		_, _ = ipcClient.UpdateStream(cancelCtx, &pb.UpdateStreamRequest{
-			ClientRequestId: clientReqID,
-			Action:          &pb.UpdateStreamRequest_Cancel{Cancel: &pb.StreamCancel{}},
-		})
-	}
+			return nil
+		},
+		closeReader: cancelStream,
+		cancelRemote: func(cancelCtx context.Context) {
+			_, _ = ipcClient.UpdateStream(cancelCtx, &pb.UpdateStreamRequest{
+				ClientRequestId: clientReqID,
+				Action:          &pb.UpdateStreamRequest_Cancel{Cancel: &pb.StreamCancel{}},
+			})
+		},
+	})
 
 	go func() {
 		defer func() {
@@ -209,7 +216,7 @@ func openLocalIPCClientExecStream(ctx context.Context, ipcClient rpc.ControlIPCS
 			msg, recvErr := ipcStream.Receive()
 			if recvErr != nil {
 				if errors.Is(recvErr, io.EOF) {
-					stream.closeLocal()
+					stream.closeRemote()
 					return
 				}
 				if ctx.Err() != nil {
@@ -217,13 +224,13 @@ func openLocalIPCClientExecStream(ctx context.Context, ipcClient rpc.ControlIPCS
 					return
 				}
 				stream.mu.Lock()
-				alreadySettled := stream.closed || stream.failed
+				alreadyClosed := stream.closed
 				started := stream.startedSeen
 				stream.mu.Unlock()
-				if alreadySettled {
+				if alreadyClosed {
 					return
 				}
-				stream.failLocal(classifyLocalIPCExecErr(recvErr, started))
+				stream.failRemote(classifyLocalIPCExecErr(recvErr, started))
 				return
 			}
 			stream.handleFrame(msg)
@@ -257,200 +264,180 @@ func (s *execProcessStream) handleFrame(msg *pb.InnerStreamMessage) {
 	if msg == nil {
 		return
 	}
-	s.mu.Lock()
-	if s.closed || s.failed {
-		s.mu.Unlock()
+	if rpcErr := inBandRPCError(msg.GetError()); rpcErr != nil {
+		s.failRemote(rpcErr)
 		return
 	}
-	if rpcErr := msg.GetError(); rpcErr != nil {
-		err := &codedRPCError{Code: stageRPCError, Cause: inBandError(channelwire.ErrorOf(rpcErr))}
-		if rpcErr.GetReason() == pb.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED {
-			err = &codedRPCError{Code: stageRPCFailed, Cause: inBandError(channelwire.ErrorOf(rpcErr))}
-		}
-		win := s.failLocked(err)
-		s.mu.Unlock()
-		s.finishShutdown(win)
-		return
-	}
-	s.mu.Unlock()
 
-	if len(msg.GetPayload()) > 0 {
-		var ev pb.ExecuteProcessEvent
+	var ev pb.ExecuteProcessEvent
+	hasPayload := len(msg.GetPayload()) > 0
+	if hasPayload {
 		if err := proto.Unmarshal(msg.GetPayload(), &ev); err != nil {
 			s.failLocal(errors.New("malformed process event"))
 			return
 		}
-		switch kind := ev.Event.(type) {
-		case *pb.ExecuteProcessEvent_Started:
-			s.mu.Lock()
-			if s.closed || s.failed {
-				s.mu.Unlock()
-				return
-			}
-			if s.startedSeen {
-				win := s.failLocked(errors.New("duplicate process started event"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			started := kind.Started
-			if started.GetId() == "" ||
-				started.GetChunkLimit() <= 0 || started.GetChunkLimit() > channelwire.ExecMaxChunkBytes ||
-				started.GetInitialOutputCredit() == 0 ||
-				(s.stdinEnabled && (started.GetInitialInputCredit() == 0 || started.GetInitialInputCredit() > channelwire.ExecMaxOrderedRelayFrames)) {
-				win := s.failLocked(errors.New("invalid process session"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			s.startedSeen = true
-			s.chunkLimit = int(started.GetChunkLimit())
-			s.outputCreditBatch = min(channelwire.ExecOutputCreditBatch, max(1, int(started.GetInitialOutputCredit())/2))
-			if s.stdinEnabled {
-				s.inputWindow = tunnelflow.NewWindow(int(started.GetInitialInputCredit()))
-			}
-			select {
-			case s.events <- &ev:
-			default:
-				win := s.failLocked(errors.New("process output credit exceeded"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			s.mu.Unlock()
-
-		case *pb.ExecuteProcessEvent_InputCredit:
-			s.mu.Lock()
-			if s.closed || s.failed {
-				s.mu.Unlock()
-				return
-			}
-			if !s.startedSeen {
-				win := s.failLocked(errors.New("process event received before started"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			if !s.stdinEnabled || s.inputWindow == nil || kind.InputCredit == 0 {
-				win := s.failLocked(errors.New("invalid process input credit"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			win := s.inputWindow
-			s.mu.Unlock()
-			win.Grant(uint64(kind.InputCredit))
-
-		case *pb.ExecuteProcessEvent_InputClosed:
-			s.mu.Lock()
-			if s.closed || s.failed {
-				s.mu.Unlock()
-				return
-			}
-			if !s.startedSeen {
-				win := s.failLocked(errors.New("process event received before started"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			if !s.stdinEnabled || s.inputWindow == nil || !kind.InputClosed {
-				win := s.failLocked(errors.New("invalid process input closed event"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			win := s.inputWindow
-			s.mu.Unlock()
-			s.closeInputClosed()
-			win.Close()
-
-		case *pb.ExecuteProcessEvent_Stdout:
-			s.enqueueOutputEvent(&ev, len(kind.Stdout))
-
-		case *pb.ExecuteProcessEvent_Stderr:
-			s.enqueueOutputEvent(&ev, len(kind.Stderr))
-
-		case *pb.ExecuteProcessEvent_Exited:
-			s.mu.Lock()
-			if s.closed || s.failed {
-				s.mu.Unlock()
-				return
-			}
-			if !s.startedSeen {
-				win := s.failLocked(errors.New("process event received before started"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			select {
-			case s.events <- &ev:
-			default:
-				win := s.failLocked(errors.New("process output credit exceeded"))
-				s.mu.Unlock()
-				s.finishShutdown(win)
-				return
-			}
-			s.mu.Unlock()
-
-		default:
-			s.failLocal(errors.New("empty process event"))
-			return
-		}
 	}
 
-	if msg.GetEnd() {
-		s.closeLocal()
-	}
-}
-
-func (s *execProcessStream) enqueueOutputEvent(ev *pb.ExecuteProcessEvent, size int) {
 	s.mu.Lock()
-	if s.closed || s.failed {
+	if s.closed {
 		s.mu.Unlock()
 		return
 	}
-	if !s.startedSeen {
-		win := s.failLocked(errors.New("process event received before started"))
+	var (
+		grantInput    uint64
+		grantWin      *tunnelflow.Window
+		closeInputWin *tunnelflow.Window
+		protoErr      error
+	)
+	if hasPayload {
+		grantWin, grantInput, closeInputWin, protoErr = s.applyEventLocked(&ev)
+	}
+	if protoErr != nil {
+		win := s.failLocked(protoErr, false)
 		s.mu.Unlock()
 		s.finishShutdown(win)
 		return
 	}
-	if size > s.chunkLimit || size > channelwire.ExecMaxChunkBytes {
-		win := s.failLocked(errors.New("process output chunk exceeds limit"))
-		s.mu.Unlock()
-		s.finishShutdown(win)
-		return
-	}
-	select {
-	case s.events <- ev:
-	default:
-		win := s.failLocked(errors.New("process output credit exceeded"))
-		s.mu.Unlock()
-		s.finishShutdown(win)
-		return
+	var shutdownWin *tunnelflow.Window
+	end := msg.GetEnd()
+	if end {
+		s.closed = true
+		s.remoteClosed = true
+		shutdownWin = s.inputWindow
 	}
 	s.mu.Unlock()
+
+	if grantWin != nil && grantInput > 0 {
+		grantWin.Grant(grantInput)
+	}
+	if closeInputWin != nil {
+		s.closeInputClosed()
+		closeInputWin.Close()
+	}
+	if end {
+		s.finishShutdown(shutdownWin)
+	}
 }
 
-func (s *execProcessStream) failLocked(err error) *tunnelflow.Window {
-	if !s.failed && !s.closed {
+func (s *execProcessStream) applyEventLocked(ev *pb.ExecuteProcessEvent) (grantWin *tunnelflow.Window, grantInput uint64, closeInputWin *tunnelflow.Window, err error) {
+	switch kind := ev.Event.(type) {
+	case *pb.ExecuteProcessEvent_Started:
+		if s.startedSeen {
+			return nil, 0, nil, errors.New("duplicate process started event")
+		}
+		started := kind.Started
+		// Reserve two slots in s.events for ProcessStarted and ProcessExited so
+		// a full initial output window can never overflow the receive buffer.
+		if started.GetId() == "" ||
+			started.GetChunkLimit() <= 0 || started.GetChunkLimit() > channelwire.ExecMaxChunkBytes ||
+			started.GetInitialOutputCredit() == 0 || started.GetInitialOutputCredit() > channelwire.ExecClientEventBuf-2 ||
+			(s.stdinEnabled && (started.GetInitialInputCredit() == 0 || started.GetInitialInputCredit() > channelwire.ExecMaxOrderedRelayFrames)) {
+			return nil, 0, nil, errors.New("invalid process session")
+		}
+		s.startedSeen = true
+		s.chunkLimit = int(started.GetChunkLimit())
+		s.outputCreditBatch = min(channelwire.ExecOutputCreditBatch, max(1, int(started.GetInitialOutputCredit())/2))
+		if s.stdinEnabled {
+			s.inputWindow = tunnelflow.NewWindow(int(started.GetInitialInputCredit()))
+		}
+		return nil, 0, nil, s.enqueueEventLocked(ev)
+
+	case *pb.ExecuteProcessEvent_InputCredit:
+		if !s.startedSeen {
+			return nil, 0, nil, errors.New("process event received before started")
+		}
+		if !s.stdinEnabled || s.inputWindow == nil || kind.InputCredit == 0 {
+			return nil, 0, nil, errors.New("invalid process input credit")
+		}
+		return s.inputWindow, uint64(kind.InputCredit), nil, nil
+
+	case *pb.ExecuteProcessEvent_InputClosed:
+		if !s.startedSeen {
+			return nil, 0, nil, errors.New("process event received before started")
+		}
+		if !s.stdinEnabled || s.inputWindow == nil || !kind.InputClosed {
+			return nil, 0, nil, errors.New("invalid process input closed event")
+		}
+		return nil, 0, s.inputWindow, nil
+
+	case *pb.ExecuteProcessEvent_Stdout:
+		return nil, 0, nil, s.enqueueOutputLocked(ev, len(kind.Stdout))
+
+	case *pb.ExecuteProcessEvent_Stderr:
+		return nil, 0, nil, s.enqueueOutputLocked(ev, len(kind.Stderr))
+
+	case *pb.ExecuteProcessEvent_Exited:
+		if !s.startedSeen {
+			return nil, 0, nil, errors.New("process event received before started")
+		}
+		if kind.Exited == nil || (kind.Exited.ExitCode == nil && !kind.Exited.TimedOut && kind.Exited.Failure == "") {
+			return nil, 0, nil, errors.New("invalid process exit event")
+		}
+		return nil, 0, nil, s.enqueueEventLocked(ev)
+
+	default:
+		return nil, 0, nil, errors.New("empty process event")
+	}
+}
+
+func (s *execProcessStream) enqueueOutputLocked(ev *pb.ExecuteProcessEvent, size int) error {
+	if !s.startedSeen {
+		return errors.New("process event received before started")
+	}
+	if size > s.chunkLimit || size > channelwire.ExecMaxChunkBytes {
+		return errors.New("process output chunk exceeds limit")
+	}
+	return s.enqueueEventLocked(ev)
+}
+
+func (s *execProcessStream) enqueueEventLocked(ev *pb.ExecuteProcessEvent) error {
+	select {
+	case s.events <- ev:
+		return nil
+	default:
+		return errors.New("process output credit exceeded")
+	}
+}
+
+func (s *execProcessStream) failLocked(err error, remote bool) *tunnelflow.Window {
+	if !s.closed {
 		s.err = err
 	}
-	s.failed = true
 	s.closed = true
+	if remote {
+		s.remoteClosed = true
+	}
 	return s.inputWindow
 }
 
 func (s *execProcessStream) failLocal(err error) {
 	s.mu.Lock()
-	win := s.failLocked(err)
+	win := s.failLocked(err, false)
 	s.mu.Unlock()
 	s.finishShutdown(win)
 }
 
-func (s *execProcessStream) closeLocal() {
+func (s *execProcessStream) failRemote(err error) {
+	s.mu.Lock()
+	win := s.failLocked(err, true)
+	s.mu.Unlock()
+	s.finishShutdown(win)
+}
+
+func (s *execProcessStream) closeLocal() (wasRemoteClosed bool) {
+	s.mu.Lock()
+	wasRemoteClosed = s.remoteClosed
+	s.closed = true
+	win := s.inputWindow
+	s.mu.Unlock()
+	s.finishShutdown(win)
+	return wasRemoteClosed
+}
+
+func (s *execProcessStream) closeRemote() {
 	s.mu.Lock()
 	s.closed = true
+	s.remoteClosed = true
 	win := s.inputWindow
 	s.mu.Unlock()
 	s.finishShutdown(win)
@@ -468,137 +455,152 @@ func (s *execProcessStream) closeInputClosed() {
 	s.inputClosedOnce.Do(func() { close(s.inputClosed) })
 }
 
-func (s *execProcessStream) terminalErr() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.err
-}
-
 func (s *execProcessStream) Next(ctx context.Context) (*pb.ExecuteProcessEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case ev := <-s.events:
 		return ev, nil
 	default:
 	}
 	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	case ev := <-s.events:
 		return ev, nil
 	case <-s.done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		select {
 		case ev := <-s.events:
 			return ev, nil
 		default:
 		}
-		if err := s.terminalErr(); err != nil {
+		s.mu.Lock()
+		err := s.err
+		s.mu.Unlock()
+		if err != nil {
 			return nil, err
 		}
 		return nil, io.EOF
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 }
 
-func (s *execProcessStream) OutputCreditBatch() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.outputCreditBatch
-}
-
-func (s *execProcessStream) InputClosed() <-chan struct{} {
-	return s.inputClosed
-}
-
-func (s *execProcessStream) Done() <-chan struct{} {
-	return s.done
-}
-
-func (s *execProcessStream) AcquireInputCredit(ctx context.Context) error {
-	s.mu.Lock()
-	closed := s.closed || s.failed
-	win := s.inputWindow
-	s.mu.Unlock()
-	if closed || win == nil {
-		return tunnelflow.ErrWindowClosed
-	}
+// InputEnded reports whether standard input has already been closed by the
+// remote process or by stream shutdown.
+func (s *execProcessStream) InputEnded() bool {
 	select {
 	case <-s.inputClosed:
-		return tunnelflow.ErrWindowClosed
+		return true
 	case <-s.done:
-		return tunnelflow.ErrWindowClosed
-	case <-ctx.Done():
-		return ctx.Err()
+		return true
 	default:
+		return false
 	}
-	if err := win.Acquire(ctx); err != nil {
+}
+
+func (s *execProcessStream) checkInputOpen(ctx context.Context) error {
+	if s.InputEnded() {
+		return errExecInputClosed
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	select {
-	case <-s.inputClosed:
-		return tunnelflow.ErrWindowClosed
-	case <-s.done:
-		return tunnelflow.ErrWindowClosed
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
 	s.mu.Lock()
-	stillClosed := s.closed || s.failed
+	closed := s.closed
 	s.mu.Unlock()
-	if stillClosed {
-		return tunnelflow.ErrWindowClosed
+	if closed {
+		return errExecInputClosed
 	}
 	return nil
 }
 
-func (s *execProcessStream) SendInput(ctx context.Context, data []byte, eof bool) error {
+func (s *execProcessStream) acquireInputCredit(ctx context.Context) error {
+	s.mu.Lock()
+	closed := s.closed
+	win := s.inputWindow
+	s.mu.Unlock()
+	if closed || win == nil {
+		return errExecInputClosed
+	}
+	if err := s.checkInputOpen(ctx); err != nil {
+		return err
+	}
+	if err := win.Acquire(ctx); err != nil {
+		if errors.Is(err, tunnelflow.ErrWindowClosed) {
+			return errExecInputClosed
+		}
+		return err
+	}
+	return s.checkInputOpen(ctx)
+}
+
+func (s *execProcessStream) sendInputFrame(ctx context.Context, input *pb.ExecuteProcessInput) error {
 	select {
 	case <-s.done:
 		return nil
-	case <-s.inputClosed:
-		return nil
 	default:
 	}
-	payload, err := proto.Marshal(&pb.ExecuteProcessInput{
+	payload, err := proto.Marshal(input)
+	if err != nil {
+		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
+	}
+	if s.tr.sendFrame == nil {
+		return nil
+	}
+	return s.tr.sendFrame(ctx, payload)
+}
+
+func (s *execProcessStream) SendInput(ctx context.Context, data []byte, eof bool) error {
+	if len(data) > 0 {
+		if err := s.acquireInputCredit(ctx); err != nil {
+			return err
+		}
+	} else if err := s.checkInputOpen(ctx); err != nil {
+		return err
+	}
+	err := s.sendInputFrame(ctx, &pb.ExecuteProcessInput{
 		Action: &pb.ExecuteProcessInput_Stdin{
 			Stdin: &pb.ProcessStdinChunk{Data: data, Eof: eof},
 		},
 	})
-	if err != nil {
-		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
+	if err != nil && s.InputEnded() {
+		return errExecInputClosed
 	}
-	if s.sendFrameFn == nil {
-		return nil
-	}
-	return s.sendFrameFn(ctx, payload)
+	return err
 }
 
-func (s *execProcessStream) SendOutputCredit(ctx context.Context, n int) error {
-	if n <= 0 {
+// AckOutput records one consumed stdout or stderr event and sends a batched
+// output_credit replenishment whenever the batch threshold is reached.
+func (s *execProcessStream) AckOutput(ctx context.Context) error {
+	s.mu.Lock()
+	s.unackedOutput++
+	batch := s.outputCreditBatch
+	if s.unackedOutput < batch {
+		s.mu.Unlock()
 		return nil
 	}
-	select {
-	case <-s.done:
-		return nil
-	default:
-	}
-	payload, err := proto.Marshal(&pb.ExecuteProcessInput{
+	n := s.unackedOutput
+	s.unackedOutput = 0
+	s.mu.Unlock()
+	return s.sendInputFrame(ctx, &pb.ExecuteProcessInput{
 		Action: &pb.ExecuteProcessInput_OutputCredit{OutputCredit: uint32(n)},
 	})
-	if err != nil {
-		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
-	}
-	if s.sendFrameFn == nil {
-		return nil
-	}
-	return s.sendFrameFn(ctx, payload)
 }
 
 func (s *execProcessStream) Cancel() {
 	s.cancelOnce.Do(func() {
-		if s.cancelFn != nil {
-			s.cancelFn()
-		} else {
-			s.closeLocal()
+		wasRemoteClosed := s.closeLocal()
+		if s.tr.closeReader != nil {
+			s.tr.closeReader()
 		}
+		if wasRemoteClosed || s.tr.cancelRemote == nil {
+			return
+		}
+		cancelCtx, stop := context.WithTimeout(context.WithoutCancel(s.cancelBaseCtx), execCancelTimeout)
+		defer stop()
+		s.tr.cancelRemote(cancelCtx)
 	})
 }

@@ -280,7 +280,7 @@ func TestSendInnerRaw_WriteFailureWithRecordedTransportCloseErr(t *testing.T) {
 			}
 			err = ch.sendInnerRaw(opCtx, 1, msg)
 			require.ErrorAs(t, err, new(*TransportClosedError))
-			require.ErrorAs(t, ch.closedErr(), new(*TransportClosedError))
+			require.ErrorAs(t, ch.ClosedErr(), new(*TransportClosedError))
 			if recorded {
 				assertPolicyCloseError(t, err)
 			}

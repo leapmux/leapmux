@@ -29,7 +29,10 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-const maxQueuedProcessSignals = 16
+const (
+	maxQueuedProcessSignals  = 16
+	defaultFinalFrameTimeout = 3 * time.Second
+)
 
 type execProtocolError struct {
 	code    codes.Code
@@ -37,41 +40,54 @@ type execProtocolError struct {
 }
 
 type execStreamSender struct {
-	sender         channel.ResponseWriter
-	deliveryCtx    context.Context
-	cancelDelivery context.CancelFunc
-	outputWindow   *tunnelflow.Window
+	sender            channel.ResponseWriter
+	deliveryCtx       context.Context
+	cancelDelivery    context.CancelFunc
+	finalFrameTimeout time.Duration
 
-	mu     sync.Mutex
-	failed bool
-	ended  bool
+	mu              sync.Mutex
+	transportFailed bool
+	ended           bool
 }
 
-func (s *execStreamSender) sendRaw(msg *pb.InnerStreamMessage) error {
-	if err := s.deliveryCtx.Err(); err != nil {
-		return err
+func (s *execStreamSender) finalTimeout() time.Duration {
+	if s.finalFrameTimeout > 0 {
+		return s.finalFrameTimeout
 	}
-	return channel.SendStreamContext(s.deliveryCtx, s.sender, msg)
+	return defaultFinalFrameTimeout
 }
 
 func (s *execStreamSender) sendEvent(event *pb.ExecuteProcessEvent, end bool) error {
 	payload, err := proto.Marshal(event)
 	if err != nil {
-		s.markFailed()
+		s.mu.Lock()
+		s.transportFailed = true
+		s.mu.Unlock()
+		s.cancelDelivery()
 		return err
 	}
 	msg := &pb.InnerStreamMessage{Payload: payload, End: end}
 	s.mu.Lock()
-	if s.ended || s.failed {
+	if s.ended || s.transportFailed {
 		s.mu.Unlock()
 		return context.Canceled
 	}
-	err = s.sendRaw(msg)
-	if err != nil {
-		s.failed = true
+	if err = s.deliveryCtx.Err(); err != nil {
 		s.mu.Unlock()
-		s.cancelDelivery()
-		s.outputWindow.Close()
+		return err
+	}
+	err = channel.SendStreamContext(s.deliveryCtx, s.sender, msg)
+	if err != nil {
+		// A withdrawal caused by deliveryCtx cancellation (e.g. Manager.Close()
+		// or failProtocol) does not mean the underlying transport is dead, so
+		// finish() can still send a bounded error or End: true frame.
+		if s.deliveryCtx.Err() == nil {
+			s.transportFailed = true
+			s.mu.Unlock()
+			s.cancelDelivery()
+			return err
+		}
+		s.mu.Unlock()
 		return err
 	}
 	if end {
@@ -81,22 +97,20 @@ func (s *execStreamSender) sendEvent(event *pb.ExecuteProcessEvent, end bool) er
 	return nil
 }
 
-func (s *execStreamSender) markFailed() {
-	s.mu.Lock()
-	s.failed = true
-	s.mu.Unlock()
-	s.cancelDelivery()
-	s.outputWindow.Close()
-}
-
-func (s *execStreamSender) sendError(code codes.Code, message string) {
+func (s *execStreamSender) sendFinalFrame(msg *pb.InnerStreamMessage, allowAfterTransportFailure bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended {
+	if s.ended || (!allowAfterTransportFailure && s.transportFailed) {
 		return
 	}
 	s.ended = true
-	_ = s.sender.SendError(int32(code), message)
+	finalCtx, stop := context.WithTimeout(context.Background(), s.finalTimeout())
+	defer stop()
+	_ = channel.SendStreamContext(finalCtx, s.sender, msg)
+}
+
+func (s *execStreamSender) sendError(code codes.Code, message string) {
+	s.sendFinalFrame(channelwire.NewStreamError(int32(code), message), true)
 }
 
 // finish sends the final frame of the stream. exited is nil when the client never
@@ -119,13 +133,7 @@ func (s *execStreamSender) finish(ctrl *execStreamController, exited *pb.Process
 }
 
 func (s *execStreamSender) sendBestEffortEnd() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ended || s.failed {
-		return
-	}
-	s.ended = true
-	_ = s.sender.SendStream(&pb.InnerStreamMessage{End: true})
+	s.sendFinalFrame(&pb.InnerStreamMessage{End: true}, false)
 }
 
 func notifyChan(ch chan struct{}) {
@@ -160,7 +168,9 @@ type execStreamController struct {
 	protoErr *execProtocolError
 
 	stdinMu     sync.Mutex
-	stdinChunks [][]byte
+	stdinRing   [channelwire.ExecInitialInputCredit][]byte
+	stdinHead   int
+	stdinCount  int
 	stdinEOF    bool
 	inputClosed bool
 	stdinWake   chan struct{}
@@ -242,12 +252,14 @@ func (c *execStreamController) OnClientFrame(payload []byte) {
 			return
 		}
 		if len(data) > 0 {
-			if len(c.stdinChunks) >= channelwire.ExecInitialInputCredit {
+			if c.stdinCount >= len(c.stdinRing) {
 				c.stdinMu.Unlock()
 				c.failProtocol(codes.ResourceExhausted, "process input credit exceeded")
 				return
 			}
-			c.stdinChunks = append(c.stdinChunks, append([]byte(nil), data...))
+			tail := (c.stdinHead + c.stdinCount) % len(c.stdinRing)
+			c.stdinRing[tail] = data
+			c.stdinCount++
 		}
 		if eof {
 			c.stdinEOF = true
@@ -263,14 +275,15 @@ func (c *execStreamController) OnCancel() {
 	c.cancel()
 }
 
+func (c *execStreamController) abort() {
+	c.cancelDelivery()
+}
+
 func (c *execStreamController) cancel() {
 	c.stateMu.Lock()
 	c.canceled = true
 	c.stateMu.Unlock()
-	c.cancelDelivery()
-	c.outputWindow.Close()
-	notifyChan(c.stdinWake)
-	notifyChan(c.sigWake)
+	c.abort()
 }
 
 func (c *execStreamController) failProtocol(code codes.Code, message string) {
@@ -279,10 +292,7 @@ func (c *execStreamController) failProtocol(code codes.Code, message string) {
 		c.protoErr = &execProtocolError{code: code, message: message}
 	}
 	c.stateMu.Unlock()
-	c.cancelDelivery()
-	c.outputWindow.Close()
-	notifyChan(c.stdinWake)
-	notifyChan(c.sigWake)
+	c.abort()
 }
 
 func (c *execStreamController) protocolError() *execProtocolError {
@@ -297,10 +307,18 @@ func (c *execStreamController) isCanceled() bool {
 	return c.canceled
 }
 
+func (c *execStreamController) clearStdinRingLocked() {
+	for i := range c.stdinCount {
+		c.stdinRing[(c.stdinHead+i)%len(c.stdinRing)] = nil
+	}
+	c.stdinHead = 0
+	c.stdinCount = 0
+}
+
 func (c *execStreamController) markInputClosed() {
 	c.stdinMu.Lock()
 	c.inputClosed = true
-	c.stdinChunks = nil
+	c.clearStdinRingLocked()
 	c.stdinMu.Unlock()
 }
 
@@ -310,13 +328,11 @@ func (c *execStreamController) popStdin() (chunk []byte, eof bool, closed bool) 
 	if c.inputClosed {
 		return nil, false, true
 	}
-	if len(c.stdinChunks) > 0 {
-		chunk = c.stdinChunks[0]
-		c.stdinChunks[0] = nil
-		c.stdinChunks = c.stdinChunks[1:]
-		if len(c.stdinChunks) == 0 {
-			c.stdinChunks = nil
-		}
+	if c.stdinCount > 0 {
+		chunk = c.stdinRing[c.stdinHead]
+		c.stdinRing[c.stdinHead] = nil
+		c.stdinHead = (c.stdinHead + 1) % len(c.stdinRing)
+		c.stdinCount--
 		return chunk, false, false
 	}
 	if c.stdinEOF {
@@ -342,36 +358,37 @@ func (c *execStreamController) popSignal() (pb.ProcessSignal, bool) {
 type processWriter struct {
 	sender       *execStreamSender
 	outputWindow *tunnelflow.Window
-	deliveryCtx  context.Context
 	startedSent  <-chan struct{}
 	stderr       bool
 	size         int
 }
 
 func (w processWriter) Write(data []byte) (int, error) {
+	deliveryCtx := w.sender.deliveryCtx
 	select {
 	case <-w.startedSent:
-	case <-w.deliveryCtx.Done():
-		return 0, w.deliveryCtx.Err()
+	case <-deliveryCtx.Done():
+		return 0, deliveryCtx.Err()
 	}
 	total := 0
 	for len(data) > 0 {
-		if err := w.deliveryCtx.Err(); err != nil {
+		if err := deliveryCtx.Err(); err != nil {
 			return total, err
 		}
-		if err := w.outputWindow.Acquire(w.deliveryCtx); err != nil {
+		if err := w.outputWindow.Acquire(deliveryCtx); err != nil {
 			return total, err
 		}
-		if err := w.deliveryCtx.Err(); err != nil {
+		if err := deliveryCtx.Err(); err != nil {
 			return total, err
 		}
 		n := min(len(data), w.size)
-		b := append([]byte(nil), data[:n]...)
+		// sendEvent marshals event synchronously before returning, so data[:n]
+		// is never retained past Write and needs no defensive copy.
 		event := &pb.ExecuteProcessEvent{}
 		if w.stderr {
-			event.Event = &pb.ExecuteProcessEvent_Stderr{Stderr: b}
+			event.Event = &pb.ExecuteProcessEvent_Stderr{Stderr: data[:n]}
 		} else {
-			event.Event = &pb.ExecuteProcessEvent_Stdout{Stdout: b}
+			event.Event = &pb.ExecuteProcessEvent_Stdout{Stdout: data[:n]}
 		}
 		if err := w.sender.sendEvent(event, false); err != nil {
 			return total, err
@@ -380,13 +397,6 @@ func (w processWriter) Write(data []byte) (int, error) {
 		data = data[n:]
 	}
 	return total, nil
-}
-
-func execChunkLimit(budget int64) int32 {
-	if budget < 1024 {
-		return 0
-	}
-	return int32(min(int64(channelwire.ExecMaxChunkBytes), budget/2))
 }
 
 func resolveExecDir(rawDir, homeDir string) (string, error) {
@@ -399,9 +409,9 @@ func resolveExecDir(rawDir, homeDir string) (string, error) {
 	return validate.ResolveLiteralPath(rawDir, homeDir)
 }
 
-func resolveProgramInEnvPath(name string, env []string) (resolved string, fromEnvPath bool, err error) {
+func resolveProgramInEnvPath(name string, env []string) (string, error) {
 	if filepath.Base(name) != name {
-		return name, false, nil
+		return name, nil
 	}
 	for _, v := range slices.Backward(env) {
 		key, path, _ := strings.Cut(v, "=")
@@ -413,12 +423,64 @@ func resolveProgramInEnvPath(name string, env []string) (resolved string, fromEn
 				continue
 			}
 			if found, lookErr := exec.LookPath(filepath.Join(base, name)); lookErr == nil {
-				return found, true, nil
+				return found, nil
 			}
 		}
-		return "", true, fmt.Errorf("cannot find %q in the supplied PATH", name)
+		return "", fmt.Errorf("cannot find %q in the supplied PATH", name)
 	}
-	return name, false, nil
+	return name, nil
+}
+
+func resolveShellPath(shell, dir string, env []string) (string, error) {
+	if shell == "" {
+		shellPath := terminal.ResolveDefaultShell()
+		if shellPath == "" {
+			return "", errors.New("no default shell is available on this Worker")
+		}
+		return shellPath, nil
+	}
+	if filepath.Base(shell) != shell {
+		candidate := shell
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(dir, candidate)
+		}
+		lookedUp, err := exec.LookPath(candidate)
+		if err != nil {
+			return "", fmt.Errorf("cannot find shell %q: %w", shell, err)
+		}
+		return lookedUp, nil
+	}
+	resolved, err := resolveProgramInEnvPath(shell, env)
+	if err != nil {
+		return "", err
+	}
+	if resolved != shell {
+		return resolved, nil
+	}
+	lookedUp, err := exec.LookPath(shell)
+	if err != nil {
+		return "", fmt.Errorf("cannot find shell %q: %w", shell, err)
+	}
+	return lookedUp, nil
+}
+
+// buildCmdExeCommandLine formats a raw Win32 CreateProcess command line for
+// cmd.exe /D /C. Go's syscall.EscapeArg writes \" for embedded quotes, which
+// cmd.exe does not unescape. Wrapping the command in an outer quote pair
+// satisfies Rule 2 of `cmd /?`, so cmd.exe strips only the outer quotes and
+// preserves embedded quotes, spaces, and shell metacharacters verbatim.
+func buildCmdExeCommandLine(shellPath, command string) (string, error) {
+	if shellPath == "" || strings.ContainsAny(shellPath, "\"\r\n\x00") || strings.HasSuffix(shellPath, `\`) {
+		return "", fmt.Errorf("invalid cmd.exe shell path %q", shellPath)
+	}
+	if strings.ContainsAny(command, "\r\n\x00") {
+		return "", errors.New("cmd.exe command cannot contain CR, LF, or NUL")
+	}
+	arg0 := shellPath
+	if strings.ContainsAny(arg0, " \t") {
+		arg0 = `"` + arg0 + `"`
+	}
+	return arg0 + ` /D /C "` + command + `"`, nil
 }
 
 func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, error) {
@@ -435,6 +497,7 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 		}
 	}
 	var cmd *exec.Cmd
+	var cmdExeLine string
 	if spec.UseShell {
 		if len(spec.Argv) != 1 || spec.Argv[0] == "" {
 			return nil, errors.New("shell execution requires a single non-empty command string")
@@ -442,28 +505,19 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 		if strings.ContainsRune(spec.Argv[0], 0) || strings.ContainsRune(spec.Shell, 0) {
 			return nil, errors.New("command arguments cannot contain NUL")
 		}
-		shellPath := spec.Shell
-		if shellPath == "" {
-			shellPath = terminal.ResolveDefaultShell()
-			if shellPath == "" {
-				return nil, errors.New("no default shell is available on this Worker")
-			}
-		} else {
-			resolved, fromEnvPath, err := resolveProgramInEnvPath(shellPath, spec.Env)
+		shellPath, err := resolveShellPath(spec.Shell, dir, spec.Env)
+		if err != nil {
+			return nil, err
+		}
+		if runtime.GOOS == "windows" && terminal.ShellBaseName(shellPath) == "cmd" {
+			cmdExeLine, err = buildCmdExeCommandLine(shellPath, spec.Argv[0])
 			if err != nil {
 				return nil, err
 			}
-			if fromEnvPath {
-				shellPath = resolved
-			} else {
-				lookedUp, err := exec.LookPath(shellPath)
-				if err != nil {
-					return nil, fmt.Errorf("cannot find shell %q: %w", shellPath, err)
-				}
-				shellPath = lookedUp
-			}
+			cmd = exec.CommandContext(ctx, shellPath)
+		} else {
+			cmd = exec.CommandContext(ctx, shellPath, terminal.CommandArgs(shellPath, false, spec.Argv[0])...)
 		}
-		cmd = exec.CommandContext(ctx, shellPath, terminal.CommandArgs(shellPath, false, spec.Argv[0])...)
 	} else {
 		if len(spec.Argv) == 0 || spec.Argv[0] == "" {
 			return nil, errors.New("invalid command, directory or timeout")
@@ -473,7 +527,7 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 				return nil, errors.New("command arguments cannot contain NUL")
 			}
 		}
-		program, _, err := resolveProgramInEnvPath(spec.Argv[0], spec.Env)
+		program, err := resolveProgramInEnvPath(spec.Argv[0], spec.Env)
 		if err != nil {
 			return nil, err
 		}
@@ -484,6 +538,9 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 	cmd.Env = envutil.PinEnv(envutil.StripByPrefix(cmd.Environ(), "LEAPMUX_CONTROL_"), spec.Env...)
 	procutil.DetachFromTerminal(cmd)
 	procutil.HideConsoleWindow(cmd)
+	if cmdExeLine != "" {
+		applyCmdExeCommandLine(cmd, cmdExeLine)
+	}
 	return cmd, nil
 }
 
@@ -542,11 +599,19 @@ type trackedCommand struct {
 }
 
 func startTrackedCommand(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error) {
+	return startTrackedCommandWithHook(cmd, clock, stdout, stderr, nil)
+}
+
+func startTrackedCommandWithHook(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer, beforeOwnerCancel func(*exec.Cmd)) (*trackedCommand, error) {
 	c := &trackedCommand{owner: procutil.PrepareProcess(cmd), ownerCanceled: make(chan struct{}), copyErrors: make(chan error, 2)}
 	if cancelOwner := cmd.Cancel; cancelOwner != nil {
-		// os/exec calls Cancel at most once.
+		// os/exec calls Cancel at most once. Wire any test hook before cmd.Start
+		// so os/exec's watchCtx goroutine never races on cmd.Cancel.
 		cmd.Cancel = func() error {
 			defer close(c.ownerCanceled)
+			if beforeOwnerCancel != nil {
+				beforeOwnerCancel(cmd)
+			}
 			return cancelOwner()
 		}
 	}
@@ -605,12 +670,15 @@ func (c *trackedCommand) closeOutput() {
 
 func (c *trackedCommand) wait(ctx context.Context, stopDeadline context.CancelFunc) (*pb.ProcessExited, error) {
 	waitErr := c.owner.Wait()
-	cause := context.Cause(ctx)
-	if cause != nil && !c.owner.CanceledWhileRunning() && c.owner.ProcessState() != nil && c.owner.ProcessState().Success() {
-		cause = nil
-	}
 	if stopDeadline != nil {
 		stopDeadline()
+	}
+	cause := context.Cause(ctx)
+	// When the root exited before owner.Cancel ran, ProcessState holds the
+	// child's natural exit (zero, non-zero, or signal); a late deadline or
+	// cancellation must not overwrite it.
+	if cause != nil && !c.owner.CanceledWhileRunning() && c.owner.ProcessState() != nil {
+		cause = nil
 	}
 	cleanupErr := errors.Join(c.stopTracking(), c.owner.Close())
 	defer c.closeOutput()
@@ -669,7 +737,7 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 	if spec == nil {
 		return errors.New("process spec is required")
 	}
-	limit := execChunkLimit(budget)
+	limit := chunkLimit(budget, int64(channelwire.ExecMaxChunkBytes))
 	if limit == 0 {
 		return errors.New("invalid process chunk size")
 	}
@@ -695,12 +763,14 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 
 	outputWindow := tunnelflow.NewWindow(channelwire.ExecInitialOutputCredit)
 	defer outputWindow.Close()
+	stopOutputWindow := context.AfterFunc(deliveryCtx, outputWindow.Close)
+	defer stopOutputWindow()
 	ctrl := newExecStreamController(spec.Stdin, int(limit), outputWindow, cancelDelivery)
 	streamSender := &execStreamSender{
-		sender:         sender,
-		deliveryCtx:    deliveryCtx,
-		cancelDelivery: cancelDelivery,
-		outputWindow:   outputWindow,
+		sender:            sender,
+		deliveryCtx:       deliveryCtx,
+		cancelDelivery:    cancelDelivery,
+		finalFrameTimeout: m.finalFrameTimeout,
 	}
 	cancelAll := ctrl.cancel
 
@@ -745,6 +815,9 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 		if err != nil {
 			return err
 		}
+		if m.wrapStdin != nil {
+			childStdin = m.wrapStdin(childStdin)
+		}
 		defer closeStdin()
 	}
 
@@ -752,19 +825,22 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 	stdout := processWriter{
 		sender:       streamSender,
 		outputWindow: outputWindow,
-		deliveryCtx:  deliveryCtx,
 		startedSent:  startedSent,
 		size:         int(limit),
 	}
 	stderr := processWriter{
 		sender:       streamSender,
 		outputWindow: outputWindow,
-		deliveryCtx:  deliveryCtx,
 		startedSent:  startedSent,
 		stderr:       true,
 		size:         int(limit),
 	}
-	owned, err := m.startCommand(cmd, m.clock, stdout, stderr)
+	var owned *trackedCommand
+	if m.beforeOwnerCancel != nil {
+		owned, err = startTrackedCommandWithHook(cmd, m.clock, stdout, stderr, m.beforeOwnerCancel)
+	} else {
+		owned, err = m.startCommand(cmd, m.clock, stdout, stderr)
+	}
 	if err != nil {
 		// exec.Cmd.Start refuses a context that ended after the check above.
 		if deliveryCtx.Err() != nil {
@@ -772,6 +848,12 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 			return nil
 		}
 		return err
+	}
+
+	var stopTimeout context.CancelFunc
+	if spec.TimeoutMs > 0 {
+		stopTimeout = m.processDeadline(time.Duration(spec.TimeoutMs)*time.Millisecond, stopExec)
+		defer stopTimeout()
 	}
 
 	workerDone := make(chan struct{})
@@ -789,19 +871,29 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 		})
 		defer stopStdinCancel()
 	}
-	ownerReady := make(chan struct{})
-	close(ownerReady)
 
 	var helpers sync.WaitGroup
-	helpers.Go(func() {
-		select {
-		case <-ownerReady:
-		case <-workerDone:
-			return
-		case <-deliveryCtx.Done():
-			return
+	teardown := func(reportExit bool) {
+		exited, _ := owned.wait(execCtx, stopTimeout)
+		close(workerDone)
+		closeStdin()
+		helpers.Wait()
+		if !reportExit {
+			exited = nil
 		}
+		streamSender.finish(ctrl, exited)
+	}
+
+	helpers.Go(func() {
 		for {
+			if deliveryCtx.Err() != nil {
+				return
+			}
+			select {
+			case <-workerDone:
+				return
+			default:
+			}
 			if sig, ok := ctrl.popSignal(); ok {
 				signalProcess(owned.owner, sig)
 				continue
@@ -831,12 +923,7 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 		},
 	}, false); err != nil {
 		cancelDelivery()
-		outputWindow.Close()
-		_, _ = owned.wait(execCtx, nil)
-		close(workerDone)
-		closeStdin()
-		helpers.Wait()
-		streamSender.finish(ctrl, nil)
+		teardown(false)
 		return nil
 	}
 	close(startedSent)
@@ -844,11 +931,6 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 	if spec.Stdin {
 		helpers.Go(func() {
 			writtenSinceGrant := 0
-			sendInputClosedOnce := sync.OnceFunc(func() {
-				_ = streamSender.sendEvent(&pb.ExecuteProcessEvent{
-					Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true},
-				}, false)
-			})
 			for {
 				chunk, eof, closed := ctrl.popStdin()
 				if closed {
@@ -858,15 +940,20 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 				if chunk != nil {
 					if _, writeErr := childStdin.Write(chunk); writeErr != nil {
 						ctrl.markInputClosed()
-						closeStdin()
 						select {
 						case <-workerDone:
+							closeStdin()
 							return
 						default:
 						}
 						if errors.Is(writeErr, os.ErrClosed) || processInputPipeClosed(writeErr) {
-							sendInputClosedOnce()
+							closeStdin()
+							_ = streamSender.sendEvent(&pb.ExecuteProcessEvent{
+								Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true},
+							}, false)
 						} else {
+							// Cancel the command before closing stdin so stopStdinCancel
+							// closes the pipe only after owner.Cancel captures descendants.
 							ctrl.failProtocol(codes.Internal, fmt.Sprintf("write process input: %v", writeErr))
 						}
 						return
@@ -903,16 +990,6 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 		})
 	}
 
-	var stopTimeout context.CancelFunc
-	if spec.TimeoutMs > 0 {
-		stopTimeout = m.processDeadline(time.Duration(spec.TimeoutMs)*time.Millisecond, stopExec)
-	}
-
-	exited, _ := owned.wait(execCtx, stopTimeout)
-	close(workerDone)
-	closeStdin()
-	helpers.Wait()
-
-	streamSender.finish(ctrl, exited)
+	teardown(true)
 	return nil
 }

@@ -190,6 +190,8 @@ func sendDevelopmentError(w channel.ResponseWriter, method string, err error) {
 		_ = w.SendErrorWithDetails(int32(codes.FailedPrecondition), err.Error(), pb.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, pb.RpcErrorReason_RPC_ERROR_REASON_INTEGRATION_REFUSED)
 	case errors.Is(err, fs.ErrExist), errors.Is(err, development.ErrRefused):
 		sendFailedPrecondition(w, err.Error())
+	case errors.Is(err, context.Canceled):
+		_ = w.SendError(int32(codes.Canceled), err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		_ = w.SendError(int32(codes.DeadlineExceeded), err.Error())
 	default:

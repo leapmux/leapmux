@@ -18,62 +18,40 @@ type streamChannel interface {
 	CancelStream(context.Context, uint64) error
 }
 
-// crossWorkerStreamCtrl forwards client frames and cancellation through one
-// sender loop. Both callbacks return without waiting for transport writes.
-// In coalescing mode (ordered == false), only the latest frame is retained.
-// In ordered mode (ordered == true), frames are forwarded in strict FIFO order
-// within fixed frame-count and byte-size caps.
-type crossWorkerStreamCtrl struct {
-	ch      streamChannel
-	reqID   uint64
-	ordered bool
-	onError func(error)
-	errOnce sync.Once
+// coalescingStreamCtrl forwards snapshot-replacement client frames (such as
+// WatchEvents interest revisions) and cancellation through one sender loop.
+// Only the latest frame is retained when the sender is busy.
+type coalescingStreamCtrl struct {
+	ch    streamChannel
+	reqID uint64
 
-	mu          sync.Mutex
-	pending     []byte
-	pendingSet  bool
-	queue       [][]byte
-	queuedBytes int
-	wake        chan struct{}
-	closed      bool
-	done        chan struct{}
+	mu         sync.Mutex
+	pending    []byte
+	pendingSet bool
+	wake       chan struct{}
+	closed     bool
+	done       chan struct{}
 }
 
-func newCrossWorkerStreamCtrl(ch streamChannel, reqID uint64) *crossWorkerStreamCtrl {
-	controller := &crossWorkerStreamCtrl{
-		ch: ch, reqID: reqID, wake: make(chan struct{}, 1), done: make(chan struct{}),
+func newCoalescingStreamCtrl(ch streamChannel, reqID uint64) *coalescingStreamCtrl {
+	controller := &coalescingStreamCtrl{
+		ch:    ch,
+		reqID: reqID,
+		wake:  make(chan struct{}, 1),
+		done:  make(chan struct{}),
 	}
 	go controller.loop()
 	return controller
 }
 
-func newOrderedCrossWorkerStreamCtrl(ch streamChannel, reqID uint64, onError func(error)) *crossWorkerStreamCtrl {
-	controller := &crossWorkerStreamCtrl{
-		ch:      ch,
-		reqID:   reqID,
-		ordered: true,
-		onError: onError,
-		wake:    make(chan struct{}, 1),
-		done:    make(chan struct{}),
-	}
-	go controller.loop()
-	return controller
-}
-
-func (controller *crossWorkerStreamCtrl) loop() {
+func (controller *coalescingStreamCtrl) loop() {
 	defer close(controller.done)
 	defer func() {
 		controller.mu.Lock()
 		controller.closed = true
 		controller.pending, controller.pendingSet = nil, false
-		controller.queue, controller.queuedBytes = nil, 0
 		controller.mu.Unlock()
 	}()
-	if controller.ordered {
-		controller.loopOrdered()
-		return
-	}
 	ctx := controller.ch.Context()
 	for {
 		controller.mu.Lock()
@@ -90,11 +68,7 @@ func (controller *crossWorkerStreamCtrl) loop() {
 			}
 		}
 		if closed {
-			if ctx.Err() == nil {
-				if err := controller.ch.CancelStream(ctx, controller.reqID); err != nil {
-					slog.Debug("cross-worker stream cancel failed", "correlation_id", controller.reqID, "error", err)
-				}
-			}
+			cancelRemoteStream(ctx, controller.ch, controller.reqID)
 			return
 		}
 		select {
@@ -105,21 +79,86 @@ func (controller *crossWorkerStreamCtrl) loop() {
 	}
 }
 
-func (controller *crossWorkerStreamCtrl) loopOrdered() {
+// OnClientFrame replaces the pending snapshot without waiting for transport writes.
+func (controller *coalescingStreamCtrl) OnClientFrame(payload []byte) {
+	controller.mu.Lock()
+	if controller.closed || controller.ch.Context().Err() != nil {
+		controller.mu.Unlock()
+		return
+	}
+	controller.pending = append([]byte(nil), payload...)
+	controller.pendingSet = true
+	controller.mu.Unlock()
+	notifyWake(controller.wake)
+}
+
+func (controller *coalescingStreamCtrl) OnCancel() {
+	controller.mu.Lock()
+	controller.closed = true
+	controller.mu.Unlock()
+	notifyWake(controller.wake)
+}
+
+// orderedStreamCtrl forwards incremental client frames in strict FIFO order
+// within fixed frame-count and byte-size caps, backed by a fixed ring buffer so
+// sustained streaming never reallocates the queue slice.
+//
+// Callers (channel.StreamInbox) transfer ownership of payload to OnClientFrame.
+type orderedStreamCtrl struct {
+	ch      streamChannel
+	reqID   uint64
+	onError func(error)
+	errOnce sync.Once
+
+	mu          sync.Mutex
+	ring        [channelwire.ExecMaxOrderedRelayFrames][]byte
+	head        int
+	count       int
+	queuedBytes int
+	wake        chan struct{}
+	closed      bool
+	done        chan struct{}
+}
+
+func newOrderedStreamCtrl(ch streamChannel, reqID uint64, onError func(error)) *orderedStreamCtrl {
+	controller := &orderedStreamCtrl{
+		ch:      ch,
+		reqID:   reqID,
+		onError: onError,
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
+	}
+	go controller.loop()
+	return controller
+}
+
+func (controller *orderedStreamCtrl) clearRingLocked() {
+	for i := range controller.count {
+		controller.ring[(controller.head+i)%len(controller.ring)] = nil
+	}
+	controller.head = 0
+	controller.count = 0
+	controller.queuedBytes = 0
+}
+
+func (controller *orderedStreamCtrl) loop() {
+	defer close(controller.done)
+	defer func() {
+		controller.mu.Lock()
+		controller.closed = true
+		controller.clearRingLocked()
+		controller.mu.Unlock()
+	}()
 	ctx := controller.ch.Context()
 	for {
 		controller.mu.Lock()
 		if controller.closed {
-			controller.queue, controller.queuedBytes = nil, 0
+			controller.clearRingLocked()
 			controller.mu.Unlock()
-			if ctx.Err() == nil {
-				if err := controller.ch.CancelStream(ctx, controller.reqID); err != nil {
-					slog.Debug("cross-worker stream cancel failed", "correlation_id", controller.reqID, "error", err)
-				}
-			}
+			cancelRemoteStream(ctx, controller.ch, controller.reqID)
 			return
 		}
-		if len(controller.queue) == 0 {
+		if controller.count == 0 {
 			controller.mu.Unlock()
 			select {
 			case <-controller.wake:
@@ -128,13 +167,11 @@ func (controller *crossWorkerStreamCtrl) loopOrdered() {
 			}
 			continue
 		}
-		payload := controller.queue[0]
-		controller.queue[0] = nil
-		controller.queue = controller.queue[1:]
+		payload := controller.ring[controller.head]
+		controller.ring[controller.head] = nil
+		controller.head = (controller.head + 1) % len(controller.ring)
+		controller.count--
 		controller.queuedBytes -= len(payload)
-		if len(controller.queue) == 0 {
-			controller.queue = nil
-		}
 		controller.mu.Unlock()
 
 		if ctx.Err() != nil {
@@ -144,7 +181,7 @@ func (controller *crossWorkerStreamCtrl) loopOrdered() {
 			if ctx.Err() == nil {
 				controller.mu.Lock()
 				controller.closed = true
-				controller.queue, controller.queuedBytes = nil, 0
+				controller.clearRingLocked()
 				controller.mu.Unlock()
 				controller.reportError(err)
 			}
@@ -153,48 +190,41 @@ func (controller *crossWorkerStreamCtrl) loopOrdered() {
 	}
 }
 
-// OnClientFrame queues a copy of payload in ordered mode (failing the stream on
-// overflow), or replaces the pending snapshot in coalescing mode.
-func (controller *crossWorkerStreamCtrl) OnClientFrame(payload []byte) {
+// OnClientFrame enqueues payload in strict FIFO order without copying (StreamInbox
+// already cloned payload) and fails the stream via onError on overflow.
+func (controller *orderedStreamCtrl) OnClientFrame(payload []byte) {
 	controller.mu.Lock()
 	if controller.closed || controller.ch.Context().Err() != nil {
 		controller.mu.Unlock()
 		return
 	}
-	if controller.ordered {
-		if len(controller.queue) >= channelwire.ExecMaxOrderedRelayFrames ||
-			len(payload) > contracts.MaxMessageSize ||
-			controller.queuedBytes > contracts.MaxMessageSize-len(payload) {
-			controller.closed = true
-			controller.queue, controller.queuedBytes = nil, 0
-			controller.mu.Unlock()
-			controller.notify()
-			controller.reportError(errStreamQueueOverflow)
-			return
-		}
-		controller.queue = append(controller.queue, append([]byte(nil), payload...))
-		controller.queuedBytes += len(payload)
+	if controller.count >= len(controller.ring) ||
+		len(payload) > contracts.MaxMessageSize ||
+		controller.queuedBytes > contracts.MaxMessageSize-len(payload) {
+		controller.closed = true
+		controller.clearRingLocked()
 		controller.mu.Unlock()
-		controller.notify()
+		notifyWake(controller.wake)
+		controller.reportError(errStreamQueueOverflow)
 		return
 	}
-	controller.pending = append([]byte(nil), payload...)
-	controller.pendingSet = true
+	tail := (controller.head + controller.count) % len(controller.ring)
+	controller.ring[tail] = payload
+	controller.count++
+	controller.queuedBytes += len(payload)
 	controller.mu.Unlock()
-	controller.notify()
+	notifyWake(controller.wake)
 }
 
-func (controller *crossWorkerStreamCtrl) OnCancel() {
+func (controller *orderedStreamCtrl) OnCancel() {
 	controller.mu.Lock()
 	controller.closed = true
-	if controller.ordered {
-		controller.queue, controller.queuedBytes = nil, 0
-	}
+	controller.clearRingLocked()
 	controller.mu.Unlock()
-	controller.notify()
+	notifyWake(controller.wake)
 }
 
-func (controller *crossWorkerStreamCtrl) reportError(err error) {
+func (controller *orderedStreamCtrl) reportError(err error) {
 	if controller.onError == nil {
 		return
 	}
@@ -203,9 +233,18 @@ func (controller *crossWorkerStreamCtrl) reportError(err error) {
 	})
 }
 
-func (controller *crossWorkerStreamCtrl) notify() {
+func cancelRemoteStream(ctx context.Context, ch streamChannel, reqID uint64) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := ch.CancelStream(ctx, reqID); err != nil {
+		slog.Debug("cross-worker stream cancel failed", "correlation_id", reqID, "error", err)
+	}
+}
+
+func notifyWake(wake chan struct{}) {
 	select {
-	case controller.wake <- struct{}{}:
+	case wake <- struct{}{}:
 	default:
 	}
 }

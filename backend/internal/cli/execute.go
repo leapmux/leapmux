@@ -73,6 +73,10 @@ func run(ctx context.Context, root *cobra.Command, args []string, stdin io.Reade
 	root.SetIn(stdin)
 	root.SetErr(stderr)
 
+	if len(expanded) >= 2 && slices.Contains(shellCompletionRequests, expanded[0]) {
+		ctx = context.WithValue(ctx, completionDashKey{}, slices.Contains(expanded[1:len(expanded)-1], "--"))
+	}
+
 	if disallowed := disallowedFlagsForCompletion(root, expanded); len(disallowed) > 0 {
 		var buf bytes.Buffer
 		root.SetOut(&buf)
