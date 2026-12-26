@@ -238,5 +238,8 @@ describe('notice input selection', () => {
     expect(run()).toBe('2')
     write(directory, 'frontend/src/unrelated.ts', 'export const value = 1\n')
     expect(run()).toBe('2')
+    // The go command writes this file while the task runs, and Git ignores it.
+    write(directory, 'go.work.sum', 'example.com/module v1.0.0 h1:checksum\n')
+    expect(run()).toBe('2')
   })
 })

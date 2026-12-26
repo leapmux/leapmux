@@ -6,7 +6,6 @@ import { outputState } from './task-state.mjs'
 
 export const NOTICE_INPUTS = [
   'go.work',
-  'go.work.sum',
   'backend/go.mod',
   'backend/go.sum',
   'desktop/go/go.mod',

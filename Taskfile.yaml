@@ -1,6 +1,10 @@
 version: '3'
 
 run: once
+# Never list go.work.sum in `sources`. The go command writes it while a task runs,
+# and Git ignores it, so a build would change its own input and the next unchanged
+# build would run again. It holds only checksums: go.work and each go.mod select
+# the module versions.
 method: checksum
 
 # versions.env supplies tool and image versions through Task's dotenv support.
@@ -405,7 +409,6 @@ tasks:
         - backend/internal/hub/store/*/generated/db/**/*
       BACKENDS: sqlite postgres mysql
     sources:
-      - go.work.sum
       - desktop/go/go.mod
       - desktop/go/go.sum
       - versions.env
@@ -442,7 +445,6 @@ tasks:
     desc: Generate type-safe SQL code for Worker
     deps: [generate-proto]
     sources:
-      - go.work.sum
       - desktop/go/go.mod
       - desktop/go/go.sum
       - versions.env
@@ -959,7 +961,6 @@ tasks:
     desc: Build the lightweight CLI binary without embedded frontend assets for CLI command coverage tests
     deps: [prepare-backend-code]
     sources:
-      - go.work.sum
       - versions.env
       - scripts/task-state.mjs
       - desktop/go/go.mod
@@ -999,7 +1000,6 @@ tasks:
     desc: Build backend
     deps: [prepare-backend]
     sources: &build_backend_sources
-      - go.work.sum
       - versions.env
       - scripts/task-state.mjs
       - desktop/go/go.mod
@@ -1043,7 +1043,6 @@ tasks:
     desc: Build backend for Docker images
     deps: [prepare-backend]
     sources:
-      - go.work.sum
       - versions.env
       - scripts/task-state.mjs
       - desktop/go/go.mod
@@ -2000,7 +1999,6 @@ tasks:
     desc: Lint Go code
     deps: [prepare-backend-code]
     sources:
-      - go.work.sum
       - desktop/go/go.mod
       - desktop/go/go.sum
       - versions.env
@@ -2039,7 +2037,6 @@ tasks:
     desc: Run cross-platform go vet across Windows, Linux, and macOS for backend
     deps: [prepare-backend-code]
     sources:
-      - go.work.sum
       - desktop/go/go.mod
       - desktop/go/go.sum
       - versions.env
@@ -2077,7 +2074,6 @@ tasks:
     desc: Lint desktop sidecar and Tauri shell code
     deps: [prepare-desktop, build-desktop-sidecar]
     sources:
-      - go.work.sum
       - backend/go.mod
       - backend/go.sum
       - .cargo/**/*
@@ -2132,7 +2128,6 @@ tasks:
     desc: Run cross-platform go vet across Windows, Linux, and macOS for desktop sidecar
     deps: [prepare-backend-code]
     sources:
-      - go.work.sum
       - backend/go.mod
       - backend/go.sum
       - versions.env
@@ -2241,7 +2236,6 @@ tasks:
     desc: Build desktop sidecar binary
     deps: [prepare-backend]
     sources:
-      - go.work.sum
       - versions.env
       - scripts/task-state.mjs
       - desktop/go/go.mod
