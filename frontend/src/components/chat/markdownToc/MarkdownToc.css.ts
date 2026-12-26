@@ -2,7 +2,7 @@ import { keyframes, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface, frostedOverlayProperties, touchScrollContain } from '~/styles/popover.css'
 import { clippedText, controlReset, overlineProperties } from '~/styles/shared.css'
-import { CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR } from '../chatChromeVars'
+import { TOC_RIGHT_OFFSET_VAR } from '../chatChromeVars'
 import {
   TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX,
   TOC_COARSE_ROW_HEIGHT_PX,
@@ -16,26 +16,6 @@ import {
 /** Right inset for viewer panes (`MarkdownFileView`, `ArtifactTabView`) so the ToC clears scrollbars. */
 export const VIEWER_TOC_RIGHT_OFFSET = 'calc(var(--space-3) + 8px)'
 
-/**
- * Right inset for full-width chat rows (`assistant-text`, `ThinkingMessage`,
- * `MarkdownPlanLayout`, `CollapsibleContent`) so the floating ToC clears
- * `ChatScrollRail` while resolving to `0px` inside `ControlRequestBanner` where
- * `--chat-rail-width` is unset.
- */
-export const CHAT_ROW_TOC_RIGHT_OFFSET = `max(0px, calc(var(${CHAT_RAIL_WIDTH_VAR}, var(${CHAT_PAD_RIGHT_VAR}, 0px)) - var(${CHAT_PAD_RIGHT_VAR}, 0px)))`
-
-/**
- * Right inset for `bubbleFlushRight` rows (`UserContentMessage`,
- * `PlanExecutionMessage`) whose right padding is `var(--space-4)`.
- */
-export const FLUSH_BUBBLE_TOC_RIGHT_OFFSET = `max(0px, calc(var(${CHAT_RAIL_WIDTH_VAR}, var(--space-4)) - var(--space-4)))`
-
-/**
- * Right inset for `ArtifactInline` inside `artifactCardBody` + `1px` border +
- * `messageRow` padding.
- */
-export const INLINE_ARTIFACT_TOC_RIGHT_OFFSET = `max(0px, calc(var(${CHAT_RAIL_WIDTH_VAR}, 0px) - var(${CHAT_PAD_RIGHT_VAR}, 0px) - var(--space-3) - 1px))`
-
 const panelEnter = keyframes({
   from: {
     opacity: 0,
@@ -48,13 +28,10 @@ const panelEnter = keyframes({
 })
 
 const tocAnchorBase = {
-  vars: {
-    '--toc-right-offset': '0px',
-  },
   position: 'absolute',
   pointerEvents: 'auto',
-  right: 'var(--toc-right-offset, 0px)',
-  maxWidth: 'calc(100% - var(--toc-right-offset, 0px) - var(--space-3))',
+  right: `var(${TOC_RIGHT_OFFSET_VAR}, 0px)`,
+  maxWidth: `calc(100% - var(${TOC_RIGHT_OFFSET_VAR}, 0px) - var(--space-3))`,
 } as const
 
 export const tocHost = style({

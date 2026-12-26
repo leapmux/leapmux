@@ -4,6 +4,7 @@ import type { MessageContentRenderContext } from '~/test-support/messageContentR
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { AgentProvider, ContentCompression, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { plainRenderedMarkdown } from '~/lib/markdownSegments'
 import { parseMessageContent } from '~/lib/messageParser'
@@ -12,7 +13,7 @@ import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
-import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 import { PlanExecutionMessage, ThinkingMessage, UnrecognizedMessage, UserContentMessage } from './messageRenderers'
@@ -407,9 +408,7 @@ describe('ThinkingMessage', () => {
       const expanded = render(() => <ThinkingMessage text={streamedText()} context={{ expandAgentThoughts: true }} />)
       await settleWorkerReplies()
       const host = expanded.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
-      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(host)
+      await stubElementBoxAndResize(host)
       expect(expanded.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       fireEvent.click(expanded.getByTestId('markdown-toc-restore'))
       expect(expanded.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
@@ -427,9 +426,7 @@ describe('ThinkingMessage', () => {
       ))
       await settleWorkerReplies()
       const planHost = planLive.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(planHost, 'offsetHeight', { value: 900, configurable: true })
-      planHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(planHost)
+      await stubElementBoxAndResize(planHost)
       expect(planLive.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       planLive.unmount()
 
@@ -441,9 +438,7 @@ describe('ThinkingMessage', () => {
       ))
       await settleWorkerReplies()
       const planPremeasureHost = planPremeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(planPremeasureHost, 'offsetHeight', { value: 900, configurable: true })
-      planPremeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(planPremeasureHost)
+      await stubElementBoxAndResize(planPremeasureHost)
       expect(planPremeasure.queryByTestId('markdown-toc')).toBeNull()
       planPremeasure.unmount()
     }
@@ -683,9 +678,7 @@ describe('UserContentMessage browser pick cards', () => {
       ))
       await settleWorkerReplies()
       const singleHost = single.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(singleHost, 'offsetHeight', { value: 900, configurable: true })
-      singleHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(singleHost)
+      await stubElementBoxAndResize(singleHost)
 
       expect(single.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       fireEvent.click(single.getByTestId('markdown-toc-restore'))
@@ -700,9 +693,7 @@ describe('UserContentMessage browser pick cards', () => {
       ))
       await settleWorkerReplies()
       const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
-      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(host)
+      await stubElementBoxAndResize(host)
 
       expect(live.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       fireEvent.click(live.getByTestId('markdown-toc-restore'))
@@ -715,9 +706,7 @@ describe('UserContentMessage browser pick cards', () => {
       ))
       await settleWorkerReplies()
       const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
-      premeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(premeasureHost)
+      await stubElementBoxAndResize(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

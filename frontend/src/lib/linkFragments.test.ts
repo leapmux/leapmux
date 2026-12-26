@@ -1,17 +1,21 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  activateMarkdownAnchorTarget,
   clearMarkdownDocumentAttribute,
   createHeadingSlugger,
   decodeFragment,
   escapeCssSelector,
   findMarkdownAnchorElement,
   findMarkdownAnchorLine,
+  findScrollContainerAncestor,
   findSourceLineBlocks,
   isFragmentOnlyHref,
+  isHiddenByClosedDetails,
   MARKDOWN_ANCHOR_ATTRIBUTE,
   MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
   MARKDOWN_DOCUMENT_ATTRIBUTE,
   MARKDOWN_LINE_END_ATTRIBUTE,
+  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
   markdownAnchorLookupKeys,
   openAncestorDetails,
@@ -307,5 +311,99 @@ describe('openAncestorDetails', () => {
     expect(openAncestorDetails(bodyTarget)).toBe(true)
     expect(inner.open).toBe(true)
     expect(openAncestorDetails(bodyTarget)).toBe(false)
+  })
+})
+
+describe('isHiddenByClosedDetails', () => {
+  it('returns true for body descendants of a closed details and false for its direct summary or open details', () => {
+    const details = document.createElement('details')
+    const summary = document.createElement('summary')
+    const summaryHeading = document.createElement('h2')
+    summary.appendChild(summaryHeading)
+    const bodyHeading = document.createElement('h2')
+    details.append(summary, bodyHeading)
+
+    expect(isHiddenByClosedDetails(summaryHeading)).toBe(false)
+    expect(isHiddenByClosedDetails(bodyHeading)).toBe(true)
+
+    details.open = true
+    expect(isHiddenByClosedDetails(bodyHeading)).toBe(false)
+  })
+})
+
+describe('findScrollContainerAncestor', () => {
+  it('prefers an overflowing vertical ancestor over an inner non-overflowing box and falls back to the potential container', () => {
+    const outer = document.createElement('div')
+    outer.style.overflowY = 'auto'
+    Object.defineProperty(outer, 'scrollHeight', { value: 900, configurable: true })
+    Object.defineProperty(outer, 'clientHeight', { value: 300, configurable: true })
+
+    const inner = document.createElement('div')
+    inner.style.overflowY = 'auto'
+    Object.defineProperty(inner, 'scrollHeight', { value: 300, configurable: true })
+    Object.defineProperty(inner, 'clientHeight', { value: 300, configurable: true })
+
+    const leaf = document.createElement('div')
+    inner.appendChild(leaf)
+    outer.appendChild(inner)
+    document.body.appendChild(outer)
+    try {
+      expect(findScrollContainerAncestor(leaf)).toBe(outer)
+
+      // When outer is no longer overflowing, falls back to the nearest potential vertical container (`inner`).
+      Object.defineProperty(outer, 'scrollHeight', { value: 300, configurable: true })
+      expect(findScrollContainerAncestor(leaf)).toBe(inner)
+    }
+    finally {
+      outer.remove()
+    }
+  })
+})
+
+describe('activateMarkdownAnchorTarget', () => {
+  it('clears prior anchor and line highlights across docRoots, stamps the target, invokes beforeScroll before scrolling, and scrolls with clearance', () => {
+    const scroller = document.createElement('div')
+    scroller.style.overflowY = 'auto'
+    scroller.scrollTop = 50
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true })
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400)
+
+    const doc1 = document.createElement('div')
+    doc1.setAttribute(MARKDOWN_DOCUMENT_ATTRIBUTE, '')
+    const staleAnchor = document.createElement('h1')
+    staleAnchor.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
+    const staleLine = document.createElement('p')
+    staleLine.setAttribute(MARKDOWN_LINE_SELECTED_ATTRIBUTE, '')
+    doc1.append(staleAnchor, staleLine)
+
+    const doc2 = document.createElement('div')
+    doc2.setAttribute(MARKDOWN_DOCUMENT_ATTRIBUTE, '')
+    const target = document.createElement('h2')
+    target.getBoundingClientRect = () => new DOMRect(0, 348, 400, 28)
+    doc2.appendChild(target)
+
+    scroller.append(doc1, doc2)
+    document.body.appendChild(scroller)
+
+    const events: string[] = []
+    try {
+      activateMarkdownAnchorTarget(target, {
+        docRoots: [doc1, doc2],
+        clearancePx: 48,
+        beforeScroll: () => {
+          events.push(`before:${scroller.scrollTop}:${target.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)}`)
+        },
+      })
+      events.push(`after:${scroller.scrollTop}`)
+
+      expect(staleAnchor.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(false)
+      expect(staleLine.hasAttribute(MARKDOWN_LINE_SELECTED_ATTRIBUTE)).toBe(false)
+      expect(target.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+      expect(events).toEqual(['before:50:true', 'after:350'])
+    }
+    finally {
+      scroller.remove()
+    }
   })
 })

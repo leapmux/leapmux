@@ -7,7 +7,6 @@ import { ArtifactInline } from '~/components/artifacts/ArtifactInline'
 import { assertNever } from '~/lib/assertNever'
 import { completionMarker } from './assembledMessage'
 import { MarkdownText } from './MarkdownText'
-import { CHAT_ROW_TOC_RIGHT_OFFSET } from './markdownToc/MarkdownToc.css'
 import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import {
   PlanExecutionMessage,
@@ -81,7 +80,6 @@ export function renderRowContent(
         <MarkdownTocHost
           context={context}
           initialTopPx={28}
-          rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
         >
           <MarkdownText
             text={row.text}

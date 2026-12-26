@@ -4,7 +4,6 @@ import PlaneTakeoff from 'lucide-solid/icons/plane-takeoff'
 import { Show } from 'solid-js'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { MarkdownText } from '../MarkdownText'
-import { CHAT_ROW_TOC_RIGHT_OFFSET } from '../markdownToc/MarkdownToc.css'
 import { MarkdownTocHost } from '../markdownToc/MarkdownTocHost'
 import { ToolUseLayout } from './ToolUseLayout'
 
@@ -58,10 +57,7 @@ export function MarkdownPlanLayout(props: MarkdownPlanLayoutProps): JSX.Element 
       <Show when={props.planText}>
         <hr />
         <div style={{ 'font-size': 'var(--text-regular)' }}>
-          <MarkdownTocHost
-            context={props.context}
-            rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
-          >
+          <MarkdownTocHost context={props.context}>
             <MarkdownText text={props.planText} context={props.context} />
           </MarkdownTocHost>
         </div>

@@ -12,15 +12,12 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { getOrCreate } from '~/lib/getOrCreate'
 import { applyCachedHtml } from '~/lib/htmlFragmentCache'
 import {
-  clearMarkdownDocumentAttribute,
+  activateMarkdownAnchorTarget,
   decodeFragment,
   findMarkdownAnchorElement,
   FRAGMENT_LINK_ATTRIBUTE,
   MARKDOWN_ANCHOR_ATTRIBUTE,
-  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
   MARKDOWN_DOCUMENT_ATTRIBUTE,
-  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
-  scrollElementIntoViewWithClearance,
 } from '~/lib/linkFragments'
 import {
   classifyLocalLinkKind,
@@ -812,12 +809,14 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         const docRoot = el.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? el
         const anchorEl = findMarkdownAnchorElement(docRoot, decoded)
         if (anchorEl) {
-          clearMarkdownDocumentAttribute(docRoot, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-          clearMarkdownDocumentAttribute(docRoot, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
-          anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
-          // Notify host BEFORE scrolling so Split mode can pause scroll sync cleanly.
-          opts.context?.()?.onAnchorJump?.(anchorEl.getAttribute(MARKDOWN_ANCHOR_ATTRIBUTE) ?? decoded)
-          scrollElementIntoViewWithClearance(anchorEl, opts.context?.()?.anchorScrollClearancePx ?? 0)
+          activateMarkdownAnchorTarget(anchorEl, {
+            docRoots: [docRoot],
+            clearancePx: opts.context?.()?.anchorScrollClearancePx,
+            beforeScroll: () => {
+              // Notify host BEFORE scrolling so Split mode can pause scroll sync cleanly.
+              opts.context?.()?.onAnchorJump?.(anchorEl.getAttribute(MARKDOWN_ANCHOR_ATTRIBUTE) ?? decoded)
+            },
+          })
         }
         else {
           opts.context?.()?.onUnresolvedFragment?.(decoded)

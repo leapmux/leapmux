@@ -3,13 +3,14 @@ import type { RowRenderContext } from './renderContext'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
 import { GOAL_STATUS_TOKEN, GOAL_TRANSITION, NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { clearSettingsLabelCache, updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { elementText, renderDivider, renderThreadElement, renderThreadGlyph, renderThreadHasIcon, renderThreadText } from '~/test-support/messageRenderProbes'
-import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { renderNotificationBlocks } from './notificationRenderers'
 
 describe('renderNotificationBlocks loading state', () => {
@@ -1081,9 +1082,7 @@ describe('the notification thread: subagent_report', () => {
       ]))
       await settleWorkerReplies()
       const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
-      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(host)
+      await stubElementBoxAndResize(host)
 
       expect(live.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       live.unmount()
@@ -1093,9 +1092,7 @@ describe('the notification thread: subagent_report', () => {
       ], { premeasureMode: true }))
       await settleWorkerReplies()
       const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
-      premeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(premeasureHost)
+      await stubElementBoxAndResize(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

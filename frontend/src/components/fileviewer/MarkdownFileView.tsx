@@ -16,6 +16,7 @@ import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover
 import { showWarnToast } from '~/components/common/Toast'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import {
+  activateMarkdownAnchorTarget,
   clearMarkdownDocumentAttribute,
   findMarkdownAnchorElement,
   findMarkdownAnchorLine,
@@ -319,13 +320,14 @@ export function MarkdownFileView(props: {
       if ((mode === 'render' || mode === 'split') && root) {
         const anchorEl = findMarkdownAnchorElement(root, target.fragment)
         if (anchorEl) {
-          clearMarkdownDocumentAttribute(root, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-          clearMarkdownDocumentAttribute(root, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
           appliedLineHighlight = null
-          anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
-          if (mode === 'split')
-            pauseScrollSync()
-          scrollElementIntoViewWithClearance(anchorEl, topClearancePx())
+          activateMarkdownAnchorTarget(anchorEl, {
+            docRoots: [root],
+            clearancePx: topClearancePx(),
+            beforeScroll: mode === 'split'
+              ? pauseScrollSync
+              : undefined,
+          })
           if (mode === 'split') {
             const rawStart = Number(anchorEl.getAttribute(MARKDOWN_LINE_START_ATTRIBUTE))
             const anchorLine = Number.isSafeInteger(rawStart) && rawStart >= 1

@@ -5,6 +5,7 @@ import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
+import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { createViewerPosition } from '~/components/common/viewerPosition'
 import { MarkdownFileView } from '~/components/fileviewer/MarkdownFileView'
@@ -17,7 +18,7 @@ import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
-import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { markdownContainer, splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
 
@@ -637,14 +638,9 @@ describe('MarkdownFileView floating table of contents', () => {
         ?? container.querySelector<HTMLElement>(`.${splitPane}.${splitPaneMarkdown}`)
       expect(scrollPane).not.toBeNull()
       const contentWrapper = scrollPane!.firstElementChild as HTMLElement
-      Object.defineProperty(scrollPane!, 'clientWidth', { value: paneWidth, configurable: true })
-      Object.defineProperty(scrollPane!, 'clientHeight', { value: 600, configurable: true })
-      Object.defineProperty(scrollPane!, 'scrollHeight', { value: contentHeight, configurable: true })
-      scrollPane!.getBoundingClientRect = () => new DOMRect(0, 0, paneWidth, 600)
-      Object.defineProperty(contentWrapper, 'offsetHeight', { value: contentHeight, configurable: true })
-      contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, paneWidth, contentHeight)
-      await triggerResizeObserverFor(contentWrapper)
-      await triggerResizeObserverFor(scrollPane!)
+      stubElementBox(scrollPane!, { width: paneWidth, height: 600, scrollHeight: contentHeight })
+      await stubElementBoxAndResize(contentWrapper, { width: paneWidth, height: contentHeight })
+      await stubElementBoxAndResize(scrollPane!, { width: paneWidth, height: 600, scrollHeight: contentHeight })
     }
 
     try {
@@ -728,14 +724,9 @@ describe('MarkdownFileView floating table of contents', () => {
 
       const splitScrollPane = view.container.querySelector<HTMLElement>(`.${splitPane}.${splitPaneMarkdown}`)!
       const contentWrapper = splitScrollPane.firstElementChild as HTMLElement
-      Object.defineProperty(splitScrollPane, 'clientWidth', { value: 900, configurable: true })
-      Object.defineProperty(splitScrollPane, 'clientHeight', { value: 600, configurable: true })
-      Object.defineProperty(splitScrollPane, 'scrollHeight', { value: 1200, configurable: true })
-      splitScrollPane.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
-      Object.defineProperty(contentWrapper, 'offsetHeight', { value: 1200, configurable: true })
-      contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1200)
-      await triggerResizeObserverFor(contentWrapper)
-      await triggerResizeObserverFor(splitScrollPane)
+      stubElementBox(splitScrollPane, { width: 900, height: 600, scrollHeight: 1200 })
+      await stubElementBoxAndResize(contentWrapper, { width: 900, height: 1200 })
+      await stubElementBoxAndResize(splitScrollPane, { width: 900, height: 600, scrollHeight: 1200 })
 
       const sourcePane = view.container.querySelector<HTMLElement>(`.${splitPaneSource}`)!
       Object.defineProperty(sourcePane, 'clientHeight', { value: 600, configurable: true })

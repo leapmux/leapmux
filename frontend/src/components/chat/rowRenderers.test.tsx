@@ -3,9 +3,10 @@ import type { ChatRow } from './model/row'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ERROR_MARKER, INTERRUPTION_MARKER } from './assembledMessage'
 import { createMessageUiState } from './chatMessageUiState'
@@ -307,9 +308,7 @@ describe('renderExtractedRow assistant-text floating table of contents', () => {
       }, undefined))
       await settleWorkerReplies()
       const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
-      host.getBoundingClientRect = () => new DOMRect(0, 100, 700, 900)
-      await triggerResizeObserverFor(host)
+      await stubElementBoxAndResize(host, { top: 100 })
 
       const toc = live.getByTestId('markdown-toc')
       expect(toc.getAttribute('data-toc-state')).toBe('minimized')
@@ -323,9 +322,7 @@ describe('renderExtractedRow assistant-text floating table of contents', () => {
       }, { premeasureMode: true }))
       await settleWorkerReplies()
       const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
-      Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
-      premeasureHost.getBoundingClientRect = () => new DOMRect(0, 100, 700, 900)
-      await triggerResizeObserverFor(premeasureHost)
+      await stubElementBoxAndResize(premeasureHost, { top: 100 })
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

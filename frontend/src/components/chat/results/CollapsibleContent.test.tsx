@@ -3,6 +3,7 @@ import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as markdownRendering from '~/components/chat/markdownRendering'
+import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { createMessageRenderCacheStore } from '~/components/chat/messageRenderCache'
 import { CollapsibleContent } from '~/components/chat/results/CollapsibleContent'
 import * as safeTextDisplay from '~/components/chat/safeTextDisplay'
@@ -286,9 +287,7 @@ describe('CollapsibleContent', () => {
       ))
       await settleWorkerReplies()
       const host = view.container.firstElementChild as HTMLElement
-      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
-      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      await triggerResizeObserverFor(host)
+      await stubElementBoxAndResize(host)
 
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 

@@ -1,11 +1,15 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR, TOC_RIGHT_OFFSET_VAR } from '~/components/chat/chatChromeVars'
 import { controlReset } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
+
+const ARTIFACT_CARD_BORDER_PX = 1
+const ARTIFACT_CARD_BODY_PAD = 'var(--space-3)'
 
 export const artifactCard = style({
   minWidth: 0,
   minHeight: 0,
-  border: '1px solid var(--border)',
+  border: `${ARTIFACT_CARD_BORDER_PX}px solid var(--border)`,
   borderRadius: 'var(--radius-medium)',
   background: 'var(--card)',
   overflow: 'clip',
@@ -75,11 +79,14 @@ export const artifactCardActions = style({
 })
 
 export const artifactCardBody = style({
-  padding: 'var(--space-3)',
+  padding: ARTIFACT_CARD_BODY_PAD,
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-2)',
   minWidth: 0,
+  vars: {
+    [TOC_RIGHT_OFFSET_VAR]: `max(0px, calc(var(${CHAT_RAIL_WIDTH_VAR}, 0px) - var(${CHAT_PAD_RIGHT_VAR}, 0px) - ${ARTIFACT_CARD_BODY_PAD} - ${ARTIFACT_CARD_BORDER_PX}px))`,
+  },
 })
 
 export const artifactCardStatus = style({

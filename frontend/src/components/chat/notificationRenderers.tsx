@@ -260,10 +260,7 @@ function renderNotificationBlockElements(
             />
             {`${block.label || 'Subagent'} ${verb}`}
           </div>
-          <MarkdownTocHost
-            context={context}
-            rightOffset="0px"
-          >
+          <MarkdownTocHost context={context}>
             <MarkdownText text={block.text} context={withBlockKeyScope(context, `notif:${i}:`)} />
           </MarkdownTocHost>
         </div>,

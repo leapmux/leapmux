@@ -60,6 +60,17 @@ describe('estimateTocPanelHeightPx', () => {
     expect(estimateTocPanelHeightPx(200, { maxPanelHeightPx: 360, coarsePointer: false })).toBe(360)
     expect(estimateTocPanelHeightPx(200, { maxPanelHeightPx: 180, coarsePointer: true })).toBe(180)
   })
+
+  it('scales estimated panel height with document root font-size and falls back to 16px on invalid values', () => {
+    const baseline = estimateTocPanelHeightPx(3, { maxPanelHeightPx: 360, coarsePointer: false, rootFontSizePx: 16 })
+    expect(baseline).toBe(TOC_CHROME_HEIGHT_PX + 3 * TOC_ROW_HEIGHT_PX + 2 * TOC_ROW_GAP_PX)
+    expect(estimateTocPanelHeightPx(3, { maxPanelHeightPx: 360, coarsePointer: false, rootFontSizePx: 0 })).toBe(baseline)
+    expect(estimateTocPanelHeightPx(3, { maxPanelHeightPx: 360, coarsePointer: false, rootFontSizePx: Number.NaN })).toBe(baseline)
+
+    const scaled = estimateTocPanelHeightPx(3, { maxPanelHeightPx: 360, coarsePointer: false, rootFontSizePx: 24 })
+    expect(scaled).toBeGreaterThan(150)
+    expect(scaled).toBeLessThanOrEqual(360)
+  })
 })
 
 describe('shouldShowMarkdownToc', () => {

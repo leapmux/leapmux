@@ -1,10 +1,9 @@
 import {
-  clearMarkdownDocumentAttribute,
+  activateMarkdownAnchorTarget,
+  findScrollContainerAncestor,
+  isHiddenByClosedDetails,
   MARKDOWN_ANCHOR_ATTRIBUTE,
-  MARKDOWN_ANCHOR_TARGET_ATTRIBUTE,
   MARKDOWN_DOCUMENT_ATTRIBUTE,
-  MARKDOWN_LINE_SELECTED_ATTRIBUTE,
-  scrollElementIntoViewWithClearance,
 } from '~/lib/linkFragments'
 import { LOCAL_IMAGE_ERROR_CLASS } from '~/lib/localLinks'
 import { BLOCKED_IMAGE_CHIP_CLASS } from '~/lib/rehypeBlockRemoteImages'
@@ -65,21 +64,48 @@ export function normalizeHeadingDepths(levels: readonly number[]): number[] {
   return levels.map(level => Math.min(TOC_MAX_DEPTH, Math.max(0, level - minLevel)))
 }
 
+const DEFAULT_ROOT_FONT_SIZE_PX = 16
+const TOC_ITEM_TEXT_REM = 0.8125
+const TOC_ITEM_LINE_HEIGHT = 1.3
+const TOC_ITEM_PADDING_Y_PX = 6
+const TOC_HEADER_TEXT_REM = 0.75
+const TOC_HEADER_BASE_HEIGHT_PX = 26
+const TOC_PANEL_FIXED_CHROME_PX = 8
+
 /**
  * Estimate the rendered height of the expanded table of contents panel from
- * CSS-coupled layout constants so minimized panels can still evaluate the
- * document-height suppression threshold deterministically.
+ * CSS-coupled layout constants (scaled for the document root `font-size` when
+ * browser text zoom enlarges `rem` tokens) so minimized panels evaluate the
+ * document-height suppression threshold deterministically without flicker.
  */
 export function estimateTocPanelHeightPx(
   headingCount: number,
-  options: { maxPanelHeightPx: number, coarsePointer: boolean },
+  options: {
+    maxPanelHeightPx: number
+    coarsePointer: boolean
+    rootFontSizePx?: number | undefined
+  },
 ): number {
   if (headingCount <= 0 || options.maxPanelHeightPx <= 0)
     return 0
-  const rowHeight = options.coarsePointer
+  const rootFontSize = options.rootFontSizePx !== undefined
+    && Number.isFinite(options.rootFontSizePx)
+    && options.rootFontSizePx > 0
+    ? options.rootFontSizePx
+    : DEFAULT_ROOT_FONT_SIZE_PX
+  const baseRowHeight = options.coarsePointer
     ? TOC_COARSE_ROW_HEIGHT_PX
     : TOC_ROW_HEIGHT_PX
-  const contentHeight = TOC_CHROME_HEIGHT_PX
+  const rowHeight = Math.max(
+    baseRowHeight,
+    Math.ceil(rootFontSize * TOC_ITEM_TEXT_REM * TOC_ITEM_LINE_HEIGHT + TOC_ITEM_PADDING_Y_PX),
+  )
+  const headerHeight = Math.max(
+    TOC_HEADER_BASE_HEIGHT_PX,
+    Math.ceil(rootFontSize * TOC_HEADER_TEXT_REM * TOC_ITEM_LINE_HEIGHT + TOC_ITEM_PADDING_Y_PX),
+  )
+  const chromeHeight = Math.ceil(rootFontSize) + TOC_PANEL_FIXED_CHROME_PX + headerHeight
+  const contentHeight = chromeHeight
     + headingCount * rowHeight
     + Math.max(0, headingCount - 1) * TOC_ROW_GAP_PX
   return Math.min(options.maxPanelHeightPx, contentHeight)
@@ -232,19 +258,8 @@ export function extractHeadingLabel(el: HTMLElement): string {
  * element's direct `<summary>`) or has no rendered layout box.
  */
 export function measureVisibleHeadingRect(el: HTMLElement): DOMRect | null {
-  let prev: Element = el
-  let current: Element | null = el.parentElement
-  while (current !== null) {
-    if (
-      current.tagName === 'DETAILS'
-      && !(prev.tagName === 'SUMMARY' && prev.parentElement === current)
-    ) {
-      if (!(current as HTMLDetailsElement).open)
-        return null
-    }
-    prev = current
-    current = current.parentElement
-  }
+  if (isHiddenByClosedDetails(el))
+    return null
   if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0)
     return null
   const rect = el.getBoundingClientRect()
@@ -334,37 +349,10 @@ export function readScrollViewportRect(scroll: HTMLElement): { top: number, bott
   return { top: rect.top, bottom: rect.bottom }
 }
 
-function nextAncestorElement(el: HTMLElement): HTMLElement | null {
-  if (el.parentElement)
-    return el.parentElement
-  const root = el.getRootNode()
-  if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot && root.host instanceof HTMLElement)
-    return root.host
-  return null
-}
-
-/**
- * Find the nearest vertically scrollable ancestor of `el`, preferring an
- * ancestor that actually overflows vertically (`scrollHeight > clientHeight + 1`)
- * so non-overflowing `overflow-x: auto` wrappers do not shadow an outer vertical
- * scroller. Skips `overflow-y: clip` boxes and falls back to the nearest
- * potential vertical scroller, then `document.scrollingElement`.
- */
 export function findScrollContainerForToc(el: HTMLElement): HTMLElement | null {
-  let firstPotential: HTMLElement | null = null
-  let current: HTMLElement | null = nextAncestorElement(el)
-  while (current !== null) {
-    const overflowY = getComputedStyle(current).overflowY
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-      if (current.scrollHeight > current.clientHeight + 1)
-        return current
-      if (firstPotential === null)
-        firstPotential = current
-    }
-    current = nextAncestorElement(current)
-  }
-  if (firstPotential !== null)
-    return firstPotential
+  const ancestor = findScrollContainerAncestor(el)
+  if (ancestor !== null)
+    return ancestor
   const scrolling = el.ownerDocument?.scrollingElement
   return scrolling instanceof HTMLElement
     ? scrolling
@@ -394,11 +382,11 @@ export function jumpToMarkdownHeading(
   const targets: Array<Element | null> = docs.length > 0
     ? docs
     : [heading.element.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? container]
-  for (const target of targets) {
-    clearMarkdownDocumentAttribute(target, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-    clearMarkdownDocumentAttribute(target, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
-  }
-  heading.element.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
-  options?.onAnchorJump?.(heading.anchor)
-  scrollElementIntoViewWithClearance(heading.element, options?.clearancePx ?? 0)
+  activateMarkdownAnchorTarget(heading.element, {
+    docRoots: targets,
+    clearancePx: options?.clearancePx,
+    beforeScroll: options?.onAnchorJump
+      ? () => options.onAnchorJump?.(heading.anchor)
+      : undefined,
+  })
 }

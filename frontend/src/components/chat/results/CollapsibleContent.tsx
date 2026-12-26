@@ -7,7 +7,6 @@ import { cachedInnerHtml } from '~/lib/htmlFragmentCache'
 import { renderAnsi } from '~/lib/renderAnsi'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { MarkdownText } from '../MarkdownText'
-import { CHAT_ROW_TOC_RIGHT_OFFSET } from '../markdownToc/MarkdownToc.css'
 import { MarkdownTocHost } from '../markdownToc/MarkdownTocHost'
 import { getCachedRenderValueForString, setCachedRenderValueForString } from '../messageRenderCache'
 import { shouldPauseSyntaxHighlighting } from '../renderContext'
@@ -79,7 +78,6 @@ export function CollapsibleContent(props: CollapsibleContentProps): JSX.Element 
         <MarkdownTocHost
           context={props.context}
           disabled={props.isCollapsed}
-          rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
         >
           <MarkdownText
             text={props.text}

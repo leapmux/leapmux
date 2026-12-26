@@ -3,6 +3,7 @@ import type { FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/
 import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubElementBox } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '~/components/chat/safeTextDisplay'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -343,15 +344,10 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
       const scrollPane = view.container.querySelector<HTMLElement>(`.${markdownContainer}`)!
       const contentWrapper = scrollPane.firstElementChild as HTMLElement
 
-      Object.defineProperty(topBar, 'offsetHeight', { value: 88, configurable: true })
-      topBar.getBoundingClientRect = () => new DOMRect(0, 8, 400, 88)
-      Object.defineProperty(scrollPane, 'clientWidth', { value: 900, configurable: true })
-      Object.defineProperty(scrollPane, 'clientHeight', { value: 600, configurable: true })
-      Object.defineProperty(scrollPane, 'scrollHeight', { value: 1400, configurable: true })
+      stubElementBox(topBar, { width: 400, height: 88, top: 8 })
       scrollPane.style.overflowY = 'auto'
-      scrollPane.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
-      Object.defineProperty(contentWrapper, 'offsetHeight', { value: 1400, configurable: true })
-      contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
+      stubElementBox(scrollPane, { width: 900, height: 600, scrollHeight: 1400 })
+      stubElementBox(contentWrapper, { width: 900, height: 1400 })
 
       vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
         overflowY: el === scrollPane ? 'auto' : 'visible',
@@ -378,28 +374,42 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
     }
   })
 
-  it('does not attach a floatingTopBar ResizeObserver for non-Markdown file viewers', async () => {
+  it('publishes wrapped floatingTopBar clearance as --file-viewer-top-clearance and forwards it to non-Markdown viewers', async () => {
     const originalResizeObserver = globalThis.ResizeObserver
-    const observed: Element[] = []
-    globalThis.ResizeObserver = class {
-      observe = (el: Element) => {
-        observed.push(el)
-      }
-
-      unobserve = vi.fn()
-      disconnect = vi.fn()
-    } as unknown as typeof ResizeObserver
-    readFileImpl.mockResolvedValueOnce(textResp('export const answer = 42\n'))
+    installControllableResizeObserver()
+    const lines = Array.from({ length: 40 }, (_, i) => `export const line${i + 1} = ${i + 1}`).join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(lines))
+    const [target, setTarget] = createSignal<FileNavigationTarget | undefined>(undefined)
     try {
       const view = render(() => (
         <FileViewer
           workerId="w1"
           filePath="/repo/plain.ts"
+          navigationTarget={target()}
         />
       ))
       await settleWorkerReplies()
+      const root = view.container.firstElementChild as HTMLElement
       const topBar = view.getByTestId('file-viewer-top-bar')
-      expect(observed).not.toContain(topBar)
+      stubElementBox(topBar, { width: 400, height: 88, top: 8 })
+      await triggerResizeObserverFor(topBar)
+
+      expect(root.style.getPropertyValue('--file-viewer-top-clearance')).toBe('104px')
+
+      const scrollPane = view.container.querySelector<HTMLElement>('[class*="textViewContainer"]')!
+      scrollPane.style.overflowY = 'auto'
+      stubElementBox(scrollPane, { width: 600, height: 400, scrollHeight: 1600 })
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === scrollPane ? 'auto' : 'visible',
+      }) as CSSStyleDeclaration)
+      const line20 = queryComposed(view.container, '[data-line-num="20"]') as HTMLElement | null
+      expect(line20).not.toBeNull()
+      line20!.getBoundingClientRect = () => new DOMRect(0, 504, 400, 20)
+
+      setTarget({ lineRange: { startLine: 20, endLine: 20 }, nonce: 1 })
+      await waitFor(() => {
+        expect(scrollPane.scrollTop).toBe(400)
+      })
       view.unmount()
     }
     finally {

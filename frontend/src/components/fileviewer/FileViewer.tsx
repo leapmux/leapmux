@@ -828,7 +828,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const [topBarClearancePx, setTopBarClearancePx] = createSignal<number>(floatingToolbarClearancePx)
   const topBarClearanceGapPx = floatingToolbarClearancePx - DESIGN_TOKENS.richCard.floatingToolbarButtonPx
   createEffect(() => {
-    if (!isWorkingMode() || viewMode() !== 'markdown') {
+    if (!hasTopChrome()) {
       setTopBarClearancePx(floatingToolbarClearancePx)
       return
     }
@@ -853,7 +853,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   })
 
   return (
-    <div class={styles.container}>
+    <div
+      class={styles.container}
+      style={{ '--file-viewer-top-clearance': `${topBarClearancePx()}px` }}
+    >
       <Show when={hasTopChrome()}>
         <div
           class={styles.floatingTopBar}
@@ -1008,7 +1011,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                 {version => (
                   <Show
                     when={isHtmlExt(ext())}
-                    fallback={<TextFileView position={position} viewerReadiness={viewerReadiness} content={version().bytes} filePath={filePathValue()} totalSize={version().bytes.length} visible={props.visible !== false} selectionDestination={props.selectionDestination} />}
+                    fallback={(
+                      <TextFileView
+                        position={position}
+                        viewerReadiness={viewerReadiness}
+                        content={version().bytes}
+                        filePath={filePathValue()}
+                        totalSize={version().bytes.length}
+                        visible={props.visible !== false}
+                        scrollClearancePx={topBarClearancePx()}
+                        selectionDestination={props.selectionDestination}
+                      />
+                    )}
                   >
                     <Show when={version()} keyed>
                       {selected => (
@@ -1024,6 +1038,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                           onModeChange={setHtmlMode}
                           onOpenInOfflineBrowserTab={openHtmlOffline()}
                           readiness={viewerReadiness}
+                          topClearancePx={topBarClearancePx()}
                           selectionDestination={props.selectionDestination}
                         />
                       )}
@@ -1094,6 +1109,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                       totalSize={totalSize()}
                       visible={props.visible !== false}
                       isTruncated={isTruncated()}
+                      scrollClearancePx={topBarClearancePx()}
                       navigationTarget={pendingNavigationTarget()}
                       onNavigationConsumed={handleNavigationConsumed}
                       selectionDestination={props.selectionDestination}
@@ -1114,6 +1130,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                         onOpenInOfflineBrowserTab={openHtmlOffline()}
                         readiness={viewerReadiness}
                         isTruncated={isTruncated()}
+                        topClearancePx={topBarClearancePx()}
                         navigationTarget={pendingNavigationTarget()}
                         onNavigationConsumed={handleNavigationConsumed}
                         selectionDestination={props.selectionDestination}
@@ -1167,7 +1184,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                   content={content()!}
                   totalSize={totalSize()}
                   topOffset={hasTopChrome()
-                    ? floatingToolbarClearancePx
+                    ? topBarClearancePx()
                     : 0}
                 />
               </Show>

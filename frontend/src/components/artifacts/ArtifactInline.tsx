@@ -14,7 +14,6 @@ import Image from 'lucide-solid/icons/image'
 import Layers from 'lucide-solid/icons/layers'
 import Table from 'lucide-solid/icons/table'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
-import { INLINE_ARTIFACT_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
 import { useRequestReadiness } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
@@ -364,10 +363,7 @@ export function ArtifactInline(props: {
                 />
               )}
             >
-              <MarkdownTocHost
-                disabled={props.measure === true}
-                rightOffset={INLINE_ARTIFACT_TOC_RIGHT_OFFSET}
-              >
+              <MarkdownTocHost disabled={props.measure === true}>
                 <ArtifactDocument
                   workerId={props.context?.workerId ?? ''}
                   body={loaded}

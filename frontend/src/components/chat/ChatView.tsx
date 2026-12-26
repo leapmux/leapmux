@@ -59,6 +59,7 @@ import { ChatScrollRail } from './ChatScrollRail'
 import { createDelayedSet, createFlingSkeletonRegistry, createLingerSet } from './chatSkeletonCrossfade'
 import * as styles from './ChatView.css'
 import { computeOverscanPx, createViewportSizeObserver, measureSpaceToken } from './chatViewportGeometry'
+import { TocLayoutShiftProvider } from './markdownToc/tocLayoutShiftContext'
 import { MessageBubble } from './MessageBubble'
 import { MessageContextMenuHostProvider } from './MessageContextMenuHost'
 import { createMessageRenderCacheStore } from './messageRenderCache'
@@ -784,6 +785,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     // the top of the loaded rows, and a placement on its first row shows no inset above it.
     listStartsAtLoadedTop: () => admission.range().start === 0,
   })
+
+  const tocLayoutShiftVersion = createMemo<number>((version) => {
+    void virt.geometryVersion()
+    void virt.layoutShift()
+    return version + 1
+  }, 0)
 
   // Reload warm-start: hydrate persisted measured heights (keyed by height-
   // key digest, so content/width changes self-invalidate) and keep the
@@ -1788,99 +1795,100 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                     rows stay mounted while the reader scrolls far from them (see
                     visibleSlice), which puts new rows in front of them.
                   */}
-                      <StableFor each={visibleSlice()}>
-                        {(entry) => {
-                          const { message, parsedSpanLines, rowId } = entry
-                          // Offset is resolved by the row's own id, not by
-                          // range().start + localIndex(): the id is the stable,
-                          // unique key into the offset map, so it cannot disagree with
-                          // the slice bounds during a scroll/measure flush.
-                          const top = () => virt.offsetOfId(rowId) ?? 0
-                          // Fling skeleton: a MEASURED row entering the window
-                          // during a FAST user scroll mounts as line placeholders at
-                          // its known height instead of paying full bubble
-                          // construction on the scroll-critical path, then upgrades
-                          // in place (skeleton -> crossfade -> real) once the scroll
-                          // settles. While the skeleton shows, the row carries that
-                          // height itself, and the skeleton fills it, so the border of
-                          // a band row lies inside the height (see ChatRowSkeleton).
-                          // The row sizes to its content again when it upgrades.
-                          // The per-row phase machine lives in
-                          // createRowUpgradePhase (see rowSkeletonUpgradeOverlay for
-                          // the crossfade copy). trackRow also registers this row's phase
-                          // in flingSkeletons.skeletonIds so the gap-bridge overlay hides
-                          // this row's bridge while the skeleton shows.
-                          const upgradePhase = flingSkeletons.trackRow(rowId)
-                          // This copy's asynchronous bodies (Markdown, an edit diff)
-                          // report here while their worker result is pending. The row
-                          // stays hidden meanwhile (see rowLoading). A fling skeleton
-                          // reports here too, as replacing its content, which keeps the
-                          // row visible until the bubble upgrades. attachRow takes the
-                          // same scope: the measurer reads nothing from the copy while
-                          // it is pending or replacing, and measures it again once it
-                          // is measurable.
-                          const readiness = rowReadiness.trackRow(rowId)
-                          // A fling skeleton stands in for the bubble until the row
-                          // upgrades, and draws the height that the virtualizer holds
-                          // for the row. A read of it would confirm that height under a
-                          // key that the bubble may not fit (the key can change
-                          // mid-fling), so the skeleton counts as content that the
-                          // bubble replaces.
-                          useReplacingReadiness(() => ({ readiness }), () => upgradePhase() === 'skeleton')
+                      <TocLayoutShiftProvider version={tocLayoutShiftVersion}>
+                        <StableFor each={visibleSlice()}>
+                          {(entry) => {
+                            const { message, parsedSpanLines, rowId } = entry
+                            // Offset is resolved by the row's own id, not by
+                            // range().start + localIndex(): the id is the stable,
+                            // unique key into the offset map, so it cannot disagree with
+                            // the slice bounds during a scroll/measure flush.
+                            const top = () => virt.offsetOfId(rowId) ?? 0
+                            // Fling skeleton: a MEASURED row entering the window
+                            // during a FAST user scroll mounts as line placeholders at
+                            // its known height instead of paying full bubble
+                            // construction on the scroll-critical path, then upgrades
+                            // in place (skeleton -> crossfade -> real) once the scroll
+                            // settles. While the skeleton shows, the row carries that
+                            // height itself, and the skeleton fills it, so the border of
+                            // a band row lies inside the height (see ChatRowSkeleton).
+                            // The row sizes to its content again when it upgrades.
+                            // The per-row phase machine lives in
+                            // createRowUpgradePhase (see rowSkeletonUpgradeOverlay for
+                            // the crossfade copy). trackRow also registers this row's phase
+                            // in flingSkeletons.skeletonIds so the gap-bridge overlay hides
+                            // this row's bridge while the skeleton shows.
+                            const upgradePhase = flingSkeletons.trackRow(rowId)
+                            // This copy's asynchronous bodies (Markdown, an edit diff)
+                            // report here while their worker result is pending. The row
+                            // stays hidden meanwhile (see rowLoading). A fling skeleton
+                            // reports here too, as replacing its content, which keeps the
+                            // row visible until the bubble upgrades. attachRow takes the
+                            // same scope: the measurer reads nothing from the copy while
+                            // it is pending or replacing, and measures it again once it
+                            // is measurable.
+                            const readiness = rowReadiness.trackRow(rowId)
+                            // A fling skeleton stands in for the bubble until the row
+                            // upgrades, and draws the height that the virtualizer holds
+                            // for the row. A read of it would confirm that height under a
+                            // key that the bubble may not fit (the key can change
+                            // mid-fling), so the skeleton counts as content that the
+                            // bubble replaces.
+                            useReplacingReadiness(() => ({ readiness }), () => upgradePhase() === 'skeleton')
 
-                          // An assistant message / thought paints a full-bleed band
-                          // BEHIND the row: the band is the row's own background and
-                          // border, so paint containment can't clip it and the span
-                          // rails and toolbar sit on top of the gray. Read once --
-                          // reclassifying a row replaces its entry, which remounts
-                          // this row. data-band is the e2e hook, because every style
-                          // class is a hashed name.
-                          const chrome = messageRowChrome(styles.virtualRow, entry.category.kind, message.source)
+                            // An assistant message / thought paints a full-bleed band
+                            // BEHIND the row: the band is the row's own background and
+                            // border, so paint containment can't clip it and the span
+                            // rails and toolbar sit on top of the gray. Read once --
+                            // reclassifying a row replaces its entry, which remounts
+                            // this row. data-band is the e2e hook, because every style
+                            // class is a hashed name.
+                            const chrome = messageRowChrome(styles.virtualRow, entry.category.kind, message.source)
 
-                          return (
-                            <div
-                              class={chrome.class}
-                              data-band={chrome.band}
-                              data-chat-row-id={rowId}
-                              style={{
-                                transform: `translateY(${top()}px)`,
-                                // Absolute rows do not reserve flow height for
-                                // siblings — see rowHiddenPendingReveal for why a
-                                // row whose content is pending stays invisible.
-                                visibility: rowHiddenPendingReveal(rowId)
-                                  ? 'hidden'
-                                  : undefined,
-                                opacity: rowHiddenPendingReveal(rowId)
-                                  ? '0'
-                                  : '1',
-                                height: upgradePhase() === 'skeleton'
-                                  ? `${virt.heightOfId(rowId)}px`
-                                  : undefined,
-                              }}
-                              // A pending row draws no message of its own, so its element
-                              // carries no sequence: a reader that finds a row element by
-                              // its sequence finds the request row. Its list item shares
-                              // the request's sequence (see chatPendingRows).
-                              data-seq={entry.pending
-                                ? undefined
-                                : message.seq.toString()}
-                              ref={(el) => {
-                                virt.attachRow(rowId, el, readiness)
-                                onCleanup(() => virt.detachRow(el))
-                              }}
-                            >
-                              <Show
-                                when={upgradePhase() !== 'skeleton'}
-                                fallback={<ChatRowSkeleton seed={rowId} />}
+                            return (
+                              <div
+                                class={chrome.class}
+                                data-band={chrome.band}
+                                data-chat-row-id={rowId}
+                                style={{
+                                  transform: `translateY(${top()}px)`,
+                                  // Absolute rows do not reserve flow height for
+                                  // siblings — see rowHiddenPendingReveal for why a
+                                  // row whose content is pending stays invisible.
+                                  visibility: rowHiddenPendingReveal(rowId)
+                                    ? 'hidden'
+                                    : undefined,
+                                  opacity: rowHiddenPendingReveal(rowId)
+                                    ? '0'
+                                    : '1',
+                                  height: upgradePhase() === 'skeleton'
+                                    ? `${virt.heightOfId(rowId)}px`
+                                    : undefined,
+                                }}
+                                // A pending row draws no message of its own, so its element
+                                // carries no sequence: a reader that finds a row element by
+                                // its sequence finds the request row. Its list item shares
+                                // the request's sequence (see chatPendingRows).
+                                data-seq={entry.pending
+                                  ? undefined
+                                  : message.seq.toString()}
+                                ref={(el) => {
+                                  virt.attachRow(rowId, el, readiness)
+                                  onCleanup(() => virt.detachRow(el))
+                                }}
                               >
-                                {(() => {
+                                <Show
+                                  when={upgradePhase() !== 'skeleton'}
+                                  fallback={<ChatRowSkeleton seed={rowId} />}
+                                >
+                                  {(() => {
                                   // Constructed lazily: while the skeleton shows,
                                   // the bubble (markdown, tokens, toolbars) is
                                   // never built for this row.
-                                  const bubble = renderMessageBubble(entry, readiness)
-                                  return (
-                                    <>
-                                      {/*
+                                    const bubble = renderMessageBubble(entry, readiness)
+                                    return (
+                                      <>
+                                        {/*
                                     data-span-columns carries how many rails
                                     this row draws (0 when it draws none, e.g. a
                                     subagent spawn with nothing else open). Every
@@ -1888,7 +1896,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                     name, so an e2e spec has no other stable way
                                     to read the rail count of one row.
                                   */}
-                                      {/*
+                                        {/*
                                     Both arms publish ROW_BLEED_LEFT_VAR: how far
                                     the panel's left edge is from where this row's
                                     content starts. The rails push that start
@@ -1896,37 +1904,38 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                     bleeding child reads it instead of assuming
                                     the bare gutter.
                                   */}
-                                      <Show
-                                        when={parsedSpanLines.length > 0}
-                                        fallback={(
-                                          <div
-                                            data-span-columns={parsedSpanLines.length}
-                                            style={reservedRowContentColumnStyle(0)}
-                                          >
-                                            {bubble}
+                                        <Show
+                                          when={parsedSpanLines.length > 0}
+                                          fallback={(
+                                            <div
+                                              data-span-columns={parsedSpanLines.length}
+                                              style={reservedRowContentColumnStyle(0)}
+                                            >
+                                              {bubble}
+                                            </div>
+                                          )}
+                                        >
+                                          <div class={styles.railedRow} data-span-columns={parsedSpanLines.length}>
+                                            <SpanLines lines={parsedSpanLines} />
+                                            <div class={styles.railedRowContent} style={rowBleedLeftStyle(parsedSpanLines.length)}>
+                                              {bubble}
+                                            </div>
                                           </div>
-                                        )}
-                                      >
-                                        <div class={styles.railedRow} data-span-columns={parsedSpanLines.length}>
-                                          <SpanLines lines={parsedSpanLines} />
-                                          <div class={styles.railedRowContent} style={rowBleedLeftStyle(parsedSpanLines.length)}>
-                                            {bubble}
+                                        </Show>
+                                        <Show when={upgradePhase() === 'crossfade'}>
+                                          <div class={`${styles.rowSkeletonUpgradeOverlay} ${styles.rowSkeletonClosing}`}>
+                                            <ChatRowSkeleton seed={rowId} />
                                           </div>
-                                        </div>
-                                      </Show>
-                                      <Show when={upgradePhase() === 'crossfade'}>
-                                        <div class={`${styles.rowSkeletonUpgradeOverlay} ${styles.rowSkeletonClosing}`}>
-                                          <ChatRowSkeleton seed={rowId} />
-                                        </div>
-                                      </Show>
-                                    </>
-                                  )
-                                })()}
-                              </Show>
-                            </div>
-                          )
-                        }}
-                      </StableFor>
+                                        </Show>
+                                      </>
+                                    )
+                                  })()}
+                                </Show>
+                              </div>
+                            )
+                          }}
+                        </StableFor>
+                      </TocLayoutShiftProvider>
                     </div>
                   </div>
                   {/*

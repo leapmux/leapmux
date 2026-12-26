@@ -14,7 +14,9 @@ import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { MARKDOWN_ANCHOR_ATTRIBUTE } from '~/lib/linkFragments'
 import { pluralize } from '~/lib/plural'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { TOC_RIGHT_OFFSET_VAR } from '../chatChromeVars'
 import * as styles from './MarkdownToc.css'
+import { useTocLayoutShiftVersion } from './tocLayoutShiftContext'
 import {
   collectMarkdownHeadings,
   computeClampedTocOffsetPx,
@@ -28,10 +30,8 @@ import {
   shouldShowMarkdownToc,
   TOC_ACTIVE_SCROLL_OFFSET_PX,
   TOC_AUTO_EXPAND_MIN_WIDTH_PX,
-  TOC_COARSE_MIN_PANEL_HEIGHT_PX,
   TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX,
   TOC_MIN_HEADINGS,
-  TOC_MIN_PANEL_HEIGHT_PX,
   TOC_MINIMIZED_BUTTON_SIZE_PX,
   TOC_NARROW_AUTO_MINIMIZE_WIDTH_PX,
   TOC_PANEL_MAX_HEIGHT_PX,
@@ -54,6 +54,14 @@ export type MarkdownTocProps = {
   | { mode: 'viewer', initialTopPx?: never }
   | { mode: 'embedded', initialTopPx?: number | undefined }
 )
+
+function readRootFontSizePx(doc: Document): number {
+  const raw = doc.defaultView?.getComputedStyle(doc.documentElement).fontSize
+  if (!raw)
+    return 16
+  const parsed = Number.parseFloat(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 16
+}
 
 function readElementHeightPx(el: HTMLElement): number {
   if (el.offsetHeight > 0)
@@ -148,11 +156,13 @@ function scrollListItemIntoNearestView(listEl: HTMLElement, itemEl: HTMLElement)
  */
 export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
   const panelId = createUniqueId()
+  const layoutShiftVersion = useTocLayoutShiftVersion()
   const [headingStore, setHeadingStore] = createStore<{ items: MarkdownTocHeading[] }>({ items: [] })
   const [contentHeightPx, setContentHeightPx] = createSignal(0)
   const [viewportWidthPx, setViewportWidthPx] = createSignal(0)
   const [viewportHeightPx, setViewportHeightPx] = createSignal(0)
   const [measuredPanelHeightPx, setMeasuredPanelHeightPx] = createSignal(0)
+  const [rootFontSizePx, setRootFontSizePx] = createSignal(16)
   const [activeHeadingId, setActiveHeadingId] = createSignal<string | undefined>(undefined)
   const [coarsePointer, setCoarsePointer] = createSignal(false)
   const [localExpanded, setLocalExpanded] = createSignal(false)
@@ -174,14 +184,17 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     ? (props.initialTopPx ?? 0)
     : 0)
   const bottomClearancePx = () => props.bottomClearancePx ?? 12
-  const rightOffset = () => props.rightOffset ?? '0px'
   const anchorScrollClearancePx = () => props.anchorScrollClearancePx ?? 0
 
   const hasEnoughHeadings = createMemo(() => headingStore.items.length >= TOC_MIN_HEADINGS)
 
-  const minPanelHeightPx = () => (coarsePointer()
-    ? TOC_COARSE_MIN_PANEL_HEIGHT_PX
-    : TOC_MIN_PANEL_HEIGHT_PX)
+  const minPanelHeightPx = createMemo(() =>
+    estimateTocPanelHeightPx(1, {
+      maxPanelHeightPx: TOC_PANEL_MAX_HEIGHT_PX,
+      coarsePointer: coarsePointer(),
+      rootFontSizePx: rootFontSizePx(),
+    }),
+  )
 
   const maxPanelHeightPx = createMemo(() => {
     const vh = viewportHeightPx()
@@ -197,6 +210,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     estimateTocPanelHeightPx(headingStore.items.length, {
       maxPanelHeightPx: maxPanelHeightPx(),
       coarsePointer: coarsePointer(),
+      rootFontSizePx: rootFontSizePx(),
     }),
   )
 
@@ -409,6 +423,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
         setContentHeightPx(readElementHeightPx(content))
         setViewportWidthPx(readViewportWidthPx(viewport))
         setViewportHeightPx(readViewportHeightPx(viewport))
+        setRootFontSizePx(readRootFontSizePx(content.ownerDocument))
       })
     }
 
@@ -445,9 +460,8 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     })
   })
 
-  // Effect C: Active scroll and virtualizer-transform listeners. Runs only when
-  // the ToC is actually visible so off-threshold chat rows attach zero scroll
-  // or style-mutation listeners.
+  // Effect C: Active scroll listener. Runs only when the ToC is actually
+  // visible so off-threshold chat rows attach zero scroll listeners.
   createEffect(() => {
     if (props.disabled || !visible())
       return
@@ -459,49 +473,21 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     const mode = props.mode
     const clearancePx = anchorScrollClearancePx()
     let effectDisposed = false
-    let pendingTransformRefresh = false
 
-    const handleScrollOrTransform = () => {
+    const handleScroll = () => {
       if (effectDisposed || disposed)
         return
       updatePositionAndSpy(content, scroll, mode, clearancePx)
     }
 
-    let transformObserver: MutationObserver | undefined
-    if (mode === 'embedded' && typeof MutationObserver !== 'undefined') {
-      const chatRow = content.closest('[data-chat-row-id]')
-      if (chatRow) {
-        transformObserver = new MutationObserver(() => {
-          if (pendingTransformRefresh)
-            return
-          pendingTransformRefresh = true
-          queueMicrotask(() => {
-            pendingTransformRefresh = false
-            handleScrollOrTransform()
-          })
-        })
-        transformObserver.observe(chatRow, {
-          attributes: true,
-          attributeFilter: ['style'],
-        })
-        if (chatRow.parentElement) {
-          transformObserver.observe(chatRow.parentElement, {
-            attributes: true,
-            attributeFilter: ['style'],
-          })
-        }
-      }
-    }
-
     const scrollTarget: EventTarget = isDocumentScrollElement(scroll)
       ? window
       : scroll
-    scrollTarget.addEventListener('scroll', handleScrollOrTransform, { passive: true })
+    scrollTarget.addEventListener('scroll', handleScroll, { passive: true })
 
     onCleanup(() => {
       effectDisposed = true
-      transformObserver?.disconnect()
-      scrollTarget.removeEventListener('scroll', handleScrollOrTransform)
+      scrollTarget.removeEventListener('scroll', handleScroll)
     })
   })
 
@@ -527,16 +513,16 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     })
   })
 
-  // Effect E: Single reactive owner for clamped offset when anchor mounts or
-  // layout/size signals change (scroll and transform events call
-  // `updatePositionAndSpy` directly).
+  // Effect E: Single reactive owner for clamped offset when anchor mounts,
+  // layout/size signals change, or the enclosing scroll host reports a
+  // non-scroll layout shift via `TocLayoutShiftProvider`.
   createEffect(() => {
     if (props.disabled || props.mode !== 'embedded' || !visible())
       return
     const content = props.contentEl()
     const anchor = clampedAnchorEl()
     const scroll = resolvedScrollEl()
-    // Track reactive geometry inputs.
+    // Track reactive geometry and host layout-shift inputs.
     expanded()
     measuredPanelHeightPx()
     estimatedPanelHeightPx()
@@ -545,13 +531,14 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     initialTopPx()
     stickyTopPx()
     bottomClearancePx()
+    layoutShiftVersion?.()
     if (!content || !anchor || !scroll)
       return
     updateClampedPosition(content, scroll, 'embedded')
   })
 
   // Effect F: Refresh scroll-spy whenever the panel becomes visible & expanded
-  // or its headings/clearance change.
+  // or its headings, clearance, or embedded host layout shift change.
   createEffect(() => {
     if (props.disabled || !visible() || !expanded())
       return
@@ -560,6 +547,8 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     const items = headingStore.items
     // Track length so appends refresh active heading immediately.
     void items.length
+    if (props.mode === 'embedded')
+      layoutShiftVersion?.()
     const clearancePx = anchorScrollClearancePx()
     if (!content || !scroll)
       return
@@ -705,8 +694,10 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
             }}
             class={styles.pinnedAnchor}
             style={{
-              'top': `${stickyTopPx()}px`,
-              '--toc-right-offset': rightOffset(),
+              top: `${stickyTopPx()}px`,
+              ...(props.rightOffset !== undefined
+                ? { [TOC_RIGHT_OFFSET_VAR]: props.rightOffset }
+                : {}),
             }}
             data-selection-skip=""
             {...{ [LAYOUT_PIVOT_IGNORE_ATTRIBUTE]: '' }}
@@ -734,7 +725,9 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
           <div
             ref={bindElementSignal(setClampedAnchorEl)}
             class={styles.clampedAnchor}
-            style={{ '--toc-right-offset': rightOffset() }}
+            style={props.rightOffset !== undefined
+              ? { [TOC_RIGHT_OFFSET_VAR]: props.rightOffset }
+              : undefined}
             data-testid="markdown-toc"
             data-toc-state={expanded()
               ? 'expanded'

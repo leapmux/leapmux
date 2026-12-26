@@ -18,7 +18,6 @@ import { prettifyJson } from '~/lib/jsonFormat'
 import { inlineFlex } from '~/styles/shared.css'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
-import { CHAT_ROW_TOC_RIGHT_OFFSET, FLUSH_BUBBLE_TOC_RIGHT_OFFSET } from './markdownToc/MarkdownToc.css'
 import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
 import { MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
@@ -84,7 +83,6 @@ type ThinkingBubbleProps = {
   label: string
   stateKey: MessageUiKey
   context?: ExpandableMarkdownRenderContext
-  tocRightOffset?: string
 } & (
   | { text: string, renderBody?: never }
   | { text?: never, renderBody: () => JSX.Element }
@@ -125,10 +123,7 @@ export function ThinkingBubble(props: ThinkingBubbleProps): JSX.Element {
             when={props.renderBody}
             fallback={(
               <Show when={props.text !== undefined}>
-                <MarkdownTocHost
-                  context={props.context}
-                  rightOffset={props.tocRightOffset ?? CHAT_ROW_TOC_RIGHT_OFFSET}
-                >
+                <MarkdownTocHost context={props.context}>
                   <MarkdownText text={props.text!} context={props.context} />
                 </MarkdownTocHost>
               </Show>
@@ -166,7 +161,6 @@ export function PlanExecutionMessage(props: { text: string, context?: Expandable
       icon={PlaneTakeoff}
       label="Execute plan"
       stateKey={props.context?.expandUiKey ?? MESSAGE_UI_KEY.PLAN_EXECUTION}
-      tocRightOffset={FLUSH_BUBBLE_TOC_RIGHT_OFFSET}
       {...(props.context !== undefined
         ? { context: props.context }
         : {})}
@@ -242,10 +236,7 @@ export function UserContentMessage(props: {
         </div>
       </Show>
       <Show when={hasText()}>
-        <MarkdownTocHost
-          context={props.context}
-          rightOffset={FLUSH_BUBBLE_TOC_RIGHT_OFFSET}
-        >
+        <MarkdownTocHost context={props.context}>
           <Show
             when={pickSegments()}
             fallback={<MarkdownText text={props.text} context={props.context} />}

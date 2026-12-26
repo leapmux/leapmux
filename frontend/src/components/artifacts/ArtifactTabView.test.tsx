@@ -6,6 +6,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
+import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactAddressSchema,
@@ -28,7 +29,7 @@ import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/tes
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { animatedPng } from '~/test-support/imageBytes'
 import { createManualFrames } from '~/test-support/manualFrames'
-import { flushAnimationFrame, installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
+import { flushAnimationFrame, installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactLinkHash } from './artifactLinks'
@@ -2788,21 +2789,14 @@ describe('ArtifactTabView floating table of contents', () => {
       expect(docWrapper).not.toBeNull()
 
       // Short document suppresses ToC.
-      Object.defineProperty(body, 'clientWidth', { value: 900, configurable: true })
-      Object.defineProperty(body, 'clientHeight', { value: 600, configurable: true })
-      Object.defineProperty(body, 'scrollHeight', { value: 1400, configurable: true })
       body.style.overflowY = 'auto'
-      body.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
-      Object.defineProperty(docWrapper, 'offsetHeight', { value: 80, configurable: true })
-      docWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 80)
-      await triggerResizeObserverFor(docWrapper)
-      await triggerResizeObserverFor(body)
+      stubElementBox(body, { width: 900, height: 600, scrollHeight: 1400 })
+      await stubElementBoxAndResize(docWrapper, { width: 900, height: 80 })
+      await stubElementBoxAndResize(body, { width: 900, height: 600, scrollHeight: 1400 })
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
       // Tall Markdown preview shows expanded pinned ToC on wide pane.
-      Object.defineProperty(docWrapper, 'offsetHeight', { value: 1400, configurable: true })
-      docWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
-      await triggerResizeObserverFor(docWrapper)
+      await stubElementBoxAndResize(docWrapper, { width: 900, height: 1400 })
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
 
       // Clicking a ToC heading scrolls to it.
@@ -2825,9 +2819,7 @@ describe('ArtifactTabView floating table of contents', () => {
       await settleWorkerReplies()
       const remountedDocWrapper = body.querySelector<HTMLElement>(`.${artifactDocumentContent}`)!
       expect(remountedDocWrapper).not.toBeNull()
-      Object.defineProperty(remountedDocWrapper, 'offsetHeight', { value: 1400, configurable: true })
-      remountedDocWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
-      await triggerResizeObserverFor(remountedDocWrapper)
+      await stubElementBoxAndResize(remountedDocWrapper, { width: 900, height: 1400 })
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
 
       returnPendingForNextMd = true

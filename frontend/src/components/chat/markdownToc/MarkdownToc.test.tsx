@@ -3,7 +3,9 @@ import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
+import { stubElementBox as stubBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
+import { TocLayoutShiftProvider } from '~/components/chat/markdownToc/tocLayoutShiftContext'
 import { setMarkdownTocExpandedPreference } from '~/components/chat/markdownToc/tocPreference'
 import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { KEY_MARKDOWN_TOC_EXPANDED, localStorageGet } from '~/lib/browserStorage'
@@ -14,24 +16,7 @@ import {
 } from '~/lib/linkFragments'
 import {
   installControllableResizeObserver,
-  triggerResizeObserverFor,
 } from '~/test-support/resizeObserverStub'
-
-function stubBox(
-  el: HTMLElement,
-  opts: { width?: number, height?: number, top?: number, scrollHeight?: number },
-): void {
-  const width = opts.width ?? 600
-  const height = opts.height ?? 400
-  const top = opts.top ?? 0
-  Object.defineProperty(el, 'offsetHeight', { value: height, configurable: true })
-  Object.defineProperty(el, 'clientHeight', { value: height, configurable: true })
-  Object.defineProperty(el, 'clientWidth', { value: width, configurable: true })
-  if (opts.scrollHeight !== undefined)
-    Object.defineProperty(el, 'scrollHeight', { value: opts.scrollHeight, configurable: true })
-  el.getBoundingClientRect = () => new DOMRect(0, top, width, height)
-  el.getClientRects = () => [new DOMRect(0, top, width, height)] as unknown as DOMRectList
-}
 
 function makeHeadingsHtml(items: Array<{ level: number, anchor: string, text: string }>): string {
   return `<div ${MARKDOWN_DOCUMENT_ATTRIBUTE}="">${items.map(h => `<h${h.level} ${MARKDOWN_ANCHOR_ATTRIBUTE}="${h.anchor}">${h.text}</h${h.level}><p>Body text</p>`).join('')}</div>`
@@ -57,7 +42,8 @@ describe('MarkdownToc', () => {
     anchorScrollClearancePx?: number
     onAnchorJump?: (anchor: string) => void
     headings?: Array<{ level: number, anchor: string, text: string }>
-    chatRowWrap?: boolean
+    rootFontSizePx?: number
+    rightOffset?: string
   } = {}) {
     const scrollEl = document.createElement('div')
     scrollEl.style.overflowY = 'auto'
@@ -85,53 +71,49 @@ describe('MarkdownToc', () => {
       stubBox(h, { width: 400, height: 28, top: idx * 300 })
     })
 
-    let chatRowEl: HTMLDivElement | undefined
-    let virtualLayerEl: HTMLDivElement | undefined
-    if (options.chatRowWrap) {
-      virtualLayerEl = document.createElement('div')
-      chatRowEl = document.createElement('div')
-      chatRowEl.setAttribute('data-chat-row-id', 'row-1')
-      chatRowEl.appendChild(contentEl)
-      virtualLayerEl.appendChild(chatRowEl)
-      scrollEl.appendChild(virtualLayerEl)
-    }
-    else {
-      scrollEl.appendChild(contentEl)
-    }
+    scrollEl.appendChild(contentEl)
 
     vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
       overflowY: el === scrollEl ? 'auto' : 'visible',
+      fontSize: el === document.documentElement
+        ? `${options.rootFontSizePx ?? 16}px`
+        : '16px',
     }) as CSSStyleDeclaration)
 
     document.body.appendChild(scrollEl)
 
     const [disabled, setDisabled] = createSignal(options.disabled ?? false)
+    const [layoutShiftVersion, setLayoutShiftVersion] = createSignal(0)
     const mode = options.mode ?? 'viewer'
     const mounted = render(() => (
-      mode === 'embedded'
-        ? (
-            <MarkdownToc
-              mode="embedded"
-              contentEl={() => contentEl}
-              scrollEl={() => scrollEl}
-              disabled={disabled()}
-              stickyTopPx={options.stickyTopPx}
-              initialTopPx={options.initialTopPx}
-              anchorScrollClearancePx={options.anchorScrollClearancePx}
-              onAnchorJump={options.onAnchorJump}
-            />
-          )
-        : (
-            <MarkdownToc
-              mode="viewer"
-              contentEl={() => contentEl}
-              scrollEl={() => scrollEl}
-              disabled={disabled()}
-              stickyTopPx={options.stickyTopPx}
-              anchorScrollClearancePx={options.anchorScrollClearancePx}
-              onAnchorJump={options.onAnchorJump}
-            />
-          )
+      <TocLayoutShiftProvider version={layoutShiftVersion}>
+        {mode === 'embedded'
+          ? (
+              <MarkdownToc
+                mode="embedded"
+                contentEl={() => contentEl}
+                scrollEl={() => scrollEl}
+                disabled={disabled()}
+                stickyTopPx={options.stickyTopPx}
+                initialTopPx={options.initialTopPx}
+                rightOffset={options.rightOffset}
+                anchorScrollClearancePx={options.anchorScrollClearancePx}
+                onAnchorJump={options.onAnchorJump}
+              />
+            )
+          : (
+              <MarkdownToc
+                mode="viewer"
+                contentEl={() => contentEl}
+                scrollEl={() => scrollEl}
+                disabled={disabled()}
+                stickyTopPx={options.stickyTopPx}
+                rightOffset={options.rightOffset}
+                anchorScrollClearancePx={options.anchorScrollClearancePx}
+                onAnchorJump={options.onAnchorJump}
+              />
+            )}
+      </TocLayoutShiftProvider>
     ), { container: scrollEl })
 
     return {
@@ -139,9 +121,8 @@ describe('MarkdownToc', () => {
       scrollEl,
       contentEl,
       headingEls,
-      chatRowEl,
-      virtualLayerEl,
       setDisabled,
+      bumpLayoutShift: () => setLayoutShiftVersion(v => v + 1),
       cleanup: () => {
         mounted.unmount()
         scrollEl.remove()
@@ -321,24 +302,27 @@ describe('MarkdownToc', () => {
     narrow.cleanup()
   })
 
-  it('prevents expand flicker via min(estimated, measured), tracks dynamic heading appends, and updates clamped translate3d on scroll and row transform mutations', async () => {
+  it('prevents expand flicker using estimated visibility height, scales suppression with root font-size, tracks dynamic heading appends, and updates clamped translate3d on scroll and host layout shifts', async () => {
     installControllableResizeObserver()
 
     // 1. Measured panel height slightly above estimate (136 > 132) does not hide a panel whose contentHeight is 135.
     const flicker = setupHarness({ mode: 'viewer', viewportWidth: 900, contentHeight: 135 })
     const panel = flicker.getByTestId('markdown-toc-panel')
-    stubBox(panel, { width: 224, height: 136 })
-    await triggerResizeObserverFor(panel)
+    await stubElementBoxAndResize(panel, { width: 224, height: 136 })
     expect(flicker.queryByTestId('markdown-toc')).not.toBeNull()
     expect(flicker.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
     flicker.cleanup()
+
+    // 1b. Large browser root font-size (24px) scales the height estimate and suppresses a borderline 145px host.
+    const scaled = setupHarness({ mode: 'viewer', viewportWidth: 900, contentHeight: 145, rootFontSizePx: 24 })
+    expect(scaled.queryByTestId('markdown-toc')).toBeNull()
+    scaled.cleanup()
 
     // 2. Streaming append from 1 heading to 3 headings transitions ToC from suppressed to visible.
     const streaming = setupHarness({
       mode: 'embedded',
       contentHeight: 1000,
       headings: [{ level: 1, anchor: 'one', text: 'One' }],
-      chatRowWrap: true,
       initialTopPx: 28,
       stickyTopPx: 8,
     })
@@ -364,12 +348,11 @@ describe('MarkdownToc', () => {
     streaming.scrollEl.dispatchEvent(new Event('scroll'))
     expect(clampedAnchor.style.transform).toBe('translate3d(0, 208px, 0)')
 
-    // Virtualizer transform style mutation on [data-chat-row-id] recomputes translate3d without a scroll event.
+    // Host layout-shift signal via TocLayoutShiftProvider recomputes translate3d without a scroll event.
+    expect(clampedAnchor.style.getPropertyValue('--toc-right-offset')).toBe('')
     stubBox(streaming.contentEl, { width: 900, height: 1000, top: -350 })
-    streaming.chatRowEl!.style.transform = 'translateY(1400px)'
-    await waitFor(() => {
-      expect(clampedAnchor.style.transform).toBe('translate3d(0, 358px, 0)')
-    })
+    streaming.bumpLayoutShift()
+    expect(clampedAnchor.style.transform).toBe('translate3d(0, 358px, 0)')
     streaming.cleanup()
   })
 
@@ -501,10 +484,8 @@ describe('MarkdownToc', () => {
     // 2. SCAN-6: Clicking Minimize on a visible expanded ToC must not hide the entire ToC.
     const minimizeStable = setupHarness({ mode: 'viewer', viewportWidth: 900, contentHeight: 135 })
     const expandedPanel = minimizeStable.getByTestId('markdown-toc-panel')
-    stubBox(expandedPanel, { width: 224, height: 126 })
-    await triggerResizeObserverFor(expandedPanel)
-    stubBox(minimizeStable.contentEl, { width: 900, height: 130 })
-    await triggerResizeObserverFor(minimizeStable.contentEl)
+    await stubElementBoxAndResize(expandedPanel, { width: 224, height: 126 })
+    await stubElementBoxAndResize(minimizeStable.contentEl, { width: 900, height: 130 })
     if (minimizeStable.queryByTestId('markdown-toc') !== null) {
       fireEvent.click(minimizeStable.getByTestId('markdown-toc-minimize'))
       expect(minimizeStable.queryByTestId('markdown-toc')).not.toBeNull()
@@ -628,8 +609,7 @@ describe('MarkdownToc', () => {
 
     try {
       const hostEl = hostMounted.container.firstElementChild as HTMLElement
-      stubBox(hostEl, { width: 900, height: 1200, top: 0 })
-      await triggerResizeObserverFor(hostEl)
+      await stubElementBoxAndResize(hostEl, { width: 900, height: 1200, top: 0 })
       expect(hostMounted.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
 
       const querySpy = vi.spyOn(hostEl, 'querySelectorAll')
