@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
+import { LOCAL_LINK_ATTRIBUTE, parseLocalLinkHref } from '~/lib/localLinks'
 import { plainMarkdownProcessor, renderWithPlainFallback } from '~/lib/markdownProcessor'
 import { collectRenderedMarkdownHtml } from '~/lib/markdownSegments'
 import { preprocessAntigravityPlannerMarkdown } from './plannerMarkdown'
@@ -48,6 +48,13 @@ describe('preprocessAntigravityPlannerMarkdown', () => {
       expect(html).toContain(`<span ${LOCAL_LINK_ATTRIBUTE}="file:///workspace/row.ts:24:0-29:0"`)
       expect(html).not.toContain('cci:7://')
       expect(html).not.toContain('agent-embed')
+
+      const zeroRangeMarkdown = preprocessAntigravityPlannerMarkdown('[whole](cci:7://file:///workspace/row.ts:0:0-0:0) [range](cci:7://file:///workspace/row.ts:0:0-5:0)')
+      expect(zeroRangeMarkdown).toBe('[whole](file:///workspace/row.ts) [range](file:///workspace/row.ts:1:0-5:0)')
+      expect(parseLocalLinkHref('file:///workspace/row.ts')?.path).toBe('/workspace/row.ts')
+      const parsedZeroRange = parseLocalLinkHref('file:///workspace/row.ts:1:0-5:0')
+      expect(parsedZeroRange?.pathWithoutLineSuffix).toBe('/workspace/row.ts')
+      expect(parsedZeroRange?.colonLineRange).toEqual({ startLine: 1, endLine: 5 })
     })
 
     it('blocks disguised links, file links, headings, emphasis, and trailing backslashes from credential-card attributes', () => {

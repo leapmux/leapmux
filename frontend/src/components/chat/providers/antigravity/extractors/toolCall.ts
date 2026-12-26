@@ -23,7 +23,7 @@ import { antigravityReadImages, antigravityReadRequest, antigravityReadResult, i
 import { antigravityFinishReport } from './report'
 import { antigravityPostMessageRequest, antigravitySwarmRequest, antigravitySwarmResult } from './swarm'
 import { antigravityTodoItems } from './todo'
-import { antigravityGenericResult, antigravityStepDeclined, antigravityStepFailed, antigravityStepOpen, antigravityToolName } from './toolCommon'
+import { antigravityGenericResult, antigravityStepDeclined, antigravityStepFailed, antigravityStepOpen, antigravityToolName, isBlankPlannerText } from './toolCommon'
 import { antigravityWebSearchRequest, antigravityWebSearchResult } from './webSearch'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
 
@@ -394,7 +394,11 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
   delete: declared('delete'),
   move: declared('move'),
   // `finish` is the one Antigravity tool of this kind: a workflow agent reports its result through it.
-  report: declared('report', facts => antigravityFinishReport(facts.args) ?? nativeTextResult(facts)),
+  report: declared('report', facts => antigravityFinishReport(facts.args) ?? (
+    typeof facts.args.result === 'string' && !isBlankPlannerText(facts.args.result)
+      ? undefined
+      : nativeTextResult(facts)
+  )),
   skill: declared('skill'),
   memory: declared('memory'),
   think: declared('think'),

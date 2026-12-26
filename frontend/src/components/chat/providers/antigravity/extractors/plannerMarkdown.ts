@@ -44,10 +44,10 @@ const PERCENT_ENCODED_CONTROL_RE = /%(?:[01][0-9a-f]|7f)/i
 
 const MARKDOWN_ESCAPE_RE = /[\\`*_[\]<>~|#&]/g
 const BLANK_LINE_AT_RE = /\r?\n[ \t]*\r?\n/y
-const CONVERSATION_DEST_RE = /\((?:<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+)>|[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+))\)/y
+const CCI_LINE_SUFFIX_RE = /:([0-9]+)(:[0-9]+)?(?:-([0-9]+)(:[0-9]+)?)?$/
 
-const CCI_REF_DEF_RE = /^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*<?)[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/)/gm
-const CCI_AUTOLINK_RE = /(<)[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/[^<> \t\r\n]+>)/g
+const CCI_REF_DEF_RE = /^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*)(?:<[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/[^<>\r\n]+)>|[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/[^<> \t\r\n]+))/gm
+const CCI_AUTOLINK_RE = /<([cC][cC][iI]:[0-9]+:\/\/)([fF][iI][lL][eE]:\/\/\/[^<> \t\r\n]+)>/g
 const CONVERSATION_AUTOLINK_RE = /<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+)>/g
 
 const GOAL_MARKER_RE = /<!--[ \t]*(?:GOAL_COMPLETE|GOAL_CANCELLED)[ \t]*-->/g
@@ -958,14 +958,138 @@ type InlineLinkMatch
     endOffset: number
     captured: ProseToken[]
     cciPrefix: string
+    cciDest: string
   }
 
-function matchInlineCciDest(text: string, pos: number): { prefixEnd: number, stripEnd: number } | null {
-  if (pos >= text.length || text.charCodeAt(pos) !== 0x28)
-    return null
-  let cur = pos + 1
+function isAllZeros(value: string): boolean {
+  if (value.length === 0)
+    return false
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) !== 0x30)
+      return false
+  }
+  return true
+}
+
+function normalizeCciFileUri(uri: string): string {
+  const match = CCI_LINE_SUFFIX_RE.exec(uri)
+  if (!match)
+    return uri
+  let startLine = match[1]!
+  const startCol = match[2] ?? ''
+  const hasEnd = match[3] !== undefined
+  let endLine = match[3] ?? ''
+  const endCol = match[4] ?? ''
+  const startZero = isAllZeros(startLine)
+  const endZero = hasEnd && isAllZeros(endLine)
+  if (!startZero && !endZero)
+    return uri
+  if (startZero && (!hasEnd || endZero))
+    return uri.slice(0, match.index)
+  if (startZero)
+    startLine = '1'
+  if (endZero)
+    endLine = '1'
+  return `${uri.slice(0, match.index)}:${startLine}${startCol}-${endLine}${endCol}`
+}
+
+function isConversationIdChar(code: number): boolean {
+  return isAsciiAlpha(code) || isAsciiDigit(code) || code === 0x2E || code === 0x5F || code === 0x2D
+}
+
+function skipOptionalLinkWs(text: string, pos: number): number {
+  let cur = pos
   while (cur < text.length && (text.charCodeAt(cur) === 0x20 || text.charCodeAt(cur) === 0x09))
     cur++
+  if (cur < text.length && text.charCodeAt(cur) === 0x0D) {
+    if (cur + 1 < text.length && text.charCodeAt(cur + 1) === 0x0A)
+      cur += 2
+    else
+      return cur
+  }
+  else if (cur < text.length && text.charCodeAt(cur) === 0x0A) {
+    cur++
+  }
+  else {
+    return cur
+  }
+  while (cur < text.length && (text.charCodeAt(cur) === 0x20 || text.charCodeAt(cur) === 0x09))
+    cur++
+  return cur
+}
+
+function skipOptionalLinkTitle(text: string, pos: number): number {
+  const wsEnd = skipOptionalLinkWs(text, pos)
+  if (wsEnd < text.length && text.charCodeAt(wsEnd) === 0x29)
+    return wsEnd + 1
+  if (wsEnd === pos || wsEnd >= text.length)
+    return -1
+  let closeQuote: number
+  switch (text.charCodeAt(wsEnd)) {
+    case 0x22:
+      closeQuote = 0x22
+      break
+    case 0x27:
+      closeQuote = 0x27
+      break
+    case 0x28:
+      closeQuote = 0x29
+      break
+    default:
+      return -1
+  }
+  let cur = wsEnd + 1
+  while (cur < text.length) {
+    const code = text.charCodeAt(cur)
+    if (code === closeQuote) {
+      const afterTitle = skipOptionalLinkWs(text, cur + 1)
+      return afterTitle < text.length && text.charCodeAt(afterTitle) === 0x29
+        ? afterTitle + 1
+        : -1
+    }
+    if (closeQuote === 0x29 && code === 0x28)
+      return -1
+    if (code === 0x0A || code === 0x0D) {
+      BLANK_LINE_AT_RE.lastIndex = cur
+      if (BLANK_LINE_AT_RE.test(text))
+        return -1
+    }
+    cur++
+  }
+  return -1
+}
+
+function matchInlineConversationDest(text: string, pos: number): { end: number, id: string } | null {
+  if (pos >= text.length || text.charCodeAt(pos) !== 0x28)
+    return null
+  let cur = skipOptionalLinkWs(text, pos + 1)
+  const angle = cur < text.length && text.charCodeAt(cur) === 0x3C
+  if (angle)
+    cur++
+  if (!hasAsciiPrefixFold(text, cur, 'conversation://'))
+    return null
+  const idStart = cur + 'conversation://'.length
+  let idEnd = idStart
+  while (idEnd < text.length && isConversationIdChar(text.charCodeAt(idEnd)))
+    idEnd++
+  if (idEnd === idStart)
+    return null
+  cur = idEnd
+  if (angle) {
+    if (cur >= text.length || text.charCodeAt(cur) !== 0x3E)
+      return null
+    cur++
+  }
+  const end = skipOptionalLinkTitle(text, cur)
+  if (end === -1)
+    return null
+  return { end, id: text.slice(idStart, idEnd) }
+}
+
+function matchInlineCciDest(text: string, pos: number): { prefixEnd: number, destEnd: number, normalized: string } | null {
+  if (pos >= text.length || text.charCodeAt(pos) !== 0x28)
+    return null
+  let cur = skipOptionalLinkWs(text, pos + 1)
   const angle = cur < text.length && text.charCodeAt(cur) === 0x3C
   if (angle)
     cur++
@@ -993,14 +1117,41 @@ function matchInlineCciDest(text: string, pos: number): { prefixEnd: number, str
     }
     if (closeAngle === -1)
       return null
+    return {
+      prefixEnd: cur,
+      destEnd: closeAngle,
+      normalized: normalizeCciFileUri(text.slice(afterScheme, closeAngle)),
+    }
   }
-  return { prefixEnd: cur, stripEnd: afterScheme }
+
+  let parenDepth = 0
+  let scanEnd = afterScheme + 'file:///'.length
+  while (scanEnd < text.length) {
+    const code = text.charCodeAt(scanEnd)
+    if (isAsciiSpace(code) || code === 0x3C || code === 0x3E)
+      break
+    if (code === 0x28) {
+      parenDepth++
+    }
+    else if (code === 0x29) {
+      if (parenDepth === 0)
+        break
+      parenDepth--
+    }
+    scanEnd++
+  }
+  return {
+    prefixEnd: cur,
+    destEnd: scanEnd,
+    normalized: normalizeCciFileUri(text.slice(afterScheme, scanEnd)),
+  }
 }
 
 function tryMatchInlineLink(tokens: ProseToken[], startTokenIdx: number, openBracketOffset: number): InlineLinkMatch | null {
   const captured: ProseToken[] = []
   let curTok = startTokenIdx
   let curOff = openBracketOffset + 1
+  let bracketDepth = 0
 
   while (curTok < tokens.length) {
     const tok = tokens[curTok]!
@@ -1020,21 +1171,26 @@ function tryMatchInlineLink(tokens: ProseToken[], startTokenIdx: number, openBra
           return null
       }
       else if (code === 0x5B) {
-        return null
+        bracketDepth++
       }
       else if (code === 0x5D) {
+        if (bracketDepth > 0) {
+          bracketDepth--
+          if (bracketDepth === 0 && i + 1 < t.length && t.charCodeAt(i + 1) === 0x28)
+            return null
+          continue
+        }
         const afterBracket = i + 1
-        CONVERSATION_DEST_RE.lastIndex = afterBracket
-        const destMatch = CONVERSATION_DEST_RE.exec(t)
-        if (destMatch) {
+        const convMatch = matchInlineConversationDest(t, afterBracket)
+        if (convMatch) {
           if (i > curOff)
             captured.push({ text: t.slice(curOff, i), isProtected: false })
           return {
             kind: 'conversation',
             endTokenIdx: curTok,
-            endOffset: CONVERSATION_DEST_RE.lastIndex,
+            endOffset: convMatch.end,
             captured,
-            id: destMatch[1] ?? destMatch[2] ?? '',
+            id: convMatch.id,
           }
         }
         const cciMatch = matchInlineCciDest(t, afterBracket)
@@ -1044,9 +1200,10 @@ function tryMatchInlineLink(tokens: ProseToken[], startTokenIdx: number, openBra
           return {
             kind: 'cci',
             endTokenIdx: curTok,
-            endOffset: cciMatch.stripEnd,
+            endOffset: cciMatch.destEnd,
             captured,
             cciPrefix: t.slice(afterBracket, cciMatch.prefixEnd),
+            cciDest: cciMatch.normalized,
           }
         }
         return null
@@ -1104,7 +1261,7 @@ function rewriteInlineLinksInToken(
       out.push({ text: '[', isProtected: false })
       for (const piece of match.captured)
         out.push(piece)
-      out.push({ text: `]${match.cciPrefix}`, isProtected: false })
+      out.push({ text: `]${match.cciPrefix}${match.cciDest}`, isProtected: false })
     }
     if (match.endTokenIdx !== tokenIdx)
       return { tokenIdx: match.endTokenIdx, offset: match.endOffset }
@@ -1119,6 +1276,10 @@ function rewriteInlineLinksInToken(
 
 // Pass 2: Token-aware inline Markdown links for conversation://<id> and cci:<n>://file:///.
 function rewriteInlineLinks(tokens: ProseToken[]): ProseToken[] {
+  const hasCandidate = tokens.some(tok => !tok.isProtected && (containsAsciiFolded(tok.text, 'conversation://') || containsAsciiFolded(tok.text, 'cci:')))
+  if (!hasCandidate)
+    return tokens
+
   const out: ProseToken[] = []
   let tokenIdx = 0
   let offset = 0
@@ -1148,12 +1309,14 @@ function rewriteCciAndConversationAutolinks(tokens: ProseToken[]): ProseToken[] 
     let nextText = tok.text
     if (!tok.isProtected) {
       if (containsAsciiFolded(nextText, 'cci:')) {
-        nextText = nextText.replace(CCI_REF_DEF_RE, (match, prefix: string, scheme: string, offset: number, source: string) => {
+        nextText = nextText.replace(CCI_REF_DEF_RE, (match, prefix: string, angleDest: string | undefined, bareDest: string | undefined, offset: number, source: string) => {
           if (offset === 0 ? !atLineStart : source.charCodeAt(offset - 1) !== 0x0A)
             return match
-          return `${prefix}${scheme}`
+          return angleDest !== undefined
+            ? `${prefix}<${normalizeCciFileUri(angleDest)}>`
+            : `${prefix}${normalizeCciFileUri(bareDest ?? '')}`
         })
-        nextText = nextText.replace(CCI_AUTOLINK_RE, '$1$2')
+        nextText = nextText.replace(CCI_AUTOLINK_RE, (_match, _scheme: string, dest: string) => `<${normalizeCciFileUri(dest)}>`)
       }
       if (containsAsciiFolded(nextText, 'conversation://'))
         nextText = nextText.replace(CONVERSATION_AUTOLINK_RE, (_match, id: string) => `conversation ${shortConversationId(id)}`)

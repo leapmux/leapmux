@@ -845,6 +845,21 @@
       "name": "inline-code: multiple distinct unclosed backtick runs still rewrite following tags and close later matching runs",
       "input": "a ` b `` c ``` d <plugin-card catalog-id=\"gdrive\" /> ````<plugin-card catalog-id=\"a/b/c\"></plugin-card>````",
       "expected": "a ` b `` c ``` d **Plugin:** `gdrive` — sign in via Antigravity `/plugin`. ````<plugin-card catalog-id=\"a/b/c\"></plugin-card>````"
+    },
+    {
+      "name": "cci: strips 0:0-0:0 whole-file suffix and clamps 0 start or end line to 1 across inline, ref def, and autolink",
+      "input": "[whole](cci:7://file:///workspace/row.ts:0:0-0:0) [angle](<cci:7://file:///workspace/my file.ts:0:0-0:0>) [start0](cci:7://file:///workspace/row.ts:0:0-5:0) [end0](cci:7://file:///workspace/row.ts:5:0-0:0) <cci:7://file:///workspace/a.ts:0:0-0:0>\n[ref]: cci:7://file:///workspace/b.ts:0:0-3:0",
+      "expected": "[whole](file:///workspace/row.ts) [angle](<file:///workspace/my file.ts>) [start0](file:///workspace/row.ts:1:0-5:0) [end0](file:///workspace/row.ts:5:0-1:0) <file:///workspace/a.ts>\n[ref]: file:///workspace/b.ts:1:0-3:0"
+    },
+    {
+      "name": "inline-links: supports balanced brackets in labels for cci and conversation links",
+      "input": "[items[0]](cci:7://file:///a/row.ts) and [Step [1]](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "[items[0]](file:///a/row.ts) and Step [1] (51d620af)"
+    },
+    {
+      "name": "inline-links: supports padded/multiline destinations and optional conversation titles",
+      "input": "[Researcher]( conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312 \"Subagent\" ), [Peer](\n  <conversation://9f2c1b0e-4411-4abc-8000-111111111111> 'Peer'\n), and [row.ts](\n  cci:7://file:///a/row.ts:0:0-0:0\n)",
+      "expected": "Researcher (51d620af), Peer (9f2c1b0e), and [row.ts](\n  file:///a/row.ts\n)"
     }
   ]
 }

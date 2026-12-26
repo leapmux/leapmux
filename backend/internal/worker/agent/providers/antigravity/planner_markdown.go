@@ -57,9 +57,9 @@ var (
 	agentEmbedUncRe         = regexp.MustCompile(`(?i)^file:///(?:[/\\]|%2f|%5c)`)
 	percentEncodedControlRe = regexp.MustCompile(`(?i)%(?:[01][0-9a-f]|7f)`)
 	blankLineAtRe           = regexp.MustCompile(`^\r?\n[ \t]*\r?\n`)
-	conversationDestRe      = regexp.MustCompile(`^\((?:<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+)>|[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+))\)`)
-	cciRefDefRe             = regexp.MustCompile(`(?m)^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*<?)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///)`)
-	cciAutolinkRe           = regexp.MustCompile(`(<)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///[^<> \t\r\n]+>)`)
+	cciLineSuffixRe         = regexp.MustCompile(`:([0-9]+)(:[0-9]+)?(?:-([0-9]+)(:[0-9]+)?)?$`)
+	cciRefDefRe             = regexp.MustCompile(`(?m)^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*)(?:<[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///[^<>\r\n]+)>|[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///[^<> \t\r\n]+))`)
+	cciAutolinkRe           = regexp.MustCompile(`<([cC][cC][iI]:[0-9]+://)([fF][iI][lL][eE]:///[^<> \t\r\n]+)>`)
 	conversationAutolinkRe  = regexp.MustCompile(`<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+)>`)
 	goalMarkerRe            = regexp.MustCompile(`<!--[ \t]*(?:GOAL_COMPLETE|GOAL_CANCELLED)[ \t]*-->`)
 	horizontalSpaceOnlyRe   = regexp.MustCompile(`^[ \t]*$`)
@@ -1083,22 +1083,168 @@ type inlineLinkMatch struct {
 	captured    []proseToken
 	id          string
 	cciPrefix   string
+	cciDest     string
 }
 
-func matchInlineCciDest(text string, pos int) (prefixEnd, stripEnd int, ok bool) {
-	if pos >= len(text) || text[pos] != '(' {
-		return 0, 0, false
+func isAllZeros(value string) bool {
+	if len(value) == 0 {
+		return false
 	}
-	cur := pos + 1
+	for i := 0; i < len(value); i++ {
+		if value[i] != '0' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeCciFileURI(uri string) string {
+	m := cciLineSuffixRe.FindStringSubmatchIndex(uri)
+	if m == nil {
+		return uri
+	}
+	startLine := uri[m[2]:m[3]]
+	startCol := ""
+	if m[4] >= 0 {
+		startCol = uri[m[4]:m[5]]
+	}
+	hasEnd := m[6] >= 0
+	endLine := ""
+	if hasEnd {
+		endLine = uri[m[6]:m[7]]
+	}
+	endCol := ""
+	if m[8] >= 0 {
+		endCol = uri[m[8]:m[9]]
+	}
+	startZero := isAllZeros(startLine)
+	endZero := hasEnd && isAllZeros(endLine)
+	if !startZero && !endZero {
+		return uri
+	}
+	if startZero && (!hasEnd || endZero) {
+		return uri[:m[0]]
+	}
+	if startZero {
+		startLine = "1"
+	}
+	if endZero {
+		endLine = "1"
+	}
+	return uri[:m[0]] + ":" + startLine + startCol + "-" + endLine + endCol
+}
+
+func isConversationIDByte(b byte) bool {
+	return isAsciiAlphaByte(b) || isAsciiDigitByte(b) || b == '.' || b == '_' || b == '-'
+}
+
+func skipOptionalLinkWs(text string, pos int) int {
+	cur := pos
 	for cur < len(text) && (text[cur] == ' ' || text[cur] == '\t') {
 		cur++
 	}
+	if cur < len(text) && text[cur] == '\r' {
+		if cur+1 < len(text) && text[cur+1] == '\n' {
+			cur += 2
+		} else {
+			return cur
+		}
+	} else if cur < len(text) && text[cur] == '\n' {
+		cur++
+	} else {
+		return cur
+	}
+	for cur < len(text) && (text[cur] == ' ' || text[cur] == '\t') {
+		cur++
+	}
+	return cur
+}
+
+func skipOptionalLinkTitle(text string, pos int) (int, bool) {
+	wsEnd := skipOptionalLinkWs(text, pos)
+	if wsEnd < len(text) && text[wsEnd] == ')' {
+		return wsEnd + 1, true
+	}
+	if wsEnd == pos || wsEnd >= len(text) {
+		return 0, false
+	}
+	var closeQuote byte
+	switch text[wsEnd] {
+	case '"':
+		closeQuote = '"'
+	case '\'':
+		closeQuote = '\''
+	case '(':
+		closeQuote = ')'
+	default:
+		return 0, false
+	}
+	cur := wsEnd + 1
+	for cur < len(text) {
+		ch := text[cur]
+		if ch == closeQuote {
+			afterTitle := skipOptionalLinkWs(text, cur+1)
+			if afterTitle < len(text) && text[afterTitle] == ')' {
+				return afterTitle + 1, true
+			}
+			return 0, false
+		}
+		if closeQuote == ')' && ch == '(' {
+			return 0, false
+		}
+		if (ch == '\n' || ch == '\r') && blankLineAtRe.MatchString(text[cur:]) {
+			return 0, false
+		}
+		cur++
+	}
+	return 0, false
+}
+
+func matchInlineConversationDest(text string, pos int) (end int, id string, ok bool) {
+	if pos >= len(text) || text[pos] != '(' {
+		return 0, "", false
+	}
+	cur := skipOptionalLinkWs(text, pos+1)
+	angle := cur < len(text) && text[cur] == '<'
+	if angle {
+		cur++
+	}
+	if !hasAsciiPrefixFold(text, cur, "conversation://") {
+		return 0, "", false
+	}
+	idStart := cur + len("conversation://")
+	idEnd := idStart
+	for idEnd < len(text) && isConversationIDByte(text[idEnd]) {
+		idEnd++
+	}
+	if idEnd == idStart {
+		return 0, "", false
+	}
+	cur = idEnd
+	if angle {
+		if cur >= len(text) || text[cur] != '>' {
+			return 0, "", false
+		}
+		cur++
+	}
+	end, ok = skipOptionalLinkTitle(text, cur)
+	if !ok {
+		return 0, "", false
+	}
+	return end, text[idStart:idEnd], true
+}
+
+func matchInlineCciDest(text string, pos int) (prefixEnd, destEnd int, normalized string, ok bool) {
+	if pos >= len(text) || text[pos] != '(' {
+		return 0, 0, "", false
+	}
+	cur := skipOptionalLinkWs(text, pos+1)
 	angle := cur < len(text) && text[cur] == '<'
 	if angle {
 		cur++
 	}
 	if !hasAsciiPrefixFold(text, cur, "cci:") {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	digitsStart := cur + len("cci:")
 	digitsEnd := digitsStart
@@ -1106,11 +1252,11 @@ func matchInlineCciDest(text string, pos int) (prefixEnd, stripEnd int, ok bool)
 		digitsEnd++
 	}
 	if digitsEnd == digitsStart || !strings.HasPrefix(text[digitsEnd:], "://") {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	afterScheme := digitsEnd + len("://")
 	if !hasAsciiPrefixFold(text, afterScheme, "file:///") {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	if angle {
 		closeAngle := -1
@@ -1120,20 +1266,40 @@ func matchInlineCciDest(text string, pos int) (prefixEnd, stripEnd int, ok bool)
 				break
 			}
 			if text[i] == '<' || text[i] == '\r' || text[i] == '\n' {
-				return 0, 0, false
+				return 0, 0, "", false
 			}
 		}
 		if closeAngle == -1 {
-			return 0, 0, false
+			return 0, 0, "", false
 		}
+		return cur, closeAngle, normalizeCciFileURI(text[afterScheme:closeAngle]), true
 	}
-	return cur, afterScheme, true
+
+	parenDepth := 0
+	scanEnd := afterScheme + len("file:///")
+	for scanEnd < len(text) {
+		ch := text[scanEnd]
+		if isAsciiSpaceByte(ch) || ch == '<' || ch == '>' {
+			break
+		}
+		if ch == '(' {
+			parenDepth++
+		} else if ch == ')' {
+			if parenDepth == 0 {
+				break
+			}
+			parenDepth--
+		}
+		scanEnd++
+	}
+	return cur, scanEnd, normalizeCciFileURI(text[afterScheme:scanEnd]), true
 }
 
 func tryMatchInlineLink(tokens []proseToken, startTokenIdx, openBracketOffset int) (inlineLinkMatch, bool) {
 	var captured []proseToken
 	curTok := startTokenIdx
 	curOff := openBracketOffset + 1
+	bracketDepth := 0
 
 	for curTok < len(tokens) {
 		tok := tokens[curTok]
@@ -1152,37 +1318,39 @@ func tryMatchInlineLink(tokens []proseToken, startTokenIdx, openBracketOffset in
 					return inlineLinkMatch{}, false
 				}
 			case '[':
-				return inlineLinkMatch{}, false
+				bracketDepth++
 			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+					if bracketDepth == 0 && i+1 < len(t) && t[i+1] == '(' {
+						return inlineLinkMatch{}, false
+					}
+					continue
+				}
 				afterBracket := i + 1
-				if loc := conversationDestRe.FindStringSubmatchIndex(t[afterBracket:]); loc != nil {
+				if end, id, ok := matchInlineConversationDest(t, afterBracket); ok {
 					if i > curOff {
 						captured = append(captured, proseToken{text: t[curOff:i], isProtected: false})
-					}
-					id := ""
-					if loc[2] >= 0 {
-						id = t[afterBracket+loc[2] : afterBracket+loc[3]]
-					} else if loc[4] >= 0 {
-						id = t[afterBracket+loc[4] : afterBracket+loc[5]]
 					}
 					return inlineLinkMatch{
 						kind:        inlineLinkConversation,
 						endTokenIdx: curTok,
-						endOffset:   afterBracket + loc[1],
+						endOffset:   end,
 						captured:    captured,
 						id:          id,
 					}, true
 				}
-				if prefixEnd, stripEnd, ok := matchInlineCciDest(t, afterBracket); ok {
+				if prefixEnd, destEnd, normalized, ok := matchInlineCciDest(t, afterBracket); ok {
 					if i > curOff {
 						captured = append(captured, proseToken{text: t[curOff:i], isProtected: false})
 					}
 					return inlineLinkMatch{
 						kind:        inlineLinkCci,
 						endTokenIdx: curTok,
-						endOffset:   stripEnd,
+						endOffset:   destEnd,
 						captured:    captured,
 						cciPrefix:   t[afterBracket:prefixEnd],
+						cciDest:     normalized,
 					}, true
 				}
 				return inlineLinkMatch{}, false
@@ -1238,7 +1406,7 @@ func rewriteInlineLinksInToken(tokens []proseToken, tokenIdx, offset int, out []
 		} else {
 			out = append(out, proseToken{text: "[", isProtected: false})
 			out = append(out, match.captured...)
-			out = append(out, proseToken{text: "]" + match.cciPrefix, isProtected: false})
+			out = append(out, proseToken{text: "]" + match.cciPrefix + match.cciDest, isProtected: false})
 		}
 		if match.endTokenIdx != tokenIdx {
 			return out, match.endTokenIdx, match.endOffset
@@ -1254,6 +1422,17 @@ func rewriteInlineLinksInToken(tokens []proseToken, tokenIdx, offset int, out []
 
 // Pass 2: Token-aware inline Markdown links for conversation://<id> and cci:<n>://file:///.
 func rewriteInlineLinks(tokens []proseToken) []proseToken {
+	hasCandidate := false
+	for _, tok := range tokens {
+		if !tok.isProtected && (containsAsciiFolded(tok.text, "conversation://") || containsAsciiFolded(tok.text, "cci:")) {
+			hasCandidate = true
+			break
+		}
+	}
+	if !hasCandidate {
+		return tokens
+	}
+
 	out := make([]proseToken, 0, len(tokens))
 	tokenIdx := 0
 	offset := 0
@@ -1286,7 +1465,32 @@ func replaceCCIRefDefs(text string, atLineStart bool) string {
 		}
 		b.WriteString(text[last:m[0]])
 		b.WriteString(text[m[2]:m[3]])
-		b.WriteString(text[m[4]:m[5]])
+		if m[4] >= 0 {
+			b.WriteByte('<')
+			b.WriteString(normalizeCciFileURI(text[m[4]:m[5]]))
+			b.WriteByte('>')
+		} else {
+			b.WriteString(normalizeCciFileURI(text[m[6]:m[7]]))
+		}
+		last = m[1]
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+func replaceCCIAutolinks(text string) string {
+	matches := cciAutolinkRe.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, m := range matches {
+		b.WriteString(text[last:m[0]])
+		b.WriteByte('<')
+		b.WriteString(normalizeCciFileURI(text[m[4]:m[5]]))
+		b.WriteByte('>')
 		last = m[1]
 	}
 	b.WriteString(text[last:])
@@ -1321,7 +1525,7 @@ func rewriteCciAndConversationAutolinks(tokens []proseToken) []proseToken {
 		if !tok.isProtected {
 			if containsAsciiFolded(nextText, "cci:") {
 				nextText = replaceCCIRefDefs(nextText, atLineStart)
-				nextText = cciAutolinkRe.ReplaceAllString(nextText, "${1}${2}")
+				nextText = replaceCCIAutolinks(nextText)
 			}
 			if containsAsciiFolded(nextText, "conversation://") {
 				nextText = replaceConversationAutolinks(nextText)

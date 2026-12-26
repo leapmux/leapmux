@@ -5,7 +5,8 @@ import { COMPACTION_FIELD } from '~/generated/contracts/session-info'
 import { isObject, pickNumber, pickObject, pickString } from '~/lib/jsonPick'
 import { retryEntry } from '../../../model/notification'
 import { antigravityCommandOutput } from './execute'
-import { antigravityMessageIsChildPrompt } from './toolCommon'
+import { preprocessAntigravityPlannerMarkdown } from './plannerMarkdown'
+import { antigravityMessageIsChildPrompt, isBlankPlannerText } from './toolCommon'
 
 const TASK_EXIT_CODE = /^Command exited with code (-?\d+)\./m
 const TASK_OUTPUT_MARKER = /^Command output:\r?\n/m
@@ -134,7 +135,13 @@ export function antigravityNotificationEntry(msg: Record<string, unknown>): Noti
     const commandEntries = antigravityCommandNotificationEntries(systemMessage, message)
     if (commandEntries.length > 0)
       return commandEntries
-    const text = pickString(message, 'content')
+    const rawText = pickString(message, 'content')
+    const processed = !isBlankPlannerText(rawText)
+      ? preprocessAntigravityPlannerMarkdown(rawText)
+      : ''
+    const text = !isBlankPlannerText(processed)
+      ? processed
+      : ''
     return text
       ? [
           {

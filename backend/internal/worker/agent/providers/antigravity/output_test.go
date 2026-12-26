@@ -214,6 +214,41 @@ func TestAntigravityGoalMarkerOnlyStepConsumedWithoutStoringRow(t *testing.T) {
 	a.Mu.Unlock()
 }
 
+func TestAntigravityGoalMarkerOnlyThinkingAndSubagentReportConsumedWithoutStoringRow(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	thinkingOnlyRaw, err := json.Marshal(map[string]any{
+		"type":   contracts.AntigravityStepTypePlannerResponse,
+		"status": contracts.AntigravityStepStatusDone,
+		"plannerResponse": map[string]any{
+			"thinking": "<!-- GOAL_COMPLETE -->",
+		},
+	})
+	require.NoError(t, err)
+	systemReportRaw, err := json.Marshal(map[string]any{
+		"type":   contracts.AntigravityStepTypeSystemMessage,
+		"status": contracts.AntigravityStepStatusDone,
+		"systemMessage": map[string]any{
+			"agentMessage": map[string]any{
+				"sender":  "researcher",
+				"content": "  <!-- GOAL_CANCELLED -->  ",
+			},
+		},
+	})
+	require.NoError(t, err)
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{
+		thinkingOnlyRaw,
+		systemReportRaw,
+	}))
+	assert.Empty(t, transcriptMessages(sink))
+	a.Mu.Lock()
+	require.NotNil(t, a.root.steps[0])
+	assert.True(t, a.root.steps[0].consumed)
+	require.NotNil(t, a.root.steps[1])
+	assert.True(t, a.root.steps[1].consumed)
+	a.Mu.Unlock()
+}
+
 func TestAntigravityFlushingOpenGoalMarkerOnlyStepStoresNoRow(t *testing.T) {
 	t.Parallel()
 	a, sink := testAgent(t)

@@ -160,7 +160,7 @@ func (response antigravityPlannerResponse) rawText() string {
 	return ""
 }
 
-func (response antigravityPlannerResponse) thinkingText() string {
+func (response antigravityPlannerResponse) rawThinkingText() string {
 	if blankPlannerText(response.Thinking) {
 		return ""
 	}
@@ -174,7 +174,13 @@ func (response antigravityPlannerResponse) visibleContent() (text, thinking stri
 			text = processed
 		}
 	}
-	return text, response.thinkingText()
+	if rawThinking := response.rawThinkingText(); rawThinking != "" {
+		processed := preprocessAntigravityPlannerMarkdown(rawThinking)
+		if !blankPlannerText(processed) {
+			thinking = processed
+		}
+	}
+	return text, thinking
 }
 
 // Treat Unicode whitespace and the byte order mark as blank in both renderers.
@@ -184,7 +190,7 @@ func blankPlannerText(text string) bool {
 
 func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigravityStep) {
 	text := step.PlannerResponse.rawText()
-	thinking := step.PlannerResponse.thinkingText()
+	thinking := step.PlannerResponse.rawThinkingText()
 	recovered := text != "" || thinking != "" ||
 		step.Status == contracts.AntigravityStepStatusDone && len(step.PlannerResponse.ToolCalls) > 0
 	scope := stepMessageKey(state.id, index)
@@ -284,7 +290,16 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 			a.consumeStep(state, index)
 			return nil
 		}
-		if message.SourceMetadata.Tool.ToolCall.Name != contracts.AntigravityToolInvokeSubagent &&
+		toolName := message.SourceMetadata.Tool.ToolCall.Name
+		isCommandNotification := step.SystemMessage.EventType == contracts.AntigravitySystemMessageEventTypeTaskNotification &&
+			toolName == contracts.AntigravityToolRunCommand
+		if toolName != contracts.AntigravityToolInvokeSubagent && !isCommandNotification {
+			if blankPlannerText(message.Content) || blankPlannerText(preprocessAntigravityPlannerMarkdown(message.Content)) {
+				a.consumeStep(state, index)
+				return nil
+			}
+		}
+		if toolName != contracts.AntigravityToolInvokeSubagent &&
 			step.SystemMessage.EventType != contracts.AntigravitySystemMessageEventTypeTaskNotification {
 			landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT
 		}
