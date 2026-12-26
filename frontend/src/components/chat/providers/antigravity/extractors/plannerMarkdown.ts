@@ -4,9 +4,11 @@
  * byte-for-byte; both implementations share testdata/antigravity_planner_markdown_conformance.json.
  */
 
-interface FencedBlock {
+import { hasAsciiControlChar } from '~/lib/linkFragments'
+
+interface CodeBlock {
   text: string
-  isFenced: boolean
+  isCode: boolean
 }
 
 interface ProseToken {
@@ -14,44 +16,69 @@ interface ProseToken {
   isProtected: boolean
 }
 
+interface LogicalLine {
+  tokens: ProseToken[]
+  ending: string
+}
+
 type LinePiece
   = | { kind: 'protected', text: string }
     | { kind: 'text', text: string }
     | { kind: 'marker' }
 
-interface LogicalLine {
-  pieces: LinePiece[]
-  ending: string
-  hasProtected: boolean
+interface CustomTagSpec {
+  name: string
+  caseInsensitive: boolean
+  requireSpaceAfterName: boolean
+  format: (attrs: Map<string, string>) => string | null
 }
 
 const FAST_PATH_TRIGGER_RE = /<|[cC][cC][iI]:|[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\//
-
-const PLUGIN_CARD_RE = /<plugin-card[ \t\r\n]+catalog-id[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)')[ \t\r\n]*(?:\/>|>[ \t\r\n]*<\/plugin-card[ \t\r\n]*>)/y
-
-const TRAILING_CLOSE_PLUGIN_RE = /[ \t\r\n]*<\/plugin-card[ \t\r\n]*>/y
-const TRAILING_CLOSE_CREDENTIAL_RE = /[ \t\r\n]*<\/credential-card[ \t\r\n]*>/y
-const TRAILING_CLOSE_AUTOMATION_RE = /[ \t\r\n]*<\/automation-card[ \t\r\n]*>/iy
-const TRAILING_CLOSE_AGENT_EMBED_RE = /[ \t\r\n]*<\/agent-embed[ \t\r\n]*>/iy
 
 const PLUGIN_ID_VALID_RE = /^[A-Za-z0-9_.@:/ -]{1,256}$/
 const PLUGIN_ID_MARKETPLACE_RE = /^(?:-?[0-9]+|[^/ \t\r\n]+\/[^/ \t\r\n]+\/[^/ \t\r\n]+)$/
 const AUTOMATION_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/
 const AGENT_EMBED_SRC_RE = /^file:\/\/\/[^"<>?#]+\.html$/i
 const AGENT_EMBED_UNC_RE = /^file:\/\/\/(?:[/\\]|%2f|%5c)/i
+const PERCENT_ENCODED_CONTROL_RE = /%(?:[01][0-9a-f]|7f)/i
 
-const MARKDOWN_ESCAPE_RE = /[\\`*_[\]<>~|#]/g
+const MARKDOWN_ESCAPE_RE = /[\\`*_[\]<>~|#&]/g
 const BLANK_LINE_AT_RE = /\r?\n[ \t]*\r?\n/y
-const CONVERSATION_DEST_RE = /\(<?[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+)>?\)/y
+const CONVERSATION_DEST_RE = /\((?:<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+)>|[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+))\)/y
 
-const CCI_INLINE_LINK_RE = /(\]\([ \t]*<?)[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/)/g
 const CCI_REF_DEF_RE = /^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*<?)[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/)/gm
 const CCI_AUTOLINK_RE = /(<)[cC][cC][iI]:[0-9]+:\/\/([fF][iI][lL][eE]:\/\/\/[^<> \t\r\n]+>)/g
 const CONVERSATION_AUTOLINK_RE = /<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]:\/\/([A-Za-z0-9._-]+)>/g
 
 const GOAL_MARKER_RE = /<!--[ \t]*(?:GOAL_COMPLETE|GOAL_CANCELLED)[ \t]*-->/g
-const GOAL_MARKER_TEST_RE = /<!--[ \t]*(?:GOAL_COMPLETE|GOAL_CANCELLED)[ \t]*-->/
 const HORIZONTAL_SPACE_ONLY_RE = /^[ \t]*$/
+
+const CUSTOM_TAG_SPECS: readonly CustomTagSpec[] = [
+  {
+    name: 'plugin-card',
+    caseInsensitive: false,
+    requireSpaceAfterName: true,
+    format: attrs => formatPluginCard(attrs.get('catalog-id') ?? ''),
+  },
+  {
+    name: 'credential-card',
+    caseInsensitive: false,
+    requireSpaceAfterName: true,
+    format: formatCredentialCard,
+  },
+  {
+    name: 'automation-card',
+    caseInsensitive: true,
+    requireSpaceAfterName: false,
+    format: formatAutomationCard,
+  },
+  {
+    name: 'agent-embed',
+    caseInsensitive: true,
+    requireSpaceAfterName: false,
+    format: formatAgentEmbed,
+  },
+]
 
 function isAsciiSpace(code: number): boolean {
   return code === 0x20 || code === 0x09 || code === 0x0D || code === 0x0A
@@ -61,8 +88,19 @@ function isAsciiAlpha(code: number): boolean {
   return (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)
 }
 
+function isAsciiDigit(code: number): boolean {
+  return code >= 0x30 && code <= 0x39
+}
+
 function isAsciiAttrNameChar(code: number): boolean {
-  return isAsciiAlpha(code) || (code >= 0x30 && code <= 0x39) || code === 0x5F || code === 0x2D
+  return isAsciiAlpha(code) || isAsciiDigit(code) || code === 0x5F || code === 0x2D
+}
+
+function isAsciiPunct(code: number): boolean {
+  return (code >= 0x21 && code <= 0x2F)
+    || (code >= 0x3A && code <= 0x40)
+    || (code >= 0x5B && code <= 0x60)
+    || (code >= 0x7B && code <= 0x7E)
 }
 
 function toAsciiLower(value: string): string {
@@ -78,6 +116,34 @@ function toAsciiLower(value: string): string {
   return last === 0
     ? value
     : out + value.slice(last)
+}
+
+function hasAsciiPrefixFold(text: string, pos: number, lowerPrefix: string): boolean {
+  if (pos + lowerPrefix.length > text.length)
+    return false
+  for (let i = 0; i < lowerPrefix.length; i++) {
+    let code = text.charCodeAt(pos + i)
+    if (code >= 0x41 && code <= 0x5A)
+      code += 32
+    if (code !== lowerPrefix.charCodeAt(i))
+      return false
+  }
+  return true
+}
+
+function containsAsciiFolded(haystack: string, lowerNeedle: string): boolean {
+  if (lowerNeedle.length === 0)
+    return true
+  const limit = haystack.length - lowerNeedle.length
+  const first = lowerNeedle.charCodeAt(0)
+  for (let i = 0; i <= limit; i++) {
+    let code = haystack.charCodeAt(i)
+    if (code >= 0x41 && code <= 0x5A)
+      code += 32
+    if (code === first && hasAsciiPrefixFold(haystack, i, lowerNeedle))
+      return true
+  }
+  return false
 }
 
 function trimAsciiSpace(value: string): string {
@@ -128,9 +194,7 @@ function inlineCodeSpan(value: string): string {
     }
   }
   const fence = '`'.repeat(maxRun + 1)
-  const needsPad = norm.startsWith('`') || norm.endsWith('`')
-    || (norm.length > 0 && norm.startsWith(' ') && norm.endsWith(' '))
-  return needsPad
+  return norm.startsWith('`') || norm.endsWith('`')
     ? `${fence} ${norm} ${fence}`
     : `${fence}${norm}${fence}`
 }
@@ -143,6 +207,9 @@ function encodeMarkdownLinkDest(uri: string): string {
     switch (uri.charCodeAt(i)) {
       case 0x20:
         encoded = '%20'
+        break
+      case 0x26:
+        encoded = '%26'
         break
       case 0x28:
         encoded = '%28'
@@ -181,56 +248,77 @@ function safeDecodePathSegment(segment: string): string {
   }
 }
 
-function hasAsciiControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1F || code === 0x7F)
-      return true
-  }
-  return false
+function isDriveRelativeFileUri(src: string): boolean {
+  const prefixLen = 'file:///'.length
+  if (src.length <= prefixLen + 1 || !isAsciiAlpha(src.charCodeAt(prefixLen)))
+    return false
+  let afterColon: number
+  if (src.charCodeAt(prefixLen + 1) === 0x3A)
+    afterColon = prefixLen + 2
+  else if (hasAsciiPrefixFold(src, prefixLen + 1, '%3a'))
+    afterColon = prefixLen + 4
+  else
+    return false
+  if (afterColon >= src.length)
+    return true
+  const next = src.charCodeAt(afterColon)
+  if (next === 0x2F || next === 0x5C)
+    return false
+  return !hasAsciiPrefixFold(src, afterColon, '%2f') && !hasAsciiPrefixFold(src, afterColon, '%5c')
 }
 
 function shortConversationId(id: string): string {
-  return [...id].slice(0, 8).join('')
-}
-
-interface ParsedCustomTag {
-  attrs: Map<string, string>
-  end: number
-  selfClosing: boolean
+  return id.slice(0, 8)
 }
 
 function matchesTagNameAt(text: string, pos: number, tagName: string, caseInsensitive: boolean): boolean {
   if (pos + tagName.length > text.length)
     return false
-  const slice = text.slice(pos, pos + tagName.length)
   return caseInsensitive
-    ? toAsciiLower(slice) === tagName
-    : slice === tagName
+    ? hasAsciiPrefixFold(text, pos, tagName)
+    : text.slice(pos, pos + tagName.length) === tagName
+}
+
+function matchTrailingCloseTag(text: string, pos: number, tagName: string, caseInsensitive: boolean): number {
+  let cur = pos
+  const len = text.length
+  while (cur < len && isAsciiSpace(text.charCodeAt(cur)))
+    cur++
+  if (cur + 2 + tagName.length > len || text.charCodeAt(cur) !== 0x3C || text.charCodeAt(cur + 1) !== 0x2F)
+    return -1
+  cur += 2
+  if (!matchesTagNameAt(text, cur, tagName, caseInsensitive))
+    return -1
+  cur += tagName.length
+  while (cur < len && isAsciiSpace(text.charCodeAt(cur)))
+    cur++
+  if (cur >= len || text.charCodeAt(cur) !== 0x3E)
+    return -1
+  return cur + 1
+}
+
+interface ParsedCustomTag {
+  attrs: Map<string, string>
+  end: number
+  malformed: boolean
 }
 
 /**
  * Parses an opening custom tag with quote-aware attributes and its closing delimiter
- * (`/>` or `>[ \t\r\n]*</tagName[ \t\r\n]*>`) in a single linear scan.
+ * (`/>` or `>[ \t\r\n]*</tagName[ \t\r\n]*>`), flagging self-closing tags followed
+ * by a redundant closing tag as malformed.
  */
-function parseCustomTag(
-  text: string,
-  pos: number,
-  tagName: string,
-  caseInsensitive: boolean,
-  requireSpaceAfterName: boolean,
-  trailingCloseRe: RegExp,
-): ParsedCustomTag | null {
+function parseCustomTag(text: string, pos: number, spec: CustomTagSpec): ParsedCustomTag | null {
   if (text.charCodeAt(pos) !== 0x3C)
     return null
   const nameStart = pos + 1
-  if (!matchesTagNameAt(text, nameStart, tagName, caseInsensitive))
+  if (!matchesTagNameAt(text, nameStart, spec.name, spec.caseInsensitive))
     return null
 
   const len = text.length
-  let cur = nameStart + tagName.length
+  let cur = nameStart + spec.name.length
   const hasLeadingSpace = cur < len && isAsciiSpace(text.charCodeAt(cur))
-  if (requireSpaceAfterName && !hasLeadingSpace)
+  if (spec.requireSpaceAfterName && !hasLeadingSpace)
     return null
   if (!hasLeadingSpace) {
     const isClose = (cur < len && text.charCodeAt(cur) === 0x3E)
@@ -275,7 +363,8 @@ function parseCustomTag(
       cur++
     const consumedWs = cur > wsStart
 
-    if (cur < len && text.charCodeAt(cur) === 0x3D) {
+    const hasValue = cur < len && text.charCodeAt(cur) === 0x3D
+    if (hasValue) {
       cur++
       while (cur < len && isAsciiSpace(text.charCodeAt(cur)))
         cur++
@@ -292,44 +381,157 @@ function parseCustomTag(
         return null
       const val = text.slice(valStart, cur)
       cur++
-      const key = caseInsensitive
+      const key = spec.caseInsensitive
         ? toAsciiLower(name)
         : name
       if (!attrs.has(key))
         attrs.set(key, val)
+    }
 
-      if (cur >= len)
-        return null
-      const next = text.charCodeAt(cur)
-      const nextIsDelimiter = isAsciiSpace(next)
-        || next === 0x3E
-        || (next === 0x2F && cur + 1 < len && text.charCodeAt(cur + 1) === 0x3E)
-      if (!nextIsDelimiter)
-        return null
-    }
-    else {
-      if (cur >= len)
-        return null
-      const next = text.charCodeAt(cur)
-      const nextIsDelimiter = consumedWs
-        || next === 0x3E
-        || (next === 0x2F && cur + 1 < len && text.charCodeAt(cur + 1) === 0x3E)
-      if (!nextIsDelimiter)
-        return null
-    }
+    if (cur >= len)
+      return null
+    const next = text.charCodeAt(cur)
+    const spaceOK = (hasValue && isAsciiSpace(next)) || (!hasValue && consumedWs)
+    if (!spaceOK && next !== 0x3E && !(next === 0x2F && cur + 1 < len && text.charCodeAt(cur + 1) === 0x3E))
+      return null
   }
 
   if (!closed)
     return null
 
-  if (!selfClosing) {
-    trailingCloseRe.lastIndex = cur
-    if (!trailingCloseRe.test(text))
-      return null
-    cur = trailingCloseRe.lastIndex
+  if (selfClosing) {
+    const closeEnd = matchTrailingCloseTag(text, cur, spec.name, spec.caseInsensitive)
+    if (closeEnd !== -1)
+      return { attrs, end: closeEnd, malformed: true }
+    return { attrs, end: cur, malformed: false }
   }
 
-  return { attrs, end: cur, selfClosing }
+  const closeEnd = matchTrailingCloseTag(text, cur, spec.name, spec.caseInsensitive)
+  if (closeEnd === -1)
+    return null
+  return { attrs, end: closeEnd, malformed: false }
+}
+
+function leadingColumns(line: string): { cols: number, byteIdx: number } {
+  let cols = 0
+  let byteIdx = 0
+  while (byteIdx < line.length) {
+    const code = line.charCodeAt(byteIdx)
+    if (code === 0x20) {
+      cols++
+      byteIdx++
+    }
+    else if (code === 0x09) {
+      cols += 4 - (cols % 4)
+      byteIdx++
+    }
+    else {
+      break
+    }
+  }
+  return { cols, byteIdx }
+}
+
+function stripColumns(line: string, targetCols: number): string {
+  let cols = 0
+  let i = 0
+  while (i < line.length && cols < targetCols) {
+    const code = line.charCodeAt(i)
+    if (code === 0x20) {
+      cols++
+      i++
+    }
+    else if (code === 0x09) {
+      cols += 4 - (cols % 4)
+      i++
+    }
+    else {
+      return line.slice(i)
+    }
+  }
+  return line.slice(i)
+}
+
+function stripBlockquotePrefix(line: string): { depth: number, rest: string } {
+  let depth = 0
+  let cur = line
+  while (true) {
+    let i = 0
+    while (i < cur.length && i < 3 && cur.charCodeAt(i) === 0x20)
+      i++
+    if (i < cur.length && cur.charCodeAt(i) === 0x3E) {
+      depth++
+      i++
+      if (i < cur.length && cur.charCodeAt(i) === 0x20)
+        i++
+      cur = cur.slice(i)
+      continue
+    }
+    return { depth, rest: cur }
+  }
+}
+
+function parseListMarker(rest: string, baseCols: number): { contentCol: number, remainder: string } | null {
+  const { cols: leadCols, byteIdx: idx } = leadingColumns(rest)
+  if (leadCols - baseCols > 3 || idx >= rest.length)
+    return null
+  const first = rest.charCodeAt(idx)
+  let markerEnd: number
+  if (first === 0x2D || first === 0x2B || first === 0x2A) {
+    markerEnd = idx + 1
+  }
+  else {
+    if (!isAsciiDigit(first))
+      return null
+    let digitsEnd = idx
+    while (digitsEnd < rest.length && isAsciiDigit(rest.charCodeAt(digitsEnd)) && digitsEnd - idx < 9)
+      digitsEnd++
+    if (digitsEnd >= rest.length)
+      return null
+    const delim = rest.charCodeAt(digitsEnd)
+    if (delim !== 0x2E && delim !== 0x29)
+      return null
+    markerEnd = digitsEnd + 1
+  }
+
+  if (markerEnd < rest.length && rest.charCodeAt(markerEnd) !== 0x20 && rest.charCodeAt(markerEnd) !== 0x09)
+    return null
+  const afterMarkerCol = leadCols + (markerEnd - idx)
+  if (markerEnd === rest.length)
+    return { contentCol: afterMarkerCol + 1, remainder: '' }
+
+  let spaceCols = 0
+  let wsEnd = markerEnd
+  while (wsEnd < rest.length) {
+    const code = rest.charCodeAt(wsEnd)
+    if (code === 0x20) {
+      spaceCols++
+      wsEnd++
+    }
+    else if (code === 0x09) {
+      spaceCols += 4 - ((afterMarkerCol + spaceCols) % 4)
+      wsEnd++
+    }
+    else {
+      break
+    }
+  }
+  if (wsEnd === rest.length || spaceCols >= 5)
+    return { contentCol: afterMarkerCol + 1, remainder: rest.slice(markerEnd + 1) }
+  return { contentCol: afterMarkerCol + spaceCols, remainder: rest.slice(wsEnd) }
+}
+
+function isAtxHeading(line: string): boolean {
+  let i = 0
+  while (i < line.length && i < 3 && line.charCodeAt(i) === 0x20)
+    i++
+  const start = i
+  while (i < line.length && line.charCodeAt(i) === 0x23)
+    i++
+  const hashes = i - start
+  if (hashes < 1 || hashes > 6)
+    return false
+  return i === line.length || line.charCodeAt(i) === 0x20 || line.charCodeAt(i) === 0x09
 }
 
 function parseOpeningFence(lineContent: string): { char: number, length: number } | null {
@@ -370,13 +572,37 @@ function isClosingFence(lineContent: string, fenceChar: number, minLen: number):
   return true
 }
 
-function splitFencedCodeBlocks(text: string): FencedBlock[] {
-  const blocks: FencedBlock[] = []
+function appendCodeBlock(blocks: CodeBlock[], text: string, isCode: boolean): void {
+  if (text.length === 0)
+    return
+  const prev = blocks[blocks.length - 1]
+  if (prev && prev.isCode === isCode) {
+    prev.text += text
+    return
+  }
+  blocks.push({ text, isCode })
+}
+
+function splitCodeBlocks(text: string): CodeBlock[] {
+  const blocks: CodeBlock[] = []
   let inFence = false
   let fenceChar = 0
   let fenceLen = 0
+  let fenceQuoteDepth = 0
+  let fenceListIndent = 0
+  let prevQuoteDepth = 0
+  let inParagraph = false
+  const listIndents: number[] = []
   let blockStart = 0
+  let blockIsCode = false
   let pos = 0
+
+  const flush = (end: number, nextIsCode: boolean) => {
+    if (end > blockStart)
+      appendCodeBlock(blocks, text.slice(blockStart, end), blockIsCode)
+    blockStart = end
+    blockIsCode = nextIsCode
+  }
 
   while (pos < text.length) {
     const nl = text.indexOf('\n', pos)
@@ -389,29 +615,95 @@ function splitFencedCodeBlocks(text: string): FencedBlock[] {
     if (contentEnd > pos && text.charCodeAt(contentEnd - 1) === 0x0D)
       contentEnd--
     const lineContent = text.slice(pos, contentEnd)
+    const { depth: quoteDepth, rest: afterQuote } = stripBlockquotePrefix(lineContent)
 
-    if (!inFence) {
-      const open = parseOpeningFence(lineContent)
-      if (open) {
-        if (pos > blockStart)
-          blocks.push({ text: text.slice(blockStart, pos), isFenced: false })
-        inFence = true
-        fenceChar = open.char
-        fenceLen = open.length
-        blockStart = pos
+    if (inFence) {
+      if (quoteDepth < fenceQuoteDepth) {
+        flush(pos, false)
+        inFence = false
+        inParagraph = false
+        listIndents.length = 0
+        prevQuoteDepth = quoteDepth
+      }
+      else {
+        const trimmedForClose = stripColumns(afterQuote, fenceListIndent)
+        if (isClosingFence(trimmedForClose, fenceChar, fenceLen)) {
+          flush(lineEnd, false)
+          inFence = false
+          inParagraph = false
+          pos = lineEnd
+          continue
+        }
+        pos = lineEnd
+        continue
       }
     }
-    else if (isClosingFence(lineContent, fenceChar, fenceLen)) {
-      blocks.push({ text: text.slice(blockStart, lineEnd), isFenced: true })
-      inFence = false
-      blockStart = lineEnd
+
+    if (quoteDepth !== prevQuoteDepth) {
+      listIndents.length = 0
+      inParagraph = false
+      prevQuoteDepth = quoteDepth
     }
 
+    const { cols: leadCols, byteIdx: nonSpaceIdx } = leadingColumns(afterQuote)
+    if (nonSpaceIdx === afterQuote.length) {
+      if (blockIsCode)
+        flush(pos, false)
+      inParagraph = false
+      pos = lineEnd
+      continue
+    }
+
+    while (listIndents.length > 0 && leadCols < listIndents[listIndents.length - 1]!)
+      listIndents.pop()
+    let activeListIndent = listIndents.length > 0
+      ? listIndents[listIndents.length - 1]!
+      : 0
+
+    if (!inParagraph && leadCols >= activeListIndent + 4) {
+      if (!blockIsCode)
+        flush(pos, true)
+      pos = lineEnd
+      continue
+    }
+
+    if (blockIsCode)
+      flush(pos, false)
+
+    let candidate = afterQuote
+    while (true) {
+      const marker = parseListMarker(candidate, activeListIndent)
+      if (!marker)
+        break
+      listIndents.push(marker.contentCol)
+      activeListIndent = marker.contentCol
+      candidate = marker.remainder
+      if (candidate.length === 0)
+        break
+    }
+
+    const fenceCandidate = candidate === afterQuote
+      ? stripColumns(afterQuote, activeListIndent)
+      : candidate
+    const open = parseOpeningFence(fenceCandidate)
+    if (open) {
+      flush(pos, true)
+      inFence = true
+      fenceChar = open.char
+      fenceLen = open.length
+      fenceQuoteDepth = quoteDepth
+      fenceListIndent = activeListIndent
+      inParagraph = false
+      pos = lineEnd
+      continue
+    }
+
+    inParagraph = !isAtxHeading(fenceCandidate) && candidate.length > 0
     pos = lineEnd
   }
 
   if (blockStart < text.length)
-    blocks.push({ text: text.slice(blockStart), isFenced: inFence })
+    appendCodeBlock(blocks, text.slice(blockStart), blockIsCode)
 
   return blocks
 }
@@ -427,13 +719,16 @@ function formatPluginCard(rawId: string): string | null {
 }
 
 function formatEnvCredential(label: string, envVar: string): string {
+  let subject: string
   if (label && envVar && label !== envVar)
-    return `**Credential:** ${escapeMarkdownText(label)} (${inlineCodeSpan(envVar)}) — add this environment secret via Antigravity \`/credentials\`.`
-  if (envVar)
-    return `**Credential:** ${inlineCodeSpan(envVar)} — add this environment secret via Antigravity \`/credentials\`.`
-  if (label)
-    return `**Credential:** ${escapeMarkdownText(label)} — add this environment secret via Antigravity \`/credentials\`.`
-  return '**Credential:** Add this environment secret via Antigravity `/credentials`.'
+    subject = `${escapeMarkdownText(label)} (${inlineCodeSpan(envVar)})`
+  else if (envVar)
+    subject = inlineCodeSpan(envVar)
+  else if (label)
+    subject = escapeMarkdownText(label)
+  else
+    return '**Credential:** Add this environment secret via Antigravity `/credentials`.'
+  return `**Credential:** ${subject} — add this environment secret via Antigravity \`/credentials\`.`
 }
 
 function formatCredentialCard(attrs: Map<string, string>): string | null {
@@ -505,44 +800,42 @@ function formatAutomationCard(attrs: Map<string, string>): string | null {
 
 function formatAgentEmbed(attrs: Map<string, string>): string | null {
   const src = attrs.get('src') ?? ''
-  if (!AGENT_EMBED_SRC_RE.test(src) || hasAsciiControlChar(src) || AGENT_EMBED_UNC_RE.test(src))
+  if (
+    !AGENT_EMBED_SRC_RE.test(src)
+    || hasAsciiControlChar(src)
+    || PERCENT_ENCODED_CONTROL_RE.test(src)
+    || AGENT_EMBED_UNC_RE.test(src)
+    || isDriveRelativeFileUri(src)
+  ) {
     return null
+  }
 
   const pathPart = src.slice('file:///'.length)
-  const segments = pathPart.split('/')
-  let rawSegment = ''
-  for (let i = segments.length - 1; i >= 0; i--) {
-    if (segments[i]!.length > 0) {
-      rawSegment = segments[i]!
-      break
-    }
-  }
-  if (!rawSegment)
-    return null
+  const rawSegment = pathPart.slice(pathPart.lastIndexOf('/') + 1)
   const filename = escapeMarkdownText(safeDecodePathSegment(rawSegment))
   if (!filename)
     return null
   return `Embedded view ([${filename}](${encodeMarkdownLinkDest(src)}))`
 }
 
-function countPrecedingBackslashes(text: string, pos: number, minPos: number): number {
-  let count = 0
-  let i = pos - 1
-  while (i >= minPos && text.charCodeAt(i) === 0x5C) {
-    count++
-    i--
-  }
-  return count
-}
-
-function findClosingBackticks(text: string, start: number, fenceLen: number): number {
+/**
+ * Scans forward in the current paragraph for a backtick run of exact length `fenceLen`.
+ * On a miss, returns the paragraph boundary and last index of every run length seen
+ * so subsequent unclosed runs in the same paragraph fail in O(1).
+ */
+function findClosingBackticks(
+  text: string,
+  start: number,
+  fenceLen: number,
+): { closeEnd: number, paraEnd: number, lastByLen: Map<number, number> | null } {
   let pos = start
+  let lastByLen: Map<number, number> | null = null
   while (pos < text.length) {
     const code = text.charCodeAt(pos)
     if (code === 0x0A || code === 0x0D) {
       BLANK_LINE_AT_RE.lastIndex = pos
       if (BLANK_LINE_AT_RE.test(text))
-        return -1
+        return { closeEnd: -1, paraEnd: pos, lastByLen }
       pos++
       continue
     }
@@ -550,58 +843,28 @@ function findClosingBackticks(text: string, start: number, fenceLen: number): nu
       const runStart = pos
       while (pos < text.length && text.charCodeAt(pos) === 0x60)
         pos++
-      if (pos - runStart === fenceLen)
-        return pos
+      const runLen = pos - runStart
+      if (runLen === fenceLen)
+        return { closeEnd: pos, paraEnd: -1, lastByLen: null }
+      if (lastByLen === null)
+        lastByLen = new Map<number, number>()
+      lastByLen.set(runLen, pos)
       continue
     }
     pos++
   }
-  return -1
+  return { closeEnd: -1, paraEnd: text.length, lastByLen }
 }
 
 function tryMatchCustomTag(text: string, pos: number): { end: number, rewritten: string | null } | null {
-  PLUGIN_CARD_RE.lastIndex = pos
-  const pluginMatch = PLUGIN_CARD_RE.exec(text)
-  if (pluginMatch) {
-    const end = PLUGIN_CARD_RE.lastIndex
-    if (pluginMatch[0].endsWith('/>')) {
-      TRAILING_CLOSE_PLUGIN_RE.lastIndex = end
-      if (TRAILING_CLOSE_PLUGIN_RE.test(text))
-        return { end: TRAILING_CLOSE_PLUGIN_RE.lastIndex, rewritten: null }
-    }
-    return { end, rewritten: formatPluginCard(pluginMatch[1] ?? pluginMatch[2] ?? '') }
+  for (const spec of CUSTOM_TAG_SPECS) {
+    const parsed = parseCustomTag(text, pos, spec)
+    if (!parsed)
+      continue
+    if (parsed.malformed)
+      return { end: parsed.end, rewritten: null }
+    return { end: parsed.end, rewritten: spec.format(parsed.attrs) }
   }
-
-  const credMatch = parseCustomTag(text, pos, 'credential-card', false, true, TRAILING_CLOSE_CREDENTIAL_RE)
-  if (credMatch) {
-    if (credMatch.selfClosing) {
-      TRAILING_CLOSE_CREDENTIAL_RE.lastIndex = credMatch.end
-      if (TRAILING_CLOSE_CREDENTIAL_RE.test(text))
-        return { end: TRAILING_CLOSE_CREDENTIAL_RE.lastIndex, rewritten: null }
-    }
-    return { end: credMatch.end, rewritten: formatCredentialCard(credMatch.attrs) }
-  }
-
-  const autoMatch = parseCustomTag(text, pos, 'automation-card', true, false, TRAILING_CLOSE_AUTOMATION_RE)
-  if (autoMatch) {
-    if (autoMatch.selfClosing) {
-      TRAILING_CLOSE_AUTOMATION_RE.lastIndex = autoMatch.end
-      if (TRAILING_CLOSE_AUTOMATION_RE.test(text))
-        return { end: TRAILING_CLOSE_AUTOMATION_RE.lastIndex, rewritten: null }
-    }
-    return { end: autoMatch.end, rewritten: formatAutomationCard(autoMatch.attrs) }
-  }
-
-  const embedMatch = parseCustomTag(text, pos, 'agent-embed', true, false, TRAILING_CLOSE_AGENT_EMBED_RE)
-  if (embedMatch) {
-    if (embedMatch.selfClosing) {
-      TRAILING_CLOSE_AGENT_EMBED_RE.lastIndex = embedMatch.end
-      if (TRAILING_CLOSE_AGENT_EMBED_RE.test(text))
-        return { end: TRAILING_CLOSE_AGENT_EMBED_RE.lastIndex, rewritten: null }
-    }
-    return { end: embedMatch.end, rewritten: formatAgentEmbed(embedMatch.attrs) }
-  }
-
   return null
 }
 
@@ -619,32 +882,43 @@ function coalesceTokens(tokens: ProseToken[]): ProseToken[] {
   return out
 }
 
-// Pass 1: Tag-aware inline code scan and custom tag rewriting.
+// Pass 1: Backslash escapes, inline code spans, and custom tag rewriting.
 function scanProseAndCustomTags(text: string): ProseToken[] {
   const tokens: ProseToken[] = []
   let plainStart = 0
-  let segmentMin = 0
   let pos = 0
+  let failedParaEnd = -1
+  let failedLastByLen: Map<number, number> | null = null
 
   while (pos < text.length) {
     const code = text.charCodeAt(pos)
+    if (code === 0x5C && pos + 1 < text.length && isAsciiPunct(text.charCodeAt(pos + 1))) {
+      if (pos > plainStart)
+        tokens.push({ text: text.slice(plainStart, pos), isProtected: false })
+      tokens.push({ text: text.slice(pos, pos + 2), isProtected: true })
+      pos += 2
+      plainStart = pos
+      continue
+    }
+
     if (code === 0x60) {
-      if (countPrecedingBackslashes(text, pos, segmentMin) % 2 === 1) {
-        pos++
-        continue
-      }
       const runStart = pos
       while (pos < text.length && text.charCodeAt(pos) === 0x60)
         pos++
       const fenceLen = pos - runStart
-      const closeEnd = findClosingBackticks(text, pos, fenceLen)
+      if (pos < failedParaEnd && (failedLastByLen?.get(fenceLen) ?? -1) <= pos)
+        continue
+      const { closeEnd, paraEnd, lastByLen } = findClosingBackticks(text, pos, fenceLen)
       if (closeEnd !== -1) {
         if (runStart > plainStart)
           tokens.push({ text: text.slice(plainStart, runStart), isProtected: false })
         tokens.push({ text: text.slice(runStart, closeEnd), isProtected: true })
         pos = closeEnd
         plainStart = pos
-        segmentMin = pos
+      }
+      else if (paraEnd > failedParaEnd) {
+        failedParaEnd = paraEnd
+        failedLastByLen = lastByLen
       }
       continue
     }
@@ -652,17 +926,11 @@ function scanProseAndCustomTags(text: string): ProseToken[] {
     if (code === 0x3C) {
       const tag = tryMatchCustomTag(text, pos)
       if (tag) {
-        if (tag.rewritten !== null) {
-          if (pos > plainStart)
-            tokens.push({ text: text.slice(plainStart, pos), isProtected: false })
-          tokens.push({ text: tag.rewritten, isProtected: true })
-          pos = tag.end
-          plainStart = pos
-          segmentMin = pos
-        }
-        else {
-          pos = tag.end
-        }
+        if (pos > plainStart)
+          tokens.push({ text: text.slice(plainStart, pos), isProtected: false })
+        tokens.push({ text: tag.rewritten ?? text.slice(pos, tag.end), isProtected: true })
+        pos = tag.end
+        plainStart = pos
         continue
       }
     }
@@ -676,14 +944,60 @@ function scanProseAndCustomTags(text: string): ProseToken[] {
   return coalesceTokens(tokens)
 }
 
-interface ConversationLinkMatch {
-  endTokenIdx: number
-  endOffset: number
-  captured: ProseToken[]
-  id: string
+type InlineLinkMatch
+  = | {
+    kind: 'conversation'
+    endTokenIdx: number
+    endOffset: number
+    captured: ProseToken[]
+    id: string
+  }
+  | {
+    kind: 'cci'
+    endTokenIdx: number
+    endOffset: number
+    captured: ProseToken[]
+    cciPrefix: string
+  }
+
+function matchInlineCciDest(text: string, pos: number): { prefixEnd: number, stripEnd: number } | null {
+  if (pos >= text.length || text.charCodeAt(pos) !== 0x28)
+    return null
+  let cur = pos + 1
+  while (cur < text.length && (text.charCodeAt(cur) === 0x20 || text.charCodeAt(cur) === 0x09))
+    cur++
+  const angle = cur < text.length && text.charCodeAt(cur) === 0x3C
+  if (angle)
+    cur++
+  if (!hasAsciiPrefixFold(text, cur, 'cci:'))
+    return null
+  const digitsStart = cur + 'cci:'.length
+  let digitsEnd = digitsStart
+  while (digitsEnd < text.length && isAsciiDigit(text.charCodeAt(digitsEnd)))
+    digitsEnd++
+  if (digitsEnd === digitsStart || !text.startsWith('://', digitsEnd))
+    return null
+  const afterScheme = digitsEnd + '://'.length
+  if (!hasAsciiPrefixFold(text, afterScheme, 'file:///'))
+    return null
+  if (angle) {
+    let closeAngle = -1
+    for (let i = afterScheme + 'file:///'.length; i < text.length; i++) {
+      const c = text.charCodeAt(i)
+      if (c === 0x3E) {
+        closeAngle = i
+        break
+      }
+      if (c === 0x3C || c === 0x0D || c === 0x0A)
+        return null
+    }
+    if (closeAngle === -1)
+      return null
+  }
+  return { prefixEnd: cur, stripEnd: afterScheme }
 }
 
-function tryMatchConversationLink(tokens: ProseToken[], startTokenIdx: number, openBracketOffset: number): ConversationLinkMatch | null {
+function tryMatchInlineLink(tokens: ProseToken[], startTokenIdx: number, openBracketOffset: number): InlineLinkMatch | null {
   const captured: ProseToken[] = []
   let curTok = startTokenIdx
   let curOff = openBracketOffset + 1
@@ -706,24 +1020,36 @@ function tryMatchConversationLink(tokens: ProseToken[], startTokenIdx: number, o
           return null
       }
       else if (code === 0x5B) {
-        if (countPrecedingBackslashes(t, i, 0) % 2 === 0)
-          return null
+        return null
       }
       else if (code === 0x5D) {
-        if (countPrecedingBackslashes(t, i, 0) % 2 === 0) {
-          CONVERSATION_DEST_RE.lastIndex = i + 1
-          const destMatch = CONVERSATION_DEST_RE.exec(t)
-          if (!destMatch)
-            return null
+        const afterBracket = i + 1
+        CONVERSATION_DEST_RE.lastIndex = afterBracket
+        const destMatch = CONVERSATION_DEST_RE.exec(t)
+        if (destMatch) {
           if (i > curOff)
             captured.push({ text: t.slice(curOff, i), isProtected: false })
           return {
+            kind: 'conversation',
             endTokenIdx: curTok,
             endOffset: CONVERSATION_DEST_RE.lastIndex,
             captured,
-            id: destMatch[1]!,
+            id: destMatch[1] ?? destMatch[2] ?? '',
           }
         }
+        const cciMatch = matchInlineCciDest(t, afterBracket)
+        if (cciMatch) {
+          if (i > curOff)
+            captured.push({ text: t.slice(curOff, i), isProtected: false })
+          return {
+            kind: 'cci',
+            endTokenIdx: curTok,
+            endOffset: cciMatch.stripEnd,
+            captured,
+            cciPrefix: t.slice(afterBracket, cciMatch.prefixEnd),
+          }
+        }
+        return null
       }
     }
 
@@ -736,8 +1062,63 @@ function tryMatchConversationLink(tokens: ProseToken[], startTokenIdx: number, o
   return null
 }
 
-// Pass 2: Token-aware inline Markdown conversation links [label](conversation://<id>).
-function rewriteConversationLinks(tokens: ProseToken[]): ProseToken[] {
+function appendConversationLink(out: ProseToken[], captured: ProseToken[], id: string): void {
+  const shortId = shortConversationId(id)
+  const labelText = captured.map(piece => piece.text).join('')
+  const trimmedLabel = trimAsciiSpace(labelText)
+  if (trimmedLabel.length === 0) {
+    out.push({ text: `conversation ${shortId}`, isProtected: false })
+    return
+  }
+  for (const piece of captured)
+    out.push(piece)
+  if (!toAsciiLower(trimmedLabel).includes(toAsciiLower(shortId)))
+    out.push({ text: ` (${shortId})`, isProtected: false })
+}
+
+function rewriteInlineLinksInToken(
+  tokens: ProseToken[],
+  tokenIdx: number,
+  startOffset: number,
+  out: ProseToken[],
+): { tokenIdx: number, offset: number } {
+  const t = tokens[tokenIdx]!.text
+  let offset = startOffset
+  let plainStart = startOffset
+  while (offset < t.length) {
+    if (t.charCodeAt(offset) !== 0x5B || (offset > 0 && t.charCodeAt(offset - 1) === 0x21)) {
+      offset++
+      continue
+    }
+    const match = tryMatchInlineLink(tokens, tokenIdx, offset)
+    if (!match) {
+      offset++
+      continue
+    }
+    if (offset > plainStart)
+      out.push({ text: t.slice(plainStart, offset), isProtected: false })
+    if (match.kind === 'conversation') {
+      appendConversationLink(out, match.captured, match.id)
+    }
+    else {
+      out.push({ text: '[', isProtected: false })
+      for (const piece of match.captured)
+        out.push(piece)
+      out.push({ text: `]${match.cciPrefix}`, isProtected: false })
+    }
+    if (match.endTokenIdx !== tokenIdx)
+      return { tokenIdx: match.endTokenIdx, offset: match.endOffset }
+    offset = match.endOffset
+    plainStart = offset
+  }
+
+  if (plainStart < t.length)
+    out.push({ text: t.slice(plainStart), isProtected: false })
+  return { tokenIdx: tokenIdx + 1, offset: 0 }
+}
+
+// Pass 2: Token-aware inline Markdown links for conversation://<id> and cci:<n>://file:///.
+function rewriteInlineLinks(tokens: ProseToken[]): ProseToken[] {
   const out: ProseToken[] = []
   let tokenIdx = 0
   let offset = 0
@@ -750,62 +1131,15 @@ function rewriteConversationLinks(tokens: ProseToken[]): ProseToken[] {
       offset = 0
       continue
     }
-
-    const t = tok.text
-    let plainStart = offset
-    while (offset < t.length) {
-      if (t.charCodeAt(offset) === 0x5B) {
-        const precededByBang = offset > 0 && t.charCodeAt(offset - 1) === 0x21
-        const escaped = countPrecedingBackslashes(t, offset, 0) % 2 === 1
-        if (!precededByBang && !escaped) {
-          const match = tryMatchConversationLink(tokens, tokenIdx, offset)
-          if (match) {
-            if (offset > plainStart)
-              out.push({ text: t.slice(plainStart, offset), isProtected: false })
-
-            const shortId = shortConversationId(match.id)
-            const labelText = match.captured.map(piece => piece.text).join('')
-            const trimmedLabel = trimAsciiSpace(labelText)
-            if (trimmedLabel.length === 0) {
-              out.push({ text: `conversation ${shortId}`, isProtected: false })
-            }
-            else if (toAsciiLower(trimmedLabel).includes(toAsciiLower(shortId))) {
-              for (const piece of match.captured)
-                out.push(piece)
-            }
-            else {
-              for (const piece of match.captured)
-                out.push(piece)
-              out.push({ text: ` (${shortId})`, isProtected: false })
-            }
-
-            if (match.endTokenIdx !== tokenIdx) {
-              tokenIdx = match.endTokenIdx
-              offset = match.endOffset
-              plainStart = offset
-              break
-            }
-            offset = match.endOffset
-            plainStart = offset
-            continue
-          }
-        }
-      }
-      offset++
-    }
-
-    if (offset >= t.length && tokenIdx < tokens.length && tokens[tokenIdx] === tok) {
-      if (plainStart < t.length)
-        out.push({ text: t.slice(plainStart), isProtected: false })
-      tokenIdx++
-      offset = 0
-    }
+    const next = rewriteInlineLinksInToken(tokens, tokenIdx, offset, out)
+    tokenIdx = next.tokenIdx
+    offset = next.offset
   }
 
   return coalesceTokens(out)
 }
 
-// Pass 3: Per-prose-token cci: and <conversation://<id>> rewrites.
+// Pass 3: Per-prose-token cci: reference definitions/autolinks and <conversation://<id>> autolinks.
 function rewriteCciAndConversationAutolinks(tokens: ProseToken[]): ProseToken[] {
   let atLineStart = true
   const out: ProseToken[] = []
@@ -813,14 +1147,16 @@ function rewriteCciAndConversationAutolinks(tokens: ProseToken[]): ProseToken[] 
   for (const tok of tokens) {
     let nextText = tok.text
     if (!tok.isProtected) {
-      nextText = nextText.replace(CCI_INLINE_LINK_RE, '$1$2')
-      nextText = nextText.replace(CCI_REF_DEF_RE, (match, prefix: string, scheme: string, offset: number, source: string) => {
-        if (offset === 0 ? !atLineStart : source.charCodeAt(offset - 1) !== 0x0A)
-          return match
-        return `${prefix}${scheme}`
-      })
-      nextText = nextText.replace(CCI_AUTOLINK_RE, '$1$2')
-      nextText = nextText.replace(CONVERSATION_AUTOLINK_RE, (_match, id: string) => `conversation ${shortConversationId(id)}`)
+      if (containsAsciiFolded(nextText, 'cci:')) {
+        nextText = nextText.replace(CCI_REF_DEF_RE, (match, prefix: string, scheme: string, offset: number, source: string) => {
+          if (offset === 0 ? !atLineStart : source.charCodeAt(offset - 1) !== 0x0A)
+            return match
+          return `${prefix}${scheme}`
+        })
+        nextText = nextText.replace(CCI_AUTOLINK_RE, '$1$2')
+      }
+      if (containsAsciiFolded(nextText, 'conversation://'))
+        nextText = nextText.replace(CONVERSATION_AUTOLINK_RE, (_match, id: string) => `conversation ${shortConversationId(id)}`)
     }
     out.push({ text: nextText, isProtected: tok.isProtected })
     if (nextText.length > 0)
@@ -832,13 +1168,12 @@ function rewriteCciAndConversationAutolinks(tokens: ProseToken[]): ProseToken[] 
 
 function splitTokensIntoLogicalLines(tokens: ProseToken[]): LogicalLine[] {
   const lines: LogicalLine[] = []
-  let current: LogicalLine = { pieces: [], ending: '', hasProtected: false }
+  let current: LogicalLine = { tokens: [], ending: '' }
   let hasContent = false
 
   for (const tok of tokens) {
     if (tok.isProtected) {
-      current.pieces.push({ kind: 'protected', text: tok.text })
-      current.hasProtected = true
+      current.tokens.push(tok)
       hasContent = true
       continue
     }
@@ -847,7 +1182,7 @@ function splitTokensIntoLogicalLines(tokens: ProseToken[]): LogicalLine[] {
     while (pos < tok.text.length) {
       const nl = tok.text.indexOf('\n', pos)
       if (nl === -1) {
-        current.pieces.push({ kind: 'text', text: tok.text.slice(pos) })
+        current.tokens.push({ text: tok.text.slice(pos), isProtected: false })
         hasContent = true
         break
       }
@@ -856,12 +1191,12 @@ function splitTokensIntoLogicalLines(tokens: ProseToken[]): LogicalLine[] {
         ? nl - 1
         : nl
       if (contentEnd > pos)
-        current.pieces.push({ kind: 'text', text: tok.text.slice(pos, contentEnd) })
+        current.tokens.push({ text: tok.text.slice(pos, contentEnd), isProtected: false })
       current.ending = hasCr
         ? '\r\n'
         : '\n'
       lines.push(current)
-      current = { pieces: [], ending: '', hasProtected: false }
+      current = { tokens: [], ending: '' }
       hasContent = false
       pos = nl + 1
     }
@@ -873,7 +1208,12 @@ function splitTokensIntoLogicalLines(tokens: ProseToken[]): LogicalLine[] {
   return lines
 }
 
-function trimTrailingHorizontalSpace(text: string): { trimmed: string, removed: boolean } {
+function hasGoalMarker(text: string): boolean {
+  GOAL_MARKER_RE.lastIndex = 0
+  return GOAL_MARKER_RE.test(text)
+}
+
+function trimTrailingHorizontalSpace(text: string): string {
   let end = text.length
   while (end > 0) {
     const code = text.charCodeAt(end - 1)
@@ -881,13 +1221,10 @@ function trimTrailingHorizontalSpace(text: string): { trimmed: string, removed: 
       break
     end--
   }
-  return {
-    trimmed: text.slice(0, end),
-    removed: end < text.length,
-  }
+  return text.slice(0, end)
 }
 
-function trimLeadingHorizontalSpace(text: string): { trimmed: string, removed: boolean } {
+function trimLeadingHorizontalSpace(text: string): string {
   let start = 0
   while (start < text.length) {
     const code = text.charCodeAt(start)
@@ -895,132 +1232,110 @@ function trimLeadingHorizontalSpace(text: string): { trimmed: string, removed: b
       break
     start++
   }
-  return {
-    trimmed: text.slice(start),
-    removed: start > 0,
-  }
+  return text.slice(start)
 }
 
 function stripGoalMarkersFromLine(line: LogicalLine): { text: string, removed: boolean } {
-  const expanded: LinePiece[] = []
-  let hasMarker = false
+  const hasMarker = line.tokens.some(tok => !tok.isProtected && hasGoalMarker(tok.text))
+  if (!hasMarker)
+    return { text: line.tokens.map(tok => tok.text).join(''), removed: false }
 
-  for (const piece of line.pieces) {
-    if (piece.kind !== 'text') {
-      expanded.push(piece)
+  const expanded: LinePiece[] = []
+  for (const tok of line.tokens) {
+    if (tok.isProtected) {
+      expanded.push({ kind: 'protected', text: tok.text })
       continue
     }
     GOAL_MARKER_RE.lastIndex = 0
     let last = 0
     let match: RegExpExecArray | null
-    while ((match = GOAL_MARKER_RE.exec(piece.text)) !== null) {
-      hasMarker = true
+    while ((match = GOAL_MARKER_RE.exec(tok.text)) !== null) {
       if (match.index > last)
-        expanded.push({ kind: 'text', text: piece.text.slice(last, match.index) })
+        expanded.push({ kind: 'text', text: tok.text.slice(last, match.index) })
       expanded.push({ kind: 'marker' })
       last = GOAL_MARKER_RE.lastIndex
     }
-    if (last < piece.text.length)
-      expanded.push({ kind: 'text', text: piece.text.slice(last) })
+    if (last < tok.text.length)
+      expanded.push({ kind: 'text', text: tok.text.slice(last) })
   }
 
-  if (!hasMarker) {
-    let raw = ''
-    for (const piece of line.pieces) {
-      if (piece.kind !== 'marker')
-        raw += piece.text
-    }
-    return { text: raw, removed: false }
-  }
-
-  if (!line.hasProtected) {
-    const allSpace = expanded.every(piece => piece.kind === 'marker' || (piece.kind === 'text' && HORIZONTAL_SPACE_ONLY_RE.test(piece.text)))
-    if (allSpace)
-      return { text: '', removed: true }
-  }
-
-  // Group maximal runs of markers and horizontal-whitespace-only text pieces that contain a marker.
-  const out: { kind: 'protected' | 'text', text: string }[] = []
+  const out: ProseToken[] = []
   let i = 0
   while (i < expanded.length) {
-    const isSpaceOrMarker = (p: LinePiece) => p.kind === 'marker' || (p.kind === 'text' && HORIZONTAL_SPACE_ONLY_RE.test(p.text))
-    if (isSpaceOrMarker(expanded[i]!)) {
-      let j = i
-      let runHasMarker = false
-      let runHasSpace = false
-      while (j < expanded.length && isSpaceOrMarker(expanded[j]!)) {
-        const p = expanded[j]!
-        if (p.kind === 'marker')
-          runHasMarker = true
-        else if (p.kind === 'text' && p.text.length > 0)
-          runHasSpace = true
-        j++
-      }
-      if (!runHasMarker) {
-        for (let k = i; k < j; k++) {
-          const p = expanded[k]!
-          if (p.kind === 'text')
-            out.push({ kind: 'text', text: p.text })
-        }
-        i = j
-        continue
-      }
-
-      // Trim trailing horizontal space from the immediately preceding text piece.
-      const prev = out[out.length - 1]
-      if (prev && prev.kind === 'text') {
-        const { trimmed, removed } = trimTrailingHorizontalSpace(prev.text)
-        if (removed)
-          runHasSpace = true
-        prev.text = trimmed
-        if (prev.text.length === 0)
-          out.pop()
-      }
-
-      // Peek at the immediately following piece and trim leading horizontal space if text.
-      let nextTextPiece: string | null = null
-      if (j < expanded.length && expanded[j]!.kind === 'text') {
-        const nextPiece = expanded[j] as { kind: 'text', text: string }
-        const { trimmed, removed } = trimLeadingHorizontalSpace(nextPiece.text)
-        if (removed)
-          runHasSpace = true
-        nextTextPiece = trimmed
-        j++
-      }
-
-      const hasBefore = out.length > 0
-      const hasAfter = (nextTextPiece !== null && nextTextPiece.length > 0) || j < expanded.length
-      if (hasBefore && hasAfter && runHasSpace)
-        out.push({ kind: 'text', text: ' ' })
-      if (nextTextPiece !== null && nextTextPiece.length > 0)
-        out.push({ kind: 'text', text: nextTextPiece })
-
-      i = j
+    const piece = expanded[i]!
+    if (piece.kind !== 'marker') {
+      out.push({ text: piece.text, isProtected: piece.kind === 'protected' })
+      i++
       continue
     }
 
-    const piece = expanded[i]!
-    if (piece.kind !== 'marker')
-      out.push({ kind: piece.kind, text: piece.text })
-    i++
+    let runHasSpace = false
+    const prev = out[out.length - 1]
+    if (prev && !prev.isProtected) {
+      const trimmed = trimTrailingHorizontalSpace(prev.text)
+      if (trimmed.length < prev.text.length)
+        runHasSpace = true
+      if (trimmed.length === 0)
+        out.pop()
+      else
+        prev.text = trimmed
+    }
+
+    let j = i + 1
+    while (j < expanded.length) {
+      const next = expanded[j]!
+      if (next.kind === 'marker') {
+        j++
+        continue
+      }
+      if (next.kind === 'text' && HORIZONTAL_SPACE_ONLY_RE.test(next.text)) {
+        if (next.text.length > 0)
+          runHasSpace = true
+        j++
+        continue
+      }
+      break
+    }
+
+    let nextTextPiece: string | null = null
+    if (j < expanded.length && expanded[j]!.kind === 'text') {
+      const nextPiece = expanded[j] as { kind: 'text', text: string }
+      const trimmed = trimLeadingHorizontalSpace(nextPiece.text)
+      if (trimmed.length < nextPiece.text.length)
+        runHasSpace = true
+      nextTextPiece = trimmed
+      j++
+    }
+
+    const hasBefore = out.length > 0
+    const hasAfter = (nextTextPiece !== null && nextTextPiece.length > 0) || j < expanded.length
+    if (hasBefore && hasAfter && runHasSpace)
+      out.push({ text: ' ', isProtected: false })
+    if (nextTextPiece !== null && nextTextPiece.length > 0)
+      out.push({ text: nextTextPiece, isProtected: false })
+    i = j
   }
 
+  if (out.length === 0)
+    return { text: '', removed: true }
+
   return {
-    text: out.map(p => p.text).join(''),
+    text: out.map(tok => tok.text).join(''),
     removed: false,
   }
 }
 
 // Pass 4: Single-line goal marker stripping with leftover blank-line collapsing.
 function stripGoalMarkers(tokens: ProseToken[], atDocStart: boolean, atDocEnd: boolean): string {
-  const hasAnyGoalMarker = tokens.some(tok => !tok.isProtected && GOAL_MARKER_TEST_RE.test(tok.text))
+  const hasAnyGoalMarker = tokens.some(tok => !tok.isProtected && hasGoalMarker(tok.text))
   if (!hasAnyGoalMarker)
     return tokens.map(tok => tok.text).join('')
 
   const logicalLines = splitTokensIntoLogicalLines(tokens)
   const processed = logicalLines.map((line) => {
     const res = stripGoalMarkersFromLine(line)
-    const isBlank = !res.removed && !line.hasProtected && HORIZONTAL_SPACE_ONLY_RE.test(res.text)
+    const hasProtected = line.tokens.some(tok => tok.isProtected)
+    const isBlank = !res.removed && !hasProtected && HORIZONTAL_SPACE_ONLY_RE.test(res.text)
     return {
       text: res.text,
       ending: line.ending,
@@ -1039,7 +1354,6 @@ function stripGoalMarkers(tokens: ProseToken[], atDocStart: boolean, atDocEnd: b
       continue
     }
 
-    // Group contiguous blank and removed lines.
     const runStart = i
     let hasRemoved = false
     let firstBlankIndex = -1
@@ -1085,7 +1399,7 @@ function stripGoalMarkers(tokens: ProseToken[], atDocStart: boolean, atDocEnd: b
 
 function preprocessProseBlock(text: string, atDocStart: boolean, atDocEnd: boolean): string {
   const pass1 = scanProseAndCustomTags(text)
-  const pass2 = rewriteConversationLinks(pass1)
+  const pass2 = rewriteInlineLinks(pass1)
   const pass3 = rewriteCciAndConversationAutolinks(pass2)
   return stripGoalMarkers(pass3, atDocStart, atDocEnd)
 }
@@ -1094,11 +1408,11 @@ export function preprocessAntigravityPlannerMarkdown(text: string): string {
   if (!FAST_PATH_TRIGGER_RE.test(text))
     return text
 
-  const blocks = splitFencedCodeBlocks(text)
+  const blocks = splitCodeBlocks(text)
   let out = ''
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i]!
-    out += block.isFenced
+    out += block.isCode
       ? block.text
       : preprocessProseBlock(block.text, i === 0, i === blocks.length - 1)
   }

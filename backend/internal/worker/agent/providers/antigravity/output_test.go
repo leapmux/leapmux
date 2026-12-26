@@ -258,7 +258,7 @@ func TestAntigravityThinkingWithGoalMarkerOnlyPersistsSingleThinkingRow(t *testi
 	assert.Equal(t, "<!-- GOAL_COMPLETE -->", persisted.PlannerResponse.ModifiedResponse)
 }
 
-func TestAntigravityCustomTagStepPreservesRawJSONAndStreamsPreprocessed(t *testing.T) {
+func TestAntigravityCustomTagStepPreservesRawJSONAndCountsRawStreamingProgress(t *testing.T) {
 	t.Parallel()
 	a, sink := testAgent(t)
 	partial := `Install this: <plugin-card catalog-id="antigravity-plugins-official/plugin/gdrive"></plugin`
@@ -274,8 +274,8 @@ func TestAntigravityCustomTagStepPreservesRawJSONAndStreamsPreprocessed(t *testi
 		plannerStep(contracts.AntigravityStepStatusGenerating, complete),
 	}))
 	updates := sink.ProgressUpdates()
-	assert.Contains(t, updates, agent.ResetModelScopeProgress(scope))
-	assert.Contains(t, updates, agent.ModelTextProgress(scope, "Install this: **Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`."))
+	assert.NotContains(t, updates, agent.ResetModelScopeProgress(scope))
+	assert.Contains(t, updates, agent.ModelTextProgress(scope, "-card>"))
 
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
 		plannerStep(contracts.AntigravityStepStatusDone, complete),
@@ -285,6 +285,9 @@ func TestAntigravityCustomTagStepPreservesRawJSONAndStreamsPreprocessed(t *testi
 	var persisted antigravityStep
 	require.NoError(t, json.Unmarshal(messages[0].Content, &persisted))
 	assert.Equal(t, complete, persisted.PlannerResponse.ModifiedResponse)
+	a.Mu.Lock()
+	assert.True(t, a.root.steps[0].replyText)
+	a.Mu.Unlock()
 }
 
 func TestAntigravityGoalMarkerOnlyReplyResolvesModelRetry(t *testing.T) {

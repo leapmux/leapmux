@@ -1,6 +1,7 @@
 import type { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_STEP_TYPE, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
 import { isObject, pickNumber, pickObject, pickString } from '~/lib/jsonPick'
+import { memoizeByObject } from '~/lib/memoizeByObject'
 import { retainedRowIsFinal } from '../../registry'
 import { preprocessAntigravityPlannerMarkdown } from './plannerMarkdown'
 
@@ -30,11 +31,17 @@ export function antigravityStepHeader(raw: Record<string, unknown> | undefined):
 // Match the Worker's Unicode whitespace and byte order mark handling.
 const blankPlannerText = /^[\p{White_Space}\uFEFF]*$/u
 
-export function antigravityPlannerContent(raw: Record<string, unknown> | undefined): { text: string, thinking: string } {
+export function antigravityPlannerThinking(raw: Record<string, unknown> | undefined): string {
+  const thinking = pickString(pickObject(raw, 'plannerResponse'), 'thinking')
+  return !blankPlannerText.test(thinking)
+    ? thinking
+    : ''
+}
+
+const memoizedAntigravityPlannerContent = memoizeByObject((raw: Record<string, unknown>) => {
   const planner = pickObject(raw, 'plannerResponse')
   const modified = pickString(planner, 'modifiedResponse')
   const response = pickString(planner, 'response')
-  const thinking = pickString(planner, 'thinking')
   const rawText = !blankPlannerText.test(modified)
     ? modified
     : !blankPlannerText.test(response)
@@ -47,10 +54,14 @@ export function antigravityPlannerContent(raw: Record<string, unknown> | undefin
     text: !blankPlannerText.test(processed)
       ? processed
       : '',
-    thinking: !blankPlannerText.test(thinking)
-      ? thinking
-      : '',
+    thinking: antigravityPlannerThinking(raw),
   }
+})
+
+export function antigravityPlannerContent(raw: Record<string, unknown> | undefined): { text: string, thinking: string } {
+  return raw
+    ? memoizedAntigravityPlannerContent(raw)
+    : { text: '', thinking: '' }
 }
 
 export function antigravityStepDisposition(type: string): 'planner' | 'user' | 'system' | 'notification' | 'tool' {

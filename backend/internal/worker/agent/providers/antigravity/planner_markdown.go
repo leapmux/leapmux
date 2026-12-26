@@ -3,7 +3,6 @@ package antigravity
 import (
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,14 +12,19 @@ import (
 // frontend/src/components/chat/providers/antigravity/extractors/plannerMarkdown.ts
 // byte-for-byte; both implementations share testdata/antigravity_planner_markdown_conformance.json.
 
-type fencedBlock struct {
-	text     string
-	isFenced bool
+type codeBlock struct {
+	text   string
+	isCode bool
 }
 
 type proseToken struct {
 	text        string
 	isProtected bool
+}
+
+type logicalLine struct {
+	tokens []proseToken
+	ending string
 }
 
 type linePieceKind uint8
@@ -36,38 +40,56 @@ type linePiece struct {
 	text string
 }
 
-type logicalLine struct {
-	pieces       []linePiece
-	ending       string
-	hasProtected bool
+type customTagSpec struct {
+	name                  string
+	caseInsensitive       bool
+	requireSpaceAfterName bool
+	format                func(map[string]string) (string, bool)
 }
 
 var (
 	fastPathTriggerRe = regexp.MustCompile(`<|[cC][cC][iI]:|[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://`)
 
-	pluginCardRe = regexp.MustCompile(`^<plugin-card[ \t\r\n]+catalog-id[ \t\r\n]*=[ \t\r\n]*(?:"([^"<>]*)"|'([^'<>]*)')[ \t\r\n]*(?:/>|>[ \t\r\n]*</plugin-card[ \t\r\n]*>)`)
+	pluginIDValidRe         = regexp.MustCompile(`^[A-Za-z0-9_.@:/ -]{1,256}$`)
+	pluginIDMarketplaceRe   = regexp.MustCompile(`^(?:-?[0-9]+|[^/ \t\r\n]+/[^/ \t\r\n]+/[^/ \t\r\n]+)$`)
+	automationSegmentRe     = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	agentEmbedSrcRe         = regexp.MustCompile(`(?i)^file:///[^"<>?#]+\.html$`)
+	agentEmbedUncRe         = regexp.MustCompile(`(?i)^file:///(?:[/\\]|%2f|%5c)`)
+	percentEncodedControlRe = regexp.MustCompile(`(?i)%(?:[01][0-9a-f]|7f)`)
+	blankLineAtRe           = regexp.MustCompile(`^\r?\n[ \t]*\r?\n`)
+	conversationDestRe      = regexp.MustCompile(`^\((?:<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+)>|[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+))\)`)
+	cciRefDefRe             = regexp.MustCompile(`(?m)^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*<?)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///)`)
+	cciAutolinkRe           = regexp.MustCompile(`(<)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///[^<> \t\r\n]+>)`)
+	conversationAutolinkRe  = regexp.MustCompile(`<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+)>`)
+	goalMarkerRe            = regexp.MustCompile(`<!--[ \t]*(?:GOAL_COMPLETE|GOAL_CANCELLED)[ \t]*-->`)
+	horizontalSpaceOnlyRe   = regexp.MustCompile(`^[ \t]*$`)
 
-	trailingClosePluginRe     = regexp.MustCompile(`^[ \t\r\n]*</plugin-card[ \t\r\n]*>`)
-	trailingCloseCredentialRe = regexp.MustCompile(`^[ \t\r\n]*</credential-card[ \t\r\n]*>`)
-	trailingCloseAutomationRe = regexp.MustCompile(`(?i)^[ \t\r\n]*</automation-card[ \t\r\n]*>`)
-	trailingCloseAgentEmbedRe = regexp.MustCompile(`(?i)^[ \t\r\n]*</agent-embed[ \t\r\n]*>`)
-
-	pluginIDValidRe       = regexp.MustCompile(`^[A-Za-z0-9_.@:/ -]{1,256}$`)
-	pluginIDMarketplaceRe = regexp.MustCompile(`^(?:-?[0-9]+|[^/ \t\r\n]+/[^/ \t\r\n]+/[^/ \t\r\n]+)$`)
-	automationSegmentRe   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-	agentEmbedSrcRe       = regexp.MustCompile(`(?i)^file:///[^"<>?#]+\.html$`)
-	agentEmbedUncRe       = regexp.MustCompile(`(?i)^file:///(?:[/\\]|%2f|%5c)`)
-
-	blankLineAtRe      = regexp.MustCompile(`^\r?\n[ \t]*\r?\n`)
-	conversationDestRe = regexp.MustCompile(`^\(<?[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+)>?\)`)
-
-	cciInlineLinkRe        = regexp.MustCompile(`(\]\([ \t]*<?)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///)`)
-	cciRefDefRe            = regexp.MustCompile(`(?m)^([ ]{0,3}\[[^\]\r\n]+\]:[ \t]*<?)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///)`)
-	cciAutolinkRe          = regexp.MustCompile(`(<)[cC][cC][iI]:[0-9]+://([fF][iI][lL][eE]:///[^<> \t\r\n]+>)`)
-	conversationAutolinkRe = regexp.MustCompile(`<[cC][oO][nN][vV][eE][rR][sS][aA][tT][iI][oO][nN]://([A-Za-z0-9._-]+)>`)
-
-	goalMarkerRe          = regexp.MustCompile(`<!--[ \t]*(?:GOAL_COMPLETE|GOAL_CANCELLED)[ \t]*-->`)
-	horizontalSpaceOnlyRe = regexp.MustCompile(`^[ \t]*$`)
+	customTagSpecs = []customTagSpec{
+		{
+			name:                  "plugin-card",
+			caseInsensitive:       false,
+			requireSpaceAfterName: true,
+			format:                func(attrs map[string]string) (string, bool) { return formatPluginCard(attrs["catalog-id"]) },
+		},
+		{
+			name:                  "credential-card",
+			caseInsensitive:       false,
+			requireSpaceAfterName: true,
+			format:                formatCredentialCard,
+		},
+		{
+			name:                  "automation-card",
+			caseInsensitive:       true,
+			requireSpaceAfterName: false,
+			format:                formatAutomationCard,
+		},
+		{
+			name:                  "agent-embed",
+			caseInsensitive:       true,
+			requireSpaceAfterName: false,
+			format:                formatAgentEmbed,
+		},
+	}
 )
 
 func isAsciiSpaceByte(b byte) bool {
@@ -78,8 +100,19 @@ func isAsciiAlphaByte(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
 
+func isAsciiDigitByte(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
 func isAsciiAttrNameByte(b byte) bool {
-	return isAsciiAlphaByte(b) || (b >= '0' && b <= '9') || b == '_' || b == '-'
+	return isAsciiAlphaByte(b) || isAsciiDigitByte(b) || b == '_' || b == '-'
+}
+
+func isAsciiPunctByte(b byte) bool {
+	return (b >= 0x21 && b <= 0x2F) ||
+		(b >= 0x3A && b <= 0x40) ||
+		(b >= 0x5B && b <= 0x60) ||
+		(b >= 0x7B && b <= 0x7E)
 }
 
 func toAsciiLower(value string) string {
@@ -102,16 +135,38 @@ func toAsciiLower(value string) string {
 	return b.String()
 }
 
-func trimAsciiSpace(value string) string {
-	start := 0
-	end := len(value)
-	for start < end && isAsciiSpaceByte(value[start]) {
-		start++
+func hasAsciiPrefixFold(text string, pos int, lowerPrefix string) bool {
+	if pos+len(lowerPrefix) > len(text) {
+		return false
 	}
-	for end > start && isAsciiSpaceByte(value[end-1]) {
-		end--
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := text[pos+i]
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
 	}
-	return value[start:end]
+	return true
+}
+
+func containsAsciiFolded(haystack, lowerNeedle string) bool {
+	if len(lowerNeedle) == 0 {
+		return true
+	}
+	limit := len(haystack) - len(lowerNeedle)
+	first := lowerNeedle[0]
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		}
+		if c == first && hasAsciiPrefixFold(haystack, i, lowerNeedle) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeAttrText(value string) string {
@@ -142,7 +197,7 @@ func escapeMarkdownText(value string) string {
 	for i := 0; i < len(norm); i++ {
 		c := norm[i]
 		switch c {
-		case '\\', '`', '*', '_', '[', ']', '<', '>', '~', '|', '#':
+		case '\\', '`', '*', '_', '[', ']', '<', '>', '~', '|', '#', '&':
 			b.WriteByte('\\')
 		}
 		b.WriteByte(c)
@@ -165,9 +220,7 @@ func inlineCodeSpan(value string) string {
 		}
 	}
 	fence := strings.Repeat("`", maxRun+1)
-	needsPad := strings.HasPrefix(norm, "`") || strings.HasSuffix(norm, "`") ||
-		(len(norm) > 0 && norm[0] == ' ' && norm[len(norm)-1] == ' ')
-	if needsPad {
+	if strings.HasPrefix(norm, "`") || strings.HasSuffix(norm, "`") {
 		return fence + " " + norm + " " + fence
 	}
 	return fence + norm + fence
@@ -181,6 +234,8 @@ func encodeMarkdownLinkDest(uri string) string {
 		switch uri[i] {
 		case ' ':
 			encoded = "%20"
+		case '&':
+			encoded = "%26"
 		case '(':
 			encoded = "%28"
 		case ')':
@@ -224,53 +279,89 @@ func hasAsciiControlChar(value string) bool {
 	return false
 }
 
-func shortConversationID(id string) string {
-	runes := []rune(id)
-	if len(runes) <= 8 {
-		return id
+func isDriveRelativeFileURI(src string) bool {
+	const prefixLen = len("file:///")
+	if len(src) <= prefixLen+1 || !isAsciiAlphaByte(src[prefixLen]) {
+		return false
 	}
-	return string(runes[:8])
+	var afterColon int
+	if src[prefixLen+1] == ':' {
+		afterColon = prefixLen + 2
+	} else if hasAsciiPrefixFold(src, prefixLen+1, "%3a") {
+		afterColon = prefixLen + 4
+	} else {
+		return false
+	}
+	if afterColon >= len(src) {
+		return true
+	}
+	next := src[afterColon]
+	if next == '/' || next == '\\' {
+		return false
+	}
+	return !hasAsciiPrefixFold(src, afterColon, "%2f") && !hasAsciiPrefixFold(src, afterColon, "%5c")
 }
 
-type parsedCustomTag struct {
-	attrs       map[string]string
-	end         int
-	selfClosing bool
+func shortConversationID(id string) string {
+	if len(id) <= 8 {
+		return id
+	}
+	return id[:8]
 }
 
 func matchesTagNameAt(text string, pos int, tagName string, caseInsensitive bool) bool {
 	if pos+len(tagName) > len(text) {
 		return false
 	}
-	slice := text[pos : pos+len(tagName)]
 	if caseInsensitive {
-		return toAsciiLower(slice) == tagName
+		return hasAsciiPrefixFold(text, pos, tagName)
 	}
-	return slice == tagName
+	return text[pos:pos+len(tagName)] == tagName
+}
+
+func matchTrailingCloseTag(text string, pos int, tagName string, caseInsensitive bool) int {
+	cur := pos
+	for cur < len(text) && isAsciiSpaceByte(text[cur]) {
+		cur++
+	}
+	if cur+2+len(tagName) > len(text) || text[cur] != '<' || text[cur+1] != '/' {
+		return -1
+	}
+	cur += 2
+	if !matchesTagNameAt(text, cur, tagName, caseInsensitive) {
+		return -1
+	}
+	cur += len(tagName)
+	for cur < len(text) && isAsciiSpaceByte(text[cur]) {
+		cur++
+	}
+	if cur >= len(text) || text[cur] != '>' {
+		return -1
+	}
+	return cur + 1
+}
+
+type parsedCustomTag struct {
+	attrs     map[string]string
+	end       int
+	malformed bool
 }
 
 // parseCustomTag parses an opening custom tag with quote-aware attributes and
-// its closing delimiter (`/>` or `>[ \t\r\n]*</tagName[ \t\r\n]*>`) in a single
-// linear scan.
-func parseCustomTag(
-	text string,
-	pos int,
-	tagName string,
-	caseInsensitive bool,
-	requireSpaceAfterName bool,
-	trailingCloseRe *regexp.Regexp,
-) (parsedCustomTag, bool) {
+// its closing delimiter (`/>` or `>[ \t\r\n]*</tagName[ \t\r\n]*>`), flagging
+// self-closing tags followed by a redundant closing tag as malformed.
+func parseCustomTag(text string, pos int, spec customTagSpec) (parsedCustomTag, bool) {
 	if pos >= len(text) || text[pos] != '<' {
 		return parsedCustomTag{}, false
 	}
 	nameStart := pos + 1
-	if !matchesTagNameAt(text, nameStart, tagName, caseInsensitive) {
+	if !matchesTagNameAt(text, nameStart, spec.name, spec.caseInsensitive) {
 		return parsedCustomTag{}, false
 	}
 
-	cur := nameStart + len(tagName)
+	cur := nameStart + len(spec.name)
 	hasLeadingSpace := cur < len(text) && isAsciiSpaceByte(text[cur])
-	if requireSpaceAfterName && !hasLeadingSpace {
+	if spec.requireSpaceAfterName && !hasLeadingSpace {
 		return parsedCustomTag{}, false
 	}
 	if !hasLeadingSpace {
@@ -322,7 +413,8 @@ func parseCustomTag(
 		}
 		consumedWs := cur > wsStart
 
-		if cur < len(text) && text[cur] == '=' {
+		hasValue := cur < len(text) && text[cur] == '='
+		if hasValue {
 			cur++
 			for cur < len(text) && isAsciiSpaceByte(text[cur]) {
 				cur++
@@ -345,34 +437,22 @@ func parseCustomTag(
 			val := text[valStart:cur]
 			cur++
 			key := name
-			if caseInsensitive {
+			if spec.caseInsensitive {
 				key = toAsciiLower(name)
 			}
 			if _, exists := attrs[key]; !exists {
 				attrs[key] = val
 			}
+		}
 
-			if cur >= len(text) {
-				return parsedCustomTag{}, false
-			}
-			next := text[cur]
-			nextIsDelimiter := isAsciiSpaceByte(next) ||
-				next == '>' ||
-				(next == '/' && cur+1 < len(text) && text[cur+1] == '>')
-			if !nextIsDelimiter {
-				return parsedCustomTag{}, false
-			}
-		} else {
-			if cur >= len(text) {
-				return parsedCustomTag{}, false
-			}
-			next := text[cur]
-			nextIsDelimiter := consumedWs ||
-				next == '>' ||
-				(next == '/' && cur+1 < len(text) && text[cur+1] == '>')
-			if !nextIsDelimiter {
-				return parsedCustomTag{}, false
-			}
+		if cur >= len(text) {
+			return parsedCustomTag{}, false
+		}
+		next := text[cur]
+		spaceOK := (hasValue && isAsciiSpaceByte(next)) || (!hasValue && consumedWs)
+		isSelfClose := next == '/' && cur+1 < len(text) && text[cur+1] == '>'
+		if !spaceOK && next != '>' && !isSelfClose {
+			return parsedCustomTag{}, false
 		}
 	}
 
@@ -380,15 +460,142 @@ func parseCustomTag(
 		return parsedCustomTag{}, false
 	}
 
-	if !selfClosing {
-		loc := trailingCloseRe.FindStringIndex(text[cur:])
-		if loc == nil {
-			return parsedCustomTag{}, false
+	if selfClosing {
+		if closeEnd := matchTrailingCloseTag(text, cur, spec.name, spec.caseInsensitive); closeEnd != -1 {
+			return parsedCustomTag{end: closeEnd, malformed: true}, true
 		}
-		cur += loc[1]
+		return parsedCustomTag{attrs: attrs, end: cur}, true
 	}
 
-	return parsedCustomTag{attrs: attrs, end: cur, selfClosing: selfClosing}, true
+	closeEnd := matchTrailingCloseTag(text, cur, spec.name, spec.caseInsensitive)
+	if closeEnd == -1 {
+		return parsedCustomTag{}, false
+	}
+	return parsedCustomTag{attrs: attrs, end: closeEnd}, true
+}
+
+func leadingColumns(line string) (cols int, byteIdx int) {
+	for byteIdx < len(line) {
+		switch line[byteIdx] {
+		case ' ':
+			cols++
+			byteIdx++
+		case '\t':
+			cols += 4 - (cols % 4)
+			byteIdx++
+		default:
+			return cols, byteIdx
+		}
+	}
+	return cols, byteIdx
+}
+
+func stripColumns(line string, targetCols int) string {
+	cols := 0
+	i := 0
+	for i < len(line) && cols < targetCols {
+		switch line[i] {
+		case ' ':
+			cols++
+			i++
+		case '\t':
+			cols += 4 - (cols % 4)
+			i++
+		default:
+			return line[i:]
+		}
+	}
+	return line[i:]
+}
+
+func stripBlockquotePrefix(line string) (depth int, rest string) {
+	cur := line
+	for {
+		i := 0
+		for i < len(cur) && i < 3 && cur[i] == ' ' {
+			i++
+		}
+		if i < len(cur) && cur[i] == '>' {
+			depth++
+			i++
+			if i < len(cur) && cur[i] == ' ' {
+				i++
+			}
+			cur = cur[i:]
+			continue
+		}
+		return depth, cur
+	}
+}
+
+func parseListMarker(rest string, baseCols int) (contentCol int, remainder string, ok bool) {
+	leadCols, idx := leadingColumns(rest)
+	if leadCols-baseCols > 3 || idx >= len(rest) {
+		return 0, "", false
+	}
+	markerCol := leadCols
+	var markerEnd int
+	switch rest[idx] {
+	case '-', '+', '*':
+		markerEnd = idx + 1
+	default:
+		if !isAsciiDigitByte(rest[idx]) {
+			return 0, "", false
+		}
+		digitsEnd := idx
+		for digitsEnd < len(rest) && isAsciiDigitByte(rest[digitsEnd]) && digitsEnd-idx < 9 {
+			digitsEnd++
+		}
+		if digitsEnd >= len(rest) || (rest[digitsEnd] != '.' && rest[digitsEnd] != ')') {
+			return 0, "", false
+		}
+		markerEnd = digitsEnd + 1
+	}
+
+	if markerEnd < len(rest) && rest[markerEnd] != ' ' && rest[markerEnd] != '\t' {
+		return 0, "", false
+	}
+	markerWidth := markerEnd - idx
+	afterMarkerCol := markerCol + markerWidth
+	if markerEnd == len(rest) {
+		return afterMarkerCol + 1, "", true
+	}
+
+	spaceCols := 0
+	wsEnd := markerEnd
+	for wsEnd < len(rest) {
+		switch rest[wsEnd] {
+		case ' ':
+			spaceCols++
+			wsEnd++
+		case '\t':
+			spaceCols += 4 - ((afterMarkerCol + spaceCols) % 4)
+			wsEnd++
+		default:
+			goto doneListSpace
+		}
+	}
+doneListSpace:
+	if wsEnd == len(rest) || spaceCols >= 5 {
+		return afterMarkerCol + 1, rest[markerEnd+1:], true
+	}
+	return afterMarkerCol + spaceCols, rest[wsEnd:], true
+}
+
+func isAtxHeading(line string) bool {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	start := i
+	for i < len(line) && line[i] == '#' {
+		i++
+	}
+	hashes := i - start
+	if hashes < 1 || hashes > 6 {
+		return false
+	}
+	return i == len(line) || line[i] == ' ' || line[i] == '\t'
 }
 
 func parseOpeningFence(lineContent string) (byte, int, bool) {
@@ -438,13 +645,38 @@ func isClosingFence(lineContent string, fenceChar byte, minLen int) bool {
 	return true
 }
 
-func splitFencedCodeBlocks(text string) []fencedBlock {
-	var blocks []fencedBlock
+func appendCodeBlock(blocks []codeBlock, text string, isCode bool) []codeBlock {
+	if len(text) == 0 {
+		return blocks
+	}
+	if len(blocks) > 0 && blocks[len(blocks)-1].isCode == isCode {
+		blocks[len(blocks)-1].text += text
+		return blocks
+	}
+	return append(blocks, codeBlock{text: text, isCode: isCode})
+}
+
+func splitCodeBlocks(text string) []codeBlock {
+	var blocks []codeBlock
 	inFence := false
 	var fenceChar byte
 	fenceLen := 0
+	fenceQuoteDepth := 0
+	fenceListIndent := 0
+	prevQuoteDepth := 0
+	inParagraph := false
+	var listIndents []int
 	blockStart := 0
+	blockIsCode := false
 	pos := 0
+
+	flush := func(end int, nextIsCode bool) {
+		if end > blockStart {
+			blocks = appendCodeBlock(blocks, text[blockStart:end], blockIsCode)
+		}
+		blockStart = end
+		blockIsCode = nextIsCode
+	}
 
 	for pos < len(text) {
 		nlRel := strings.IndexByte(text[pos:], '\n')
@@ -460,35 +692,108 @@ func splitFencedCodeBlocks(text string) []fencedBlock {
 			contentEnd--
 		}
 		lineContent := text[pos:contentEnd]
+		quoteDepth, afterQuote := stripBlockquotePrefix(lineContent)
 
-		if !inFence {
-			if ch, length, ok := parseOpeningFence(lineContent); ok {
-				if pos > blockStart {
-					blocks = append(blocks, fencedBlock{text: text[blockStart:pos], isFenced: false})
+		if inFence {
+			if quoteDepth < fenceQuoteDepth {
+				flush(pos, false)
+				inFence = false
+				inParagraph = false
+				listIndents = listIndents[:0]
+				prevQuoteDepth = quoteDepth
+			} else {
+				trimmedForClose := stripColumns(afterQuote, fenceListIndent)
+				if isClosingFence(trimmedForClose, fenceChar, fenceLen) {
+					flush(lineEnd, false)
+					inFence = false
+					inParagraph = false
+					pos = lineEnd
+					continue
 				}
-				inFence = true
-				fenceChar = ch
-				fenceLen = length
-				blockStart = pos
+				pos = lineEnd
+				continue
 			}
-		} else if isClosingFence(lineContent, fenceChar, fenceLen) {
-			blocks = append(blocks, fencedBlock{text: text[blockStart:lineEnd], isFenced: true})
-			inFence = false
-			blockStart = lineEnd
 		}
 
+		if quoteDepth != prevQuoteDepth {
+			listIndents = listIndents[:0]
+			inParagraph = false
+			prevQuoteDepth = quoteDepth
+		}
+
+		leadCols, nonSpaceIdx := leadingColumns(afterQuote)
+		if nonSpaceIdx == len(afterQuote) {
+			if blockIsCode {
+				flush(pos, false)
+			}
+			inParagraph = false
+			pos = lineEnd
+			continue
+		}
+
+		for len(listIndents) > 0 && leadCols < listIndents[len(listIndents)-1] {
+			listIndents = listIndents[:len(listIndents)-1]
+		}
+		activeListIndent := 0
+		if len(listIndents) > 0 {
+			activeListIndent = listIndents[len(listIndents)-1]
+		}
+
+		if !inParagraph && leadCols >= activeListIndent+4 {
+			if !blockIsCode {
+				flush(pos, true)
+			}
+			pos = lineEnd
+			continue
+		}
+
+		if blockIsCode {
+			flush(pos, false)
+		}
+
+		candidate := afterQuote
+		for {
+			nextCol, rem, ok := parseListMarker(candidate, activeListIndent)
+			if !ok {
+				break
+			}
+			listIndents = append(listIndents, nextCol)
+			activeListIndent = nextCol
+			candidate = rem
+			if candidate == "" {
+				break
+			}
+		}
+
+		fenceCandidate := candidate
+		if candidate == afterQuote {
+			fenceCandidate = stripColumns(afterQuote, activeListIndent)
+		}
+		if ch, length, ok := parseOpeningFence(fenceCandidate); ok {
+			flush(pos, true)
+			inFence = true
+			fenceChar = ch
+			fenceLen = length
+			fenceQuoteDepth = quoteDepth
+			fenceListIndent = activeListIndent
+			inParagraph = false
+			pos = lineEnd
+			continue
+		}
+
+		inParagraph = !isAtxHeading(fenceCandidate) && candidate != ""
 		pos = lineEnd
 	}
 
 	if blockStart < len(text) {
-		blocks = append(blocks, fencedBlock{text: text[blockStart:], isFenced: inFence})
+		blocks = appendCodeBlock(blocks, text[blockStart:], blockIsCode)
 	}
 
 	return blocks
 }
 
 func formatPluginCard(rawID string) (string, bool) {
-	id := trimAsciiSpace(rawID)
+	id := strings.Trim(rawID, " \t\r\n")
 	if !pluginIDValidRe.MatchString(id) {
 		return "", false
 	}
@@ -500,16 +805,18 @@ func formatPluginCard(rawID string) (string, bool) {
 }
 
 func formatEnvCredential(label, envVar string) string {
-	if label != "" && envVar != "" && label != envVar {
-		return "**Credential:** " + escapeMarkdownText(label) + " (" + inlineCodeSpan(envVar) + ") — add this environment secret via Antigravity `/credentials`."
+	var subject string
+	switch {
+	case label != "" && envVar != "" && label != envVar:
+		subject = escapeMarkdownText(label) + " (" + inlineCodeSpan(envVar) + ")"
+	case envVar != "":
+		subject = inlineCodeSpan(envVar)
+	case label != "":
+		subject = escapeMarkdownText(label)
+	default:
+		return "**Credential:** Add this environment secret via Antigravity `/credentials`."
 	}
-	if envVar != "" {
-		return "**Credential:** " + inlineCodeSpan(envVar) + " — add this environment secret via Antigravity `/credentials`."
-	}
-	if label != "" {
-		return "**Credential:** " + escapeMarkdownText(label) + " — add this environment secret via Antigravity `/credentials`."
-	}
-	return "**Credential:** Add this environment secret via Antigravity `/credentials`."
+	return "**Credential:** " + subject + " — add this environment secret via Antigravity `/credentials`."
 }
 
 func formatCredentialCard(attrs map[string]string) (string, bool) {
@@ -581,7 +888,7 @@ func formatCredentialCard(attrs map[string]string) (string, bool) {
 }
 
 func formatAutomationCard(attrs map[string]string) (string, bool) {
-	sidecarID := trimAsciiSpace(attrs["sidecar-id"])
+	sidecarID := strings.Trim(attrs["sidecar-id"], " \t\r\n")
 	if len(sidecarID) == 0 || len(sidecarID) > 256 {
 		return "", false
 	}
@@ -595,22 +902,16 @@ func formatAutomationCard(attrs map[string]string) (string, bool) {
 
 func formatAgentEmbed(attrs map[string]string) (string, bool) {
 	src := attrs["src"]
-	if !agentEmbedSrcRe.MatchString(src) || hasAsciiControlChar(src) || agentEmbedUncRe.MatchString(src) {
+	if !agentEmbedSrcRe.MatchString(src) ||
+		hasAsciiControlChar(src) ||
+		percentEncodedControlRe.MatchString(src) ||
+		agentEmbedUncRe.MatchString(src) ||
+		isDriveRelativeFileURI(src) {
 		return "", false
 	}
 
 	pathPart := src[len("file:///"):]
-	segments := strings.Split(pathPart, "/")
-	rawSegment := ""
-	for _, seg := range slices.Backward(segments) {
-		if len(seg) > 0 {
-			rawSegment = seg
-			break
-		}
-	}
-	if rawSegment == "" {
-		return "", false
-	}
+	rawSegment := pathPart[strings.LastIndexByte(pathPart, '/')+1:]
 	filename := escapeMarkdownText(safeDecodePathSegment(rawSegment))
 	if filename == "" {
 		return "", false
@@ -618,21 +919,17 @@ func formatAgentEmbed(attrs map[string]string) (string, bool) {
 	return "Embedded view ([" + filename + "](" + encodeMarkdownLinkDest(src) + "))", true
 }
 
-func countPrecedingBackslashes(text string, pos, minPos int) int {
-	count := 0
-	for i := pos - 1; i >= minPos && text[i] == '\\'; i-- {
-		count++
-	}
-	return count
-}
-
-func findClosingBackticks(text string, start, fenceLen int) int {
+// findClosingBackticks scans forward in the current paragraph for a backtick
+// run of exact length fenceLen. On a miss it also returns the paragraph end and
+// records the last position of every run length seen so subsequent unclosed
+// runs in the same paragraph fail in O(1).
+func findClosingBackticks(text string, start, fenceLen int) (closeEnd int, paraEnd int, lastByLen map[int]int) {
 	pos := start
 	for pos < len(text) {
 		ch := text[pos]
 		if ch == '\n' || ch == '\r' {
 			if blankLineAtRe.MatchString(text[pos:]) {
-				return -1
+				return -1, pos, lastByLen
 			}
 			pos++
 			continue
@@ -642,14 +939,19 @@ func findClosingBackticks(text string, start, fenceLen int) int {
 			for pos < len(text) && text[pos] == '`' {
 				pos++
 			}
-			if pos-runStart == fenceLen {
-				return pos
+			runLen := pos - runStart
+			if runLen == fenceLen {
+				return pos, -1, nil
 			}
+			if lastByLen == nil {
+				lastByLen = make(map[int]int)
+			}
+			lastByLen[runLen] = pos
 			continue
 		}
 		pos++
 	}
-	return -1
+	return -1, len(text), lastByLen
 }
 
 type customTagMatch struct {
@@ -659,116 +961,100 @@ type customTagMatch struct {
 }
 
 func tryMatchCustomTag(text string, pos int) (customTagMatch, bool) {
-	sub := text[pos:]
-	if loc := pluginCardRe.FindStringSubmatchIndex(sub); loc != nil {
-		end := pos + loc[1]
-		if strings.HasSuffix(sub[:loc[1]], "/>") {
-			if closeLoc := trailingClosePluginRe.FindStringIndex(text[end:]); closeLoc != nil {
-				return customTagMatch{end: end + closeLoc[1]}, true
-			}
+	for _, spec := range customTagSpecs {
+		parsed, ok := parseCustomTag(text, pos, spec)
+		if !ok {
+			continue
 		}
-		rawID := ""
-		if loc[2] >= 0 {
-			rawID = sub[loc[2]:loc[3]]
-		} else if loc[4] >= 0 {
-			rawID = sub[loc[4]:loc[5]]
+		if parsed.malformed {
+			return customTagMatch{end: parsed.end}, true
 		}
-		rewritten, ok := formatPluginCard(rawID)
-		return customTagMatch{end: end, rewritten: rewritten, valid: ok}, true
+		rewritten, valid := spec.format(parsed.attrs)
+		return customTagMatch{end: parsed.end, rewritten: rewritten, valid: valid}, true
 	}
-
-	if cred, ok := parseCustomTag(text, pos, "credential-card", false, true, trailingCloseCredentialRe); ok {
-		if cred.selfClosing {
-			if closeLoc := trailingCloseCredentialRe.FindStringIndex(text[cred.end:]); closeLoc != nil {
-				return customTagMatch{end: cred.end + closeLoc[1]}, true
-			}
-		}
-		rewritten, valid := formatCredentialCard(cred.attrs)
-		return customTagMatch{end: cred.end, rewritten: rewritten, valid: valid}, true
-	}
-
-	if auto, ok := parseCustomTag(text, pos, "automation-card", true, false, trailingCloseAutomationRe); ok {
-		if auto.selfClosing {
-			if closeLoc := trailingCloseAutomationRe.FindStringIndex(text[auto.end:]); closeLoc != nil {
-				return customTagMatch{end: auto.end + closeLoc[1]}, true
-			}
-		}
-		rewritten, valid := formatAutomationCard(auto.attrs)
-		return customTagMatch{end: auto.end, rewritten: rewritten, valid: valid}, true
-	}
-
-	if embed, ok := parseCustomTag(text, pos, "agent-embed", true, false, trailingCloseAgentEmbedRe); ok {
-		if embed.selfClosing {
-			if closeLoc := trailingCloseAgentEmbedRe.FindStringIndex(text[embed.end:]); closeLoc != nil {
-				return customTagMatch{end: embed.end + closeLoc[1]}, true
-			}
-		}
-		rewritten, valid := formatAgentEmbed(embed.attrs)
-		return customTagMatch{end: embed.end, rewritten: rewritten, valid: valid}, true
-	}
-
 	return customTagMatch{}, false
 }
 
 func coalesceTokens(tokens []proseToken) []proseToken {
 	out := make([]proseToken, 0, len(tokens))
+	var pending strings.Builder
+	flushPending := func() {
+		if pending.Len() > 0 {
+			out = append(out, proseToken{text: pending.String(), isProtected: false})
+			pending.Reset()
+		}
+	}
 	for _, tok := range tokens {
 		if len(tok.text) == 0 {
 			continue
 		}
-		if len(out) > 0 && !out[len(out)-1].isProtected && !tok.isProtected {
-			out[len(out)-1].text += tok.text
-		} else {
+		if tok.isProtected {
+			flushPending()
 			out = append(out, tok)
+		} else {
+			pending.WriteString(tok.text)
 		}
 	}
+	flushPending()
 	return out
 }
 
-// Pass 1: Tag-aware inline code scan and custom tag rewriting.
+// Pass 1: Backslash escapes, inline code spans, and custom tag rewriting.
 func scanProseAndCustomTags(text string) []proseToken {
 	var tokens []proseToken
 	plainStart := 0
-	segmentMin := 0
 	pos := 0
+	failedParaEnd := -1
+	var failedLastByLen map[int]int
 
 	for pos < len(text) {
 		ch := text[pos]
-		if ch == '`' {
-			if countPrecedingBackslashes(text, pos, segmentMin)%2 == 1 {
-				pos++
-				continue
+		if ch == '\\' && pos+1 < len(text) && isAsciiPunctByte(text[pos+1]) {
+			if pos > plainStart {
+				tokens = append(tokens, proseToken{text: text[plainStart:pos], isProtected: false})
 			}
+			tokens = append(tokens, proseToken{text: text[pos : pos+2], isProtected: true})
+			pos += 2
+			plainStart = pos
+			continue
+		}
+
+		if ch == '`' {
 			runStart := pos
 			for pos < len(text) && text[pos] == '`' {
 				pos++
 			}
 			fenceLen := pos - runStart
-			if closeEnd := findClosingBackticks(text, pos, fenceLen); closeEnd != -1 {
+			if pos < failedParaEnd && failedLastByLen[fenceLen] <= pos {
+				continue
+			}
+			closeEnd, paraEnd, lastByLen := findClosingBackticks(text, pos, fenceLen)
+			if closeEnd != -1 {
 				if runStart > plainStart {
 					tokens = append(tokens, proseToken{text: text[plainStart:runStart], isProtected: false})
 				}
 				tokens = append(tokens, proseToken{text: text[runStart:closeEnd], isProtected: true})
 				pos = closeEnd
 				plainStart = pos
-				segmentMin = pos
+			} else if paraEnd > failedParaEnd {
+				failedParaEnd = paraEnd
+				failedLastByLen = lastByLen
 			}
 			continue
 		}
 
 		if ch == '<' {
 			if tag, ok := tryMatchCustomTag(text, pos); ok {
-				if tag.valid {
-					if pos > plainStart {
-						tokens = append(tokens, proseToken{text: text[plainStart:pos], isProtected: false})
-					}
-					tokens = append(tokens, proseToken{text: tag.rewritten, isProtected: true})
-					pos = tag.end
-					plainStart = pos
-					segmentMin = pos
-				} else {
-					pos = tag.end
+				if pos > plainStart {
+					tokens = append(tokens, proseToken{text: text[plainStart:pos], isProtected: false})
 				}
+				replacement := text[pos:tag.end]
+				if tag.valid {
+					replacement = tag.rewritten
+				}
+				tokens = append(tokens, proseToken{text: replacement, isProtected: true})
+				pos = tag.end
+				plainStart = pos
 				continue
 			}
 		}
@@ -783,14 +1069,68 @@ func scanProseAndCustomTags(text string) []proseToken {
 	return coalesceTokens(tokens)
 }
 
-type conversationLinkMatch struct {
+type inlineLinkKind uint8
+
+const (
+	inlineLinkConversation inlineLinkKind = iota + 1
+	inlineLinkCci
+)
+
+type inlineLinkMatch struct {
+	kind        inlineLinkKind
 	endTokenIdx int
 	endOffset   int
 	captured    []proseToken
 	id          string
+	cciPrefix   string
 }
 
-func tryMatchConversationLink(tokens []proseToken, startTokenIdx, openBracketOffset int) (conversationLinkMatch, bool) {
+func matchInlineCciDest(text string, pos int) (prefixEnd, stripEnd int, ok bool) {
+	if pos >= len(text) || text[pos] != '(' {
+		return 0, 0, false
+	}
+	cur := pos + 1
+	for cur < len(text) && (text[cur] == ' ' || text[cur] == '\t') {
+		cur++
+	}
+	angle := cur < len(text) && text[cur] == '<'
+	if angle {
+		cur++
+	}
+	if !hasAsciiPrefixFold(text, cur, "cci:") {
+		return 0, 0, false
+	}
+	digitsStart := cur + len("cci:")
+	digitsEnd := digitsStart
+	for digitsEnd < len(text) && isAsciiDigitByte(text[digitsEnd]) {
+		digitsEnd++
+	}
+	if digitsEnd == digitsStart || !strings.HasPrefix(text[digitsEnd:], "://") {
+		return 0, 0, false
+	}
+	afterScheme := digitsEnd + len("://")
+	if !hasAsciiPrefixFold(text, afterScheme, "file:///") {
+		return 0, 0, false
+	}
+	if angle {
+		closeAngle := -1
+		for i := afterScheme + len("file:///"); i < len(text); i++ {
+			if text[i] == '>' {
+				closeAngle = i
+				break
+			}
+			if text[i] == '<' || text[i] == '\r' || text[i] == '\n' {
+				return 0, 0, false
+			}
+		}
+		if closeAngle == -1 {
+			return 0, 0, false
+		}
+	}
+	return cur, afterScheme, true
+}
+
+func tryMatchInlineLink(tokens []proseToken, startTokenIdx, openBracketOffset int) (inlineLinkMatch, bool) {
 	var captured []proseToken
 	curTok := startTokenIdx
 	curOff := openBracketOffset + 1
@@ -809,29 +1149,43 @@ func tryMatchConversationLink(tokens []proseToken, startTokenIdx, openBracketOff
 			switch t[i] {
 			case '\n', '\r':
 				if blankLineAtRe.MatchString(t[i:]) {
-					return conversationLinkMatch{}, false
+					return inlineLinkMatch{}, false
 				}
 			case '[':
-				if countPrecedingBackslashes(t, i, 0)%2 == 0 {
-					return conversationLinkMatch{}, false
-				}
+				return inlineLinkMatch{}, false
 			case ']':
-				if countPrecedingBackslashes(t, i, 0)%2 == 0 {
-					loc := conversationDestRe.FindStringSubmatchIndex(t[i+1:])
-					if loc == nil {
-						return conversationLinkMatch{}, false
-					}
+				afterBracket := i + 1
+				if loc := conversationDestRe.FindStringSubmatchIndex(t[afterBracket:]); loc != nil {
 					if i > curOff {
 						captured = append(captured, proseToken{text: t[curOff:i], isProtected: false})
 					}
-					id := t[i+1+loc[2] : i+1+loc[3]]
-					return conversationLinkMatch{
+					id := ""
+					if loc[2] >= 0 {
+						id = t[afterBracket+loc[2] : afterBracket+loc[3]]
+					} else if loc[4] >= 0 {
+						id = t[afterBracket+loc[4] : afterBracket+loc[5]]
+					}
+					return inlineLinkMatch{
+						kind:        inlineLinkConversation,
 						endTokenIdx: curTok,
-						endOffset:   i + 1 + loc[1],
+						endOffset:   afterBracket + loc[1],
 						captured:    captured,
 						id:          id,
 					}, true
 				}
+				if prefixEnd, stripEnd, ok := matchInlineCciDest(t, afterBracket); ok {
+					if i > curOff {
+						captured = append(captured, proseToken{text: t[curOff:i], isProtected: false})
+					}
+					return inlineLinkMatch{
+						kind:        inlineLinkCci,
+						endTokenIdx: curTok,
+						endOffset:   stripEnd,
+						captured:    captured,
+						cciPrefix:   t[afterBracket:prefixEnd],
+					}, true
+				}
+				return inlineLinkMatch{}, false
 			}
 		}
 
@@ -842,11 +1196,64 @@ func tryMatchConversationLink(tokens []proseToken, startTokenIdx, openBracketOff
 		curOff = 0
 	}
 
-	return conversationLinkMatch{}, false
+	return inlineLinkMatch{}, false
 }
 
-// Pass 2: Token-aware inline Markdown conversation links [label](conversation://<id>).
-func rewriteConversationLinks(tokens []proseToken) []proseToken {
+func appendConversationLink(out []proseToken, captured []proseToken, id string) []proseToken {
+	shortID := shortConversationID(id)
+	var labelBuilder strings.Builder
+	for _, piece := range captured {
+		labelBuilder.WriteString(piece.text)
+	}
+	trimmedLabel := strings.Trim(labelBuilder.String(), " \t\r\n")
+	switch {
+	case trimmedLabel == "":
+		return append(out, proseToken{text: "conversation " + shortID, isProtected: false})
+	case strings.Contains(toAsciiLower(trimmedLabel), toAsciiLower(shortID)):
+		return append(out, captured...)
+	default:
+		out = append(out, captured...)
+		return append(out, proseToken{text: " (" + shortID + ")", isProtected: false})
+	}
+}
+
+func rewriteInlineLinksInToken(tokens []proseToken, tokenIdx, offset int, out []proseToken) ([]proseToken, int, int) {
+	t := tokens[tokenIdx].text
+	plainStart := offset
+	for offset < len(t) {
+		if t[offset] != '[' || (offset > 0 && t[offset-1] == '!') {
+			offset++
+			continue
+		}
+		match, ok := tryMatchInlineLink(tokens, tokenIdx, offset)
+		if !ok {
+			offset++
+			continue
+		}
+		if offset > plainStart {
+			out = append(out, proseToken{text: t[plainStart:offset], isProtected: false})
+		}
+		if match.kind == inlineLinkConversation {
+			out = appendConversationLink(out, match.captured, match.id)
+		} else {
+			out = append(out, proseToken{text: "[", isProtected: false})
+			out = append(out, match.captured...)
+			out = append(out, proseToken{text: "]" + match.cciPrefix, isProtected: false})
+		}
+		if match.endTokenIdx != tokenIdx {
+			return out, match.endTokenIdx, match.endOffset
+		}
+		offset = match.endOffset
+		plainStart = offset
+	}
+	if plainStart < len(t) {
+		out = append(out, proseToken{text: t[plainStart:], isProtected: false})
+	}
+	return out, tokenIdx + 1, 0
+}
+
+// Pass 2: Token-aware inline Markdown links for conversation://<id> and cci:<n>://file:///.
+func rewriteInlineLinks(tokens []proseToken) []proseToken {
 	out := make([]proseToken, 0, len(tokens))
 	tokenIdx := 0
 	offset := 0
@@ -859,58 +1266,7 @@ func rewriteConversationLinks(tokens []proseToken) []proseToken {
 			offset = 0
 			continue
 		}
-
-		t := tok.text
-		plainStart := offset
-		movedToken := false
-		for offset < len(t) {
-			if t[offset] == '[' {
-				precededByBang := offset > 0 && t[offset-1] == '!'
-				escaped := countPrecedingBackslashes(t, offset, 0)%2 == 1
-				if !precededByBang && !escaped {
-					if match, ok := tryMatchConversationLink(tokens, tokenIdx, offset); ok {
-						if offset > plainStart {
-							out = append(out, proseToken{text: t[plainStart:offset], isProtected: false})
-						}
-
-						shortID := shortConversationID(match.id)
-						var labelBuilder strings.Builder
-						for _, piece := range match.captured {
-							labelBuilder.WriteString(piece.text)
-						}
-						trimmedLabel := trimAsciiSpace(labelBuilder.String())
-						switch {
-						case trimmedLabel == "":
-							out = append(out, proseToken{text: "conversation " + shortID, isProtected: false})
-						case strings.Contains(toAsciiLower(trimmedLabel), toAsciiLower(shortID)):
-							out = append(out, match.captured...)
-						default:
-							out = append(out, match.captured...)
-							out = append(out, proseToken{text: " (" + shortID + ")", isProtected: false})
-						}
-
-						if match.endTokenIdx != tokenIdx {
-							tokenIdx = match.endTokenIdx
-							offset = match.endOffset
-							movedToken = true
-							break
-						}
-						offset = match.endOffset
-						plainStart = offset
-						continue
-					}
-				}
-			}
-			offset++
-		}
-
-		if !movedToken {
-			if plainStart < len(t) {
-				out = append(out, proseToken{text: t[plainStart:], isProtected: false})
-			}
-			tokenIdx++
-			offset = 0
-		}
+		out, tokenIdx, offset = rewriteInlineLinksInToken(tokens, tokenIdx, offset, out)
 	}
 
 	return coalesceTokens(out)
@@ -955,7 +1311,7 @@ func replaceConversationAutolinks(text string) string {
 	return b.String()
 }
 
-// Pass 3: Per-prose-token cci: and <conversation://<id>> rewrites.
+// Pass 3: Per-prose-token cci: reference definitions/autolinks and <conversation://<id>> autolinks.
 func rewriteCciAndConversationAutolinks(tokens []proseToken) []proseToken {
 	atLineStart := true
 	out := make([]proseToken, 0, len(tokens))
@@ -963,10 +1319,13 @@ func rewriteCciAndConversationAutolinks(tokens []proseToken) []proseToken {
 	for _, tok := range tokens {
 		nextText := tok.text
 		if !tok.isProtected {
-			nextText = cciInlineLinkRe.ReplaceAllString(nextText, "${1}${2}")
-			nextText = replaceCCIRefDefs(nextText, atLineStart)
-			nextText = cciAutolinkRe.ReplaceAllString(nextText, "${1}${2}")
-			nextText = replaceConversationAutolinks(nextText)
+			if containsAsciiFolded(nextText, "cci:") {
+				nextText = replaceCCIRefDefs(nextText, atLineStart)
+				nextText = cciAutolinkRe.ReplaceAllString(nextText, "${1}${2}")
+			}
+			if containsAsciiFolded(nextText, "conversation://") {
+				nextText = replaceConversationAutolinks(nextText)
+			}
 		}
 		out = append(out, proseToken{text: nextText, isProtected: tok.isProtected})
 		if len(nextText) > 0 {
@@ -984,8 +1343,7 @@ func splitTokensIntoLogicalLines(tokens []proseToken) []logicalLine {
 
 	for _, tok := range tokens {
 		if tok.isProtected {
-			current.pieces = append(current.pieces, linePiece{kind: linePieceProtected, text: tok.text})
-			current.hasProtected = true
+			current.tokens = append(current.tokens, tok)
 			hasContent = true
 			continue
 		}
@@ -994,7 +1352,7 @@ func splitTokensIntoLogicalLines(tokens []proseToken) []logicalLine {
 		for pos < len(tok.text) {
 			nlRel := strings.IndexByte(tok.text[pos:], '\n')
 			if nlRel == -1 {
-				current.pieces = append(current.pieces, linePiece{kind: linePieceText, text: tok.text[pos:]})
+				current.tokens = append(current.tokens, proseToken{text: tok.text[pos:], isProtected: false})
 				hasContent = true
 				break
 			}
@@ -1005,7 +1363,7 @@ func splitTokensIntoLogicalLines(tokens []proseToken) []logicalLine {
 				contentEnd = nl - 1
 			}
 			if contentEnd > pos {
-				current.pieces = append(current.pieces, linePiece{kind: linePieceText, text: tok.text[pos:contentEnd]})
+				current.tokens = append(current.tokens, proseToken{text: tok.text[pos:contentEnd], isProtected: false})
 			}
 			if hasCr {
 				current.ending = "\r\n"
@@ -1026,148 +1384,125 @@ func splitTokensIntoLogicalLines(tokens []proseToken) []logicalLine {
 	return lines
 }
 
-func trimTrailingHorizontalSpace(text string) (string, bool) {
-	end := len(text)
-	for end > 0 && (text[end-1] == ' ' || text[end-1] == '\t') {
-		end--
+func lineHasProtected(line logicalLine) bool {
+	for _, tok := range line.tokens {
+		if tok.isProtected {
+			return true
+		}
 	}
-	return text[:end], end < len(text)
-}
-
-func trimLeadingHorizontalSpace(text string) (string, bool) {
-	start := 0
-	for start < len(text) && (text[start] == ' ' || text[start] == '\t') {
-		start++
-	}
-	return text[start:], start > 0
+	return false
 }
 
 func stripGoalMarkersFromLine(line logicalLine) (string, bool) {
-	var expanded []linePiece
 	hasMarker := false
-
-	for _, piece := range line.pieces {
-		if piece.kind != linePieceText {
-			expanded = append(expanded, piece)
-			continue
-		}
-		matches := goalMarkerRe.FindAllStringIndex(piece.text, -1)
-		if len(matches) == 0 {
-			expanded = append(expanded, piece)
-			continue
-		}
-		hasMarker = true
-		last := 0
-		for _, m := range matches {
-			if m[0] > last {
-				expanded = append(expanded, linePiece{kind: linePieceText, text: piece.text[last:m[0]]})
-			}
-			expanded = append(expanded, linePiece{kind: linePieceMarker})
-			last = m[1]
-		}
-		if last < len(piece.text) {
-			expanded = append(expanded, linePiece{kind: linePieceText, text: piece.text[last:]})
+	for _, tok := range line.tokens {
+		if !tok.isProtected && goalMarkerRe.MatchString(tok.text) {
+			hasMarker = true
+			break
 		}
 	}
-
 	if !hasMarker {
 		var b strings.Builder
-		for _, piece := range line.pieces {
-			if piece.kind != linePieceMarker {
-				b.WriteString(piece.text)
-			}
+		for _, tok := range line.tokens {
+			b.WriteString(tok.text)
 		}
 		return b.String(), false
 	}
 
-	if !line.hasProtected {
-		allSpace := true
-		for _, piece := range expanded {
-			if piece.kind != linePieceMarker && (piece.kind != linePieceText || !horizontalSpaceOnlyRe.MatchString(piece.text)) {
-				allSpace = false
-				break
+	expanded := make([]linePiece, 0, len(line.tokens)+2)
+	for _, tok := range line.tokens {
+		if tok.isProtected {
+			expanded = append(expanded, linePiece{kind: linePieceProtected, text: tok.text})
+			continue
+		}
+		matches := goalMarkerRe.FindAllStringIndex(tok.text, -1)
+		if len(matches) == 0 {
+			expanded = append(expanded, linePiece{kind: linePieceText, text: tok.text})
+			continue
+		}
+		last := 0
+		for _, m := range matches {
+			if m[0] > last {
+				expanded = append(expanded, linePiece{kind: linePieceText, text: tok.text[last:m[0]]})
 			}
+			expanded = append(expanded, linePiece{kind: linePieceMarker})
+			last = m[1]
 		}
-		if allSpace {
-			return "", true
+		if last < len(tok.text) {
+			expanded = append(expanded, linePiece{kind: linePieceText, text: tok.text[last:]})
 		}
 	}
 
-	isSpaceOrMarker := func(p linePiece) bool {
-		return p.kind == linePieceMarker || (p.kind == linePieceText && horizontalSpaceOnlyRe.MatchString(p.text))
-	}
-
-	var out []linePiece
+	var out []proseToken
 	i := 0
 	for i < len(expanded) {
-		if isSpaceOrMarker(expanded[i]) {
-			j := i
-			runHasMarker := false
-			runHasSpace := false
-			for j < len(expanded) && isSpaceOrMarker(expanded[j]) {
-				if expanded[j].kind == linePieceMarker {
-					runHasMarker = true
-				} else if expanded[j].kind == linePieceText && len(expanded[j].text) > 0 {
-					runHasSpace = true
-				}
-				j++
-			}
-			if !runHasMarker {
-				for k := i; k < j; k++ {
-					if expanded[k].kind == linePieceText {
-						out = append(out, expanded[k])
-					}
-				}
-				i = j
-				continue
-			}
-
-			if len(out) > 0 && out[len(out)-1].kind == linePieceText {
-				trimmed, removed := trimTrailingHorizontalSpace(out[len(out)-1].text)
-				if removed {
-					runHasSpace = true
-				}
-				if trimmed == "" {
-					out = out[:len(out)-1]
-				} else {
-					out[len(out)-1].text = trimmed
-				}
-			}
-
-			hasNextText := false
-			nextText := ""
-			if j < len(expanded) && expanded[j].kind == linePieceText {
-				trimmed, removed := trimLeadingHorizontalSpace(expanded[j].text)
-				if removed {
-					runHasSpace = true
-				}
-				hasNextText = true
-				nextText = trimmed
-				j++
-			}
-
-			hasBefore := len(out) > 0
-			hasAfter := (hasNextText && nextText != "") || j < len(expanded)
-			if hasBefore && hasAfter && runHasSpace {
-				out = append(out, linePiece{kind: linePieceText, text: " "})
-			}
-			if hasNextText && nextText != "" {
-				out = append(out, linePiece{kind: linePieceText, text: nextText})
-			}
-
-			i = j
+		piece := expanded[i]
+		if piece.kind != linePieceMarker {
+			out = append(out, proseToken{text: piece.text, isProtected: piece.kind == linePieceProtected})
+			i++
 			continue
 		}
 
-		if expanded[i].kind != linePieceMarker {
-			out = append(out, expanded[i])
+		runHasSpace := false
+		if len(out) > 0 && !out[len(out)-1].isProtected {
+			trimmed := strings.TrimRight(out[len(out)-1].text, " \t")
+			if len(trimmed) < len(out[len(out)-1].text) {
+				runHasSpace = true
+			}
+			if trimmed == "" {
+				out = out[:len(out)-1]
+			} else {
+				out[len(out)-1].text = trimmed
+			}
 		}
-		i++
+
+		j := i + 1
+		for j < len(expanded) {
+			next := expanded[j]
+			if next.kind == linePieceMarker {
+				j++
+				continue
+			}
+			if next.kind == linePieceText && horizontalSpaceOnlyRe.MatchString(next.text) {
+				if len(next.text) > 0 {
+					runHasSpace = true
+				}
+				j++
+				continue
+			}
+			break
+		}
+
+		hasNextText := false
+		nextText := ""
+		if j < len(expanded) && expanded[j].kind == linePieceText {
+			trimmed := strings.TrimLeft(expanded[j].text, " \t")
+			if len(trimmed) < len(expanded[j].text) {
+				runHasSpace = true
+			}
+			hasNextText = true
+			nextText = trimmed
+			j++
+		}
+
+		hasBefore := len(out) > 0
+		hasAfter := (hasNextText && nextText != "") || j < len(expanded)
+		if hasBefore && hasAfter && runHasSpace {
+			out = append(out, proseToken{text: " ", isProtected: false})
+		}
+		if hasNextText && nextText != "" {
+			out = append(out, proseToken{text: nextText, isProtected: false})
+		}
+		i = j
+	}
+
+	if len(out) == 0 {
+		return "", true
 	}
 
 	var b strings.Builder
-	for _, piece := range out {
-		b.WriteString(piece.text)
+	for _, tok := range out {
+		b.WriteString(tok.text)
 	}
 	return b.String(), false
 }
@@ -1199,7 +1534,7 @@ func stripGoalMarkers(tokens []proseToken, atDocStart, atDocEnd bool) string {
 	processed := make([]processedLine, len(logicalLines))
 	for idx, line := range logicalLines {
 		text, removed := stripGoalMarkersFromLine(line)
-		isBlank := !removed && !line.hasProtected && horizontalSpaceOnlyRe.MatchString(text)
+		isBlank := !removed && !lineHasProtected(line) && horizontalSpaceOnlyRe.MatchString(text)
 		processed[idx] = processedLine{
 			text:    text,
 			ending:  line.ending,
@@ -1274,7 +1609,7 @@ func stripGoalMarkers(tokens []proseToken, atDocStart, atDocEnd bool) string {
 
 func preprocessProseBlock(text string, atDocStart, atDocEnd bool) string {
 	pass1 := scanProseAndCustomTags(text)
-	pass2 := rewriteConversationLinks(pass1)
+	pass2 := rewriteInlineLinks(pass1)
 	pass3 := rewriteCciAndConversationAutolinks(pass2)
 	return stripGoalMarkers(pass3, atDocStart, atDocEnd)
 }
@@ -1284,11 +1619,11 @@ func preprocessAntigravityPlannerMarkdown(text string) string {
 		return text
 	}
 
-	blocks := splitFencedCodeBlocks(text)
+	blocks := splitCodeBlocks(text)
 	var b strings.Builder
 	b.Grow(len(text))
 	for i, block := range blocks {
-		if block.isFenced {
+		if block.isCode {
 			b.WriteString(block.text)
 		} else {
 			b.WriteString(preprocessProseBlock(block.text, i == 0, i == len(blocks)-1))
