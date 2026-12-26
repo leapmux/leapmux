@@ -43,12 +43,13 @@ describe('preprocessAntigravityPlannerMarkdown', () => {
       expect(html).toContain('my report (1).html')
       expect(html).toContain(`<span ${LOCAL_LINK_ATTRIBUTE}="file:///workspace/row.ts:24:0-29:0"`)
       expect(html).not.toContain('cci:7://')
-      expect(html).not.toContain('&lt;agent-embed')
+      expect(html).not.toContain('agent-embed')
     })
 
     it('blocks disguised links, file links, headings, emphasis, and trailing backslashes from credential-card attributes', () => {
       const externalHtml = renderPreprocessedHtml('<credential-card kind="env" label="Key [evil](https://evil.example)" env-var="API_KEY" />')
-      expect(externalHtml).not.toContain('<a href="https://evil.example">evil</a>')
+      expect(externalHtml).not.toMatch(/<a\b[^>]*>evil<\/a>/)
+      expect(externalHtml).toContain('[evil](')
       expect(externalHtml).not.toContain('%5C')
 
       const fileHtml = renderPreprocessedHtml('<credential-card kind="env" label="Key [evil](file:///etc/passwd)" env-var="API_KEY" />')
@@ -56,12 +57,12 @@ describe('preprocessAntigravityPlannerMarkdown', () => {
       expect(fileHtml).not.toContain(LOCAL_LINK_ATTRIBUTE)
 
       const formattingHtml = renderPreprocessedHtml('<credential-card kind="env" env-var="K" reason="*em*\n# Heading" />')
-      expect(formattingHtml).not.toContain('<h1>')
+      expect(formattingHtml).not.toMatch(/<h1\b/)
       expect(formattingHtml).not.toContain('<em>')
 
       const leadingBacktickHtml = renderPreprocessedHtml('<credential-card kind="env" env-var="` [evil](https://evil.example)" />')
-      expect(leadingBacktickHtml).toContain('<code>')
-      expect(leadingBacktickHtml).not.toContain('<a href="https://evil.example">evil</a>')
+      expect(leadingBacktickHtml).toContain('<code>` [evil](https://evil.example)</code>')
+      expect(leadingBacktickHtml).not.toContain('<a ')
 
       const trailingBacktickHtml = renderPreprocessedHtml('<credential-card kind="env" env-var="foo`" />')
       expect(trailingBacktickHtml).toContain('<code>foo`</code>')
@@ -75,9 +76,15 @@ describe('preprocessAntigravityPlannerMarkdown', () => {
 
       const encodedBracketsHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/%5Breport%5D_v1.html" />')
       expect(encodedBracketsHtml).not.toContain('<a ')
-      expect(encodedBracketsHtml).not.toContain('<em>')
       const bracketLocalMatches = encodedBracketsHtml.match(new RegExp(`${LOCAL_LINK_ATTRIBUTE}="`, 'g')) ?? []
       expect(bracketLocalMatches).toHaveLength(1)
+
+      const encodedUnderscoresHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/%5Breport%5D_v1_final.html" />')
+      expect(encodedUnderscoresHtml).not.toContain('<a ')
+      expect(encodedUnderscoresHtml).not.toContain('<em>')
+      expect(encodedUnderscoresHtml).toContain('[report]_v1_final.html')
+      const underscoreLocalMatches = encodedUnderscoresHtml.match(new RegExp(`${LOCAL_LINK_ATTRIBUTE}="`, 'g')) ?? []
+      expect(underscoreLocalMatches).toHaveLength(1)
 
       const encodedScriptHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/%3Cscript%3E.html" />')
       expect(encodedScriptHtml).not.toContain('<script>')

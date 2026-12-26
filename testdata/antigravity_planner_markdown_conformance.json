@@ -591,6 +591,12 @@
       "expected": "Use `x` [r]: cci:7://file:///a/row.ts"
     },
     {
+      "name": "cci: reference definition only matches at start or after LF, not bare CR or Unicode line separators",
+      "input": "a\r[r1]: cci:7://file:///a/r1.ts\nb\u2028[r2]: cci:7://file:///a/r2.ts\nc\u2029[r3]: cci:7://file:///a/r3.ts\r\n[r4]: cci:7://file:///a/r4.ts",
+      "expected": "a\r[r1]: cci:7://file:///a/r1.ts\nb\u2028[r2]: cci:7://file:///a/r2.ts\nc\u2029[r3]: cci:7://file:///a/r3.ts\r\n[r4]: file:///a/r4.ts",
+      "why": "Go RE2 (?m)^ matches only at offset 0 or after LF (0x0A), while JS /m ^ also matches after CR, U+2028, and U+2029."
+    },
+    {
       "name": "cci: autolink strips prefix",
       "input": "<cci:7://file:///a/row.ts>",
       "expected": "<file:///a/row.ts>"
