@@ -395,6 +395,36 @@ func TestMemoryImport_AFileOfManyObjects(t *testing.T) {
 	assert.Len(t, view.Objects("memory/"), 153, "the other machine gets everything when it is back")
 }
 
+// Somebody can add an item to the file by hand. A repeated call finds what the first one wrote.
+func TestMemoryImport_AnItemWithoutAnID(t *testing.T) {
+	t.Parallel()
+	f := newImportFixture(t)
+	const byHand = "<!-- leapmux-memory-export 1 -->\n\n## You\n\n### Port\n```text\nIt is 5433.\n```\n\n### Commits\n```text\nSmall ones.\n```\n\n## Roles\n\n### Reviewer\n<!-- {\"role\":{}} -->\n```text\nRead every line.\n```\n"
+	origin := exportOrigin(byHand)
+	selections := selectItems(f.items(origin)...)
+	require.Len(t, selections, 3)
+	selections[0].Level = onRepository(testRepositoryKey)
+	selections[1].Text = new("One change for each commit.")
+	selections[2].Title = new("Auditor")
+	request := importRequest("by-hand", origin, selections...)
+	for _, call := range []string{"the first call", "a repeated call"} {
+		resp := &leapmuxv1.ImportMemoriesResponse{}
+		f.call(direct(), leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure, request, resp)
+		assert.Len(t, resp.GetEntries(), 2, call)
+		assert.EqualValues(t, 1, resp.GetOthers(), call)
+		var texts []string
+		for _, entry := range f.list(direct(), &leapmuxv1.ListMemoryRequest{}).GetEntries() {
+			texts = append(texts, entry.GetEntry().GetText())
+			assert.Equal(t, entry.GetEntry().GetText() == "It is 5433.", entry.GetEntry().GetLevel().GetRepositoryKey() == testRepositoryKey, call)
+		}
+		assert.ElementsMatch(t, []string{"It is 5433.", "One change for each commit."}, texts, call)
+		roles := &leapmuxv1.ListMemoryRolesResponse{}
+		f.call(direct(), leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure, &leapmuxv1.ListMemoryRolesRequest{}, roles)
+		require.Len(t, roles.GetRoles(), 1, call)
+		assert.Equal(t, "Auditor", roles.GetRoles()[0].GetRole().GetName(), call)
+	}
+}
+
 func TestMemoryImport_WhatACallNeeds(t *testing.T) {
 	t.Parallel()
 	f := newImportFixture(t)

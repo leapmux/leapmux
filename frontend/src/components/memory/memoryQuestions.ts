@@ -12,7 +12,7 @@ import type { MemoryStore, QuestionAnswer } from '~/stores/memory.store'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { createMemo } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { MemoryRequestState } from '~/generated/proto/leapmux/v1/memory_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { basename } from '~/lib/paths'
@@ -21,7 +21,7 @@ import { keyOfLevel, levelKey, levelOfKey, levelParts } from './levelKeys'
 import { blockOf } from './memoryNotice'
 import { memoryShell } from './memoryShell'
 import { textChange } from './textChange'
-import { noAnswerText, undoEntry } from './useMemoryWriter'
+import { noAnswerText, undoEntries } from './useMemoryWriter'
 
 /** What a change does with its entry. */
 export type ChangeKind = 'add' | 'edit' | 'move' | 'restore' | 'delete'
@@ -258,7 +258,7 @@ export async function answerQuestion(store: MemoryStore, question: MemoryQuestio
     if (savedEntry && workspaceOnly) {
       showInfoToast([`Saved for ${workspaceOnly.name} only.`, workspaceOnly.stays].filter(Boolean).join(' '), {
         label: 'Undo',
-        run: () => void undoEntry(store, savedEntry),
+        run: () => void undoEntries(store, [savedEntry]),
       })
     }
     if (byOther) {
@@ -272,9 +272,10 @@ export async function answerQuestion(store: MemoryStore, question: MemoryQuestio
     return true
   }
   catch (err) {
-    showWarnToast(isUnconfirmed(err)
-      ? `${noAnswerText(store, 'your answer')} Try again.`
-      : formatErrorMessage(err), err)
+    if (isUnconfirmed(err))
+      showWarnToastWithLoggedCause(`${noAnswerText(err, 'your answer')} Try again.`, err)
+    else
+      showWarnToast(formatErrorMessage(err), err)
     return false
   }
 }

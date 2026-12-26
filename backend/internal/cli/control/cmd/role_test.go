@@ -271,8 +271,53 @@ func TestAgentFork_WithARole(t *testing.T) {
 	agents.info.AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	assert.Equal(t, map[string]string{optionids.Model: "gpt-old", optionids.Effort: "low", "tier": "fast"}, fork("--role", "rev1").GetOptions(), "the model of a role belongs to its provider")
 
+	// Without a statement, the Worker takes what the source has. So the empty choice needs a form of its own.
+	assert.Nil(t, fork().RoleId)
+	for _, args := range [][]string{{"--role", "none"}, {"--role", "none", "--fresh"}} {
+		request = fork(args...)
+		require.NotNil(t, request.RoleId, "%v", args)
+		assert.Empty(t, request.GetRoleId())
+	}
+	request = fork("--no-workspace-memory=false")
+	require.NotNil(t, request.WithoutWorkspaceMemory)
+	assert.False(t, request.GetWithoutWorkspaceMemory(), "the flag wins over the source")
+
 	machine.set(func() { machine.roles = machine.roles[1:] })
 	assert.Empty(t, fork("--fresh").GetRoleId(), "a role that is gone does not stop the copy")
+}
+
+// The switch turns off the memory and not the roles, so an agent can use a role also then.
+func TestRole_AnAgentUsesARoleWhileTheMemoryIsOff(t *testing.T) {
+	machine, agents := newRoleAgents(t)
+	machine.byAgent, machine.state.Enabled = true, false
+	agentID := fullTestID("agent")
+	startSpawnIPC(t, &recordingHub{
+		workers: workerRows("worker-A"),
+		layout:  newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		locateTab: &leapmuxv1.WorkspaceTab{
+			Tab: &leapmuxv1.TabIdent{TabId: agentID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, TileId: "root-1", WorkerId: "worker-A", WorkspaceId: "ws-1",
+		},
+	}, machine)
+	t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+	t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "agent")
+	t.Setenv("LEAPMUX_CONTROL_TAB_ID", agentID)
+
+	f := runControl(t, "memory", "list").requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "The shared memory is off", "the entries stay hidden")
+
+	rows := rowsOf(t, runControl(t, "role", "list").Data(t), "roles")
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Look for races.", rows[0]["instructions"])
+	assert.Equal(t, "Look for races.", runControl(t, "role", "get", "Code reviewer").Data(t)["instructions"])
+	assert.Equal(t, "Look for races.", runControl(t, "memory", "instructions", "get", "role:rev1").Data(t)["text"])
+
+	runControl(t, "agent", "open", "--dir", "/src", "--role", "tester", "--provider", "codex").Data(t)
+	assert.Equal(t, testerRole, agents.lastOpen(t).GetRoleId())
+	runControl(t, "agent", "fork", agentID, "--fresh").Data(t)
+	assert.Equal(t, reviewerRole, agents.lastOpen(t).GetRoleId())
+	assert.Equal(t, "Tester", runControl(t, "agent", "set", agentID, "--role", "tester").Data(t)["role"])
+	assert.Equal(t, testerRole, agents.settings[0].GetRoleId())
+	assert.Equal(t, "Code reviewer", runControl(t, "agent", "get", agentID).Data(t)["role"])
 }
 
 func TestAgentSet_TheRole(t *testing.T) {
@@ -349,4 +394,9 @@ func TestAgentOpenRetry_StatesTheIDOfTheRole(t *testing.T) {
 	assert.Contains(t, retry, " --role id:role-1 ")
 	assert.Contains(t, retry, " --no-workspace-memory")
 	assert.NotContains(t, formatAgentOpenRetryCmd(captureInvocationFromRealLeaf(t, findSubcommand(t, newAgentCommand(), "open")), "req-1", &launchReplayPlacement{}), "--role")
+
+	inv = captureInvocationFromRealLeaf(t, findSubcommand(t, newAgentCommand(), "fork"), "agent-1", "--role", "none", "--no-workspace-memory=false")
+	retry = formatAgentForkRetryCmd(inv, "req-1", &launchReplayPlacement{sourceID: "agent-1"})
+	assert.Contains(t, retry, " --role none ")
+	assert.Contains(t, retry, " --no-workspace-memory=false")
 }

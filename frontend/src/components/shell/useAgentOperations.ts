@@ -82,11 +82,13 @@ export interface WorkspaceAgentOpen {
   onFolderGone?: (() => void) | undefined
 }
 
-/** What the state of a request says about the answer that the user sent. */
-function answerResultOf(state: ControlResponseState): ControlAnswerResult {
+/** What the response of the Worker says about the answer that the user sent. */
+function answerResultOf({ state, answeredBefore }: { state: ControlResponseState, answeredBefore?: boolean }): ControlAnswerResult {
   switch (state) {
     case ControlResponseState.COMPLETED:
-      return 'answered'
+      return answeredBefore
+        ? 'answered-before'
+        : 'answered'
     case ControlResponseState.CANCELED:
       return 'answered-before'
     default:
@@ -286,7 +288,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     props.controlStore.setResponseState(request, response.state)
     if (response.error)
       throw new ControlResponseDeliveryError(response.state, response.error)
-    const result = answerResultOf(response.state)
+    const result = answerResultOf(response)
     if (result !== 'failed')
       props.controlStore.removeRequest(agentId, requestId, request.claimToken)
     return result
@@ -321,7 +323,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     }
     if (response.error)
       throw new ControlResponseDeliveryError(response.state, response.error)
-    const result = answerResultOf(response.state)
+    const result = answerResultOf(response)
     if (result !== 'failed') {
       for (const entry of entries)
         props.controlStore.removeRequest(entry.request.agentId, entry.request.requestId, entry.request.claimToken)

@@ -37,6 +37,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - The parts of LeapMux are 구성 요소, the bar at the top of a tab or a section is 헤더, and to verify an email address is 인증하다.
 - "Exits with 6" is "종료 코드 6으로 종료됩니다". A lead-in before a colon ends in "~는 경우:", and not in 습니다.
 - Repeat the owner for an English "its": "Codex의 샌드박스에서 네트워크가 꺼져 있는 동안", and not "네트워크가 꺼져 있는 동안", which is the network of the computer. The same holds for "in its settings".
+- Write 시스템 메모리 or RAM for the memory of a computer, because 메모리 alone reads as the shared memory. 메모리 매핑 I/O stays.
 - A confirmed entry of the shared memory is "확인된 항목", and to look at something is "보다" there, because 확인하다 has both meanings.
 
 ## Japanese (`ja`)

@@ -37,6 +37,10 @@ const (
 // complete its result.
 const otherMachinesLimit = 2 * time.Second
 
+// memoryDeadline limits the calls of a command on the shared memory. It is a variable only because a test
+// shortens it.
+var memoryDeadline = rpcDeadline
+
 // memoryMachine is the machine that answers the memory calls of a command.
 type memoryMachine struct {
 	channel *persistentWorkerChannel
@@ -58,9 +62,6 @@ func askMemoryMachine(ctx context.Context, c control.Peer, workerID string, refr
 	}
 	return m, nil
 }
-
-// errMemoryMachineWaits gives the turn to the next machine, which can have a newer copy.
-var errMemoryMachineWaits = errors.New("the machine waits for a copy of the shared memory")
 
 // findMemoryMachine returns the machine for a command. A process in a tab asks its own Worker, and
 // --worker states another one. Any other command asks the online machines, and the first one with the
@@ -94,21 +95,14 @@ func (s *session) findMemoryMachine(clock quartz.Clock) (*memoryMachine, error) 
 	}
 	ctx, cancel := withClockTimeout(s.ctx, clock, titleMachineLimit, titleMachineLimitTimerTag)
 	defer cancel()
-	var waiting waitingMachines
-	machine, failures := firstMachine(ctx, clock, online, func(ctx context.Context, workerID string) (*memoryMachine, error) {
-		m, err := askMemoryMachine(ctx, s.c, workerID, true)
-		if err != nil || m.status() == storeReady {
-			return m, err
-		}
-		waiting.add(m)
-		return nil, errMemoryMachineWaits
-	}, (*memoryMachine).close)
-	fallback := waiting.finish(len(failures) > 0)
+	ready, waiting, failures := firstReadyMachine(ctx, clock, online, func(ctx context.Context, workerID string) (*memoryMachine, error) {
+		return askMemoryMachine(ctx, s.c, workerID, true)
+	})
 	switch {
-	case len(failures) == 0:
-		return machine, nil
-	case fallback != nil:
-		return fallback, nil
+	case ready != nil:
+		return ready, nil
+	case waiting != nil:
+		return waiting, nil
 	default:
 		return nil, noMemoryMachineError(failures)
 	}
@@ -135,15 +129,42 @@ func noMemoryMachineError(failures []error) error {
 	return cli.Newf(code, "none of your online machines answers for the shared memory now: %s", first.Message)
 }
 
+// storeMachine is a machine that answered with the place of its copy of the account store.
+type storeMachine interface {
+	comparable
+	status() leapmuxv1.AccountStoreStatus
+	close()
+}
+
+// errMachineWaits gives the turn to the next machine, which can have the present copy.
+var errMachineWaits = errors.New("the machine waits for a copy")
+
+// firstReadyMachine asks the machines as firstMachine does, until one with the present copy answers.
+// Without a ready machine, waiting is the best one that waits for a copy, or nil. The caller closes
+// the machine that it gets, and firstReadyMachine closes each other one.
+func firstReadyMachine[M storeMachine](ctx context.Context, clock quartz.Clock, workerIDs []string, ask func(ctx context.Context, workerID string) (M, error)) (ready, waiting M, failures []error) {
+	var waits waitingMachines[M]
+	ready, failures = firstMachine(ctx, clock, workerIDs, func(ctx context.Context, workerID string) (M, error) {
+		m, err := ask(ctx, workerID)
+		if err != nil || m.status() == storeReady {
+			return m, err
+		}
+		waits.add(m)
+		var none M
+		return none, errMachineWaits
+	}, M.close)
+	return ready, waits.finish(len(failures) > 0), failures
+}
+
 // waitingMachines collects the machines that wait for a copy, while a command still looks for a better
 // one.
-type waitingMachines struct {
+type waitingMachines[M storeMachine] struct {
 	mu       sync.Mutex
-	machines []*memoryMachine
+	machines []M
 	finished bool
 }
 
-func (w *waitingMachines) add(m *memoryMachine) {
+func (w *waitingMachines[M]) add(m M) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.finished {
@@ -154,13 +175,13 @@ func (w *waitingMachines) add(m *memoryMachine) {
 }
 
 // finish closes the machines. With needed, it keeps the best one: an old copy is better than none.
-func (w *waitingMachines) finish(needed bool) *memoryMachine {
+func (w *waitingMachines[M]) finish(needed bool) M {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.finished = true
-	var best *memoryMachine
+	var best M
 	if needed && len(w.machines) > 0 {
-		best = w.machines[max(0, slices.IndexFunc(w.machines, func(m *memoryMachine) bool { return m.status() != storeWaitsForFirst }))]
+		best = w.machines[max(0, slices.IndexFunc(w.machines, func(m M) bool { return m.status() != storeWaitsForFirst }))]
 	}
 	for _, m := range w.machines {
 		if m != best {
@@ -176,11 +197,13 @@ type memoryCall struct {
 	s       *session
 	machine *memoryMachine
 	names   memoryNames
+	// openWorkspaces has the workspaces that checkTarget accepted.
+	openWorkspaces map[string]bool
 }
 
 // withMemory finds the machine for a command, and runs body with it.
 func withMemory(inv *cli.Invocation, body func(m *memoryCall) error) error {
-	s, err := openSession(inv)
+	s, err := openSessionWith(inv, memoryDeadline)
 	if err != nil {
 		return err
 	}
@@ -195,7 +218,7 @@ func withMemory(inv *cli.Invocation, body func(m *memoryCall) error) error {
 // withMemoryOfAgent is withMemory for a question that only the machine of an agent can answer. The
 // memory of the other machines says nothing about what this agent read.
 func withMemoryOfAgent(inv *cli.Invocation, agent string, body func(m *memoryCall, agentID string) error) error {
-	s, err := openSession(inv)
+	s, err := openSessionWith(inv, memoryDeadline)
 	if err != nil {
 		return err
 	}
@@ -224,6 +247,18 @@ func runMemoryCall(s *session, machine *memoryMachine, body func(m *memoryCall) 
 // then changes nothing a second time.
 func (m *memoryCall) call(procedure string, req, resp proto.Message) error {
 	return m.machine.channel.Call(m.s.ctx, procedure, req, resp)
+}
+
+// editText opens the editor of the user. The time in the editor belongs to no call, so the calls after it
+// get a deadline of their own. Only the user ends the editor.
+func (m *memoryCall) editText(editor *cli.Editor, fileName, text string) (string, error) {
+	edited, err := editor.EditText(m.inv, fileName, text)
+	if err != nil {
+		return "", err
+	}
+	m.s.cancel()
+	m.s.ctx, m.s.cancel = memoryDeadline(m.inv.Context)
+	return edited, nil
 }
 
 var errMemoryByAgent = errors.New("an agent cannot decide about the shared memory")
@@ -365,21 +400,29 @@ func (m *memoryCall) agentsAtNextStart(state *leapmuxv1.MemoryState) uint32 {
 	})
 }
 
-// memoryEntriesOfWorkspace counts the entries of a workspace. It returns nil when no machine answers,
-// because a count must not stop the deletion of the workspace.
+// memoryEntriesOfWorkspace counts the entries of a workspace. It returns nil when nobody knows the
+// number, because a count must not stop the deletion of the workspace.
 func (s *session) memoryEntriesOfWorkspace(workspaceID string) *int {
-	machine, err := s.findMemoryMachine(quartz.NewReal())
-	if err == nil {
-		defer machine.close()
-		resp := &leapmuxv1.ListMemoryResponse{}
-		if err = machine.channel.Call(s.ctx, leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{
-			Levels: []*leapmuxv1.MemoryLevel{{Level: &leapmuxv1.MemoryLevel_WorkspaceId{WorkspaceId: workspaceID}}},
-		}, resp); err == nil {
-			return new(len(resp.GetEntries()))
-		}
+	count, err := s.countMemoryEntries(&leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_WorkspaceId{WorkspaceId: workspaceID}})
+	if err != nil {
+		slog.Debug("cannot count the entries of the shared memory in a workspace", "error", err)
+		return nil
 	}
-	slog.Debug("cannot count the entries of the shared memory in a workspace", "error", err)
-	return nil
+	return &count
+}
+
+func (s *session) countMemoryEntries(level *leapmuxv1.MemoryLevel) (int, error) {
+	machine, err := s.findMemoryMachine(quartz.NewReal())
+	if err != nil {
+		return 0, err
+	}
+	defer machine.close()
+	if machine.status() == storeWaitsForFirst {
+		return 0, errMachineWaits // It has no entry of another machine yet.
+	}
+	resp := &leapmuxv1.ListMemoryResponse{}
+	err = machine.channel.Call(s.ctx, leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{level}}, resp)
+	return len(resp.GetEntries()), err
 }
 
 // countedAgents returns "" for 0, "1 running agent", or "2 running agents".

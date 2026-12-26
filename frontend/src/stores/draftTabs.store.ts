@@ -1,4 +1,5 @@
 import type { DraftPlacement, StripItem } from './draftStrip'
+import type { MemoryTask } from './memoryTask'
 import type { Tab } from './tab.types'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -11,6 +12,7 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { generateId } from '~/lib/sync/id'
 import { draftStrip, isDraftPublication } from './draftStrip'
+import { withoutTaskText } from './memoryTask'
 
 export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'file'
 export type FormLaunchMode = 'agent' | 'terminal' | 'browser'
@@ -118,18 +120,6 @@ export interface CheckoutDraftBase {
   /** Baseline Git mode applied at open time (including sticky repo Git mode) so sticky defaults do not mark a fresh draft dirty. */
   initialGitMode: GitMode
   error: string
-}
-
-/** The task that writes entries of the shared memory into the AGENTS.md of a repository. See `useMemoryTask`. */
-export interface MemoryTask {
-  /** The name of the repository. */
-  repository: string
-  /** The machine and the folder that the task in the prompt is for. Empty until the first task is here. */
-  workerId: string
-  workingDir: string
-  taskId: string
-  /** The task as it stands in the prompt. Empty after a change of the user. */
-  text: string
 }
 
 export interface AgentDraftForm extends CheckoutDraftBase {
@@ -938,8 +928,9 @@ export function createDraftTabStore() {
     batch(() => {
       for (const d of targets) {
         const salvaged: { id: string, text: string }[] = []
-        if (d.forms.agent.prompt.trim())
-          salvaged.push({ id: d.id, text: d.forms.agent.prompt })
+        const { prompt } = withoutTaskText(d.forms.agent)
+        if (prompt.trim())
+          salvaged.push({ id: d.id, text: prompt })
         if (d.forms.browser.url.trim()) {
           salvaged.push({
             id: salvaged.length

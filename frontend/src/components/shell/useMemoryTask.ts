@@ -2,6 +2,7 @@ import type { AgentDraftForm } from '~/stores/draftTabs.store'
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
 import { workerMemory } from '~/api/workerRpc'
 import { formatErrorMessage } from '~/lib/errors'
+import { holdsTask, withoutTaskText } from '~/stores/memoryTask'
 
 /** The prompt of the launcher, as its editor has it. The editor can give a text back in another form than it got it. */
 export interface PromptAccess {
@@ -25,7 +26,8 @@ export interface MemoryTaskOptions {
  *
  * The selected machine writes the task, because only this machine deletes the entries of its tasks without a question.
  * So a change of the machine or of the folder needs a new task, which takes the place of the old one. The text that the
- * user wrote beside it stays. A user who deletes the task from the prompt does not get it again.
+ * user wrote beside it stays. A user who deletes the task from the prompt does not get it again. After a reload, the
+ * launcher has only the words of the user, and it asks the machine again.
  */
 export function useMemoryTask(opts: MemoryTaskOptions) {
   const [failure, setFailure] = createSignal<string>()
@@ -35,7 +37,7 @@ export function useMemoryTask(opts: MemoryTaskOptions) {
   /** Whether the prompt has the task of the selected machine and folder. */
   const isCurrent = () => {
     const now = task()
-    return now !== undefined && now.taskId !== '' && now.workerId === opts.workerId() && now.workingDir === opts.workingDir()
+    return now !== undefined && now.workerId !== '' && now.workerId === opts.workerId() && now.workingDir === opts.workingDir()
   }
 
   createEffect(on(
@@ -44,7 +46,7 @@ export function useMemoryTask(opts: MemoryTaskOptions) {
       setFailure(undefined)
       if (!now || isCurrent() || !workerId || !workingDir || !isOnline || !prompt)
         return
-      if (now.taskId !== '' && !prompt.read().includes(now.taskId)) {
+      if (now.workerId !== '' && !holdsTask(prompt.read(), now)) {
         opts.edit({ memoryTask: undefined })
         return
       }
@@ -59,20 +61,21 @@ export function useMemoryTask(opts: MemoryTaskOptions) {
           const at = now.text === ''
             ? -1
             : before.indexOf(now.text)
-          if (now.taskId !== '' && at < 0) {
+          if (now.workerId !== '' && at < 0) {
             // The user changed the text of the task, so only its ID changes.
             prompt.write(before.replaceAll(now.taskId, taskId))
-            opts.edit({ memoryTask: { ...now, workerId, workingDir, taskId, text: '' } })
+            opts.edit({ memoryTask: { ...now, workerId, workingDir, taskId, text: now.text.replaceAll(now.taskId, taskId) } })
             return
           }
+          const words = withoutTaskText({ prompt: before, memoryTask: now }).prompt
           const [head, tail] = at < 0
-            ? [before.trim() && `${before.trimEnd()}\n\n`, '']
+            ? [words.trim() && `${words.trimEnd()}\n\n`, '']
             : [before.slice(0, at), before.slice(at + now.text.length)]
           prompt.write(head + answer.prompt.trim() + tail)
           const after = prompt.read()
           const text = after.startsWith(head) && after.endsWith(tail)
             ? after.slice(head.length, after.length - tail.length)
-            : ''
+            : answer.prompt.trim()
           opts.edit({ memoryTask: { ...now, workerId, workingDir, taskId, text } })
         },
         (err: unknown) => {
@@ -87,8 +90,16 @@ export function useMemoryTask(opts: MemoryTaskOptions) {
     /** Why the machine gave no task. */
     failure,
     retry: () => setAttempt(n => n + 1),
-    /** Launch without the task. A text of it that stands in the prompt stays. */
-    drop: () => opts.edit({ memoryTask: undefined }),
+    /**
+     * Launch without the task. Its text leaves the prompt also: without the task, nobody could tell the words of the user
+     * from the text of the entries, which may not reach the browser storage.
+     */
+    drop: () => {
+      const [prompt, now] = [opts.prompt(), task()]
+      if (prompt && now && holdsTask(prompt.read(), now))
+        prompt.write(withoutTaskText({ prompt: prompt.read(), memoryTask: now }).prompt)
+      opts.edit({ memoryTask: undefined })
+    },
     /** Why the launch must wait. */
     block: (): string | undefined => {
       const now = task()

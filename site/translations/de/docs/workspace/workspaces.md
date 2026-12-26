@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces nach Repository gruppieren, Ordner anheften und mehrere Geräte verwenden."
 type: docs
 weight: 1
-source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
+source_blob: 634ce488d036983df149df1070b393c9414ecbef
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie die Seitenleiste übersichtlich halten.
@@ -75,9 +75,9 @@ Um die Workspaces jedes Repositorys zusammen anzuzeigen, öffnen Sie das Menü *
 
 {{< screenshot src="workspaces-by-repository" alt="Die Seitenleiste mit einer Gruppe für jedes Repository und darunter den Gruppen Several repositories und No repository" caption="Jeder Workspace steht in der Gruppe seines Repositorys." >}}
 
-Zu welcher Gruppe ein Workspace gehört, bestimmen die Ordner seiner Tabs. Sie können ihn daher nicht in eine andere Gruppe ziehen. Auf die Repositorys folgen drei weitere Gruppen:
+Zu welcher Gruppe ein Workspace gehört, bestimmen die Ordner seiner Tabs und seine [angehefteten Ordner](#pin-a-repository-or-a-folder). Sie können ihn daher nicht in eine andere Gruppe ziehen. Auf die Repositorys folgen drei weitere Gruppen:
 
-- **Several repositories** (mehrere Repositorys) enthält die Workspaces mit Tabs in mehr als einem Repository.
+- **Several repositories** (mehrere Repositorys) enthält die Workspaces mit Tabs oder angehefteten Ordnern in mehr als einem Repository.
 - **No repository** (kein Repository) enthält die Workspaces, deren Ordner nicht zu einem Git-Repository gehören.
 - **Repository not known** (unbekanntes Repository) erscheint nur, solange ein Rechner offline ist, und nur, wenn dieser Browser dessen Ordner noch nie gesehen hat.
 
@@ -126,7 +126,7 @@ Wenn sich der Workspace ohne Layout öffnet, klicken Sie auf **Retry Load**.
 
 ### Ein Workspace hat keinen Titel {#a-workspace-has-no-title}
 
-Die Titel liegen auf Ihren Rechnern, und keiner davon ist online. Die Zeile zeigt stattdessen das Repository oder einen Tab des Workspaces, und Sie können den Workspace trotzdem öffnen. Starten Sie einen Ihrer Rechner, um die Titel wieder zu sehen.
+Die Titel liegen auf Ihren Rechnern, und keiner davon ist online. Statt des Titels zeigt die Zeile, wie viele Tabs jeder Art der Workspace hat, zum Beispiel „2 agents, 1 terminal“, und Sie können den Workspace trotzdem öffnen. Starten Sie einen Ihrer Rechner, um die Titel wieder zu sehen.
 
 ### Ein angehefteter Ort zeigt eine Warnung {#a-pinned-location-shows-a-warning}
 

@@ -903,6 +903,7 @@ func (h *OutputHandler) claimControlResponseAnswer(
 				InputID:              params.InputID,
 				Decision:             params.Decision,
 				ByLeapmux:            params.ByLeapmux,
+				ClientID:             params.ClientID,
 				ReservedSeq:          reservedSeq,
 				SpanLines:            spanLines,
 			})

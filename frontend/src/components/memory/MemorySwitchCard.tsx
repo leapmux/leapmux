@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import { createSignal, Show } from 'solid-js'
 import { Spinner } from '~/components/common/Spinner'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { MEMORY_SWITCH_TEXT } from '~/generated/contracts/memory'
 import { formatErrorMessage } from '~/lib/errors'
@@ -37,7 +37,10 @@ export const MemorySwitchCard: Component<{ onImport: () => void }> = (props) => 
     }
     catch (err) {
       pending = isUnconfirmed(err) ? changeId : undefined
-      showWarnToast(pending ? `${noAnswerText(store, 'the setting')} Try again.` : formatErrorMessage(err), pending ? undefined : err)
+      if (isUnconfirmed(err))
+        showWarnToastWithLoggedCause(`${noAnswerText(err, 'the setting')} Try again.`, err)
+      else
+        showWarnToast(formatErrorMessage(err), err)
     }
     finally {
       setBusy(false)

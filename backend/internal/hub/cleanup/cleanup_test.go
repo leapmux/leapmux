@@ -198,12 +198,6 @@ func TestRun_StopsRevocationCompactionWhenContextIsCanceled(t *testing.T) {
 	require.Equal(t, 1, spy.compactionRuns)
 }
 
-// DrainUntilEmpty is the shared loop behind both paged sweeps, so this test
-// pins its contract directly rather than only through the two callers:
-// terminate on a pass that deletes nothing, stop on the first error, respect
-// the runaway limit, and report a cancelled context as a PAUSE (total, no
-// error) rather than a failure -- the store already committed the deleted rows
-// and the next scheduled sweep picks up the rest.
 func TestRun_CleansTheAccountStores(t *testing.T) {
 	st := setupTestStore(t)
 	owner := storetest.SeedUser(t, st, "account-store-owner")
@@ -229,6 +223,12 @@ func TestRun_CleansTheAccountStores(t *testing.T) {
 	}
 }
 
+// DrainUntilEmpty is the shared loop behind both paged sweeps, so this test
+// pins its contract directly rather than only through the two callers:
+// terminate on a pass that deletes nothing, stop on the first error, respect
+// the runaway limit, and report a cancelled context as a PAUSE (total, no
+// error) rather than a failure -- the store already committed the deleted rows
+// and the next scheduled sweep picks up the rest.
 func TestDrainUntilEmpty(t *testing.T) {
 	t.Run("drains until a pass deletes nothing", func(t *testing.T) {
 		pages := []int64{1000, 1000, 250, 0}

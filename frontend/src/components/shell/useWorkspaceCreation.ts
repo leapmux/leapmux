@@ -15,6 +15,7 @@ import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { generateId } from '~/lib/sync/id'
 import { titleFromLaunch } from '~/lib/workspaceTitle'
 import { newDraft, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
+import { holdsTask, newMemoryTask } from '~/stores/memoryTask'
 
 /** What starts in the new workspace. Every absent field takes its default. */
 export interface StartWorkspaceArgs {
@@ -394,6 +395,12 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         exact: args.startPoint?.kind === 'repo',
       }
       const saved = structuredClone(unwrap(draft))
+      const { prompt, attachments, memoryTask } = saved.forms.agent
+      // The prompt stays, so the task in it stays also. A task of another repository can then take its place, and the
+      // browser storage gets no text of an entry.
+      const task = memoryTask && holdsTask(prompt, memoryTask)
+        ? memoryTask
+        : undefined
       const fresh = newDraft(seed, drafts.generation()).forms
       // A new object, and not an update: a launcher on screen reads its draft object until it
       // mounts again, so it would launch with the fields from before this call. The ID stays,
@@ -407,13 +414,14 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         forms: {
           agent: {
             ...fresh.agent,
-            prompt: saved.forms.agent.prompt,
-            attachments: saved.forms.agent.attachments,
+            prompt,
+            attachments,
+            memoryTask: task,
             ...(args.incorporateMemoryOf !== undefined
               ? {
                   git: initialIntentForMode(GitMode.CreateWorktree),
                   initialGitMode: GitMode.CreateWorktree,
-                  memoryTask: { repository: args.incorporateMemoryOf, workerId: '', workingDir: '', taskId: '', text: '' },
+                  memoryTask: { ...newMemoryTask(args.incorporateMemoryOf), ...(task && { taskId: task.taskId, text: task.text }) },
                 }
               : {}),
           },

@@ -348,10 +348,12 @@ message OpenAgentRequest {
   // an attachment-only first input) in the same transaction as the new agent.
   repeated Attachment initial_attachments = 17;
   // The role gives its instructions and its entries. Its four choices fill only what
-  // this request leaves open.
-  string role_id = 19;
-  // Start without the entries and the instructions of the workspace.
-  bool without_workspace_memory = 20;
+  // this request leaves open. Empty means no role. An absent field means the role of the
+  // source for a fork and for a copy of the settings, and otherwise no role.
+  optional string role_id = 19;
+  // Start without the entries and the instructions of the workspace. An absent field means
+  // the choice of the source, as for role_id, and otherwise false.
+  optional bool without_workspace_memory = 20;
 }
 
 message OpenAgentResponse {
@@ -1710,7 +1712,8 @@ message AnswerControlRequest {
   string claim_token = 3;
   ControlDecision decision = 4;
   NativeControlAnswer native_response = 5;
-  // Caller tabInstanceId for in-memory origin_client_id tagging while delivery is PENDING.
+  // Caller tabInstanceId. It tags origin_client_id in memory while delivery is PENDING, and the stored
+  // answer keeps it, so that a repeated call finds its own answer (AnswerControlResponse.answered_before).
   string client_id = 6;
 }
 
@@ -1723,6 +1726,12 @@ message NativeControlAnswer {
 message AnswerControlResponse {
   ControlResponseState state = 1;
   string error = 2;
+  // True when the Worker already held an answer to this request instance, and it is not this one
+  // again: another client gave it, LeapMux gave it, or this client gave another decision. `state`
+  // then describes that answer. It is also true when the Worker cannot read whose answer counts, and
+  // then `error` is not empty. Nothing that depends on this answer may follow, such as a permission
+  // preset.
+  bool answered_before = 3;
 }
 
 // AnswerControlGroupItem pairs one pending non-blocking question request
@@ -1739,13 +1748,15 @@ message AnswerControlGroupItem {
 message AnswerControlGroupRequest {
   string agent_id = 1;
   repeated AnswerControlGroupItem items = 2;
-  // Caller tabInstanceId for in-memory origin_client_id tagging while delivery is PENDING.
+  // See AnswerControlRequest.client_id.
   string client_id = 3;
 }
 
 message AnswerControlGroupResponse {
   ControlResponseState state = 1;
   string error = 2;
+  // See AnswerControlResponse.answered_before. It holds when it holds for one item.
+  bool answered_before = 3;
 }
 
 // AgentSettings holds option values to apply, keyed by option-group id

@@ -3,7 +3,7 @@ title: "Autorisations et approbations"
 description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
 weight: 4
-source_blob: 069bb6ff9eb0cd494d9fb948ca5debfdcd19d5b4
+source_blob: 746d53e5fa7095ee148db21da6410820d50881a9
 ---
 
 Un agent vous demande votre accord avant d’effectuer une action que son mode d’autorisation ne permet pas. Cette page explique ce qu’un nouvel agent fait sans demander votre accord, comment changer ce comportement et comment répondre à l’agent.
@@ -58,7 +58,7 @@ La demande **Permission required** apparaît au-dessus du composer, avec la comm
 - Pour refuser l’action et en donner la raison, saisissez la raison dans le composer, puis cliquez sur **Send Feedback**.
 - Si vous préférez arrêter le tour, cliquez sur le bouton carré **Interrupt** dans l’angle de la demande.
 
-Lorsque la [mémoire partagée](/docs/workspace/shared-memory/) est activée, LeapMux autorise lui-même les commandes avec lesquelles un agent lit la mémoire et en modifie les entrées, comme `leapmux memory create`. Aucune demande n’apparaît pour une telle commande, à condition qu’elle soit exécutée seule, sans pipe, ni variable, ni option `--file`, ni seconde commande. Les règles de la mémoire déterminent toujours quelles modifications nécessitent votre accord.
+Lorsque la [mémoire partagée](/docs/workspace/shared-memory/) est activée, LeapMux autorise lui-même les commandes avec lesquelles un agent lit la mémoire et en modifie les entrées, comme `leapmux memory create`. Aucune demande n’apparaît pour une telle commande, à condition qu’elle soit exécutée seule, sans pipe, ni variable, ni option `--file`, ni seconde commande. Pour un agent sur une machine Windows, toutes les demandes apparaissent tout de même. Les règles de la mémoire déterminent toujours quelles modifications nécessitent votre accord.
 
 À côté de ces boutons, de nombreuses demandes affichent un signe moins, **Smart** et **Bypass**. **Smart** et **Bypass** changent le mode de la session en même temps que votre approbation. Le signe moins (**Unchanged**) conserve le mode.
 

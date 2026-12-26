@@ -3,7 +3,7 @@ title: "Memória compartilhada e funções"
 description: "Dê uma só memória aos agentes de todos os fornecedores: salve fatos, decida o que um agente pode adicionar, atribua funções e importe anotações existentes."
 type: docs
 weight: 5
-source_blob: 235435d34988acf41f55648d196cbd0a75d7a4e2
+source_blob: df5b25b065d402a5876950c7833114af622b6652
 ---
 
 A memória compartilhada contém fatos e instruções que todos os agentes no LeapMux leem, qualquer que seja o fornecedor deles. Esta página mostra como ativá-la, como trabalhar com as entradas dela e onde o LeapMux as armazena.
@@ -70,7 +70,7 @@ A pergunta aparece na [lista das abas que precisam de você](/docs/workspace/att
 
 - **Allow** salva a entrada e a confirma.
 - **Allow for This Workspace Only** (permitir somente neste workspace), no menu ao lado de **Allow**, salva o texto como uma entrada deste workspace. Quando o agente quer alterar uma entrada existente, essa entrada permanece como está para todos os agentes fora deste workspace. Uma mensagem informa que a entrada antiga permanece, e o botão **Undo** da mensagem exclui a nova.
-- **Edit Before Allowing…** (editar antes de permitir), no mesmo menu, permite que você primeiro altere o texto ou o nível.
+- **Edit Before Allowing…** (editar antes de permitir), no mesmo menu, permite que você primeiro altere o texto. Para salvar a entrada em outro nível, responda com o comando `leapmux memory approve <change> --level <level>` em vez de usar o menu. O comando `leapmux memory requests` lista as alterações que esperam a sua resposta.
 - **Deny** não salva nada. Para dizer o motivo ao agente, clique na própria pergunta e escreva o motivo na caixa de diálogo.
 
 ## Dar uma função a um agente {#give-an-agent-a-role}
@@ -83,7 +83,7 @@ Uma função é um papel que você define uma única vez, como “Reviewer” (r
 
 O launcher preenche os controles com as escolhas da função. Para dar outra função a um agente em execução, clique com o botão direito na aba dele e escolha **Role**. O agente recebe as novas instruções junto com a próxima mensagem, mas mantém o programa e o modelo.
 
-Uma função também funciona enquanto a memória compartilhada está desativada. Nesse caso, os agentes com essa função recebem as instruções, mas não as entradas.
+Uma função também funciona enquanto a memória compartilhada está desativada. Nesse caso, os agentes com essa função recebem as instruções, mas não as entradas. Com um comando, qualquer agente ainda pode ler todas as funções e as instruções delas, mas nenhuma outra parte da memória.
 
 Para uma opinião independente, um novo agente também pode [começar sem a memória do workspace](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab).
 
@@ -127,7 +127,7 @@ O LeapMux exclui uma entrada quando o branch padrão contém o texto dela. Quand
 Cada uma das suas máquinas mantém a memória compartilhada completa e os títulos de todos os seus workspaces, como texto legível, no arquivo `worker.db` do Worker dela. O Hub apenas repassa as alterações de uma máquina às outras, em um formato que ele não consegue ler. A página [Modelo de confiança](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) explica o que isso protege.
 
 - **Uma máquina precisa estar online.** Caso contrário, o aplicativo mostra os últimos títulos e entradas que conhece, e você não pode alterá-los.
-- **Uma nova máquina** obtém a cópia a partir de outra que esteja online. Até lá, ela pode apenas salvar novas entradas.
+- **Uma nova máquina** obtém a cópia a partir de outra que esteja online. Até lá, ela pode salvar apenas novas entradas e os títulos de novos workspaces. Se as suas outras máquinas não existirem mais, [remova essas máquinas](/docs/machines/workers/#remove-a-machine). Com isso, a nova máquina continua com o que já tem.
 - **Uma máquina que estava offline** recebe as alterações quando volta a ficar online. Depois de mais de {{< duration account-store-retention >}}, ela recebe uma cópia completa.
 - **Uma máquina que você remove** mantém a cópia no disco dela e não recebe mais alterações. Se ela era a sua única máquina, você perde a memória e os títulos, a menos que [registre a mesma máquina novamente](/docs/self-hosting/managing-workers/#remove-a-worker).
 
@@ -143,7 +143,7 @@ Uma segunda máquina é um backup de tudo. Se você tem apenas uma máquina, fa�
 ## Limites de alguns agentes {#limits-of-single-agents}
 
 - O **Command Code** recebe a memória, mas pode salvar uma entrada somente com **Bypass permissions**. No outro modo, ele recusa todos os comandos que precisam de uma permissão.
-- O **Codex e o Muse Code** precisam rodar o `leapmux` fora do sandbox deles enquanto a rede do sandbox está desativada. Eles pedem a sua permissão para isso.
+- O **Codex e o Muse Code** precisam rodar o `leapmux` fora do sandbox deles enquanto a rede do sandbox está desativada; por isso, eles pedem permissão. O próprio LeapMux [permite um comando `leapmux memory` simples](/docs/agents/permissions/#answer-an-approval-prompt), exceto em uma máquina Windows. Você vê todas as outras solicitações.
 - Os **subagentes de um programa** não recebem a memória automaticamente, exceto no Codex, no Antigravity CLI e no DeepSeek Harness. Eles podem lê-la com `leapmux memory list`.
 
 ## Usar a linha de comando {#use-the-command-line}
@@ -165,7 +165,7 @@ O LeapMux reconhece um repositório pelo repositório remoto (remote) dele. Quan
 
 ### Uma entrada mostra “Not sent yet” {#an-entry-shows-not-sent-yet}
 
-O texto significa “ainda não enviada”. Esta máquina não consegue acessar o Hub; por isso, a entrada ainda não chegou a nenhuma outra máquina nem a nenhum agente. O LeapMux a envia quando a conexão volta.
+O texto significa “ainda não enviada”. Esta máquina não consegue acessar o Hub ou ainda espera que outra máquina envie a cópia da memória. Por isso, a entrada ainda não chegou a nenhuma outra máquina nem a nenhum agente. O LeapMux envia a entrada quando a conexão volta ou quando a cópia chega.
 
 ## Páginas relacionadas {#related}
 

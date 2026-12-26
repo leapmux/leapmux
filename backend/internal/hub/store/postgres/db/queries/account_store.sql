@@ -144,18 +144,35 @@ SELECT w.id, w.owner_user_id, w.deleted_at FROM workspaces w WHERE w.id = ANY(sq
 
 -- name: ListAccountStoresToClean :many
 -- The users with a change or a copy that is older than its limit. A change and a complete copy
--- that no machine confirmed stay (see drop and expiredCopies in store/account_store.go), so
--- they must not take a place here.
+-- stay while no machine that has everything confirmed them (see covered and expiredCopies in
+-- store/account_store.go), so they must not take a place here.
 SELECT c.user_id FROM account_store_changes c WHERE c.committed_ms < sqlc.arg(changes_before_ms)
 AND EXISTS (
-  SELECT 1 FROM account_store_workers p
-  WHERE p.user_id = c.user_id AND p.needs_copy = FALSE AND p.confirmed_position >= c.change_position
+  SELECT 1 FROM account_store_workers m
+  WHERE m.user_id = c.user_id AND m.needs_copy = FALSE AND m.confirmed_position >= c.change_position
+  AND NOT EXISTS (
+    SELECT 1 FROM account_store_changes n
+    WHERE n.user_id = m.user_id AND n.change_position > m.confirmed_position AND NOT EXISTS (
+      SELECT 1 FROM account_store_change_keys k
+      WHERE k.user_id = n.user_id AND k.change_position = n.change_position AND k.worker_id = m.worker_id
+    )
+  )
 )
 UNION
 SELECT w.registered_by FROM account_store_copies p JOIN workers w ON w.id = p.for_worker_id
 WHERE (p.complete = FALSE AND p.started_ms < sqlc.arg(claims_before_ms))
-OR (p.started_ms < sqlc.arg(copies_before_ms) AND EXISTS (
-  SELECT 1 FROM account_store_workers h
-  WHERE h.user_id = w.registered_by AND h.needs_copy = FALSE AND h.confirmed_position >= p.change_position
+OR (p.started_ms < sqlc.arg(copies_before_ms) AND (
+  p.change_position < (SELECT h.dropped_position FROM account_store_heads h WHERE h.user_id = w.registered_by)
+  OR EXISTS (
+    SELECT 1 FROM account_store_workers m
+    WHERE m.user_id = w.registered_by AND m.needs_copy = FALSE AND m.confirmed_position >= p.change_position
+    AND NOT EXISTS (
+      SELECT 1 FROM account_store_changes n
+      WHERE n.user_id = m.user_id AND n.change_position > m.confirmed_position AND NOT EXISTS (
+        SELECT 1 FROM account_store_change_keys k
+        WHERE k.user_id = n.user_id AND k.change_position = n.change_position AND k.worker_id = m.worker_id
+      )
+    )
+  )
 ))
 LIMIT sqlc.arg(row_limit);

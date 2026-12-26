@@ -4,12 +4,13 @@ import type { Locator, Page } from '@playwright/test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect } from '@playwright/test'
-import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, PermissionPresetKind } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, openPinnedModeAgentViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, openPinnedModeAgentViaAPI, signUpViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { recordHubTraffic } from './helpers/hubTraffic'
-import { addMemoryEntryViaAPI, repositoryLevel, setMemoryInstructionsViaAPI, setMemoryViaAPI, workspaceLevel } from './helpers/memory'
+import { addMemoryEntryViaAPI, addMemoryRoleViaAPI, readMemoryViaAPI, repositoryLevel, roleLevel, setMemoryInstructionsViaAPI, setMemoryViaAPI, USER_LEVEL, workspaceLevel } from './helpers/memory'
+import { OH_MY_PI_PROFILE } from './helpers/mockAgentEnvironment'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
@@ -338,9 +339,19 @@ test('imports the notes of the programs from a home folder', async ({ page, leap
   write('.local/share/muse/memory/personal/dates.md', '---\ndescription: Dates\n---\n\nWrite a date as 2026-12-26.\n')
   write('.codex/memories/MEMORY.md', '# Task Group: Retry tests\n\napplies_to: cwd=/nowhere\n\nThe retry tests use a fake clock.\n')
   write('.hermes/memories/USER.md', 'The user prefers small commits.\n§\nRun the tests before each push.\n')
+  // The environment of the suite selects this profile.
+  write(join('.omp/profiles', OH_MY_PI_PROFILE, 'agent/memories/--nowhere--/learned.md'), '- Generate the mocks again after a change of an interface. _(context: a test failed)_\n')
   write('.grok/memory-v2/global/observations/_inbox/one.md', '---\nschema_version: 7\n---\n\n# Unknown\n\nText.\n')
   await setMemoryViaAPI(leapmuxServer, true)
-  await withNativeWorker(leapmuxServer, { workerName: 'notes-box', dataDirPrefix: 'memory-notes-', env: { HOME: home, XDG_DATA_HOME: join(home, '.local/share'), CODEX_HOME: join(home, '.codex'), HERMES_HOME: join(home, '.hermes'), GROK_HOME: join(home, '.grok') } }, async () => {
+  const env = {
+    HOME: home,
+    XDG_DATA_HOME: join(home, '.local/share'),
+    XDG_STATE_HOME: join(home, '.local/state'),
+    CODEX_HOME: join(home, '.codex'),
+    HERMES_HOME: join(home, '.hermes'),
+    GROK_HOME: join(home, '.grok'),
+  }
+  await withNativeWorker(leapmuxServer, { workerName: 'notes-box', dataDirPrefix: 'memory-notes-', env }, async () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await openPreferencesDialog(page, 'memory')
     const dialog = page.getByTestId('memory-import')
@@ -366,14 +377,53 @@ test('imports the notes of the programs from a home folder', async ({ page, leap
     await expect(note('Retry tests')).toBeVisible()
     await choose('Muse Code')
     await expect(note('Dates')).toBeVisible()
+    await choose('Oh My Pi')
+    await expect(note('Generate the mocks again after a change of an interface.')).toBeVisible()
     await choose('Grok Build')
     await expect(dialog).toContainText(/does not know|cannot read/)
   })
 })
 
 test('takes the whole memory to another account in one file', async ({ page, leapmuxServer }) => {
+  const { hubUrl } = leapmuxServer
   await setMemoryViaAPI(leapmuxServer, true)
+  await setMemoryInstructionsViaAPI(leapmuxServer, USER_LEVEL, 'Answer in English.')
   await setMemoryInstructionsViaAPI(leapmuxServer, repositoryLevel(PAYMENTS), 'Never push to main.')
+  const roleId = await addMemoryRoleViaAPI(leapmuxServer, {
+    name: 'Reviewer',
+    instructions: 'Report only a defect that you can prove.',
+    provider: AgentProvider.CLAUDE_CODE,
+    permissions: { case: 'permissionPreset', value: PermissionPresetKind.SMART },
+  })
+  await addMemoryEntryViaAPI(leapmuxServer, 'Dates', 'Write a date as 2026-12-26.')
+  await addMemoryEntryViaAPI(leapmuxServer, 'Port of the test database', 'It needs port 5433.', repositoryLevel(PAYMENTS))
+  await addMemoryEntryViaAPI(leapmuxServer, 'The pager', 'The pager uses UTC.', roleLevel(roleId))
+  const memory = await readMemoryViaAPI(leapmuxServer)
+  expect([memory.entries, memory.instructions, memory.roles].map(({ length }) => length)).toEqual([3, 2, 1])
+  const file = join(createTestDirectory('memory-file-'), 'memory.md')
+  await runCLI(await mintCLITokenForAdmin(leapmuxServer), ['memory', 'export', '--output', file])
+
+  const username = `memory-${Date.now()}`
+  const cookie = await signUpViaAPI(hubUrl, username, 'Second-Account-E2E-Pass-2026!', '', `${username}@test.local`)
+  await withNativeWorker({ ...leapmuxServer, adminToken: cookie }, { workerName: 'second-account', dataDirPrefix: 'memory-second-' }, async ({ server }) => {
+    expect(await readMemoryViaAPI(server)).toEqual({ entries: [], instructions: [], roles: [] })
+    await openAppAs(page, cookie)
+    await openPreferencesDialog(page, 'memory')
+    await page.getByRole('button', { name: 'Import Their Memories…' }).click()
+    const dialog = page.getByTestId('memory-import')
+    const chooser = page.waitForEvent('filechooser')
+    await clickRowMenuItem(null, dialog.getByTestId('memory-import-program-trigger'), page.getByRole('menuitemradio', { name: 'Exported File…' }))
+    await (await chooser).setFiles(file)
+    await expect(dialog.locator('[data-memory-import]')).toHaveCount(6)
+    await expect(dialog.locator('[data-memory-import]').getByRole('checkbox', { checked: true })).toHaveCount(6)
+    await dialog.getByRole('button', { name: 'Import 6 Items' }).click()
+    await expect(dialog).toBeHidden()
+    expect(await readMemoryViaAPI(server)).toEqual(memory)
+  })
+})
+
+test('brings a deleted entry back from an exported file', async ({ page, leapmuxServer }) => {
+  await setMemoryViaAPI(leapmuxServer, true)
   const id = await addMemoryEntryViaAPI(leapmuxServer, 'Port of the test database', 'It needs port 5433.', repositoryLevel(PAYMENTS))
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   const file = join(createTestDirectory('memory-file-'), 'memory.md')

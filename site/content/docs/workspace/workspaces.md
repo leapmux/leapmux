@@ -86,9 +86,9 @@ To show the workspaces of each repository together, open the **`⋯`** menu besi
 
 {{< screenshot src="workspaces-by-repository" alt="The sidebar with one group for each repository, and the groups Several repositories and No repository below them" caption="Each workspace stands in the group of its repository." >}}
 
-The folders of its tabs decide the group of a workspace, so you cannot drag it to another group. Three more groups follow the repositories:
+The folders of its tabs and its [pinned folders](#pin-a-repository-or-a-folder) decide the group of a workspace, so you cannot drag it to another group. Three more groups follow the repositories:
 
-- **Several repositories** holds the workspaces with tabs in more than one repository.
+- **Several repositories** holds the workspaces with tabs or pinned folders in more than one repository.
 - **No repository** holds the workspaces whose folders are not in Git.
 - **Repository not known** appears only while a machine is offline, and only when this browser never saw its folders.
 
@@ -145,7 +145,7 @@ If the workspace opens without a layout, click **Retry Load**.
 
 ### A workspace has no title
 
-Your machines keep the titles, and none of them is online. The row shows the repository or a tab of the workspace instead, and you can still open it. Start one of your machines to see the titles again.
+Your machines keep the titles, and none of them is online. Instead of the title, the row shows how many tabs of each type the workspace has, such as "2 agents, 1 terminal". You can still open the workspace. Start one of your machines to see the titles again.
 
 ### A pinned location shows a warning
 

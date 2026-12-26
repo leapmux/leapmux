@@ -117,6 +117,12 @@ func isAgentEnvironment() bool {
 	return cli.NonInteractiveReason() != ""
 }
 
+// isAgentTab reports whether the command runs in the tab of an agent.
+func isAgentTab() bool {
+	kind, _ := resolve.ParseTabType(os.Getenv(controlenv.TabTypeVariable))
+	return kind == leapmuxv1.TabType_TAB_TYPE_AGENT
+}
+
 // workerPathForms states the forms of a directory on the Worker. The Worker
 // expands a leading "~/" to its own home directory. An unquoted "~/" never
 // reaches it, because the local shell expands it to the local home directory.
@@ -509,8 +515,9 @@ type agentLaunchFlags struct {
 	postOpenMsg               bool
 	focus                     bool
 	// role is what --role states.
-	role                   string
-	withoutWorkspaceMemory bool
+	role string
+	// withoutWorkspaceMemory is nil without the flag.
+	withoutWorkspaceMemory *bool
 }
 
 func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
@@ -635,6 +642,10 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 			postOpenMsg = true
 		}
 	}
+	var withoutMemory *bool
+	if inv.Changed(noWorkspaceMemoryFlag) {
+		withoutMemory = new(boolFlag(inv, noWorkspaceMemoryFlag))
+	}
 	return &agentLaunchFlags{
 		scratch: scratch, additionalDirs: extras,
 		wait:                      wait,
@@ -653,7 +664,7 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		postOpenMsg:               postOpenMsg,
 		focus:                     shouldFocusNewTab(inv),
 		role:                      role,
-		withoutWorkspaceMemory:    boolFlag(inv, noWorkspaceMemoryFlag),
+		withoutWorkspaceMemory:    withoutMemory,
 	}, nil
 }
 
@@ -854,13 +865,17 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 	err := withWorkerChannel(call.ctx, s.c, p.WorkerID, func(w workerCall) error {
 		var resolvedProvider leapmuxv1.AgentProvider
 		var err error
-		roleID := ""
-		if flags.role != "" {
+		var roleID *string
+		switch flags.role {
+		case "":
+		case noRole:
+			roleID = new("")
+		default:
 			role, err := call.roleOnWorker(func(method string, in, out proto.Message) error { return w.Call(call.ctx, method, in, out) }, flags.role)
 			if err != nil {
 				return err
 			}
-			roleID = role.GetRoleId()
+			roleID = new(role.GetRoleId())
 			if own := role.GetRole().GetProvider(); own != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED && !inv.Changed("provider") {
 				provider = agentlabels.CLIAlias(own)
 			}

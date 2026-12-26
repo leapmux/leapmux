@@ -102,9 +102,10 @@ Use --checkpoint without --tab or --workspace to resume account events when
 checkpoint stores a separate position for each selected Worker event family
 and for the Hub layout when selected. A membership change can leave a gap in
 Worker history. The stream reports the gap before recording the new inventory.
-When --kind selects only Hub layout kinds (workspace.* or tab.*), an unscoped
---checkpoint uses a Hub-wide layout checkpoint so a workspace:read credential
-works without worker:read.
+When --kind selects only Hub layout kinds, such as workspace.created or
+tab.opened, an unscoped --checkpoint uses a Hub-wide layout checkpoint.
+workspace.renamed, tab.renamed and tab.status come from a Worker and have
+no replay, so --checkpoint does not print them.
 
 Use --workspace with --checkpoint to resume that workspace's committed
 Hub events. Resume with the same scope and kinds. For a deleted
@@ -145,8 +146,8 @@ type eventsOptions struct {
 }
 
 // checkpointDispatch selects which checkpoint scope runs for opts. Unscoped
-// Hub-only kind selections stay on layout so credentials with only
-// workspace:read do not require worker:read.
+// Hub-only kind selections stay on layout, because the Workers retain no history
+// for them.
 func checkpointDispatch(opts eventsOptions) string {
 	if opts.tab != "" {
 		return tabCheckpointScope

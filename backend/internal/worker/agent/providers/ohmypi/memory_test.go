@@ -21,6 +21,7 @@ func TestOhMyPiMemoryConformance(t *testing.T) {
 		return commands[len(commands)-1].Raw
 	}
 	agenttest.RunMemoryConformance(t, agenttest.MemoryWire{
+		ReadsReferences: true,
 		Send: func(t *testing.T, input agent.Input) []byte {
 			r := newRig(t)
 			return send(t, r, func() error { _, err := r.agent.SendInput(input); return err })
@@ -31,6 +32,18 @@ func TestOhMyPiMemoryConformance(t *testing.T) {
 			return send(t, r, func() error { _, err := r.agent.SteerInput(request); return err })
 		},
 	})
+}
+
+// omp reads the file of a reference and sends it to the model, also when the input states its session.
+func TestOhMyPiInputForASessionWithAReferenceInTheMemory(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.Mu.Lock()
+	sessionID := r.agent.sessionIdentityLocked()
+	r.agent.Mu.Unlock()
+	_, err := r.agent.SendInputForSession(sessionID, agent.Input{Text: "Read @a.txt.", Memory: "<leapmux-memory>See @~/b.txt.</leapmux-memory>"})
+	require.NoError(t, err)
+	assert.Equal(t, "<leapmux-memory>See ＠~/b.txt.</leapmux-memory>\n\nRead @a.txt.", r.commandsOfType(CommandPrompt)[0].Payload["message"])
 }
 
 // The program echoes the whole message, so the steer finds its echo only with the block.

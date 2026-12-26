@@ -50,7 +50,7 @@ function useSettingChange(store: MemoryStore) {
     }
     catch (err) {
       if (isUnconfirmed(err)) {
-        setProblem(noAnswerText(store, 'the setting'))
+        setProblem(noAnswerText(err, 'the setting'))
         setUnconfirmed({ settings, changeId })
       }
       else {

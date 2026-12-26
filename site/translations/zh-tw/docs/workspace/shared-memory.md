@@ -3,7 +3,7 @@ title: "共享記憶與角色"
 description: "讓不同廠商的代理程式使用同一份記憶：儲存事實、決定代理程式可以新增哪些內容、為代理程式指定角色，並匯入您現有的筆記。"
 type: docs
 weight: 5
-source_blob: 235435d34988acf41f55648d196cbd0a75d7a4e2
+source_blob: df5b25b065d402a5876950c7833114af622b6652
 ---
 
 共享記憶包含事實與指示，LeapMux 中的所有代理程式都會讀取，不論來自哪家廠商。本頁說明如何啟用共享記憶、如何使用其中的條目，以及 LeapMux 將這些內容儲存在哪裡。
@@ -70,7 +70,7 @@ LeapMux 會將已刪除的條目與先前的版本保留 {{< duration account-st
 
 - **Allow** 會儲存條目，並將其標示為已確認。
 - 選擇 **Allow** 旁選單中的 **Allow for This Workspace Only**，會將文字儲存為此工作空間的條目。如果代理程式原本想變更某個條目，對此工作空間以外的所有代理程式而言，該條目會維持原狀。此時會出現訊息，說明舊的條目會保留，其中的 **Undo** 按鈕則會刪除新的條目。
-- 同一個選單中的 **Edit Before Allowing…** 可讓您先變更文字或層級。
+- 同一個選單中的 **Edit Before Allowing…** 可讓您先變更文字，再允許。若要將條目儲存到其他層級，請改用命令 `leapmux memory approve <change> --level <level>` 回應。命令 `leapmux memory requests` 會列出等待您決定的變更。
 - **Deny** 不會儲存任何內容。若要告訴代理程式原因，請按一下提問本身，然後在對話方塊中輸入原因。
 
 ## 為代理程式指定角色 {#give-an-agent-a-role}
@@ -83,7 +83,7 @@ LeapMux 會將已刪除的條目與先前的版本保留 {{< duration account-st
 
 啟動器會自動填入角色的選項。若要為執行中的代理程式更換角色，請在其分頁上按一下滑鼠右鍵，然後選擇 **Role**。代理程式會在下一次收到輸入時取得新的指示，但會保留原本的程式與模型。
 
-即使共享記憶已停用，角色仍可使用。此時，具有該角色的代理程式會取得指示，但不會取得條目。
+即使共享記憶已停用，角色仍可使用。此時，具有該角色的代理程式會取得指示，但不會取得條目。所有代理程式仍可使用命令讀取全部角色及其指示，但無法讀取共享記憶中的其他內容。
 
 如果需要獨立的意見，也可以讓新的代理程式[在不使用工作空間記憶的情況下啟動](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab)。
 
@@ -127,7 +127,7 @@ LeapMux 無法匯入 GitHub Copilot 的筆記，因為此程式將筆記保存�
 您的每台機器都會保存完整的共享記憶與您所有工作空間的標題，並以可直接讀取的文字存放在其 Worker 的 `worker.db` 檔案中。Hub 只負責將變更從一台機器傳遞至其他機器，而且無法讀取傳遞的內容。若要了解這項保護的範圍，請參閱[信任模型](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。
 
 - **必須有一台機器在線上。**\ 否則，應用程式只會顯示最後已知的標題與條目，您也無法變更這些內容。
-- **新的機器**會從另一台在線上的機器取得副本。在取得副本之前，只能儲存新的條目。
+- **新的機器**會從另一台在線上的機器取得副本。在取得副本之前，只能儲存新的條目與新工作空間的標題。如果您的其他機器已不存在，請在 LeapMux 中[移除這些機器](/docs/machines/workers/#remove-a-machine)。之後，新的機器會以現有的內容繼續運作。
 - **曾經離線的機器**會在恢復連線後取得變更。如果離線超過 {{< duration account-store-retention >}}，則會取得完整的副本。
 - **您移除的機器**會在磁碟上保留其副本，但不會再取得任何變更。如果這是您唯一的機器，您會失去共享記憶與標題，除非您[重新註冊同一台機器](/docs/self-hosting/managing-workers/#remove-a-worker)。
 
@@ -143,7 +143,7 @@ LeapMux 無法匯入 GitHub Copilot 的筆記，因為此程式將筆記保存�
 ## 個別代理程式的限制 {#limits-of-single-agents}
 
 - **Command Code** 會取得共享記憶，但只有在使用 **Bypass permissions** 時才能儲存條目。在另一種模式中，Command Code 會拒絕所有需要權限的命令。
-- **Codex 與 Muse Code** 在沙盒停用網路時，必須在沙盒以外執行 `leapmux`。這兩個代理程式會為此徵求您的同意。
+- **Codex 與 Muse Code** 在沙盒停用網路時，必須在沙盒以外執行 `leapmux`，因此會徵求同意。除了 Windows 機器以外，LeapMux 本身會[允許單純的 `leapmux memory` 命令](/docs/agents/permissions/#answer-an-approval-prompt)。您會看到其他所有核准要求。
 - **代理程式的子代理程式**不會自動取得共享記憶，但 Codex、Antigravity CLI 與 DeepSeek Harness 除外。子代理程式可以使用 `leapmux memory list` 讀取共享記憶。
 
 ## 使用命令列 {#use-the-command-line}
@@ -165,7 +165,7 @@ LeapMux 會依據遠端（remote）辨識儲存庫。當您變更 checkout 的�
 
 ### 條目顯示「Not sent yet」（尚未傳送） {#an-entry-shows-not-sent-yet}
 
-這台機器無法連線至 Hub，因此目前還沒有任何其他機器或代理程式取得該條目。連線恢復後，LeapMux 就會傳送該條目。
+這台機器無法連線至 Hub，或仍在等待另一台機器提供共享記憶的副本，因此目前還沒有任何其他機器或代理程式取得該條目。連線恢復或取得副本後，LeapMux 就會傳送該條目。
 
 ## 相關頁面 {#related}
 

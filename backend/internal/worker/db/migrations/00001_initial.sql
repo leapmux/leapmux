@@ -776,6 +776,9 @@ CREATE TABLE control_response_payloads (
     -- 1 when LeapMux answered in place of the user (automatic_answer.go). The answer's
     -- transcript row states it, and no list shows such an answer as one of the user.
     by_leapmux INTEGER NOT NULL DEFAULT 0 CHECK (by_leapmux IN (0, 1)),
+    -- The client that gave the answer, or empty for a client that states no ID. Only a client
+    -- with an ID can find its own answer again (AnswerControlResponse.answered_before).
+    client_id TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (delivery_id, kind) REFERENCES control_deliveries(id, kind) ON DELETE CASCADE,
     CHECK ((follow_up_kind = 0) = (follow_up = '')),
     CHECK (reserved_seq > 0 OR span_lines = '[]')
@@ -800,7 +803,7 @@ SELECT d.id AS delivery_id, d.agent_id, d.operation_id AS request_id,
     d.instance_id AS claim_token, d.state, p.request_payload, p.response_content,
     p.resolved_content, p.plan_approval_settings, p.execution_session_id,
     p.source_seq, p.reserved_seq, p.span_lines, p.follow_up, p.follow_up_kind,
-    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision, p.by_leapmux
+    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision, p.by_leapmux, p.client_id
 FROM control_deliveries d
 JOIN control_response_payloads p ON p.delivery_id = d.id
 JOIN agents a ON a.id = d.agent_id;

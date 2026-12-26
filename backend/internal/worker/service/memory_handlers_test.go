@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,10 @@ const (
 	memoryConflict = leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_CONFLICT
 	memorySmart    = leapmuxv1.MemoryMode_MEMORY_MODE_SMART
 	memoryBypass   = leapmuxv1.MemoryMode_MEMORY_MODE_BYPASS
+
+	memoryGetEntry        = leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure
+	memoryPrepareAgentsMD = leapmuxv1connect.WorkerMemoryServiceGetMemoryIncorporationPromptProcedure
+	memoryChangeEntries   = leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure
 )
 
 // memoryFixture has one agent, "agent-1", in the workspace "ws1" and in a repository.
@@ -172,14 +177,16 @@ func memoryCallers() map[string]channel.Caller {
 	}
 }
 
-// memoryReads and memoryWrites have each call of the service.
-func memoryReads() map[string]proto.Message {
+// reads, memoryWrites, and memoryImports have each call of the service, except the change of an entry.
+func (f *memoryFixture) reads() map[string]proto.Message {
 	return map[string]proto.Message{
 		leapmuxv1connect.WorkerMemoryServiceGetMemoryStateProcedure:     &leapmuxv1.GetMemoryStateRequest{},
 		leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure:         &leapmuxv1.ListMemoryRequest{},
 		leapmuxv1connect.WorkerMemoryServiceListMemoryRequestsProcedure: &leapmuxv1.ListMemoryRequestsRequest{},
 		leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure:    &leapmuxv1.ListMemoryRolesRequest{},
 		leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure:       &leapmuxv1.ExportMemoryRequest{},
+		memoryGetEntry:        &leapmuxv1.GetMemoryEntryRequest{EntryId: "present"},
+		memoryPrepareAgentsMD: &leapmuxv1.GetMemoryIncorporationPromptRequest{WorkingDir: f.repo},
 	}
 }
 
@@ -207,6 +214,21 @@ func memoryImports() map[string]proto.Message {
 	}
 }
 
+// A new call must stand in a table, so that TestMemory_WhoMayCallWhen covers it.
+func TestMemory_TheTablesHaveEachCall(t *testing.T) {
+	t.Parallel()
+	covered := []string{memoryChangeEntries}
+	for _, calls := range []map[string]proto.Message{(&memoryFixture{}).reads(), memoryWrites(), memoryImports()} {
+		covered = slices.AppendSeq(covered, maps.Keys(calls))
+	}
+	service := leapmuxv1.File_leapmux_v1_memory_proto.Services().ByName("WorkerMemoryService")
+	var want []string
+	for i := range service.Methods().Len() {
+		want = append(want, "/"+string(service.FullName())+"/"+string(service.Methods().Get(i).Name()))
+	}
+	assert.ElementsMatch(t, want, covered)
+}
+
 func TestMemory_WhoMayCallWhen(t *testing.T) {
 	t.Parallel()
 	for procedure := range userOnlyProcedures {
@@ -228,31 +250,43 @@ func TestMemory_WhoMayCallWhen(t *testing.T) {
 		return &leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: "new-" + id, Changes: []*leapmuxv1.MemoryEntryChange{addEntry(id, onWorkspace("ws1"), "Text.")}}
 	}
 	changeOld := &leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: "old", Changes: []*leapmuxv1.MemoryEntryChange{appendText("present", "More.")}}
-	const change = leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure
+	// An agent and the user can read this entry, and the task for AGENTS.md can have it.
+	addPresent := func(f *memoryFixture) {
+		f.apply(direct(), addEntry("present", onRepository(testRepositoryKey), "Text."))
+	}
 
 	for name, tc := range map[string]struct {
 		set func(*memoryFixture)
 		// agentReads is the refusal of a call that reads, for an agent.
 		agentReads testError
+		// agentRoles is the refusal of the call that reads the roles, for an agent.
+		agentRoles testError
+		// userEntry and userTask are the refusals of the call that reads the present entry, and of the call
+		// that writes the task for AGENTS.md, for the user.
+		userEntry, userTask testError
 		// writes is the refusal of a call of the user that changes something else than an entry.
 		writes testError
 		// changes is the refusal of a change of a present entry, for the user.
 		changes testError
 	}{
 		"the memory is off": {
-			set:        func(*memoryFixture) {},
+			set:        addPresent,
 			agentReads: testError{code: codeFailedPrecondition, message: off},
+			userTask:   testError{code: codeFailedPrecondition, message: off},
 		},
 		"the machine waits for its first copy": {
 			set:        func(f *memoryFixture) { f.waitForCopy() },
 			agentReads: testError{code: codeFailedPrecondition, message: first},
+			agentRoles: testError{code: codeFailedPrecondition, message: first},
+			userEntry:  testError{code: codeNotFound, message: "This entry does not exist."},
+			userTask:   testError{code: codeFailedPrecondition, message: off},
 			writes:     testError{code: codeFailedPrecondition, message: waitsCopy},
 			changes:    testError{code: codeFailedPrecondition, message: waitsCopy},
 		},
 		"the machine waits with an old copy": {
 			set: func(f *memoryFixture) {
 				f.enable(memorySmart)
-				f.apply(direct(), addEntry("present", onWorkspace("ws1"), "Text."))
+				addPresent(f)
 				f.waitForCopy()
 			},
 			writes:  testError{code: codeFailedPrecondition, message: waitsCopy},
@@ -261,7 +295,7 @@ func TestMemory_WhoMayCallWhen(t *testing.T) {
 		"the Hub is out of reach": {
 			set: func(f *memoryFixture) {
 				f.enable(memorySmart)
-				f.apply(direct(), addEntry("present", onWorkspace("ws1"), "Text."))
+				addPresent(f)
 				f.offline.Store(true)
 			},
 			writes:  testError{code: int32(codes.Unavailable), message: noHub},
@@ -273,11 +307,19 @@ func TestMemory_WhoMayCallWhen(t *testing.T) {
 			f := newMemoryFixture(t)
 			tc.set(f)
 			for callerName, caller := range memoryCallers() {
-				want := testError{}
-				if isAgent(caller) {
-					want = tc.agentReads
-				}
-				for procedure, req := range memoryReads() {
+				for procedure, req := range f.reads() {
+					want := testError{}
+					switch {
+					case !isAgent(caller) && procedure == memoryGetEntry:
+						want = tc.userEntry
+					case !isAgent(caller) && procedure == memoryPrepareAgentsMD:
+						want = tc.userTask
+					case !isAgent(caller):
+					case procedure == leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure:
+						want = tc.agentRoles
+					default:
+						want = tc.agentReads
+					}
 					assert.Equal(t, want, f.callAs(t, caller, procedure, req, &emptypb.Empty{}), "%s: %s", callerName, procedure)
 				}
 				for procedure, req := range memoryImports() {
@@ -303,7 +345,7 @@ func TestMemory_WhoMayCallWhen(t *testing.T) {
 			for callerName, caller := range memoryCallers() {
 				id := strings.ReplaceAll(callerName, " ", "-")
 				resp := &leapmuxv1.ChangeMemoryEntriesResponse{}
-				got := f.callAs(t, caller, change, newEntry(id), resp)
+				got := f.callAs(t, caller, memoryChangeEntries, newEntry(id), resp)
 				if isAgent(caller) && tc.agentReads != (testError{}) {
 					assert.Equal(t, tc.agentReads, got, callerName)
 					continue
@@ -312,10 +354,46 @@ func TestMemory_WhoMayCallWhen(t *testing.T) {
 				assert.Equal(t, memorySaved, resp.GetResults()[0].GetOutcome(), callerName)
 				assert.Equal(t, tc.changes != (testError{}), resp.GetResults()[0].GetEntry().GetWaiting(), callerName)
 				if tc.changes != (testError{}) {
-					assert.Equal(t, tc.changes, f.callAs(t, caller, change, changeOld, resp), "%s changes a present entry", callerName)
+					assert.Equal(t, tc.changes, f.callAs(t, caller, memoryChangeEntries, changeOld, resp), "%s changes a present entry", callerName)
 				}
 			}
 		})
+	}
+}
+
+// The command line of an agent states no ID, so an agent can save a fact while the Hub is away.
+func TestMemory_TheWorkspaceOfTheAgent(t *testing.T) {
+	t.Parallel()
+	f := newMemoryFixture(t)
+	f.enable(memorySmart)
+	f.apply(direct(), addEntry("other", onWorkspace("ws2"), "x"))
+	f.agent("agent-new", db.CreateAgentParams{WorkingDir: f.repo})
+	f.offline.Store(true)
+	saved := f.apply(agentTabCaller("agent-1"), addEntry("e", onWorkspace(""), "The queue is slow."))
+	require.Equal(t, memorySaved, saved[0].GetOutcome())
+	assert.Equal(t, "ws1", saved[0].GetEntry().GetEntry().GetLevel().GetWorkspaceId())
+
+	own := []*leapmuxv1.MemoryLevel{onWorkspace("")}
+	assert.Equal(t, []string{"e"}, entryIDs(f.list(agentTabCaller("agent-1"), &leapmuxv1.ListMemoryRequest{Levels: own}).GetEntries()))
+	export := &leapmuxv1.ExportMemoryResponse{}
+	f.call(agentTabCaller("agent-1"), leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure, &leapmuxv1.ExportMemoryRequest{Levels: own}, export)
+	assert.Contains(t, export.GetMarkdown(), "The queue is slow.")
+	assert.NotContains(t, export.GetMarkdown(), "ws2")
+
+	// Nobody guesses a workspace: not for the user, and not for an agent whose workspace is unknown.
+	for name, tc := range map[string]struct {
+		caller channel.Caller
+		code   codes.Code
+	}{"the user": {direct(), codes.InvalidArgument}, "a new agent": {agentTabCaller("agent-new"), codes.FailedPrecondition}} {
+		refused := func(procedure string, req, resp proto.Message) {
+			t.Helper()
+			failed := f.callAs(t, tc.caller, procedure, req, resp)
+			assert.Equal(t, int32(tc.code), failed.code, "%s: %s", name, failed.message)
+		}
+		refused(leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{Levels: own}, &leapmuxv1.ListMemoryResponse{})
+		refused(leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure, &leapmuxv1.ExportMemoryRequest{Levels: own}, export)
+		refused(leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure,
+			&leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: "guess", Changes: []*leapmuxv1.MemoryEntryChange{addEntry("guess", onWorkspace(""), "x")}}, &leapmuxv1.ChangeMemoryEntriesResponse{})
 	}
 }
 
@@ -363,6 +441,44 @@ func TestMemory_ANewEntryWaitsForTheHub(t *testing.T) {
 	assert.EqualValues(t, 1, listed[0].GetRevision())
 	assert.NotNil(t, listed[0].GetChangedAt())
 	assert.Len(t, f.requests(false), 1)
+}
+
+// A machine that waits for a copy does not know whether another machine changed an entry. So only a
+// question about a new entry can wait there, as without the Hub.
+func TestMemory_AQuestionAtAMachineThatWaitsForACopy(t *testing.T) {
+	t.Parallel()
+	f := newMemoryFixture(t)
+	f.enable(memorySmart)
+	f.apply(direct(), addEntry("confirmed", onWorkspace("ws1"), "Text."))
+	f.apply(agentTabCaller("agent-1"), addEntry("free", onWorkspace("ws1"), "Text."))
+	f.waitForCopy()
+	require.Equal(t, leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_WAITS_FOR_COPY, f.svc.AccountStore.Level(t.Context()).GetStatus())
+
+	asked := f.apply(agentTabCaller("agent-1"), addEntry("asked", onUser(), "Use tabs."))[0]
+	require.Equal(t, memoryWaiting, asked.GetOutcome())
+	waits := testError{code: codeFailedPrecondition, message: "This machine waits for a copy of the shared memory, so it can only save new entries."}
+	for name, tc := range map[string]struct {
+		change *leapmuxv1.MemoryEntryChange
+		reason string
+	}{
+		"about a confirmed entry":          {change: appendText("confirmed", "More.")},
+		"with a reason":                    {change: appendText("free", "More."), reason: "It contradicts AGENTS.md."},
+		"about the deletion of an entry":   {change: deleteEntry("confirmed")},
+		"about an entry that nobody knows": {change: appendText("elsewhere", "More.")},
+	} {
+		assert.Equal(t, waits, f.callAs(t, agentTabCaller("agent-1"), leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure,
+			&leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: f.nextChange(), AskReason: tc.reason, Changes: []*leapmuxv1.MemoryEntryChange{tc.change}}, &leapmuxv1.ChangeMemoryEntriesResponse{}), name)
+	}
+	requests := f.requests(false)
+	require.Len(t, requests, 1)
+	assert.Equal(t, asked.GetRequestId(), requests[0].GetRequestId())
+
+	f.calls.TamperSync = nil
+	f.svc.AccountStore.Refresh(t.Context())
+	require.Equal(t, leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY, f.svc.AccountStore.Level(t.Context()).GetStatus())
+	requests = f.requests(false)
+	require.Len(t, requests, 1, "the question reached the Hub")
+	assert.EqualValues(t, 1, requests[0].GetRevision())
 }
 
 func TestMemory_ARepeatedCallGetsTheFirstResult(t *testing.T) {
@@ -515,6 +631,150 @@ func TestMemory_Conflicts(t *testing.T) {
 	assert.Empty(t, f.requests(false))
 }
 
+// addTwin gives an object a second version with its present revision, as after a join with a machine
+// that went on from a backup. It returns the change of this version.
+func (f *memoryFixture) addTwin(objectID string, change func(*leapmuxv1.StoredObject)) string {
+	f.t.Helper()
+	versions, err := f.svc.AccountStore.Versions(f.t.Context(), objectID)
+	require.NoError(f.t, err)
+	require.NotEmpty(f.t, versions)
+	present, object := versions[0], proto.CloneOf(versions[0].Object)
+	change(object)
+	require.False(f.t, proto.Equal(present.Object, object))
+	raw, err := proto.Marshal(object)
+	require.NoError(f.t, err)
+	twin := db.PutAccountObjectVersionParams{
+		OwnerUserID: "user-1", ObjectID: objectID, ChangeID: "twin-of-" + present.ChangeID, Revision: int64(object.GetRevision()),
+		ChangedMs: present.ChangedAt.UnixMilli(), SupersededMs: present.ChangedAt.UnixMilli(), Object: raw,
+	}
+	require.NoError(f.t, f.svc.Queries.PutAccountObjectVersion(f.t.Context(), twin))
+	versions, err = f.svc.AccountStore.Versions(f.t.Context(), objectID)
+	require.NoError(f.t, err)
+	require.True(f.t, slices.ContainsFunc(versions[1:], func(v accountstore.Version) bool {
+		return v.ChangeID == twin.ChangeID && v.Object.GetRevision() == present.Object.GetRevision()
+	}))
+	return twin.ChangeID
+}
+
+// Two versions of one object can have the same revision, so only the change says which one the caller
+// saw. The user must not replace a text that nobody showed.
+func TestMemory_TwoVersionsWithThePresentRevision(t *testing.T) {
+	t.Parallel()
+	const (
+		changeEntries = leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure
+		conflict      = "a conflict"
+	)
+	// Each write states the version that the caller saw, and returns why the Worker refused it.
+	entryChange := func(f *memoryFixture, change *leapmuxv1.MemoryEntryChange) string {
+		resp := &leapmuxv1.ChangeMemoryEntriesResponse{}
+		f.call(direct(), changeEntries, &leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: f.nextChange(), Changes: []*leapmuxv1.MemoryEntryChange{change}}, resp)
+		if resp.GetResults()[0].GetOutcome() == memoryConflict {
+			return conflict
+		}
+		require.Equal(f.t, memorySaved, resp.GetResults()[0].GetOutcome())
+		return ""
+	}
+	for name, tc := range map[string]struct {
+		// prepare makes the object, and returns its ID.
+		prepare func(f *memoryFixture) string
+		// twin changes the text of the second version.
+		twin   func(*leapmuxv1.StoredObject)
+		write  func(f *memoryFixture, objectID, expected string) string
+		refuse string
+	}{
+		"a whole new text": {
+			prepare: func(f *memoryFixture) string {
+				f.apply(direct(), addEntry("e", onUser(), "One."))
+				return "memory/e"
+			},
+			twin: func(o *leapmuxv1.StoredObject) { o.GetMemoryEntry().Text = "Twin." },
+			write: func(f *memoryFixture, _, expected string) string {
+				return entryChange(f, setText("e", expected, "New."))
+			},
+			refuse: conflict,
+		},
+		"an undo": {
+			prepare: func(f *memoryFixture) string {
+				f.apply(direct(), addEntry("e", onUser(), "One."))
+				f.apply(direct(), appendText("e", "Two."))
+				return "memory/e"
+			},
+			twin:   func(o *leapmuxv1.StoredObject) { o.GetMemoryEntry().Text = "Twin." },
+			write:  func(f *memoryFixture, _, expected string) string { return entryChange(f, undoEntry("e", expected)) },
+			refuse: conflict,
+		},
+		"instructions": {
+			prepare: func(f *memoryFixture) string {
+				f.call(direct(), leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure, &leapmuxv1.SetMemoryInstructionsRequest{Level: onUser(), Text: "One.", ChangeId: f.nextChange()}, &leapmuxv1.SetMemoryInstructionsResponse{})
+				view, err := f.svc.AccountStore.View(f.t.Context())
+				require.NoError(f.t, err)
+				return "memory/" + storedMemory(view).InstructionsOf(memory.Level{Kind: memory.LevelUser}).Objects[0].ID()
+			},
+			twin: func(o *leapmuxv1.StoredObject) { o.GetMemoryInstructions().Text = "Twin." },
+			write: func(f *memoryFixture, _, expected string) string {
+				return f.callAs(f.t, direct(), leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure,
+					&leapmuxv1.SetMemoryInstructionsRequest{Level: onUser(), ExpectedChangeId: expected, Text: "New.", ChangeId: f.nextChange()}, &leapmuxv1.SetMemoryInstructionsResponse{}).message
+			},
+			refuse: memory.ErrChanged.Text,
+		},
+		"a role": {
+			prepare: func(f *memoryFixture) string {
+				f.call(direct(), leapmuxv1connect.WorkerMemoryServiceSaveMemoryRoleProcedure, &leapmuxv1.SaveMemoryRoleRequest{RoleId: "role", Role: &leapmuxv1.MemoryRole{Name: "Tester"}, ChangeId: f.nextChange()}, &leapmuxv1.SaveMemoryRoleResponse{})
+				return "memory/role"
+			},
+			twin: func(o *leapmuxv1.StoredObject) { o.GetMemoryRole().Instructions = "Twin." },
+			write: func(f *memoryFixture, _, expected string) string {
+				return f.callAs(f.t, direct(), leapmuxv1connect.WorkerMemoryServiceSaveMemoryRoleProcedure,
+					&leapmuxv1.SaveMemoryRoleRequest{RoleId: "role", ExpectedChangeId: expected, Role: &leapmuxv1.MemoryRole{Name: "Tester", Instructions: "New."}, ChangeId: f.nextChange()}, &leapmuxv1.SaveMemoryRoleResponse{}).message
+			},
+			refuse: memory.ErrChanged.Text,
+		},
+		"a decision": {
+			prepare: func(f *memoryFixture) string {
+				return "memory/" + f.apply(agentTabCaller("agent-1"), addEntry("asked", onUser(), "Use tabs."))[0].GetRequestId()
+			},
+			twin: func(o *leapmuxv1.StoredObject) { o.GetMemoryRequest().GetChange().GetAdd().Text = "Twin." },
+			write: func(f *memoryFixture, objectID, expected string) string {
+				return f.callAs(f.t, direct(), leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure,
+					&leapmuxv1.DecideMemoryRequestRequest{RequestId: strings.TrimPrefix(objectID, "memory/"), ExpectedChangeId: expected, Allow: true, ChangeId: f.nextChange()}, &leapmuxv1.DecideMemoryRequestResponse{}).message
+			},
+			refuse: memory.ErrChanged.Text,
+		},
+		"a title": {
+			prepare: func(f *memoryFixture) string {
+				f.change(f.t, f.nextChange(), titleObject("w1", "One"))
+				return "workspace/w1"
+			},
+			twin: func(o *leapmuxv1.StoredObject) { o.GetWorkspace().Title = "Twin" },
+			write: func(f *memoryFixture, _, expected string) string {
+				_, refusal := f.setTitle(f.t, direct(), &leapmuxv1.SetWorkspaceTitleRequest{WorkspaceId: "w1", Title: "New", ExpectedChangeId: expected, ChangeId: f.nextChange()})
+				return refusal.message
+			},
+			refuse: "Another device renamed this workspace.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newMemoryFixture(t)
+			f.enable(memorySmart)
+			objectID := tc.prepare(f)
+			present := func() accountstore.Version {
+				view, err := f.svc.AccountStore.View(t.Context())
+				require.NoError(t, err)
+				v, ok := view.Object(objectID)
+				require.True(t, ok)
+				return v
+			}
+			before := present()
+			twin := f.addTwin(objectID, tc.twin)
+			assert.Equal(t, tc.refuse, tc.write(f, objectID, twin))
+			assert.Equal(t, before.ChangeID, present().ChangeID, "nothing is saved")
+			assert.Empty(t, tc.write(f, objectID, before.ChangeID))
+			assert.NotEqual(t, before.ChangeID, present().ChangeID)
+		})
+	}
+}
+
 // Two machines can create the instructions of one level at the same moment.
 func TestMemory_InstructionsFromTwoMachines(t *testing.T) {
 	t.Parallel()
@@ -563,8 +823,27 @@ func TestMemoryLevels_WhatAnAgentGets(t *testing.T) {
 		_, err := f.svc.DB.ExecContext(t.Context(), query, args...)
 		require.NoError(t, err)
 	}
+	// startText returns the entries of the start text, which comes from another function than the list.
+	startText := func(agentID string) []string {
+		t.Helper()
+		row, err := f.svc.memoryAgent(t.Context(), agentID)
+		require.NoError(t, err)
+		_, view, ok := f.svc.agentMemoryView(t.Context(), row)
+		require.True(t, ok)
+		text := memory.StartText(view)
+		var ids []string
+		for _, id := range []string{"user", "repo", "linked", "second", "ws1", "ws2", "role"} {
+			has := slices.ContainsFunc(text.Objects, func(o memory.ObjectVersion) bool { return o.ID == id })
+			assert.Equal(t, has, strings.Contains(text.Text, ": Title of "+id+"\n"), id)
+			if has {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
 	gets := func(want ...string) {
 		t.Helper()
+		assert.ElementsMatch(t, want, startText("agent-1"))
 		assert.ElementsMatch(t, want, entryIDs(f.list(agentTabCaller("agent-1"), &leapmuxv1.ListMemoryRequest{}).GetEntries()))
 		assert.ElementsMatch(t, want, entryIDs(f.list(direct(), &leapmuxv1.ListMemoryRequest{AgentId: "agent-1"}).GetEntries()), "the user sees what the agent has")
 	}
@@ -574,6 +853,7 @@ func TestMemoryLevels_WhatAnAgentGets(t *testing.T) {
 		ID: "child", ParentAgentID: sql.NullString{String: "agent-1", Valid: true}, SpawnSpanID: "span", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
 	assert.Len(t, f.list(direct(), &leapmuxv1.ListMemoryRequest{AgentId: "child"}).GetEntries(), 3, "a subagent has the levels of its root")
+	assert.Equal(t, []string{"user", "repo", "ws1"}, startText("child"))
 
 	exec("UPDATE agents SET role_id = 'oncall' WHERE id = 'agent-1'")
 	gets("user", "repo", "ws1", "role")
@@ -658,6 +938,111 @@ func TestListMemory(t *testing.T) {
 	f.call(direct(), leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure, &leapmuxv1.ExportMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{onPath(f.repo)}}, export)
 	assert.Contains(t, export.GetMarkdown(), "Run make lint.")
 	assert.NotContains(t, export.GetMarkdown(), "drifts")
+}
+
+// A list prints only the start of an ID, also the list of a level that the agent does not get.
+func TestGetMemoryEntry_ByThePrefixOfAnID(t *testing.T) {
+	t.Parallel()
+	f := newMemoryFixture(t)
+	f.enable(memorySmart)
+	f.apply(direct(), addEntry("8f2kport0000", onRepository("github.com/acme/other"), "One."), addEntry("8f2kwork0000", onWorkspace("ws2"), "Two."), addEntry("q7r2lost0000", onUser(), "Three."))
+	f.apply(direct(), addEntry("q7r2", onUser(), "Four."))
+	f.apply(direct(), deleteEntry("q7r2lost0000"))
+	read := func(caller channel.Caller, id string) (*leapmuxv1.GetMemoryEntryResponse, testError) {
+		resp := &leapmuxv1.GetMemoryEntryResponse{}
+		refusal := f.callAs(t, caller, leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, &leapmuxv1.GetMemoryEntryRequest{EntryId: id, History: true}, resp)
+		return resp, refusal
+	}
+	for name, caller := range map[string]channel.Caller{"the user": direct(), "an agent": agentTabCaller("agent-1")} {
+		for prefix, want := range map[string]string{"8f2kp": "8f2kport0000", "8f2kport": "8f2kport0000", "8f2kwork0000": "8f2kwork0000", "q7r2lo": "q7r2lost0000", "q7r2": "q7r2"} {
+			resp, refusal := read(caller, prefix)
+			require.Zero(t, refusal, "%s: %s", name, prefix)
+			assert.Equal(t, want, resp.GetEntry().GetEntryId(), "%s: %s", name, prefix)
+			assert.NotEmpty(t, resp.GetHistory(), "%s: %s", name, prefix)
+			assert.Equal(t, want, resp.GetHistory()[0].GetEntryId(), "%s: %s", name, prefix)
+			assert.Empty(t, resp.GetMatches(), "%s: %s", name, prefix)
+		}
+		several, refusal := read(caller, "8f2k")
+		require.Zero(t, refusal, name)
+		assert.Equal(t, []string{"8f2kport0000", "8f2kwork0000"}, entryIDs(several.GetMatches()), name)
+		assert.Nil(t, several.GetEntry(), name)
+		assert.Empty(t, several.GetHistory(), name)
+		for _, unknown := range []string{"8f2", "8f2kx", "", "sett", "settings"} {
+			_, refusal := read(caller, unknown)
+			assert.Equal(t, int32(codeNotFound), refusal.code, "%s: %q", name, unknown)
+		}
+	}
+	// The agent can read the entry, and nothing else.
+	refusal := f.callAs(t, agentTabCaller("agent-1"), leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure,
+		&leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: "x", Changes: []*leapmuxv1.MemoryEntryChange{appendText("8f2kport0000", "x")}}, &leapmuxv1.ChangeMemoryEntriesResponse{})
+	assert.Equal(t, testError{code: codePermissionDenied, message: "This entry stands on a level that you do not get."}, refusal)
+}
+
+// An undo returns to the version that the present one replaced. A caller must know its level before.
+func TestMemoryEntryView_TheVersionBefore(t *testing.T) {
+	t.Parallel()
+	f := newMemoryFixture(t)
+	f.apply(direct(), addEntry("e", onUser(), "One."))
+	first := f.get("e")
+	assert.Empty(t, first.GetReplacesChangeId())
+	f.apply(direct(), appendText("e", "Two."))
+	assert.Equal(t, first.GetChangeId(), f.get("e").GetReplacesChangeId())
+	f.addTwin("memory/e", func(o *leapmuxv1.StoredObject) { o.GetMemoryEntry().Text = "Twin." })
+	assert.Equal(t, first.GetChangeId(), f.get("e").GetReplacesChangeId())
+}
+
+// A list has the instructions of linked repositories and of each remote of a clone. The caller learns
+// which ones belong to the level that it stated, and it writes to this level.
+func TestListMemory_TheLevelsOfTheRequest(t *testing.T) {
+	t.Parallel()
+	const key, other, upstream = "github.com/acme/a", "github.com/acme/b", "github.com/upstream/a"
+	set := func(f *memoryFixture, level *leapmuxv1.MemoryLevel, expected, text string) string {
+		return f.callAs(f.t, direct(), leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure,
+			&leapmuxv1.SetMemoryInstructionsRequest{Level: level, ExpectedChangeId: expected, Text: text, ChangeId: f.nextChange()}, &leapmuxv1.SetMemoryInstructionsResponse{}).message
+	}
+	f := newMemoryFixture(t)
+	f.enable(memorySmart)
+	require.Empty(t, set(f, onRepository(other), "", "Text of b."))
+	f.call(direct(), leapmuxv1connect.WorkerMemoryServiceLinkMemoryRepositoriesProcedure,
+		&leapmuxv1.LinkMemoryRepositoriesRequest{Repositories: []*leapmuxv1.MemoryLevel{onRepository(key), onRepository(other)}, ChangeId: f.nextChange()}, &leapmuxv1.LinkMemoryRepositoriesResponse{})
+	fork, plain := initRepo(t), initRepo(t)
+	run(t, fork, "git", "remote", "add", "origin", "https://github.com/acme/a.git")
+	require.Empty(t, set(f, onPath(fork), "", "Text of a."))
+	run(t, fork, "git", "remote", "add", "upstream", "https://github.com/upstream/a.git")
+	require.Empty(t, set(f, onRepository(upstream), "", "Text of upstream."))
+
+	// own returns the instructions of the only stated level, as a caller finds them.
+	own := func(caller channel.Caller, stated *leapmuxv1.MemoryLevel) (*leapmuxv1.MemoryLevel, *leapmuxv1.MemoryInstructionsView) {
+		resp := f.list(caller, &leapmuxv1.ListMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{stated}})
+		require.Len(t, resp.GetLevels(), 1)
+		for _, view := range resp.GetInstructions() {
+			if proto.Equal(view.GetInstructions().GetLevel(), resp.GetLevels()[0]) {
+				return resp.GetLevels()[0], view
+			}
+		}
+		return resp.GetLevels()[0], nil
+	}
+	for _, tc := range []struct {
+		stated *leapmuxv1.MemoryLevel
+		key    string
+		text   string
+	}{
+		{onRepository(key), key, "Text of a."}, {onRepository(other), other, "Text of b."}, {onPath(fork), upstream, "Text of upstream."}, {onPath(f.repo), testRepositoryKey, ""},
+	} {
+		level, view := own(direct(), tc.stated)
+		assert.Equal(t, tc.key, level.GetRepositoryKey())
+		assert.Equal(t, tc.text, view.GetInstructions().GetText(), tc.key)
+		assert.Empty(t, set(f, level, view.GetChangeId(), "New text."), "%s: the change ID belongs to this level", tc.key)
+	}
+
+	level, _ := own(direct(), onPath(plain))
+	assert.True(t, proto.Equal(onPath(plain), level), "it has no key yet")
+	level, _ = own(agentTabCaller("agent-1"), onWorkspace(""))
+	assert.Equal(t, "ws1", level.GetWorkspaceId())
+	several := f.list(direct(), &leapmuxv1.ListMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{onPath(plain), onUser(), onPath(fork)}}).GetLevels()
+	require.Len(t, several, 3, "one for each level of the request")
+	assert.Equal(t, upstream, several[2].GetRepositoryKey())
+	assert.Empty(t, f.list(direct(), &leapmuxv1.ListMemoryRequest{}).GetLevels())
 }
 
 // The view of the user marks what is new, also after a restart. A device cannot mark what nobody

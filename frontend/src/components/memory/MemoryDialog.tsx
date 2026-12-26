@@ -3,6 +3,7 @@ import type { LevelKey } from './levelKeys'
 import type { MemoryDraft } from './MemoryEntryForm'
 import type { MemoryTarget } from './memoryShell'
 import type { MemoryPage } from './memoryView'
+import type { SaveOutcome } from './useMemorySave'
 import type { MemoryEntryView, MemoryRoleView } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { MemoryStore } from '~/stores/memory.store'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
@@ -41,7 +42,7 @@ import { NoticeBox } from './NoticeBox'
 import { RoleDialog } from './RoleDialog'
 import { DeleteRoleDialog, RoleView } from './RoleView'
 import { linkable, SameRepositoryDialog } from './SameRepositoryDialog'
-import { hasConflict, noAnswerText } from './useMemoryWriter'
+import { UnconfirmedNotice } from './UnconfirmedNotice'
 
 const NEW_ENTRY = 'new'
 
@@ -57,12 +58,13 @@ const NewEntry: Component<{ level: LevelKey, onSaved: (entryId: string) => void 
   const view = useMemoryView()
   // One ID for every attempt, so a repeated one adds nothing twice.
   const entryId = generateId()
-  const save = async (draft: MemoryDraft, changeId: string) => {
-    const results = await view.store.changeEntries([{ entryId, change: { case: 'add', value: { ...draft, level: levelOfKey(props.level) } } }], changeId)
-    if (hasConflict(results))
+  // oxlint-disable-next-line solid/reactivity -- Another level closes the form.
+  const level = levelOfKey(props.level)
+  const save = async (draft: MemoryDraft, changeId: string): Promise<SaveOutcome> => {
+    const { conflict } = await view.store.changeEntries([{ entryId, change: { case: 'add', value: { ...draft, level } } }], changeId)
+    if (conflict)
       throw new Error('The memory has another entry with this ID. Copy your text, and add it once more.')
-    view.closeForm()
-    props.onSaved(entryId)
+    return 'saved'
   }
   return (
     <div class={styles.card}>
@@ -72,8 +74,12 @@ const NewEntry: Component<{ level: LevelKey, onSaved: (entryId: string) => void 
         text=""
         maxBytes={MEMORY_LIMITS.entryTextMaxBytes}
         block={view.addBlock()}
-        noAnswer={() => noAnswerText(view.store, 'the entry')}
+        what="the entry"
         onSave={save}
+        onSaved={() => {
+          props.onSaved(entryId)
+          view.closeForm()
+        }}
         onCancel={view.closeForm}
         onDirty={view.setDirty}
         data-testid="memory-new-entry"
@@ -92,7 +98,7 @@ export interface MemoryDialogProps {
 export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   // oxlint-disable-next-line solid/reactivity -- One store belongs to one mount of the dialog.
   const view = createMemoryView(props.store)
-  const { store, names, writer } = view
+  const { store, names } = view
   const [page, setPage] = createSignal<MemoryPage>(USER_LEVEL)
   const [query, setQuery] = createSignal('')
   /** The search goes over every level, after Enter in the search field. */
@@ -169,6 +175,8 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   }
 
   const words = createMemo(() => searchWords(query()))
+  // oxlint-disable-next-line solid/reactivity -- It runs once, after a save also. The user can clear the search before that.
+  const searchEverywhere = () => view.leaveForm(() => setEverywhere(words().length > 0))
   const matches = (entry: MemoryEntryView) => matchesWords(words(), entry.entry?.title, entry.entry?.text)
   const entriesOfPage = createMemo(() => {
     const now = level()
@@ -246,7 +254,11 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   const only = () => (store.status().kind === 'loaded' && holdsSomething()
     ? onlyMachine(store.machines())
     : undefined)
-  const isEmpty = () => store.status().kind === 'loading' || (store.status().kind === 'offline' && entriesOfPage().length === 0)
+  /** Nobody read what the page holds, so the view does not say that it is empty. */
+  const isUnread = () => {
+    const { kind } = store.status()
+    return kind === 'loading' || (kind === 'offline' && entriesOfPage().length === 0) || (kind === 'failed' && store.settings() === undefined)
+  }
 
   return (
     <MemoryViewContext.Provider value={view}>
@@ -355,13 +367,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                   </NoticeBox>
                 )}
               </Show>
-              <Show when={writer.unconfirmed()}>
-                {missing => (
-                  <NoticeBox warning actions={<button type="button" class="outline small" disabled={writer.busy()} onClick={() => missing().retry()}>Retry</button>}>
-                    {missing().text}
-                  </NoticeBox>
-                )}
-              </Show>
+              <UnconfirmedNotice />
               <div class={styles.search}>
                 <Icon icon={Search} size="sm" class={styles.searchIcon} />
                 <input
@@ -382,7 +388,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                       return
                     if (e.key === 'Enter' && words().length > 0 && page() !== 'deleted' && page() !== 'agent') {
                       e.preventDefault()
-                      view.leaveForm(() => setEverywhere(true))
+                      searchEverywhere()
                     }
                     else if (e.key === 'Escape' && query() !== '') {
                       // Clear the search first. Only an empty one lets the key close the dialog.
@@ -412,7 +418,8 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
               <Show when={view.editing() === NEW_ENTRY && level()}>
                 {key => <NewEntry level={key()} onSaved={setFocusOn} />}
               </Show>
-              <Show when={!everywhere() && words().length === 0 && level()}>
+              {/* The open form stays during a search, because it holds a text of the user. */}
+              <Show when={!everywhere() && (words().length === 0 || view.editing() === INSTRUCTIONS_FORM) && level()}>
                 {key => (
                   <Show when={levelParts(key()).kind !== 'role'} fallback={<Show when={role()}>{present => <RoleView role={present()} />}</Show>}>
                     <Show keyed when={key()}>{now => <MemoryInstructions level={now} />}</Show>
@@ -424,7 +431,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
               </Show>
               <Show when={page() === 'deleted' && !everywhere()}>
                 <MemoryDeleted entries={deleted()} />
-                <Show when={deleted().length === 0 && words().length === 0 && !isEmpty()}>
+                <Show when={deleted().length === 0 && words().length === 0 && !isUnread()}>
                   <div class={styles.empty}>
                     <strong>Nothing is deleted</strong>
                   </div>
@@ -432,7 +439,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
               </Show>
               <Show when={level() || everywhere()}>
                 <MemoryEntries entries={shown()} showLevel={everywhere()} focusOn={focusOn()} />
-                <Show when={entriesOfPage().length === 0 && words().length === 0 && !isEmpty() && view.editing() !== NEW_ENTRY}>
+                <Show when={entriesOfPage().length === 0 && words().length === 0 && !isUnread() && view.editing() !== NEW_ENTRY}>
                   <div class={styles.empty}>
                     <strong>No entries yet</strong>
                     <span class={styles.muted}>Agents save here what other agents need. You can also add an entry yourself.</span>
@@ -442,7 +449,7 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
               <Show when={words().length > 0 && page() !== 'agent' && (page() === 'deleted' && !everywhere() ? deleted() : shown()).length === 0}>
                 <NoticeBox
                   actions={!everywhere() && page() !== 'deleted' && (
-                    <button type="button" class="outline small" onClick={() => view.leaveForm(() => setEverywhere(true))}>Search All Levels</button>
+                    <button type="button" class="outline small" onClick={searchEverywhere}>Search All Levels</button>
                   )}
                 >
                   {`No entry contains “${query().trim()}”.`}

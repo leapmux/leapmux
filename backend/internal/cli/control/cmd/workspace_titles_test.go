@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -150,9 +151,6 @@ func TestWorkspaceTitles_WithoutAMachineThatGivesThem(t *testing.T) {
 		opens   int
 	}{
 		"no machine is online": {workers: []*leapmuxv1.Worker{{Id: "worker-A"}}},
-		"the only machine waits for its first copy": {workers: onlineWorkers("worker-A"), opens: 1, prepare: func(e *ciEnv) {
-			e.harness.titles.status = leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_WAITS_FOR_FIRST_COPY
-		}},
 		"every machine fails": {workers: onlineWorkers("worker-A", "worker-B"), opens: 2, prepare: func(e *ciEnv) {
 			e.harness.titles.failWith(leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, codes.Internal, "the disk is broken")
 		}},
@@ -175,6 +173,37 @@ func TestWorkspaceTitles_WithoutAMachineThatGivesThem(t *testing.T) {
 			runControl(t, "workspace", "rename", "id:"+ciWorkspace, "New").requireFailure(t, cli.CodeWorkerOffline)
 			assert.Empty(t, e.created, "without a machine for the title, the command creates nothing")
 			assert.Empty(t, e.harness.titles.sets)
+		})
+	}
+}
+
+// A machine without the present copy gives no titles and renames nothing, but it can keep the title
+// of a new workspace.
+func TestWorkspaceTitles_WhenEveryMachineWaits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status leapmuxv1.AccountStoreStatus
+		reason string
+	}{
+		"for its first copy":    {storeWaitsForFirst, "the machine waits for its first copy of the titles"},
+		"with an old copy":      {storeWaitsForCopy, "the machine has an old copy of the titles and waits for the last changes"},
+		"for the Hub to answer": {leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_CONNECTING, "the machine did not get the last changes of the titles from the Hub yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := startCI(t, onlineWorkers("worker-A")...)
+			e.harness.titles.status = tc.status
+			assert.Equal(t, map[string]string{ciWorkspace: unavailableTitle, ciArchived: unavailableTitle, ciUntitled: unavailableTitle}, listedTitles(t))
+			assert.Equal(t, 1, e.harness.channelOpens())
+			runControl(t, "workspace", "get", "title:CI").requireFailure(t, cli.CodeUnavailable)
+			f := runControl(t, "workspace", "rename", "id:"+ciWorkspace, "New").requireFailure(t, cli.CodeWorkerOffline)
+			assert.Equal(t, "none of your online machines can give or change the title of a workspace now: "+tc.reason, f.Message)
+			assert.Empty(t, e.harness.titles.sets)
+
+			created := runControl(t, "workspace", "create", "New").Data(t)
+			require.Len(t, e.created, 1)
+			assert.Equal(t, map[string]any{"id": e.created[0].GetWorkspaceId(), "title": "New"}, created)
+			require.Len(t, e.harness.titles.sets, 1)
+			assert.True(t, e.harness.titles.sets[0].GetNewWorkspace())
+			assert.Equal(t, "New", e.harness.titles.title(e.created[0].GetWorkspaceId()))
 		})
 	}
 }
@@ -295,6 +324,56 @@ func TestFirstMachine(t *testing.T) {
 		a.answer["a"] <- cli.Newf(cli.CodePermissionDenied, "not granted")
 		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(receive(t, ctx, done).err).Code)
 	})
+}
+
+// storeMachineAt is a machine at one place of its copy.
+type storeMachineAt struct {
+	at     leapmuxv1.AccountStoreStatus
+	closed bool
+}
+
+func (m *storeMachineAt) status() leapmuxv1.AccountStoreStatus { return m.at }
+
+func (m *storeMachineAt) close() { m.closed = true }
+
+func TestFirstReadyMachine(t *testing.T) {
+	t.Parallel()
+	const connecting = leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_CONNECTING
+	for name, tc := range map[string]struct {
+		// machines holds the place of each machine, and 0 for one that fails.
+		machines       []leapmuxv1.AccountStoreStatus
+		ready, waiting int
+		failures       int
+	}{
+		"the first ready one":                      {machines: []leapmuxv1.AccountStoreStatus{storeWaitsForCopy, 0, storeReady}, ready: 2, waiting: -1},
+		"an old copy is better than none":          {machines: []leapmuxv1.AccountStoreStatus{storeWaitsForFirst, 0, storeWaitsForCopy}, ready: -1, waiting: 2, failures: 3},
+		"a machine that did not reach the Hub yet": {machines: []leapmuxv1.AccountStoreStatus{storeWaitsForFirst, connecting}, ready: -1, waiting: 1, failures: 2},
+		"no copy at all":                           {machines: []leapmuxv1.AccountStoreStatus{storeWaitsForFirst, storeWaitsForFirst}, ready: -1, waiting: 0, failures: 2},
+		"every machine fails":                      {machines: []leapmuxv1.AccountStoreStatus{0, 0}, ready: -1, waiting: -1, failures: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			machines, ids := map[string]*storeMachineAt{}, []string{}
+			for i, at := range tc.machines {
+				id := strconv.Itoa(i)
+				machines[id], ids = &storeMachineAt{at: at}, append(ids, id)
+			}
+			ready, waiting, failures := firstReadyMachine(testutil.DeadlineContext(t), testutil.NewQuartzMock(t), ids, func(_ context.Context, id string) (*storeMachineAt, error) {
+				if machines[id].at == 0 {
+					return nil, errors.New("no answer")
+				}
+				return machines[id], nil
+			})
+			assert.Same(t, machines[strconv.Itoa(tc.ready)], ready)
+			assert.Same(t, machines[strconv.Itoa(tc.waiting)], waiting)
+			assert.Len(t, failures, tc.failures)
+			for id, machine := range machines {
+				if machine.at != 0 {
+					assert.Equal(t, machine != ready && machine != waiting, machine.closed, "machine %s", id)
+				}
+			}
+		})
+	}
 }
 
 // The search ends after titleMachineLimit, also when every machine hangs.

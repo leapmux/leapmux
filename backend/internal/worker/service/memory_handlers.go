@@ -134,13 +134,20 @@ var errFirstCopyForAgent = &memory.Refusal{
 // admits refuses an agent while the shared memory is off, and while nobody here knows whether it
 // is on. The user can always read it.
 func (m memoryView) admits(caller channel.Caller) error {
-	switch {
-	case len(caller.Agents) == 0:
-		return nil
-	case m.store.NeverHadCopy():
-		return errFirstCopyForAgent
-	case !m.Enabled():
+	if err := m.admitsToRoles(caller); err != nil {
+		return err
+	}
+	if len(caller.Agents) > 0 && !m.Enabled() {
 		return memory.ErrOff
+	}
+	return nil
+}
+
+// admitsToRoles refuses an agent while nobody here knows the roles. The switch turns off the memory
+// and not the roles, so an agent reads them also while the shared memory is off.
+func (m memoryView) admitsToRoles(caller channel.Caller) error {
+	if len(caller.Agents) > 0 && m.store.NeverHadCopy() {
+		return errFirstCopyForAgent
 	}
 	return nil
 }
@@ -194,7 +201,7 @@ func (svc *Service) handleGetMemoryState(ctx context.Context, caller channel.Cal
 func (m memoryView) entryView(v memory.Version) *leapmuxv1.MemoryEntryView {
 	view := &leapmuxv1.MemoryEntryView{
 		EntryId: v.ID(), Revision: v.Object.GetRevision(), Entry: v.Entry(), ChangedBy: v.Object.GetChangedBy(), Deleted: v.Object.GetDeleted(),
-		WaitingRequestId: m.questions[v.ID()], ChangeId: v.ChangeID, RunningReaders: m.readers[v.ID()],
+		WaitingRequestId: m.questions[v.ID()], ChangeId: v.ChangeID, RunningReaders: m.readers[v.ID()], ReplacesChangeId: v.Object.GetReplacesChangeId(),
 	}
 	if m.waiting[v.ID()] {
 		view.Waiting, view.Revision = true, 0
@@ -214,6 +221,23 @@ func (m memoryView) presentEntry(entryID string) *leapmuxv1.MemoryEntryView {
 	return m.entryView(v)
 }
 
+// findEntries returns the entry with an ID, or each entry whose ID starts with it, also a deleted one.
+func (m memoryView) findEntries(idOrPrefix string) []*leapmuxv1.MemoryEntryView {
+	if view := m.presentEntry(idOrPrefix); view != nil {
+		return []*leapmuxv1.MemoryEntryView{view}
+	}
+	if len(idOrPrefix) < memory.MinIDPrefix {
+		return nil
+	}
+	var found []*leapmuxv1.MemoryEntryView
+	for _, v := range slices.Concat(m.Entries(), m.Deleted()) {
+		if v.Entry() != nil && strings.HasPrefix(v.ID(), idOrPrefix) {
+			found = append(found, m.entryView(v))
+		}
+	}
+	return found
+}
+
 func (m memoryView) instructionsView(level memory.Level) *leapmuxv1.MemoryInstructionsView {
 	in := m.InstructionsOf(level)
 	return &leapmuxv1.MemoryInstructionsView{
@@ -226,8 +250,12 @@ func (svc *Service) handleListMemory(ctx context.Context, caller channel.Caller,
 	if !ok {
 		return
 	}
-	stated, err := svc.statedLevels(ctx, m, r.GetLevels())
-	var lists func(memory.Level) bool
+	requested, err := svc.withOwnWorkspace(ctx, caller, r.GetLevels())
+	var found []*leapmuxv1.MemoryLevel
+	var stated, lists func(memory.Level) bool
+	if err == nil {
+		found, stated, err = svc.statedLevels(ctx, m, requested)
+	}
 	if err == nil {
 		lists, err = svc.listedLevels(ctx, m, caller, r, stated)
 	}
@@ -239,7 +267,7 @@ func (svc *Service) handleListMemory(ctx context.Context, caller channel.Caller,
 	matches := func(texts ...string) bool {
 		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(strings.ToLower(text), term) })
 	}
-	resp := &leapmuxv1.ListMemoryResponse{State: svc.memoryState(m), Position: m.store.Level().GetPosition(), RepositoryGroups: m.RepositoryGroups()}
+	resp := &leapmuxv1.ListMemoryResponse{State: svc.memoryState(m), Position: m.store.Level().GetPosition(), RepositoryGroups: m.RepositoryGroups(), Levels: found}
 	if seen := m.SeenUntil(); !seen.IsZero() {
 		resp.SeenUntil = timestamppb.New(seen)
 	}
@@ -363,22 +391,28 @@ func (svc *Service) handleGetMemoryEntry(ctx context.Context, caller channel.Cal
 	if !ok {
 		return
 	}
-	resp := &leapmuxv1.GetMemoryEntryResponse{Entry: m.presentEntry(r.GetEntryId())}
-	if resp.GetEntry() == nil {
+	found := m.findEntries(r.GetEntryId())
+	if len(found) == 0 {
 		// The caller can know the entry from another machine.
 		svc.refreshAccountStore(ctx)
 		if m, ok = svc.readMemory(ctx, caller, sender); !ok {
 			return
 		}
-		resp.Entry = m.presentEntry(r.GetEntryId())
+		found = m.findEntries(r.GetEntryId())
 	}
-	if resp.GetEntry() == nil {
+	switch len(found) {
+	case 0:
 		sendNotFoundError(sender, "This entry does not exist.")
 		return
+	case 1:
+	default:
+		sendProtoResponse(sender, &leapmuxv1.GetMemoryEntryResponse{Matches: found})
+		return
 	}
+	resp := &leapmuxv1.GetMemoryEntryResponse{Entry: found[0]}
 	if r.GetHistory() {
 		resp.History = []*leapmuxv1.MemoryEntryView{resp.GetEntry()}
-		versions, err := svc.AccountStore.Versions(ctx, seal.MemoryObjectPrefix+r.GetEntryId())
+		versions, err := svc.AccountStore.Versions(ctx, seal.MemoryObjectPrefix+resp.GetEntry().GetEntryId())
 		if err != nil {
 			sendMemoryError(sender, "read the versions of an entry", err)
 			return
@@ -397,9 +431,13 @@ func (svc *Service) handleExportMemory(ctx context.Context, caller channel.Calle
 	if !ok {
 		return
 	}
-	levels := make([]memory.Level, len(r.GetLevels()))
-	for i, requested := range r.GetLevels() {
-		var err error
+	stated, err := svc.withOwnWorkspace(ctx, caller, r.GetLevels())
+	if err != nil {
+		sendMemoryError(sender, "find a level of the memory", err)
+		return
+	}
+	levels := make([]memory.Level, len(stated))
+	for i, requested := range stated {
 		if levels[i], err = svc.memoryLevel(ctx, requested); err != nil {
 			sendMemoryError(sender, "find a level of the memory", err)
 			return
@@ -436,8 +474,14 @@ func (svc *Service) runningAgentsByRole(ctx context.Context) (map[string]uint32,
 }
 
 func (svc *Service) handleListMemoryRoles(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListMemoryRolesRequest, sender channel.ResponseWriter) {
-	m, ok := svc.readMemory(ctx, caller, sender)
-	if !ok {
+	view, err := svc.AccountStore.View(ctx)
+	if err != nil {
+		sendMemoryError(sender, "read the roles", err)
+		return
+	}
+	m := svc.memoryOf(ctx, view)
+	if err := m.admitsToRoles(caller); err != nil {
+		sendMemoryError(sender, "read the roles", err)
 		return
 	}
 	running, err := svc.runningAgentsByRole(ctx)
@@ -566,6 +610,11 @@ func (svc *Service) handleChangeMemoryEntries(ctx context.Context, caller channe
 		}
 		return applied.Objects, err
 	})
+	// The session that asked reads the decision with a later input, also when this call fails now. So this
+	// stands before each return.
+	if actor.Agent != nil {
+		svc.noteMemoryQuestions(context.WithoutCancel(ctx), actor.Agent.GetAgentId(), writtenObjects(applied, outcome, err))
+	}
 	conflict := errors.Is(err, errMemoryConflict)
 	if err != nil && !conflict {
 		sendMemoryError(sender, what, err)
@@ -592,9 +641,6 @@ func (svc *Service) handleChangeMemoryEntries(ctx context.Context, caller channe
 	if slices.ContainsFunc(changes, func(c *leapmuxv1.MemoryEntryChange) bool { return c.GetSetPassage() != nil }) {
 		svc.lookForMemoryPassages() // The default branch can hold the passage already.
 	}
-	if actor.Agent != nil {
-		svc.noteMemoryQuestions(context.WithoutCancel(ctx), actor.Agent.GetAgentId(), resp.GetResults())
-	}
 	if len(outcome.Versions) > 0 && !slices.ContainsFunc(resp.GetResults(), func(r *leapmuxv1.MemoryChangeResult) bool {
 		return r.GetRequestId() != "" || slices.ContainsFunc(outcome.Versions, func(v accountstore.Version) bool {
 			return v.Object.GetObjectId() == seal.MemoryObjectPrefix+r.GetEntry().GetEntryId()
@@ -604,6 +650,19 @@ func (svc *Service) handleChangeMemoryEntries(ctx context.Context, caller channe
 		return
 	}
 	sendProtoResponse(sender, resp)
+}
+
+// writtenObjects returns the objects that a change writes: the stored ones, and the ones that wait after an
+// answer that did not come, because they go out again by themselves.
+func writtenObjects(applied memory.Applied, outcome accountstore.Outcome, err error) []*leapmuxv1.StoredObject {
+	if errors.Is(err, accountstore.ErrUnknownResult) {
+		return applied.Objects
+	}
+	objects := make([]*leapmuxv1.StoredObject, len(outcome.Versions))
+	for i, v := range outcome.Versions {
+		objects[i] = v.Object
+	}
+	return objects
 }
 
 // memoryChangeResult reads what a change did to an entry out of the stored objects, so a repeated

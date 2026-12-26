@@ -166,6 +166,29 @@ func TestStartText_Limits(t *testing.T) {
 	})
 }
 
+// manyLost adds n entries with the longest title that the session read and does not get any more.
+func manyLost(known SessionKnowledge, n int) {
+	for i := range n {
+		known.Objects[fmt.Sprintf("lost%04d", i)] = Known{ChangeID: "c1", Was: versionOf(strings.Repeat("x", contracts.MemoryLimitsEntryTitleMaxBytes))}
+	}
+}
+
+// requireLost requires that a text says of n lost entries that they do not hold: each one has a line, or
+// the last line counts it. It returns the number of the lines with an entry.
+func requireLost(t *testing.T, text string, n int) (lines int) {
+	t.Helper()
+	_, list, ok := strings.Cut(text, "\nNo longer holds:\n")
+	require.True(t, ok)
+	for strings.HasPrefix(list, "- [lost") {
+		_, list, _ = strings.Cut(list, "\n")
+		lines++
+	}
+	if lines < n {
+		require.Regexp(t, fmt.Sprintf(`^- %d more entr(y|ies)\. List what holds with: leapmux memory list\n`, n-lines), list)
+	}
+	return lines
+}
+
 func TestBlock_Limits(t *testing.T) {
 	t.Parallel()
 	entries := manyEntries(40, 1000)
@@ -180,6 +203,101 @@ func TestBlock_Limits(t *testing.T) {
 		assert.Contains(t, text, e.titleLine())
 	}
 	assert.True(t, strings.HasSuffix(text, "\n</leapmux-memory>"))
+}
+
+// A tab that moves to another workspace can lose hundreds of entries at once.
+func TestBlock_LimitsOfWhatNoLongerHolds(t *testing.T) {
+	t.Parallel()
+	const lost = contracts.MemoryLimitsEntriesPerLevel
+	decided := []DecidedQuestion{{ID: "q", ChangeID: "c1", Title: "Tabs", Note: strings.Repeat("y", contracts.MemoryLimitsReasonMaxBytes)}}
+	block := func(lost int, entries []AgentEntry, instructions ...AgentInstructions) Text {
+		known := SessionKnowledge{General: GeneralOn, Objects: map[string]Known{"old-role": {ChangeID: "c1", Was: roleVersion("On call")}}}
+		manyLost(known, lost)
+		return Block(known, AgentView{Enabled: true, Instructions: instructions, Entries: entries}, decided)
+	}
+	// The role takes the first line.
+	const role = "\nNo longer holds:\n- Instructions for the role \"On call\"\n"
+	requireRest := func(t *testing.T, text string, n int) int {
+		t.Helper()
+		require.Contains(t, text, role)
+		return requireLost(t, strings.Replace(text, role, "\nNo longer holds:\n", 1), n)
+	}
+
+	t.Run("nothing else", func(t *testing.T) {
+		t.Parallel()
+		text := block(lost, nil)
+		assert.LessOrEqual(t, len(text.Text), contracts.MemoryLimitsUpdateBlockMaxBytes)
+		assert.Greater(t, len(text.Text), contracts.MemoryLimitsUpdateBlockMaxBytes-2*contracts.MemoryLimitsEntryTitleMaxBytes, "no room stays free")
+		assert.Less(t, requireRest(t, text.Text, lost), lost)
+		assert.Contains(t, text.Text, decided[0].Note)
+		assert.Len(t, text.Objects, 1+lost, "the session does not read them again")
+	})
+	t.Run("many new entries", func(t *testing.T) {
+		t.Parallel()
+		entries := manyEntries(40, 1000)
+		text := block(lost, entries).Text
+		assert.LessOrEqual(t, len(text), contracts.MemoryLimitsUpdateBlockMaxBytes)
+		assert.Positive(t, requireRest(t, text, lost))
+		assert.Contains(t, text, entries[0].fullText())
+		for _, e := range entries {
+			assert.Contains(t, text, e.titleLine())
+		}
+	})
+	t.Run("the greatest instructions", func(t *testing.T) {
+		t.Parallel()
+		entries := manyEntries(40, 1000)
+		long := AgentInstructions{Level: userLevel, Text: strings.Repeat("x", contracts.MemoryLimitsUpdateBlockMaxBytes), Parts: []ObjectVersion{{ID: "i", ChangeID: "c1"}}}
+		text := block(lost, entries, long).Text
+		assert.Contains(t, text, long.Text, "the instructions stand complete")
+		assert.LessOrEqual(t, len(text), len(long.Text)+contracts.MemoryLimitsUpdateBlockMaxBytes)
+		assert.Positive(t, requireRest(t, text, lost))
+		assert.Contains(t, text, entries[0].fullText())
+	})
+	t.Run("a list that fits", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 30, requireRest(t, block(30, nil).Text, 30))
+	})
+	t.Run("one entry too many", func(t *testing.T) {
+		t.Parallel()
+		// The last line replaces the lines that do not fit, so it never counts nothing.
+		fits := requireRest(t, block(lost, nil).Text, lost)
+		for n := fits; n < fits+3; n++ {
+			text := block(n, nil).Text
+			assert.LessOrEqual(t, len(text), contracts.MemoryLimitsUpdateBlockMaxBytes)
+			requireRest(t, text, n)
+		}
+	})
+}
+
+// The whole start text leaves room for what else the block says.
+func TestBlock_LimitsOfTheWholeText(t *testing.T) {
+	t.Parallel()
+	const lost = contracts.MemoryLimitsEntriesPerLevel
+	entries := manyEntries(60, 1000)
+	view := AgentView{Enabled: true, Entries: entries}
+	known := SessionKnowledge{Objects: map[string]Known{}}
+	manyLost(known, lost)
+	decided := make([]DecidedQuestion, 5)
+	for i := range decided {
+		decided[i] = DecidedQuestion{ID: fmt.Sprintf("q%d", i), ChangeID: "c1", Title: "Tabs", Note: strings.Repeat("y", contracts.MemoryLimitsReasonMaxBytes)}
+	}
+	text := Block(known, view, decided)
+	assert.LessOrEqual(t, len(text.Text), contracts.MemoryLimitsStartTextMaxBytes)
+	assert.Greater(t, len(text.Text), contracts.MemoryLimitsStartTextMaxBytes-1200, "no room stays free")
+	assert.Equal(t, 5, strings.Count(text.Text, decided[0].Note), "each answer stands complete")
+	assert.Len(t, text.Decided, 5)
+	assert.Len(t, text.Objects, 1+60+lost)
+	assert.Positive(t, requireLost(t, text.Text, lost))
+	for _, e := range entries {
+		assert.Contains(t, text.Text, e.titleLine())
+	}
+
+	// Without many entries, the list gets the room that they leave free.
+	text = Block(known, AgentView{Enabled: true}, decided)
+	assert.LessOrEqual(t, len(text.Text), contracts.MemoryLimitsStartTextMaxBytes)
+	assert.Greater(t, len(text.Text), contracts.MemoryLimitsStartTextMaxBytes-2*contracts.MemoryLimitsEntryTitleMaxBytes, "no room stays free")
+	assert.Less(t, requireLost(t, text.Text, lost), lost)
+	assert.Equal(t, 5, strings.Count(text.Text, decided[0].Note))
 }
 
 // No stored text can start a line of LeapMux.
@@ -338,6 +456,9 @@ func TestTexts_StateWhatTheSessionKnows(t *testing.T) {
 	assert.Equal(t, []ObjectVersion{{ID: "q", ChangeID: "c9"}}, decided.Decided)
 	assert.Empty(t, decided.Objects)
 	assert.Contains(t, decided.Text, "Your question about \"Tabs\": allowed.")
+	afterCompaction := Block(SessionKnowledge{}, view(), []DecidedQuestion{{ID: "q", ChangeID: "c9", Title: "Tabs", Allowed: true}})
+	assert.Equal(t, StartText(view()).Objects, afterCompaction.Objects)
+	assert.Equal(t, []ObjectVersion{{ID: "q", ChangeID: "c9"}}, afterCompaction.Decided)
 
 	// An object whose version nobody knows comes again, also when it no longer holds.
 	known.Objects["a"], known.Objects["d"] = Known{Was: s.get("a")}, Known{Was: s.get("d")}

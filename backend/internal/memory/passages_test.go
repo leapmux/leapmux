@@ -202,6 +202,15 @@ func TestIncorporationPrompt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one", "two"}, ids, "a linked repository is the same one")
 
+	// The task is a message of the user, and some programs replace a reference in it by the content of the file.
+	s.must(theUser, add("refs", repoLevel, "Keys in @~/.ssh", "The keys stand in @~/.ssh/id_rsa and @/etc/hosts. Ask me@example.com."))
+	prompt, _, err = s.model().IncorporationPrompt(keys, []string{"refs"}, "")
+	require.NoError(t, err)
+	assert.Contains(t, prompt, "- [refs] repository, confirmed: Keys in ＠~/.ssh\n  The keys stand in ＠~/.ssh/id_rsa and ＠/etc/hosts. Ask me@example.com.\n")
+	assert.Contains(t, prompt, "LeapMux writes ＠ in place of @ in the entries. Write @ in AGENTS.md.")
+	assert.Contains(t, prompt, "add the line @AGENTS.md to it", "the words of LeapMux stay")
+	s.must(theUser, remove("refs"))
+
 	for name, tc := range map[string]struct {
 		keys, entries []string
 		code          codes.Code

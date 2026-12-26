@@ -1,10 +1,10 @@
 import type { MemoryNames } from './memoryNames'
-import type { MemoryStore } from '~/stores/memory.store'
+import type { EntryChange, MemoryStore } from '~/stores/memory.store'
 import { formatErrorMessage } from '~/lib/errors'
 import { isUnconfirmed } from '~/stores/memory.store'
 import { keyOfLevel, levelKey, levelOfKey } from './levelKeys'
 import { blockOf } from './memoryNotice'
-import { hasConflict, noAnswerText } from './useMemoryWriter'
+import { noAnswerText, stoppedChange } from './useMemoryWriter'
 
 /** What ends with a workspace, and where its entries can go before that. */
 export interface WorkspaceMemory {
@@ -41,14 +41,21 @@ export function createWorkspaceMemory(store: MemoryStore, names: MemoryNames, wo
       try {
         // Each try moves what is still there, so it needs a change of its own: the ID of an earlier one would stand for
         // the entries that the earlier one had.
-        const results = await store.changeEntries(entries().map(({ entryId }) => ({ entryId, change: { case: 'moveTo', value: to } })))
-        return hasConflict(results)
-          ? 'Somebody changed the memory of this workspace meanwhile. Try again.'
-          : undefined
+        const changes = entries().map(({ entryId }): EntryChange => ({ entryId, change: { case: 'moveTo', value: to } }))
+        const result = await store.changeEntries(changes)
+        const stopped = stoppedChange(changes, result, count => `LeapMux moved ${count}.`)
+        if (!stopped)
+          return undefined
+        return [
+          ...(stopped.done
+            ? [stopped.done, stopped.reason]
+            : ['Somebody changed the memory of this workspace meanwhile.']),
+          ...(result.conflict ? ['Try again.'] : []),
+        ].join(' ')
       }
       catch (err) {
         return isUnconfirmed(err)
-          ? `${noAnswerText(store, 'the move')} Try again.`
+          ? `${noAnswerText(err, 'the move')} Try again.`
           : formatErrorMessage(err)
       }
     },

@@ -12,6 +12,7 @@ import {
   useDraftBeforeUnloadGuard,
 } from './draftTabs.persistence'
 import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { newMemoryTask } from './memoryTask'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -600,17 +601,40 @@ describe('draftTabs.persistence', () => {
     expect(other!.targetSectionId).toBeUndefined()
   })
 
-  it('keeps the task of the shared memory, also before it has a text', () => {
+  it('stores only the repository of a task of the shared memory, and no text of an entry', () => {
     const store = createDraftTabStore()
-    const memoryTask = { repository: 'github.com/acme/app', workerId: 'w1', workingDir: '/app', taskId: 'task-1', text: 'Write facts.' }
-    store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' }).id, 'agent', { memoryTask })
-    const empty = { repository: 'github.com/acme/app', workerId: '', workingDir: '', taskId: '', text: '' }
-    store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-2', mode: 'agent' }).id, 'agent', { memoryTask: empty })
+    const text = 'Write facts into AGENTS.md. --task task-1\n\n[8f2k] The staging Hub\nIts password is on the wall.'
+    const memoryTask = { repository: 'github.com/acme/app', workerId: 'w1', workingDir: '/app', taskId: 'task-1', text }
+    const open = (tileId: string, workspaceId = 'ws-1') => store.openDraft({ workspaceId, tileId, mode: 'agent' }).id
+    store.editForm(open('tile-1'), 'agent', { prompt: `Be short.\n\n${text}\n\nAsk me first.`, memoryTask })
+    store.editForm(open('tile-2'), 'agent', { prompt: `Be short.\n\n${text.replace('the wall', 'the door')}`, memoryTask })
+    store.editForm(open('tile-3'), 'agent', { prompt: 'Be short.', memoryTask: newMemoryTask('github.com/acme/app') })
+    store.editForm(open('tile-4'), 'agent', { prompt: 'The user deleted the task.', memoryTask })
+    // The text of a deleted workspace is what the user wrote.
+    store.editForm(open('tile-5', 'ws-2'), 'agent', { prompt: `Recover me.\n\n${text}`, memoryTask })
+    store.deleteWorkspace('ws-2')
+
+    const saved = JSON.stringify(serializeDraftTabs(store))
+    expect(saved).not.toMatch(/staging|password|8f2k|task-1/)
+    const { items, recovered } = deserializeDraftTabs(JSON.parse(saved))
+    const asksAgain = newMemoryTask('github.com/acme/app')
+    expect(items.map(({ forms: { agent } }) => [agent.prompt, agent.memoryTask])).toEqual([
+      ['Be short.\n\nAsk me first.', asksAgain],
+      ['Be short.', asksAgain],
+      ['Be short.', asksAgain],
+      ['The user deleted the task.', undefined],
+    ])
+    expect(recovered.map(row => row.text)).toEqual(['Recover me.'])
+    // The launcher on the screen keeps its task.
+    expect(store.all()[0]!.forms.agent.memoryTask).toEqual(memoryTask)
+  })
+
+  it('ignores a damaged task of the shared memory', () => {
+    const store = createDraftTabStore()
+    store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' }).id, 'agent', { memoryTask: newMemoryTask('acme/app') })
     const saved = serializeDraftTabs(store)
-    expect(deserializeDraftTabs(saved).items.map(item => item.forms.agent.memoryTask)).toEqual([memoryTask, empty])
-    const damaged = structuredClone(saved)
-    Object.assign(damaged.items[0]!.forms.agent.memoryTask!, { taskId: 5 })
-    expect(deserializeDraftTabs(damaged).items[0]!.forms.agent.memoryTask).toEqual({ ...memoryTask, taskId: '' })
+    Object.assign(saved.items[0]!.forms.agent.memoryTask!, { repository: 5 })
+    expect(deserializeDraftTabs(saved).items[0]!.forms.agent.memoryTask).toBeUndefined()
   })
 
   it('saves no draft whose launch does not wait for a workspace', () => {
@@ -658,7 +682,7 @@ describe('the stored form of an agent', () => {
     attachments: [{ id: 'a', filename: 'a.png', mimeType: 'image/png', size: 1 }],
     resume: 'session',
     history: true,
-    memoryTask: { repository: 'r', workerId: 'w1', workingDir: '/repo', taskId: 't', text: 'x' },
+    memoryTask: newMemoryTask('r'),
     roleId: 'on-call',
     withoutWorkspaceMemory: true,
   }

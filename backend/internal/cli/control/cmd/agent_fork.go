@@ -275,6 +275,10 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return err
 		}
+		withoutMemory := flags.withoutWorkspaceMemory
+		if withoutMemory == nil && srcInfo.GetWithoutWorkspaceMemory() {
+			withoutMemory = new(true)
+		}
 		var forkSource *leapmuxv1.AgentForkSource
 		if !fresh {
 			if policy := srcInfo.GetForkCapabilities(); policy != nil {
@@ -306,7 +310,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			Position:       p.Position,
 			RequestID:      flags.requestID,
 			RequestScope:   requestScopeAgentFork,
-			RoleID:         roleID, WithoutWorkspaceMemory: flags.withoutWorkspaceMemory || srcInfo.GetWithoutWorkspaceMemory(),
+			RoleID:         roleID, WithoutWorkspaceMemory: withoutMemory,
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
 				return launchReceipt.freeze(inv, request, p, flags, srcTarget.ID)
 			},

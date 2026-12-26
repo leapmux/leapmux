@@ -50,7 +50,7 @@ The controls below the message box set how the agent runs. They depend on the ag
 - **Mode:** how the agent works, for example a plan mode. For most agents, the mode also decides what the agent does without a question. See [the mode of a new agent](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (the **…** button): **Smart permissions**, **Bypass permissions**, and the other settings of the agent. In a narrow tile, and for some agents, the mode is here too.
 
-The button **No Role**, above the message box, gives the agent a [role](/docs/workspace/shared-memory/#give-an-agent-a-role), such as "Reviewer". A role has instructions for the agent, and it can fill in the controls above.
+The button **No Role**, above the message box, gives the agent a [role](/docs/workspace/shared-memory/#give-an-agent-a-role), such as "Reviewer". The button appears when at least one role exists, or while the shared memory is on. A role has instructions for the agent, and it can fill in the controls above.
 
 You can change all of these later, except the agent itself. The role is in the menu of the tab, and the other settings are in the chat.
 
@@ -108,7 +108,7 @@ Click **Options** in the row above the message box for the settings that most la
 - **Placement:** **Top-level**, or **Child tab** to open the agent under another tab.
 - **Title:** the name of the tab. LeapMux suggests one.
 - **Resume an existing session:** continue an earlier conversation. See [Resume an old session](/docs/agents/restart-and-fork/#resume-an-old-session).
-- **Start without the memory of the workspace:** the agent does not get the entries that the other agents of this workspace saved. Use it for an independent opinion. The agent still gets the entries of the repository, of its role, and of the level **You**, and it can read the others with a command. The checkbox appears while the [shared memory](/docs/workspace/shared-memory/) is on.
+- **Start without the memory of the workspace:** the agent gets neither the instructions nor the entries of this workspace. Use it for an independent opinion. The agent still gets those of the repository, of its role, and of the level **You**, and it can read the others with a command. The checkbox appears while the [shared memory](/docs/workspace/shared-memory/) is on, but not in the launcher of a new workspace.
 
 Muse Code adds **Folder trust** here, which decides whether it loads the configuration of the project.
 

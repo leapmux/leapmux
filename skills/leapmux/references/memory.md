@@ -2,6 +2,8 @@
 
 Use this reference when you save a fact for other agents, or when the user asks about the shared memory. The user turns it on, and the agents of every vendor then read the same entries.
 
+While the shared memory is off, you can read and change no entry. The roles work also then: read them with `leapmux role list`, and give one to an agent that you open with `leapmux agent open --role <role>`.
+
 An entry belongs to one level. A more specific level counts more when two entries contradict each other: first the workspace, then the role, the repository, and the user.
 
 ## What to do with a fact
@@ -33,10 +35,10 @@ leapmux memory delete 8f2k
 
 - An agent creates an entry in its workspace. At the end of the task, move an entry that stays useful to the repository.
 - `--replace` needs a passage that occurs exactly once in the entry. For a new text of the whole entry, state the version that you read: `leapmux memory edit 8f2k@3 "<text>"`.
-- A conflict means that somebody changed the entry after you read it. The command prints the present entry and saves nothing. Read it, and decide again.
+- A conflict means that somebody changed the entry after you read it. The command prints the present entry and saves nothing. Only a command with more than 100 entries saves them in parts, and it prints the saved ones before the failure. Read the present entry, and decide again.
 - `leapmux memory undo 8f2k` takes back the last change. LeapMux keeps a deleted entry for 30 days: `leapmux memory restore 8f2k`.
 
-Run each command alone, without a pipe, a redirection, or a second command. LeapMux then answers the approval prompt of your program for you.
+Run each command alone, without a pipe, a redirection, or a second command. LeapMux then answers the approval prompt of your program for you. On a Windows machine, the user answers each prompt.
 
 ## When the user decides
 

@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"regexp"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -378,6 +379,9 @@ type Hooks struct {
 	// MemoryBlock returns the prompt block for the shared memory, which then stands before the blocks
 	// of the input. Without it, the memory stands in the text of the input.
 	MemoryBlock func(memory string) map[string]any
+	// MemoryReferences matches a reference that the program replaces in the text of a prompt by the
+	// content of a file. The ones in the shared memory then become inert (memory.InertReferences).
+	MemoryReferences *regexp.Regexp
 	// PreparePrompt validates or converts blocks for the explicit target session.
 	// It receives read-only classified attachments and their mutable prompt blocks.
 	// It runs for root and child prompts under sessionMu, before any native write.

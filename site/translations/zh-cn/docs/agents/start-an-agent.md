@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
+source_blob: 54d4896ddc236f637b42a7c2ba2084e15e6c9a8a
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -47,7 +47,7 @@ source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
 - **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。请参阅[新智能体的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
 - **More Agent Options**（**…** 按钮）：**Smart permissions**、**Bypass permissions** 以及智能体的其他设置。在较窄的 tile 中，以及对于某些智能体，模式也位于此处。
 
-消息输入框上方的 **No Role** 按钮用于为智能体分配[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如“Reviewer”（审查者）。角色包含给智能体的指令，还可以自动填入上述选项。
+消息输入框上方的 **No Role** 按钮用于为智能体分配[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如“Reviewer”（审查者）。只要至少有一个角色，或者共享记忆已开启，就会显示该按钮。角色包含给智能体的指令，还可以自动填入上述选项。
 
 以上所有设置都可以稍后更改，但智能体本身除外。角色在标签页的菜单中更改，其他设置在聊天中更改。
 
@@ -93,7 +93,7 @@ Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中�
 - **Placement：**\ 选择 **Top-level**，或选择 **Child tab** 以在另一个标签页下打开智能体。
 - **Title：**\ 标签页的名称。LeapMux 会建议一个名称。
 - **Resume an existing session：**\ 继续之前的对话。请参阅[恢复旧会话](/docs/agents/restart-and-fork/#resume-an-old-session)。
-- **Start without the memory of the workspace：**\ 智能体不会收到该工作空间中其他智能体保存的条目。如果需要独立的意见，请使用此选项。智能体仍会收到仓库、自身角色和 **You** 层级的条目，并且可以通过命令读取其他条目。该复选框仅在[共享记忆](/docs/workspace/shared-memory/)开启时显示。
+- **Start without the memory of the workspace：**\ 智能体不会收到该工作空间的指令和条目。如果需要独立的意见，请使用此选项。智能体仍会收到仓库、自身角色和 **You** 层级的指令和条目，并且可以通过命令读取其他指令和条目。该复选框仅在[共享记忆](/docs/workspace/shared-memory/)开启时显示，但不会出现在新工作空间的启动器中。
 
 Muse Code 还会在此处添加 **Folder trust**，它决定是否加载项目的配置。
 

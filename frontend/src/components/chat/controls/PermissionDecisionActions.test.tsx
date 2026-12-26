@@ -250,6 +250,19 @@ describe('PermissionDecisionActions', () => {
     expect(apply).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the permissions when somebody else answered', async () => {
+    const { onDecide, apply } = renderDevinActions()
+    onDecide.mockResolvedValueOnce('answered-before')
+
+    fireEvent.click(permissionPillGroup().getByRole('radio', { name: 'Bypass' }))
+    await fireEvent.click(screen.getByTestId('control-allow-btn'))
+    // The preset would follow the answer in a later microtask.
+    await new Promise(resolve => setTimeout(resolve))
+    expect(onDecide).toHaveBeenCalledOnce()
+    expect(decidedOptionId(onDecide, 0)).toBe('allow_once')
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('applies no preset when an extra option outside the allow family is clicked', async () => {
     // The pill's contract is "applies when the request's positive action is
     // taken": an extra button carrying an invented kind (a future agent's

@@ -460,7 +460,11 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 	}
 	parts = append(parts, "--"+launchReplayHashFlag, frozen.hash)
 	if inv.Changed(roleFlag) {
-		parts = append(parts, "--"+roleFlag, shellquote.ForOS(runtime.GOOS).Arg("id:"+frozen.roleID))
+		role := noRole
+		if frozen.roleID != "" {
+			role = "id:" + frozen.roleID
+		}
+		parts = append(parts, "--"+roleFlag, shellquote.ForOS(runtime.GOOS).Arg(role))
 	}
 	for _, opt := range inv.StringArray("option") {
 		parts = append(parts, "--option", shellquote.ForOS(runtime.GOOS).Arg(opt))
@@ -469,6 +473,9 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 		if inv.Changed(boolName) && boolFlag(inv, boolName) {
 			parts = append(parts, "--"+boolName)
 		}
+	}
+	if inv.Changed(noWorkspaceMemoryFlag) && !boolFlag(inv, noWorkspaceMemoryFlag) {
+		parts = append(parts, "--"+noWorkspaceMemoryFlag+"=false") // Only this flag has a default that is not false.
 	}
 	return appendWaitRetryFlags(inv, parts, false)
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,6 +41,7 @@ func TestReadRemoteIdentity(t *testing.T) {
 		// Not GitHub: the developer who runs this test can have an insteadOf for it.
 		"SSH":                 {remotes: []string{"origin", "git@git.example.com:acme/api.git"}, want: RemoteIdentity{OriginURL: "git@git.example.com:acme/api.git", RepositoryKey: "git.example.com/acme/api"}},
 		"a password":          {remotes: []string{"origin", "https://me:secret@github.com/acme/api.git"}, want: RemoteIdentity{OriginURL: "https://github.com/acme/api.git", RepositoryKey: "github.com/acme/api"}},
+		"a password for SSH":  {remotes: []string{"origin", "ssh://git:secret@git.example.com/acme/api"}, want: RemoteIdentity{OriginURL: "ssh://git@git.example.com/acme/api", RepositoryKey: "git.example.com/acme/api"}},
 		"a fork":              {remotes: []string{"origin", "https://github.com/me/api", "upstream", "https://github.com/acme/api"}, want: RemoteIdentity{OriginURL: "https://github.com/me/api", RepositoryKey: "github.com/acme/api"}},
 		"only another remote": {remotes: []string{"company", "https://git.example.com/team/api"}, want: RemoteIdentity{RepositoryKey: "git.example.com/team/api"}},
 		"insteadOf": {
@@ -93,6 +95,94 @@ func TestReadRemoteIdentity_ACloneOfABareRepository(t *testing.T) {
 	clone := initRepo(t)
 	addRemote(t, clone, "origin", bare)
 	assert.Equal(t, RemoteIdentity{OriginURL: bare, RepositoryKey: "github.com/acme/api"}, ReadRemoteIdentity(t.Context(), clone))
+}
+
+// Git opens a remote that is a path in its own way: it adds ".git", it reads a bundle file, and it never
+// searches the parents of the path.
+func TestRepositorySource_ARemoteThatIsAPath(t *testing.T) {
+	t.Parallel()
+	ensure := func(t *testing.T, folder string) string {
+		t.Helper()
+		key, err := repoidentity.EnsureKey(t.Context(), RepositorySource, folder)
+		require.NoError(t, err)
+		keys, err := repoidentity.Keys(t.Context(), RepositorySource, folder)
+		require.NoError(t, err)
+		assert.Equal(t, []string{key}, keys)
+		return key
+	}
+	clone := func(t *testing.T, source string) string {
+		t.Helper()
+		folder := filepath.Join(t.TempDir(), "clone")
+		require.NoError(t, Run(t.Context(), t.TempDir(), "clone", source, folder))
+		return folder
+	}
+	bare := func(t *testing.T) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "api.git")
+		require.NoError(t, Run(t.Context(), initRepo(t), "clone", "--bare", ".", path))
+		require.NoError(t, Repository{GitDir: path}.Run(t.Context(), "remote", "remove", "origin"))
+		return path
+	}
+
+	t.Run("a bare repository without its .git", func(t *testing.T) {
+		t.Parallel()
+		source := bare(t)
+		short, full := clone(t, strings.TrimSuffix(source, ".git")), clone(t, source)
+		assert.Empty(t, ReadRemoteIdentity(t.Context(), short).RepositoryKey)
+		assert.NoDirExists(t, filepath.Join(source, "leapmux"), "a read creates nothing")
+		key := ensure(t, short)
+		assert.True(t, repoidentity.IsLocal(key))
+		assert.Equal(t, key, ensure(t, full), "both clones belong to one repository")
+		assert.FileExists(t, filepath.Join(source, "leapmux", "repository-id"))
+
+		require.NoError(t, Repository{GitDir: source}.Run(t.Context(), "remote", "add", "origin", "https://git.example.com/acme/api"))
+		for _, folder := range []string{short, full} {
+			assert.Equal(t, "git.example.com/acme/api", ReadRemoteIdentity(t.Context(), folder).RepositoryKey)
+		}
+	})
+	t.Run("a checkout whose folder ends with .git", func(t *testing.T) {
+		t.Parallel()
+		source := filepath.Join(t.TempDir(), "api.git")
+		require.NoError(t, os.Rename(initRepo(t), source))
+		folder := clone(t, strings.TrimSuffix(source, ".git"))
+		assert.Equal(t, ensure(t, folder), ensure(t, source))
+	})
+	t.Run("a linked worktree", func(t *testing.T) {
+		t.Parallel()
+		source, worktree := initRepo(t), filepath.Join(t.TempDir(), "worktree")
+		require.NoError(t, Run(t.Context(), source, "worktree", "add", worktree))
+		folder := clone(t, worktree)
+		assert.Equal(t, ensure(t, folder), ensure(t, source))
+	})
+	t.Run("a bundle file", func(t *testing.T) {
+		t.Parallel()
+		bundle := filepath.Join(t.TempDir(), "api.bundle")
+		require.NoError(t, Run(t.Context(), initRepo(t), "bundle", "create", bundle, "HEAD", "main"))
+		one, two := clone(t, bundle), clone(t, bundle)
+		key := ensure(t, one)
+		assert.True(t, repoidentity.IsLocal(key))
+		assert.NotEqual(t, key, ensure(t, two), "a file holds no ID, so each clone has its own")
+	})
+	t.Run("a folder inside of another repository", func(t *testing.T) {
+		t.Parallel()
+		outer := initRepo(t)
+		addRemote(t, outer, "origin", "https://git.example.com/me/dotfiles")
+		inside := filepath.Join(outer, "api")
+		require.NoError(t, os.Mkdir(inside, 0o755))
+		folder := initRepo(t)
+		addRemote(t, folder, "origin", inside)
+		assert.Empty(t, ReadRemoteIdentity(t.Context(), folder).RepositoryKey)
+		assert.True(t, repoidentity.IsLocal(ensure(t, folder)))
+	})
+	t.Run("a damaged repository", func(t *testing.T) {
+		t.Parallel()
+		source := bare(t)
+		folder := clone(t, source)
+		require.NoError(t, os.WriteFile(filepath.Join(source, "config"), []byte("[core\n"), 0o600))
+		_, err := repoidentity.EnsureKey(t.Context(), RepositorySource, folder)
+		assert.Error(t, err, "nobody can say which key it has")
+		assert.NoFileExists(t, filepath.Join(folder, ".git", "leapmux", "repository-id"))
+	})
 }
 
 func TestGetToplevel(t *testing.T) {

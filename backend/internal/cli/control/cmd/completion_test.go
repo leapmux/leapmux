@@ -739,22 +739,21 @@ func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
 		assert.Contains(t, out.Stdout, cli.ShortID(workerID)+"\tBox\n")
 	})
 
-	t.Run("falls back when signed metadata reaches the deadline", func(t *testing.T) {
-		workerID := fullTestID("worker-alpha")
-		entered := make(chan struct{}, 1)
-		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
-		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{holdUntilCancel: true, entered: entered})
+	// fallsBack completes the ID and the prefix of a name while the Worker holds back its answer. At
+	// the deadline, the shell still gets the ID, and it never gets the name.
+	fallsBack := func(t *testing.T, entered <-chan struct{}, hubURL, noun, id, namePrefix, name string) {
+		t.Helper()
 		for _, test := range []struct {
 			word     string
 			want     string
 			unwanted string
 		}{
-			{word: "worker", want: cli.ShortID(workerID) + "\n", unwanted: "\t"},
-			{word: "name:", unwanted: "worker-alpha"},
+			{word: id[:3], want: cli.ShortID(id) + "\n", unwanted: "\t"},
+			{word: namePrefix, unwanted: name},
 		} {
 			done := make(chan cliOutcome, 1)
 			go func() {
-				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word) //nolint:testifylint // Only a setup command reaches the assertion of runTree.
+				done <- runTree(t, NewCommand(), "", "__complete", noun, "get", "--hub", hubURL, test.word) //nolint:testifylint // Only a setup command reaches the assertion of runTree.
 			}()
 			ctx := testutil.DeadlineContext(t)
 			select {
@@ -769,11 +768,35 @@ func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
 			default:
 			}
 			clock.Advance(time.Nanosecond).MustWait(ctx)
-			out := <-done
+			out := receive(t, ctx, done)
 			require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
 			assert.Contains(t, out.Stdout, test.want)
 			assert.NotContains(t, out.Stdout, test.unwanted)
 		}
+	}
+
+	t.Run("falls back when signed metadata reaches the deadline", func(t *testing.T) {
+		workerID := fullTestID("worker-alpha")
+		entered := make(chan struct{}, 1)
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{holdUntilCancel: true, entered: entered})
+		fallsBack(t, entered, harness.url, "worker", workerID, "name:", "Box")
+	})
+
+	t.Run("shows the IDs of the workspaces when the titles reach the deadline", func(t *testing.T) {
+		workspaceID := fullTestID("ws-alpha")
+		entered := make(chan struct{}, 1)
+		harness := startHubChannelHarness(t, &recordingHub{
+			workers:    onlineWorkers("worker-A"),
+			workspaces: []*leapmuxv1.Workspace{{Id: workspaceID, CreatedBy: hubChannelUser}},
+			titles:     map[string]string{workspaceID: "Alpha"},
+		}, nil)
+		harness.titles.before = func(ctx context.Context, _ string) *titleFailure {
+			entered <- struct{}{}
+			<-ctx.Done()
+			return &titleFailure{code: codes.Canceled}
+		}
+		fallsBack(t, entered, harness.url, "workspace", workspaceID, "title:", "Alpha")
 	})
 }
 

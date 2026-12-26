@@ -155,7 +155,7 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 			return result, err
 		}
 		if answered.GetState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING {
-			// The answer on its way can be the refusal of another client.
+			// The delivery can still fail, and then the agent never gets the approval.
 			return result, cli.Newf(cli.CodeConflict, "the Worker still delivers an answer to request %s, so the permissions did not change", result.ID).
 				WithHint("check it with \"leapmux agent requests %s\", and then use \"leapmux agent set %s --permissions\"", got.ID, got.ID)
 		}
@@ -419,6 +419,9 @@ func requireAnswerable(agentID string, r *leapmuxv1.AgentControlRequest) error {
 //     text: the agent replaced or withdrew the request, or another client
 //     answered it, and the Worker holds no answer of this client. A replaced
 //     request waits under a new handle, so the hint lists the requests again.
+//   - An answer that the Worker held before this one (answered_before) is a
+//     conflict also, whatever its state is: the agent does not get this answer.
+//     With error text, nobody may know whose answer the agent gets.
 //   - A failure that left the request ready (unsent) can succeed on a retry.
 //   - Only COMPLETED, DELIVERED, and PENDING with no error text confirm that
 //     the Worker accepted the answer; UNCERTAIN, UNSPECIFIED, or any response
@@ -431,6 +434,14 @@ func controlAnswerResultOf(agentID, handle string, r *leapmuxv1.AnswerControlRes
 	if state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED {
 		return result, cli.Newf(cli.CodeConflict, "request %s is no longer pending: the agent replaced or withdrew it, or another client answered it", handle).
 			WithHint("list its requests again with \"leapmux agent requests %s\": a request that the agent replaced has a new handle", agentID)
+	}
+	if r.GetAnsweredBefore() && errText != "" {
+		// The Worker also says this when it cannot read whose answer counts.
+		return result, cli.Newf(cli.CodeConflict, "request %s can have another answer (%s), and the Worker cannot confirm this one: %s", handle, result.State, errText).
+			WithHint("check it with \"leapmux agent requests %s\"", agentID)
+	}
+	if r.GetAnsweredBefore() {
+		return result, cli.Newf(cli.CodeConflict, "request %s already has another answer (%s), so the agent does not get this one", handle, result.State)
 	}
 	if state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
 		if errText != "" {

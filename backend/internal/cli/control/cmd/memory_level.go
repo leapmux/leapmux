@@ -3,6 +3,7 @@ package cmd
 import (
 	"cmp"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,17 +59,25 @@ func readMemoryLevels(raw []string) ([]statedMemoryLevel, error) {
 }
 
 // level finds what a stated level means. store is true for a level that gets something new: a
-// repository without a remote gets its ID only then.
+// repository without a remote gets its ID only then, and an archived workspace takes nothing new.
 func (m *memoryCall) level(stated statedMemoryLevel, store bool) (*leapmuxv1.MemoryLevel, error) {
 	switch stated.kind {
 	case levelRepository:
 		return m.repositoryLevel(stated.value, store)
 	case levelWorkspace:
-		workspaceID, err := m.workspaceOfLevel(stated.value)
+		if stated.value == "" && isAgentTab() && m.s.isTargetingTabEnvWorker(m.ownWorkerID()) {
+			// The Worker of an agent fills the ID in, so a new entry can wait there while the Hub is away.
+			return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_WorkspaceId{}}, nil
+		}
+		workspace, err := m.s.resolveWorkspaceOrDefault(stated.value)
 		if err != nil {
 			return nil, err
 		}
-		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_WorkspaceId{WorkspaceId: workspaceID}}, nil
+		level := &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_WorkspaceId{WorkspaceId: workspace.ID}}
+		if store {
+			err = m.checkTarget(level)
+		}
+		return level, err
 	case levelRole:
 		roleID, err := m.roleOfLevel(stated.value)
 		if err != nil {
@@ -91,6 +100,37 @@ func (m *memoryCall) levels(stated []statedMemoryLevel) ([]*leapmuxv1.MemoryLeve
 	return levels, nil
 }
 
+// checkTarget refuses an archived workspace as the level that gets something new. A machine knows
+// only the archived workspaces of its own open agents, so the command asks the Hub. An entry in an
+// archived workspace does no harm, so a failure of this question stops nobody.
+func (m *memoryCall) checkTarget(level *leapmuxv1.MemoryLevel) error {
+	workspaceID := level.GetWorkspaceId()
+	if workspaceID == "" || m.openWorkspaces[workspaceID] {
+		return nil
+	}
+	var current leapmuxv1.GetWorkspaceResponse
+	if err := hubCallUnary(m.s.ctx, m.s.c, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, &leapmuxv1.GetWorkspaceRequest{WorkspaceId: workspaceID}, &current); err != nil {
+		slog.Debug("cannot read whether a workspace is archived", "workspace_id", workspaceID, "error", err)
+	}
+	if isArchivedWorkspace(current.GetWorkspace()) {
+		return cli.Newf(cli.CodeConflict, "This workspace is archived.").WithHint("restore it first: leapmux workspace unarchive %s", workspaceID)
+	}
+	if m.openWorkspaces == nil {
+		m.openWorkspaces = map[string]bool{}
+	}
+	m.openWorkspaces[workspaceID] = true
+	return nil
+}
+
+// checkArrival is checkTarget for a change that states no level. next is the level that the entry
+// has after it. An entry that stands there already can change.
+func (m *memoryCall) checkArrival(present *leapmuxv1.MemoryEntryView, next *leapmuxv1.MemoryLevel) error {
+	if present != nil && !present.GetDeleted() && proto.Equal(present.GetEntry().GetLevel(), next) {
+		return nil
+	}
+	return m.checkTarget(next)
+}
+
 func repositoryKeyLevel(key string) *leapmuxv1.MemoryLevel {
 	return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RepositoryKey{RepositoryKey: key}}
 }
@@ -100,11 +140,11 @@ func repositoryKeyLevel(key string) *leapmuxv1.MemoryLevel {
 // finds the key itself, so every machine can answer.
 func (m *memoryCall) repositoryLevel(value string, store bool) (*leapmuxv1.MemoryLevel, error) {
 	if value != "" && !isRepositoryPath(value) {
-		if !strings.Contains(value, "/") && !repoidentity.IsLocal(value) {
-			return nil, cli.Usagef("%q is neither a path nor the key of a repository", value).
-				WithHint(`give a path, such as "repository:.", or a key, such as "repository:github.com/acme/app"`)
+		key, err := m.statedRepository(value)
+		if err != nil {
+			return nil, err
 		}
-		return repositoryKeyLevel(value), nil
+		return repositoryKeyLevel(key), nil
 	}
 	_, inTab := m.s.c.(*control.WorkerIPCClient)
 	if inTab || m.inv.Changed("worker") {
@@ -130,6 +170,45 @@ func (m *memoryCall) repositoryLevel(value string, store bool) (*leapmuxv1.Memor
 		return nil, cli.Newf(cli.CodeNotFound, "%s is in no repository that the shared memory knows", folder)
 	}
 	return repositoryKeyLevel(key), nil
+}
+
+// statedRepository returns the key of a repository that the user wrote as a key or as a URL. An agent gets
+// only what stands on the key of its clone, so the command never sends another spelling. It also sends no
+// password of a URL.
+func (m *memoryCall) statedRepository(value string) (string, error) {
+	key, sure := repoidentity.StatedKey(m.s.ctx, value)
+	if key != "" && !sure {
+		known, err := m.knowsRepository(key)
+		if err != nil {
+			return "", err
+		}
+		if !known {
+			key = ""
+		}
+	}
+	if key == "" {
+		return "", cli.Usagef("%q is neither a path nor the key of a repository", repoidentity.WithoutCredentials(value)).
+			WithHint(`give a path, such as "repository:.", a key, such as "repository:github.com/acme/app", or the URL of the repository`)
+	}
+	if key != value {
+		_ = m.inv.Printer.Notice("Uses the repository %s.", key)
+	}
+	return key, nil
+}
+
+// knowsRepository reports whether something in the memory has a key. The key of a repository on a host with a
+// short name looks like "acme/app", so only this tells the two apart.
+func (m *memoryCall) knowsRepository(key string) (bool, error) {
+	level := repositoryKeyLevel(key)
+	resp := &leapmuxv1.ListMemoryResponse{}
+	if err := m.call(leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{level}, IncludeDeleted: true}, resp); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(resp.GetEntries(), func(v *leapmuxv1.MemoryEntryView) bool { return proto.Equal(v.GetEntry().GetLevel(), level) }) ||
+		slices.ContainsFunc(resp.GetInstructions(), func(v *leapmuxv1.MemoryInstructionsView) bool {
+			return proto.Equal(v.GetInstructions().GetLevel(), level)
+		}) ||
+		slices.ContainsFunc(resp.GetRepositoryGroups(), func(g *leapmuxv1.MemoryRepositoryGroup) bool { return slices.Contains(g.GetRepositoryKeys(), key) }), nil
 }
 
 // folderOnMachine returns a path for the machine that answers. Without a value, it is the folder of
@@ -170,14 +249,6 @@ func localFolder(value string) (string, error) {
 // isRepositoryPath tells a path from a key. A key starts with the name of a host.
 func isRepositoryPath(value string) bool {
 	return isAbsoluteWorkerPath(value) || strings.HasPrefix(value, ".")
-}
-
-func (m *memoryCall) workspaceOfLevel(value string) (string, error) {
-	if value == "" {
-		return m.s.defaultWorkspaceID()
-	}
-	workspace, err := m.s.resolveWorkspaceOrDefault(value)
-	return workspace.ID, err
 }
 
 func (m *memoryCall) roleOfLevel(value string) (string, error) {
@@ -272,6 +343,9 @@ func (m *memoryCall) levelRef(level *leapmuxv1.MemoryLevel) memoryLevelRef {
 		kind, value = levelRole, l.RoleId
 	default:
 		return memoryLevelRef{ref: levelUser, shown: levelUser}
+	}
+	if value == "" {
+		return memoryLevelRef{ref: kind, shown: "this " + kind} // The one of the agent. See level.
 	}
 	out := memoryLevelRef{ref: kind + ":" + value, shown: kind + " " + value}
 	if kind == levelRepository {

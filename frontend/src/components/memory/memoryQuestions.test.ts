@@ -14,7 +14,7 @@ import { levels, memoryMachine, memoryMachines, memoryWorkerRpc, refused } from 
 import { idle } from '~/test-support/memoryView'
 import { provideMemoryShell } from './memoryShell'
 
-const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
+const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn(), showWarnToastWithLoggedCause: vi.fn(), showWarningNotificationToast: vi.fn() }))
 vi.mock('~/components/common/Toast', () => toast)
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc())
 const { createMemoryStore } = await import('~/stores/memory.store')
@@ -206,7 +206,8 @@ describe('answerQuestion for this workspace only', () => {
     }
     toast.showInfoToast.mock.calls[0]![1].run()
     await idle()
-    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('mac-mini did not answer, so LeapMux does not know whether the change is saved.', expect.anything())
+    expect(toast.showWarningNotificationToast.mock.calls).toMatchObject([[{ title: 'mac-mini did not answer, so LeapMux does not know whether the change is saved.', destination: { label: 'Retry' } }, expect.anything()]])
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
   })
 
   it('says nothing for a new entry, which nobody loses', async () => {
@@ -255,7 +256,9 @@ describe('answerQuestion', () => {
       ? Promise.reject(lost)
       : undefined
     await expect(answerQuestion(store, only(), { allow: true })).resolves.toBe(false)
-    expect(toast.showWarnToast).toHaveBeenLastCalledWith('mac-mini did not answer, so LeapMux does not know whether your answer is saved. Try again.', lost)
+    // `showWarnToast` would show the message of the error in the place of this text.
+    expect(toast.showWarnToastWithLoggedCause).toHaveBeenCalledExactlyOnceWith('mac-mini did not answer, so LeapMux does not know whether your answer is saved. Try again.', expect.objectContaining({ workerId: 'a', cause: lost }))
+    expect(toast.showWarnToast).not.toHaveBeenCalled()
     machine.before = method => method === 'decideMemoryRequest'
       ? Promise.reject(refused(Code.InvalidArgument, 'The text holds a secret.'))
       : undefined

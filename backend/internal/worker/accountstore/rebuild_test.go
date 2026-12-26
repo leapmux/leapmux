@@ -2,6 +2,7 @@ package accountstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/seal"
 	"github.com/leapmux/leapmux/internal/worker/accountstore/accountstoretest"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
 func TestRebuild_TheHubReturnsFromABackup(t *testing.T) {
@@ -307,7 +309,7 @@ func TestRebuild_WaitsForAMachineThatCanOpenMore(t *testing.T) {
 		l.register(laptop)
 		require.ErrorIs(t, laptop.pass(context.Background()), ErrWaitsForCopy)
 		assert.True(t, l.IsOnlyCopy(server.id), "only the server can open the second change")
-		assert.True(t, l.IsOnlyCopy(laptop.id), "only the laptop has the first one")
+		assert.False(t, l.IsOnlyCopy(laptop.id), "the Hub keeps the first change for the server, because the laptop can send it to nobody")
 		l.passAll()
 		for _, m := range []*labMachine{laptop, server} {
 			assert.Equal(t, "one", m.value(noteA))
@@ -354,6 +356,101 @@ func TestRebuild_WaitsForAMachineThatCanOpenMore(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A machine that has a change, but that cannot open a later one, can send the change to nobody.
+// So the Hub must keep the change for the machine that can still open it, also after 30 days.
+// Otherwise the order starts again without the change, and the removal of the only machine that
+// has it asks nothing.
+func TestRebuild_NeverLosesAChangeOfAMachineThatCannotOpenALaterOne(t *testing.T) {
+	t.Parallel()
+	t.Run("the machine was not registered at the later change", func(t *testing.T) {
+		t.Parallel()
+		l := newTestLab(t)
+		m := l.readyMachines(3)
+		desktop, laptop, server := m[0], m[1], m[2]
+		server.mustWrite(text(noteA, "one"))
+		l.passAll()
+		desktop.mustWrite(text(noteB, "saved")) // The laptop is off from here.
+		server.mustPass()
+		require.False(t, l.IsOnlyCopy(desktop.id))
+		l.remove(desktop)
+		server.mustWrite(text(noteC, "later"))
+		server.mustPass()
+		require.False(t, l.IsOnlyCopy(server.id), "the laptop can open both changes")
+		l.remove(server)
+
+		l.Now = l.Now.Add(retention + time.Hour)
+		l.register(desktop)
+		require.ErrorIs(t, desktop.pass(context.Background()), ErrWaitsForCopy, "it has no key for the later change")
+		l.clean()
+		laptop.mustPass()
+		assert.Equal(t, "saved", laptop.value(noteB), "the laptop is ready, so it has each change that the Hub confirmed")
+		assert.Equal(t, "later", laptop.value(noteC))
+		l.passAll()
+		requireSameObjects(t, laptop.st().objects, desktop.st().objects)
+		assert.Zero(t, l.WaitingChanges())
+	})
+	t.Run("the writer of the later change withheld the key", func(t *testing.T) {
+		t.Parallel()
+		l := newTestLab(t)
+		m := l.readyMachines(2)
+		desktop, laptop := m[0], m[1]
+		laptop.pins.Keys[desktop.id] = workerkeystest.LabeledKeys("another machine")
+		laptop.restart()
+		laptop.mustPass()
+		// The two machines write at the same moment, and the desktop is first.
+		laptop.calls.Before = func(name string, _ proto.Message) error {
+			if name == accountstoretest.Commit {
+				laptop.calls.Before = nil
+				desktop.mustWrite(text(noteB, "saved"))
+			}
+			return nil
+		}
+		laptop.failsAt("commit-answer", 1)
+		_, err := laptop.writeNow("later", text(noteC, "later"))
+		require.ErrorIs(t, err, ErrUnknownResult)
+		require.EqualValues(t, 2, l.Head().Position)
+
+		l.Now = l.Now.Add(retention + time.Hour) // Both machines are off meanwhile.
+		l.clean()
+		require.ErrorIs(t, desktop.pass(context.Background()), ErrWaitsForCopy)
+		laptop.mustPass()
+		assert.Equal(t, "saved", laptop.value(noteB))
+		assert.Equal(t, "later", laptop.value(noteC))
+		assert.True(t, l.IsOnlyCopy(laptop.id), "it sends no copy to a machine whose keys differ")
+	})
+}
+
+// Each of the two machines lacks the key of a change that the other one can open. The desktop
+// has its change already, and it sends it again after it joined the new order. So the laptop must
+// start the order again, because only the Hub has the other change.
+func TestRebuild_AMachineThatHoldsItsChangesComesLater(t *testing.T) {
+	t.Parallel()
+	l := newTestLab(t)
+	desktop, server := l.machine(), l.machine()
+	l.passAll()
+	server.pins.Keys[desktop.id] = workerkeystest.LabeledKeys("another machine")
+	server.restart()
+	desktop.failsAt("commit-answer", 1)
+	_, err := desktop.writeNow("of-the-desktop", text(noteB, "of the desktop"))
+	require.ErrorIs(t, err, ErrUnknownResult)
+	laptop := l.machine()
+	server.mustPass()
+	server.mustWrite(text(noteC, "of the server"))
+	require.True(t, l.IsOnlyCopy(server.id), "no other machine can open both changes")
+	l.remove(server)
+
+	for range 3 {
+		desktop.mustPass0()
+		laptop.mustPass0()
+	}
+	for _, m := range l.machines {
+		m.mustPass()
+		assert.Equal(t, "of the desktop", m.value(noteB))
+		assert.Equal(t, "of the server", m.value(noteC))
+	}
+	assert.Zero(t, l.WaitingChanges())
 }
 
 // Two answers belong together. A machine that has only the first one does not know what it lacks,
@@ -416,4 +513,220 @@ func TestRebuild_AnUnfinishedCopyOfTheSameMachineIsNoSource(t *testing.T) {
 	source.mustPass()
 	l.passAll()
 	assert.Equal(t, "b", receiver.value(noteB))
+}
+
+// Three machines are online, and each one needs a copy. The Hub returned from a backup, so two of
+// them stand at a position that it does not know. Two machines state the same position, and the one
+// with the smaller ID lacks the key of a change that the third one can open. So that one must wait
+// itself, and it must not hold the other two back.
+func TestRebuild_AMachineThatMustWaitHoldsNobodyBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := newTestLab(t)
+	writer, returned := l.machine(), l.machine()
+	l.passAll()
+	writer.mustWrite(text(noteA, "c1"))
+	early := l.machine() // It has no key for c1.
+	writer.mustWrite(text(noteB, "c2"))
+	returned.mustPass()
+	l.remove(returned)
+	l.register(returned)
+	returned.mustPass()
+	small := l.machineBefore(returned) // It has no key for c1 and c2.
+	writer.mustPass()
+	early.failsAt("sync-answer", 1) // It stops between its first two calls.
+	require.ErrorIs(t, early.pass(ctx), errLost)
+	backup := l.backupHub()
+	returned.mustWrite(text(noteC, "of the lost order"))
+	require.ErrorIs(t, small.pass(ctx), ErrWaitsForCopy)
+	returned.mustPass()
+	small.mustPass()
+	l.restoreHub(backup)
+	writer.mustPass()
+	writer.mustWrite(text(noteA, "c3"))
+	writer.mustWrite(text(noteB, "c4"))
+	l.remove(writer)
+
+	for range 3 {
+		for _, m := range []*labMachine{returned, small, early} {
+			m.mustPass0()
+		}
+	}
+	for _, m := range l.machines {
+		m.mustPass()
+		assert.Equal(t, "c3", m.value(noteA))
+		assert.Equal(t, "c4", m.value(noteB))
+		assert.Equal(t, "of the lost order", m.value(noteC))
+	}
+	assert.Zero(t, l.WaitingChanges())
+}
+
+// Only a machine that never comes back holds a change, and a third machine can still open it at the
+// Hub. The order must not start again from a machine that cannot open the change: nobody knows
+// whether the holder returns and sends it again.
+func TestRebuild_WaitsForAMachineThatCanOpenAChangeOfAnAbsentHolder(t *testing.T) {
+	t.Parallel()
+	l := newTestLab(t)
+	m := l.readyMachines(2)
+	writer, holder := m[0], m[1]
+	third := l.machine() // It never asked the Hub yet.
+	writer.mustWrite(text(noteB, "saved"))
+	holder.mustPass()
+	late := l.machine() // It has no key for the change.
+	writer.pins.Keys[holder.id] = workerkeystest.LabeledKeys("another machine")
+	writer.restart()
+	writer.mustPass()
+	writer.mustWrite(text(noteC, "later"))
+	require.False(t, l.IsOnlyCopy(writer.id), "the third machine can open both changes")
+	l.remove(writer)
+	require.ErrorIs(t, holder.pass(context.Background()), ErrWaitsForCopy, "it cannot open the later change")
+	require.Equal(t, "saved", holder.value(noteB))
+
+	// The holder is off for good.
+	for range 3 {
+		require.ErrorIs(t, late.pass(context.Background()), ErrWaitsForCopy, "only the third machine can open the first change")
+		l.Now = l.Now.Add(retention + time.Hour)
+		l.clean()
+	}
+	assert.True(t, l.IsOnlyCopy(third.id))
+	third.mustPass()
+	late.mustPass()
+	for _, ready := range []*labMachine{third, late} {
+		assert.Equal(t, "saved", ready.value(noteB))
+		assert.Equal(t, "later", ready.value(noteC))
+	}
+}
+
+// A full copy brings a change without its key. The machine then has the change, so its key is
+// missing for nobody, and an old machine with other keys holds nothing back.
+func TestRebuild_NeedsNoKeyForAChangeThatTheMachineHas(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := newTestLab(t)
+	m := l.readyMachines(2)
+	desktop, server := m[0], m[1] // The server is off from here.
+	desktop.mustWrite(text(noteB, "saved"))
+	laptop := l.machine()
+	laptop.pins.Keys[server.id] = workerkeystest.LabeledKeys("another machine")
+	laptop.restart()
+	require.ErrorIs(t, laptop.pass(ctx), ErrWaitsForCopy)
+	desktop.mustPass()
+	laptop.mustPass()
+	require.Equal(t, "saved", laptop.value(noteB))
+	l.remove(desktop)
+
+	backup := l.backupHub()
+	laptop.mustWrite(text(noteC, "later"))
+	l.restoreHub(backup)
+	laptop.mustPass()
+	assert.Equal(t, "saved", laptop.value(noteB))
+	assert.Equal(t, "later", laptop.value(noteC))
+	laptop.mustWrite(text(noteC, "and it can write"))
+	assert.True(t, l.IsOnlyCopy(laptop.id))
+	assert.False(t, l.IsOnlyCopy(server.id))
+}
+
+// Two machines do not trust the keys of each other, and both write at the same moment. The Hub lets
+// the laptop start the order again, because the desktop has its change already. But the desktop would
+// get no copy from the laptop, so it could never send its change again. So both machines wait, and
+// the removal of either one asks the user.
+func TestRebuild_WaitsWhileAMachineWithoutTrustedKeysCanHaveAChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for order, readsBackFirst := range map[string]bool{"the desktop reads both changes in one answer": false, "the desktop reads its own change first": true} {
+		// waiting returns the two machines after their writes.
+		waiting := func(t *testing.T) (l *lab, desktop, laptop *labMachine) {
+			t.Helper()
+			l = newTestLab(t)
+			m := l.readyMachines(2)
+			desktop, laptop = m[0], m[1]
+			desktop.pins.Keys[laptop.id] = workerkeystest.LabeledKeys("another machine")
+			laptop.pins.Keys[desktop.id] = workerkeystest.LabeledKeys("another machine")
+			for _, each := range m {
+				each.restart()
+				each.mustPass()
+			}
+			laptop.calls.Before = func(name string, _ proto.Message) error {
+				if name != accountstoretest.Commit {
+					return nil
+				}
+				laptop.calls.Before = nil
+				if readsBackFirst {
+					desktop.mustWrite(text(noteB, "saved"))
+					return nil
+				}
+				desktop.failsAt("commit-answer", 1)
+				_, err := desktop.writeNow("of-the-desktop", text(noteB, "saved"))
+				require.ErrorIs(t, err, ErrUnknownResult)
+				return nil
+			}
+			laptop.failsAt("commit-answer", 1)
+			_, err := laptop.writeNow("of-the-laptop", text(noteC, "later"))
+			require.ErrorIs(t, err, ErrUnknownResult)
+			require.EqualValues(t, 2, l.Head().Position)
+			for range 3 {
+				for _, each := range m {
+					require.ErrorIs(t, each.pass(ctx), ErrWaitsForCopy)
+				}
+			}
+			require.Equal(t, "saved", desktop.value(noteB))
+			assert.Equal(t, waitsForCopy, desktop.status())
+			assert.Equal(t, waitsFirst, laptop.status())
+			assert.EqualValues(t, 2, l.Head().Position)
+			assert.Equal(t, 2, l.WaitingChanges())
+			assert.True(t, l.IsOnlyCopy(desktop.id), "only the desktop has its change")
+			assert.True(t, l.IsOnlyCopy(laptop.id), "only the laptop can open its change")
+			return l, desktop, laptop
+		}
+		t.Run(order+", and the keys are right again", func(t *testing.T) {
+			t.Parallel()
+			l, desktop, laptop := waiting(t)
+			for _, each := range l.machines {
+				clear(each.pins.Keys)
+				each.restart()
+			}
+			l.passAll()
+			for _, each := range []*labMachine{desktop, laptop} {
+				each.mustPass()
+				assert.Equal(t, "saved", each.value(noteB))
+				assert.Equal(t, "later", each.value(noteC))
+			}
+			assert.Zero(t, l.WaitingChanges())
+		})
+		t.Run(order+", and the user removes the laptop", func(t *testing.T) {
+			t.Parallel()
+			l, desktop, laptop := waiting(t)
+			l.remove(laptop)
+			desktop.mustPass()
+			assert.Equal(t, "saved", desktop.value(noteB))
+			assert.Equal(t, "(absent)", desktop.value(noteC), "nobody else could open it")
+			assert.Zero(t, l.WaitingChanges())
+		})
+	}
+}
+
+// While nobody can compare the keys of another machine, it can get no copy either.
+func TestRebuild_WaitsWhileNobodyCanCompareTheKeys(t *testing.T) {
+	t.Parallel()
+	l := newTestLab(t)
+	desktop, server := l.machine(), l.machine()
+	l.passAll()
+	server.pins.Keys[desktop.id] = workerkeystest.LabeledKeys("another machine")
+	server.restart()
+	desktop.mustWrite(text(noteB, "saved"))
+	laptop := l.machine() // It has no key for the first change.
+	server.mustPass()
+	server.mustWrite(text(noteC, "later"))
+	l.remove(server)
+	require.ErrorIs(t, desktop.pass(context.Background()), ErrWaitsForCopy)
+
+	laptop.pins.Err = errors.New("the file is locked")
+	require.ErrorIs(t, laptop.pass(context.Background()), ErrWaitsForCopy)
+	assert.True(t, l.IsOnlyCopy(desktop.id))
+	laptop.pins.Err = nil
+	l.passAll()
+	for _, each := range []*labMachine{desktop, laptop} {
+		assert.Equal(t, "saved", each.value(noteB))
+		assert.Equal(t, "later", each.value(noteC))
+	}
 }

@@ -461,14 +461,16 @@ export async function getWorkerId(hubUrl: string, cookie: string): Promise<strin
 }
 
 /**
- * Deregister a worker via the Connect API.
+ * Deregister a worker via the Connect API. The Hub refuses to remove the only copy of the workspace titles and the
+ * shared memory of an account without `acceptLastCopy`.
  */
 export async function deregisterWorkerViaAPI(
   hubUrl: string,
   cookie: string,
   workerId: string,
+  { acceptLastCopy = false }: { acceptLastCopy?: boolean } = {},
 ): Promise<void> {
-  await callHub(hubUrl, 'WorkerManagementService/DeregisterWorker', { workerId }, { cookie, operation: `deregisterWorkerViaAPI(${workerId})` })
+  await callHub(hubUrl, 'WorkerManagementService/DeregisterWorker', { workerId, acceptLastCopy }, { cookie, operation: `deregisterWorkerViaAPI(${workerId})` })
 }
 
 /**

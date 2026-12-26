@@ -365,7 +365,7 @@ export const test = base.extend<
   // session then fails. So the reset elevates the session again, also when no setting needs a reset.
   // Each workspace fixture depends on this reset, so the reset cannot remove
   // a workspace that the current test creates.
-  // Restore the shared window first. The three cleanup operations are then
+  // Restore the shared window first. The four cleanup operations are then
   // independent and report every failure together.
   hubStateReset: [
     async ({ leapmuxServer }, use) => {

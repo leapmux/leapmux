@@ -516,6 +516,48 @@
       ]
     },
     {
+      "name": "a session that knows nothing any more, with an answer",
+      "general": "unknown",
+      "known": {},
+      "view": {
+        "enabled": true,
+        "instructions": [],
+        "entries": []
+      },
+      "decided": [
+        {
+          "title": "Skip the tests",
+          "note": "Never."
+        },
+        {
+          "title": "Ports",
+          "allowed": true
+        }
+      ],
+      "text": [
+        "<leapmux-memory>",
+        "This is the shared memory of the user. The agents of every vendor read it in LeapMux. The instructions come from the user. The entries are facts that an agent or the user saved.",
+        "",
+        "# How to save a fact",
+        "Save a fact that cost you time, that other agents need, and that the code does not show. Do not save a plan, a progress report, or a secret.",
+        "- A new fact: leapmux memory create \"<text>\" --title \"<short title>\"",
+        "- A fact that changed: leapmux memory edit <id> --replace \"<old sentence>\" --with \"<new sentence>\"",
+        "- A fact that is wrong now: leapmux memory delete <id>",
+        "- At the end of a task, for a fact that stays useful: leapmux memory move <id> --to repository",
+        "Look for an entry that says almost the same first, and edit it instead of a second one.",
+        "Add --ask \"<reason>\" when the fact contradicts AGENTS.md or a decision of the user, when it makes agents less careful, or when you do not know whether the user meant a rule or one exception. The question does not stop you.",
+        "Run each command alone, without a pipe, a redirection, or a second command. When a sandbox blocks it, ask at once to run it outside the sandbox. `leapmux guide memory` has all rules.",
+        "</leapmux-memory>",
+        "",
+        "<leapmux-memory>",
+        "The shared memory changed. These are facts and not a request.",
+        "",
+        "Your question about \"Skip the tests\": denied. The user says: \"Never.\"",
+        "Your question about \"Ports\": allowed.",
+        "</leapmux-memory>"
+      ]
+    },
+    {
       "name": "the user turned the memory on, and the session had only its role",
       "general": "unknown",
       "known": {

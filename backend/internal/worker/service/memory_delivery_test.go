@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -432,26 +433,30 @@ func TestMemoryDelivery_AReportedPassage(t *testing.T) {
 	})
 }
 
+// ask lets agent-1 suggest an entry that every agent would read, and returns the question.
+func (f *deliveryFixture) ask(id string) string {
+	f.t.Helper()
+	result := f.apply(agentTabCaller("agent-1"), addEntry(id, onUser(), "Use tabs."))[0]
+	require.NotEmpty(f.t, result.GetRequestId())
+	return result.GetRequestId()
+}
+
+// deny answers a question with the note "Spaces, please.".
+func (f *deliveryFixture) deny(requestID string) {
+	f.t.Helper()
+	f.call(direct(), leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure, &leapmuxv1.DecideMemoryRequestRequest{RequestId: requestID, Note: "Spaces, please.", ChangeId: f.nextChange()}, &leapmuxv1.DecideMemoryRequestResponse{})
+}
+
 func TestMemoryDelivery_ADecidedQuestion(t *testing.T) {
 	forEachProgram(t, func(t *testing.T, f *deliveryFixture) {
 		f.agent("agent-2", db.CreateAgentParams{WorkingDir: f.repo, WorkspaceID: "ws1"})
 		f.enable(memorySmart)
 		f.sendFirst("one")
 		f.sendTo("agent-2", "one")
-		ask := func(id string) string {
-			t.Helper()
-			result := f.apply(agentTabCaller("agent-1"), addEntry(id, onUser(), "Use tabs."))[0]
-			require.NotEmpty(t, result.GetRequestId())
-			return result.GetRequestId()
-		}
-		decide := func(id string) {
-			t.Helper()
-			f.call(direct(), leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure, &leapmuxv1.DecideMemoryRequestRequest{RequestId: id, Note: "Spaces, please.", ChangeId: f.nextChange()}, &leapmuxv1.DecideMemoryRequestResponse{})
-		}
 
-		first := ask("q1")
+		first := f.ask("q1")
 		assert.Empty(t, f.send("two").Memory, "the question waits")
-		decide(first)
+		f.deny(first)
 		assert.NotContains(t, f.sendTo("agent-2", "two").Memory, "Spaces, please.", "another session did not ask")
 		assert.Contains(t, f.send("three").Memory, "Spaces, please.")
 		assert.Empty(t, f.send("four").Memory)
@@ -459,17 +464,55 @@ func TestMemoryDelivery_ADecidedQuestion(t *testing.T) {
 		assert.NotContains(t, f.send("five").Memory, "Spaces, please.", "the session acted on the decision before the compaction")
 
 		// The compaction does not forget a question that waits.
-		second := ask("q2")
+		second := f.ask("q2")
 		f.compact()
 		f.send("six")
-		decide(second)
+		f.deny(second)
 		assert.Contains(t, f.send("seven").Memory, "Spaces, please.")
 
+		// The answer comes with the text that the compaction removed.
+		between := f.ask("q4")
+		f.compact()
+		f.deny(between)
+		both := f.send("after both").Memory
+		assert.Contains(t, both, "Spaces, please.")
+		assert.Equal(t, !f.native, strings.Contains(both, saysHowToSave))
+		assert.Empty(t, f.send("after the answer").Memory)
+
 		// A new session did not ask.
-		third := ask("q3")
+		third := f.ask("q3")
 		require.Empty(t, enqueueAndSettle(t, f.svc, "agent-1", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, "/clear"))
-		decide(third)
+		f.deny(third)
 		assert.NotContains(t, f.send("eight").Memory, "Spaces, please.")
+	})
+}
+
+// The Hub gives no answer while the agent asks. The question goes out again by itself, so the agent also
+// reads the decision, as its error text says.
+func TestMemoryDelivery_ADecidedQuestionAfterALostAnswer(t *testing.T) {
+	forEachProgram(t, func(t *testing.T, f *deliveryFixture) {
+		f.enable(memorySmart)
+		f.sendFirst("one")
+		// Only the goroutine of the store uses lost.
+		lost := false
+		f.calls.Before = func(name string, _ proto.Message) error {
+			if name == accountstoretest.Commit && !lost {
+				lost = true
+				return errors.New("the connection is gone")
+			}
+			return nil
+		}
+		failed := f.callAs(t, agentTabCaller("agent-1"), leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure,
+			&leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: f.nextChange(), Changes: []*leapmuxv1.MemoryEntryChange{addEntry("q1", onUser(), "Use tabs.")}}, &leapmuxv1.ChangeMemoryEntriesResponse{})
+		require.Equal(t, testError{code: int32(codes.Unavailable), message: "LeapMux does not know yet whether this is saved. It tries again by itself."}, failed)
+
+		f.svc.AccountStore.Refresh(t.Context())
+		waiting := f.requests(false)
+		require.Len(t, waiting, 1)
+		assert.Empty(t, f.send("two").Memory, "the question waits")
+		f.deny(waiting[0].GetRequestId())
+		assert.Contains(t, f.send("three").Memory, "Spaces, please.")
+		assert.Empty(t, f.send("four").Memory, "the decision comes once")
 	})
 }
 
@@ -901,6 +944,14 @@ func TestMemoryDelivery_AProgramThatKeepsTheLastBlock(t *testing.T) {
 		assert.Contains(t, again, saysHowToSave, "the block with the general part goes")
 		assert.Contains(t, again, saysGone+"\n- [e1] Title of e1\n")
 		assert.Empty(t, f.send("four").Memory)
+
+		question := f.ask("q1")
+		assert.Empty(t, f.send("five").Memory, "the question waits")
+		f.deny(question)
+		answer := f.send("six").Memory
+		assert.Contains(t, answer, saysHowToSave)
+		assert.Contains(t, answer, "Spaces, please.")
+		assert.Empty(t, f.send("seven").Memory, "the answer comes once, and the start text does not come again")
 	})
 }
 

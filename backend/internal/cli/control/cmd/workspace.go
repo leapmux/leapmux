@@ -31,7 +31,7 @@ func newWorkspaceCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.Bool("archived", false, "include archived workspaces")
-				fs.Bool("by-repository", false, "group the workspaces by the repositories of their tabs, which each online Worker reports")
+				fs.Bool("by-repository", false, "group the workspaces by the repositories of their tabs and of their pinned folders, which each online Worker reports")
 			},
 			Run: runWorkspaceList,
 		}),
@@ -619,7 +619,10 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	// No pre-delete ListTabs read any more: this command used to resolve
 	// its own list beforehand and swallow that read's error to nil, which
 	// silently degraded the whole fan-out to "close nothing".
-	if entries != nil && *entries > 0 {
+	switch {
+	case entries == nil:
+		_ = inv.Printer.Notice("No online machine could count the entries of the shared memory in this workspace. LeapMux moves them to Deleted, and keeps them there for 30 days.")
+	case *entries > 0:
 		_ = inv.Printer.Notice("%s of the shared memory in this workspace: LeapMux moves them to Deleted, and keeps them there for 30 days. Bring one back with: leapmux memory restore <entry> --to repository",
 			pluralize(*entries, "entry", "entries"))
 	}

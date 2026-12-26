@@ -144,18 +144,38 @@ SELECT w.id, w.owner_user_id, w.deleted_at FROM workspaces w WHERE w.id IN (sqlc
 
 -- name: ListAccountStoresToClean :many
 -- The users with a change or a copy that is older than its limit. A change and a complete copy
--- that no machine confirmed stay (see drop and expiredCopies in store/account_store.go), so
--- they must not take a place here.
-SELECT c.user_id FROM account_store_changes c WHERE c.committed_ms < sqlc.arg(changes_before_ms)
-AND EXISTS (
-  SELECT 1 FROM account_store_workers p
-  WHERE p.user_id = c.user_id AND p.needs_copy = 0 AND p.confirmed_position >= c.change_position
-)
-UNION
-SELECT w.registered_by FROM account_store_copies p JOIN workers w ON w.id = p.for_worker_id
-WHERE (p.complete = 0 AND p.started_ms < sqlc.arg(claims_before_ms))
-OR (p.started_ms < sqlc.arg(copies_before_ms) AND EXISTS (
-  SELECT 1 FROM account_store_workers h
-  WHERE h.user_id = w.registered_by AND h.needs_copy = 0 AND h.confirmed_position >= p.change_position
-))
-LIMIT sqlc.arg(row_limit);
+-- stay while no machine that has everything confirmed them (see covered and expiredCopies in
+-- store/account_store.go), so they must not take a place here. Each half of the UNION ALL
+-- seeks the index of its time. For a UNION, SQLite reads both halves in the order of the
+-- users, and then it reads every waiting change and every Worker.
+SELECT DISTINCT u.user_id FROM (
+  SELECT c.user_id FROM account_store_changes c WHERE c.committed_ms < sqlc.arg(changes_before_ms)
+  AND EXISTS (
+    SELECT 1 FROM account_store_workers m
+    WHERE m.user_id = c.user_id AND m.needs_copy = 0 AND m.confirmed_position >= c.change_position
+    AND NOT EXISTS (
+      SELECT 1 FROM account_store_changes n
+      WHERE n.user_id = m.user_id AND n.change_position > m.confirmed_position AND NOT EXISTS (
+        SELECT 1 FROM account_store_change_keys k
+        WHERE k.user_id = n.user_id AND k.change_position = n.change_position AND k.worker_id = m.worker_id
+      )
+    )
+  )
+  UNION ALL
+  SELECT w.registered_by FROM account_store_copies p JOIN workers w ON w.id = p.for_worker_id
+  WHERE (p.complete = 0 AND p.started_ms < sqlc.arg(claims_before_ms))
+  OR (p.started_ms < sqlc.arg(copies_before_ms) AND (
+    p.change_position < (SELECT h.dropped_position FROM account_store_heads h WHERE h.user_id = w.registered_by)
+    OR EXISTS (
+      SELECT 1 FROM account_store_workers m
+      WHERE m.user_id = w.registered_by AND m.needs_copy = 0 AND m.confirmed_position >= p.change_position
+      AND NOT EXISTS (
+        SELECT 1 FROM account_store_changes n
+        WHERE n.user_id = m.user_id AND n.change_position > m.confirmed_position AND NOT EXISTS (
+          SELECT 1 FROM account_store_change_keys k
+          WHERE k.user_id = n.user_id AND k.change_position = n.change_position AND k.worker_id = m.worker_id
+        )
+      )
+    )
+  ))
+) u LIMIT sqlc.arg(row_limit);

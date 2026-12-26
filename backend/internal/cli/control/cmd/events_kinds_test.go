@@ -195,7 +195,7 @@ func TestValidateCheckpointFilters(t *testing.T) {
 		assert.Contains(t, kinds, kindAgentRequest)
 	})
 
-	for _, liveOnly := range []string{"tab.renamed", "tab.status", "notification", "notification.created", "agent.goal", "agent.queue"} {
+	for _, liveOnly := range []string{"workspace.renamed", "tab.renamed", "tab.status", "notification", "notification.created", "agent.goal", "agent.queue"} {
 		t.Run("rejects live-only selection "+liveOnly+" across all checkpoint scopes", func(t *testing.T) {
 			f := mustFilter(t, liveOnly)
 			for _, err := range []error{

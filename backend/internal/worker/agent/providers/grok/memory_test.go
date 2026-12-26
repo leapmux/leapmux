@@ -25,6 +25,7 @@ func TestGrokMemoryConformance(t *testing.T) {
 		return raw
 	}
 	agenttest.RunMemoryConformance(t, agenttest.MemoryWire{
+		ReadsReferences: true,
 		Send: func(t *testing.T, input agent.Input) []byte {
 			return send(t, false, acp.MethodSessionPrompt, func(a *Agent) error { _, err := a.SendInput(input); return err })
 		},

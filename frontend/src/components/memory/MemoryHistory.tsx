@@ -9,9 +9,11 @@ import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { formatErrorMessage } from '~/lib/errors'
 import { keyOfLevel } from './levelKeys'
 import * as styles from './memory.css'
+import { ARCHIVED_TARGET, arrivesInArchive } from './memoryShell'
 import { MemoryText } from './MemoryText'
 import { isoTime, useMemoryView } from './memoryView'
 import { NoticeBox } from './NoticeBox'
+import { UnconfirmedNotice } from './UnconfirmedNotice'
 
 /** The versions of an entry, the newest first. */
 export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> = (props) => {
@@ -20,6 +22,10 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
   const [versions, setVersions] = createSignal<readonly MemoryEntryView[]>()
   const [failure, setFailure] = createSignal<string>()
   const [attempt, setAttempt] = createSignal(0)
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
 
   const present = createMemo(() => [...store.entries(), ...store.deleted()].find(({ entryId }) => entryId === props.entryId))
   // Another device can add a version while the dialog is open.
@@ -42,6 +48,24 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
     )
   }))
 
+  const restore = ({ changeId, revision }: MemoryEntryView) => void writer.write(
+    [{ entryId: props.entryId, expectedChangeId: versions()![0]!.changeId, change: { case: 'restoreChangeId', value: changeId } }],
+    {
+      done: `Restored version ${revision}.`,
+      countReaders: true,
+      after: () => {
+        // The history of another entry can be open now.
+        if (!closed)
+          props.onClose()
+      },
+    },
+  )
+
+  /** Why nobody can restore a version now. */
+  const blockOf = (version: MemoryEntryView) => view.block() ?? (arrivesInArchive(versions()?.[0], keyOfLevel(version.entry?.level))
+    ? ARCHIVED_TARGET
+    : undefined)
+
   const title = () => versions()?.[0]?.entry?.title ?? present()?.entry?.title ?? ''
   /** What a version changed beside its text. */
   const whereabouts = (version: MemoryEntryView, before: MemoryEntryView | undefined): string | undefined => {
@@ -56,6 +80,7 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
   return (
     <Dialog title={`History of “${title()}”`} class={styles.dialog} onClose={props.onClose} data-testid="memory-history">
       <div class={styles.dialogBody}>
+        <UnconfirmedNotice />
         <Show when={failure()}>
           {reason => (
             <NoticeBox warning actions={<button type="button" class="outline small" onClick={() => setAttempt(n => n + 1)}>Retry</button>}>
@@ -93,15 +118,12 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
                       <div class={styles.cardActions}>
                         <RelativeTime class={`${styles.age} ${styles.muted}`} timestamp={isoTime(version.changedAt)} />
                         <Show when={i() > 0 && !version.deleted}>
-                          <Tooltip text={view.block()}>
+                          <Tooltip text={blockOf(version)}>
                             <button
                               type="button"
                               class="outline small"
-                              disabled={writer.busy() || Boolean(view.block())}
-                              onClick={() => void writer.write(
-                                [{ entryId: props.entryId, expectedChangeId: all()[0]!.changeId, change: { case: 'restoreChangeId', value: version.changeId } }],
-                                { done: `Restored version ${version.revision}.`, countReaders: true, after: props.onClose },
-                              )}
+                              disabled={writer.busy() || Boolean(blockOf(version))}
+                              onClick={() => restore(version)}
                             >
                               Restore
                             </button>

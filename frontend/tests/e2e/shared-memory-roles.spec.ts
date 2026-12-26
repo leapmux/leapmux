@@ -6,12 +6,13 @@ import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { addMemoryEntryViaAPI, addMemoryRoleViaAPI, roleLevel, setMemoryViaAPI, workspaceLevel } from './helpers/memory'
+import { selectedAgentTabId } from './helpers/nativeScenario'
 import { createTestDirectory } from './helpers/runDirectory'
 import { speakersOf } from './helpers/sharedMemory'
 import { clickContextMenuItem, clickRowMenuItem, launcherPrompt, openAgentLauncher, openWorkspace, tabById } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
-test('creates a role, starts an agent with it, and gives it to a running agent', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+test('creates a role, starts an agent with it, changes its instructions, and gives it to a running agent', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
@@ -22,7 +23,8 @@ test('creates a role, starts an agent with it, and gives it to a running agent',
   await openWorkspace(page, workspaceId)
 
   // The dialog of the memory creates the role.
-  await clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
+  const openMemory = () => clickRowMenuItem(null, page.getByTestId('sidebar-section-menu-workspaces_in_progress').filter({ visible: true }), page.getByTestId('sidebar-open-memory').filter({ visible: true }))
+  await openMemory()
   const memory = page.getByTestId('memory-dialog')
   await memory.getByRole('button', { name: 'New Role…' }).click()
   const form = page.getByTestId('memory-role-dialog')
@@ -46,14 +48,29 @@ test('creates a role, starts an agent with it, and gives it to a running agent',
   expect(speakersOf(first, 'Report only a defect that you can prove.')).toEqual(['system'])
   expect(speakersOf(first, 'The staging port is 4327.')).toEqual(['system'])
 
+  // Changed instructions reach the agent with its next input, and only once.
+  const reviewer = await selectedAgentTabId(page)
+  await openMemory()
+  await memory.getByTestId('memory-levels').getByRole('button', { name: /^Reviewer/ }).click()
+  await memory.getByRole('button', { name: 'Edit Role…' }).click()
+  await form.getByLabel('Instructions', { exact: true }).fill('Report only a defect with a test that fails.')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(form).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(memory).toBeHidden()
+  for (const [prompt, answer] of [['Review the next change.', 'I write a test first.'], ['Go on.', 'The test fails.']] as const) {
+    const step = await modelScript.queue({ text: answer })
+    await runCLI(cli, ['agent', 'send', reviewer, modelScript.prompt(prompt)])
+    expect(speakersOf(await modelScript.requestAt(step), 'Report only a defect with a test that fails.')).toEqual(['user'])
+  }
+
   // The running agent gets the role with its next input.
   await clickContextMenuItem(tabById(page, running), page.getByTestId('tab-menu-role').filter({ visible: true }))
   await page.getByTestId('tab-menu-roles').getByRole('menuitemradio', { name: 'Reviewer' }).click()
   await expect.poll(async () => (await runCLI(cli, ['agent', 'get', running]) as { role?: string }).role).toBe('Reviewer')
-  await modelScript.queue({ text: 'I review from now on.' })
+  const step = await modelScript.queue({ text: 'I review from now on.' })
   await runCLI(cli, ['agent', 'send', running, modelScript.prompt('Go on.')])
-  await modelScript.waitForSteps()
-  expect(speakersOf(await modelScript.requestAt(1), 'Report only a defect that you can prove.')).toEqual(['user'])
+  expect(speakersOf(await modelScript.requestAt(step), 'Report only a defect with a test that fails.')).toEqual(['user'])
 })
 
 test('sets and clears each choice of a role with the keyboard', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {

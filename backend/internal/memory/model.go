@@ -238,6 +238,9 @@ func (m *Model) InstructionsOf(level Level) Instructions {
 // minShortID is the length of an ID that a person reads.
 const minShortID = 8
 
+// MinIDPrefix is the shortest start of an ID that can stand for the whole one.
+const MinIDPrefix = 4
+
 // ShortID returns the start of an ID that no other object of the memory has.
 func (m *Model) ShortID(id string) string {
 	i, _ := slices.BinarySearch(m.ids, id)

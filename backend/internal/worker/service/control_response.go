@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -231,8 +232,12 @@ type workerAnswer struct {
 	// Only delivery uses the live answer to a secret prompt. The record always
 	// uses content, which redactWorkerAnswer builds from the redacted decision.
 	secretDelivery []byte
-	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
+	// originClientID identifies the submitting client, or is empty for one that states no ID. It tags the
+	// answer while it is PENDING, and the stored answer keeps it (isStoredAnswer).
 	originClientID string
+	// deliveryID is the ID that the delivery of this answer gets, so that the caller can recognize it.
+	// Empty lets processControlAnswer choose one.
+	deliveryID string
 	// byLeapMux marks an answer that LeapMux gives in place of the user (automatic_answer.go).
 	byLeapMux bool
 }
@@ -400,7 +405,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err != nil {
 		return err
 	}
-	candidateDeliveryID := id.Generate()
+	candidateDeliveryID := cmp.Or(chosen.deliveryID, id.Generate())
 	unregisterDelivery := svc.registerActiveControlDelivery(candidateDeliveryID, chosen.originClientID)
 	defer unregisterDelivery()
 
@@ -416,6 +421,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		InputID:              controlResponseQueueID(agentID, plan),
 		Decision:             storedDecision,
 		ByLeapmux:            chosen.byLeapMux,
+		ClientID:             chosen.originClientID,
 	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID)
 	if err != nil {
 		return fmt.Errorf("reserve the control response: %w", err)

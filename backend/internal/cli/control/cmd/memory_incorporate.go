@@ -144,7 +144,7 @@ func (s *session) incorporationPrompt(workerID, dir string, handles []memoryHand
 			return nil, err
 		}
 		for _, handle := range handles {
-			view, err := findMemoryEntry(list.GetEntries(), handle.id)
+			view, err := findMemoryEntry(call, list.GetEntries(), handle.id)
 			if err != nil {
 				return nil, err
 			}

@@ -65,7 +65,7 @@ The prompt **Permission required** appears above the composer, with the command 
 - To refuse it and say why, type the reason into the composer, and click **Send Feedback**.
 - To stop the turn instead, click the square **Interrupt** button in the corner of the prompt.
 
-While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux itself allows the commands with which an agent reads the memory and changes its entries, such as `leapmux memory create`. You see no prompt for them, as long as the command stands alone, without a pipe, a variable, the flag `--file`, or a second command. The rules of the memory still decide which changes need you.
+While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux itself allows the commands with which an agent reads the memory and changes its entries, such as `leapmux memory create`. You see no prompt for them, as long as the command stands alone, without a pipe, a variable, the flag `--file`, or a second command. For an agent on a Windows machine, you still see each prompt. The rules of the memory still decide which changes need you.
 
 Beside these buttons, many prompts show a minus sign, **Smart**, and **Bypass**. **Smart** and **Bypass** change the mode of the session together with your approval. The minus sign (**Unchanged**) keeps the mode.
 

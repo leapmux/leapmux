@@ -32,7 +32,7 @@ func (s *store) fileStates(items []ExportItem) []leapmuxv1.MemoryImportState {
 func all(items []ExportItem) []SelectedItem {
 	selected := make([]SelectedItem, len(items))
 	for i, item := range items {
-		selected[i] = SelectedItem{ExportItem: item}
+		selected[i] = SelectedItem{ExportItem: item, NewID: fmt.Sprintf("item%d", i)}
 	}
 	return selected
 }
@@ -155,26 +155,115 @@ const byHand = "<!-- leapmux-memory-export 1 -->\n" + `
 ### A secret
 <!-- {"id":"secret","entry":{"level":{"user":{}}}} -->
 ` + "```text\npostgres://app:hunter2@db.internal/x\n```" + `
+
+### A secret in the passage
+<!-- {"id":"passage","entry":{"level":{"user":{}},"passage":{"path":"AGENTS.md","passage":"The key is AKIAIOSFODNN7EXAMPLE."}}} -->
+` + "```text\nUse the key of the team.\n```" + `
 `
 
 func TestImportFile_WrittenByHand(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
 	items := parsed(t, byHand)
-	require.Len(t, items, 5)
+	require.Len(t, items, 6)
 	assert.NotEmpty(t, items[1].Problem, "this ID belongs to LeapMux")
 	assert.Empty(t, items[2].Problem)
 	assert.NotEmpty(t, items[3].Problem, "an ID that occurs twice")
 	secret := s.model().FileImport(items).State(items[4])
 	assert.Equal(t, stateSecret, secret.State)
 	assert.Equal(t, "password in a URL", secret.SecretName)
-	_, err := ImportFile(s.model(), items, all(items[4:]))
+	_, err := ImportFile(s.model(), items, all(items[4:5]))
 	require.ErrorContains(t, err, "“A secret”: This text contains a password in a URL.")
+	passage := s.model().FileImport(items).State(items[5])
+	assert.Equal(t, stateSecret, passage.State)
+	assert.Equal(t, "AWS access key", passage.SecretName)
+	_, err = ImportFile(s.model(), items, all(items[5:]))
+	require.ErrorContains(t, err, "“A secret in the passage”: ")
+	require.ErrorContains(t, err, "AWS access key")
+	withoutPassage := all(items[5:])
+	withoutPassage[0].NewText = new("The user edited the text.")
+	objects, err := ImportFile(s.model(), items, withoutPassage)
+	require.NoError(t, err, "an edit removes the passage")
+	require.Len(t, objects, 1)
+	assert.Nil(t, objects[0].GetMemoryEntry().GetPassage())
 
-	s.importFile(items, []SelectedItem{{ExportItem: items[0]}, {ExportItem: items[2]}}, 1)
+	s.importFile(items, all([]ExportItem{items[0], items[2]}), 1)
 	require.Len(t, s.model().Entries(), 2)
 	assert.Equal(t, stateSaved, s.fileStates(items)[0], "an entry without an ID is not added again")
 	assert.Zero(t, s.importFile(items, all(items[:1]), 100))
+}
+
+// The import must recognize what it wrote, also when the file and the account differ after it.
+func TestImportFile_WithoutAnID(t *testing.T) {
+	t.Parallel()
+	const file = exportHeader + `1 -->
+
+## You
+
+### Port
+` + "```text\nThe port is 4327.\n```" + `
+
+## Checkout retry
+
+### Instructions
+<!-- {"instructions":{"level":{"workspaceId":"gone"}}} -->
+` + "```text\nUse staging.\n```" + `
+
+### Queue
+` + "```text\nThe queue is slow.\n```" + `
+
+## Roles
+
+### Reviewer
+<!-- {"role":{}} -->
+` + "```text\nRead the tests.\n```" + `
+`
+	items := parsed(t, file)
+	require.Len(t, items, 4)
+	port, queue, reviewer := 0, 2, 3
+	for name, tc := range map[string]struct {
+		item   int
+		change func(*SelectedItem)
+		// known: the account has a role with the name in the file.
+		known bool
+		// The title, the text, and the level of the entry, or the name of the role.
+		want string
+	}{
+		"as it stands":                                   {item: port, change: func(*SelectedItem) {}, want: "Port: The port is 4327. (user)"},
+		"on another level":                               {item: port, change: func(s *SelectedItem) { s.Level = repoLevel.Proto() }, want: "Port: The port is 4327. (repository)"},
+		"with another text":                              {item: port, change: func(s *SelectedItem) { s.NewText = new("The port is 5433.") }, want: "Port: The port is 5433. (user)"},
+		"with another title":                             {item: port, change: func(s *SelectedItem) { s.NewTitle = new("Staging") }, want: "Staging: The port is 4327. (user)"},
+		"of a workspace that is gone":                    {item: queue, change: func(s *SelectedItem) { s.Level = workLevel.Proto() }, want: "Queue: The queue is slow. (workspace)"},
+		"a role":                                         {item: reviewer, change: func(*SelectedItem) {}, want: "Reviewer: Read the tests."},
+		"a role with another name":                       {item: reviewer, change: func(s *SelectedItem) { s.NewTitle = new("Auditor") }, want: "Auditor: Read the tests."},
+		"a role with other instructions":                 {item: reviewer, change: func(s *SelectedItem) { s.NewText = new("Read all.") }, want: "Reviewer: Read all."},
+		"a role that the account has, with another name": {item: reviewer, change: func(s *SelectedItem) { s.NewTitle = new(" Auditor ") }, known: true, want: "Auditor: Read the tests."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newStore(t)
+			s.write(DeleteRole(s.model(), roleLevel.ID, ""))
+			if tc.known {
+				s.write(SaveRole(s.model(), "other", "", &leapmuxv1.MemoryRole{Name: "Reviewer", Instructions: "Old."}))
+			}
+			selected := all(items)[tc.item : tc.item+1]
+			tc.change(&selected[0])
+			assert.Equal(t, 1, s.importFile(items, selected, 100))
+			assert.Zero(t, s.importFile(items, selected, 100), "a repeated call")
+			var got []string
+			for _, v := range s.model().Entries() {
+				level := map[LevelKind]string{LevelUser: "user", LevelRepository: "repository", LevelWorkspace: "workspace"}
+				on, _ := LevelOf(v.Entry().GetLevel())
+				assert.NotNil(t, v.Entry().GetCreatedBy().GetUser())
+				assert.NotNil(t, v.Entry().GetCreatedAt())
+				got = append(got, fmt.Sprintf("%s: %s (%s)", v.Entry().GetTitle(), v.Entry().GetText(), level[on.Kind]))
+			}
+			for _, v := range s.model().Roles() {
+				got = append(got, v.Object.GetMemoryRole().GetName()+": "+v.Object.GetMemoryRole().GetInstructions())
+			}
+			assert.Equal(t, []string{tc.want}, got)
+		})
+	}
 }
 
 // Another machine can have made a role with this name, and the workspace of an entry can be gone.

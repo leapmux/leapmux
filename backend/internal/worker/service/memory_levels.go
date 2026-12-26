@@ -28,6 +28,7 @@ var (
 	errNoLevel      = &memory.Refusal{Code: codes.InvalidArgument, Text: "Give a level: the user, a repository, a workspace, or a role."}
 	errNoRepository = &memory.Refusal{Code: codes.InvalidArgument, Text: "This is no repository."}
 	errOtherAgent   = &memory.Refusal{Code: codes.FailedPrecondition, Text: "This agent runs on another machine, and only that machine knows what the agent gets."}
+	errOwnWorkspace = &memory.Refusal{Code: codes.FailedPrecondition, Text: "This machine does not know the workspace of this agent yet."}
 	errForeignPath  = &memory.Refusal{Code: codes.PermissionDenied, Text: "This folder belongs to no repository of yours."}
 )
 
@@ -86,6 +87,41 @@ func statedLevel(requested *leapmuxv1.MemoryLevel) (memory.Level, error) {
 	return level, nil
 }
 
+// isOwnWorkspace reports whether a request of an agent means its own workspace, without the ID.
+func isOwnWorkspace(requested *leapmuxv1.MemoryLevel) bool {
+	level, ok := requested.GetLevel().(*leapmuxv1.MemoryLevel_WorkspaceId)
+	return ok && level.WorkspaceId == ""
+}
+
+func ownWorkspace(row db.Agent) (*leapmuxv1.MemoryLevel, error) {
+	if row.WorkspaceID == "" {
+		return nil, errOwnWorkspace
+	}
+	return memory.Level{Kind: memory.LevelWorkspace, ID: row.WorkspaceID}.Proto(), nil
+}
+
+// withOwnWorkspace fills in the workspace of the calling agent. The user states every ID.
+func (svc *Service) withOwnWorkspace(ctx context.Context, caller channel.Caller, requested []*leapmuxv1.MemoryLevel) ([]*leapmuxv1.MemoryLevel, error) {
+	if len(caller.Agents) == 0 || !slices.ContainsFunc(requested, isOwnWorkspace) {
+		return requested, nil
+	}
+	row, err := svc.memoryAgent(ctx, caller.Agents[0].ID)
+	if err != nil {
+		return nil, err
+	}
+	own, err := ownWorkspace(row)
+	if err != nil {
+		return nil, err
+	}
+	levels := slices.Clone(requested)
+	for i, level := range levels {
+		if isOwnWorkspace(level) {
+			levels[i] = own
+		}
+	}
+	return levels, nil
+}
+
 func (svc *Service) memoryFolder(requested *leapmuxv1.MemoryLevel) (string, error) {
 	folder, err := validate.ResolveLiteralPath(requested.GetRepositoryPath(), svc.HomeDir)
 	if err != nil {
@@ -94,30 +130,35 @@ func (svc *Service) memoryFolder(requested *leapmuxv1.MemoryLevel) (string, erro
 	return folder, nil
 }
 
-// statedLevels returns which levels a list asks for. Without one, it asks for every level.
-func (svc *Service) statedLevels(ctx context.Context, m memoryView, requested []*leapmuxv1.MemoryLevel) (func(memory.Level) bool, error) {
+// statedLevels returns which levels a list asks for. Without one, it asks for every level. found has each
+// requested level, with the main key of a repository in place of its path when the repository has a key.
+func (svc *Service) statedLevels(ctx context.Context, m memoryView, requested []*leapmuxv1.MemoryLevel) (found []*leapmuxv1.MemoryLevel, stated func(memory.Level) bool, err error) {
 	if len(requested) == 0 {
-		return func(memory.Level) bool { return true }, nil
+		return nil, func(memory.Level) bool { return true }, nil
 	}
 	var levels []memory.Level
-	for _, r := range requested {
+	found = slices.Clone(requested)
+	for i, r := range requested {
 		if r.GetRepositoryPath() != "" {
 			folder, err := svc.memoryFolder(r)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			keys, err := repoidentity.Keys(ctx, gitutil.RepositorySource, folder)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for _, key := range keys {
 				levels = append(levels, m.linkedLevels(key)...)
+			}
+			if len(keys) > 0 {
+				found[i] = memory.Level{Kind: memory.LevelRepository, ID: keys[0]}.Proto()
 			}
 			continue
 		}
 		level, err := statedLevel(r)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if level.Kind == memory.LevelRepository {
 			levels = append(levels, m.linkedLevels(level.ID)...)
@@ -125,7 +166,7 @@ func (svc *Service) statedLevels(ctx context.Context, m memoryView, requested []
 			levels = append(levels, level)
 		}
 	}
-	return func(level memory.Level) bool { return slices.Contains(levels, level) }, nil
+	return found, func(level memory.Level) bool { return slices.Contains(levels, level) }, nil
 }
 
 // listedLevels returns which levels a list has: the stated ones, the ones of an agent, or the ones
@@ -298,6 +339,14 @@ func (svc *Service) prepareMemoryChanges(ctx context.Context, m memoryView, call
 		level := changes[i].GetMoveTo()
 		if add := changes[i].GetAdd(); add != nil {
 			level = add.GetLevel()
+		}
+		if actor.Agent != nil && isOwnWorkspace(level) {
+			own, err := ownWorkspace(row)
+			if err != nil {
+				return actor, nil, err
+			}
+			proto.Reset(level)
+			proto.Merge(level, own)
 		}
 		if level.GetRepositoryPath() == "" {
 			continue

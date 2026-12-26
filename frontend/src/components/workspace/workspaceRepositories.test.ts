@@ -1,7 +1,7 @@
 import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { createRoot, createSignal } from 'solid-js'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { KEY_COLLAPSED_WORKSPACE_GROUPS, KEY_WORKSPACE_REPOSITORIES, localStorageGet, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { runTestResetHooks } from '~/lib/testResetHooks'
@@ -22,7 +22,7 @@ function clone(toplevel: string, url: string, repositoryKey = url.toLowerCase())
   repoGitStore.upsert(repoKey('w1', toplevel), { workerId: 'w1', toplevel, repoRoot: toplevel, originUrl: `https://${url}.git`, repositoryKey, branch: 'main' })
 }
 
-function open(tabs: Record<string, Tab[]>, { pins = {}, linked = [] }: { pins?: Record<string, ResolvedPin[]>, linked?: string[] } = {}) {
+function open(tabs: Record<string, Tab[]>, { pins = {}, linked = [], pinned = [] }: { pins?: Record<string, ResolvedPin[]>, linked?: string[], pinned?: string[] } = {}) {
   return createRoot((dispose) => {
     disposers.push(dispose)
     const [all, setAll] = createSignal(tabs)
@@ -30,6 +30,7 @@ function open(tabs: Record<string, Tab[]>, { pins = {}, linked = [] }: { pins?: 
       workspaceIds: () => [...new Set([...Object.keys(all()), ...Object.keys(pins)])],
       tabsOf: id => all()[id] ?? [],
       pinsOf: id => pins[id] ?? [],
+      isPinned: id => pinned.includes(id),
       repoGitStore,
       linkedWith: key => linked.includes(key) ? linked.filter(other => other !== key) : [],
     })
@@ -175,5 +176,54 @@ describe('the closed groups', () => {
     repositories.reveal('gone')
     expect(isWorkspaceGroupCollapsed('repository:github.com/acme/app')).toBe(false)
     expect(isWorkspaceGroupCollapsed('none')).toBe(true)
+  })
+
+  it('stay closed for a pinned workspace, which stands above them', () => {
+    clone('/app', 'github.com/acme/app')
+    const { repositories } = open({ one: [inRepo('a', '/app')] }, { pinned: ['one'] })
+    setWorkspaceGroupCollapsed('repository:github.com/acme/app', true)
+    repositories.reveal('one')
+    expect(isWorkspaceGroupCollapsed('repository:github.com/acme/app')).toBe(true)
+  })
+})
+
+// The page "Encryption and Data" promises 30 days without use for everything that says which repositories a user has.
+describe('how long the browser keeps the repositories', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+  const KEYS = [KEY_COLLAPSED_WORKSPACE_GROUPS, KEY_WORKSPACE_REPOSITORIES] as const
+  const stored = () => KEYS.map(key => localStorageGet(key) !== undefined)
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    clone('/app', 'github.com/acme/app')
+    open({ one: [inRepo('a', '/app')] })
+    setWorkspaceGroupCollapsed('none', true)
+    expect(stored()).toEqual([true, true])
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('is 30 days without use', () => {
+    vi.setSystemTime(Date.now() + 30 * DAY_MS)
+    expect(stored()).toEqual([false, false])
+  })
+
+  it('starts again with each new page', () => {
+    for (let week = 0; week < 10; week++) {
+      vi.setSystemTime(Date.now() + 7 * DAY_MS)
+      runTestResetHooks('afterStorageAccount')
+      expect(isWorkspaceGroupCollapsed('none')).toBe(true)
+      expect(open({ one: [tab('a')] }).groupsOf()).toEqual({ one: 'repository:github.com/acme/app' })
+    }
+  })
+
+  it('starts again while one page stays open', () => {
+    const { setAll } = open({ one: [inRepo('a', '/app')] })
+    for (let week = 0; week < 10; week++) {
+      vi.setSystemTime(Date.now() + 7 * DAY_MS)
+      setAll({ one: [inRepo('a', '/app')] })
+      expect(isWorkspaceGroupCollapsed('none')).toBe(true)
+    }
+    vi.setSystemTime(Date.now() + 29 * DAY_MS)
+    expect(stored()).toEqual([true, true])
   })
 })

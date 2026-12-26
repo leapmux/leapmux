@@ -1,14 +1,13 @@
 import type { Component } from 'solid-js'
 import type { MemoryDraft } from './MemoryEntryForm'
+import type { SaveOutcome } from './useMemorySave'
 import { createSignal, createUniqueId, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Tooltip } from '~/components/common/Tooltip'
-import { formatErrorMessage } from '~/lib/errors'
-import { generateId } from '~/lib/sync/id'
 import { utf8ByteLength } from '~/lib/validate'
-import { isUnconfirmed } from '~/stores/memory.store'
 import * as styles from './memory.css'
 import { NoticeBox } from './NoticeBox'
+import { useMemorySave } from './useMemorySave'
 
 export interface MemoryConflictProps {
   /** What happened, such as "Codex changed this entry while you edited it." */
@@ -20,10 +19,15 @@ export interface MemoryConflictProps {
   hasTitle: boolean
   maxBytes: number
   block: string | undefined
-  noAnswer: () => string
+  /** The thing that the user saves, such as "the entry". It stands in the text about a missing answer. */
+  what: string
   onKeepTheirs: () => void
-  /** Replace the present text. It rejects when nothing is saved. */
-  onSaveMine: (draft: MemoryDraft, changeId: string) => Promise<void>
+  /** Replace the present text, as `send` of `SaveSteps`. */
+  onSaveMine: (draft: MemoryDraft, changeId: string) => Promise<SaveOutcome>
+  /** The own text is saved, so the form closes. */
+  onSaved: () => void
+  /** Somebody changed the text once more, so the own one is not saved. */
+  onConflict: (draft: MemoryDraft) => void
 }
 
 /** Two texts for one entry. The user can take over a part of the other one before **Save Mine**. */
@@ -31,30 +35,22 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
   const id = createUniqueId()
   // oxlint-disable-next-line solid/reactivity -- The text of the user stays when the entry changes once more.
   const [mine, setMine] = createSignal(props.mine)
-  const [busy, setBusy] = createSignal(false)
-  const [problem, setProblem] = createSignal<string>()
-  const [pending, setPending] = createSignal<string>()
+  const { busy, refusal, pending, run } = useMemorySave(() => props.what)
 
   const canSave = () => !busy() && !props.block && utf8ByteLength(mine().text) <= props.maxBytes
     && (!props.hasTitle || (mine().title.trim() !== '' && mine().text.trim() !== ''))
 
-  const saveMine = async () => {
+  const problem = () => refusal() ?? (pending() && `${pending()!.text} Your text is still here.`)
+
+  const saveMine = () => {
     if (!canSave())
       return
-    const changeId = pending() ?? generateId()
-    setBusy(true)
-    setProblem(undefined)
-    try {
-      await props.onSaveMine({ title: mine().title.trim(), text: mine().text }, changeId)
-    }
-    catch (err) {
-      const missing = isUnconfirmed(err)
-      setPending(missing ? changeId : undefined)
-      setProblem(missing ? `${props.noAnswer()} Your text is still here.` : formatErrorMessage(err))
-    }
-    finally {
-      setBusy(false)
-    }
+    const next = { title: mine().title.trim(), text: mine().text }
+    void run({
+      send: changeId => props.onSaveMine(next, changeId),
+      saved: () => props.onSaved(),
+      conflict: () => props.onConflict(next),
+    })
   }
 
   /** Shows both titles. The own one stays while the user edits it. */
@@ -70,7 +66,8 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
           return
         e.preventDefault()
         e.stopPropagation()
-        props.onKeepTheirs()
+        if (!busy())
+          props.onKeepTheirs()
       }}
     >
       <NoticeBox warning>{props.text}</NoticeBox>
@@ -116,7 +113,7 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
           <NoticeBox
             warning
             actions={pending() !== undefined && (
-              <button type="button" class="outline small" disabled={!canSave()} onClick={() => void saveMine()}>Retry</button>
+              <button type="button" class="outline small" disabled={!canSave()} onClick={saveMine}>Retry</button>
             )}
           >
             {text()}
@@ -126,7 +123,7 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
       <div class={actionsFooter}>
         <button type="button" class="outline" disabled={busy()} onClick={() => props.onKeepTheirs()}>Keep Theirs</button>
         <Tooltip text={props.block}>
-          <button type="button" disabled={!canSave() || pending() !== undefined} onClick={() => void saveMine()}>Save Mine</button>
+          <button type="button" disabled={!canSave() || pending() !== undefined} onClick={saveMine}>Save Mine</button>
         </Tooltip>
       </div>
     </div>

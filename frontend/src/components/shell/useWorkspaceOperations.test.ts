@@ -1863,10 +1863,10 @@ describe('useWorkspaceOperations checkout tabs', () => {
 
 // ----- Archived workspaces refuse a rename -----
 //
-// The hub answers `UpdateWorkspaceMeta` on an archived workspace with
-// FailedPrecondition. The row menu hides its Rename item, but the row also
-// renames on DOUBLE-CLICK, which reaches `startRename` directly -- so the guard
-// belongs to the operation, not to the item.
+// A Worker does not know the archive, so it accepts the title of an archived
+// workspace. Only this guard refuses it. The row menu hides its Rename item, but
+// the row also renames on DOUBLE-CLICK, which reaches `startRename` directly -- so
+// the guard belongs to the operation, not to the item.
 
 describe('useWorkspaceOperations startRename', () => {
   beforeEach(() => {

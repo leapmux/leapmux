@@ -110,6 +110,8 @@ export interface WorkspaceRepositoriesDeps {
   workspaceIds: () => readonly string[]
   tabsOf: (workspaceId: string) => readonly Tab[]
   pinsOf: (workspaceId: string) => readonly ResolvedPin[]
+  /** Whether the workspace stands above the groups, in the list of the pinned ones. */
+  isPinned: (workspaceId: string) => boolean
   repoGitStore: RepoGitStore
   /** The repositories that the user declared to be the same one, without `key`. */
   linkedWith: (key: string) => readonly string[]
@@ -186,10 +188,10 @@ export function createWorkspaceRepositories(deps: WorkspaceRepositoriesDeps) {
     /** What a search finds a workspace by, besides its title. Nothing while the groups are off. */
     searchableNames: (workspaceId: string): readonly string[] =>
       (folders().get(workspaceId) ?? []).flatMap(repository => repository ? [nameOf(canonical(repository.key))] : []),
-    /** Open the group of a workspace. */
+    /** Open the group of a workspace, for each jump to it. A pinned workspace stands in no group. */
     reveal: (workspaceId: string): void => {
       const key = untrack(groups).get(workspaceId)
-      if (key !== undefined)
+      if (key !== undefined && !untrack(() => deps.isPinned(workspaceId)))
         setWorkspaceGroupCollapsed(key, false)
     },
   }

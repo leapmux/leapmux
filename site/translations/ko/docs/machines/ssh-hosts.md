@@ -58,7 +58,7 @@ LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사
 SSH에 비밀번호, 암호 문구(passphrase), 일회용 코드, 보안 키 터치가 필요하면 LeapMux Desktop이 사용자에게 묻습니다. 이 기능을 쓰려면 내 컴퓨터에 OpenSSH 8.5 이상이 있어야 합니다. 비밀번호나 암호 문구를 LeapMux가 얼마나 오래 보관할지는 직접 선택합니다.
 
 - **Use once:** LeapMux가 즉시 지웁니다.
-- 암호 문구는 **Until LeapMux quits**, 비밀번호는 **This session**: LeapMux가 메모리에 보관합니다. 기본 설정에서는 12시간이 지나거나, 4시간 동안 사용하지 않으면 지웁니다.
+- 암호 문구는 **Until LeapMux quits**, 비밀번호는 **This session**: LeapMux가 시스템 메모리에 보관합니다. 기본 설정에서는 12시간이 지나거나, 4시간 동안 사용하지 않으면 지웁니다.
 - **운영체제의 비밀번호 저장소**(예: macOS 키체인): 삭제할 때까지 보관합니다. 비밀번호를 삭제하려면 컴퓨터의 메뉴에서 **Forget Saved Password**를 선택하세요. 이렇게 해도 저장된 암호 문구는 삭제되지 않습니다. 암호 문구를 삭제하려면 비밀번호 저장소를 열고, `LeapMux SSH Credentials` 항목 중 계정이 `key-v1`으로 시작하는 항목을 제거하세요.
 
 LeapMux는 일회용 코드나 PIN을 저장하는 선택지를 전혀 제공하지 않습니다. 12시간과 4시간이라는 보관 시간을 바꾸거나 LeapMux가 아예 묻지 않게 하려면 [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)을 여세요.

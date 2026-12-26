@@ -2,6 +2,8 @@ package memory
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,11 +42,19 @@ func TestApply(t *testing.T) {
 	t.Parallel()
 	yes, asks, denied, invalid := want{outcome: saved}, want{outcome: waiting}, want{code: codes.PermissionDenied}, want{code: codes.InvalidArgument}
 	const secret = "The key is AKIAIOSFODNN7EXAMPLE."
+	// The first version is confirmed, and the present one is not.
+	confirmedBefore := func(s *store) {
+		s.entry("e", workLevel, true)
+		s.set(bypass)
+		s.must(codexAgent, appendText("e", "More."))
+	}
 	for _, c := range []struct {
 		name    string
 		prepare func(s *store)
 		reason  string
 		change  func(s *store) *leapmuxv1.MemoryEntryChange
+		// batch replaces change, for several changes of one call.
+		batch func(s *store) []*leapmuxv1.MemoryEntryChange
 		// The user, an agent with Smart, and an agent with Bypass. reason is only for agents.
 		user, smart, bypass want
 	}{
@@ -152,6 +162,45 @@ func TestApply(t *testing.T) {
 			change: func(*store) *leapmuxv1.MemoryEntryChange { return restore("e", "") }, user: yes, smart: asks, bypass: yes,
 		},
 		{
+			// The text is the same after the call, and the mark "confirmed" is not.
+			name: "an edit of a confirmed entry, there and back", prepare: func(s *store) { s.entry("e", repoLevel, true) },
+			batch: func(*store) []*leapmuxv1.MemoryEntryChange {
+				return []*leapmuxv1.MemoryEntryChange{replace("e", "Text", "Words"), replace("e", "Words", "Text")}
+			}, user: yes, smart: asks, bypass: yes,
+		},
+		{
+			name: "an edit of a confirmed entry of the user, there and back", prepare: func(s *store) { s.entry("e", userLevel, true) },
+			batch: func(*store) []*leapmuxv1.MemoryEntryChange {
+				return []*leapmuxv1.MemoryEntryChange{replace("e", "Text", "Words"), replace("e", "Words", "Text")}
+			}, user: yes, smart: asks, bypass: yes,
+		},
+		{
+			name: "an undo of a confirmation", prepare: func(s *store) {
+				s.entry("e", repoLevel, false)
+				s.must(theUser, newTitle("e", "Title of e"))
+			},
+			change: func(*store) *leapmuxv1.MemoryEntryChange { return undo("e") }, user: yes, smart: asks, bypass: yes,
+		},
+		{
+			name: "a restore of the same text before its confirmation", prepare: func(s *store) {
+				s.entry("e", repoLevel, false)
+				s.must(theUser, replace("e", "Text", "Words"))
+				s.must(theUser, replace("e", "Words", "Text"))
+			},
+			change: func(s *store) *leapmuxv1.MemoryEntryChange { return restore("e", s.firstChangeID("e")) }, user: yes, smart: asks, bypass: yes,
+		},
+		{
+			name: "a restore of a confirmed version of an entry", prepare: confirmedBefore,
+			change: func(s *store) *leapmuxv1.MemoryEntryChange { return restore("e", s.firstChangeID("e")) }, user: yes, smart: yes, bypass: yes,
+		},
+		{
+			// The user approved the text for the workspace only.
+			name: "a restore of a confirmed version, with a move", prepare: confirmedBefore,
+			batch: func(s *store) []*leapmuxv1.MemoryEntryChange {
+				return []*leapmuxv1.MemoryEntryChange{restore("e", s.firstChangeID("e")), move("e", repoLevel)}
+			}, user: yes, smart: asks, bypass: yes,
+		},
+		{
 			name: "an edit of a confirmed entry that changes nothing", prepare: func(s *store) { s.entry("e", repoLevel, true) },
 			change: func(*store) *leapmuxv1.MemoryEntryChange { return newTitle("e", "Title of e ") }, user: yes, smart: yes, bypass: yes,
 		},
@@ -218,7 +267,13 @@ func TestApply(t *testing.T) {
 				if s.model().Enabled() {
 					s.set(caller.mode)
 				}
-				applied, err := s.apply(caller.actor, c.reason, c.change(s))
+				var changes []*leapmuxv1.MemoryEntryChange
+				if c.batch != nil {
+					changes = c.batch(s)
+				} else {
+					changes = append(changes, c.change(s))
+				}
+				applied, err := s.apply(caller.actor, c.reason, changes...)
 				caller.want.check(t, applied, err)
 			})
 		}
@@ -451,6 +506,81 @@ func TestApply_SeveralChanges(t *testing.T) {
 		assert.True(t, s.get("free").Object.GetDeleted())
 		assert.False(t, s.get("confirmed").Object.GetDeleted())
 	})
+}
+
+// randomChange returns a change of an entry, also one that the rules refuse.
+func (s *store) randomChange(random *rand.Rand, id string) *leapmuxv1.MemoryEntryChange {
+	pick := func(texts ...string) string { return texts[random.IntN(len(texts))] }
+	switch random.IntN(9) {
+	case 0:
+		return newTitle(id, pick("A", "B"))
+	case 1, 2:
+		return replace(id, pick("one", "two"), pick("one", "two"))
+	case 3:
+		return appendText(id, pick("one", "two"))
+	case 4:
+		return move(id, []Level{userLevel, repoLevel, workLevel, roleLevel}[random.IntN(4)])
+	case 5:
+		return remove(id)
+	case 6:
+		return undo(id)
+	case 7:
+		return passage(id, "", nil)
+	default:
+		versions := s.versions(id)
+		return restore(id, pick("", versions[random.IntN(len(versions))].ChangeID))
+	}
+}
+
+// Whatever an agent combines, the user decides about each change of a confirmed entry, and about
+// each text on the level of the user or of a role.
+func TestApply_SmartStopsEachWayAroundTheUser(t *testing.T) {
+	t.Parallel()
+	confirmed := func(v Version) *leapmuxv1.MemoryEntry {
+		if v.Object.GetDeleted() || !v.Entry().GetConfirmed() {
+			return nil
+		}
+		return v.Entry()
+	}
+	reads := func(v Version, entry *leapmuxv1.MemoryEntry) bool {
+		return !v.Object.GetDeleted() && sameText(v.Entry(), entry) && sameLevel(v.Entry(), entry)
+	}
+	ids := []string{"a", "b", "c", "d"}
+	for seed := range uint64(200) {
+		random := rand.New(rand.NewPCG(seed, 0))
+		s := newStore(t)
+		for i, id := range ids {
+			s.must(theUser, add(id, []Level{userLevel, repoLevel, workLevel, roleLevel}[i], "A", "one"))
+		}
+		for range 40 {
+			id := ids[random.IntN(len(ids))]
+			if random.IntN(4) == 0 {
+				_, _ = s.apply(theUser, "", s.randomChange(random, id)) // It can be a refusal.
+				continue
+			}
+			before, versions := s.get(id), s.versions(id)
+			var changes []*leapmuxv1.MemoryEntryChange
+			for range 1 + random.IntN(4) {
+				changes = append(changes, s.randomChange(random, id))
+			}
+			_, _ = s.apply(codexAgent, "", changes...)
+			after := s.get(id)
+			if after.ChangeID == before.ChangeID {
+				continue
+			}
+			if approved := confirmed(before); approved != nil {
+				require.True(t, reads(after, approved) && after.Entry().GetConfirmed(), "seed %d: a confirmed entry changed: %v", seed, changes)
+			}
+			if level, _ := LevelOf(after.Entry().GetLevel()); !after.Object.GetDeleted() && (level.Kind == LevelUser || level.Kind == LevelRole) {
+				require.True(t, reads(before, after.Entry()), "seed %d: a new text for the user or a role: %v", seed, changes)
+			}
+			if approved := confirmed(after); approved != nil {
+				require.True(t, slices.ContainsFunc(versions, func(v Version) bool {
+					return v.Entry().GetConfirmed() && sameText(v.Entry(), approved) && sameLevel(v.Entry(), approved)
+				}), "seed %d: the user never approved this: %v", seed, changes)
+			}
+		}
+	}
 }
 
 func TestApply_AFullLevel(t *testing.T) {

@@ -10,11 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountStoreLevelSchema, AccountStoreStatus, ListWorkspaceInfoResponseSchema, SetWorkspaceTitleRequestSchema, SetWorkspaceTitleResponseSchema, WorkspaceInfoViewSchema } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { deliverStorageChangeForTests, KEY_WORKSPACE_TITLES, localStorageGet, localStorageSet, setStorageAccountForTests, storedKeyFor } from '~/lib/browserStorage'
+import { deleteAccountData, deliverStorageChangeForTests, flushStorageWrites, KEY_WORKSPACE_TITLES, localStorageGet, localStorageSet, setStorageAccountForTests, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
+import { updateKvTransaction } from '~/lib/browserStorageDb'
 import { ChannelError } from '~/lib/channelError'
 import { createAccountStoreStore, NoAccountStoreError } from '~/stores/accountStore.store'
 import { ACCOUNT_STORE_WAIT_MS } from '~/stores/accountStoreWait'
 import { deferred, settle } from '~/test-support/async'
+import { useTestStorage } from '~/test-support/persistentStorage'
 
 const { READY, WAITS_FOR_COPY, WAITS_FOR_FIRST_COPY, CONNECTING } = AccountStoreStatus
 
@@ -281,6 +283,38 @@ describe('the copy of the browser', () => {
     await idle()
     expect(h.show()).not.toBe('Title')
     expect(stored()).toBeUndefined()
+  })
+
+  describe('after Delete Data', () => {
+    useTestStorage()
+
+    /** Whether the database has the row, which is what another tab of the browser reads. */
+    async function isInDatabase(): Promise<boolean> {
+      await flushStorageWrites()
+      const keys = await updateKvTransaction(tx => tx.keysWithPrefix(''))
+      return keys.includes(storedKeyFor(KEY_WORKSPACE_TITLES)!)
+    }
+
+    it('stays absent, also while a page is still open and gets new titles', async () => {
+      const a = machine('a').give('w1', 'Title')
+      const h = harness(['w1', 'new'])
+      await h.push()
+      a.before = () => Promise.reject(new ChannelError('transport', 'the socket dropped'))
+      h.titles.setFirstTitle('new', 'My work', 'a')
+      await idle()
+      expect(stored()).toMatchObject({ titles: { w1: { title: 'Title' } }, pending: { new: { title: 'My work' } } })
+      expect(await isInDatabase()).toBe(true)
+
+      await expect(deleteAccountData(storageAccountId()!)).resolves.toBe(true)
+      a.before = undefined
+      a.give('w1', 'Title, renamed')
+      await h.push()
+      h.titles.setFirstTitle('later', 'Later work', 'a')
+      await idle()
+      expect(h.show('w1'), 'the page still reads the titles').toBe('Title, renamed')
+      expect(stored()).toBeUndefined()
+      expect(await isInDatabase()).toBe(false)
+    })
   })
 
   it.each([

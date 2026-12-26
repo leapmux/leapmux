@@ -4,6 +4,7 @@ import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { MemoryChangeOutcome, MemoryMode, MemoryRequestState } from '~/generated/proto/leapmux/v1/memory_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
@@ -245,7 +246,7 @@ describe('a change', () => {
     machine.give('e1', { title: 'Docker', text: 'Tests need Docker.' })
     const { store, push, titles } = harness()
     await push()
-    const [result] = await store.changeEntries([{ entryId: 'e1', expectedChangeId: 'e1-1', change: { case: 'delete', value: {} } }])
+    const { saved: [result] } = await store.changeEntries([{ entryId: 'e1', expectedChangeId: 'e1-1', change: { case: 'delete', value: {} } }])
     expect(result?.outcome).toBe(MemoryChangeOutcome.SAVED)
     expect(titles()).toEqual([])
     expect(store.deleted().map(view => view.entryId)).toEqual(['e1'])
@@ -254,14 +255,46 @@ describe('a change', () => {
     expect(store.deleted()).toEqual([])
   })
 
+  it('gives the versions that it made, and not the ones of an earlier change', async () => {
+    const machine = memoryMachine('a')
+    for (let i = 0; i < 150; i++)
+      machine.give(`e${i}`, { level: levels.workspace(i % 2 === 0 ? 'w1' : 'w2') })
+    const { store, push } = harness()
+    await push()
+    const moves = Array.from({ length: 150 }, (_, i) => ({ entryId: `e${i}`, change: { case: 'moveTo' as const, value: levels.workspace('w1') } }))
+    let answers = 0
+    machine.after = (method) => {
+      if (method === 'changeMemoryEntries' && ++answers === 2)
+        throw NO_ANSWER
+    }
+    await expect(store.changeEntries(moves, 'move')).rejects.toThrow(NO_ANSWER.message)
+    const { saved, made } = await store.changeEntries(moves, 'move')
+    expect(saved).toHaveLength(150)
+    expect(made.map(({ entryId }) => entryId)).toEqual(moves.map(({ entryId }) => entryId).filter((_, i) => i % 2 === 1))
+    expect(made).toEqual(made.map(({ entryId }) => machine.present(entryId)))
+  })
+
+  it('makes one version of several changes of one entry', async () => {
+    const machine = memoryMachine('a')
+    machine.give('e1', {}, { deleted: true })
+    const { store, push } = harness()
+    await push()
+    const { made } = await store.changeEntries([
+      { entryId: 'e1', change: { case: 'restoreChangeId', value: '' } },
+      { entryId: 'e1', change: { case: 'moveTo', value: levels.workspace('w1') } },
+    ])
+    expect(made).toEqual([machine.present('e1')])
+    expect(machine.versions.get('e1')).toHaveLength(2)
+  })
+
   it('shows the present entry after a conflict, and loses no text of the caller', async () => {
     const machine = memoryMachine('a')
     machine.give('e1', { text: 'One' })
     const { store, push } = harness()
     await push()
     machine.give('e1', { text: 'Two' })
-    const [result] = await store.changeEntries([{ entryId: 'e1', expectedChangeId: 'e1-1', change: { case: 'edit', value: { text: { case: 'fullText', value: 'Mine' } } } }])
-    expect(result?.outcome).toBe(MemoryChangeOutcome.CONFLICT)
+    const result = await store.changeEntries([{ entryId: 'e1', expectedChangeId: 'e1-1', change: { case: 'edit', value: { text: { case: 'fullText', value: 'Mine' } } } }])
+    expect(result).toEqual({ saved: [], made: [], conflict: true })
     expect(store.entries()[0]?.entry?.text).toBe('Two')
   })
 
@@ -284,6 +317,95 @@ describe('a change', () => {
     expect(titles().toSorted()).toEqual(['Changed', 'Two'])
   })
 
+  it('ignores its answer when another machine is the source meanwhile', async () => {
+    const [a, b] = [memoryMachine('a'), memoryMachine('b')]
+    a.position = b.position = 5n
+    a.give('e1', { title: 'From a' })
+    b.give('e1', { title: 'From b' })
+    a.giveInstructions(levels.user(), 'From a')
+    const { store, push, offline, titles } = harness()
+    await push()
+    expect(titles()).toEqual(['From a'])
+    const held = deferred<void>()
+    a.after = method => method === 'changeMemoryEntries' || method === 'setMemoryInstructions' || method === 'getAccountStore'
+      ? held.promise
+      : undefined
+    a.machines = [{ workerId: 'a' }]
+    const late = [
+      store.changeEntries([{ entryId: 'e1', change: { case: 'edit', value: { title: 'Written at a' } } }]),
+      store.setInstructions(levels.user(), 'Written at a', ''),
+      store.refreshMachines(),
+    ]
+    await idle()
+    await offline('a')
+    expect(titles()).toEqual(['From b'])
+    // The source gives nothing more, so only the late answers could change what the store has.
+    b.before = () => Promise.reject(NO_ANSWER)
+    held.resolve()
+    await Promise.all(late)
+    await idle()
+    expect(titles()).toEqual(['From b'])
+    expect(store.instructions()).toEqual([])
+    expect(store.machines()).toEqual([])
+  })
+
+  it('says which machine did not answer, also when another one is the source now', async () => {
+    const [a, b] = [memoryMachine('a'), memoryMachine('b')]
+    a.position = 9n
+    const { store, push, offline } = harness()
+    await push()
+    const held = deferred<void>()
+    a.before = method => method === 'changeMemoryEntries'
+      ? held.promise
+      : undefined
+    const change = [{ entryId: 'e1', change: { case: 'add' as const, value: { title: 'Port', level: levels.user() } } }]
+    const failed = store.changeEntries(change).catch((err: unknown) => err)
+    await offline('a')
+    expect(store.workerId()).toBe('b')
+    held.reject(NO_ANSWER)
+    expect(await failed).toMatchObject({ workerId: 'a', message: NO_ANSWER.message, cause: NO_ANSWER })
+    // The notes of a program stand on one machine, which is not always the source.
+    b.before = () => Promise.reject(NO_ANSWER)
+    await push('a')
+    await expect(store.importItems({ case: 'program', value: AgentProvider.CLAUDE_CODE }, [], 'b')).rejects.toMatchObject({ workerId: 'b' })
+    await expect(store.importable({ case: 'program', value: AgentProvider.CLAUDE_CODE }, 'b')).rejects.toMatchObject({ workerId: 'b' })
+  })
+
+  it('stops at the first batch that somebody changed meanwhile', async () => {
+    const machine = memoryMachine('a')
+    for (let i = 0; i < 250; i++)
+      machine.give(`e${i}`, {})
+    const { store, push } = harness()
+    await push()
+    const changes = store.entries().map(({ entryId, changeId }) => ({ entryId, expectedChangeId: changeId, change: { case: 'delete' as const, value: {} } }))
+    machine.give(changes[150]!.entryId, { text: 'theirs' })
+    const { saved, conflict } = await store.changeEntries(changes)
+    expect(conflict).toBe(true)
+    expect(saved.map(({ entry }) => entry?.entryId)).toEqual(changes.slice(0, 100).map(({ entryId }) => entryId))
+    expect(machine.requestsOf('changeMemoryEntries')).toHaveLength(2)
+    expect(store.entries()).toHaveLength(150)
+  })
+
+  it('stops at the first batch that the machine refuses, and rejects only when nothing is saved', async () => {
+    const machine = memoryMachine('a')
+    for (let i = 0; i < 150; i++)
+      machine.give(`e${i}`, {})
+    const { store, push } = harness()
+    await push()
+    const changes = store.entries().map(({ entryId }) => ({ entryId, change: { case: 'moveTo' as const, value: levels.workspace('w1') } }))
+    const full = refused(Code.FailedPrecondition, 'This level holds 500 entries, the most that it can hold.')
+    let calls = 0
+    machine.before = method => method === 'changeMemoryEntries' && ++calls === 2
+      ? Promise.reject(full)
+      : undefined
+    const { saved, conflict, refusal } = await store.changeEntries(changes)
+    expect(saved).toHaveLength(100)
+    expect(conflict).toBe(false)
+    expect(refusal).toBe(full)
+    calls = 1
+    await expect(store.changeEntries(changes.slice(100))).rejects.toBe(full)
+  })
+
   it('sends more than 100 changes in batches, and a second try changes nothing twice', async () => {
     const machine = memoryMachine('a')
     for (let i = 0; i < 150; i++)
@@ -299,8 +421,8 @@ describe('a change', () => {
     const changeId = 'c'.repeat(48)
     const failed = await store.changeEntries(changes, changeId).catch((err: unknown) => err)
     expect(isUnconfirmed(failed)).toBe(true)
-    const results = await store.changeEntries(changes, changeId)
-    expect(results).toHaveLength(150)
+    const { saved } = await store.changeEntries(changes, changeId)
+    expect(saved).toHaveLength(150)
     expect(store.entries()).toEqual([])
     const ids = machine.requestsOf('changeMemoryEntries').map(request => request.changeId as string)
     expect(ids).toEqual([ids[0], ids[1], ids[0], ids[1]])
@@ -310,10 +432,54 @@ describe('a change', () => {
     expect(machine.versions.get('e0')).toHaveLength(2)
   })
 
-  it('tells a refusal from an unknown result', () => {
-    expect(isUnconfirmed(NO_ANSWER)).toBe(true)
-    expect(isUnconfirmed(refused(Code.InvalidArgument, 'This text contains a GitHub token.'))).toBe(false)
-    expect(isUnconfirmed(new NoAccountStoreError())).toBe(false)
+  it('tells a refusal from an unknown result', async () => {
+    const machine = memoryMachine('a')
+    const { store, push, offline } = harness()
+    await push()
+    const failure = () => store.setSettings({ enabled: false }).catch((err: unknown) => err)
+    machine.before = () => Promise.reject(NO_ANSWER)
+    expect(isUnconfirmed(await failure())).toBe(true)
+    const refusal = refused(Code.InvalidArgument, 'This text contains a GitHub token.')
+    machine.before = () => Promise.reject(refusal)
+    expect(await failure()).toBe(refusal)
+    expect(isUnconfirmed(refusal)).toBe(false)
+    await offline('a')
+    const nobody = await failure()
+    expect(nobody).toBeInstanceOf(NoAccountStoreError)
+    expect(isUnconfirmed(nobody)).toBe(false)
+  })
+
+  it('shows the answers for the instructions and the links at once, also when no read works after them', async () => {
+    const machine = memoryMachine('a')
+    machine.giveInstructions(levels.user(), 'First.')
+    machine.giveInstructions(levels.workspace('w1'), 'Of the workspace.')
+    machine.repositoryGroups = [['c.example/x', 'd.example/x'], ['e.example/x', 'f.example/x']]
+    const { store, push } = harness()
+    await push()
+    machine.before = method => method === 'listMemory'
+      ? Promise.reject(NO_ANSWER)
+      : undefined
+    const texts = () => store.instructions().map(({ instructions }) => instructions?.text).toSorted()
+    const groups = () => store.repositoryGroups().map(({ repositoryKeys }) => repositoryKeys)
+
+    await store.setInstructions(levels.user(), 'Second.', 'instructions-1')
+    expect(texts()).toEqual(['Of the workspace.', 'Second.'])
+    // The next edit states the version that the machine has now.
+    expect(store.instructions().find(({ instructions }) => instructions?.text === 'Second.')?.changeId).toBe(machine.instructions[0]!.changeId)
+    await store.setInstructions(levels.repository('a.example/x'), 'New.', '')
+    expect(texts()).toEqual(['New.', 'Of the workspace.', 'Second.'])
+    await store.setInstructions(levels.user(), '', '')
+    expect(texts()).toEqual(['New.', 'Of the workspace.'])
+
+    await store.linkRepositories(['a.example/x', 'b.example/x'])
+    expect(groups()).toContainEqual(['a.example/x', 'b.example/x'])
+    machine.repositoryGroups = [['a.example/x', 'b.example/x', 'c.example/x']]
+    await store.linkRepositories(['a.example/x', 'b.example/x', 'c.example/x'])
+    expect(groups().toSorted()).toEqual([['a.example/x', 'b.example/x', 'c.example/x'], ['e.example/x', 'f.example/x']])
+    await store.unlinkRepository('b.example/x')
+    expect(groups().toSorted()).toEqual([['a.example/x', 'c.example/x'], ['e.example/x', 'f.example/x']])
+    await store.unlinkRepository('f.example/x')
+    expect(groups()).toEqual([['a.example/x', 'c.example/x']])
   })
 
   it('covers the settings, the roles, the links, and the instructions', async () => {
@@ -424,6 +590,24 @@ describe('a question', () => {
     await idle()
     expect(store.requests()[0]?.request?.snoozedUntil).toBeUndefined()
   })
+
+  it('hides at once, also when no read works after the snooze, and still takes an answer', async () => {
+    const machine = memoryMachine('a')
+    machine.ask('q1', { question: { case: 'change', value: { entryId: 'e1' } } })
+    machine.ask('q2', { question: { case: 'change', value: { entryId: 'e2' } } })
+    const { store, push } = harness()
+    await push()
+    machine.before = method => method === 'listMemoryRequests'
+      ? Promise.reject(NO_ANSWER)
+      : undefined
+    const snoozed = () => store.requests().map(({ request }) => request?.snoozedUntil?.seconds)
+    await store.snooze('q1', new Date(60_000))
+    expect(snoozed()).toEqual([60n, undefined])
+    await store.snooze('q1', undefined)
+    expect(snoozed()).toEqual([undefined, undefined])
+    await store.decide({ requestId: 'q1', expectedChangeId: store.requests()[0]!.changeId, allow: true })
+    expect(store.requests().map(({ requestId }) => requestId)).toEqual(['q2'])
+  })
 })
 
 describe('the agents', () => {
@@ -455,6 +639,18 @@ describe('the agents', () => {
     await expect(store.runningReaders(new Set(['e1']))).resolves.toBe(3)
     await expect(store.runningAgentsWithRole('r1')).resolves.toBe(2)
     await expect(store.agentsAtNextStart()).resolves.toBe(7)
+  })
+})
+
+describe('the machines', () => {
+  it('asks the Hub which machine has a copy, because the last answer of the source can be older', async () => {
+    const machine = memoryMachine('a')
+    const { store, push } = harness()
+    await push()
+    machine.machines = [{ workerId: 'a', hasCopy: true }, { workerId: 'b', hasCopy: true }]
+    await store.refreshMachines()
+    expect(machine.requestsOf('getAccountStore').at(-1)).toEqual({ refresh: true })
+    expect(store.machines().map(({ hasCopy }) => hasCopy)).toEqual([true, true])
   })
 })
 

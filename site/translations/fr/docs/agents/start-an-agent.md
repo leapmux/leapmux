@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
+source_blob: 54d4896ddc236f637b42a7c2ba2084e15e6c9a8a
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -47,7 +47,7 @@ Les réglages situés sous la zone de saisie déterminent la façon dont l’age
 - **Mode :** la façon dont l’agent travaille, par exemple un mode Plan. Pour la plupart des agents, le mode détermine aussi ce que l’agent fait sans demander votre accord. Consultez [le mode d’un nouvel agent](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (le bouton **…**) : **Smart permissions**, **Bypass permissions** et les autres paramètres de l’agent. Dans une tuile étroite, et pour certains agents, le mode s’y trouve aussi.
 
-Le bouton **No Role**, au-dessus de la zone de saisie, attribue à l’agent un [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role), comme « Reviewer ». Un rôle contient des instructions pour l’agent, et il peut définir les réglages ci-dessus.
+Le bouton **No Role**, au-dessus de la zone de saisie, attribue à l’agent un [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role), comme « Reviewer ». Ce bouton apparaît lorsqu’il existe au moins un rôle ou que la mémoire partagée est activée. Un rôle contient des instructions pour l’agent, et il peut définir les réglages ci-dessus.
 
 Vous pouvez modifier tous ces éléments plus tard, sauf l’agent lui-même. Le rôle se trouve dans le menu de l’onglet, et les autres paramètres dans la discussion.
 
@@ -93,7 +93,7 @@ Cliquez sur **Options** dans la rangée au-dessus de la zone de saisie pour acc�
 - **Placement :** **Top-level**, ou **Child tab** pour ouvrir l’agent sous un autre onglet.
 - **Title :** le nom de l’onglet. LeapMux en propose un.
 - **Resume an existing session :** poursuivre une conversation antérieure. Consultez la section [Reprendre une ancienne session](/docs/agents/restart-and-fork/#resume-an-old-session).
-- **Start without the memory of the workspace :** l’agent ne reçoit pas les entrées que les autres agents de cet espace de travail ont enregistrées. Utilisez cette option pour obtenir un avis indépendant. L’agent reçoit tout de même les entrées du dépôt, de son rôle et de la portée **You**, et il peut lire les autres avec une commande. La case à cocher apparaît lorsque la [mémoire partagée](/docs/workspace/shared-memory/) est activée.
+- **Start without the memory of the workspace :** l’agent ne reçoit ni les instructions ni les entrées de cet espace de travail. Utilisez cette option pour obtenir un avis indépendant. L’agent reçoit tout de même celles du dépôt, de son rôle et de la portée **You**, et il peut lire les autres avec une commande. La case à cocher apparaît lorsque la [mémoire partagée](/docs/workspace/shared-memory/) est activée, mais pas dans le lanceur d’un nouvel espace de travail.
 
 Muse Code ajoute ici **Folder trust**, qui détermine s’il charge la configuration du projet.
 

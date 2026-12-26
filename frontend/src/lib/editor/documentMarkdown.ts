@@ -1,10 +1,11 @@
 import type { Ctx } from '@milkdown/ctx'
 import type { Node } from '@milkdown/prose/model'
-import type { MarkdownSource, SerializedSegments } from '@milkdown/transformer'
-import type { Nodes } from 'mdast'
+import type { MarkdownSource, SourceBlock } from '@milkdown/transformer'
+import type { Nodes, Parents } from 'mdast'
 import { editorViewCtx, markdownSourceKey, parserCtx, serializerCtx } from '@milkdown/core'
 import { Fragment } from '@milkdown/prose/model'
 import { preserveSource } from '@milkdown/transformer'
+import { toMarkdown } from 'mdast-util-to-markdown'
 import { writeAsTyped } from '~/lib/markdownEscapes'
 import { createMarkdownParser } from '~/lib/markdownParse'
 
@@ -97,13 +98,17 @@ function exportBlocks(document: Node, blocks: Node[], serialize: (document: Node
     : undefined
   if (cached !== undefined)
     return cached
-  const part = document.copy(Fragment.from(blocks))
-  const text = isBlankEditorDocument(part)
-    ? ''
-    : writePlainBreaks(writeAsTyped(serialize(withoutEditorForms(part)))).trimEnd()
+  const text = writeBlocks(document, blocks, part => writeAsTyped(serialize(part)))
   if (blocks.length === 1)
     exportedBlocks.set(block!, text)
   return text
+}
+
+function writeBlocks(document: Node, blocks: readonly Node[], write: (document: Node) => string): string {
+  const part = document.copy(Fragment.from(blocks))
+  return isBlankEditorDocument(part)
+    ? ''
+    : writePlainBreaks(write(withoutEditorForms(part))).trimEnd()
 }
 
 /**
@@ -118,20 +123,138 @@ export function exportMarkdown(ctx: Ctx): string {
     : exportEditorDocument(state.doc, ctx.get(serializerCtx))
 }
 
-/** The export of the loaded document of each source. */
-const loadedSegments = new WeakMap<MarkdownSource, SerializedSegments>()
+/** What `exportEditedSource` needs to know about a loaded text. */
+interface LoadedSource {
+  /** The top-level blocks. For a text without a block, the parser gives an empty paragraph, which is none. */
+  nodes: readonly Node[]
+  /** The export of each block. */
+  keys: readonly string[]
+  /** Where each block is in the text. The parser cannot always tell it. */
+  places: readonly (SourceBlock | null)[]
+  /** The definitions of links inside of a block, by its index. The editor has no node for them. */
+  definitions: ReadonlyMap<number, string>
+}
+
+const loadedSources = new WeakMap<MarkdownSource, LoadedSource>()
+
+function loadedSourceOf(source: MarkdownSource, serialize: (document: Node) => string): LoadedSource {
+  const known = loadedSources.get(source)
+  if (known)
+    return known
+  const nodes = source.blocks?.length === 0
+    ? []
+    : childrenOf(source.doc)
+  const places = source.blocks ?? nodes.map(() => null)
+  const loaded = {
+    nodes,
+    keys: nodes.map(node => exportBlocks(source.doc, [node], serialize)),
+    places,
+    definitions: definitionsInBlocks(source, places),
+  }
+  loadedSources.set(source, loaded)
+  return loaded
+}
+
+/** The definitions that `detached` does not have. The index -1 stands for the blocks without a known place. */
+function definitionsInBlocks({ source, detached }: MarkdownSource, places: LoadedSource['places']): Map<number, string> {
+  const definitions = new Map<number, string>()
+  if (!source.includes(']:'))
+    return definitions
+  // The parser does not count a byte order mark.
+  const shift = source.startsWith('\uFEFF')
+    ? 1
+    : 0
+  const visit = (node: Nodes): void => {
+    if ('children' in node)
+      node.children.forEach(visit)
+    if (node.type !== 'definition')
+      return
+    const at = node.position!.start.offset! + shift
+    const holds = (place: { from: number, to: number } | null) => place !== null && at >= place.from && at < place.to
+    if (detached.some(holds))
+      return
+    const block = places.findIndex(holds)
+    const others = definitions.get(block)
+    const definition = toMarkdown(node).trimEnd()
+    definitions.set(block, others === undefined
+      ? definition
+      : `${others}\n${definition}`)
+  }
+  visit(parser.parse(source))
+  return definitions
+}
+
+/** What stands for a block of the document: the index of a block of the source, or a text. */
+type BlockForm = number | string
+
+/** The form of each block, and what stands between each block and the next one. */
+interface Layout {
+  forms: readonly BlockForm[]
+  gaps: readonly string[]
+}
+
+/** The text of a layout. Each definition of a link stays: one inside of an edited block goes behind this block. */
+function writeLayout({ forms, gaps }: Layout, { source, detached }: MarkdownSource, { places, definitions }: LoadedSource): string {
+  const parts: { block?: number, text: string, gap: string }[] = forms.map((form, index) => ({
+    ...(typeof form === 'number'
+      ? { block: form, text: '' }
+      : { text: form }),
+    gap: gaps[index] ?? '',
+  }))
+  // The end of the text counts as an empty block, because `preserveSource` gives up without a block to keep.
+  const end = source.trimEnd().length
+  parts.push({ block: places.length, text: '', gap: '' })
+  for (const [block, text] of definitions) {
+    if (forms.includes(block))
+      continue
+    const next = parts.findIndex(part => part.block !== undefined && part.block > block)
+    const before = parts[next - 1]
+    if (before?.text) {
+      before.text += `\n\n${text}`
+      continue
+    }
+    if (before?.block !== undefined)
+      before.gap = '\n\n'
+    parts.splice(next, 0, { text, gap: '\n\n' })
+  }
+  const markdown = preserveSource({
+    source,
+    // Without `requires`, a definition stays also after the edit of the last block that needs it.
+    blocks: [...places, { from: end, to: end }].map(place => place && { ...place, requires: [] }),
+    detached,
+    tail: end,
+    keys: Array.from({ length: places.length + 1 }, (_, index) => String(index)),
+    current: {
+      full: '',
+      texts: parts.map(part => part.text),
+      keys: parts.map(({ block }) => block === undefined
+        ? 'new'
+        : String(block)),
+      separators: parts.slice(0, -1).map(part => part.gap),
+      nodes: null,
+    },
+    verify: () => true,
+  })!
+  // `preserveSource` adds empty lines between a definition and the end of the text.
+  return markdown.trimEnd() + source.slice(end)
+}
 
 /**
  * The document as Markdown, with the text of `source` in each place that the user did not edit. The editor reads several
  * forms as one, such as the two forms of a heading, so a plain export would rewrite the whole text:
  *
  * - A document without an edit gives the source back, byte for byte.
- * - An edit changes only the top-level blocks that it touches. The empty lines around them stay, and so do the
- *   definitions of links between two blocks.
+ * - An edit changes only the top-level blocks that it touches. The empty lines around them stay. Between an edited
+ *   block and a definition of a link, there is always one empty line.
+ * - Each definition of a link stays, because another block can need it (see `writeLayout`).
  *
- * Milkdown can do this also (`documentSerializerCtx`), but it writes an edited block with the escapes of a draft. Its
- * `preserveSource` takes our export of the blocks. A result counts only when it reads back as the document. Without such
- * a result, the plain export is the answer: it has another form, and the same meaning.
+ * Milkdown can do this also (`documentSerializerCtx`), but it writes an edited block with the escapes of a draft, and it
+ * writes the whole text anew when a block does not read back as itself. So its `preserveSource` only puts the parts
+ * together. When a block does not read back, the first of these changes that helps is the answer:
+ *
+ * 1. An empty line beside it, for example after a heading that is a paragraph now.
+ * 2. Another form of an edited block. For example, a typed `[1]` needs an escape when a definition has this name.
+ * 3. Another form of an untouched block. For example, two lists that an edit brought together need two markers.
  */
 export function exportEditedSource(
   document: Node,
@@ -141,83 +264,220 @@ export function exportEditedSource(
 ): string {
   if (document === source.doc)
     return source.source
-  const loadedNodes = childrenOf(source.doc)
-  const loaded = loadedSegments.get(source) ?? segmentsOf(source.doc, loadedNodes, serialize)
-  loadedSegments.set(source, loaded)
-  const nodes = withoutNewEmptyEnd(childrenOf(document), loadedNodes)
-  const current = segmentsOf(document, nodes, serialize)
+  const loaded = loadedSourceOf(source, serialize)
+  const nodes = withoutNewEmptyEnd(childrenOf(document), loaded.nodes)
+  const keys = nodes.map(node => exportBlocks(document, [node], serialize))
   // The plugins of the editor replace a loaded node, for example to give an ID to a heading. So compare the texts.
-  if (current.keys.length === loaded.keys.length && current.keys.every((key, index) => key === loaded.keys[index]))
+  if (keys.length === loaded.keys.length && keys.every((key, index) => key === loaded.keys[index]))
     return source.source
   if (isBlankEditorDocument(document))
     return ''
 
+  const untouched = matchBlocks(nodes, keys, loaded)
+  // An empty paragraph of the source has a text there, `<br />`, and needs the empty line that each block needs.
+  const separators = keys.slice(0, -1).map((key, index) => untouched[index] === undefined
+    ? separatorAfter(key)
+    : '\n\n')
+  const isNewEmptyLine = (index: number) => keys[index] === '' && untouched[index] === undefined
+  const initial: Layout = {
+    forms: keys.map((key, index) => untouched[index] ?? key),
+    gaps: keptGaps(source.source, loaded.places, loaded.keys, keys)
+      .map((gap, index) => isNewEmptyLine(index) || isNewEmptyLine(index + 1)
+        ? separators[index]!
+        : gap || separators[index]!),
+  }
+
   const endOfLine = source.source.includes('\r\n')
     ? '\r\n'
     : '\n'
-  const verify = (markdown: string, reused: readonly (number | null)[]): boolean => {
-    const expected = reused.flatMap((index, at) => index === null
-      ? childrenOf(parse(current.texts[at]!.replace(/\r?\n/g, endOfLine)))
-      : [loadedNodes[index]!])
-      // The parser gives one empty paragraph for no text, and none for an empty line between two blocks.
-      .filter(node => !isEmptyParagraph(node) || loadedNodes.includes(node))
-    const read = childrenOf(parse(markdown))
-    return read.length === expected.length && read.every((node, index) => node.eq(expected[index]!))
+  const readAlone = new Map<string, readonly Node[]>()
+  const readForm = (form: BlockForm): readonly Node[] => {
+    if (typeof form === 'number')
+      return [loaded.nodes[form]!]
+    // The parser gives one empty paragraph for no text, and none for an empty line between two blocks.
+    const blocks = readAlone.get(form) ?? childrenOf(parse(form.replace(/\r?\n/g, endOfLine))).filter(node => !isEmptyParagraph(node))
+    readAlone.set(form, blocks)
+    return blocks
   }
-  const { blocks, detached } = source
-  if (blocks) {
-    const loadedIndex = new Map(loadedNodes.map((node, index) => [node, index]))
-    // An empty paragraph of the source has a text there, `<br />`, and needs the empty line that each block needs.
-    const separators = current.separators.map((separator, index) => loadedIndex.has(nodes[index]!)
-      ? '\n\n'
-      : separator)
-    const isNewEmptyLine = (index: number) => current.texts[index] === '' && !loadedIndex.has(nodes[index]!)
-    const kept = keptGaps(source.source, blocks, loaded.keys, current.keys)
-      .map((gap, index) => isNewEmptyLine(index) || isNewEmptyLine(index + 1)
-        ? separators[index]!
-        : gap || separators[index]!)
-    // The empty lines of the source first. Beside an edited block, they can be too few to keep two blocks apart.
-    for (const attempt of [kept, separators]) {
-      const text = preserveSource({
-        source: source.source,
-        // Without `requires`, a definition stays also after the edit of the last block that needs it.
-        blocks: blocks.map(block => block && { ...block, requires: [] }),
-        detached,
-        tail: Math.max(blocks.findLast(Boolean)?.to ?? 0, detached.at(-1)?.to ?? 0),
-        keys: loaded.keys,
-        current: { ...current, separators: attempt },
-        sameBlock: index => loadedIndex.get(nodes[index]!),
-        verify,
-      })
-      if (text !== null)
-        return text
+  const isEmpty = (form: BlockForm) => readForm(form).length === 0
+  /**
+   * Whether a block reads back as itself. It reads the same with and without a part of another block that it needs,
+   * because an edit can remove this part, for example a footnote.
+   */
+  const readsBack = (form: BlockForm, index: number, actual: readonly Node[]): boolean => {
+    const expected = readForm(form)
+    return actual.length === expected.length
+      && actual.every((node, at) => withoutPartners(node).eq(withoutPartners(expected[at]!)))
+      // A typed `[^1]` or `<b>` stays a text, also when another block has a partner for it.
+      && (typeof form === 'number' || countPartners(actual) <= countPartners([nodes[index]!]))
+  }
+  /** The blocks without a form that reads back. They stay as they are. */
+  const unrepaired = new Set<number>()
+  /** The index of the first other block that does not read back as itself. */
+  const findMisread = ({ forms, gaps }: Layout): number | undefined => {
+    const read = childrenOf(parse(writeLayout({ forms, gaps }, source, loaded)))
+    let end = 0
+    for (const [index, form] of forms.entries()) {
+      const { length } = readForm(form)
+      if (!unrepaired.has(index)) {
+        if (!readsBack(form, index, read.slice(end, end + length)))
+          return index
+        end += length
+        continue
+      }
+      // Nobody knows how many blocks this one reads as, so look for the next one that reads back.
+      const next = forms.findIndex((other, at) => at > index && !unrepaired.has(at) && !isEmpty(other))
+      if (next < 0)
+        return undefined
+      const rest = read.length - end
+      end += [length, ...Array.from({ length: rest + 1 }, (_, count) => count)]
+        .find(count => readsBack(forms[next]!, next, read.slice(end + count, end + count + readForm(forms[next]!).length))) ?? length
     }
+    return end < read.length
+      ? nodes.length - 1
+      : undefined
   }
-  const [start] = /^\s*/.exec(source.source)!
-  const [end] = /\s*$/.exec(source.source)!
-  return start + exportEditorDocument(document, serialize).trimStart().replace(/\r?\n/g, endOfLine) + end
+
+  /** The forms of a block after the present one: first without needless escapes, and then with the escapes of a draft. */
+  const formsAfter = (form: BlockForm, index: number): BlockForm[] => {
+    const texts = [
+      (block: Node) => exportBlocks(document, [block], serialize),
+      (block: Node) => writeBlocks(document, [block], serialize),
+    ].flatMap(writeBlock => withEachMarker(nodes[index]!).map(writeBlock))
+    const forms = [...new Set([initial.forms[index]!, ...texts])]
+    return forms.slice(forms.indexOf(form) + 1)
+  }
+  /** Each layout with one change at a misread block or beside it, in the order of the changes above. */
+  const changesAt = (layout: Layout, misread: number): Layout[] => {
+    const lines = (gap: string) => gap.split('\n').length
+    // An empty paragraph reads as nothing, so the block behind it is a neighbor also.
+    const blocks = [
+      layout.forms.findIndex((form, index) => index > misread && !isEmpty(form)),
+      misread,
+      layout.forms.findLastIndex((form, index) => index < misread && !isEmpty(form)),
+    ].filter(index => index >= 0)
+    return [
+      ...[misread, misread - 1]
+        .filter(index => index in separators && lines(layout.gaps[index]!) < lines(separators[index]!))
+        .map(index => ({ ...layout, gaps: layout.gaps.with(index, separators[index]!) })),
+      ...[
+        ...blocks.filter(index => typeof layout.forms[index] === 'string'),
+        ...blocks.filter(index => typeof layout.forms[index] === 'number'),
+      ].flatMap(index => formsAfter(layout.forms[index]!, index)
+        .map(form => ({ ...layout, forms: layout.forms.with(index, form) }))),
+    ]
+  }
+  /** The layout in which a misread block reads back, and the next misread one. */
+  const repair = (layout: Layout, misread: number): { layout: Layout, misread: number | undefined } | undefined => {
+    let changes = changesAt(layout, misread)
+    while (changes.length > 0) {
+      for (const change of changes) {
+        const next = findMisread(change)
+        if (next === undefined || next > misread)
+          return { layout: change, misread: next }
+      }
+      // No change helps alone, so keep the first one and look for another one.
+      changes = changesAt(changes[0]!, misread)
+    }
+    return undefined
+  }
+
+  let layout = initial
+  let misread = findMisread(layout)
+  while (misread !== undefined) {
+    const repaired = repair(layout, misread)
+    // An HTML block with a typed character before it can have no form that reads back, because it has no escapes.
+    if (!repaired)
+      unrepaired.add(misread)
+    layout = repaired?.layout ?? layout
+    misread = repaired
+      ? repaired.misread
+      : findMisread(layout)
+  }
+  // The repair of a later block can make the change of an untouched one needless, for example when a definition is back.
+  untouched.forEach((form, index) => {
+    if (form === undefined || layout.forms[index] === form)
+      return
+    const restored = { ...layout, forms: layout.forms.with(index, form) }
+    if (findMisread(restored) === undefined)
+      layout = restored
+  })
+  return writeLayout(layout, source, loaded)
 }
 
-/** The export of each block, in the form that `preserveSource` takes. */
-function segmentsOf(document: Node, nodes: readonly Node[], serialize: (document: Node) => string): SerializedSegments {
-  const texts = runsOf(nodes).flatMap((run) => {
-    const text = exportBlocks(document, run, serialize)
-    if (run.length === 1)
-      return [text]
-    // The serializer keeps lists in a row apart with another marker, so one list alone can differ.
-    const parts = parser.parse(text).children.map(({ position }) => text.slice(position!.start.offset, position!.end.offset))
-    return parts.length === run.length
-      ? parts
-      : run.map(list => exportBlocks(document, [list], serialize))
+/**
+ * The block of the source that each block of the document still is: the same node, or the next one with the same export.
+ * A block without a known place has no text to keep.
+ */
+function matchBlocks(nodes: readonly Node[], keys: readonly string[], loaded: LoadedSource): (number | undefined)[] {
+  const free = new Set([...loaded.places.keys()].filter(index => loaded.places[index]))
+  const same = nodes.map((node) => {
+    const index = loaded.nodes.indexOf(node)
+    return free.delete(index)
+      ? index
+      : undefined
   })
-  const separators = texts.slice(0, -1).map(separatorAfter)
-  return {
-    full: texts.map((text, index) => text + (separators[index] ?? '')).join(''),
-    texts,
-    keys: nodes.map(node => exportBlocks(document, [node], serialize)),
-    separators,
-    nodes,
+  let last = -1
+  return same.map((index, at) => {
+    const equal = index === undefined
+      ? [...free].filter(other => loaded.keys[other] === keys[at])
+      : [index]
+    const match = equal.find(other => other > last) ?? equal[0]
+    if (match !== undefined) {
+      free.delete(match)
+      last = match
+    }
+    return match
+  })
+}
+
+/** A block in each form of its marker. Markdown reads two lists in a row as one when they have the same marker. */
+function withEachMarker(node: Node): Node[] {
+  const { bullet_list, ordered_list } = node.type.schema.nodes
+  const withAttribute = (attribute: string, values: readonly string[]) => values
+    .map(value => node.type.create({ ...node.attrs, [attribute]: value }, node.content, node.marks))
+  switch (node.type) {
+    case bullet_list:
+      return [node, ...withAttribute('marker', ['-', '*', '+'])]
+    case ordered_list:
+      return [node, ...withAttribute('delimiter', ['.', ')'])]
+    default:
+      return [node]
   }
+}
+
+/** The text of a node that Markdown reads only with a part of another block: a footnote, or the end of a tag. */
+function textWithoutPartner(node: Node): string | undefined {
+  const { footnote_reference, html } = node.type.schema.nodes
+  switch (node.type) {
+    case footnote_reference:
+      return `[^${node.attrs.label}]`
+    case html:
+      return node.attrs.value
+    default:
+      return undefined
+  }
+}
+
+/** The block as Markdown reads it alone. */
+function withoutPartners(node: Node): Node {
+  const text = textWithoutPartner(node)
+  if (text !== undefined)
+    return node.type.schema.text(text, node.marks)
+  return node.isLeaf
+    ? node
+    : node.copy(Fragment.from(childrenOf(node).map(withoutPartners)))
+}
+
+/** How many footnote references and tags in the blocks are more than a text. One node can hold several tags. */
+function countPartners(blocks: readonly Node[]): number {
+  let count = 0
+  for (const block of blocks) {
+    block.descendants((node) => {
+      count += textWithoutPartner(node)?.match(/\[\^|<\/?[a-z]/gi)?.length ?? 0
+    })
+  }
+  return count
 }
 
 function isEmptyParagraph(node: Node): boolean {
@@ -237,7 +497,7 @@ function withoutNewEmptyEnd(blocks: Node[], loaded: readonly Node[]): Node[] {
  */
 function keptGaps(
   source: string,
-  blocks: NonNullable<MarkdownSource['blocks']>,
+  blocks: readonly (SourceBlock | null)[],
   loadedKeys: readonly string[],
   keys: readonly string[],
 ): string[] {
@@ -287,6 +547,7 @@ function keptGaps(
  *   blocks after it would no longer belong to the item.
  * - A typed list item asks for empty lines between its blocks. Only two paragraphs in a
  *   row need one.
+ * - A paragraph can hold a text with empty lines (see `withoutEmptyLines`).
  */
 function withoutEditorForms(node: Node): Node {
   if (node.isTextblock) {
@@ -297,7 +558,7 @@ function withoutEditorForms(node: Node): Node {
       ? node
       : node.copy(Fragment.from(childrenOf(node).slice(0, end)))
   }
-  let children = childrenOf(node).map(withoutEditorForms)
+  let children = childrenOf(node).map(withoutEditorForms).flatMap(withoutEmptyLines)
   if (children.length === 0 || node.type !== node.type.schema.nodes.list_item)
     return node.copy(Fragment.from(children))
   const isParagraph = (child?: Node) => child?.type === node.type.schema.nodes.paragraph
@@ -307,12 +568,73 @@ function withoutEditorForms(node: Node): Node {
   return node.type.create({ ...node.attrs, spread: needsEmptyLine }, children, node.marks)
 }
 
+/** An empty line inside a text. */
+const EMPTY_LINE = /\n[ \t]*(?=\n)/
+
+/**
+ * What Markdown has for a paragraph whose text has empty lines. An HTML block that the editor shows as text gives such a
+ * paragraph, for example a comment. A paragraph of Markdown has no empty line, so the serializer would write `&#xA;`.
+ *
+ * - A text that still is an HTML block stays one.
+ * - Each part of every other text is a paragraph of its own.
+ */
+function withoutEmptyLines(node: Node): Node[] {
+  const { paragraph, html } = node.type.schema.nodes
+  if (node.type !== paragraph || !EMPTY_LINE.test(node.textContent))
+    return [node]
+  const [first, ...others] = childrenOf(node)
+  if (first?.isText && first.marks.length === 0 && others.length === 0 && isHtmlBlock(first.text!))
+    return [node.copy(Fragment.from(html!.create({ value: first.text })))]
+  const parts: Node[][] = [[]]
+  for (const child of childrenOf(node)) {
+    const texts = child.text?.split(EMPTY_LINE) ?? []
+    if (texts.length < 2) {
+      parts.at(-1)!.push(child)
+      continue
+    }
+    texts.forEach((text, index) => {
+      if (index > 0)
+        parts.push([])
+      const line = index > 0
+        ? text.replace(/^\n/, '')
+        : text
+      if (line !== '')
+        parts.at(-1)!.push(node.type.schema.text(line, child.marks))
+    })
+  }
+  return parts.map(part => node.copy(Fragment.from(part)))
+}
+
+/** Whether Markdown reads `text` as one HTML block, and a paragraph after it as another block. */
+function isHtmlBlock(text: string): boolean {
+  const { children } = parser.parse(`${text}\n\nend`)
+  return children.length === 2 && children[0]!.type === 'html' && children[0]!.value === text
+}
+
 function childrenOf(node: Node): Node[] {
   return Array.from({ length: node.childCount }, (_, index) => node.child(index))
 }
 
-/** How the serializer writes an empty paragraph. A literal `<br />` of the user differs in its parent. */
+/** How the serializer writes an empty paragraph. */
 const EMPTY_PARAGRAPH = '<br />'
+
+/** Whether a node is an empty paragraph of the serializer. A `<br />` beside another text is a line break of the user. */
+function isWrittenEmptyParagraph(node: Nodes, parent: Parents | undefined): boolean {
+  if (node.type !== 'html' || node.value !== EMPTY_PARAGRAPH)
+    return false
+  switch (parent?.type) {
+    case 'paragraph':
+    case 'tableCell':
+      return parent.children.length === 1
+    case 'root':
+    case 'blockquote':
+    case 'listItem':
+    case 'footnoteDefinition':
+      return true
+    default:
+      return false
+  }
+}
 
 /** Marks an empty paragraph until its line goes away. No text of a user holds this character. */
 const EMPTY_MARK = '\uFDD0'
@@ -325,17 +647,17 @@ function writePlainBreaks(markdown: string): string {
   if (!markdown.includes('\\\n') && !markdown.includes(EMPTY_PARAGRAPH))
     return markdown
   const edits: { start: number, end: number, text: string }[] = []
-  const visit = (node: Nodes): void => {
+  const visit = (node: Nodes, parent?: Parents): void => {
     const start = node.position?.start.offset
     const end = node.position?.end.offset
     if (start !== undefined && end !== undefined) {
       if (node.type === 'break' && markdown[start] === '\\')
         edits.push({ start, end: start + 1, text: '  ' })
-      else if (node.type === 'html' && node.value === EMPTY_PARAGRAPH)
+      else if (isWrittenEmptyParagraph(node, parent))
         edits.push({ start, end, text: EMPTY_MARK })
     }
     if ('children' in node)
-      node.children.forEach(visit)
+      node.children.forEach(child => visit(child, node))
   }
   visit(parser.parse(markdown))
 

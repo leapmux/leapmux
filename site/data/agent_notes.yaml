@@ -73,8 +73,10 @@ codex:
       text: >-
         While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Codex without its own
         memories. Codex in your own terminal still learns from the sessions in LeapMux. The sandbox of Codex
-        blocks the `leapmux` command while its network is off, so Codex asks you for permission to run it outside the
-        sandbox.
+        blocks the `leapmux` command while its network is off, so Codex asks for permission to run it outside
+        the sandbox. LeapMux itself [allows a plain `leapmux memory`
+        command](/docs/agents/permissions/#answer-an-approval-prompt), except on a Windows machine. You see
+        all other prompts.
 
 antigravity-cli:
   permissions:
@@ -285,7 +287,9 @@ muse-code:
       text: >-
         While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Muse Code without its own
         memory. You can import the notes that it has. The sandbox of Muse Code blocks the `leapmux` command
-        while its network is off, so Muse Code asks you for permission to run it outside the sandbox.
+        while its network is off, so Muse Code asks for permission to run it outside the sandbox. LeapMux
+        itself [allows a plain `leapmux memory` command](/docs/agents/permissions/#answer-an-approval-prompt),
+        except on a Windows machine. You see all other prompts.
 
 command-code:
   permissions:

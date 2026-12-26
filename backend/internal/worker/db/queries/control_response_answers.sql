@@ -8,8 +8,8 @@
 -- read and this INSERT: an agent restart, a context clear, or a provider-side
 -- cancel deletes the request row in between. A provider can also update the
 -- bytes under one claim token. Reserve only the snapshot that the Worker read.
-INSERT INTO control_response_payloads (delivery_id, request_payload, response_content, resolved_content, plan_approval_settings, source_seq, reserved_seq, span_lines, follow_up, follow_up_kind, follow_up_order, non_blocking, agent_session_id, input_id, decision, by_leapmux)
-SELECT sqlc.arg(delivery_id), COALESCE(CAST(sqlc.arg(request_payload) AS BLOB), X''), COALESCE(CAST(sqlc.arg(response_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(resolved_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(plan_approval_settings) AS BLOB), X''), sqlc.arg(source_seq), sqlc.arg(reserved_seq), sqlc.arg(span_lines), sqlc.arg(follow_up), sqlc.arg(follow_up_kind), sqlc.arg(follow_up_order), sqlc.arg(non_blocking), sqlc.arg(agent_session_id), sqlc.arg(input_id), COALESCE(CAST(sqlc.arg(decision) AS BLOB), X''), sqlc.arg(by_leapmux)
+INSERT INTO control_response_payloads (delivery_id, request_payload, response_content, resolved_content, plan_approval_settings, source_seq, reserved_seq, span_lines, follow_up, follow_up_kind, follow_up_order, non_blocking, agent_session_id, input_id, decision, by_leapmux, client_id)
+SELECT sqlc.arg(delivery_id), COALESCE(CAST(sqlc.arg(request_payload) AS BLOB), X''), COALESCE(CAST(sqlc.arg(response_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(resolved_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(plan_approval_settings) AS BLOB), X''), sqlc.arg(source_seq), sqlc.arg(reserved_seq), sqlc.arg(span_lines), sqlc.arg(follow_up), sqlc.arg(follow_up_kind), sqlc.arg(follow_up_order), sqlc.arg(non_blocking), sqlc.arg(agent_session_id), sqlc.arg(input_id), COALESCE(CAST(sqlc.arg(decision) AS BLOB), X''), sqlc.arg(by_leapmux), sqlc.arg(client_id)
 WHERE EXISTS (SELECT 1 FROM control_requests
 WHERE agent_id = sqlc.arg(agent_id) AND request_id = sqlc.arg(request_id) AND claim_token = sqlc.arg(claim_token)
 AND payload = COALESCE(CAST(sqlc.arg(request_payload) AS BLOB), X'')
@@ -19,8 +19,8 @@ AND agent_session_id = sqlc.arg(agent_session_id));
 -- Retain the answer for an in-memory blocking control request. The caller
 -- verifies (agent_id, request_id, claim_token, request_payload, agent_session_id)
 -- against controls while holding lockControlMutation.
-INSERT INTO control_response_payloads (delivery_id, request_payload, response_content, resolved_content, plan_approval_settings, source_seq, reserved_seq, span_lines, follow_up, follow_up_kind, non_blocking, agent_session_id, input_id, decision, by_leapmux)
-VALUES (sqlc.arg(delivery_id), COALESCE(CAST(sqlc.arg(request_payload) AS BLOB), X''), COALESCE(CAST(sqlc.arg(response_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(resolved_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(plan_approval_settings) AS BLOB), X''), sqlc.arg(source_seq), sqlc.arg(reserved_seq), sqlc.arg(span_lines), sqlc.arg(follow_up), sqlc.arg(follow_up_kind), sqlc.arg(non_blocking), sqlc.arg(agent_session_id), sqlc.arg(input_id), COALESCE(CAST(sqlc.arg(decision) AS BLOB), X''), sqlc.arg(by_leapmux));
+INSERT INTO control_response_payloads (delivery_id, request_payload, response_content, resolved_content, plan_approval_settings, source_seq, reserved_seq, span_lines, follow_up, follow_up_kind, non_blocking, agent_session_id, input_id, decision, by_leapmux, client_id)
+VALUES (sqlc.arg(delivery_id), COALESCE(CAST(sqlc.arg(request_payload) AS BLOB), X''), COALESCE(CAST(sqlc.arg(response_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(resolved_content) AS BLOB), X''), COALESCE(CAST(sqlc.arg(plan_approval_settings) AS BLOB), X''), sqlc.arg(source_seq), sqlc.arg(reserved_seq), sqlc.arg(span_lines), sqlc.arg(follow_up), sqlc.arg(follow_up_kind), sqlc.arg(non_blocking), sqlc.arg(agent_session_id), sqlc.arg(input_id), COALESCE(CAST(sqlc.arg(decision) AS BLOB), X''), sqlc.arg(by_leapmux), sqlc.arg(client_id));
 
 -- name: GetControlResponseAnswer :one
 SELECT * FROM control_response_answers

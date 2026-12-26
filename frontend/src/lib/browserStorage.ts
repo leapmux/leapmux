@@ -665,13 +665,13 @@ export const LOCAL_KEY_SPECS = {
   [KEY_WORKSPACE_REPOSITORIES]: {
     match: 'exact',
     scope: 'account',
-    ttlMs: YEAR_MS,
+    ttlMs: 30 * DAY_MS,
     access: 'sync',
   },
   [KEY_COLLAPSED_WORKSPACE_GROUPS]: {
     match: 'exact',
     scope: 'account',
-    ttlMs: YEAR_MS,
+    ttlMs: 30 * DAY_MS,
     access: 'sync',
   },
   [KEY_EXPANDED_WORKSPACES]: {

@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree espacios de trabajo, agrúpelos por repositorio, úselos en varios dispositivos, ancle carpetas y encuentre una pestaña en la barra lateral."
 type: docs
 weight: 1
-source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
+source_blob: 634ce488d036983df149df1070b393c9414ecbef
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo mantener ordenada la barra lateral.
@@ -75,9 +75,9 @@ Para mostrar juntos los espacios de trabajo de cada repositorio, abra el menú *
 
 {{< screenshot src="workspaces-by-repository" alt="La barra lateral con un grupo por cada repositorio y, debajo, los grupos Several repositories y No repository" caption="Cada espacio de trabajo aparece en el grupo de su repositorio." >}}
 
-Las carpetas de las pestañas determinan el grupo de un espacio de trabajo, así que no puede arrastrarlo a otro grupo. Después de los repositorios aparecen otros tres grupos:
+Las carpetas de las pestañas y las [carpetas ancladas](#pin-a-repository-or-a-folder) determinan el grupo de un espacio de trabajo, así que no puede arrastrarlo a otro grupo. Después de los repositorios aparecen otros tres grupos:
 
-- **Several repositories** (varios repositorios) contiene los espacios de trabajo con pestañas en más de un repositorio.
+- **Several repositories** (varios repositorios) contiene los espacios de trabajo con pestañas o carpetas ancladas en más de un repositorio.
 - **No repository** (ningún repositorio) contiene los espacios de trabajo cuyas carpetas no están en Git.
 - **Repository not known** (repositorio desconocido) aparece solo mientras una máquina está sin conexión, y solo si las carpetas de esa máquina nunca se han visto en este navegador.
 
@@ -126,7 +126,7 @@ Si el espacio de trabajo se abre sin una disposición, haga clic en **Retry Load
 
 ### Un espacio de trabajo no tiene título {#a-workspace-has-no-title}
 
-Los títulos se guardan en sus máquinas, y ninguna de ellas está en línea. En su lugar, la fila muestra el repositorio o una pestaña del espacio de trabajo, y usted puede abrirlo de todos modos. Inicie una de sus máquinas para volver a ver los títulos.
+Los títulos se guardan en sus máquinas, y ninguna de ellas está en línea. En lugar del título, la fila indica cuántas pestañas de cada tipo tiene el espacio de trabajo, por ejemplo “2 agents, 1 terminal”, y usted puede abrirlo de todos modos. Inicie una de sus máquinas para volver a ver los títulos.
 
 ### Una ubicación anclada muestra una advertencia {#a-pinned-location-shows-a-warning}
 

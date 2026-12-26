@@ -9,6 +9,7 @@ import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { pluralize } from '~/lib/plural'
 import { keyOfLevel, levelOfKey, levelParts } from './levelKeys'
 import * as styles from './memory.css'
+import { arrivesInArchive } from './memoryShell'
 import { MemoryText } from './MemoryText'
 import { useMemoryView } from './memoryView'
 import { MoveMenu } from './MoveMenu'
@@ -53,7 +54,7 @@ export const MemoryDeleted: Component<{ entries: readonly MemoryEntryView[] }> =
                 <ClippedText text={entry.entry?.title ?? ''} class={styles.cardTitle} focusWhenClipped />
                 <div class={styles.cardActions}>
                   <Show
-                    when={level() && names.isGone(level()!)}
+                    when={level() && (names.isGone(level()!) || arrivesInArchive(entry, level()))}
                     fallback={(
                       <Tooltip text={view.block()}>
                         <button

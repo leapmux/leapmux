@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -29,8 +28,6 @@ func (svc *Service) createAgentRecordForForkUsing(ctx context.Context, queries *
 	// source tab may still be open and holds idx_agents_open_native_owner for it.
 	params.PendingResumeSessionID = ""
 	params.ForkedFromAgentID = source.ID
-	params.RoleID = cmp.Or(params.RoleID, source.RoleID)
-	params.WithoutWorkspaceMemory = params.WithoutWorkspaceMemory || source.WithoutWorkspaceMemory
 	params.Resumed = 1
 	if err := svc.createAgentRecordUsing(ctx, queries, params); err != nil {
 		return fmt.Errorf("create forked agent: %w", err)

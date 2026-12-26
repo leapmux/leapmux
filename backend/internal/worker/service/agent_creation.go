@@ -209,8 +209,8 @@ func (svc *Service) agentFromSettings(r *leapmuxv1.OpenAgentRequest, sender chan
 		AdditionalDirs: dirs.AdditionalDirs,
 		Options:        svc.optionValuesForAgent(&source),
 
-		RoleId:                 cmp.Or(r.RoleId, source.RoleID),
-		WithoutWorkspaceMemory: r.WithoutWorkspaceMemory || source.WithoutWorkspaceMemory,
+		RoleId:                 cmp.Or(r.RoleId, &source.RoleID),
+		WithoutWorkspaceMemory: cmp.Or(r.WithoutWorkspaceMemory, &source.WithoutWorkspaceMemory),
 	}
 }
 
@@ -570,6 +570,9 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			WithoutWorkspaceMemory: r.GetWithoutWorkspaceMemory(),
 		}
 		if forkPrep != nil {
+			// An absent field means the one of the source. A present one counts also when it is empty or false.
+			params.RoleID = *cmp.Or(r.RoleId, &forkPrep.source.RoleID)
+			params.WithoutWorkspaceMemory = *cmp.Or(r.WithoutWorkspaceMemory, &forkPrep.source.WithoutWorkspaceMemory)
 			if err := svc.createAgentRecordForForkUsing(ctx, q, params, forkPrep.source); err != nil {
 				return err
 			}

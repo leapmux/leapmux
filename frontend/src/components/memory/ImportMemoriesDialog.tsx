@@ -218,7 +218,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
   /** Read the list again after an import that stopped, and say what is saved. The rest stays selected. */
   const continueAfter = async (wanted: readonly ImportableMemory[], now: { origin: ImportOrigin, workerId: string | undefined }, err: unknown) => {
     const reason = isUnconfirmed(err)
-      ? `${machineName(now.workerId ?? store.workerId()) || 'The machine'} did not answer.`
+      ? `${machineName(err.workerId)} did not answer.`
       : formatErrorMessage(err)
     const total = wanted.reduce((sum, item) => sum + entriesOf(item), 0)
     try {

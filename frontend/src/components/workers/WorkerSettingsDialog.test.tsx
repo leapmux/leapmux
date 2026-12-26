@@ -53,7 +53,7 @@ describe('WorkerSettingsDialog', () => {
     ready('w2', 2n)
     ready('w1', 1n)
     const { onDeregistered, confirm } = open()
-    await waitFor(() => expect(mockGetAccountStore).toHaveBeenCalledExactlyOnceWith('w2', {}))
+    await waitFor(() => expect(mockGetAccountStore).toHaveBeenCalledExactlyOnceWith('w2', { refresh: true }))
     expect(screen.queryByTestId('removal-only-copy')).not.toBeInTheDocument()
     expect(screen.queryByTestId('removal-unsent-changes')).not.toBeInTheDocument()
     expect(confirm).toBeEnabled()

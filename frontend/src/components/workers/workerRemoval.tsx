@@ -44,7 +44,9 @@ export function createWorkerRemoval(selected: Accessor<string | undefined>): Wor
     setAccepted(false)
     if (!id || !accountStore.source())
       return
-    accountStore.call(source => workerPrivate.getAccountStore(source, {})).then((resp) => {
+    // The Hub tells no machine that another one got its copy, so the last answer of the source can be old. The source
+    // waits for the Hub for at most two seconds.
+    accountStore.call(source => workerPrivate.getAccountStore(source, { refresh: true })).then((resp) => {
       if (workerId() === id && resp.machines.some(machine => machine.workerId === id && machine.onlyCopy))
         setOnlyCopy(true)
     }).catch((err: unknown) => log.debug('nobody could say whether the machine has the only copy', err))

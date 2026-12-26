@@ -567,7 +567,7 @@ A new service or method of the Hub:
 | `backend/internal/hub/auth/delegation_procedures_test.go` | The reason when a tab of a Worker may call the method |
 | `backend/internal/hub/captcha/protected_procedures_test.go` | The reason when a public method needs no captcha |
 | `backend/internal/audit/identity.go` | For a call of a Worker: how the handler checks its owner |
-| `backend/internal/rpcaccess/rpcaccess.go` | `MetadataOnlyLogging`, when a request or an answer can hold private text. No test finds a missing entry. |
+| `backend/internal/rpcaccess/rpcaccess.go` | `MetadataOnlyLogging`, when a request or an answer can hold private text. A test finds a missing entry only for the calls of the shared memory and of the workspace titles. |
 | `frontend/src/api/clients.ts` | The client, when the app calls the service |
 
 A new scope:

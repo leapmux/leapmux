@@ -3,7 +3,7 @@ title: "Mémoire partagée et rôles"
 description: "Donnez une même mémoire aux agents de tous les fournisseurs : enregistrez des faits, contrôlez les ajouts des agents, attribuez des rôles et importez vos notes."
 type: docs
 weight: 5
-source_blob: 235435d34988acf41f55648d196cbd0a75d7a4e2
+source_blob: df5b25b065d402a5876950c7833114af622b6652
 ---
 
 La mémoire partagée contient des faits et des instructions que tous les agents lisent dans LeapMux, quel que soit leur fournisseur. Cette page explique comment l’activer, comment gérer ses entrées et où LeapMux les conserve.
@@ -70,7 +70,7 @@ La question apparaît dans la [liste des onglets qui ont besoin de vous](/docs/w
 
 - **Allow** enregistre l’entrée et la confirme.
 - **Allow for This Workspace Only**, dans le menu à côté de **Allow**, enregistre le texte comme entrée de cet espace de travail. Lorsque l’agent souhaite modifier une entrée existante, celle-ci reste telle quelle pour tous les agents en dehors de cet espace de travail. Un message vous indique que l’ancienne entrée est conservée, et son bouton **Undo** supprime la nouvelle.
-- **Edit Before Allowing…**, dans le même menu, vous permet de modifier d’abord le texte ou la portée.
+- **Edit Before Allowing…**, dans le même menu, vous permet de modifier d’abord le texte. Pour enregistrer l’entrée dans une autre portée, répondez plutôt avec la commande `leapmux memory approve <change> --level <level>`. La commande `leapmux memory requests` répertorie les modifications qui attendent votre réponse.
 - **Deny** n’enregistre rien. Pour expliquer votre refus à l’agent, cliquez sur la question elle-même et saisissez la raison dans la boîte de dialogue.
 
 ## Attribuer un rôle à un agent {#give-an-agent-a-role}
@@ -83,7 +83,7 @@ Un rôle est un type de mission que vous définissez une seule fois, comme « R
 
 Le lanceur reprend les choix définis dans le rôle. Pour attribuer un autre rôle à un agent en cours d’exécution, faites un clic droit sur son onglet, et choisissez **Role**. L’agent reçoit les nouvelles instructions avec le prochain message qui lui parvient, mais il conserve son programme et son modèle.
 
-Un rôle fonctionne aussi lorsque la mémoire partagée est désactivée. Ses agents reçoivent alors les instructions, mais pas les entrées.
+Un rôle fonctionne aussi lorsque la mémoire partagée est désactivée. Ses agents reçoivent alors les instructions, mais pas les entrées. Avec une commande, tout agent peut encore lire tous les rôles et leurs instructions, mais rien d’autre dans la mémoire.
 
 Pour obtenir un avis indépendant, vous pouvez aussi [démarrer un nouvel agent sans la mémoire de l’espace de travail](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab).
 
@@ -127,7 +127,7 @@ LeapMux supprime une entrée lorsque la branche par défaut contient son texte. 
 Chacune de vos machines conserve la totalité de la mémoire partagée et les titres de tous vos espaces de travail, en clair, dans le fichier `worker.db` de son Worker. Le Hub se contente de transmettre les modifications d’une machine aux autres, sous une forme qu’il ne peut pas lire. La page [Modèle de confiance](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) indique l’étendue de cette protection.
 
 - **Une machine doit être en ligne.** Sinon, l’application affiche les derniers titres et les dernières entrées qu’elle connaît, et vous ne pouvez pas les modifier.
-- **Une nouvelle machine** obtient sa copie auprès d’une autre machine en ligne. En attendant, elle peut seulement enregistrer de nouvelles entrées.
+- **Une nouvelle machine** obtient sa copie auprès d’une autre machine en ligne. En attendant, elle ne peut enregistrer que de nouvelles entrées et les titres des nouveaux espaces de travail. Si vos autres machines n’existent plus, [supprimez-les](/docs/machines/workers/#remove-a-machine). La nouvelle machine continue alors avec ce dont elle dispose.
 - **Une machine qui était hors ligne** reçoit les modifications à son retour. Après une absence de plus de {{< duration account-store-retention >}}, elle reçoit une copie complète.
 - **Une machine que vous supprimez** conserve sa copie sur son disque et ne reçoit plus aucune modification. S’il s’agissait de votre seule machine, vous perdez la mémoire et les titres, sauf si vous [enregistrez de nouveau cette même machine](/docs/self-hosting/managing-workers/#remove-a-worker).
 
@@ -143,7 +143,7 @@ Une seconde machine constitue une sauvegarde de l’ensemble. Si vous n’avez q
 ## Limites propres à certains agents {#limits-of-single-agents}
 
 - **Command Code** reçoit la mémoire, mais il ne peut enregistrer une entrée qu’avec **Bypass permissions**. Dans son autre mode, il refuse toute commande qui nécessite une autorisation.
-- **Codex et Muse Code** doivent exécuter `leapmux` en dehors de leur sandbox lorsque le réseau de celle-ci est désactivé. Ils vous demandent votre accord pour cela.
+- **Codex et Muse Code** doivent exécuter `leapmux` en dehors de leur sandbox lorsque le réseau de celle-ci est désactivé : ils demandent donc l’autorisation de le faire. LeapMux [autorise lui-même les commandes `leapmux memory` simples](/docs/agents/permissions/#answer-an-approval-prompt), sauf sur une machine Windows. Vous voyez toutes les autres demandes.
 - **Les sous-agents d’un programme** ne reçoivent pas la mémoire automatiquement, sauf dans Codex, Antigravity CLI et DeepSeek Harness. Ils peuvent la lire avec `leapmux memory list`.
 
 ## Utiliser la ligne de commande {#use-the-command-line}
@@ -165,7 +165,7 @@ LeapMux identifie un dépôt par son dépôt distant (remote). Lorsque vous chan
 
 ### Une entrée affiche « Not sent yet » {#an-entry-shows-not-sent-yet}
 
-Cette machine ne parvient pas à joindre le Hub : aucune autre machine ni aucun agent n’a donc encore reçu l’entrée. LeapMux l’envoie lorsque la connexion est rétablie.
+Cette machine ne parvient pas à joindre le Hub, ou elle attend encore qu’une autre machine lui envoie une copie de la mémoire. Aucune autre machine ni aucun agent n’a donc encore reçu l’entrée. LeapMux envoie l’entrée lorsque la connexion est rétablie ou que la copie est arrivée.
 
 ## Pages associées {#related}
 

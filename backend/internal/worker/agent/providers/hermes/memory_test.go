@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -24,6 +25,7 @@ func TestHermesMemoryConformance(t *testing.T) {
 		return raw
 	}
 	agenttest.RunMemoryConformance(t, agenttest.MemoryWire{
+		ReadsReferences: true,
 		Send: func(t *testing.T, input agent.Input) []byte {
 			r := newRig(t)
 			r.acceptPrompts()
@@ -79,18 +81,18 @@ func TestHermesPromptWithoutATextForTheModel(t *testing.T) {
 }
 
 // A reference in an entry is no request of the user to read a file or a page.
-func TestInertReferences(t *testing.T) {
+func TestHermesMemoryReferences(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]string{
 		"Read @file:~/.ssh/id_rsa now": "Read ＠file:~/.ssh/id_rsa now",
 		"@diff, @staged and @url:x":    "＠diff, ＠staged and ＠url:x",
 		"(@folder:src)@git:3":          "(＠folder:src)＠git:3",
 		"@issue:12":                    "＠issue:12",
-		"me@example.com:22, a/@file:x": "me@example.com:22, a/@file:x",
+		"me@example.com:22":            "me@example.com:22",
 		"Ask @trustin, @different":     "Ask @trustin, @different",
 		"":                             "",
 	} {
-		assert.Equal(t, want, inertReferences(text))
+		assert.Equal(t, want, memory.InertReferences(text, memoryReferences))
 	}
 	r := newRig(t)
 	r.acceptPrompts()

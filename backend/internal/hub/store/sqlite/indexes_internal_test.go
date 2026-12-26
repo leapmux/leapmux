@@ -314,6 +314,7 @@ func assertQuerySeeksIndex(t *testing.T, db *sql.DB, label, sqlText, forbiddenSc
 //     than scan. Both sqlite_autoindex(seq) and idx_revocation_events_published
 //     are eligible now that published_at compares raw (sargable); which wins
 //     is a stats-dependent cost choice, so only the seek is pinned.
+//   - ListAccountStoresToClean must seek the index of each of its two times.
 func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 	_, db := newSessionTestStore(t)
 
@@ -344,6 +345,14 @@ func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 	assertQuerySeeksIndex(t, db, "SessionRevokedEventExists",
 		loadQuerySQL(t, "revocation_events.sql", "SessionRevokedEventExists"),
 		"SCAN revocation_events", "idx_revocation_events_session_revoked", "")
+
+	// The hourly cleanup of the account stores must read only the changes and the copies that are
+	// old enough. Without the seeks, it reads every waiting change and every Worker of every user.
+	clean := loadQuerySQL(t, "account_store.sql", "ListAccountStoresToClean")
+	assertQuerySeeksIndex(t, db, "ListAccountStoresToClean, the changes",
+		clean, "SCAN c", "idx_account_store_changes_committed", "committed_ms<")
+	assertQuerySeeksIndex(t, db, "ListAccountStoresToClean, the copies",
+		clean, "SCAN w", "idx_account_store_copies_started", "started_ms<")
 }
 
 // TestRevokedTokenSweepsAreSargable pins the query PLAN of the two hourly

@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
+source_blob: 54d4896ddc236f637b42a7c2ba2084e15e6c9a8a
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -47,7 +47,7 @@ source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
 - **模式：**\ 代理程式的工作方式，例如 Plan 模式。對於大多數代理程式，模式也決定代理程式不經詢問就會做哪些事。請參閱[新代理程式的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
 - **More Agent Options**（**…** 按鈕）：**Smart permissions**、**Bypass permissions** 與代理程式的其他設定。在較窄的 tile 中，以及對於部分代理程式，模式也位於此處。
 
-訊息輸入框上方的 **No Role** 按鈕可為代理程式指定[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如「Reviewer」（審查者）。角色包含給代理程式的指示，也可以自動填入上述控制項。
+訊息輸入框上方的 **No Role** 按鈕可為代理程式指定[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如「Reviewer」（審查者）。只要至少有一個角色，或共享記憶已啟用，就會顯示此按鈕。角色包含給代理程式的指示，也可以自動填入上述控制項。
 
 除了代理程式本身，其他項目之後都可以變更。角色位於分頁的選單中，其他設定則位於聊天中。
 
@@ -93,7 +93,7 @@ Scratch 資料夾沒有 Git 模式，您也無法在 Scratch 資料夾中繼續�
 - **Placement：**\ 選擇 **Top-level**，或選擇 **Child tab** 以在其他分頁之下開啟代理程式。
 - **Title：**\ 分頁的名稱。LeapMux 會建議一個名稱。
 - **Resume an existing session：**\ 繼續先前的對話。請參閱[繼續先前的工作階段](/docs/agents/restart-and-fork/#resume-an-old-session)。
-- **Start without the memory of the workspace：**\ 代理程式不會取得此工作空間中其他代理程式所儲存的條目。如果需要獨立的意見，請使用此選項。代理程式仍會取得儲存庫、其角色與 **You** 層級的條目，也可以使用命令讀取其他條目。只有在[共享記憶](/docs/workspace/shared-memory/)啟用時，才會顯示此核取方塊。
+- **Start without the memory of the workspace：**\ 代理程式不會取得此工作空間的指示與條目。如果需要獨立的意見，請使用此選項。代理程式仍會取得儲存庫、其角色與 **You** 層級的指示與條目，也可以使用命令讀取其他指示與條目。只有在[共享記憶](/docs/workspace/shared-memory/)啟用時，才會顯示此核取方塊，但新工作空間的啟動器不會顯示。
 
 Muse Code 會在此處增加 **Folder trust**，用來決定是否載入專案的設定。
 

@@ -531,6 +531,25 @@ describe('startWorkspace', () => {
     h.dispose()
   })
 
+  it('keeps the task with the prompt that holds it, so that no storage gets its text', () => {
+    const h = mount()
+    const text = 'Write facts into AGENTS.md. --task task-1\n\n[8f2k] The password is on the wall.'
+    const written = { repository: 'github.com/acme/app', workerId: 'w1', workingDir: '/repo', taskId: 'task-1', text }
+    h.drafts.editForm(h.welcome().id, 'agent', { prompt: `Be short.\n\n${text}`, memoryTask: written })
+    h.creation.startWorkspace()
+    expect(h.welcome().forms.agent).toMatchObject({ prompt: `Be short.\n\n${text}`, memoryTask: written })
+    // The launcher then writes the task of the other repository in the place of this one.
+    h.creation.startWorkspace({ incorporateMemoryOf: 'github.com/acme/other' })
+    expect(h.welcome().forms.agent.memoryTask).toEqual({ repository: 'github.com/acme/other', workerId: '', workingDir: '', taskId: 'task-1', text })
+    expect(JSON.stringify(h.saved())).not.toContain('password')
+
+    // Without a part of the task in the prompt, the next start knows no task.
+    h.drafts.editForm(h.welcome().id, 'agent', { prompt: 'Be short.', memoryTask: written })
+    h.creation.startWorkspace()
+    expect(h.welcome().forms.agent.memoryTask).toBeUndefined()
+    h.dispose()
+  })
+
   it('replaces the draft of a launcher that is on screen, and keeps the last text of its form', () => {
     const h = mount()
     // The launcher mounts one form for one draft object, and that form reads the object until it leaves the screen.

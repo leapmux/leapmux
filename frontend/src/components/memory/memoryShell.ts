@@ -6,7 +6,9 @@
  */
 
 import type { LevelKey } from './levelKeys'
+import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
 import { createSignal, onCleanup } from 'solid-js'
+import { keyOfLevel, levelParts } from './levelKeys'
 
 export interface MemoryShell {
   /** The workspaces of the account that are not archived, with their titles. Reactive. */
@@ -33,6 +35,20 @@ export function provideMemoryShell(next: MemoryShell): void {
   onCleanup(() => setShell(prev => prev === next
     ? undefined
     : prev))
+}
+
+export const ARCHIVED_TARGET = 'This workspace is archived.'
+
+/**
+ * Whether an entry would get a place in an archived workspace on `level`. A machine does not know the archive, so the app
+ * looks before the call, as it does for a rename. An entry that stands there already can change.
+ */
+export function arrivesInArchive(entry: MemoryEntryView | undefined, level: LevelKey | undefined): boolean {
+  const current = shell()
+  if (!level || !current?.workspacesLoaded() || (entry && !entry.deleted && keyOfLevel(entry.entry?.level) === level))
+    return false
+  const { kind, id } = levelParts(level)
+  return kind === 'workspace' && current.workspaceTitle(id) !== undefined && !current.activeWorkspaces().some(workspace => workspace.id === id)
 }
 
 /** An agent whose memory the view shows. */

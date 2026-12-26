@@ -57,11 +57,13 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 			inv := newShellInvocation(t, tc.args...)
 			s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), cancel: func() {}, located: newLocatedTabCache()}
 			t.Cleanup(s.Close)
+			opened := len(harness.openedWorkers())
 			wsID, tileID, err := resolveShellPlacement(s, inv, "worker-B")
 			require.NoError(t, err)
 			assert.Empty(t, tileID)
 			assert.Equal(t, tc.want, harness.titles.title(wsID))
-			assert.Equal(t, "worker-B", harness.openedWorkers()[len(harness.openedWorkers())-1], "the Worker of the shell saves the title")
+			// A slow answer gives the turn to the next machine after a second, so only the first question is certain.
+			assert.Equal(t, "worker-B", harness.openedWorkers()[opened], "the command asks the Worker of the shell first")
 
 			again, _, err := resolveShellPlacement(s, inv, "")
 			require.NoError(t, err)

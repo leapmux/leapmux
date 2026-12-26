@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre uma aba na barra lateral, agrupe os workspaces por repositório, fixe pastas e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
+source_blob: 634ce488d036983df149df1070b393c9414ecbef
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Esta página mostra como criar um workspace, como encontrar uma aba nele e como manter a barra lateral em ordem.
@@ -75,9 +75,9 @@ Para ver juntos os workspaces de cada repositório, abra o menu **`⋯`** ao lad
 
 {{< screenshot src="workspaces-by-repository" alt="Barra lateral com um grupo para cada repositório e, abaixo deles, os grupos Several repositories e No repository" caption="Cada workspace aparece no grupo do repositório dele." >}}
 
-O grupo de um workspace depende das pastas das abas dele; por isso, não é possível arrastá-lo para outro grupo. Depois dos repositórios, aparecem mais três grupos:
+O grupo de um workspace depende das pastas das abas e das [pastas fixadas](#pin-a-repository-or-a-folder) dele; por isso, não é possível arrastá-lo para outro grupo. Depois dos repositórios, aparecem mais três grupos:
 
-- **Several repositories** (vários repositórios) contém os workspaces com abas em mais de um repositório.
+- **Several repositories** (vários repositórios) contém os workspaces com abas ou pastas fixadas em mais de um repositório.
 - **No repository** (nenhum repositório) contém os workspaces cujas pastas não estão no Git.
 - **Repository not known** (repositório desconhecido) aparece somente enquanto uma máquina está offline, e somente quando este navegador nunca viu as pastas dela.
 
@@ -126,7 +126,7 @@ Se o workspace for aberto sem um layout, clique em **Retry Load**.
 
 ### Um workspace não tem título {#a-workspace-has-no-title}
 
-Os títulos ficam nas suas máquinas, e nenhuma delas está online. Nesse caso, a linha mostra, no lugar do título, o repositório ou uma aba do workspace, e você ainda pode abrir o workspace. Para ver os títulos novamente, inicie uma das suas máquinas.
+Os títulos ficam nas suas máquinas, e nenhuma delas está online. Nesse caso, a linha mostra, no lugar do título, quantas abas de cada tipo o workspace tem, como “2 agents, 1 terminal”, e você ainda pode abrir o workspace. Para ver os títulos novamente, inicie uma das suas máquinas.
 
 ### Um local fixado mostra um aviso {#a-pinned-location-shows-a-warning}
 

@@ -15,6 +15,8 @@ message MemoryLevel {
   oneof level {
     google.protobuf.Empty user = 1;
     string repository_key = 2;
+    // Empty only in a request of an agent to its own Worker: the workspace of this agent. The
+    // Worker fills it in, also while the Hub is away.
     string workspace_id = 3;
     string role_id = 4;
     // Only in a request to a Worker. The Worker replaces it by the key.
@@ -218,6 +220,7 @@ message MemoryEntryView {
   uint32 running_readers = 10; // Running agents of this Worker that have the entry.
   bool waiting = 11; // A new entry that did not reach the Hub yet. Its revision is 0.
   string change_id = 12; // The change that made this version.
+  string replaces_change_id = 13; // The version before this one, to which an undo returns. Empty for the first one.
 }
 
 message MemoryInstructionsView {
@@ -265,6 +268,11 @@ message ListMemoryResponse {
   // With include_deleted: the deleted workspaces and roles of the listed entries. A workspace that
   // never had a title is absent.
   repeated MemoryGoneLevel gone_levels = 7;
+  // Each level of the request, in its order, with the ID that this machine found: the main key of a
+  // repository in place of its path, and the workspace of the calling agent. A repository without a
+  // key keeps its path. The answer also has the instructions of linked repositories, so only this
+  // field says which ones belong to the level itself.
+  repeated MemoryLevel levels = 8;
 }
 
 // A deleted workspace or role. An entry of it can only return to another level.
@@ -289,13 +297,15 @@ message ExportMemoryResponse {
 }
 
 message GetMemoryEntryRequest {
-  string entry_id = 1;
+  string entry_id = 1; // Or a prefix of at least 4 characters. An agent can read each entry with it.
   bool history = 2;
 }
 
 message GetMemoryEntryResponse {
   MemoryEntryView entry = 1;
   repeated MemoryEntryView history = 2; // The newest first.
+  // The entries whose ID starts with the prefix, when they are several. The other fields are then absent.
+  repeated MemoryEntryView matches = 3;
 }
 
 message ChangeMemoryEntriesRequest {

@@ -15,7 +15,7 @@ import { approvePlanDecision, permissionDecision } from '~/components/chat/contr
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useAgentOperations } from '~/components/shell/useAgentOperations'
 import { ControlDecisionSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlGroupResponseSchema, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
@@ -1861,6 +1861,29 @@ describe('useAgentOperations', () => {
       })
     })
 
+    // The state alone does not say whose answer it is: the Worker completes the request with the
+    // answer of the other device, which can be a denial.
+    it.each([
+      [ControlResponseState.COMPLETED, 'answered-before', 0],
+      // The other answer can still fail, and the reader can then answer.
+      [ControlResponseState.PENDING, 'failed', 1],
+      [ControlResponseState.UNCERTAIN, 'failed', 1],
+    ] as const)('does not take the answer of somebody else in the state %s for its own', async (state, result, open) => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const pending = request('r1', 'claim')
+          controlStore.addRequest('a1', pending)
+          vi.mocked(workerAgent.answerControl).mockResolvedValueOnce(create(AnswerControlResponseSchema, { state, answeredBefore: true }))
+          await expect(ops.handleControlAnswer(pending, allow)).resolves.toBe(result)
+          expect(controlStore.getRequests('a1')).toHaveLength(open)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
     // The agent can replace a request with another instance under the same id while
     // the reader answers it. The Worker then reports the answered instance canceled with
     // no error, so the answer fails nothing: its card goes, and the replacement's card
@@ -2048,6 +2071,26 @@ describe('useAgentOperations', () => {
               ],
             }),
           )
+          expect(controlStore.getRequests('a1')).toEqual([])
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('removes a group that somebody else answered, and does not take the answer for its own', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const questions = [pendingQuestion('q1', 'tok-1'), pendingQuestion('q2', 'tok-2')]
+          for (const question of questions)
+            controlStore.addRequest('a1', question)
+          vi.mocked(workerAgent.answerControlGroup).mockResolvedValueOnce(create(AnswerControlGroupResponseSchema, {
+            state: ControlResponseState.COMPLETED,
+            answeredBefore: true,
+          }))
+          await expect(ops.handleControlAnswerGroup(questions.map(request => ({ request, decision })))).resolves.toBe('answered-before')
           expect(controlStore.getRequests('a1')).toEqual([])
         }
         finally {

@@ -73,7 +73,7 @@ A question appears in the [list of the tabs that need you](/docs/workspace/atten
 
 - **Allow** saves the entry and confirms it.
 - **Allow for This Workspace Only**, in the menu beside **Allow**, saves the text as an entry of this workspace. When the agent wants to change an entry, that entry stays as it is for every agent outside this workspace. A message tells you that the old entry stays, and its **Undo** button deletes the new one.
-- **Edit Before Allowing…**, in the same menu, lets you change the text or the level first.
+- **Edit Before Allowing…**, in the same menu, lets you change the text first. To save the entry on another level, answer with `leapmux memory approve <change> --level <level>` instead. The command `leapmux memory requests` lists the changes that wait for you.
 - **Deny** saves nothing. To tell the agent why, click the question itself, and write the reason in the dialog.
 
 ## Give an agent a role
@@ -86,7 +86,7 @@ A role is a job that you define once, such as "Reviewer". It can select the prog
 
 The launcher fills in the choices of the role. To give another role to a running agent, right-click its tab, and choose **Role**. The agent gets the new instructions with its next input, but it keeps its program and its model.
 
-A role works also while the shared memory is off. Its agents then get the instructions, but not the entries.
+A role works also while the shared memory is off. Its agents then get the instructions, but not the entries. With a command, every agent can then still read all roles and their instructions, but nothing else of the memory.
 
 A new agent can also [start without the memory of the workspace](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab), for an independent opinion.
 
@@ -130,7 +130,7 @@ LeapMux deletes an entry when the default branch holds its text. When an agent, 
 Each of your machines keeps the complete shared memory and the titles of all your workspaces, as readable text in the file `worker.db` of its Worker. The Hub only passes changes from one machine to the others, in a form that it cannot read. [Trust Model](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) says what this protects.
 
 - **One machine must be online.** Otherwise, the app shows the last titles and entries that it knows, and you cannot change them.
-- **A new machine** gets its copy from another one that is online. Until then, it can only save new entries.
+- **A new machine** gets its copy from another one that is online. Until then, it can save only new entries and the titles of new workspaces. If your other machines do not exist any more, [remove them](/docs/machines/workers/#remove-a-machine). The new machine then continues with what it has.
 - **A machine that was offline** gets the changes when it is back. After more than {{< duration account-store-retention >}}, it gets a complete copy.
 - **A machine that you remove** keeps its copy on its disk and gets no more changes. If it was your only machine, you lose the memory and the titles, unless you [register the same machine again](/docs/self-hosting/managing-workers/#remove-a-worker).
 
@@ -146,7 +146,7 @@ A second machine is a backup of everything. If you have only one, do one of thes
 ## Limits of single agents
 
 - **Command Code** gets the memory, but it can save an entry only with **Bypass permissions**. In its other mode, it refuses each command that needs a permission.
-- **Codex and Muse Code** must run `leapmux` outside their sandbox while its network is off. They ask you for this.
+- **Codex and Muse Code** must run `leapmux` outside their sandbox while its network is off, so they ask for permission. LeapMux itself [allows a plain `leapmux memory` command](/docs/agents/permissions/#answer-an-approval-prompt), except on a Windows machine. You see all other prompts.
 - **The subagents of a program** get no memory by themselves, except in Codex, Antigravity CLI, and DeepSeek Harness. They can read it with `leapmux memory list`.
 
 ## Use the command line
@@ -168,7 +168,7 @@ LeapMux recognizes a repository by its remote. When you change the remote of a c
 
 ### An entry shows "Not sent yet"
 
-This machine does not reach the Hub, so no other machine and no agent has the entry yet. LeapMux sends it when the connection is back.
+This machine does not reach the Hub, or it still waits for its copy of the memory from another machine. Therefore, no other machine and no agent has the entry yet. LeapMux sends the entry when the connection is back, or when the copy has arrived.
 
 ## Related
 

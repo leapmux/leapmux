@@ -12,13 +12,14 @@ import (
 	"github.com/coder/quartz"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/worker/repoidentity"
 )
 
-// tabFolder is what a Worker says about the folder of a tab.
+// tabFolder is what a Worker says about the folder of a tab or of a pin.
 type tabFolder struct {
 	// repository identifies the repository. It is empty for a folder outside of Git.
 	repository string
@@ -54,12 +55,18 @@ const (
 type groupedWorkspaceRow struct {
 	Group string `json:"group" table:"REPOSITORY"`
 	workspaceRow
-	// Repositories has the whole name of each repository that a tab of the workspace works in.
+	// Repositories has the whole name of each repository that a tab or a pin of the workspace is in.
 	Repositories []string `json:"repositories"`
 }
 
+// workerFolders has what a command asks one Worker about: the tabs and the pins that stand there.
+type workerFolders struct {
+	tabs   []*leapmuxv1.TabIdent
+	pinIDs []string
+}
+
 // workspacesByRepository gives each workspace its group, and puts the rows in the order of the groups.
-// It keeps the order of the rows inside of each group.
+// It keeps the order of the rows inside of each group. As in the sidebar, each tab and each pin counts.
 func (s *session) workspacesByRepository(rows []workspaceRow) ([]groupedWorkspaceRow, []workerWarning, int, error) {
 	if len(rows) == 0 {
 		return []groupedWorkspaceRow{}, nil, 0, nil
@@ -72,19 +79,37 @@ func (s *session) workspacesByRepository(rows []workspaceRow) ([]groupedWorkspac
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	// Only the layout has the pins.
+	layout, err := fetchLayoutSnapshot(s.ctx, s.c, ids)
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	plan, err := planWorkers(s)
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	// A Worker without a tab in the list has nothing to say about it.
-	byWorker := map[string][]*leapmuxv1.TabIdent{}
+	// A Worker without a tab and without a pin in the list has nothing to say about it.
+	byWorker := map[string]*workerFolders{}
+	ofWorker := func(workerID string) *workerFolders {
+		if byWorker[workerID] == nil {
+			byWorker[workerID] = &workerFolders{}
+		}
+		return byWorker[workerID]
+	}
 	for _, tab := range tabs {
-		byWorker[tab.GetWorkerId()] = append(byWorker[tab.GetWorkerId()], tab.GetTab())
+		worker := ofWorker(tab.GetWorkerId())
+		worker.tabs = append(worker.tabs, tab.GetTab())
+	}
+	for _, workspace := range layout.GetWorkspaces() {
+		for _, pin := range workspace.GetPins() {
+			worker := ofWorker(pin.GetWorkerId())
+			worker.pinIDs = append(worker.pinIDs, pin.GetPinId())
+		}
 	}
 	plan.workerIDs = slices.DeleteFunc(plan.workerIDs, func(id string) bool { return byWorker[id] == nil })
 	plan.offlineWarn = slices.DeleteFunc(plan.offlineWarn, func(w workerWarning) bool { return byWorker[w.WorkerID] == nil })
 	answers, warnings, err := collectAnswers(plan, askWorkers(s.ctx, s.c, plan.workerIDs, func(ctx context.Context, workerID string, w workerCall) (map[string]tabFolder, error) {
-		return tabFoldersOfWorker(ctx, w, workerID, byWorker[workerID])
+		return foldersOfWorker(ctx, w, workerID, byWorker[workerID])
 	}))
 	if err != nil {
 		return nil, nil, 0, err
@@ -97,20 +122,28 @@ func (s *session) workspacesByRepository(rows []workspaceRow) ([]groupedWorkspac
 	for _, id := range ids {
 		ofWorkspace[id] = &workspaceFolders{}
 	}
-	for _, tab := range tabs {
-		if workspace := ofWorkspace[tab.GetWorkspaceId()]; workspace != nil {
-			folder, known := folders[tab.GetTab().GetTabId()]
+	add := func(workspaceID, id string) {
+		if workspace := ofWorkspace[workspaceID]; workspace != nil {
+			folder, known := folders[id]
 			workspace.add(folder, known)
+		}
+	}
+	for _, tab := range tabs {
+		add(tab.GetWorkspaceId(), tab.GetTab().GetTabId())
+	}
+	for _, workspace := range layout.GetWorkspaces() {
+		for _, pin := range workspace.GetPins() {
+			add(workspace.GetWorkspaceId(), pin.GetPinId())
 		}
 	}
 	return groupRowsByRepository(rows, ofWorkspace, s.linkedRepositories()), warnings, len(answers), nil
 }
 
-// tabFoldersOfWorker reads the folder of each tab at its Worker. A tab that the Worker does not know any
-// more has no folder in the answer.
-func tabFoldersOfWorker(ctx context.Context, w workerCall, workerID string, tabs []*leapmuxv1.TabIdent) (map[string]tabFolder, error) {
+// foldersOfWorker reads the folder of each tab and of each pin at its Worker, by the ID of the tab or of
+// the pin. A tab that the Worker does not know any more has no folder in the answer.
+func foldersOfWorker(ctx context.Context, w workerCall, workerID string, asked *workerFolders) (map[string]tabFolder, error) {
 	var agentIDs, terminalIDs, otherIDs []string
-	for _, tab := range tabs {
+	for _, tab := range asked.tabs {
 		switch tab.GetTabType() {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
 			agentIDs = append(agentIDs, tab.GetTabId())
@@ -139,14 +172,17 @@ func tabFoldersOfWorker(ctx context.Context, w workerCall, workerID string, tabs
 			folders[terminal.GetTerminalId()] = folderOfStatus(workerID, terminal.GetGitStatus())
 		}
 	}
-	maps.Copy(folders, otherTabFolders(ctx, w, workerID, otherIDs))
+	dirs := dirsOfOtherTabs(ctx, w, workerID, otherIDs)
+	maps.Copy(dirs, dirsOfPins(ctx, w, workerID, asked.pinIDs))
+	maps.Copy(folders, foldersOfDirs(ctx, w, workerID, dirs))
 	return folders, nil
 }
 
-// otherTabFolders reads the folders of the files, the browsers, and the other tabs without a Git state
-// of their own. One that fails is left out, because its workspace mostly has an agent in the same folder.
-func otherTabFolders(ctx context.Context, w workerCall, workerID string, tabIDs []string) map[string]tabFolder {
-	dirs := make([]*string, len(tabIDs))
+// dirsOfOtherTabs reads the directories of the files, the browsers, and the other tabs without a Git
+// state of their own. One that fails is left out, because its workspace mostly has an agent in the same
+// folder.
+func dirsOfOtherTabs(ctx context.Context, w workerCall, workerID string, tabIDs []string) map[string]string {
+	read := make([]*string, len(tabIDs))
 	var g errgroup.Group
 	g.SetLimit(detailFanoutLimit)
 	for i, id := range tabIDs {
@@ -156,35 +192,73 @@ func otherTabFolders(ctx context.Context, w workerCall, workerID string, tabIDs 
 				slog.Debug("cannot read the folder of a tab", "worker_id", workerID, "tab_id", id, "error", err)
 				return nil
 			}
-			dirs[i] = new(resp.GetPayload().GetWorkingDir())
+			read[i] = new(resp.GetPayload().GetWorkingDir())
 			return nil
 		})
 	}
 	_ = g.Wait()
+	dirs := map[string]string{}
+	for i, dir := range read {
+		if dir != nil {
+			dirs[tabIDs[i]] = *dir
+		}
+	}
+	return dirs
+}
+
+// dirsOfPins reads the directories of the pins. One that is not as the user saved it is left out, because
+// nobody knows then which repository the pin means.
+func dirsOfPins(ctx context.Context, w workerCall, workerID string, pinIDs []string) map[string]string {
+	dirs := map[string]string{}
+	for batch := range slices.Chunk(pinIDs, contracts.MaxArtifactBatch) {
+		var resp leapmuxv1.ResolveCheckoutPinsResponse
+		if err := w.Call(ctx, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, &leapmuxv1.ResolveCheckoutPinsRequest{PinIds: batch}, &resp); err != nil {
+			slog.Debug("cannot read the folders of the pins", "worker_id", workerID, "error", err)
+			continue
+		}
+		for _, location := range resp.GetLocations() {
+			if location.GetState() == leapmuxv1.CheckoutPinState_CHECKOUT_PIN_STATE_READY && location.GetPath() != "" {
+				dirs[location.GetPinId()] = location.GetPath()
+			}
+		}
+	}
+	return dirs
+}
+
+// foldersOfDirs reads the repository of each directory. One that Git cannot read is left out. An empty
+// directory belongs to a tab without a folder.
+func foldersOfDirs(ctx context.Context, w workerCall, workerID string, dirs map[string]string) map[string]tabFolder {
 	// Many files stand in one folder, so each folder needs one question.
 	byDir := map[string]*tabFolder{"": {}}
-	for _, dir := range dirs {
-		if dir == nil || byDir[*dir] != nil {
-			continue
-		}
-		var info leapmuxv1.GetGitInfoResponse
-		if err := w.Call(ctx, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: *dir}, &info); err != nil {
-			slog.Debug("cannot read the repository of a tab", "worker_id", workerID, "error", err)
-			continue
-		}
-		folder := tabFolder{}
-		if info.GetIsGitRepo() {
-			folder = folderInGit(workerID, info.GetRepositoryKey(), cmp.Or(info.GetRepoRoot(), info.GetCheckoutRoot(), *dir))
-		}
-		byDir[*dir] = &folder
-	}
 	folders := map[string]tabFolder{}
-	for i, dir := range dirs {
-		if dir != nil && byDir[*dir] != nil {
-			folders[tabIDs[i]] = *byDir[*dir]
+	for id, dir := range dirs {
+		folder, asked := byDir[dir]
+		if !asked {
+			folder = repositoryOfDir(ctx, w, workerID, dir)
+			byDir[dir] = folder
+		}
+		if folder != nil {
+			folders[id] = *folder
 		}
 	}
 	return folders
+}
+
+// repositoryOfDir returns nil when the Worker or Git cannot read the directory.
+func repositoryOfDir(ctx context.Context, w workerCall, workerID, dir string) *tabFolder {
+	var info leapmuxv1.GetGitInfoResponse
+	if err := w.Call(ctx, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: dir}, &info); err != nil {
+		slog.Debug("cannot read the repository of a folder", "worker_id", workerID, "error", err)
+		return nil
+	}
+	switch {
+	case info.GetIsGitRepo():
+		return new(folderInGit(workerID, info.GetRepositoryKey(), cmp.Or(info.GetRepoRoot(), info.GetCheckoutRoot(), dir)))
+	case info.GetErrorHint() != "" && info.GetCheckoutDiscovery() != leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_NO_WORKTREE:
+		return nil
+	default:
+		return &tabFolder{}
+	}
 }
 
 // linkedRepositories returns the repositories that the user declared to be the same ones. Without an
@@ -202,10 +276,10 @@ func (s *session) linkedRepositories() []*leapmuxv1.MemoryRepositoryGroup {
 	return nil
 }
 
-// workspaceFolders has the folders of the tabs of one workspace.
+// workspaceFolders has the folders of the tabs and of the pins of one workspace.
 type workspaceFolders struct {
 	inGit []tabFolder
-	// unknown says that the Worker of a tab did not answer for it.
+	// unknown says that the Worker of a tab or of a pin did not answer for it.
 	unknown bool
 }
 

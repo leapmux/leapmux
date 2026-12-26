@@ -11,6 +11,7 @@ import type { AccountStoreMachineSchema } from '~/generated/proto/leapmux/v1/acc
 import type { AvailableAgentProviderSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import type {
   ImportableMemorySchema,
+  MemoryEntry,
   MemoryEntrySchema,
   MemoryEntryView,
   MemoryInstructionsView,
@@ -22,7 +23,7 @@ import type {
   MemoryRoleSchema,
   MemoryRoleView,
 } from '~/generated/proto/leapmux/v1/memory_pb'
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { create, equals } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
 import { AccountStoreLevelSchema, AccountStoreStatus, GetAccountStoreResponseSchema } from '~/generated/proto/leapmux/v1/account_store_pb'
@@ -54,6 +55,8 @@ interface ChangeInit extends Partial<Pick<MemoryRequest, 'reason' | 'askedAt' | 
   agent?: Partial<{ provider: AgentProvider, title: string, workspaceId: string }>
 }
 type Method = keyof typeof WorkerMemoryService.method | 'getAccountStore'
+/** An entry while the changes of one call work on it. */
+interface EntryDraft { entry: MemoryEntry, deleted: boolean }
 
 export class FakeMemoryWorker {
   status = AccountStoreStatus.READY
@@ -95,6 +98,7 @@ export class FakeMemoryWorker {
       changedBy: { actor: { case: 'user', value: {} } },
       changedAt: timestampFromDate(new Date(Date.UTC(2026, 11, 26, 12, 0, ++this.changes))),
       changeId: `${entryId}-${versions.length + 1}`,
+      replacesChangeId: versions[0]?.changeId ?? '',
       ...view,
     })
     this.versions.set(entryId, [next, ...versions])
@@ -108,14 +112,13 @@ export class FakeMemoryWorker {
     return next
   }
 
-  giveInstructions(level: MemoryLevel, text: string): void {
+  /** Write the instructions of a level. An empty text removes them. */
+  giveInstructions(level: MemoryLevel, text: string): MemoryInstructionsView {
     this.position++
     const at = this.instructions.findIndex(view => sameLevel(view.instructions?.level, level))
     const next = create(pb.MemoryInstructionsViewSchema, { instructions: { level, text }, changeId: `instructions-${++this.changes}`, revision: 1n })
-    if (at >= 0)
-      this.instructions.splice(at, 1, next)
-    else
-      this.instructions.push(next)
+    this.instructions.splice(at < 0 ? this.instructions.length : at, at < 0 ? 0 : 1, ...(text === '' ? [] : [next]))
+    return next
   }
 
   ask(requestId: string, request: MessageInitShape<typeof MemoryRequestViewSchema>['request'], view: Partial<Pick<MemoryRequestView, 'outdated' | 'present' | 'proposed'>> = {}): MemoryRequestView {
@@ -221,8 +224,7 @@ export class FakeMemoryWorker {
       case 'changeMemoryEntries':
         return this.changeEntries(create(pb.ChangeMemoryEntriesRequestSchema, r))
       case 'setMemoryInstructions':
-        this.giveInstructions(create(pb.MemoryLevelSchema, r.level), r.text)
-        return create(pb.SetMemoryInstructionsResponseSchema, {})
+        return create(pb.SetMemoryInstructionsResponseSchema, { instructions: this.giveInstructions(create(pb.MemoryLevelSchema, r.level), r.text) })
       case 'setMemorySettings':
         this.enabled = r.enabled ?? this.enabled
         this.mode = r.mode ?? this.mode
@@ -238,6 +240,8 @@ export class FakeMemoryWorker {
           throw refused(Code.NotFound, 'This question does not exist.')
         if (view.request!.state !== pb.MemoryRequestState.WAITING)
           throw refused(Code.Aborted, 'Somebody already decided this question.')
+        if (r.expectedChangeId && r.expectedChangeId !== view.changeId)
+          throw refused(Code.Aborted, 'Somebody changed this meanwhile. Look at it again.')
         view.request!.state = r.allow
           ? pb.MemoryRequestState.ALLOWED
           : pb.MemoryRequestState.DENIED
@@ -255,8 +259,14 @@ export class FakeMemoryWorker {
         return create(pb.DecideMemoryRequestResponseSchema, { request: view })
       }
       case 'snoozeMemoryRequest': {
-        const { snoozedUntil: _, ...request } = this.requests.get(r.requestId)!.request!
-        this.requests.get(r.requestId)!.request = create(pb.MemoryRequestSchema, { ...request, ...(r.until && { snoozedUntil: r.until }) } as any)
+        const view = this.requests.get(r.requestId)!
+        const { snoozedUntil: _, ...request } = view.request!
+        // A new version of the question, so an answer to the one before is a conflict.
+        this.requests.set(r.requestId, {
+          ...view,
+          request: create(pb.MemoryRequestSchema, { ...request, ...(r.until && { snoozedUntil: r.until }) } as any),
+          changeId: r.changeId,
+        })
         this.position++
         return create(pb.SnoozeMemoryRequestResponseSchema, {})
       }
@@ -306,51 +316,79 @@ export class FakeMemoryWorker {
     }
   }
 
+  /** As a Worker does, the changes of one entry in one call make one version, and none when they change nothing. */
   private changeEntries(r: pb.ChangeMemoryEntriesRequest): pb.ChangeMemoryEntriesResponse {
-    const conflicts = r.changes.some(({ entryId, expectedChangeId, change }) => (expectedChangeId && expectedChangeId !== this.present(entryId)?.changeId)
-      // A Worker moves no deleted entry.
-      || (change.case === 'moveTo' && this.present(entryId)?.deleted))
-    return create(pb.ChangeMemoryEntriesResponseSchema, {
-      results: r.changes.map((change) => {
-        if (conflicts)
-          return { outcome: pb.MemoryChangeOutcome.CONFLICT, entry: this.present(change.entryId) }
-        return { outcome: pb.MemoryChangeOutcome.SAVED, entry: this.changeEntry(change) }
-      }),
+    const ids = [...new Set(r.changes.map(({ entryId }) => entryId))]
+    const drafts = ids.map(entryId => ({ entryId, next: this.applied(entryId, r.changes.filter(change => change.entryId === entryId)) }))
+    const conflict = drafts.some(({ next }) => next === undefined)
+      || r.changes.some(({ entryId, expectedChangeId }) => expectedChangeId && expectedChangeId !== this.present(entryId)?.changeId)
+    if (!conflict) {
+      for (const { entryId, next } of drafts)
+        this.write(entryId, next!, r.changeId)
+    }
+    const outcome = conflict
+      ? pb.MemoryChangeOutcome.CONFLICT
+      : pb.MemoryChangeOutcome.SAVED
+    return create(pb.ChangeMemoryEntriesResponseSchema, { results: r.changes.map(({ entryId }) => ({ outcome, entry: this.present(entryId) })) })
+  }
+
+  private write(entryId: string, next: EntryDraft, changeId: string): void {
+    const present = this.present(entryId)
+    if (present && present.deleted === next.deleted && (next.deleted || equals(pb.MemoryEntrySchema, present.entry!, next.entry)))
+      return
+    this.give(entryId, next.entry, {
+      deleted: next.deleted,
+      changeId,
+      ...(present
+        ? { runningReaders: present.runningReaders }
+        : { waiting: this.status !== AccountStoreStatus.READY }),
     })
   }
 
-  private changeEntry({ entryId, change }: pb.MemoryEntryChange): MemoryEntryView {
-    if (change.case === 'add')
-      return this.give(entryId, { ...withoutType(change.value), confirmed: true }, { waiting: this.status !== AccountStoreStatus.READY })
+  /** What an entry is after some changes. Undefined for a conflict. */
+  private applied(entryId: string, changes: readonly pb.MemoryEntryChange[]): EntryDraft | undefined {
     const present = this.present(entryId)
-    if (!present)
-      throw refused(Code.NotFound, 'This entry does not exist.')
-    const entry = fromBinary(pb.MemoryEntrySchema, toBinary(pb.MemoryEntrySchema, present.entry!))
-    const view: ViewInit = { runningReaders: present.runningReaders }
-    switch (change.case) {
-      case 'edit':
-        entry.title = change.value.title ?? entry.title
-        if (change.value.text.case === 'fullText')
-          entry.text = change.value.text.value
-        return this.give(entryId, { ...entry, confirmed: true }, view)
-      case 'moveTo':
-        return this.give(entryId, { ...entry, level: change.value }, view)
-      case 'delete':
-        return this.give(entryId, entry, { ...view, deleted: true })
-      case 'undo': {
-        const before = this.versions.get(entryId)![1]
-        // The undo of a new entry deletes it.
-        return before
-          ? this.give(entryId, before.entry!, { ...view, deleted: before.deleted })
-          : this.give(entryId, entry, { ...view, deleted: true })
+    let draft: EntryDraft | undefined = present && { entry: present.entry!, deleted: present.deleted }
+    for (const { change } of changes) {
+      if (change.case === 'add') {
+        draft = { entry: create(pb.MemoryEntrySchema, { ...withoutType(change.value), confirmed: true }), deleted: false }
+        continue
       }
-      case 'restoreChangeId': {
-        const version = this.versions.get(entryId)!.find(v => v.changeId === change.value) ?? present
-        return this.give(entryId, version.entry!, { ...view, deleted: false })
+      if (!draft)
+        throw refused(Code.NotFound, 'This entry does not exist.')
+      const { entry, deleted }: EntryDraft = draft
+      switch (change.case) {
+        case 'edit': {
+          const { title = entry.title, text } = change.value
+          draft = !deleted
+            ? { entry: { ...entry, title, text: text.case === 'fullText' ? text.value : entry.text, confirmed: true }, deleted }
+            : undefined
+          break
+        }
+        case 'moveTo':
+          draft = !deleted
+            ? { entry: { ...entry, level: change.value }, deleted }
+            : undefined
+          break
+        case 'delete':
+          draft = { entry, deleted: true }
+          break
+        case 'undo': {
+          const before = this.versions.get(entryId)![1]
+          // The undo of a new entry deletes it.
+          draft = { entry: before?.entry ?? entry, deleted: before?.deleted ?? true }
+          break
+        }
+        case 'restoreChangeId':
+          draft = { entry: this.versions.get(entryId)!.find(v => v.changeId === change.value)?.entry ?? entry, deleted: false }
+          break
+        default:
+          throw new Error(`The fake machine does not know the change ${change.case}.`)
       }
-      default:
-        throw new Error(`The fake machine does not know the change ${change.case}.`)
+      if (!draft)
+        return undefined
     }
+    return draft
   }
 }
 

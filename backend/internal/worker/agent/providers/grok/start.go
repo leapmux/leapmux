@@ -8,6 +8,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -126,6 +127,8 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 	}
 	hooks.InitializeResponse = a.seedAvailableCommands
 	hooks.ForkSession = a.forkSession
+	// Grok reads the path of a file behind every "@", also behind "@ " and "/@", and it asks nobody.
+	hooks.MemoryReferences = memory.AnyReference
 	hooks.PromptParams = a.adjustPromptParams
 	hooks.ApplyLocalOption = a.applyLocalOption
 	hooks.ExtraMethod = a.handleExtraMethod

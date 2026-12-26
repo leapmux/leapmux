@@ -485,11 +485,36 @@ func parseRemotes(output string) []repoidentity.Remote {
 }
 
 // RepositorySource reads from Git what the key of a repository needs.
-var RepositorySource = repoidentity.Source{Remotes: RemoteURLs, CommonGitDir: QueryCommonGitDir}
+var RepositorySource = repoidentity.Source{
+	Remotes: func(ctx context.Context, place repoidentity.Place) ([]repoidentity.Remote, error) {
+		if !place.IsGitDir {
+			return RemoteURLs(ctx, place.Path)
+		}
+		output, err := Repository{GitDir: place.Path}.Output(ctx, "remote", "-v")
+		if err != nil {
+			return nil, err
+		}
+		return parseRemotes(output), nil
+	},
+	CommonGitDir: func(ctx context.Context, place repoidentity.Place) (string, error) {
+		if !place.IsGitDir {
+			return QueryCommonGitDir(ctx, place.Path)
+		}
+		const option = "--git-common-dir"
+		output, err := Repository{GitDir: place.Path}.Output(ctx, "rev-parse", "--path-format=absolute", option)
+		if err != nil {
+			return "", err
+		}
+		return parseReportedGitPath(output, option)
+	},
+	FindGitDir: func(ctx context.Context, path string) (string, error) {
+		return inspectRepositoryFilesystem(ctx, func(context.Context) (string, error) { return repoidentity.FindGitDir(path) })
+	},
+}
 
 // RemoteIdentity says where a checkout comes from.
 type RemoteIdentity struct {
-	// OriginURL is the URL of the remote "origin", without a user and a password for HTTP.
+	// OriginURL is the URL of the remote "origin" without its password (repoidentity.WithoutCredentials).
 	OriginURL string
 	// RepositoryKey is the main key of the repository. See GitRepoStatus.repository_key.
 	RepositoryKey string
@@ -500,11 +525,11 @@ type RemoteIdentity struct {
 func ReadRemoteIdentity(ctx context.Context, dir string) RemoteIdentity {
 	remotes, err := RemoteURLs(ctx, dir)
 	source := RepositorySource
-	source.Remotes = func(ctx context.Context, folder string) ([]repoidentity.Remote, error) {
-		if folder == dir {
+	source.Remotes = func(ctx context.Context, place repoidentity.Place) ([]repoidentity.Remote, error) {
+		if place == (repoidentity.Place{Path: dir}) {
 			return remotes, err
 		}
-		return RemoteURLs(ctx, folder)
+		return RepositorySource.Remotes(ctx, place)
 	}
 	var identity RemoteIdentity
 	identity.RepositoryKey, _ = repoidentity.MainKey(ctx, source, dir)

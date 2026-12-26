@@ -11,14 +11,24 @@ import (
 	"strings"
 )
 
-// EditText opens the editor of the user with a text, and returns the text that the user saved. The
-// file has the name fileName, so that the editor knows its form. Call it only when Interactive allows
-// it. The editor is $VISUAL, then $EDITOR.
-func EditText(inv *Invocation, fileName, text string) (string, error) {
-	editor := strings.TrimSpace(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
-	if editor == "" {
-		return "", Usagef("no editor is set").WithHint("set $VISUAL or $EDITOR, or give the text with --file <path>")
+// Editor is the editor of the user: $VISUAL, or else $EDITOR.
+type Editor struct {
+	command string
+}
+
+// FindEditor returns the editor of the user. Call it only when Interactive allows it, and before the
+// command connects: without an editor, the command fails, and no machine needs to run for that.
+func FindEditor() (*Editor, error) {
+	command := cmp.Or(strings.TrimSpace(os.Getenv("VISUAL")), strings.TrimSpace(os.Getenv("EDITOR")))
+	if command == "" {
+		return nil, Usagef("no editor is set").WithHint("set $VISUAL or $EDITOR, or give the text with --file <path>")
 	}
+	return &Editor{command: command}, nil
+}
+
+// EditText opens the editor with a text, and returns the text that the user saved. The file has the
+// name fileName, so that the editor knows its form.
+func (e *Editor) EditText(inv *Invocation, fileName, text string) (string, error) {
 	dir, err := os.MkdirTemp("", "leapmux-edit-")
 	if err != nil {
 		return "", Wrap(CodeInternal, err, "create a folder for the editor")
@@ -28,16 +38,16 @@ func EditText(inv *Invocation, fileName, text string) (string, error) {
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		return "", Wrap(CodeInternal, err, "write the text for the editor")
 	}
-	command := editorCommand(inv.Context, editor, file)
+	command := editorCommand(inv.Context, e.command, file)
 	command.Stdin, command.Stdout, command.Stderr = inv.Stdin, inv.Printer.Out, inv.Printer.Err
 	if err := command.Run(); err != nil {
 		if inv.Context.Err() != nil {
 			return "", inv.Context.Err()
 		}
 		if _, ended := errors.AsType[*exec.ExitError](err); ended {
-			return "", Newf(CodeInternal, "the editor %q failed, so nothing changed: %v", editor, err)
+			return "", Newf(CodeInternal, "the editor %q failed, so nothing changed: %v", e.command, err)
 		}
-		return "", Wrap(CodeUsage, err, "start the editor "+editor)
+		return "", Wrap(CodeUsage, err, "start the editor "+e.command)
 	}
 	edited, err := os.ReadFile(file)
 	if err != nil {

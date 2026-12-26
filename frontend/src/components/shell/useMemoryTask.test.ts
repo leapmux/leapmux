@@ -3,22 +3,23 @@ import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { newMemoryTask } from '~/stores/memoryTask'
 import { settle } from '~/test-support/async'
 import { memoryMachine, memoryMachines, memoryWorkerRpc, refused } from '~/test-support/fakeMemoryWorker'
 
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc())
 const { useMemoryTask } = await import('./useMemoryTask')
 
-const EMPTY = { repository: 'github.com/acme/app', workerId: '', workingDir: '', taskId: '', text: '' }
+const EMPTY = newMemoryTask('github.com/acme/app')
 const taskFor = (folder: string) => `Write facts into AGENTS.md. --task task-of-${folder}`
 let dispose: (() => void) | undefined
 
 /** The editor of the test gives a task back with one more space, as the real one can give a text back in another form. */
-function launcher({ prompt = '', ready = true, withTask = true } = {}) {
+function launcher({ prompt = '', ready = true, withTask = true, task = EMPTY } = {}) {
   return createRoot((end) => {
     dispose = end
     const [form, setForm] = createStore<Pick<AgentDraftForm, 'memoryTask'>>(withTask
-      ? { memoryTask: EMPTY }
+      ? { memoryTask: task }
       : {})
     const [workerId, setWorkerId] = createSignal('')
     const [workingDir, setWorkingDir] = createSignal('')
@@ -111,7 +112,28 @@ describe('useMemoryTask', () => {
     expect(editor.text).toBe('Only the first fact.  --task task-of-/app2')
     await at('a', '/app3')
     expect(editor.text).toBe('Only the first fact.  --task task-of-/app3')
-    expect(form.memoryTask).toMatchObject({ workerId: 'a', taskId: 'task-of-/app3', text: '' })
+    // The storage needs the text of the machine, to tell the words of the user from it.
+    expect(form.memoryTask).toMatchObject({ workerId: 'a', taskId: 'task-of-/app3', text: taskFor('/app3').replace(' --task', '  --task') })
+  })
+
+  it('replaces also a changed task when the user asks for another repository', async () => {
+    memoryMachine('b')
+    const text = 'Write facts into AGENTS.md.\nEntry of the first repository\n--task task-1'
+    const { at, editor, form } = launcher({
+      prompt: `Be short.\n\n${text.replace('Entry', 'Changed entry')}`,
+      task: { ...EMPTY, repository: 'github.com/acme/other', taskId: 'task-1', text },
+    })
+    await at('b', '/other')
+    expect(editor.text).toBe(`Be short.\n\n${taskFor('/other').replace(' --task', '  --task')}`)
+    expect(form.memoryTask).toMatchObject({ repository: 'github.com/acme/other', workerId: 'b', taskId: 'task-of-/other' })
+  })
+
+  it('writes the task of another repository also after the user deleted the first one', async () => {
+    memoryMachine('b')
+    const { at, editor, state } = launcher({ prompt: 'Be short.', task: { ...EMPTY, taskId: 'task-1', text: 'Write facts. --task task-1' } })
+    expect(state.block(), 'the first task is not the one of this repository').toContain('Choose a folder')
+    await at('b', '/other')
+    expect(editor.text).toBe(`Be short.\n\n${taskFor('/other').replace(' --task', '  --task')}`)
   })
 
   it('does not bring back a task that the user deleted', async () => {
@@ -142,6 +164,20 @@ describe('useMemoryTask', () => {
     expect(state.block()).toBeUndefined()
     expect(state.failure()).toBeUndefined()
     expect(editor.text).toBe('')
+  })
+
+  it('removes the task of the last machine with the button, and keeps the words of the user', async () => {
+    memoryMachine('a')
+    memoryMachine('b').before = () => {
+      throw refused(Code.FailedPrecondition, 'The shared memory has no entry for this repository.')
+    }
+    const { at, state, editor, form } = launcher({ prompt: 'Be short.' })
+    await at('a', '/app')
+    await at('b', '/other')
+    expect(editor.text).toContain('task-of-/app')
+    state.drop()
+    expect(editor.text).toBe('Be short.')
+    expect(form.memoryTask).toBeUndefined()
   })
 
   it('drops an answer that comes after another choice', async () => {

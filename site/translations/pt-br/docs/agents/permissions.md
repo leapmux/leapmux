@@ -3,7 +3,7 @@ title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
 weight: 4
-source_blob: 069bb6ff9eb0cd494d9fb948ca5debfdcd19d5b4
+source_blob: 746d53e5fa7095ee148db21da6410820d50881a9
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.
@@ -58,7 +58,7 @@ A solicitação **Permission required** aparece acima do composer, com o comando
 - Para recusá-la e dizer o motivo, digite o motivo no composer e clique em **Send Feedback**.
 - Se preferir encerrar o turno, clique no botão quadrado **Interrupt** no canto da solicitação.
 
-Enquanto a [memória compartilhada](/docs/workspace/shared-memory/) está ativada, o próprio LeapMux permite os comandos com os quais um agente lê a memória e altera as entradas dela, como `leapmux memory create`. Nenhuma solicitação aparece para um desses comandos, desde que ele esteja sozinho, sem um pipe, uma variável, a opção `--file` nem um segundo comando. As regras da memória continuam determinando quais alterações precisam da sua aprovação.
+Enquanto a [memória compartilhada](/docs/workspace/shared-memory/) está ativada, o próprio LeapMux permite os comandos com os quais um agente lê a memória e altera as entradas dela, como `leapmux memory create`. Nenhuma solicitação aparece para um desses comandos, desde que ele esteja sozinho, sem um pipe, uma variável, a opção `--file` nem um segundo comando. Já para um agente em uma máquina Windows, todas as solicitações continuam aparecendo. As regras da memória continuam determinando quais alterações precisam da sua aprovação.
 
 Ao lado desses botões, muitas solicitações mostram um sinal de menos, **Smart** e **Bypass**. **Smart** e **Bypass** mudam o modo da sessão junto com a sua aprovação. O sinal de menos (**Unchanged**) mantém o modo.
 

@@ -152,6 +152,25 @@ func TestStartDaemonOpensAndInitializesOneSession(t *testing.T) {
 	}
 }
 
+// See TestStart_TheSharedMemoryAddsOnlyTheStartText for the process and its arguments.
+func TestStartDaemonIsTheSameWithTheSharedMemory(t *testing.T) {
+	t.Parallel()
+	requests := map[bool][]string{}
+	for _, shared := range []bool{false, true} {
+		a, _, _ := newGoalAgent(t)
+		a.sessionID = ""
+		a.opts.SharedMemory = shared
+		stdin := &daemonHandshakeStdin{agent: a}
+		a.SetStdinForTest(stdin)
+		require.NoError(t, a.startDaemon([]string{"--session-id", "opened-session"}))
+		for _, frame := range stdin.frames {
+			requests[shared] = append(requests[shared], string(frame["request"]))
+		}
+	}
+	assert.NotEmpty(t, requests[false])
+	assert.Equal(t, requests[false], requests[true])
+}
+
 func TestStartDaemonRejectsIncompleteHandshakes(t *testing.T) {
 	t.Parallel()
 	for failure, want := range map[string]string{

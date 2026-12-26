@@ -16,7 +16,8 @@ import (
 
 // rebuild starts the order again from this machine, because the Hub returned from a backup, or
 // because no other machine can send a copy. It takes over the changes that the Hub still
-// holds. While more of them follow, it returns the position to continue from.
+// holds. While more of them follow, it returns the position to continue from. It returns
+// ErrWaitsForCopy when the new order could lose a change that another machine has.
 //
 // The order of the steps matters: the changes and the proposal stand in the database before
 // the Hub hears of the proposal. Otherwise a lost answer would lose them.
@@ -25,10 +26,18 @@ func (s *Store) rebuild(ctx context.Context, step *leapmuxv1.AccountRebuild, hub
 	for _, sealed := range step.GetLeft() {
 		change, err := s.openChange(sealed)
 		if err != nil {
-			// The Hub lets no machine rebuild while another one can open more. So nobody can
-			// open this change, or another machine has it and sends it again.
-			slog.Warn("a change of the account store does not open here, so the new order starts without it", "change_id", sealed.GetChangeId(), "reason", err)
-			continue
+			// The Hub lets no machine rebuild while another one can open more. So nobody can open
+			// this change, or another machine has it already. That one sends the change again after
+			// it gets a copy of the new order. This machine sends no copy to a machine whose keys
+			// it cannot confirm, so with such a machine the change could stay there for good. Then
+			// this machine waits, and the removal of the other one asks the user.
+			if s.canSendToEveryone() {
+				slog.Warn("a change of the account store does not open here, so the new order starts without it", "change_id", sealed.GetChangeId(), "reason", err)
+				continue
+			}
+			slog.Warn("a change of the account store does not open here, and a machine whose keys this machine cannot confirm can have it, so this machine waits", "change_id", sealed.GetChangeId(), "reason", err)
+			s.setStatus(func(st *status) { st.heard, st.waits = true, true })
+			return 0, ErrWaitsForCopy
 		}
 		left = append(left, change)
 	}
@@ -82,6 +91,14 @@ func (s *Store) rebuild(ctx context.Context, step *leapmuxv1.AccountRebuild, hub
 	}
 	slog.Info("the order of the account store starts again from this machine", "position", proposed.position)
 	return 0, s.inTx(ctx, func(t *txn) error { t.moveTo(proposed); return nil })
+}
+
+// canSendToEveryone reports whether this machine can seal a copy for each other machine.
+func (s *Store) canSendToEveryone() bool {
+	return !slices.ContainsFunc(s.machines(), func(m machine) bool {
+		keys, err := s.keysOf(m)
+		return err != nil || keys == nil
+	})
 }
 
 // take joins a change that the Hub still holds with the objects of this machine, by the rule

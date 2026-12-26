@@ -31,6 +31,7 @@ import {
   parentChoiceTabId,
   scratchFormPatch,
 } from '~/stores/draftTabs.store'
+import { withoutTaskText } from '~/stores/memoryTask'
 import { agentTabToInfo, isTabReadyForGitStatus } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
 import { resolveLaunchContext, shownLaunchLocation } from './launchContext'
@@ -868,8 +869,11 @@ export function useLauncher(opts: LauncherOptions) {
       const hasAttachments = Boolean(savedAttachments && savedAttachments.length > 0)
       if (hasAttachments)
         setAttachments(draftAttachmentKey(d.id), [...savedAttachments!])
+      // The task of the shared memory belongs to the machine and the folder of the saved draft, so this launcher asks for its own.
+      const { prompt, memoryTask } = withoutTaskText(savedDraft.forms.agent)
       drafts.editForm(d.id, 'agent', {
-        prompt: savedDraft.forms.agent.prompt,
+        prompt,
+        ...(memoryTask && { memoryTask }),
         ...(hasAttachments
           ? {
               attachments: structuredClone(unwrap(savedDraft.forms.agent.attachments)),

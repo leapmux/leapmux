@@ -13,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -22,10 +24,9 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/unifieddiff"
-	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
@@ -34,7 +35,7 @@ import (
 // and which of its changes the user must allow.
 
 // minMemoryPrefix is the shortest prefix of the ID of an entry, a question, or a role.
-const minMemoryPrefix = 4
+const minMemoryPrefix = memory.MinIDPrefix
 
 const (
 	memoryEntryHelp   = `The entry's id, as "memory list" prints it, or a unique prefix of at least 4 characters. "<entry>@<revision>" states the version that you read.`
@@ -430,8 +431,9 @@ An agent cannot use this command.`,
 			Mutates:          true,
 			QuietUnsupported: true,
 			Long: `Turn the shared memory off. The entries stay, and "memory enable" brings them back to
-the agents. Agents that LeapMux starts then use their own memories again. An agent cannot
-use this command.`,
+the agents. A role still gives its instructions, and an agent can still read the roles.
+Agents that LeapMux starts then use their own memories again. An agent cannot use this
+command.`,
 			Examples: []cli.Example{
 				{Command: "leapmux memory disable"},
 			},
@@ -706,7 +708,7 @@ type foundEntry struct {
 	expected string
 }
 
-// findEntries finds the entries of the command line. One list serves all of them.
+// findEntries finds the entries of the command line. One list serves each entry that it has.
 func (m *memoryCall) findEntries(handles []memoryHandle) ([]foundEntry, error) {
 	resp := &leapmuxv1.ListMemoryResponse{}
 	if err := m.call(leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{IncludeDeleted: true}, resp); err != nil {
@@ -714,7 +716,7 @@ func (m *memoryCall) findEntries(handles []memoryHandle) ([]foundEntry, error) {
 	}
 	found := make([]foundEntry, len(handles))
 	for i, handle := range handles {
-		view, err := m.findEntry(resp.GetEntries(), handle.id)
+		view, err := findMemoryEntry(m.call, resp.GetEntries(), handle.id)
 		if err != nil {
 			return nil, err
 		}
@@ -730,23 +732,23 @@ func (m *memoryCall) findEntries(handles []memoryHandle) ([]foundEntry, error) {
 	return found, nil
 }
 
-func (m *memoryCall) findEntry(entries []*leapmuxv1.MemoryEntryView, handle string) (*leapmuxv1.MemoryEntryView, error) {
-	view, err := findMemoryEntry(entries, handle)
-	if err != nil && cli.FromError(err).Code == cli.CodeNotFound {
-		// The list of an agent has only what it gets. A whole ID can belong to another entry.
-		resp := &leapmuxv1.GetMemoryEntryResponse{}
-		if m.call(leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, &leapmuxv1.GetMemoryEntryRequest{EntryId: handle}, resp) == nil {
-			return resp.GetEntry(), nil
-		}
-	}
-	return view, err
-}
-
-// findMemoryEntry finds an entry of a list by its ID, or by a prefix of its ID.
-func findMemoryEntry(entries []*leapmuxv1.MemoryEntryView, handle string) (*leapmuxv1.MemoryEntryView, error) {
+// findMemoryEntry finds an entry by its ID, or by a prefix of its ID. The list of an agent has only what
+// it gets, and the agent can read each other entry too, so the Worker looks for one that is not there.
+func findMemoryEntry(call workerCaller, entries []*leapmuxv1.MemoryEntryView, handle string) (*leapmuxv1.MemoryEntryView, error) {
 	view, matches, ok := lookupByIDPrefixMin(entries, handle, minMemoryPrefix, (*leapmuxv1.MemoryEntryView).GetEntryId)
 	if ok {
 		return view, nil
+	}
+	if len(matches) == 0 {
+		resp := &leapmuxv1.GetMemoryEntryResponse{}
+		err := call(leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, &leapmuxv1.GetMemoryEntryRequest{EntryId: handle}, resp)
+		if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			return nil, err
+		}
+		if resp.GetEntry() != nil {
+			return resp.GetEntry(), nil
+		}
+		matches = resp.GetMatches()
 	}
 	if len(matches) == 0 {
 		return nil, cli.Newf(cli.CodeNotFound, "the shared memory has no entry %s", handle).
@@ -968,15 +970,34 @@ func writeMemoryLines(w io.Writer, lines []string, readers uint32, next string) 
 }
 
 // memoryConflict is what a command prints for a change that does not fit the present entry. It holds the
-// present entries, because nothing was saved.
+// present entries, because nothing of their batch was saved.
 type memoryConflict struct {
 	Present []memoryEntry `json:"present"`
+	// Entries and RunningReaders belong to the earlier batches, which are saved.
+	Entries        []memoryChange `json:"entries,omitempty"`
+	RunningReaders uint32         `json:"running_readers,omitempty"`
+	next           string
 	// yours is the text that the user gave, so that it is not lost.
 	yours string
 }
 
+// QuietLines has only what the command changed, because a script takes each line for that.
+func (c memoryConflict) QuietLines() []string {
+	ids := make([]string, len(c.Entries))
+	for i, entry := range c.Entries {
+		ids[i] = entry.ID
+	}
+	return ids
+}
+
 func (c memoryConflict) RenderText(w io.Writer) error {
 	var b strings.Builder
+	if len(c.Entries) > 0 {
+		if err := (memoryChangedEntries{Entries: c.Entries, RunningReaders: c.RunningReaders, next: c.next}).RenderText(&b); err != nil {
+			return err
+		}
+		b.WriteByte('\n')
+	}
 	for _, entry := range c.Present {
 		fmt.Fprintf(&b, "The present text of %s, %s:\n\n%s\n\n%s\n\n", cli.ShortID(entry.ID), memoryVersionLine(entry), termsanitize.SingleLine(entry.Title), termsanitize.Text(entry.Text))
 	}
@@ -1011,22 +1032,25 @@ func readAskReason(inv *cli.Invocation) (string, error) {
 	return ask, nil
 }
 
-// change makes the changes. Two changes of one entry have one result.
+// change makes the changes. Two changes of one entry have one result. Each batch is saved completely or not
+// at all, so a failure of a later one leaves the earlier ones saved. The command then prints them before the
+// failure.
 func (m *memoryCall) change(write memoryWrite) (memoryChangedEntries, error) {
 	result := memoryChangedEntries{Entries: []memoryChange{}, next: write.next}
 	var changed []*leapmuxv1.MemoryEntryView
+	var failure error
+	var conflict memoryConflict
 	for batch := range slices.Chunk(write.changes, contracts.MemoryLimitsChangesPerBatch) {
 		resp := &leapmuxv1.ChangeMemoryEntriesResponse{}
-		if err := m.call(leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure, &leapmuxv1.ChangeMemoryEntriesRequest{
+		failure = m.call(leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure, &leapmuxv1.ChangeMemoryEntriesRequest{
 			ChangeId: newChangeID(), Changes: batch, AskReason: write.ask,
-		}, resp); err != nil {
-			if write.edited {
-				showUnsavedText(m.inv, write.yours)
-			}
-			return result, err
+		}, resp)
+		if failure == nil {
+			conflict, failure = m.conflictOf(write, resp.GetResults(), len(result.Entries) > 0)
 		}
-		if err := m.conflictOf(write, resp.GetResults()); err != nil {
-			return result, err
+		if failure != nil {
+			failure = partialFailure(result.Entries, len(write.changes), len(batch), failure)
+			break
 		}
 		for i, r := range resp.GetResults() {
 			if slices.ContainsFunc(result.Entries, func(c memoryChange) bool { return c.ID == batch[i].GetEntryId() }) {
@@ -1059,7 +1083,49 @@ func (m *memoryCall) change(write memoryWrite) (memoryChangedEntries, error) {
 	if len(changed) == 0 {
 		result.next = ""
 	}
-	return result, nil
+	switch {
+	case len(conflict.Present) > 0:
+		conflict.Entries, conflict.RunningReaders, conflict.next = result.Entries, result.RunningReaders, result.next
+		failure = m.inv.Printer.PartialResult(conflict, failure)
+	case failure != nil && len(result.Entries) > 0:
+		failure = m.inv.Printer.PartialResult(result, failure)
+	case failure != nil && write.edited:
+		showUnsavedText(m.inv, write.yours)
+	}
+	return result, failure
+}
+
+// partialFailure puts what the earlier batches did before the reason why the next one, with size changes,
+// is not saved. Without an earlier batch, it returns the failure as it is.
+func partialFailure(done []memoryChange, total, size int, failure error) error {
+	if len(done) == 0 {
+		return failure
+	}
+	waiting := 0
+	for _, change := range done {
+		if change.State == memoryWaits {
+			waiting++
+		}
+	}
+	text := fmt.Sprintf("Changed %d of %d entries", len(done)-waiting, total)
+	if waiting > 0 {
+		text += fmt.Sprintf(", and %s for the user", pluralize(waiting, "change waits", "changes wait"))
+	}
+	out := *cli.FromError(failure)
+	if hasNoAnswer(failure) {
+		text += fmt.Sprintf(". Nobody knows whether the next %d are saved: ", size)
+	} else {
+		text += ". "
+	}
+	out.Message = text + out.Message
+	return &out
+}
+
+// hasNoAnswer reports whether a call failed without an answer of the Worker, so that nobody knows what the
+// Worker did.
+func hasNoAnswer(err error) bool {
+	var coded *codedRPCError
+	return errors.As(err, &coded) && coded.Code != stageRPCError
 }
 
 // showUnsavedText prints a text from an editor that could not be saved, so that it is not lost.
@@ -1067,8 +1133,9 @@ func showUnsavedText(inv *cli.Invocation, text string) {
 	_ = inv.Printer.Notice("Your text:\n\n%s\n", text)
 }
 
-// conflictOf prints the present entries of a batch that did not fit, and returns the failure.
-func (m *memoryCall) conflictOf(write memoryWrite, results []*leapmuxv1.MemoryChangeResult) error {
+// conflictOf returns the present entries of a batch that did not fit, and the failure. later says that
+// earlier batches are saved.
+func (m *memoryCall) conflictOf(write memoryWrite, results []*leapmuxv1.MemoryChangeResult, later bool) (memoryConflict, error) {
 	conflict := memoryConflict{yours: write.yours}
 	for _, r := range results {
 		if r.GetOutcome() == leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_CONFLICT {
@@ -1076,12 +1143,14 @@ func (m *memoryCall) conflictOf(write memoryWrite, results []*leapmuxv1.MemoryCh
 		}
 	}
 	if len(conflict.Present) == 0 {
-		return nil
+		return conflict, nil
 	}
-	first := conflict.Present[0]
-	reason := cmp.Or(write.conflict, "entry "+cli.ShortID(first.ID)+" changed since you read it, so nothing is saved")
-	return m.inv.Printer.PartialResult(conflict, cli.Newf(cli.CodeConflict, "%s", reason).
-		WithHint("read it again: leapmux memory get %s", cli.ShortID(first.ID)))
+	first := cli.ShortID(conflict.Present[0].ID)
+	reason := cmp.Or(write.conflict, "entry "+first+" changed since you read it, so nothing is saved")
+	if later {
+		reason = "Entry " + first + " changed since you read it, so the other ones are not saved."
+	}
+	return conflict, cli.Newf(cli.CodeConflict, "%s", reason).WithHint("read it again: leapmux memory get %s", first)
 }
 
 // changeOne is change for one entry.
@@ -1143,7 +1212,7 @@ func runMemoryCreate(inv *cli.Invocation) (any, error) {
 // defaultLevel is the level of a new entry without --level: the workspace of an agent, because its
 // first findings belong to its task, and otherwise the user.
 func (m *memoryCall) defaultLevel() string {
-	if kind, _ := resolve.ParseTabType(os.Getenv(controlenv.TabTypeVariable)); kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+	if isAgentTab() {
 		return levelWorkspace
 	}
 	return levelUser
@@ -1177,7 +1246,7 @@ func runMemoryEdit(inv *cli.Invocation) (any, error) {
 			ways = append(ways, way.name)
 		}
 	}
-	openEditor := false
+	var editor *cli.Editor
 	switch {
 	case len(ways) > 1:
 		return nil, cli.Usagef("give only one of %s", strings.Join(ways, " and "))
@@ -1207,7 +1276,9 @@ func runMemoryEdit(inv *cli.Invocation) (any, error) {
 			return nil, cli.Usagef("missing [text]").
 				WithHint(`give the new text, "-" to read stdin, --file, --replace with --with, --append, or --title`)
 		}
-		openEditor = true
+		if editor, err = cli.FindEditor(); err != nil {
+			return nil, err
+		}
 	}
 	var result any
 	err = withMemory(inv, func(m *memoryCall) error {
@@ -1216,12 +1287,12 @@ func runMemoryEdit(inv *cli.Invocation) (any, error) {
 			return err
 		}
 		entry := found[0]
-		if openEditor {
+		if editor != nil {
 			before := entry.view.GetEntry().GetText()
 			if entry.expected == "" {
 				entry.expected = entry.view.GetChangeId()
 			}
-			text, err := cli.EditText(inv, "leapmux-memory.md", before+"\n")
+			text, err := m.editText(editor, "leapmux-memory.md", before+"\n")
 			if err != nil {
 				return err
 			}
@@ -1310,10 +1381,30 @@ func runMemoryDelete(inv *cli.Invocation) (any, error) {
 }
 
 func runMemoryUndo(inv *cli.Invocation) (any, error) {
-	return changeEntries(inv, memoryWrite{verb: "Undone", countReaders: true}, func(_ *memoryCall, entry foundEntry) (*leapmuxv1.MemoryEntryChange, error) {
+	return changeEntries(inv, memoryWrite{verb: "Undone", countReaders: true}, func(m *memoryCall, entry foundEntry) (*leapmuxv1.MemoryEntryChange, error) {
+		if err := m.checkUndo(entry.view); err != nil {
+			return nil, err
+		}
 		// Without a stated version, the command undoes the change that it just read, and no later one.
 		return &leapmuxv1.MemoryEntryChange{ExpectedChangeId: cmp.Or(entry.expected, entry.view.GetChangeId()), Change: &leapmuxv1.MemoryEntryChange_Undo{Undo: &emptypb.Empty{}}}, nil
 	})
+}
+
+// checkUndo is checkArrival for an undo. The entry returns to the level of the version before the present
+// one. Nothing arrives when that version is a deleted one, and when the entry has none.
+func (m *memoryCall) checkUndo(present *leapmuxv1.MemoryEntryView) error {
+	if present.GetReplacesChangeId() == "" {
+		return nil
+	}
+	history, err := m.history(present.GetEntryId())
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(history, func(v *leapmuxv1.MemoryEntryView) bool { return v.GetChangeId() == present.GetReplacesChangeId() })
+	if i < 0 || history[i].GetDeleted() { // The Worker refuses an undo to a version that is gone.
+		return nil
+	}
+	return m.checkArrival(present, history[i].GetEntry().GetLevel())
 }
 
 func runMemoryRestore(inv *cli.Invocation) (any, error) {
@@ -1346,13 +1437,14 @@ func runMemoryRestore(inv *cli.Invocation) (any, error) {
 			return cli.Usagef("entry %s is not deleted, so give the version with --revision", cli.ShortID(view.GetEntryId())).
 				WithHint("list its versions: leapmux memory get %s --history", cli.ShortID(view.GetEntryId()))
 		}
-		restore := &leapmuxv1.MemoryEntryChange_RestoreChangeId{}
+		restore, arrives := &leapmuxv1.MemoryEntryChange_RestoreChangeId{}, view.GetEntry().GetLevel()
 		if revision != "" {
 			version, err := m.version(view, revision)
 			if err != nil {
 				return err
 			}
 			restore.RestoreChangeId = version.GetChangeId()
+			arrives = version.GetEntry().GetLevel()
 		}
 		changes := []*leapmuxv1.MemoryEntryChange{{EntryId: view.GetEntryId(), ExpectedChangeId: found[0].expected, Change: restore}}
 		if stated.kind != "" {
@@ -1361,6 +1453,8 @@ func runMemoryRestore(inv *cli.Invocation) (any, error) {
 				return err
 			}
 			changes = append(changes, &leapmuxv1.MemoryEntryChange{EntryId: view.GetEntryId(), Change: &leapmuxv1.MemoryEntryChange_MoveTo{MoveTo: level}})
+		} else if err := m.checkArrival(view, arrives); err != nil {
+			return err
 		}
 		result, err = m.changeOne(memoryWrite{verb: "Restored", countReaders: true, ask: ask, changes: changes})
 		return err
@@ -1635,9 +1729,12 @@ func decideRequest(inv *cli.Invocation, answer *leapmuxv1.DecideMemoryRequestReq
 			return err
 		}
 		if stated.kind != "" {
-			if answer.Level, err = m.level(stated, true); err != nil {
-				return err
-			}
+			answer.Level, err = m.level(stated, true)
+		} else if answer.GetAllow() {
+			err = m.checkArrival(view.GetPresent(), view.GetProposed().GetLevel())
+		}
+		if err != nil {
+			return err
 		}
 		answer.RequestId, answer.ExpectedChangeId, answer.ChangeId = view.GetRequestId(), view.GetChangeId(), newChangeID()
 		resp := &leapmuxv1.DecideMemoryRequestResponse{}
@@ -1726,11 +1823,19 @@ type memoryInstructions struct {
 	Text     string         `json:"text"`
 	Revision uint64         `json:"revision,omitempty"`
 	ChangeID string         `json:"change_id,omitempty"`
+	// level is the level that Level shows, for a change of the same one.
+	level *leapmuxv1.MemoryLevel
 }
 
 func (i memoryInstructions) QuietLines() []string { return []string{i.Level.ref} }
 
-// instructions reads the instructions of a level. The ones of a role belong to the role.
+func (m *memoryCall) instructionsOf(view *leapmuxv1.MemoryInstructionsView) memoryInstructions {
+	level := view.GetInstructions().GetLevel()
+	return memoryInstructions{Level: m.levelRef(level), Text: view.GetInstructions().GetText(), Revision: view.GetRevision(), ChangeID: view.GetChangeId(), level: level}
+}
+
+// instructions reads the instructions of a level. The ones of a role belong to the role. For a path, the
+// result has the main key of its repository, which only the Worker knows.
 func (m *memoryCall) instructions(level *leapmuxv1.MemoryLevel) (memoryInstructions, error) {
 	if roleID := level.GetRoleId(); roleID != "" {
 		roles, err := m.roles()
@@ -1744,13 +1849,16 @@ func (m *memoryCall) instructions(level *leapmuxv1.MemoryLevel) (memoryInstructi
 	if err := m.call(leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{level}}, resp); err != nil {
 		return memoryInstructions{}, err
 	}
-	if len(resp.GetInstructions()) == 0 {
-		return memoryInstructions{Level: m.levelRef(level)}, nil
+	if found := resp.GetLevels(); len(found) == 1 {
+		level = found[0]
 	}
-	view := resp.GetInstructions()[0]
-	return memoryInstructions{
-		Level: m.levelRef(view.GetInstructions().GetLevel()), Text: view.GetInstructions().GetText(), Revision: view.GetRevision(), ChangeID: view.GetChangeId(),
-	}, nil
+	// The answer also has the instructions of the linked repositories, and of each other remote of a clone.
+	for _, view := range resp.GetInstructions() {
+		if proto.Equal(view.GetInstructions().GetLevel(), level) {
+			return m.instructionsOf(view), nil
+		}
+	}
+	return memoryInstructions{Level: m.levelRef(level), level: level}, nil
 }
 
 func runMemoryInstructionsGet(inv *cli.Invocation) (any, error) {
@@ -1789,7 +1897,7 @@ func runMemoryInstructionsEdit(inv *cli.Invocation) (any, error) {
 	}
 	hasText, clears := inv.HasArg("text") || inv.Changed("file"), boolFlag(inv, "clear")
 	var text string
-	openEditor := false
+	var editor *cli.Editor
 	switch {
 	case hasText && clears:
 		return nil, cli.Usagef("give a text or --clear, not both")
@@ -1801,7 +1909,9 @@ func runMemoryInstructionsEdit(inv *cli.Invocation) (any, error) {
 		if !cli.Interactive(inv) {
 			return nil, cli.Usagef("missing [text]").WithHint(`give the text, "-" to read stdin, --file, or --clear`)
 		}
-		openEditor = true
+		if editor, err = cli.FindEditor(); err != nil {
+			return nil, err
+		}
 	}
 	var result memoryInstructions
 	err = withMemory(inv, func(m *memoryCall) error {
@@ -1813,8 +1923,8 @@ func runMemoryInstructionsEdit(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return err
 		}
-		if openEditor {
-			if text, err = cli.EditText(inv, "leapmux-instructions.md", strings.TrimRight(present.Text+"\n", "\n")+"\n"); err != nil {
+		if editor != nil {
+			if text, err = m.editText(editor, "leapmux-instructions.md", strings.TrimRight(present.Text+"\n", "\n")+"\n"); err != nil {
 				return err
 			}
 			if strings.TrimSpace(text) == strings.TrimSpace(present.Text) {
@@ -1825,15 +1935,14 @@ func runMemoryInstructionsEdit(inv *cli.Invocation) (any, error) {
 		}
 		resp := &leapmuxv1.SetMemoryInstructionsResponse{}
 		if err := m.decide(leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure, &leapmuxv1.SetMemoryInstructionsRequest{
-			Level: level, ExpectedChangeId: present.ChangeID, Text: strings.TrimSpace(text), ChangeId: newChangeID(),
+			Level: present.level, ExpectedChangeId: present.ChangeID, Text: strings.TrimSpace(text), ChangeId: newChangeID(),
 		}, resp); err != nil {
-			if openEditor {
+			if editor != nil {
 				showUnsavedText(inv, strings.TrimSpace(text))
 			}
 			return err
 		}
-		view := resp.GetInstructions()
-		result = memoryInstructions{Level: m.levelRef(view.GetInstructions().GetLevel()), Text: view.GetInstructions().GetText(), Revision: view.GetRevision(), ChangeID: view.GetChangeId()}
+		result = m.instructionsOf(resp.GetInstructions())
 		return nil
 	})
 	if err != nil {

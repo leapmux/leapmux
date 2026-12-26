@@ -32,14 +32,18 @@ func (svc *Service) resumeControlResponseFinalization(ctx context.Context, answe
 	return resumeControlDelivery(answer.State, func() error { return svc.finalizeControlResponse(ctx, answer) })
 }
 
-func controlResponsePlanFromAnswer(registry *agent.Registry, answer db.ControlResponseAnswer) (controlResponsePlan, error) {
-	meta := completeControlRequestMetadata(controlResponseRequestMetadata{
+// storedAnswerRequestMetadata is the metadata of the request that a stored answer is for.
+func storedAnswerRequestMetadata(answer db.ControlResponseAnswer) controlResponseRequestMetadata {
+	return completeControlRequestMetadata(controlResponseRequestMetadata{
 		RequestID: answer.RequestID, ClaimToken: answer.ClaimToken,
 		AgentSessionID: answer.AgentSessionID, Payload: answer.RequestPayload,
 		SourceSeq: answer.SourceSeq, NonBlocking: answer.NonBlocking,
 		Exists: len(answer.RequestPayload) > 0,
 	})
-	plan := resolveControlResponsePlan(registry.Plugin(answer.AgentProvider), meta, answer.ResponseContent, nil)
+}
+
+func controlResponsePlanFromAnswer(registry *agent.Registry, answer db.ControlResponseAnswer) (controlResponsePlan, error) {
+	plan := resolveControlResponsePlan(registry.Plugin(answer.AgentProvider), storedAnswerRequestMetadata(answer), answer.ResponseContent, nil)
 	if len(answer.PlanApprovalSettings) != 0 {
 		plan.settings = &leapmuxv1.PlanApprovalSettings{}
 		if err := protojson.Unmarshal(answer.PlanApprovalSettings, plan.settings); err != nil {

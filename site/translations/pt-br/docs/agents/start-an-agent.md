@@ -3,7 +3,7 @@ title: "Iniciar um agente"
 description: "Inicie um agente de programação ou vários de uma vez no LeapMux: escolha a pasta, a worktree do Git, o modelo e as permissões e envie a primeira mensagem."
 type: docs
 weight: 1
-source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
+source_blob: 54d4896ddc236f637b42a7c2ba2084e15e6c9a8a
 ---
 
 Inicie um agente de programação em uma pasta à sua escolha, com ou sem uma primeira mensagem.
@@ -47,7 +47,7 @@ Os controles abaixo da caixa de mensagem definem como o agente trabalha. Eles de
 - **Modo:** como o agente trabalha, por exemplo, no modo Plan. Na maioria dos agentes, o modo também decide o que o agente faz sem perguntar. Consulte [o modo de um novo agente](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (o botão **…**): **Smart permissions**, **Bypass permissions** e as outras configurações do agente. Em um tile estreito, e no caso de alguns agentes, o modo também fica aqui.
 
-O botão **No Role** (sem função), acima da caixa de mensagem, dá ao agente uma [função](/docs/workspace/shared-memory/#give-an-agent-a-role), como “Reviewer” (revisor). Uma função tem instruções para o agente e pode preencher os controles acima.
+O botão **No Role** (sem função), acima da caixa de mensagem, dá ao agente uma [função](/docs/workspace/shared-memory/#give-an-agent-a-role), como “Reviewer” (revisor). O botão aparece quando existe pelo menos uma função ou enquanto a memória compartilhada está ativada. Uma função tem instruções para o agente e pode preencher os controles acima.
 
 Você pode mudar tudo isso depois, exceto o próprio agente. A função fica no menu da aba, e as outras configurações ficam no chat.
 
@@ -93,7 +93,7 @@ Clique em **Options**, na linha acima da caixa de mensagem, para ver as configur
 - **Placement:** **Top-level** ou, para abrir o agente sob outra aba, **Child tab**.
 - **Title:** o nome da aba. O LeapMux sugere um.
 - **Resume an existing session:** Continue uma conversa anterior. Consulte [Retomar uma sessão antiga](/docs/agents/restart-and-fork/#resume-an-old-session).
-- **Start without the memory of the workspace:** O agente não recebe as entradas que os outros agentes deste workspace salvaram. Use essa opção para obter uma opinião independente. O agente ainda recebe as entradas do repositório, da função dele e do nível **You** e pode ler as outras com um comando. A caixa de seleção aparece enquanto a [memória compartilhada](/docs/workspace/shared-memory/) está ativada.
+- **Start without the memory of the workspace:** O agente não recebe nem as instruções nem as entradas deste workspace. Use essa opção para obter uma opinião independente. O agente ainda recebe as instruções e as entradas do repositório, da função dele e do nível **You** e pode ler as outras com um comando. A caixa de seleção aparece enquanto a [memória compartilhada](/docs/workspace/shared-memory/) está ativada, mas não no launcher de um novo workspace.
 
 O Muse Code acrescenta aqui **Folder trust**, que decide se ele carrega a configuração do projeto.
 

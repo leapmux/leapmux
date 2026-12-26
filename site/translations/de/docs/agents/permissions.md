@@ -3,7 +3,7 @@ title: "Berechtigungen und Genehmigungen"
 description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
-source_blob: 069bb6ff9eb0cd494d9fb948ca5debfdcd19d5b4
+source_blob: 746d53e5fa7095ee148db21da6410820d50881a9
 ---
 
 Ein Agent fragt Sie, bevor er etwas tut, das sein Berechtigungsmodus nicht erlaubt. Diese Seite erklärt, was ein neuer Agent ohne Rückfrage tut, wie Sie das ändern und wie Sie dem Agent antworten.
@@ -58,7 +58,7 @@ Die Anfrage **Permission required** erscheint über dem Composer, zusammen mit d
 - Um sie mit einer Begründung abzulehnen, geben Sie den Grund in den Composer ein und klicken Sie auf **Send Feedback**.
 - Um stattdessen den Durchgang zu stoppen, klicken Sie auf die quadratische Schaltfläche **Interrupt** in der Ecke der Anfrage.
 
-Solange das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) aktiviert ist, genehmigt LeapMux von sich aus die Befehle, mit denen ein Agent das Gedächtnis liest und dessen Einträge ändert, zum Beispiel `leapmux memory create`. Sie sehen dafür keine Anfrage, solange der Befehl allein steht, also ohne Pipe, ohne Variable, ohne die Option `--file` und ohne einen zweiten Befehl. Welche Änderungen Ihre Entscheidung erfordern, bestimmen weiterhin die Regeln des Gedächtnisses.
+Solange das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) aktiviert ist, genehmigt LeapMux von sich aus die Befehle, mit denen ein Agent das Gedächtnis liest und dessen Einträge ändert, zum Beispiel `leapmux memory create`. Sie sehen dafür keine Anfrage, solange der Befehl allein steht, also ohne Pipe, ohne Variable, ohne die Option `--file` und ohne einen zweiten Befehl. Bei einem Agent auf einem Windows-Rechner sehen Sie dennoch jede Anfrage. Welche Änderungen Ihre Entscheidung erfordern, bestimmen weiterhin die Regeln des Gedächtnisses.
 
 Neben diesen Schaltflächen zeigen viele Anfragen ein Minuszeichen, **Smart** und **Bypass**. **Smart** und **Bypass** ändern zusammen mit Ihrer Genehmigung den Modus der Sitzung. Das Minuszeichen (**Unchanged**) behält den Modus bei.
 

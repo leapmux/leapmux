@@ -48,6 +48,10 @@ type titleMachine struct {
 	titles map[string]string
 }
 
+func (m *titleMachine) status() leapmuxv1.AccountStoreStatus { return m.level.GetStatus() }
+
+func (m *titleMachine) close() { m.channel.Close() }
+
 // readTitles asks the machine of channel for every title.
 func readTitles(ctx context.Context, channel *persistentWorkerChannel, refresh bool) (*titleMachine, error) {
 	reply := &leapmuxv1.ListWorkspaceInfoResponse{}
@@ -72,13 +76,32 @@ func (m *titleMachine) setTitle(ctx context.Context, workspaceID, title string, 
 	return reply.GetWorkspace().GetInfo().GetTitle(), err
 }
 
-// errTitleMachineWaits is a machine that waits for its first copy, so it knows no titles yet.
-var errTitleMachineWaits = errors.New("the machine waits for its first copy of the titles")
+// titleMachineWaits says why a machine without the present copy neither gives nor changes a title.
+func titleMachineWaits(status leapmuxv1.AccountStoreStatus) error {
+	switch status {
+	case storeWaitsForFirst:
+		return errors.New("the machine waits for its first copy of the titles")
+	case storeWaitsForCopy:
+		return errors.New("the machine has an old copy of the titles and waits for the last changes")
+	default:
+		return errors.New("the machine did not get the last changes of the titles from the Hub yet")
+	}
+}
 
-// findTitleMachine returns the first machine that gives the titles. A process in a tab asks its
-// own Worker. Any other command asks the online machines, and the preferred one first. The caller
-// closes the channel of the machine.
+// findTitleMachine returns the first machine that gives the titles. The caller closes it.
 func findTitleMachine(ctx context.Context, clock quartz.Clock, c control.Peer, listWorkers func(context.Context) ([]*leapmuxv1.Worker, error), preferred string) (*titleMachine, error) {
+	machine, waiting, err := searchTitleMachine(ctx, clock, c, listWorkers, preferred)
+	if waiting != nil {
+		waiting.close()
+	}
+	return machine, err
+}
+
+// searchTitleMachine looks for the machine that gives the titles. A process in a tab asks its own
+// Worker. Any other command asks the online machines, and the preferred one first. When each one that
+// answers waits for a copy, err says so, and waiting is one of them: it can still save the title of a
+// new workspace. The caller closes the machine that it gets.
+func searchTitleMachine(ctx context.Context, clock quartz.Clock, c control.Peer, listWorkers func(context.Context) ([]*leapmuxv1.Worker, error), preferred string) (machine, waiting *titleMachine, err error) {
 	ctx, cancel := withClockTimeout(ctx, clock, titleMachineLimit, titleMachineLimitTimerTag)
 	defer cancel()
 	ask := func(ctx context.Context, workerID string, refresh bool) (*titleMachine, error) {
@@ -91,11 +114,12 @@ func findTitleMachine(ctx context.Context, clock quartz.Clock, c control.Peer, l
 	}
 	if _, inTab := c.(*control.WorkerIPCClient); inTab {
 		// An empty Worker ID selects the Worker of the tab.
-		return ask(ctx, "", false)
+		machine, err = ask(ctx, "", false)
+		return machine, nil, err
 	}
 	workers, err := listWorkers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var online []string
 	for _, worker := range workers {
@@ -104,7 +128,7 @@ func findTitleMachine(ctx context.Context, clock quartz.Clock, c control.Peer, l
 		}
 	}
 	if len(online) == 0 {
-		return nil, cli.Newf(cli.CodeWorkerOffline, "no machine is online, and only your machines have the titles of your workspaces").
+		return nil, nil, cli.Newf(cli.CodeWorkerOffline, "no machine is online, and only your machines have the titles of your workspaces").
 			WithHint("start LeapMux on one of your machines, and check it with \"leapmux worker list\"")
 	}
 	slices.SortStableFunc(online, func(a, b string) int {
@@ -116,18 +140,17 @@ func findTitleMachine(ctx context.Context, clock quartz.Clock, c control.Peer, l
 		}
 		return 0
 	})
-	machine, failures := firstMachine(ctx, clock, online, func(ctx context.Context, workerID string) (*titleMachine, error) {
-		machine, err := ask(ctx, workerID, true)
-		if err == nil && machine.level.GetStatus() != leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY {
-			machine.channel.Close()
-			return nil, errTitleMachineWaits
-		}
-		return machine, err
-	}, func(late *titleMachine) { late.channel.Close() })
-	if len(failures) > 0 {
-		return nil, noTitleMachineError(failures)
+	machine, waiting, failures := firstReadyMachine(ctx, clock, online, func(ctx context.Context, workerID string) (*titleMachine, error) {
+		return ask(ctx, workerID, true)
+	})
+	switch {
+	case machine != nil:
+		return machine, nil, nil
+	case waiting != nil:
+		return nil, waiting, noTitleMachineError([]error{titleMachineWaits(waiting.status())})
+	default:
+		return nil, nil, noTitleMachineError(failures)
 	}
-	return machine, nil
 }
 
 // firstMachine asks the machines in their order until one answers. A machine that fails gives the
@@ -195,39 +218,58 @@ func noTitleMachineError(failures []error) error {
 	if first.Code == cli.CodePermissionDenied {
 		code = first.Code
 	}
-	return cli.Newf(code, "none of your online machines can give or save the title of a workspace now: %s", first.Message)
+	return cli.Newf(code, "none of your online machines can give or change the title of a workspace now: %s", first.Message)
 }
 
-// titleMachineCache holds the machine that gave the titles to this command.
+// titleMachineCache holds what the search for a title machine gave to this command.
 type titleMachineCache struct {
 	mu      sync.Mutex
 	looked  bool
 	machine *titleMachine
+	// waiting is the machine that can only save the title of a new workspace. It is nil when machine
+	// is not.
+	waiting *titleMachine
 	err     error
 }
 
-// titleMachine returns the machine that gives and sets the titles for this command, and looks for
+// titleMachine returns the machine that gives and changes the titles for this command, and looks for
 // it only once. preferred is the Worker that the command uses, or "" for the one that it selected.
 func (s *session) titleMachine(ctx context.Context, preferred string) (*titleMachine, error) {
+	machine, _, err := s.searchTitleMachine(ctx, preferred)
+	return machine, err
+}
+
+// newTitleMachine returns the machine that saves the title of a new workspace. It is the one of
+// titleMachine, or a machine that waits for a copy when no other one answers.
+func (s *session) newTitleMachine(ctx context.Context, preferred string) (*titleMachine, error) {
+	machine, waiting, err := s.searchTitleMachine(ctx, preferred)
+	if waiting != nil {
+		return waiting, nil
+	}
+	return machine, err
+}
+
+func (s *session) searchTitleMachine(ctx context.Context, preferred string) (machine, waiting *titleMachine, err error) {
 	cache := &s.ensureLocatedCache().titleMachine
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if cache.looked {
-		return cache.machine, cache.err
+		return cache.machine, cache.waiting, cache.err
 	}
 	if preferred == "" {
 		preferred = s.selectedWorkerID(ctx)
 	}
-	machine, err := findTitleMachine(ctx, quartz.NewReal(), s.c, s.listAllWorkersCached, preferred)
-	if err != nil && ctx.Err() != nil {
-		// The deadline of the caller ended the search, so it says nothing about the machines.
-		return nil, err
+	machine, waiting, err = searchTitleMachine(ctx, quartz.NewReal(), s.c, s.listAllWorkersCached, preferred)
+	for _, found := range []*titleMachine{machine, waiting} {
+		if found != nil {
+			s.addCleanup(found.close)
+		}
 	}
-	cache.looked, cache.machine, cache.err = true, machine, err
-	if machine != nil {
-		s.addCleanup(machine.channel.Close)
+	// When the deadline of the caller ended the search, the result says nothing about the machines.
+	if err == nil || ctx.Err() == nil {
+		cache.looked, cache.machine, cache.waiting, cache.err = true, machine, waiting, err
 	}
-	return machine, err
+	return machine, waiting, err
 }
 
 // selectedWorkerID returns the Worker that the options of the command select by its ID or by SSH,
@@ -267,7 +309,7 @@ func (s *session) workspaceTitles(ctx context.Context) resolve.WorkspaceTitles {
 func (m *titleMachine) workspaceTitles() resolve.WorkspaceTitles {
 	return resolve.WorkspaceTitles{
 		ByID:     m.titles,
-		Complete: m.level.GetStatus() == leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY,
+		Complete: m.status() == storeReady,
 	}
 }
 
@@ -278,7 +320,7 @@ func currentWorkspaceTitles(ctx context.Context, c control.Peer) resolve.Workspa
 		slog.Debug("cannot read the workspace titles for the events", "error", err)
 		return resolve.WorkspaceTitles{}
 	}
-	machine.channel.Close()
+	machine.close()
 	return machine.workspaceTitles()
 }
 
@@ -306,7 +348,7 @@ func (t *titleSource) read(ctx context.Context, workerID string) (streamTitles, 
 		callCtx, cancel := rpcDeadline(ctx)
 		machine, err := readTitles(callCtx, t.channel, workerID == "" && t.ownWorkerID == "")
 		cancel()
-		if err == nil && machine.level.GetStatus() == leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY {
+		if err == nil && machine.status() == storeReady {
 			return streamTitles{byID: machine.titles, position: machine.level.GetWorkspacePosition()}, nil
 		}
 	}
@@ -374,7 +416,8 @@ func (w newWorkspace) shownTitle() string {
 }
 
 // createWorkspace creates a workspace with a title. It finds the machine that saves the title
-// first, so without a machine nothing exists. titleErr is set when only the title failed.
+// first, so without a machine nothing exists. A machine that waits for a copy also saves this title,
+// as it saves a new entry of the shared memory. titleErr is set when only the title failed.
 func (s *session) createWorkspace(title, sectionID, preferredWorkerID string) (newWorkspace, error) {
 	hub, err := workspaceOwnerClient(s.c)
 	if err != nil {
@@ -384,7 +427,7 @@ func (s *session) createWorkspace(title, sectionID, preferredWorkerID string) (n
 	if err != nil {
 		return newWorkspace{}, err
 	}
-	machine, err := s.titleMachine(s.ctx, preferredWorkerID)
+	machine, err := s.newTitleMachine(s.ctx, preferredWorkerID)
 	if err != nil {
 		return newWorkspace{}, err
 	}

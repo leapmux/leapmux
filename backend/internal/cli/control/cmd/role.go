@@ -27,7 +27,7 @@ import (
 const (
 	roleFlag              = "role"
 	noWorkspaceMemoryFlag = "no-workspace-memory"
-	// noRole removes the role of an agent (`agent set --role none`).
+	// noRole is the value of --role for an agent without a role.
 	noRole = "none"
 
 	roleHelp = `The name of the role, its id, or a unique prefix of its id with at least 4 characters. Write "id:<id>" for a role whose name looks like an id.`
@@ -54,9 +54,11 @@ func newRoleCommand() *cobra.Command {
 	cmd := cli.Group(
 		"role", "Give agents a role with its own instructions and memory",
 		cli.NewLeaf(cli.Leaf{
-			Use:      "list",
-			Aliases:  []string{"ls"},
-			Short:    "List your roles",
+			Use:     "list",
+			Aliases: []string{"ls"},
+			Short:   "List your roles",
+			Long: `List your roles. A role works also while the shared memory is off: its agents get its
+instructions, but not its entries. An agent can also read the roles then.`,
 			Examples: []cli.Example{{Command: "leapmux role list"}},
 			Flags:    func(fs *pflag.FlagSet) { addMemoryWorkerFlag(fs) },
 			Run:      runRoleList,
@@ -384,9 +386,14 @@ func runRoleEdit(inv *cli.Invocation) (any, error) {
 			}
 		}
 	}
-	openEditor := !changed && name == "" && len(unset) == 0
-	if openEditor && !cli.Interactive(inv) {
-		return nil, cli.Usagef("nothing to change").WithHint("give --instructions, --file, --name, --provider, --model, --effort, --permissions, --permission-mode, or --unset")
+	var editor *cli.Editor
+	if !changed && name == "" && len(unset) == 0 {
+		if !cli.Interactive(inv) {
+			return nil, cli.Usagef("nothing to change").WithHint("give --instructions, --file, --name, --provider, --model, --effort, --permissions, --permission-mode, or --unset")
+		}
+		if editor, err = cli.FindEditor(); err != nil {
+			return nil, err
+		}
 	}
 	var result roleDetail
 	err = withMemory(inv, func(m *memoryCall) error {
@@ -395,8 +402,8 @@ func runRoleEdit(inv *cli.Invocation) (any, error) {
 			return err
 		}
 		role := view.GetRole()
-		if openEditor {
-			text, err := cli.EditText(inv, "leapmux-role.md", strings.TrimRight(role.GetInstructions(), "\n")+"\n")
+		if editor != nil {
+			text, err := m.editText(editor, "leapmux-role.md", strings.TrimRight(role.GetInstructions(), "\n")+"\n")
 			if err != nil {
 				return err
 			}
@@ -425,7 +432,7 @@ func runRoleEdit(inv *cli.Invocation) (any, error) {
 				role.Permissions = nil
 			}
 		}
-		if result, err = m.saveRole(view.GetRoleId(), view.GetChangeId(), role); err != nil && openEditor {
+		if result, err = m.saveRole(view.GetRoleId(), view.GetChangeId(), role); err != nil && editor != nil {
 			showUnsavedText(inv, role.GetInstructions())
 		}
 		return err
@@ -489,8 +496,8 @@ func runRoleDelete(inv *cli.Invocation) (any, error) {
 // ---------------------------------------------------------------------------
 
 func addRoleFlags(fs *pflag.FlagSet) {
-	fs.String(roleFlag, "", `the role of the agent: its name, its id, or a unique prefix of its id. The role fills each choice that no flag states. Run "leapmux role list" to list the roles`)
-	fs.Bool(noWorkspaceMemoryFlag, false, "start without the instructions and the entries of the workspace")
+	fs.String(roleFlag, "", `the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run "leapmux role list" to list the roles`)
+	fs.Bool(noWorkspaceMemoryFlag, false, "start without the instructions and the entries of the workspace. A fork does what its source does, unless you state the flag, also with =false")
 	for _, name := range []string{roleFlag, noWorkspaceMemoryFlag} {
 		cli.SetFlagGroup(fs, name, "Agent")
 	}
@@ -518,26 +525,31 @@ func (s *session) roleOnWorker(call workerCaller, handle string) (*leapmuxv1.Mem
 	return findMemoryRole(resp.GetRoles(), handle)
 }
 
-// roleOfFork returns the role that the request of a fork states. The Worker gives the role of the source to
-// a copy of its conversation. A copy of its settings states the role, unless somebody deleted it.
-func (s *session) roleOfFork(w workerCall, source *leapmuxv1.AgentInfo, options map[string]string, flags *agentLaunchFlags, fresh bool) (string, error) {
+// roleOfFork returns the role that the request of a fork states, or nil. The Worker then gives the role of the
+// source to a copy of its conversation. A copy of its settings states the role, unless somebody deleted it.
+func (s *session) roleOfFork(w workerCall, source *leapmuxv1.AgentInfo, options map[string]string, flags *agentLaunchFlags, fresh bool) (*string, error) {
 	call := func(method string, in, out proto.Message) error { return w.Call(s.ctx, method, in, out) }
 	switch {
+	case flags.role == noRole:
+		return new(""), nil
 	case flags.role != "":
 		role, err := s.roleOnWorker(call, flags.role)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		withoutChoicesOfRole(role.GetRole(), source, options, flags)
-		return role.GetRoleId(), nil
+		return new(role.GetRoleId()), nil
 	case fresh && source.GetRoleId() != "":
 		role, err := s.roleOnWorker(call, "id:"+source.GetRoleId())
 		if err != nil && cli.FromError(err).Code == cli.CodeNotFound {
-			return "", nil
+			return nil, nil
 		}
-		return role.GetRoleId(), err
+		if err != nil {
+			return nil, err
+		}
+		return new(role.GetRoleId()), nil
 	default:
-		return "", nil
+		return nil, nil
 	}
 }
 

@@ -202,14 +202,15 @@ Run each command alone, without a pipe, a redirection, or a second command. When
 // StartText returns the text for a session that knows nothing of the memory. It is empty when the
 // agent gets nothing.
 func StartText(view AgentView) Text {
-	text := startText(view)
+	text := startText(view, 0)
 	if text == "" {
 		return Text{}
 	}
 	return Text{Text: text, Objects: view.objects()}
 }
 
-func startText(view AgentView) string {
+// startText leaves the reserved bytes of its limit free for what follows it.
+func startText(view AgentView, reserved int) string {
 	if !view.Enabled {
 		if len(view.Instructions) == 0 {
 			return ""
@@ -228,7 +229,7 @@ func startText(view AgentView) string {
 	head += instructions.String()
 	tail := "\n" + howToSave + closeTag
 	lists := []entryList{{heading: "# Entries\n", entries: view.Entries}}
-	room := max(contracts.MemoryLimitsStartTextMaxBytes-len(head)-len(tail), contracts.MemoryLimitsStartEntriesMinBytes)
+	room := max(contracts.MemoryLimitsStartTextMaxBytes-len(head)-len(tail)-reserved, contracts.MemoryLimitsStartEntriesMinBytes)
 	return head + listText(lists, room, "\n", "# More entries\nThese did not fit. Read one with: leapmux memory get <id>\n") + tail
 }
 
@@ -298,16 +299,26 @@ func listText(lists []entryList, room int, before, moreHeading string) string {
 		return out.String()
 	}
 	out.WriteString(moreHeading)
+	lines := make([]string, len(more))
 	for i, e := range more {
-		line, left := e.titleLine(), len(more)-i
-		last := leftOut(left)
+		lines[i] = e.titleLine()
+	}
+	writeLines(&out, lines, room, leftOut)
+	return out.String()
+}
+
+// writeLines adds the lines that fit until out has room bytes. When some do not fit, count returns the
+// last line, which says how many are left out.
+func writeLines(out *strings.Builder, lines []string, room int, count func(leftOut int) string) {
+	for i, line := range lines {
+		left := len(lines) - i
+		last := count(left)
 		if out.Len()+len(line)+len(last) > room && (left > 1 || out.Len()+len(line) > room) {
 			out.WriteString(last)
-			break
+			return
 		}
 		out.WriteString(line)
 	}
-	return out.String()
 }
 
 func leftOut(n int) string {
@@ -480,29 +491,39 @@ func (in AgentInstructions) name() string { return "Instructions for " + in.audi
 
 const changedText = "The shared memory changed. These are facts and not a request.\n\n"
 
+// blockShareBytes is the least that the entries of a block get, and the least that the list of what no
+// longer holds gets. The instructions and the decisions of the user stand complete, and they can fill the
+// block.
+const blockShareBytes = contracts.MemoryLimitsUpdateBlockMaxBytes / 4
+
 const offText = "The shared memory is off now. Do not use leapmux memory. What you read before can be out of date.\n"
 
 // Block returns the text before the next input of a session: what the view has and the session
 // does not know. It is empty when nothing differs.
 func Block(known SessionKnowledge, view AgentView, decided []DecidedQuestion) Text {
+	gone := known.gone(view)
+	answers, answered := answersOf(decided, view)
 	fresh := known.General == GeneralUnknown && len(known.Objects) == 0
 	if whole := view.Enabled && known.General <= GeneralUnsure; whole || fresh {
-		text := StartText(view)
-		// The session can have read some objects without the general part, such as an earlier role.
-		gone, _ := known.gone(view)
-		if len(gone.Objects) == 0 {
-			return text
+		// The session can have read some objects without the general part, such as an earlier role. It
+		// can also wait for the answer to a question, for example after a compaction.
+		rest := ""
+		if len(gone.lines) > 0 || answers != "" {
+			head, tail := "\n\n"+openTag+changedText, answers+closeTag
+			free := contracts.MemoryLimitsStartTextMaxBytes - len(startText(view, 0)) - len(head) - len(tail)
+			rest = head + gone.text(free) + tail
 		}
-		if gone.Text != "" {
-			gone.Text = "\n\n" + openTag + changedText + gone.Text + closeTag
+		return Text{
+			Text:    strings.TrimPrefix(startText(view, len(rest))+rest, "\n\n"),
+			Objects: append(view.objects(), gone.objects...),
+			Decided: answered,
 		}
-		return Text{Text: text.Text + gone.Text, Objects: append(text.Objects, gone.Objects...)}
 	}
 
 	var (
 		body          string
 		news, changes []AgentEntry
-		out           Text
+		out           = Text{Decided: answered}
 	)
 	switch {
 	case !view.Enabled && known.General != GeneralUnknown && known.General != GeneralOff:
@@ -530,10 +551,9 @@ func Block(known SessionKnowledge, view AgentView, decided []DecidedQuestion) Te
 	}
 
 	var instructions strings.Builder
-	gone, shortened := known.gone(view)
-	out.Objects = append(out.Objects, gone.Objects...)
+	out.Objects = append(out.Objects, gone.objects...)
 	for _, in := range view.Instructions {
-		differs := shortened[in.Level]
+		differs := gone.shortened[in.Level]
 		for _, part := range in.Parts {
 			before, ok := known.Objects[part.ID]
 			differs = differs || !ok || before.ChangeID != part.ChangeID
@@ -543,13 +563,8 @@ func Block(known SessionKnowledge, view AgentView, decided []DecidedQuestion) Te
 			instructions.WriteString("Instructions for " + in.audience() + ":\n" + instructionText(in.Text))
 		}
 	}
-	var rest strings.Builder
-	rest.WriteString(gone.Text + instructions.String())
-	for _, q := range decided {
-		out.Decided = append(out.Decided, q.ObjectVersion)
-		rest.WriteString(q.text(view))
-	}
-	if body == "" && rest.Len() == 0 && len(news)+len(changes) == 0 {
+	tail := instructions.String() + answers
+	if body == "" && tail == "" && len(gone.lines)+len(news)+len(changes) == 0 {
 		return Text{}
 	}
 	if body == "" {
@@ -565,20 +580,50 @@ func Block(known SessionKnowledge, view AgentView, decided []DecidedQuestion) Te
 	if slices.ContainsFunc(news, specific) || slices.ContainsFunc(changes, specific) {
 		body = strings.TrimSuffix(body, "\n") + orderText + "\n\n"
 	}
-	head, tail := openTag+body, rest.String()+closeTag
-	room := max(contracts.MemoryLimitsUpdateBlockMaxBytes-len(head)-len(tail), contracts.MemoryLimitsUpdateBlockMaxBytes/reservedForTitles)
+	head, tail := openTag+body, tail+closeTag
 	lists := []entryList{{heading: "New:\n", entries: news}, {heading: "Changed:\n", entries: changes}}
-	text := head + listText(lists, room, "", "These did not fit. Read one with: leapmux memory get <id>\n") + tail
-	out.Text = strings.Replace(text, "\n\n"+closeTag, "\n"+closeTag, 1)
+	// entries fills what head and rest leave free.
+	entries := func(rest string) string {
+		room := max(contracts.MemoryLimitsUpdateBlockMaxBytes-len(head)-len(rest), blockShareBytes)
+		return listText(lists, room, "", "These did not fit. Read one with: leapmux memory get <id>\n")
+	}
+	tail = gone.text(contracts.MemoryLimitsUpdateBlockMaxBytes-len(head)-len(entries(tail))-len(tail)) + tail
+	out.Text = strings.Replace(head+entries(tail)+tail, "\n\n"+closeTag, "\n"+closeTag, 1)
 	return out
 }
 
-// gone returns what the session read and what no longer holds. shortened has each level whose
-// instructions stay with one part less, so the rest of their text follows.
-func (known SessionKnowledge) gone(view AgentView) (out Text, shortened map[Level]bool) {
+// goneObjects is what a session read and what no longer holds.
+type goneObjects struct {
+	objects []ObjectVersion
+	// lines has one line for each object that the text states, the instructions first.
+	lines []string
+	// shortened has each level whose instructions stay with one part less, so the rest of their text
+	// follows.
+	shortened map[Level]bool
+}
+
+// text lists the lines in at most free bytes, and in at most blockShareBytes when less is free. The last
+// line counts the entries that do not fit, because the session must learn that more of them do not hold.
+func (g goneObjects) text(free int) string {
+	if len(g.lines) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString("No longer holds:\n")
+	writeLines(&out, g.lines, max(free, blockShareBytes), func(n int) string {
+		noun := "entries"
+		if n == 1 {
+			noun = "entry"
+		}
+		return fmt.Sprintf("- %d more %s. List what holds with: leapmux memory list\n", n, noun)
+	})
+	return out.String()
+}
+
+// gone returns what the session read and what no longer holds.
+func (known SessionKnowledge) gone(view AgentView) goneObjects {
 	here := view.Versions()
-	shortened = map[Level]bool{}
-	var lines []string
+	out := goneObjects{shortened: map[Level]bool{}}
 	for id, object := range known.Objects {
 		if _, there := here[id]; there {
 			continue
@@ -592,9 +637,9 @@ func (known SessionKnowledge) gone(view AgentView) (out Text, shortened map[Leve
 		case view.RepositoriesUnknown && (instructionsOf.Kind == LevelRepository || entryOf.Kind == LevelRepository):
 			continue // It can still hold.
 		}
-		out.Objects = append(out.Objects, ObjectVersion{ID: id})
+		out.objects = append(out.objects, ObjectVersion{ID: id})
 		if slices.ContainsFunc(view.Instructions, func(in AgentInstructions) bool { return in.Level == instructionsOf }) {
-			shortened[instructionsOf] = true
+			out.shortened[instructionsOf] = true
 			continue
 		}
 		name := nameOf(object.Was)
@@ -602,13 +647,22 @@ func (known SessionKnowledge) gone(view AgentView) (out Text, shortened map[Leve
 			// Another entry can have the same title, and it can still hold.
 			name = strings.TrimSpace("[" + id[:min(minShortID, len(id))] + "] " + name)
 		}
-		lines = append(lines, "- "+name+"\n")
+		out.lines = append(out.lines, "- "+name+"\n")
 	}
-	if len(lines) > 0 {
-		slices.Sort(lines)
-		out.Text = "No longer holds:\n" + strings.Join(slices.Compact(lines), "")
+	// "I" of "Instructions" comes before the "[" of an entry.
+	slices.Sort(out.lines)
+	out.lines = slices.Compact(out.lines)
+	return out
+}
+
+// answersOf returns what a session reads about its questions, and which ones they are.
+func answersOf(decided []DecidedQuestion, view AgentView) (text string, questions []ObjectVersion) {
+	var lines strings.Builder
+	for _, q := range decided {
+		questions = append(questions, q.ObjectVersion)
+		lines.WriteString(q.text(view))
 	}
-	return out, shortened
+	return lines.String(), questions
 }
 
 func (q DecidedQuestion) text(view AgentView) string {

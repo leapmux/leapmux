@@ -1,19 +1,17 @@
 import type { Component } from 'solid-js'
 import type { LevelKey, LevelKind } from './levelKeys'
 import type { MemoryDraft } from './MemoryEntryForm'
-import { Code } from '@connectrpc/connect'
 import PenLine from 'lucide-solid/icons/pen-line'
 import { createSignal, Show } from 'solid-js'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
-import { refusalCode } from '~/lib/channelError'
 import { keyOfLevel, levelOfKey, levelParts } from './levelKeys'
 import * as styles from './memory.css'
 import { MemoryConflict } from './MemoryConflict'
 import { MemoryEntryForm } from './MemoryEntryForm'
 import { MemoryText } from './MemoryText'
 import { useMemoryView } from './memoryView'
-import { noAnswerText } from './useMemoryWriter'
+import { savedOrConflict } from './useMemorySave'
 
 /** The form that is open while the user edits the instructions of the present level. */
 export const INSTRUCTIONS_FORM = 'instructions'
@@ -36,17 +34,8 @@ export const MemoryInstructions: Component<{ level: LevelKey }> = (props) => {
     // What the user saw at the start of the edit.
     const initial = { text: text(), changeId: present()?.changeId ?? '' }
     const [mine, setMine] = createSignal<MemoryDraft>()
-    const save = async (expectedChangeId: string, draft: MemoryDraft, changeId: string) => {
-      try {
-        await store.setInstructions(levelOfKey(props.level), draft.text, expectedChangeId, changeId)
-        view.closeForm()
-      }
-      catch (err) {
-        if (refusalCode(err) !== Code.Aborted)
-          throw err
-        setMine(draft)
-      }
-    }
+    const save = (expectedChangeId: string, draft: MemoryDraft, changeId: string) =>
+      savedOrConflict(store.setInstructions(levelOfKey(props.level), draft.text, expectedChangeId, changeId))
     return (
       <Show
         when={mine()}
@@ -57,8 +46,10 @@ export const MemoryInstructions: Component<{ level: LevelKey }> = (props) => {
             text={initial.text}
             maxBytes={MEMORY_LIMITS.instructionsMaxBytes}
             block={view.block()}
-            noAnswer={() => `${noAnswerText(store, 'the text')}`}
+            what="the text"
             onSave={(draft, changeId) => save(initial.changeId, draft, changeId)}
+            onSaved={view.closeForm}
+            onConflict={setMine}
             onCancel={view.closeForm}
             onDirty={view.setDirty}
           />
@@ -72,9 +63,11 @@ export const MemoryInstructions: Component<{ level: LevelKey }> = (props) => {
             hasTitle={false}
             maxBytes={MEMORY_LIMITS.instructionsMaxBytes}
             block={view.block()}
-            noAnswer={() => noAnswerText(store, 'the text')}
+            what="the text"
             onKeepTheirs={view.closeForm}
             onSaveMine={(next, changeId) => save(present()?.changeId ?? '', next, changeId)}
+            onSaved={view.closeForm}
+            onConflict={setMine}
           />
         )}
       </Show>

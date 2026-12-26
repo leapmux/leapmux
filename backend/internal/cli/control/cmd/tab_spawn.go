@@ -48,9 +48,11 @@ type openAgentArgs struct {
 	RequestID string
 	// RequestScope scopes RequestID derivation; empty defaults to requestScopeAgentOpen.
 	RequestScope string
-	// RoleID is empty for an agent without a role.
-	RoleID                 string
-	WithoutWorkspaceMemory bool
+	// RoleID and WithoutWorkspaceMemory are nil when nobody stated them. A fork then gets what its
+	// source has, and every other agent has no role and gets the memory of the workspace. An empty
+	// RoleID means no role.
+	RoleID                 *string
+	WithoutWorkspaceMemory *bool
 	// BeforeSend checks the resolved request before the Worker can receive it.
 	BeforeSend func(*leapmuxv1.OpenAgentRequest) error
 }
@@ -170,8 +172,7 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 		Scratch:                   args.Scratch, AdditionalDirs: args.AdditionalDirs,
 		GitSetup:       args.GitSetup,
 		InitialMessage: args.InitialMessage,
-
-		RoleId: args.RoleID, WithoutWorkspaceMemory: args.WithoutWorkspaceMemory,
+		RoleId:         args.RoleID, WithoutWorkspaceMemory: args.WithoutWorkspaceMemory,
 	}
 	switch {
 	case args.ForkSource != nil:

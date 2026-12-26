@@ -3,7 +3,7 @@ title: "Permisos y aprobaciones"
 description: "Conozca qué hace un agente nuevo sin preguntarle, ajuste la frecuencia con que pregunta y responda a sus solicitudes de aprobación, sus preguntas y sus planes."
 type: docs
 weight: 4
-source_blob: 069bb6ff9eb0cd494d9fb948ca5debfdcd19d5b4
+source_blob: 746d53e5fa7095ee148db21da6410820d50881a9
 ---
 
 Un agente le pregunta antes de hacer algo que su modo de permisos no permite. Esta página explica qué hace un agente nuevo sin preguntar, cómo cambiarlo y cómo responder al agente.
@@ -58,7 +58,7 @@ La solicitud **Permission required** aparece encima del composer, con el comando
 - Para rechazarla e indicar por qué, escriba el motivo en el composer y haga clic en **Send Feedback**.
 - Si prefiere detener el turno, haga clic en el botón cuadrado **Interrupt** de la esquina de la solicitud.
 
-Mientras la [memoria compartida](/docs/workspace/shared-memory/) está activada, el propio LeapMux permite los comandos con los que un agente lee la memoria y modifica sus entradas, como `leapmux memory create`. Para estos comandos no aparece ninguna solicitud, siempre que cada comando vaya solo, sin una tubería, una variable, la opción `--file` ni un segundo comando. Las reglas de la memoria siguen determinando qué cambios requieren la intervención de usted.
+Mientras la [memoria compartida](/docs/workspace/shared-memory/) está activada, el propio LeapMux permite los comandos con los que un agente lee la memoria y modifica sus entradas, como `leapmux memory create`. Para estos comandos no aparece ninguna solicitud, siempre que cada comando vaya solo, sin una tubería, una variable, la opción `--file` ni un segundo comando. En cambio, cuando el agente está en una máquina Windows, siguen apareciendo todas las solicitudes. Las reglas de la memoria siguen determinando qué cambios requieren la intervención de usted.
 
 Junto a estos botones, muchas solicitudes muestran un signo menos, **Smart** y **Bypass**. **Smart** y **Bypass** cambian el modo de la sesión al mismo tiempo que se concede su aprobación. El signo menos (**Unchanged**) mantiene el modo.
 

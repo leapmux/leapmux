@@ -3,7 +3,7 @@ title: "Gemeinsames Gedächtnis und Rollen"
 description: "Ein Gedächtnis für die Agents aller Anbieter: Fakten speichern, Änderungen durch Agents steuern, Rollen zuweisen und vorhandene Notizen importieren."
 type: docs
 weight: 5
-source_blob: 235435d34988acf41f55648d196cbd0a75d7a4e2
+source_blob: df5b25b065d402a5876950c7833114af622b6652
 ---
 
 Das gemeinsame Gedächtnis enthält Fakten und Anweisungen, die jeder Agent in LeapMux liest, unabhängig von seinem Anbieter. Diese Seite zeigt, wie Sie es aktivieren, wie Sie mit den Einträgen arbeiten und wo LeapMux die Einträge speichert.
@@ -70,7 +70,7 @@ Eine solche Frage erscheint in der [Liste der Tabs, die Ihre Aufmerksamkeit erfo
 
 - **Allow** speichert den Eintrag und bestätigt ihn.
 - **Allow for This Workspace Only** (nur für diesen Workspace erlauben) im Menü neben **Allow** speichert den Text als Eintrag dieses Workspaces. Wenn der Agent einen vorhandenen Eintrag ändern möchte, bleibt dieser für alle Agents außerhalb dieses Workspaces unverändert. Eine Meldung weist darauf hin, dass der alte Eintrag erhalten bleibt, und ihre Schaltfläche **Undo** löscht den neuen.
-- Mit **Edit Before Allowing…** im selben Menü können Sie zuerst den Text oder die Ebene ändern.
+- Mit **Edit Before Allowing…** im selben Menü können Sie zuerst den Text ändern. Um den Eintrag auf einer anderen Ebene zu speichern, antworten Sie stattdessen mit dem Befehl `leapmux memory approve <change> --level <level>`. Der Befehl `leapmux memory requests` listet die Änderungen auf, die auf Ihre Antwort warten.
 - **Deny** speichert nichts. Um dem Agent den Grund mitzuteilen, klicken Sie auf die Frage selbst und geben Sie den Grund in den Dialog ein.
 
 ## Einem Agent eine Rolle zuweisen {#give-an-agent-a-role}
@@ -83,7 +83,7 @@ Mit einer Rolle, zum Beispiel „Reviewer“, legen Sie einmal fest, welche Aufg
 
 Der Launcher übernimmt die Vorgaben der Rolle. Um einem laufenden Agent eine andere Rolle zuzuweisen, klicken Sie mit der rechten Maustaste auf seinen Tab und wählen Sie **Role**. Der Agent erhält die neuen Anweisungen zusammen mit seiner nächsten Eingabe, behält aber sein Programm und sein Modell.
 
-Eine Rolle funktioniert auch dann, wenn das gemeinsame Gedächtnis deaktiviert ist. Agents mit dieser Rolle erhalten dann die Anweisungen, aber nicht die Einträge.
+Eine Rolle funktioniert auch dann, wenn das gemeinsame Gedächtnis deaktiviert ist. Agents mit dieser Rolle erhalten dann die Anweisungen, aber nicht die Einträge. Mit einem Befehl kann jeder Agent auch dann alle Rollen und deren Anweisungen lesen, aber nichts anderes aus dem Gedächtnis.
 
 Für eine unabhängige Meinung kann ein neuer Agent auch [ohne das Gedächtnis des Workspaces starten](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab).
 
@@ -127,7 +127,7 @@ LeapMux löscht einen Eintrag, sobald der Standard-Branch dessen Text enthält. 
 Jeder Ihrer Rechner speichert das vollständige gemeinsame Gedächtnis und die Titel aller Ihrer Workspaces im Klartext in der Datei `worker.db` seines Workers. Der Hub leitet lediglich Änderungen von einem Rechner an die anderen weiter, in einer Form, die er nicht lesen kann. Was damit geschützt ist, beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/#how-leapmux-protects-workspace-titles).
 
 - **Mindestens ein Rechner muss online sein.** Andernfalls zeigt die App die letzten Titel und Einträge, die sie kennt, und Sie können diese nicht ändern.
-- **Ein neuer Rechner** erhält seine Kopie von einem anderen Rechner, der online ist. Bis dahin kann er nur neue Einträge speichern.
+- **Ein neuer Rechner** erhält seine Kopie von einem anderen Rechner, der online ist. Bis dahin kann er nur neue Einträge und die Titel neuer Workspaces speichern. Wenn es Ihre anderen Rechner nicht mehr gibt, [entfernen Sie diese](/docs/machines/workers/#remove-a-machine). Der neue Rechner arbeitet dann mit dem weiter, was er hat.
 - **Ein Rechner, der offline war,** erhält die Änderungen, sobald er wieder online ist. Wenn er länger als {{< duration account-store-retention >}} offline war, erhält er eine vollständige Kopie.
 - **Ein Rechner, den Sie entfernen,** behält die Kopie auf seinem Datenträger und erhält keine weiteren Änderungen. Wenn es Ihr einziger Rechner war, verlieren Sie das Gedächtnis und die Titel, es sei denn, Sie [registrieren denselben Rechner erneut](/docs/self-hosting/managing-workers/#remove-a-worker).
 
@@ -143,7 +143,7 @@ Ein zweiter Rechner dient als vollständige Sicherung. Wenn Sie nur einen Rechne
 ## Einschränkungen einzelner Agents {#limits-of-single-agents}
 
 - **Command Code** erhält das Gedächtnis, kann aber nur mit **Bypass permissions** einen Eintrag speichern. In seinem anderen Modus lehnt Command Code jeden Befehl ab, der eine Berechtigung erfordert.
-- **Codex und Muse Code** müssen `leapmux` außerhalb ihrer Sandbox ausführen, solange deren Netzwerk ausgeschaltet ist. Beide bitten Sie dafür um Erlaubnis.
+- **Codex und Muse Code** müssen `leapmux` außerhalb ihrer Sandbox ausführen, solange deren Netzwerk ausgeschaltet ist, und bitten dafür um Erlaubnis. Einen einfachen `leapmux memory`-Befehl [genehmigt LeapMux von sich aus](/docs/agents/permissions/#answer-an-approval-prompt), außer auf einem Windows-Rechner. Alle anderen Anfragen sehen Sie.
 - **Die Subagents eines Programms** erhalten das Gedächtnis nicht von selbst, außer bei Codex, Antigravity CLI und DeepSeek Harness. Mit `leapmux memory list` können die Subagents es lesen.
 
 ## Die Befehlszeile verwenden {#use-the-command-line}
@@ -165,7 +165,7 @@ LeapMux erkennt ein Repository an seinem Remote. Wenn Sie das Remote eines Check
 
 ### Ein Eintrag zeigt „Not sent yet“ {#an-entry-shows-not-sent-yet}
 
-Der Eintrag ist noch nicht gesendet, weil dieser Rechner den Hub nicht erreicht. Daher hat noch kein anderer Rechner und kein Agent den Eintrag. LeapMux sendet ihn, sobald die Verbindung wieder besteht.
+Der Eintrag ist noch nicht gesendet, weil dieser Rechner den Hub nicht erreicht oder noch darauf wartet, dass ihm ein anderer Rechner die Kopie des Gedächtnisses sendet. Daher hat noch kein anderer Rechner und kein Agent den Eintrag. LeapMux sendet ihn, sobald die Verbindung wieder besteht oder die Kopie angekommen ist.
 
 ## Verwandte Seiten {#related}
 

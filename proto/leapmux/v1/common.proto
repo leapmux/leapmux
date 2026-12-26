@@ -185,8 +185,8 @@ message GitRepoStatus {
   bool type_changed = 9;
   bool added = 10;
   bool untracked = 11;
-  // The URL that Git fetches from, for a person to read and to copy. An HTTP URL has no user and
-  // no password here.
+  // The URL that Git fetches from, for a person to read and to copy. It has no password here, and an
+  // HTTP URL has no user either.
   string origin_url = 12;
   string toplevel = 13;
   bool is_worktree = 14;

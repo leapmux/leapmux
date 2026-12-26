@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"slices"
 	"strings"
@@ -193,7 +194,14 @@ type SelectedItem struct {
 	Level *leapmuxv1.MemoryLevel
 	// NewTitle and NewText are set when the user edited them.
 	NewTitle, NewText *string
+	// NewID is the ID of the object that an item without an ID makes. Each call of ImportFile for one
+	// import must state the same one. Otherwise the next call does not recognize what the first one
+	// wrote, because the user can change the title, the text, and the level of the item.
+	NewID string
 }
+
+// id returns the ID of the object that the item makes.
+func (item SelectedItem) id() string { return cmp.Or(item.ID, item.NewID) }
 
 // ImportFile returns the objects of the selected items, in the order in which an interruption does
 // the least harm: the roles, the links, the instructions, and then the entries. It returns only
@@ -261,15 +269,18 @@ func (f *FileImport) importRole(item SelectedItem) ([]*leapmuxv1.StoredObject, e
 	if item.NewText != nil {
 		role.Instructions = *item.NewText
 	}
-	id, expected := item.ID, ""
-	v, ok := f.role(item.ID, item.Role.GetName())
+	// An earlier call for this import can have renamed a role that it found by the name in the file.
+	// That name does not find the role again.
+	if slices.ContainsFunc(f.m.roles, func(v Version) bool { return proto.Equal(v.Object.GetMemoryRole(), cleanRole(role)) }) {
+		return nil, nil
+	}
+	id, expected := item.id(), ""
+	v, ok := f.role(id, item.Role.GetName())
 	switch {
 	case ok && v.Object.GetDeleted():
 		return restoreRole(f.m, v, role)
 	case ok:
 		id, expected = v.ID(), v.ChangeID
-	case id == "":
-		id = f.m.opts.NewID()
 	}
 	return SaveRole(f.m, id, expected, role)
 }
@@ -304,19 +315,14 @@ func (f *FileImport) draftOf(item SelectedItem) (*draft, error) {
 	if !f.saves(item) {
 		return nil, nil
 	}
-	id := item.ID
-	var d *draft
-	if id != "" {
-		if v, ok := f.m.objects[id]; ok && v.Entry() == nil {
-			return nil, refuse(codes.InvalidArgument, "Its ID belongs to something else.")
-		} else if ok {
-			d = &draft{id: id, present: v}
-		}
-	} else {
-		id = f.m.opts.NewID()
+	d := &draft{id: item.id()}
+	if err := checkObjectID(d.id); err != nil {
+		return nil, err
 	}
-	if d == nil {
-		d = &draft{id: id}
+	if v, ok := f.m.objects[d.id]; ok && v.Entry() == nil {
+		return nil, refuse(codes.InvalidArgument, "Its ID belongs to something else.")
+	} else if ok {
+		d.present = v
 	}
 	d.next = cleanEntry(item.Entry)
 	target := item.Level
@@ -344,11 +350,16 @@ func (f *FileImport) draftOf(item SelectedItem) (*draft, error) {
 	if !validPassage(d.next.GetPassage()) {
 		d.next.Passage = nil // Somebody edited the comment of the file.
 	}
+	if err := checkFreeText("The passage", d.next.GetPassage().GetPassage(), contracts.MemoryLimitsPassageMaxBytes); err != nil {
+		return nil, err
+	}
+	// The file does not say who made an entry that somebody added by hand, or when. The entry can
+	// exist already, because the call before wrote it.
 	if d.next.GetCreatedBy() == nil {
-		d.next.CreatedBy = Actor{}.Proto()
+		d.next.CreatedBy = cmp.Or(proto.CloneOf(d.present.Entry().GetCreatedBy()), Actor{}.Proto())
 	}
 	if d.next.GetCreatedAt() == nil {
-		d.next.CreatedAt = timestamppb.New(f.m.opts.Now)
+		d.next.CreatedAt = cmp.Or(proto.CloneOf(d.present.Entry().GetCreatedAt()), timestamppb.New(f.m.opts.Now))
 	}
 	return d, nil
 }

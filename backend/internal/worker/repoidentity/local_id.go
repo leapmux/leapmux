@@ -28,8 +28,8 @@ func localIDPath(commonDir string) string {
 }
 
 // readLocalID returns the local ID of a repository, and an empty string without one.
-func (src Source) readLocalID(ctx context.Context, folder string) (string, error) {
-	common, err := src.CommonGitDir(ctx, folder)
+func (src Source) readLocalID(ctx context.Context, place Place) (string, error) {
+	common, err := src.CommonGitDir(ctx, place)
 	if err != nil {
 		return "", fmt.Errorf("find the git directory of the repository: %w", err)
 	}
@@ -61,8 +61,8 @@ func ForgetLocalID(commonDir, key string) error {
 }
 
 // createLocalID returns the local ID of a repository, and it writes a new one when there is none.
-func (src Source) createLocalID(ctx context.Context, folder string) (string, error) {
-	common, err := src.CommonGitDir(ctx, folder)
+func (src Source) createLocalID(ctx context.Context, place Place) (string, error) {
+	common, err := src.CommonGitDir(ctx, place)
 	if err != nil {
 		return "", fmt.Errorf("find the git directory of the repository: %w", err)
 	}

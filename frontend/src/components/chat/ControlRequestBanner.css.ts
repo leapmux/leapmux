@@ -248,7 +248,6 @@ export const bannerHint = style({
   fontVariantLigatures: 'none',
 })
 
-/** The circle of a busy action button stands over the hidden label. */
 export const controlActionStatus = style({
   display: 'inline-flex',
   alignItems: 'center',

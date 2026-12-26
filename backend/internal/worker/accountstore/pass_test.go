@@ -603,6 +603,90 @@ func TestPass_FailureCases(t *testing.T) {
 		assert.Equal(t, "two", m[1].value(noteA))
 	})
 
+	t.Run("the only machine returns with an old backup", func(t *testing.T) {
+		t.Parallel()
+		l := newTestLab(t)
+		m := l.readyMachines(1)[0]
+		m.mustWrite(text(noteA, "one"))
+		old := m.backup()
+		m.mustWrite(text(noteA, "two"))
+		m.mustPass() // It confirms the change, so the Hub deletes it.
+		m.failsAt("commit-answer", 1)
+		_, err := m.writeNow("not-read-back", text(noteB, "the Hub still holds it"))
+		require.ErrorIs(t, err, ErrUnknownResult)
+		require.Equal(t, 1, l.WaitingChanges())
+
+		m.restore(old)
+		m.mustPass()
+		assert.Equal(t, "one", m.value(noteA), "a change that every machine had is gone with the database")
+		assert.Equal(t, "the Hub still holds it", m.value(noteB))
+		assert.EqualValues(t, 4, l.Head().Position, "the order starts again one above the head")
+		assert.False(t, m.st().needsCopy)
+		m.mustWrite(text(noteA, "three"))
+		assert.EqualValues(t, 5, l.Head().Position)
+		assert.Equal(t, []string{"one"}, m.earlier(noteA))
+	})
+
+	for name, stop := range map[string]func(receiver *labMachine){
+		"between two pages": func(receiver *labMachine) {
+			receiver.calls.Before = func(_ string, req proto.Message) error {
+				if page, ok := req.(*leapmuxv1.GetAccountCopyPageRequest); ok && page.GetPage() == 2 {
+					receiver.calls.Before = nil
+					return errLost
+				}
+				return nil
+			}
+		},
+		"after the last page": func(receiver *labMachine) { receiver.failsAt("before-join", 1) },
+	} {
+		t.Run("a machine stops while it reads a copy, "+name, func(t *testing.T) {
+			t.Parallel()
+			l := newTestLab(t)
+			l.copyPageBytes = 1 // Each object has its own page.
+			source := l.readyMachines(1)[0]
+			source.mustWrite(text(noteA, "one"), text(noteB, "one"))
+			receiver := l.machine()
+			require.ErrorIs(t, receiver.pass(context.Background()), ErrWaitsForCopy)
+			source.mustPass()
+			stop(receiver)
+			require.ErrorIs(t, receiver.pass(context.Background()), errLost)
+			receiver.restart()
+			assert.Empty(t, receiver.st().objects, "a part of a copy stands in no database")
+			assert.Zero(t, receiver.st().position)
+			require.Len(t, l.Copies(), 1, "the copy waits until the machine confirms its position")
+			receiver.mustPass() // The source does nothing for this.
+			requireSameObjects(t, source.st().objects, receiver.st().objects)
+			assert.Empty(t, l.Copies())
+		})
+	}
+
+	t.Run("the clock of the Hub goes back", func(t *testing.T) {
+		t.Parallel()
+		l := newTestLab(t)
+		m := l.readyMachines(2)
+		m[0].mustWrite(text(noteA, "one"), text(noteB, "one"))
+		l.Now = l.Now.Add(-48 * time.Hour)
+		m[1].mustPass()
+		m[1].mustWrite(text(noteA, "two"))
+		m[0].mustPass()
+		m[0].mustWrite(deletion(noteB))
+		m = append(m, l.machine()) // It gets a full copy.
+		l.passAll()
+		for _, each := range m {
+			each.restart()
+			assert.Equal(t, "two", each.value(noteA), "the position decides, and not the time")
+			assert.Equal(t, []string{"one"}, each.earlier(noteA))
+			assert.Equal(t, "(deleted)", each.value(noteB))
+			assert.Equal(t, m[0].st().historyPosition, each.st().historyPosition)
+			requireSameObjects(t, m[0].st().objects, each.st().objects)
+		}
+		versions, err := m[1].Versions(context.Background(), noteA)
+		require.NoError(t, err)
+		require.Len(t, versions, 2)
+		assert.True(t, versions[0].ChangedAt.Before(versions[1].ChangedAt), "the present version has the earlier time")
+		assert.Zero(t, l.WaitingChanges())
+	})
+
 	t.Run("an old Hub starts once, and then the right one", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLab(t)

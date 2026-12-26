@@ -3,6 +3,7 @@ package rpcaccess
 import (
 	"path"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -136,6 +137,26 @@ func TestLookupKeepsAnAbsentAccessOptionAbsent(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, leapmuxv1.ServiceHost_SERVICE_HOST_WORKER_IPC, whoami.Host)
 	assert.Nil(t, whoami.Access)
+}
+
+// A debug log must hold no entry of the memory and no title of a workspace. The calls of the memory
+// come from the descriptor, so the test also covers a new one.
+func TestMetadataOnlyLogging_TheMemoryAndTheTitles(t *testing.T) {
+	private := []string{leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure}
+	for _, procedure := range private {
+		_, ok := Lookup(procedure)
+		require.True(t, ok, procedure)
+	}
+	for _, m := range All() {
+		if strings.HasPrefix(m.Procedure, "/"+leapmuxv1connect.WorkerMemoryServiceName+"/") {
+			private = append(private, m.Procedure)
+		}
+	}
+	require.Greater(t, len(private), 2, "the index found no call of the memory")
+	for _, procedure := range private {
+		assert.True(t, MetadataOnlyLogging(procedure), "%s would write private text into a debug log", procedure)
+	}
+	assert.False(t, MetadataOnlyLogging(leapmuxv1connect.WorkerAgentServiceListAgentsProcedure))
 }
 
 func TestAllIsSortedAndCoversEveryHost(t *testing.T) {

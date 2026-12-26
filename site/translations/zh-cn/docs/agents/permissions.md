@@ -3,7 +3,7 @@ title: "权限与审批"
 description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
-source_blob: 069bb6ff9eb0cd494d9fb948ca5debfdcd19d5b4
+source_blob: 746d53e5fa7095ee148db21da6410820d50881a9
 ---
 
 智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
@@ -58,7 +58,7 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 - 如需拒绝并说明原因，请在 composer 中输入原因，然后点击 **Send Feedback**。
 - 如需改为停止轮次，请点击审批请求角落的方形 **Interrupt** 按钮。
 
-[共享记忆](/docs/workspace/shared-memory/)开启时，对于智能体用来读取记忆和更改记忆条目的命令，例如 `leapmux memory create`，LeapMux 会自行允许。只要命令是单独运行的，不含管道、变量、标志 `--file` 或第二条命令，就不会向您显示审批请求。哪些更改需要您决定，仍取决于共享记忆的规则。
+[共享记忆](/docs/workspace/shared-memory/)开启时，对于智能体用来读取记忆和更改记忆条目的命令，例如 `leapmux memory create`，LeapMux 会自行允许。只要命令是单独运行的，不含管道、变量、标志 `--file` 或第二条命令，就不会向您显示审批请求。但对于 Windows 机器上的智能体，每个审批请求仍会向您显示。哪些更改需要您决定，仍取决于共享记忆的规则。
 
 在这些按钮旁边，许多审批请求还会显示减号、**Smart** 和 **Bypass**。**Smart** 和 **Bypass** 会在您批准的同时更改会话的模式。减号（**Unchanged**）保持模式不变。
 

@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez un espace de travail, trouvez un onglet dans la barre latérale, regroupez vos travaux par dépôt, épinglez un dossier et utilisez plusieurs appareils."
 type: docs
 weight: 1
-source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
+source_blob: 634ce488d036983df149df1070b393c9414ecbef
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment garder la barre latérale en ordre.
@@ -75,9 +75,9 @@ Pour afficher ensemble les espaces de travail d’un même dépôt, ouvrez le me
 
 {{< screenshot src="workspaces-by-repository" alt="La barre latérale avec un groupe pour chaque dépôt et, en dessous, les groupes Several repositories et No repository" caption="Chaque espace de travail figure dans le groupe de son dépôt." >}}
 
-Les dossiers des onglets d’un espace de travail déterminent son groupe : vous ne pouvez donc pas le faire glisser vers un autre groupe. Trois autres groupes suivent les dépôts :
+Les dossiers des onglets d’un espace de travail et ses [dossiers épinglés](#pin-a-repository-or-a-folder) déterminent son groupe : vous ne pouvez donc pas le faire glisser vers un autre groupe. Trois autres groupes suivent les dépôts :
 
-- **Several repositories** contient les espaces de travail dont les onglets utilisent plusieurs dépôts.
+- **Several repositories** contient les espaces de travail dont les onglets ou les dossiers épinglés se trouvent dans plusieurs dépôts.
 - **No repository** contient les espaces de travail dont les dossiers ne sont pas gérés par Git.
 - **Repository not known** n’apparaît que lorsqu’une machine est hors ligne et que ce navigateur n’a jamais vu ses dossiers.
 
@@ -126,7 +126,7 @@ Si l’espace de travail s’ouvre sans disposition, cliquez sur **Retry Load**.
 
 ### Un espace de travail n’a pas de titre {#a-workspace-has-no-title}
 
-Les titres se trouvent sur vos machines, et aucune d’elles n’est en ligne. La ligne affiche à la place le dépôt ou un onglet de l’espace de travail, et vous pouvez tout de même ouvrir cet espace de travail. Démarrez l’une de vos machines pour retrouver les titres.
+Les titres se trouvent sur vos machines, et aucune d’elles n’est en ligne. À la place du titre, la ligne indique le nombre d’onglets de chaque type, par exemple « 2 agents, 1 terminal », et vous pouvez tout de même ouvrir l’espace de travail. Démarrez l’une de vos machines pour retrouver les titres.
 
 ### Un emplacement épinglé affiche un avertissement {#a-pinned-location-shows-a-warning}
 

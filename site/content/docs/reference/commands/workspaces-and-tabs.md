@@ -30,7 +30,7 @@ leapmux workspace list [flags]
 | Flag | Description |
 |---|---|
 | `--archived` | include archived workspaces |
-| `--by-repository` | group the workspaces by the repositories of their tabs, which each online Worker reports |
+| `--by-repository` | group the workspaces by the repositories of their tabs and of their pinned folders, which each online Worker reports |
 
 ```sh
 leapmux workspace list

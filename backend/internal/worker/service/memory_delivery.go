@@ -368,15 +368,16 @@ func (svc *Service) memoryBlockFor(item inputqueue.DispatchItem, text string) st
 	return block.Text
 }
 
-// noteMemoryQuestions lets the session that asked the user read the decision with a later input.
-func (svc *Service) noteMemoryQuestions(ctx context.Context, agentID string, results []*leapmuxv1.MemoryChangeResult) {
-	for _, result := range results {
-		if result.GetRequestId() == "" {
-			continue
+// noteMemoryQuestions lets the session of an agent read the decision about each question that it asked in
+// these objects, with a later input.
+func (svc *Service) noteMemoryQuestions(ctx context.Context, agentID string, objects []*leapmuxv1.StoredObject) {
+	for _, o := range objects {
+		if o.GetMemoryRequest().GetAskedBy().GetAgent().GetAgentId() != agentID {
+			continue // No question, or a repeated change ID of somebody else.
 		}
 		if err := errors.Join(
 			svc.Queries.EnsurePresentMemorySession(ctx, agentID),
-			svc.Queries.PutMemoryQuestion(ctx, db.PutMemoryQuestionParams{AgentID: agentID, ObjectID: questionPrefix + result.GetRequestId()}),
+			svc.Queries.PutMemoryQuestion(ctx, db.PutMemoryQuestionParams{AgentID: agentID, ObjectID: questionPrefix + strings.TrimPrefix(o.GetObjectId(), seal.MemoryObjectPrefix)}),
 		); err != nil {
 			slog.Error("cannot note a question about the memory; the agent finds the decision with leapmux memory requests", "agent_id", agentID, "error", err)
 		}

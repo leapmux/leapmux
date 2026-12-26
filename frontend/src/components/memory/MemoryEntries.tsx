@@ -81,6 +81,7 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
       entries.map(({ entryId, changeId }): EntryChange => ({ entryId, expectedChangeId: changeId, change: { case: 'delete', value: {} } })),
       {
         done,
+        partly: count => `Deleted ${count}.`,
         countReaders: true,
         after: () => {
           selection.clear()
@@ -159,9 +160,10 @@ export const MemoryEntries: Component<MemoryEntriesProps> = (props) => {
           disabled={writer.busy()}
           onMove={(to) => {
             const chosen = selected()
+            const moved = (entries: string) => `Moved ${entries} to ${view.names.nameOf(to)}.`
             void writer.write(
               chosen.map(({ entryId, changeId }): EntryChange => ({ entryId, expectedChangeId: changeId, change: { case: 'moveTo', value: levelOfKey(to) } })),
-              { done: `Moved ${countedEntries(chosen.length)} to ${view.names.nameOf(to)}.`, after: selection.clear },
+              { done: moved(countedEntries(chosen.length)), partly: moved, after: selection.clear },
             )
           }}
         />

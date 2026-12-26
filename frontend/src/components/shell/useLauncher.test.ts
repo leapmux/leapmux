@@ -19,6 +19,7 @@ import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
+import { newMemoryTask } from '~/stores/memoryTask'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
@@ -1428,6 +1429,15 @@ describe('launch eligibility', () => {
     expect(targeted.forms.agent.workingDir).toBe('/targeted-repo')
     expect(targeted.forms.agent.workerId).toBe('other')
     expect(getAttachments(draftAttachmentKey(targeted.id))).toHaveLength(1)
+
+    // A targeted draft gets the words of the user, and it asks for the task of the shared memory for its own folder.
+    const task = { repository: 'acme/app', workerId: 'host', workingDir: '/saved-repo', taskId: 'task-1', text: 'Write facts. --task task-1' }
+    const withTask = structuredClone(savedSnap)
+    Object.assign(withTask.forms.agent, { prompt: `Be short.\n\n${task.text}`, memoryTask: task, attachments: [] })
+    closedTabs.push({ workspaceId: first, label: 'Be short.', items: [{ kind: 'draft', label: 'Be short.', draft: withTask }] })
+    const again = launcher.open('agent', { workerId: 'other', workingDir: '/targeted-repo' }, a.tileId)!
+    expect(launcher.restoreSavedDraft(again)).toBe(true)
+    expect(again.forms.agent).toMatchObject({ prompt: 'Be short.', memoryTask: newMemoryTask('acme/app') })
 
     // Targeted Browser restore populates only url.
     const savedBrowser = drafts.openDraft({

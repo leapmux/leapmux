@@ -86,7 +86,9 @@ type labMachine struct {
 func newLab(t *testing.T, b *bench) *lab {
 	t.Helper()
 	b.labs++
-	name := fmt.Sprintf("r%d", b.labs)
+	// The name stands in each ID, and the IDs decide how many pages a copy has. So each name has the
+	// same length. Otherwise the same seed gives another history in another lab.
+	name := fmt.Sprintf("r%04d", b.labs)
 	return &lab{Hub: accountstoretest.NewHub(t, b.hub, b.hubDB, "account-store-"+name), t: t, b: b, name: name, clock: quartz.NewMock(t)}
 }
 

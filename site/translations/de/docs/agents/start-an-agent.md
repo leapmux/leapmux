@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
+source_blob: 54d4896ddc236f637b42a7c2ba2084e15e6c9a8a
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -47,7 +47,7 @@ Die Bedienelemente unter dem Nachrichtenfeld legen fest, wie der Agent arbeitet.
 - **Modus:** wie der Agent arbeitet, zum Beispiel im Plan-Modus. Bei den meisten Agents entscheidet der Modus auch, was der Agent ohne Rückfrage tut. Siehe [Was ein neuer Agent tun kann](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (die Schaltfläche **…**): **Smart permissions**, **Bypass permissions** und die anderen Einstellungen des Agents. In einer schmalen Kachel und bei einigen Agents finden Sie hier auch den Modus.
 
-Mit der Schaltfläche **No Role** (keine Rolle) über dem Nachrichtenfeld weisen Sie dem Agent eine [Rolle](/docs/workspace/shared-memory/#give-an-agent-a-role) zu, zum Beispiel „Reviewer“. Eine Rolle enthält Anweisungen für den Agent und kann die oben genannten Einstellungen vorgeben.
+Mit der Schaltfläche **No Role** (keine Rolle) über dem Nachrichtenfeld weisen Sie dem Agent eine [Rolle](/docs/workspace/shared-memory/#give-an-agent-a-role) zu, zum Beispiel „Reviewer“. Die Schaltfläche erscheint, wenn mindestens eine Rolle vorhanden ist oder solange das gemeinsame Gedächtnis aktiviert ist. Eine Rolle enthält Anweisungen für den Agent und kann die oben genannten Einstellungen vorgeben.
 
 Alle diese Einstellungen können Sie später ändern, nur den Agent selbst nicht. Die Rolle ändern Sie im Menü des Tabs, die anderen Einstellungen im Chat.
 
@@ -93,7 +93,7 @@ Klicken Sie in der Reihe über dem Nachrichtenfeld auf **Options**. Dort finden 
 - **Placement:** **Top-level** oder **Child tab**, um den Agent unter einem anderen Tab zu öffnen.
 - **Title:** der Name des Tabs. LeapMux schlägt einen Namen vor.
 - **Resume an existing session:** eine frühere Unterhaltung fortsetzen. Siehe [Eine alte Sitzung fortsetzen](/docs/agents/restart-and-fork/#resume-an-old-session).
-- **Start without the memory of the workspace:** Der Agent erhält keine Einträge, die andere Agents dieses Workspaces gespeichert haben. Nutzen Sie dies, wenn Sie eine unabhängige Meinung möchten. Der Agent erhält weiterhin die Einträge des Repositorys, seiner Rolle und der Ebene **You**, und die übrigen kann er mit einem Befehl lesen. Das Kontrollkästchen erscheint, solange das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) aktiviert ist.
+- **Start without the memory of the workspace:** Der Agent erhält weder die Anweisungen noch die Einträge dieses Workspaces. Nutzen Sie dies, wenn Sie eine unabhängige Meinung möchten. Der Agent erhält weiterhin die Anweisungen und Einträge des Repositorys, seiner Rolle und der Ebene **You**, und die übrigen kann er mit einem Befehl lesen. Das Kontrollkästchen erscheint, solange das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) aktiviert ist, aber nicht im Launcher eines neuen Workspaces.
 
 Bei Muse Code kommt hier **Folder trust** hinzu. Damit legen Sie fest, ob Muse Code die Konfiguration des Projekts lädt.
 

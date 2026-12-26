@@ -4,7 +4,7 @@ import type { MemoryQuestion } from './memoryQuestions'
 import type { QuestionTarget } from './memoryShell'
 import type { MemoryEntryDraft, MemoryLevel, MemoryRemoteChange } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { MemoryStore, QuestionAnswer } from '~/stores/memory.store'
-import { createEffect, createMemo, createSignal, createUniqueId, For, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { formatNumber } from '~/components/chat/rendererUtils'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
@@ -332,6 +332,10 @@ export const MemoryQuestionDialog: Component<{ store: MemoryStore, target: Quest
   /** The last known form of the question, which stays on the screen when another device answers it. */
   const question = createMemo<MemoryQuestion | undefined>(last => waiting() ?? last)
   const [busy, setBusy] = createSignal<'deny' | 'allow'>()
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
 
   // The question can be over before the dialog has loaded.
   createEffect(() => {
@@ -346,7 +350,8 @@ export const MemoryQuestionDialog: Component<{ store: MemoryStore, target: Quest
     setBusy(id)
     const over = await answerQuestion(store, asked, answer)
     setBusy(undefined)
-    if (over)
+    // The dialog of another question can be open now.
+    if (over && !closed)
       props.onClose()
   }
 

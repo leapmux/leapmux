@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -110,10 +111,10 @@ func titleObject(workspaceID, title string) *leapmuxv1.StoredObject {
 	}
 }
 
-func getAccountStore(t *testing.T, d *testServiceDispatcher, user string) (*leapmuxv1.GetAccountStoreResponse, *testResponseWriter) {
+func getAccountStore(t *testing.T, d *testServiceDispatcher, user string, refresh bool) (*leapmuxv1.GetAccountStoreResponse, *testResponseWriter) {
 	t.Helper()
 	w := newTestWriter()
-	dispatchAs(d, userid.MustNew(user), leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, &leapmuxv1.GetAccountStoreRequest{}, w)
+	dispatchAs(d, userid.MustNew(user), leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, &leapmuxv1.GetAccountStoreRequest{Refresh: refresh}, w)
 	resp := &leapmuxv1.GetAccountStoreResponse{}
 	if len(w.errors) == 0 {
 		require.Len(t, w.responses, 1)
@@ -125,12 +126,12 @@ func getAccountStore(t *testing.T, d *testServiceDispatcher, user string) (*leap
 func TestGetAccountStore(t *testing.T) {
 	t.Parallel()
 	f := setupAccountStoreService(t)
-	resp, _ := getAccountStore(t, f.d, "user-1")
+	resp, _ := getAccountStore(t, f.d, "user-1", false)
 	assert.Equal(t, leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_CONNECTING, resp.GetLevel().GetStatus())
 	assert.Empty(t, resp.GetMachines())
 
 	f.change(t, "c1", titleObject("w1", "Payments"))
-	resp, _ = getAccountStore(t, f.d, "user-1")
+	resp, _ = getAccountStore(t, f.d, "user-1", false)
 	assert.Equal(t, leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY, resp.GetLevel().GetStatus())
 	assert.EqualValues(t, 1, resp.GetLevel().GetWorkspacePosition())
 	require.Len(t, resp.GetMachines(), 1)
@@ -138,8 +139,32 @@ func TestGetAccountStore(t *testing.T) {
 	assert.True(t, resp.GetMachines()[0].GetHasCopy())
 	assert.True(t, resp.GetMachines()[0].GetUpToDate())
 
-	_, refused := getAccountStore(t, f.d, "user-2")
+	_, refused := getAccountStore(t, f.d, "user-2", false)
 	assert.NotEmpty(t, refused.errors, "only the owner of the Worker reads its store")
+}
+
+// The Hub tells nobody that a machine confirmed its copy. So only a call with refresh sees that the other machine does
+// not have the only copy any more.
+func TestGetAccountStore_RefreshSeesTheCopyOfAnotherMachine(t *testing.T) {
+	t.Parallel()
+	f := setupAccountStoreService(t)
+	hasOnlyCopy := func(refresh bool) bool {
+		t.Helper()
+		resp, _ := getAccountStore(t, f.d, "user-1", refresh)
+		i := slices.IndexFunc(resp.GetMachines(), func(m *leapmuxv1.AccountStoreMachine) bool { return m.GetWorkerId() == "worker-1" })
+		require.GreaterOrEqual(t, i, 0)
+		return resp.GetMachines()[i].GetOnlyCopy()
+	}
+	f.change(t, "c1", titleObject("w1", "Payments"))
+	require.True(t, hasOnlyCopy(true))
+	other := f.otherMachine(t, "worker-2") // It asks for a full copy.
+	f.svc.AccountStore.Trigger()
+	testutil.RequireEventually(t, func() bool { return len(f.hub.Copies()) == 1 }, "this machine must send the copy")
+	other.Refresh(t.Context()) // It takes the copy over,
+	other.Refresh(t.Context()) // and tells the Hub.
+	require.False(t, f.hub.IsOnlyCopy("worker-1"), "the other machine has its copy")
+	assert.True(t, hasOnlyCopy(false), "the last answer of the Hub is older")
+	assert.False(t, hasOnlyCopy(true))
 }
 
 func TestAccountStoreLevel_ReachesTheStreamOfTheApp(t *testing.T) {

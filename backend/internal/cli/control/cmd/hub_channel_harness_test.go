@@ -223,6 +223,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure,
 	leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 	leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure,
+	leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure,
 	leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
 	leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure,
 	leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,

@@ -106,8 +106,8 @@ leapmux agent open [prompt] [flags]
 | `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
 | `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
 | `--title string` | tab title (default: the Worker picks one) |
-| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
-| `--no-workspace-memory` | start without the instructions and the entries of the workspace |
+| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
+| `--no-workspace-memory` | start without the instructions and the entries of the workspace. A fork does what its source does, unless you state the flag, also with =false |
 
 **Session &amp; Input**
 
@@ -1451,8 +1451,8 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--permission-mode string` | override permission mode |
 | `--option string` | override provider option as key=value; repeat for more than one (repeatable) |
 | `--title string` | tab title (default: "&lt;source title&gt; (fork)") |
-| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
-| `--no-workspace-memory` | start without the instructions and the entries of the workspace |
+| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
+| `--no-workspace-memory` | start without the instructions and the entries of the workspace. A fork does what its source does, unless you state the flag, also with =false |
 
 **Session &amp; Input**
 

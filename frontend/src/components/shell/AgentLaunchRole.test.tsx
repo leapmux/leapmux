@@ -68,8 +68,9 @@ function open(roles: readonly MemoryRoleView[] = [ON_CALL, REVIEWER, CAREFUL], {
     start: async () => {
       const button = await screen.findByTestId('launch-agent')
       await waitFor(() => expect(button).toBeEnabled())
+      const before = created.length
       fireEvent.click(button)
-      await waitFor(() => expect(created.length).toBeGreaterThan(0))
+      await waitFor(() => expect(created.length).toBeGreaterThan(before))
       return created.at(-1)!.request
     },
   }
@@ -149,8 +150,7 @@ describe('the role in the launcher', () => {
     choose('careful')
     expect(await start()).toMatchObject({ roleId: 'careful', agentProvider: CLAUDE_CODE, options: { permissionMode: 'plan', effort: 'low' } })
     choose('')
-    const request = await start()
-    expect(request).not.toHaveProperty('roleId')
+    expect(await start(), 'the choice No Role reaches the Worker').toMatchObject({ roleId: '' })
     expect(launch.form.roleId).toBe('')
   })
 
@@ -251,12 +251,12 @@ describe('the role in the launcher', () => {
     launch.edit({ roleId: 'gone' })
     const { start, setRoles } = open([ON_CALL], { launch })
     expect(await chip()).toHaveTextContent('No Role')
-    expect(await start()).not.toHaveProperty('roleId')
+    expect(await start()).toMatchObject({ roleId: '' })
     choose('on-call')
     setRoles([])
     expect(await chip()).toHaveTextContent('No Role')
     const request = await start()
-    expect(request).not.toHaveProperty('roleId')
+    expect(request.roleId).toBe('')
     expect(request.options?.effort).not.toBe('high')
   })
 })
@@ -264,17 +264,47 @@ describe('the role in the launcher', () => {
 describe('the role in the launcher of a fork', () => {
   const source = { forkHeader: <p>Fork</p>, defaultAgentProvider: CLAUDE_CODE, initialOptions: { model: 'sonnet', effort: 'low', permissionMode: 'plan' }, initialRoleId: 'on-call', initialWithoutWorkspaceMemory: true }
 
+  const withHistory = () => testLaunch('agent', 'w-1', '/tmp', 'source')
+
   it('is the one of the source, whose present options win', async () => {
-    const { start } = open(undefined, source)
+    const { start, launch } = open(undefined, { ...source, launch: withHistory() })
     expect(await chip()).toHaveTextContent('On call')
+    const request = await start()
+    expect(request.options).toEqual(source.initialOptions)
+    expect(request, 'the Worker takes the one of the source').not.toHaveProperty('roleId')
+    expect(request).not.toHaveProperty('withoutWorkspaceMemory')
+    // Settings only: the Worker knows no source, so the request states what the user sees.
+    launch.edit({ history: false })
     expect(await start()).toMatchObject({ roleId: 'on-call', withoutWorkspaceMemory: true, options: source.initialOptions })
+  })
+
+  it('states each choice that the user cleared', async () => {
+    const { start, launch } = open(undefined, { ...source, launch: withHistory() })
+    await chip()
+    choose('')
+    expect(await start()).toMatchObject({ roleId: '' })
+    expect(await start()).not.toHaveProperty('withoutWorkspaceMemory')
+    fireEvent.click(screen.getByTestId('launcher-options'))
+    const box = screen.getByRole('checkbox', { name: 'Start without the memory of the workspace' })
+    expect(box).toBeChecked()
+    await waitFor(() => expect(box, 'the start before is over').toBeEnabled())
+    fireEvent.click(box)
+    expect(await start()).toMatchObject({ roleId: '', withoutWorkspaceMemory: false })
+    launch.edit({ history: false })
+    expect(await start()).toMatchObject({ roleId: '', withoutWorkspaceMemory: false })
+  })
+
+  it('is none when somebody deleted the one of the source', async () => {
+    const { start } = open([REVIEWER], { ...source, launch: withHistory() })
+    expect(await chip()).toHaveTextContent('No Role')
+    expect(await start()).toMatchObject({ roleId: '' })
   })
 
   it('can become none, and another role keeps the agent', async () => {
     const { start, launch } = open(undefined, source)
     await chip()
     choose('')
-    expect(await start()).not.toHaveProperty('roleId')
+    expect(await start()).toMatchObject({ roleId: '' })
     choose('reviewer')
     expect(launch.form.provider).toBeUndefined()
     expect(await start()).toMatchObject({ roleId: 'reviewer', agentProvider: CLAUDE_CODE, options: source.initialOptions })

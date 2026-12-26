@@ -99,6 +99,37 @@ func (l *accountLab) waiting() []uint64 {
 	return store.MapSlice(sizes, func(c store.AccountStoreChangeSize) uint64 { return c.Position })
 }
 
+// toClean returns the users of one batch of the cleanup.
+func (l *accountLab) toClean(limit int64) []string {
+	l.t.Helper()
+	users, err := l.st.AccountStore().ListToClean(ctx, store.AccountStoreCleanupParams{
+		ChangesBefore: l.now.Add(-store.AccountStoreRetention), CopiesBefore: l.now.Add(-store.AccountStoreRetention), ClaimsBefore: l.now.Add(-store.AccountCopyClaim), Limit: limit,
+	})
+	require.NoError(l.t, err)
+	return store.MapSlice(users, userid.UserID.String)
+}
+
+// listedToClean reports whether the cleanup takes the account store of the user into its batch.
+func (l *accountLab) listedToClean() bool {
+	l.t.Helper()
+	return slices.Contains(l.toClean(1000), l.owner.String())
+}
+
+// clean runs the hourly cleanup, and returns how many account stores it changed.
+func (l *accountLab) clean() int64 {
+	l.t.Helper()
+	cleaned, err := store.CleanAccountStores(ctx, l.st, l.now)
+	require.NoError(l.t, err)
+	return cleaned
+}
+
+func (l *accountLab) copies() []store.AccountStoreCopy {
+	l.t.Helper()
+	copies, err := l.st.AccountStore().ListCopies(ctx, l.owner)
+	require.NoError(l.t, err)
+	return copies
+}
+
 func (l *accountLab) revisions(objectIDs ...string) map[string]store.AccountObjectRevision {
 	l.t.Helper()
 	rows, err := l.st.AccountStore().ListRevisions(ctx, l.owner, objectIDs)
@@ -149,6 +180,14 @@ func (m *accountMachine) ask(edit func(*leapmuxv1.SyncAccountStoreRequest)) *lea
 	return resp
 }
 
+// take moves the machine to the position of the next change.
+func (m *accountMachine) take(change *leapmuxv1.SealedAccountChange) {
+	m.lab.t.Helper()
+	require.Equal(m.lab.t, m.position+1, change.GetPosition(), "no gap")
+	m.position++
+	m.hash = seal.NextHistoryHash(m.hash, change.GetChangeId(), change.GetCommittedAt().AsTime())
+}
+
 // sync takes over each change until the machine stands at the head.
 func (m *accountMachine) sync() []string {
 	m.lab.t.Helper()
@@ -157,9 +196,7 @@ func (m *accountMachine) sync() []string {
 		changes := m.ask(nil).GetChanges()
 		require.NotNil(m.lab.t, changes, "the Hub knows the history of this machine")
 		for _, change := range changes.GetChanges() {
-			require.Equal(m.lab.t, m.position+1, change.GetPosition(), "no gap")
-			m.position++
-			m.hash = seal.NextHistoryHash(m.hash, change.GetChangeId(), change.GetCommittedAt().AsTime())
+			m.take(change)
 			taken = append(taken, change.GetChangeId())
 		}
 		if !changes.GetHasMore() && len(changes.GetChanges()) == 0 {
@@ -174,6 +211,16 @@ func (m *accountMachine) request(objects ...*leapmuxv1.AccountChangeObject) *lea
 		req.Keys = append(req.Keys, &leapmuxv1.WrappedAccountKey{WorkerId: workerID, WrappedKey: wrappedAccountKey(1)})
 	}
 	return req
+}
+
+// writeWithout commits a new object without a key for another machine, and takes the change over.
+func (m *accountMachine) writeWithout(withheld *accountMachine) {
+	m.lab.t.Helper()
+	req := m.request(accountObject("memory/"+id.Generate(), 1))
+	req.Keys = slices.DeleteFunc(req.Keys, func(k *leapmuxv1.WrappedAccountKey) bool { return k.GetWorkerId() == withheld.id })
+	req.WithheldWorkerIds = []string{withheld.id}
+	require.NotNil(m.lab.t, m.send(req).GetCommitted())
+	m.sync()
 }
 
 func (m *accountMachine) send(req *leapmuxv1.CommitAccountChangeRequest) *leapmuxv1.CommitAccountChangeResponse {
@@ -626,6 +673,22 @@ func (s *Suite) testAccountStoreDeletion(t *testing.T) {
 		assert.Empty(t, l.waiting())
 	})
 
+	t.Run("a change stays while its only holder cannot open a later one", func(t *testing.T) {
+		l := s.newAccountLab(t, "store-incomplete")
+		writer, holder, silent := l.machine(), l.machine(), l.machine()
+		writer.write()
+		holder.sync()
+		writer.writeWithout(holder)
+		l.remove(writer)
+		assert.Equal(t, []uint64{1, 2}, l.waiting())
+		l.now = l.now.AddDate(0, 0, 31)
+		assert.False(t, l.listedToClean(), "a user with nothing to clean must not take the place of another one")
+		assert.Zero(t, l.clean())
+		assert.Equal(t, []uint64{1, 2}, l.waiting(), "the holder cannot send the first change to anybody")
+		assert.Len(t, silent.sync(), 2)
+		assert.Empty(t, l.waiting())
+	})
+
 	t.Run("a machine that needs a copy can still take over the changes that only the Hub has", func(t *testing.T) {
 		l := s.newAccountLab(t, "store-left-twice")
 		a, b := l.machine(), l.machine()
@@ -968,6 +1031,70 @@ func (s *Suite) testAccountStoreCopies(t *testing.T) {
 		w.sync()
 	})
 
+	t.Run("a batch of the cleanup has each user once", func(t *testing.T) {
+		l := s.newAccountLab(t, "copy-batch")
+		other := &accountLab{t: t, st: l.st, owner: userid.MustNew(SeedUser(t, l.st, "copy-batch-other").ID), now: l.now}
+		for _, lab := range []*accountLab{l, other} {
+			source, receiver := lab.machine(), lab.machine()
+			lab.machine() // It never asks, so the change waits.
+			source.write()
+			receiver.needsCopy = true
+			receiver.ask(nil)
+			require.NotNil(t, source.putPage(receiver, "copy-1", 1, 1).GetStored())
+		}
+		l.now = l.now.Add(store.AccountStoreRetention + time.Hour)
+		assert.ElementsMatch(t, []string{l.owner.String(), other.owner.String()}, l.toClean(2), "each of them has an old change and an old copy")
+		assert.Len(t, l.toClean(1), 1)
+		assert.EqualValues(t, 2, l.clean())
+		assert.Empty(t, l.toClean(2))
+	})
+
+	t.Run("the cleanup keeps a copy while the machine that confirmed it cannot open a later change", func(t *testing.T) {
+		l, a, b, w := waiting(t, "copy-incomplete")
+		require.NotNil(t, a.putPage(w, "copy-1", 1, 1).GetStored())
+		a.writeWithout(b)
+		l.remove(a)
+		l.now = l.now.Add(store.AccountStoreRetention + time.Hour)
+		assert.False(t, l.listedToClean(), "it takes no place in a batch of the cleanup")
+		assert.Zero(t, l.clean())
+		require.Len(t, l.copies(), 1, "the other machine can send no copy")
+		w.takeCopy()
+		assert.Len(t, w.sync(), 1)
+	})
+
+	t.Run("the cleanup keeps such a copy also when it cleans something else of the same user", func(t *testing.T) {
+		l, a, b, w := waiting(t, "copy-incomplete-claim")
+		other := l.machine()
+		other.needsCopy = true
+		other.ask(nil)
+		require.NotNil(t, a.putPage(w, "copy-1", 1, 1).GetStored())
+		require.NotNil(t, b.putPage(other, "claim", 1, 2).GetStored())
+		a.writeWithout(b)
+		l.remove(a)
+		l.now = l.now.Add(store.AccountStoreRetention + time.Hour)
+		assert.True(t, l.listedToClean(), "the unfinished copy of the other machine is old")
+		assert.EqualValues(t, 1, l.clean())
+		require.Len(t, l.copies(), 1)
+		assert.Equal(t, w.id, l.copies()[0].ForWorkerID, "the machine that confirmed this copy can send no other one")
+		w.takeCopy()
+		assert.Len(t, w.sync(), 1)
+	})
+
+	t.Run("the cleanup deletes a copy that nobody can use, also without a machine that has everything", func(t *testing.T) {
+		l, a, b, w := waiting(t, "copy-below")
+		require.NotNil(t, a.putPage(w, "copy-1", 1, 1).GetStored())
+		a.write()
+		l.now = l.now.Add(store.AccountStoreRetention + time.Hour)
+		a.ask(nil)
+		require.Empty(t, l.waiting(), "the change after the copy is gone, so nobody can continue from the copy")
+		l.remove(a)
+		assert.True(t, l.listedToClean(), "the list and the cleanup agree")
+		assert.EqualValues(t, 1, l.clean())
+		assert.Empty(t, l.copies())
+		assert.False(t, l.listedToClean())
+		assert.NotNil(t, b.ask(nil).GetRebuild())
+	})
+
 	t.Run("the removal of a source leaves a complete copy", func(t *testing.T) {
 		l, a, b, w := waiting(t, "copy-source")
 		require.NotNil(t, a.putPage(w, "copy-1", 1, 1).GetStored())
@@ -1141,16 +1268,46 @@ func (s *Suite) testAccountStoreRebuild(t *testing.T) {
 		back := l.machine()
 		back.position, back.hash = returned.position, returned.hash
 		require.NotNil(t, back.ask(nil).GetChanges(), "the Hub knows its position, and it has no key for the second change")
-		l.now = l.now.Add(store.AccountStoreRetention + time.Hour)
-		_, err := store.CleanAccountStores(ctx, l.st, l.now)
-		require.NoError(t, err)
-		require.Equal(t, []uint64{2}, l.waiting(), "a machine confirmed only the first change")
-		back.needsCopy = true
+		back.needsCopy, silent.needsCopy = true, true
 		require.NotNil(t, back.ask(nil).GetWaitForCopy())
+		require.NotNil(t, silent.ask(nil).GetRebuild(), "it takes over both changes")
+		require.NotNil(t, back.ask(nil).GetWaitForCopy(), "the other one stated a lower position, and only it can open the second change")
 		assert.True(t, l.onlyCopy(silent))
 		assert.True(t, l.onlyCopy(back))
-		require.NotNil(t, silent.ask(nil).GetRebuild(), "it takes over the second change, and the other one sends the first one again")
-		require.True(t, silent.rebuild(2, accountPosition(3, seal.HistoryHash{3}), accountObject("memory/second", 1)))
+		require.True(t, silent.rebuild(2, accountPosition(3, seal.HistoryHash{3}), accountObject("memory/first", 1), accountObject("memory/second", 1)))
+	})
+
+	t.Run("a change that a Worker holds does not count as one that only it can open", func(t *testing.T) {
+		l := s.newAccountLab(t, "rebuild-held")
+		writer, holder := l.machine(), l.machine()
+		writer.write()
+		late := l.machine() // It has no key for the first change.
+		writer.writeWithout(holder)
+		l.remove(writer)
+		holder.take(holder.ask(nil).GetChanges().GetChanges()[0])
+		holder.needsCopy = true
+		require.NotNil(t, holder.ask(nil).GetWaitForCopy(), "only the other one can open the second change")
+		progress, err := l.st.AccountStore().ListProgress(ctx, l.owner)
+		require.NoError(t, err)
+		require.Len(t, progress, 1)
+		assert.EqualValues(t, 1, progress[0].ConfirmedPosition, "the Hub knows this history, also of a machine that cannot continue")
+		assert.True(t, progress[0].NeedsCopy)
+
+		late.needsCopy = true
+		require.NotNil(t, late.ask(nil).GetRebuild(), "the other one sends the first change again when it joins the new order")
+		require.True(t, late.rebuild(2, accountPosition(3, seal.HistoryHash{3}), accountObject("memory/second", 1)))
+	})
+
+	t.Run("a Worker that never asked and can open nothing does not count", func(t *testing.T) {
+		l := s.newAccountLab(t, "rebuild-silent")
+		gone := l.machine()
+		gone.write()
+		machines := l.sortedMachines(2)
+		silent, fresh := machines[0], machines[1] // The smaller ID counts between equal positions.
+		l.remove(gone)
+		require.NotNil(t, fresh.ask(nil).GetRebuild(), "nobody uses the other registration")
+		require.True(t, fresh.rebuild(1, accountPosition(2, seal.HistoryHash{2})))
+		assert.NotNil(t, silent.ask(nil).GetWaitForCopy(), "it joins the new order when it comes back")
 	})
 
 	t.Run("nobody rebuilds when the keys differ in both directions", func(t *testing.T) {
@@ -1159,13 +1316,8 @@ func (s *Suite) testAccountStoreRebuild(t *testing.T) {
 		for _, m := range []*accountMachine{writer, a, b} {
 			m.sync()
 		}
-		for i, withheld := range []*accountMachine{a, b} {
-			req := writer.request(accountObject(fmt.Sprintf("memory/o%d", i), 1))
-			req.Keys = slices.DeleteFunc(req.Keys, func(k *leapmuxv1.WrappedAccountKey) bool { return k.GetWorkerId() == withheld.id })
-			req.WithheldWorkerIds = []string{withheld.id}
-			require.NotNil(t, writer.send(req).GetCommitted())
-			writer.sync()
-		}
+		writer.writeWithout(a)
+		writer.writeWithout(b)
 		l.remove(writer)
 		a.needsCopy, b.needsCopy = true, true
 		for _, m := range []*accountMachine{a, b, a, b} {
@@ -1271,13 +1423,9 @@ func (s *Suite) testAccountStoreOnlyCopy(t *testing.T) {
 			require.NotNil(t, a.putPage(b, "copy-1", 1, 2).GetStored())
 		}, true},
 		"the other one never asked, and each change has a key for it": {func(*testing.T, *accountLab, *accountMachine, *accountMachine) {}, false},
-		"the other one has no key for a waiting change": {func(t *testing.T, _ *accountLab, a, b *accountMachine) {
+		"the other one has no key for a waiting change": {func(_ *testing.T, _ *accountLab, a, b *accountMachine) {
 			b.sync()
-			req := a.request(accountObject("memory/withheld", 1))
-			req.Keys = slices.DeleteFunc(req.Keys, func(k *leapmuxv1.WrappedAccountKey) bool { return k.GetWorkerId() == b.id })
-			req.WithheldWorkerIds = []string{b.id}
-			require.NotNil(t, a.send(req).GetCommitted())
-			a.sync()
+			a.writeWithout(b)
 		}, true},
 		"the other one states a higher position of another history": {func(_ *testing.T, _ *accountLab, a, b *accountMachine) {
 			b.position, b.hash = 9, seal.HistoryHash{9}

@@ -29,7 +29,10 @@ type fakeMemory struct {
 	machines []*leapmuxv1.AccountStoreMachine
 	state    *leapmuxv1.MemoryState
 	entries  []*leapmuxv1.MemoryEntryView
-	gone     []*leapmuxv1.MemoryGoneLevel
+	// elsewhere are the entries of the levels that the calling agent does not get. A list has them only
+	// when it states a level.
+	elsewhere []*leapmuxv1.MemoryEntryView
+	gone      []*leapmuxv1.MemoryGoneLevel
 	// history has the versions of an entry, the newest first.
 	history      map[string][]*leapmuxv1.MemoryEntryView
 	instructions []*leapmuxv1.MemoryInstructionsView
@@ -43,10 +46,13 @@ type fakeMemory struct {
 	// links are the repositories that the user declared to be the same ones.
 	links    []*leapmuxv1.MemoryRepositoryGroup
 	markdown string
-	// byAgent refuses each call that belongs to the user, as the Worker does for an agent.
+	// byAgent refuses each call that belongs to the user, as the Worker does for an agent. While the
+	// shared memory is off, it also refuses each other call except the one that reads the roles.
 	byAgent bool
 	// outcome is what becomes of each change. UNSPECIFIED saves it.
 	outcome leapmuxv1.MemoryChangeOutcome
+	// secondBatch answers each call that changes entries after the first one, in place of outcome.
+	secondBatch *fakeBatch
 	// changedItems are the items of an import whose source changed.
 	changedItems []*leapmuxv1.ImportableMemory
 	// failure answers a call with an error.
@@ -57,6 +63,15 @@ type fakeMemory struct {
 	others controlipc.LocalDispatcher
 
 	calls []memoryRPC
+}
+
+// fakeBatch is the answer to one call that changes entries.
+type fakeBatch struct {
+	// conflicts is the entry that somebody changed meanwhile.
+	conflicts string
+	failure   *titleFailure
+	// lost gets the call in place of an answer.
+	lost func()
 }
 
 type memoryRPC struct {
@@ -194,6 +209,20 @@ func (f *fakeMemory) DispatchWith(ctx context.Context, caller channel.Caller, re
 		_ = w.SendError(int32(codes.PermissionDenied), "Only the user can change this.")
 		return
 	}
+	if f.byAgent && !f.state.GetEnabled() && strings.HasPrefix(req.GetMethod(), "/leapmux.v1.WorkerMemoryService/") && req.GetMethod() != leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure {
+		_ = w.SendError(int32(codes.FailedPrecondition), "The shared memory is off. The user can turn it on in Preferences.")
+		return
+	}
+	if _, changes := in.(*leapmuxv1.ChangeMemoryEntriesRequest); changes && f.secondBatch != nil && f.changeCalls() > 1 {
+		switch batch := f.secondBatch; {
+		case batch.failure != nil:
+			_ = w.SendError(int32(batch.failure.code), batch.failure.message)
+			return
+		case batch.lost != nil:
+			batch.lost()
+			return
+		}
+	}
 	answer := f.answer(in)
 	if answer == nil {
 		_ = w.SendError(int32(codes.NotFound), "There is no such entry.")
@@ -202,11 +231,55 @@ func (f *fakeMemory) DispatchWith(ctx context.Context, caller channel.Caller, re
 	writeProtoResponse(w, answer)
 }
 
+// changeCalls counts the calls that change entries, with the present one.
+func (f *fakeMemory) changeCalls() int {
+	n := 0
+	for _, call := range f.calls {
+		if call.procedure == leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure {
+			n++
+		}
+	}
+	return n
+}
+
+// entriesWith returns the entry with an ID, or the ones whose ID starts with it.
+func (f *fakeMemory) entriesWith(idOrPrefix string) []*leapmuxv1.MemoryEntryView {
+	var found []*leapmuxv1.MemoryEntryView
+	for _, e := range slices.Concat(f.entries, f.elsewhere) {
+		if e.GetEntryId() == idOrPrefix {
+			return []*leapmuxv1.MemoryEntryView{e}
+		}
+		if len(idOrPrefix) >= minMemoryPrefix && strings.HasPrefix(e.GetEntryId(), idOrPrefix) {
+			found = append(found, e)
+		}
+	}
+	return found
+}
+
 func (f *fakeMemory) entry(id string) *leapmuxv1.MemoryEntryView {
-	if i := slices.IndexFunc(f.entries, func(e *leapmuxv1.MemoryEntryView) bool { return e.GetEntryId() == id }); i >= 0 {
-		return f.entries[i]
+	if found := f.entriesWith(id); len(found) == 1 && found[0].GetEntryId() == id {
+		return found[0]
 	}
 	return nil
+}
+
+// levels returns the levels of a list as the Worker finds them: the key of a repository in place of its
+// path, and the workspace of the calling agent.
+func (f *fakeMemory) levels(stated []*leapmuxv1.MemoryLevel) []*leapmuxv1.MemoryLevel {
+	levels := slices.Clone(stated)
+	for i, level := range levels {
+		switch l := level.GetLevel().(type) {
+		case *leapmuxv1.MemoryLevel_RepositoryPath:
+			if key := f.git.GetRepositoryKey(); key != "" {
+				levels[i] = repositoryKeyLevel(key)
+			}
+		case *leapmuxv1.MemoryLevel_WorkspaceId:
+			if l.WorkspaceId == "" {
+				levels[i] = workspaceLevel(ciWorkspace)
+			}
+		}
+	}
+	return levels
 }
 
 func (f *fakeMemory) answer(in proto.Message) proto.Message {
@@ -220,22 +293,33 @@ func (f *fakeMemory) answer(in proto.Message) proto.Message {
 	case *leapmuxv1.GetMemoryStateRequest:
 		return &leapmuxv1.GetMemoryStateResponse{State: f.state}
 	case *leapmuxv1.ListMemoryRequest:
-		resp := &leapmuxv1.ListMemoryResponse{RepositoryGroups: f.links, State: f.state, Instructions: f.instructions, GoneLevels: f.gone}
-		for _, e := range f.entries {
+		resp := &leapmuxv1.ListMemoryResponse{RepositoryGroups: f.links, State: f.state, Instructions: f.instructions, GoneLevels: f.gone, Levels: f.levels(r.GetLevels())}
+		entries := f.entries
+		if len(r.GetLevels()) > 0 {
+			entries = slices.Concat(f.entries, f.elsewhere)
+		}
+		for _, e := range entries {
 			if (r.GetIncludeDeleted() || !e.GetDeleted()) && strings.Contains(e.GetEntry().GetTitle()+e.GetEntry().GetText(), r.GetSearch()) {
 				resp.Entries = append(resp.Entries, e)
 			}
 		}
 		return resp
 	case *leapmuxv1.GetMemoryEntryRequest:
-		if f.entry(r.GetEntryId()) == nil {
+		found := f.entriesWith(r.GetEntryId())
+		switch len(found) {
+		case 0:
 			return nil
+		case 1:
+		default:
+			return &leapmuxv1.GetMemoryEntryResponse{Matches: found}
 		}
-		history := f.history[r.GetEntryId()]
-		if len(history) == 0 && f.entry(r.GetEntryId()) != nil {
-			history = []*leapmuxv1.MemoryEntryView{f.entry(r.GetEntryId())}
+		resp := &leapmuxv1.GetMemoryEntryResponse{Entry: found[0]}
+		if r.GetHistory() {
+			if resp.History = f.history[found[0].GetEntryId()]; len(resp.History) == 0 {
+				resp.History = found
+			}
 		}
-		return &leapmuxv1.GetMemoryEntryResponse{Entry: f.entry(r.GetEntryId()), History: history}
+		return resp
 	case *leapmuxv1.ListMemoryRequestsRequest:
 		resp := &leapmuxv1.ListMemoryRequestsResponse{}
 		for _, request := range f.requests {
@@ -315,8 +399,12 @@ func (f *fakeMemory) answer(in proto.Message) proto.Message {
 func (f *fakeMemory) change(r *leapmuxv1.ChangeMemoryEntriesRequest) *leapmuxv1.ChangeMemoryEntriesResponse {
 	resp := &leapmuxv1.ChangeMemoryEntriesResponse{}
 	for _, change := range r.GetChanges() {
-		result := &leapmuxv1.MemoryChangeResult{Outcome: f.outcome, Entry: f.entry(change.GetEntryId())}
-		switch f.outcome {
+		outcome := f.outcome
+		if f.secondBatch != nil && change.GetEntryId() == f.secondBatch.conflicts {
+			outcome = leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_CONFLICT
+		}
+		result := &leapmuxv1.MemoryChangeResult{Outcome: outcome, Entry: f.entry(change.GetEntryId())}
+		switch outcome {
 		case leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_UNSPECIFIED:
 			result.Outcome = leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_SAVED
 			if add := change.GetAdd(); add != nil {

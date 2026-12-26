@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { KEY_MRU_AGENT_PROVIDERS, KEY_MRU_LAUNCHER_MODELS, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { deferred } from '~/test-support/async'
 import { levels, memoryMachine, memoryMachines, memoryWorkerRpc, refused } from '~/test-support/fakeMemoryWorker'
 import { idle, press, renderMemoryView, type } from '~/test-support/memoryView'
 
-const { showInfoToast, showWarnToast } = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
-vi.mock('~/components/common/Toast', async importOriginal => ({ ...await importOriginal<object>(), showInfoToast, showWarnToast }))
+const { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn(), showWarnToastWithLoggedCause: vi.fn() }))
+vi.mock('~/components/common/Toast', async importOriginal => ({ ...await importOriginal<object>(), showInfoToast, showWarnToast, showWarnToastWithLoggedCause }))
 vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: { getName: (id: string) => id } }))
 // oxlint-disable-next-line eslint/no-use-before-define -- The dialog asks for the agents after the module ran.
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc(() => PROVIDERS))
@@ -219,6 +220,23 @@ describe('RoleDialog', () => {
     expect(retried.changeId).toBe(missing.changeId)
     expect(missing.changeId).not.toBe(refusal.changeId)
     expect([...machine.roles.values()].map(role => role.role?.name)).toEqual(['On call'])
+  })
+
+  it('says in a toast that the role is not saved when the view closed before the answer', async () => {
+    const machine = memoryMachine('mac-mini')
+    const { unmount } = await renderMemoryView(parts)
+    await press('New Role…')
+    await type(within(dialog()).getByLabelText('Name'), 'On call')
+    const refusal = deferred<void>()
+    machine.before = method => method === 'saveMemoryRole'
+      ? refusal.promise
+      : undefined
+    await press('Create Role', dialog())
+    expect(within(dialog()).getByRole('button', { name: 'Close' })).toBeDisabled()
+    unmount()
+    refusal.reject(refused(Code.AlreadyExists, 'Another role has this name.'))
+    await idle()
+    expect(showWarnToastWithLoggedCause.mock.calls.map(([text]) => text)).toEqual(['LeapMux did not save the role. Another role has this name.'])
   })
 
   it('leaves Escape in the instructions to the dialog', async () => {

@@ -8,11 +8,11 @@ import type {
   DraftTab,
   DraftTabStore,
   LaunchMode,
-  MemoryTask,
   ParentChoice,
   TerminalDraftForm,
   TerminalWorkerState,
 } from './draftTabs.store'
+import type { MemoryTask } from './memoryTask'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { GitModeIntent, GitModeToken } from '~/hooks/useGitModeState'
 import { createEffect, onCleanup } from 'solid-js'
@@ -21,6 +21,7 @@ import { KEY_DRAFT_TABS } from '~/lib/browserStorage'
 import { isObject } from '~/lib/jsonPick'
 import { createAccountSnapshotPersistence } from './accountSnapshotPersistence'
 import { parentChoiceFromSeed } from './draftTabs.store'
+import { newMemoryTask, withoutTaskText } from './memoryTask'
 
 export type PersistedGitModeIntent
   = | { mode: 'current' }
@@ -79,7 +80,8 @@ export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
   startupOptions: Record<string, string>
   resume: string
   history: boolean
-  memoryTask?: MemoryTask | undefined
+  /** The text of the task has entries of the shared memory, so only the repository stands here. */
+  memoryTask?: Pick<MemoryTask, 'repository'> | undefined
   roleId?: string | undefined
   withoutWorkspaceMemory?: boolean | undefined
 }
@@ -320,11 +322,12 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
       resume: entry.resume,
     }
   }
+  const { prompt, memoryTask } = withoutTaskText(form)
   return {
     ...serializeCheckoutBase(form),
     stateByWorker,
     additionalDirs: [...form.additionalDirs],
-    prompt: form.prompt,
+    prompt,
     ...(form.provider !== undefined
       ? { provider: form.provider }
       : {}),
@@ -335,9 +338,7 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
     startupOptions,
     resume: form.resume,
     history: form.history,
-    ...(form.memoryTask !== undefined
-      ? { memoryTask: { ...form.memoryTask } }
-      : {}),
+    ...(memoryTask !== undefined && { memoryTask: { repository: memoryTask.repository } }),
     ...(form.roleId !== undefined && { roleId: form.roleId }),
     ...(form.withoutWorkspaceMemory !== undefined && { withoutWorkspaceMemory: form.withoutWorkspaceMemory }),
   }
@@ -493,17 +494,10 @@ function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
       ? rec.resume
       : '',
     history: rec.history === true,
-    ...(isObject(rec.memoryTask)
-      ? { memoryTask: deserializeMemoryTask(rec.memoryTask) }
-      : {}),
+    ...(isObject(rec.memoryTask) && typeof rec.memoryTask.repository === 'string' && { memoryTask: newMemoryTask(rec.memoryTask.repository) }),
     ...(typeof rec.roleId === 'string' && { roleId: rec.roleId }),
     ...(typeof rec.withoutWorkspaceMemory === 'boolean' && { withoutWorkspaceMemory: rec.withoutWorkspaceMemory }),
   }
-}
-
-function deserializeMemoryTask(raw: unknown): MemoryTask {
-  const { repository = '', workerId = '', workingDir = '', taskId = '', text = '' } = stringMap(raw)
-  return { repository, workerId, workingDir, taskId, text }
 }
 
 function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraftForm {

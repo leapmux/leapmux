@@ -448,7 +448,7 @@ leapmux memory enable
 
 ### `leapmux memory disable`
 
-Turn the shared memory off. The entries stay, and "memory enable" brings them back to the agents. Agents that LeapMux starts then use their own memories again. An agent cannot use this command.
+Turn the shared memory off. The entries stay, and "memory enable" brings them back to the agents. A role still gives its instructions, and an agent can still read the roles. Agents that LeapMux starts then use their own memories again. An agent cannot use this command.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -576,7 +576,7 @@ Give agents a role with its own instructions and memory.
 
 ### `leapmux role list`
 
-List your roles.
+List your roles. A role works also while the shared memory is off: its agents get its instructions, but not its entries. An agent can also read the roles then.
 
 _Aliases: `ls`._
 

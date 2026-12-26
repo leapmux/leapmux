@@ -3,6 +3,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import process from 'node:process'
 import { expect } from '@playwright/test'
 import { compactTreeIndentPx, treeIndentPx } from '../../src/styles/tokens'
 import { test } from './fixtures'
@@ -14,7 +15,7 @@ import { setPreferenceScope } from './helpers/preferences'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { boxOf, clickRowMenuItem, clickWorkspaceMenuItem, openAppAs, openSettingsAt, openWorkspace, sidebarSectionHeader, treeRow, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { boxOf, clickRowMenuItem, clickWorkspaceMenuItem, openAppAs, openSettingsAt, openWorkspace, platformModifier, sidebarSectionHeader, treeRow, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createGitRepo, git } from './helpers/worktree'
 
 function repoWithRemote(name: string): string {
@@ -81,10 +82,22 @@ test('groups the workspaces, collapses and filters the groups, and moves a works
     await page.mouse.move(end.x + 60, end.y + end.height - 3, { steps: 10 })
     await page.mouse.up()
   }
+  /** The order of every workspace. Only the list without the groups shows a move past the rows of another group. */
+  const wholeOrder = async () => {
+    await chooseSortBy(page, 'workspace-group-by-repository')
+    await expect(groups(page)).toHaveCount(0)
+    const order = await listed(page)
+    await chooseSortBy(page, 'workspace-group-by-repository')
+    await expect(groups(page)).toHaveCount(3)
+    return order
+  }
   await drag(upper, lower)
   await expect.poll(async () => (await listed(page)).slice(1, 3)).toEqual([lower, upper])
-  await drag(upper, metrics)
-  await expect.poll(async () => (await listed(page)).slice(1, 3)).toEqual([lower, upper])
+  const order = await wholeOrder()
+  // Without the rule, this drop would put the workspace behind the other one of its group.
+  await drag(lower, metrics)
+  expect((await listed(page)).slice(1, 3)).toEqual([lower, upper])
+  expect(await wholeOrder()).toEqual(order)
 
   // A closed group stays closed after a reload. The filter opens it while it has a text.
   await group('payments-api').getByRole('button').first().click()
@@ -107,6 +120,71 @@ test('groups the workspaces, collapses and filters the groups, and moves a works
   await page.mouse.move(900, 500)
   await expect(groups(page)).toHaveText([/^payments-api/, /^telemetry-store/, /^Several repositories/, /^No repository/])
   await expect(group('payments-api').getByTestId('workspace-repository-group-count')).toHaveText('1')
+})
+
+test('opens a closed group for each jump to a tab and for a selected workspace, also on a phone', async ({ page, browser, leapmuxServer }) => {
+  const { hubUrl, adminToken, workerId } = leapmuxServer
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const openShell = async (workspaceId: string, name: string, title: string) => {
+    const { id } = await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', repoWithRemote(name), '--no-focus', '--title', title]) as { id: string }
+    return id
+  }
+  const retry = await createWorkspaceViaAPI(hubUrl, adminToken, 'Retry backoff')
+  const metrics = await createWorkspaceViaAPI(hubUrl, adminToken, 'Slow metrics')
+  const backoff = await openShell(retry, 'payments-api', 'Backoff shell')
+  await openShell(metrics, 'telemetry-store', 'Metrics shell')
+
+  /** `showList` opens the drawer of a phone again, which each jump closes. */
+  const expectJumps = async (on: Page, showList?: () => Promise<void>) => {
+    const header = groups(on).filter({ hasText: 'payments-api' }).getByRole('button').first()
+    const close = async () => {
+      await header.click()
+      await expect(header).toHaveAttribute('aria-expanded', 'false')
+    }
+    const openFromPalette = async (name: RegExp) => {
+      await on.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+      const palette = on.getByTestId('command-palette')
+      await palette.getByRole('menuitemradio', { name }).click()
+      await expect(palette).toHaveCount(0)
+      await showList?.()
+    }
+    const expectShown = async () => {
+      await expect(header).toHaveAttribute('aria-expanded', 'true')
+      await expect(workspaceRow(on, retry)).toHaveAttribute('data-active', 'true')
+    }
+    await showList?.()
+    await chooseSortBy(on, 'workspace-group-by-repository')
+    await close()
+    await openFromPalette(/^Tab · Backoff shell/)
+    await expectShown()
+    // The jump leads to the workspace that is current already.
+    await close()
+    await openFromPalette(/^Tab · Backoff shell/)
+    await expectShown()
+    await close()
+    await openFromPalette(/^Workspace · Slow metrics/)
+    await expect(workspaceRow(on, metrics)).toHaveAttribute('data-active', 'true')
+    await expect(header, 'the group of another workspace stays closed').toHaveAttribute('aria-expanded', 'false')
+    await openFromPalette(/^Workspace · Retry backoff/)
+    await expectShown()
+    await close()
+    await runCLI(cli, ['tab', 'reveal', backoff])
+    await expectShown()
+  }
+
+  await openAppAs(page, adminToken)
+  await openWorkspace(page, metrics)
+  await expectJumps(page)
+  const phone = await browser.newContext({ baseURL: hubUrl, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  try {
+    const small = await phone.newPage()
+    await openAppAs(small, adminToken)
+    await openWorkspace(small, metrics)
+    await expectJumps(small, () => small.getByRole('button', { name: 'Toggle Workspaces' }).click())
+  }
+  finally {
+    await phone.close()
+  }
 })
 
 /** Where each icon and each text starts, all from one frame, because the sidebar of a phone slides in. */

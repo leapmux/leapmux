@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -70,7 +71,7 @@ var _ agent.ContextCompactor = (*Agent)(nil)
 // A steer that reaches an idle session is not lost: Grok runs it as a turn of
 // its own, which the queue notification then reports as an agent turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := providerkit.JoinMemory(request.Input()), request.Attachments
+	content, attachments := providerkit.JoinInertMemory(request.Input(), memory.AnyReference), request.Attachments
 	if !a.PromptActive() {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}

@@ -20,6 +20,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -410,7 +411,12 @@ func (svc *Service) importMemories(ctx context.Context, caller channel.Caller, r
 			level = stored.Proto()
 		}
 		if source.file != nil {
-			items = append(items, memory.SelectedItem{ExportItem: source.file[i], Level: level, NewTitle: s.Title, NewText: s.Text})
+			item := source.file[i]
+			items = append(items, memory.SelectedItem{
+				ExportItem: item, Level: level, NewTitle: s.Title, NewText: s.Text,
+				// A repeated call has the same change ID. With another file, it must not find this item.
+				NewID: id.Derive("leapmux memory import", r.GetChangeId(), s.GetItemId(), string(item.Sum())),
+			})
 		} else {
 			notes = append(notes, memory.SelectedNote{Note: list.note(source.notes[i]), Level: level, NewTitle: s.Title, NewText: s.Text})
 		}

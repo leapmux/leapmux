@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -252,13 +255,128 @@ func TestMemory_AnAgentSavesInItsWorkspace(t *testing.T) {
 	machine := newFakeMemory()
 	startMemoryTab(t, machine)
 	runControl(t, "memory", "create", "Use port 5433.", "--title", "Port").Data(t)
-	assert.Equal(t, "ws-1", machine.changes()[0].GetChanges()[0].GetAdd().GetLevel().GetWorkspaceId())
+	assert.True(t, proto.Equal(workspaceLevel(""), machine.changes()[0].GetChanges()[0].GetAdd().GetLevel()), "the Worker fills the ID in")
 	store := called[*leapmuxv1.GetAccountStoreRequest](machine, leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure)
 	assert.False(t, store[0].GetRefresh(), "the Worker of a tab has every change already")
 
 	t.Setenv("LEAPMUX_CONTROL_WORKING_DIR", "/repo")
 	runControl(t, "memory", "create", "Use port 5433.", "--title", "Port", "--level", "repository").Data(t)
 	assert.Equal(t, "/repo", machine.changes()[1].GetChanges()[0].GetAdd().GetLevel().GetRepositoryPath(), "the folder of the tab")
+}
+
+// The account has more than one workspace, so only the tab of the agent says which one is meant.
+func TestMemory_AnAgentSavesInTheWorkspaceOfItsTab(t *testing.T) {
+	start := func(t *testing.T, tabType string, tab *leapmuxv1.WorkspaceTab) *fakeMemory {
+		machine := newFakeMemory()
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), workspaces: []*leapmuxv1.Workspace{{Id: "ws-0"}, {Id: "ws-1"}}, locateTab: tab}, machine)
+		t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", tabType)
+		t.Setenv("LEAPMUX_CONTROL_TAB_ID", "tab-1")
+		return machine
+	}
+	levelOfList := func(machine *fakeMemory) *leapmuxv1.MemoryLevel {
+		return called[*leapmuxv1.ListMemoryRequest](machine, leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure)[0].GetLevels()[0]
+	}
+
+	// The Hub does not know the tab here, as while it is away. The Worker of the agent fills the ID in.
+	t.Run("an agent", func(t *testing.T) {
+		machine := start(t, "agent", nil)
+		runControl(t, "memory", "create", "Use port 5433.", "--title", "Port").Data(t)
+		assert.True(t, proto.Equal(workspaceLevel(""), machine.changes()[0].GetChanges()[0].GetAdd().GetLevel()))
+		runControl(t, "memory", "list", "--level", "workspace").Data(t)
+		assert.True(t, proto.Equal(workspaceLevel(""), levelOfList(machine)))
+		assert.Equal(t, "workspace:"+ciWorkspace, runControl(t, "memory", "instructions", "get", "workspace").Data(t)["level"], "the Worker knows its ID")
+	})
+	t.Run("a terminal", func(t *testing.T) {
+		machine := start(t, "terminal", &leapmuxv1.WorkspaceTab{
+			Tab: &leapmuxv1.TabIdent{TabId: "tab-1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, TileId: "root-1", WorkerId: "worker-A", WorkspaceId: "ws-1",
+		})
+		runControl(t, "memory", "create", "Use port 5433.", "--title", "Port", "--level", "workspace").Data(t)
+		assert.Equal(t, "ws-1", machine.changes()[0].GetChanges()[0].GetAdd().GetLevel().GetWorkspaceId())
+		runControl(t, "memory", "list", "--level", "workspace").Data(t)
+		assert.Equal(t, "ws-1", levelOfList(machine).GetWorkspaceId())
+	})
+}
+
+// A machine knows only the archived workspaces of its own open agents, so the command asks the Hub.
+func TestMemory_AnArchivedWorkspaceTakesNothingNew(t *testing.T) {
+	entry, deleted := portEntry(), memoryTestEntry("lost00000000", 2, "Lost", "x")
+	deleted.Deleted = true
+	// These two stand in the archived workspace already, or they come from there.
+	stands, gone := memoryTestEntry("here00000000", 1, "Here", "x"), memoryTestEntry("gone00000000", 2, "Gone", "x")
+	stands.Entry.Level, gone.Entry.Level, gone.Deleted = workspaceLevel(ciArchived), workspaceLevel(ciArchived), true
+	machine := newFakeMemory(entry, deleted, stands, gone)
+	// An undo returns to the version that the present one replaced, and not to another one of that time.
+	undoes := func(entryID string, present, before, other *leapmuxv1.MemoryLevel) *leapmuxv1.MemoryEntryView {
+		now, replaced, twin := memoryTestEntry(entryID, 2, entryID, "x"), memoryTestEntry(entryID, 1, entryID, "x"), memoryTestEntry(entryID, 1, entryID, "y")
+		now.Entry.Level, replaced.Entry.Level, twin.Entry.Level = present, before, other
+		now.ReplacesChangeId, twin.ChangeId = replaced.GetChangeId(), "twin-of-"+entryID
+		machine.entries = append(machine.entries, now)
+		machine.history[entryID] = []*leapmuxv1.MemoryEntryView{now, twin, replaced}
+		return replaced
+	}
+	repository := repositoryKeyLevel("github.com/acme/app")
+	undoes("back00000000", repository, workspaceLevel(ciArchived), repository)
+	undoes("away00000000", repository, repository, workspaceLevel(ciArchived))
+	undoes("same00000000", workspaceLevel(ciArchived), workspaceLevel(ciArchived), workspaceLevel(ciArchived))
+	undoes("goes00000000", repository, workspaceLevel(ciArchived), repository).Deleted = true
+	appends := func(entryID string) *leapmuxv1.MemoryEntryChange {
+		return &leapmuxv1.MemoryEntryChange{EntryId: entryID, Change: &leapmuxv1.MemoryEntryChange_Edit{Edit: &leapmuxv1.MemoryTextEdit{Text: &leapmuxv1.MemoryTextEdit_Append{Append: "It is slow."}}}}
+	}
+	moves := waitingRequest("ask2move0000", &leapmuxv1.MemoryEntryChange{EntryId: entryPort, Change: &leapmuxv1.MemoryEntryChange_MoveTo{MoveTo: workspaceLevel(ciArchived)}})
+	moves.Present, moves.Proposed = entry, &leapmuxv1.MemoryEntryDraft{Title: "Port", Text: "x", Level: workspaceLevel(ciArchived)}
+	edits := waitingRequest("ask3edit0000", appends("here00000000"))
+	edits.Present, edits.Proposed = stands, &leapmuxv1.MemoryEntryDraft{Title: "Here", Text: "x It is slow.", Level: workspaceLevel(ciArchived)}
+	machine.requests = []*leapmuxv1.MemoryRequestView{waitingRequest("ask1edit0000", appends(entryPort)), moves, edits}
+	machine.items = []*leapmuxv1.ImportableMemory{importTestItem("one", importNew, workspaceLevel(ciArchived)), importTestItem("two", importNew, userLevel())}
+	harness := startMemory(t, map[string]*fakeMemory{"worker-A": machine}, onlineWorkers("worker-A")...)
+	harness.hub.workspaces = append(harness.hub.workspaces, &leapmuxv1.Workspace{
+		Id: ciArchived, CreatedBy: hubChannelUser, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+	})
+	harness.titles.rename(ciArchived, "Old")
+	file := filepath.Join(t.TempDir(), "memory.md")
+	require.NoError(t, os.WriteFile(file, []byte("An exported file."), 0o600))
+
+	for _, level := range []string{"workspace:" + ciArchived, "workspace:title:Old"} {
+		for _, args := range [][]string{
+			{"create", "Text.", "--title", "New", "--level", level},
+			{"move", "8f2k", "--to", level},
+			{"restore", "lost", "--to", level},
+			{"approve", "ask1", "--level", level},
+			{"instructions", "edit", level, "Text."},
+			{"import", "codex", "--select", "two", "--level", level},
+			{"import", "codex", "--select", "two=" + level},
+		} {
+			f := runControl(t, append([]string{"memory"}, args...)...).requireFailure(t, cli.CodeConflict)
+			assert.Equal(t, "This workspace is archived.", f.Message, "%v", args)
+			assert.Equal(t, []string{"restore it first: leapmux workspace unarchive " + ciArchived}, f.Hints, "%v", args)
+		}
+		for _, args := range [][]string{{"list", "--level", level}, {"instructions", "get", level}, {"export", "--level", level}} {
+			assert.Zero(t, runControl(t, append([]string{"memory"}, args...)...).Code, "%v: reading stays possible", args)
+		}
+	}
+	for _, args := range [][]string{{"approve", "ask2"}, {"restore", "gone"}, {"undo", "back"}} {
+		f := runControl(t, append([]string{"memory"}, args...)...).requireFailure(t, cli.CodeConflict)
+		assert.Equal(t, "This workspace is archived.", f.Message, "%v: the level that the change has", args)
+	}
+	for _, args := range [][]string{{"--select", "one"}, {"--all"}} {
+		f := runControl(t, append([]string{"memory", "import", file}, args...)...).requireFailure(t, cli.CodeConflict)
+		assert.Equal(t, "This workspace is archived.", f.Message, "%v: the level that the file gives", args)
+	}
+	for _, procedure := range []string{
+		leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure, leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure,
+		leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure, leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure,
+	} {
+		assert.Empty(t, called[proto.Message](machine, procedure), procedure)
+	}
+
+	runControl(t, "memory", "create", "Text.", "--title", "New", "--level", "workspace:"+ciWorkspace).Data(t)
+	runControl(t, "memory", "import", file, "--select", "one", "--level", "workspace:"+ciWorkspace).Data(t)
+	runControl(t, "memory", "edit", "8f2k", "--append", "x").Data(t)
+	runControl(t, "memory", "approve", "ask3").Data(t) // The entry stands there already.
+	// The first one is a creation, so its undo deletes the entry. The last one is a restored entry, so it does the same.
+	runControl(t, "memory", "undo", "8f2k", "away", "same", "goes").Data(t)
+	runControl(t, "memory", "deny", "ask2").Data(t)
 }
 
 func TestMemoryEdit(t *testing.T) {
@@ -340,6 +458,98 @@ func TestMemoryEdit_AConflictShowsBothTexts(t *testing.T) {
 
 	text = runControlText(t, "memory", "edit", "8f2k", "--replace", "x", "--with", "y")
 	assert.Contains(t, text.Stderr, "does not occur exactly once")
+}
+
+// Only a batch of 100 entries is complete or not at all, so a later failure leaves the earlier ones saved.
+func TestMemory_AFailureAfterTheFirstBatch(t *testing.T) {
+	const total, batch = 150, contracts.MemoryLimitsChangesPerBatch
+	var entries []*leapmuxv1.MemoryEntryView
+	var ids []string
+	for i := range total {
+		ids = append(ids, fmt.Sprintf("e%03dentry0000", i))
+		entries = append(entries, memoryTestEntry(ids[i], 1, fmt.Sprintf("Entry %d", i), "x"))
+	}
+	start := func(t *testing.T, second *fakeBatch) *fakeMemory {
+		machine := newFakeMemory(entries...)
+		machine.secondBatch = second
+		startMemoryTab(t, machine)
+		return machine
+	}
+	command := func(args ...string) []string { return append(append([]string{"memory"}, args...), ids...) }
+	// partial returns the result that a failed command prints before its error.
+	partial := func(t *testing.T, out cliOutcome) map[string]any {
+		t.Helper()
+		events := out.Events(t)
+		require.Len(t, events, 1, out.Stdout)
+		return events[0]
+	}
+	savedIDs := func(t *testing.T, data map[string]any) []string {
+		t.Helper()
+		var saved []string
+		for _, row := range rowsOf(t, data, "entries") {
+			saved = append(saved, row["id"].(string))
+		}
+		return saved
+	}
+
+	t.Run("a conflict", func(t *testing.T) {
+		machine := start(t, &fakeBatch{conflicts: ids[120]})
+		out := runControl(t, command("delete")...)
+		f := out.requireFailure(t, cli.CodeConflict)
+		assert.Equal(t, "Changed 100 of 150 entries. Entry e120entr changed since you read it, so the other ones are not saved.", f.Message)
+		assert.Equal(t, []string{"read it again: leapmux memory get e120entr"}, f.Hints)
+		data := partial(t, out)
+		assert.Equal(t, ids[:batch], savedIDs(t, data))
+		require.Len(t, rowsOf(t, data, "present"), 1)
+		assert.Equal(t, ids[120], rowsOf(t, data, "present")[0]["id"])
+		assert.Len(t, machine.changes(), 2, "the command stops there")
+
+		machine.set(func() { machine.calls = nil })
+		text := runControlText(t, command("delete")...)
+		assert.Contains(t, text.Stdout, "Deleted e099entr: Entry 99\nLeapMux keeps a deleted entry for 30 days.")
+		assert.NotContains(t, text.Stdout, "Deleted e100entr")
+		assert.Contains(t, text.Stdout, "The present text of e120entr")
+		assert.NotContains(t, text.Stderr, "nothing is saved")
+
+		machine.set(func() { machine.calls = nil })
+		assert.Equal(t, strings.Join(ids[:batch], "\n")+"\n", runControlText(t, command("delete", "-q")...).Stdout, "each line is a deleted entry")
+	})
+	t.Run("a refusal", func(t *testing.T) {
+		machine := start(t, &fakeBatch{failure: &titleFailure{codes.FailedPrecondition, "This level holds 500 entries, the most that it can hold."}})
+		out := runControl(t, command("move", "--to", "user")...)
+		f := out.requireFailure(t, cli.CodeConflict)
+		assert.Equal(t, "Changed 100 of 150 entries. This level holds 500 entries, the most that it can hold.", f.Message)
+		assert.Equal(t, ids[:batch], savedIDs(t, partial(t, out)))
+
+		// An agent can have asked about the earlier ones, and nothing is saved then.
+		machine.set(func() {
+			machine.calls, machine.outcome = nil, leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_WAITING
+		})
+		f = runControl(t, command("move", "--to", "user")...).requireFailure(t, cli.CodeConflict)
+		assert.Equal(t, "Changed 0 of 150 entries, and 100 changes wait for the user. This level holds 500 entries, the most that it can hold.", f.Message)
+	})
+	t.Run("a missing answer", func(t *testing.T) {
+		limit := memoryDeadline
+		t.Cleanup(func() { memoryDeadline = limit })
+		var expire context.CancelCauseFunc
+		memoryDeadline = func(parent context.Context) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancelCause(parent)
+			expire = cancel
+			return ctx, func() { cancel(nil) }
+		}
+		start(t, &fakeBatch{lost: func() { expire(context.DeadlineExceeded) }})
+		out := runControl(t, command("undo")...)
+		f := out.Failure(t)
+		assert.Regexp(t, `^Changed 100 of 150 entries\. Nobody knows whether the next 50 are saved: `, f.Message)
+		assert.Equal(t, ids[:batch], savedIDs(t, partial(t, out)))
+	})
+	t.Run("the first batch", func(t *testing.T) {
+		machine := start(t, nil)
+		machine.outcome = leapmuxv1.MemoryChangeOutcome_MEMORY_CHANGE_OUTCOME_CONFLICT
+		out := runControl(t, command("delete")...)
+		assert.Contains(t, out.requireFailure(t, cli.CodeConflict).Message, "entry e000entr changed since you read it, so nothing is saved")
+		assert.NotContains(t, partial(t, out), "entries")
+	})
 }
 
 func TestMemoryMoveDeleteAndUndo(t *testing.T) {
@@ -544,6 +754,128 @@ func TestMemoryInstructions(t *testing.T) {
 	assert.Contains(t, out.Stderr, "no instructions")
 }
 
+// An answer has the instructions of each linked repository, and of each remote of a clone, in any order.
+func TestMemoryInstructions_OfALinkedRepository(t *testing.T) {
+	const a, b = "github.com/acme/a", "github.com/acme/b"
+	of := func(key string) *leapmuxv1.MemoryInstructionsView {
+		return &leapmuxv1.MemoryInstructionsView{
+			Instructions: &leapmuxv1.MemoryInstructions{Level: repositoryKeyLevel(key), Text: "Text of " + key + "."}, Revision: 1, ChangeId: "change-of-" + key,
+		}
+	}
+	for name, tc := range map[string]struct {
+		stored         []*leapmuxv1.MemoryInstructionsView
+		text, expected string
+	}{
+		"the other one first":  {[]*leapmuxv1.MemoryInstructionsView{of(b), of(a)}, "Text of " + a + ".", "change-of-" + a},
+		"the stated one first": {[]*leapmuxv1.MemoryInstructionsView{of(a), of(b)}, "Text of " + a + ".", "change-of-" + a},
+		"only the other one":   {[]*leapmuxv1.MemoryInstructionsView{of(b)}, "", ""},
+		"none has any":         {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			machine := newFakeMemory()
+			machine.instructions, machine.git = tc.stored, &leapmuxv1.GetGitInfoResponse{RepositoryKey: a}
+			startMemoryTab(t, machine)
+			// Only the Worker knows the main key of a path, such as the one of the remote "upstream".
+			for _, level := range []string{"repository:" + a, "repository:/srv/fork"} {
+				data := runControl(t, "memory", "instructions", "get", level).Data(t)
+				assert.Equal(t, tc.text, data["text"], level)
+				assert.Equal(t, "repository:"+a, data["level"], level)
+				runControl(t, "memory", "instructions", "edit", level, "--clear").Data(t)
+				edits := called[*leapmuxv1.SetMemoryInstructionsRequest](machine, leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure)
+				last := edits[len(edits)-1]
+				assert.Equal(t, a, last.GetLevel().GetRepositoryKey(), "%s: the level that the command read", level)
+				assert.Equal(t, tc.expected, last.GetExpectedChangeId(), level)
+			}
+		})
+	}
+}
+
+// A repository without a remote has no key until something is saved there.
+func TestMemoryInstructions_OfARepositoryWithoutAKey(t *testing.T) {
+	machine := newFakeMemory()
+	startMemoryTab(t, machine)
+	out := runControl(t, "memory", "instructions", "get", "repository:/srv/new")
+	assert.Equal(t, "repository:/srv/new", out.Data(t)["level"])
+	assert.Contains(t, out.Stderr, "no instructions")
+	runControl(t, "memory", "instructions", "edit", "repository:/srv/new", "Be short.").Data(t)
+	edits := called[*leapmuxv1.SetMemoryInstructionsRequest](machine, leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure)
+	assert.Equal(t, "/srv/new", edits[0].GetLevel().GetRepositoryPath(), "the Worker makes the key")
+}
+
+// An agent gets only the entries of the one key of its repository, so each spelling means this key.
+func TestMemory_EachSpellingOfARepositoryIsOneLevel(t *testing.T) {
+	machine := newFakeMemory(portEntry())
+	short := memoryTestEntry("short0000000", 1, "Short", "x")
+	short.Entry.Level = repositoryKeyLevel("gitserver/acme/app")
+	machine.entries = append(machine.entries, short)
+	machine.links = []*leapmuxv1.MemoryRepositoryGroup{{RepositoryKeys: []string{"box/acme/app", "github.com/acme/app"}}}
+	startMemoryTab(t, machine)
+	for _, stated := range []string{
+		"github.com/acme/payments-api", "github.com/Acme/Payments-API", "GitHub.com/acme/payments-api.git/", "https://github.com/acme/payments-api.git",
+		"https://me:secret@github.com/acme/payments-api", "me:secret@github.com/acme/payments-api", "git@github.com:acme/payments-api.git", "ssh://git@ssh.github.com:443/acme/payments-api",
+	} {
+		out := runControl(t, "memory", "create", "Text.", "--title", "New", "--level", "repository:"+stated)
+		assert.Equal(t, "repository:github.com/acme/payments-api", out.Data(t)["level"], stated)
+		changes := machine.changes()
+		assert.Equal(t, "github.com/acme/payments-api", changes[len(changes)-1].GetChanges()[0].GetAdd().GetLevel().GetRepositoryKey(), stated)
+		if stated == "github.com/acme/payments-api" {
+			assert.Empty(t, out.Stderr)
+		} else {
+			assert.Equal(t, "Uses the repository github.com/acme/payments-api.\n", out.Stderr, stated)
+		}
+	}
+	// A host can have a short name, and "acme/app" looks the same. So the memory must know such a key.
+	for _, key := range []string{"gitserver/acme/app", "box/acme/app"} {
+		runControl(t, "memory", "list", "--level", "repository:"+key).Data(t)
+	}
+	runControl(t, "memory", "list", "--level", "repository:https://newserver/acme/app").Data(t)
+
+	saved := len(machine.changes())
+	for _, stated := range []string{"acme/app", "Acme/App.git", "https://github.com/", "local/app", "ext::ssh host acme/app", "me:sec/ret@github.com:acme/app"} {
+		f := runControl(t, "memory", "create", "Text.", "--title", "New", "--level", "repository:"+stated).requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "is neither a path nor the key of a repository", stated)
+		assert.Equal(t, []string{`give a path, such as "repository:.", a key, such as "repository:github.com/acme/app", or the URL of the repository`}, f.Hints)
+		runControl(t, "memory", "link", stated, "github.com/acme/app").requireFailure(t, cli.CodeUsage)
+	}
+	assert.Len(t, machine.changes(), saved)
+	for _, call := range machine.calls {
+		assert.NotContains(t, fmt.Sprint(call.request), "sec", "no password leaves this computer")
+	}
+}
+
+// The list of a level prints the start of an ID. An agent reads each entry with it, also one that it does
+// not get by itself.
+func TestMemory_AnAgentReadsAnEntryOfAnotherLevel(t *testing.T) {
+	machine, tabs := newFakeMemory(portEntry()), &agentTabs{}
+	machine.elsewhere = []*leapmuxv1.MemoryEntryView{memoryTestEntry("othr1entry00", 2, "Other", "Text."), memoryTestEntry("othr2entry00", 1, "Second", "x")}
+	machine.byAgent, machine.others = true, tabs
+	startMemoryTab(t, machine)
+	printed := cli.ShortID(rowsOf(t, runControl(t, "memory", "list", "--level", "repository:github.com/acme/other").Data(t), "entries")[1]["id"].(string))
+	require.Equal(t, "othr1ent", printed)
+	assert.Equal(t, "Text.", runControl(t, "memory", "get", printed, "--history").Data(t)["text"])
+	assert.Equal(t, "Text.", runControl(t, "memory", "get", printed+"@2").Data(t)["text"])
+	runControl(t, "memory", "incorporate", printed, "--agent", "agent-1").Data(t)
+	assert.Equal(t, []string{"othr1entry00"}, incorporations(machine)[0].GetEntryIds())
+
+	f := runControl(t, "memory", "get", "othr").requireFailure(t, cli.CodeAmbiguousTarget)
+	assert.Contains(t, f.Message, "matches 2 entries")
+	assert.Equal(t, []cli.Candidate{{ID: "othr1entry00", Kind: "entry", Title: "Other"}, {ID: "othr2entry00", Kind: "entry", Title: "Second"}}, f.Candidates)
+	runControl(t, "memory", "get", "oth").requireFailure(t, cli.CodeNotFound)
+
+	// Reading is all that the agent can do. The Worker refuses the change, and the command passes it on.
+	machine.set(func() {
+		machine.failure[leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure] = &titleFailure{codes.PermissionDenied, "This entry stands on a level that you do not get."}
+	})
+	f = runControl(t, "memory", "delete", printed).requireFailure(t, cli.CodePermissionDenied)
+	assert.Equal(t, "This entry stands on a level that you do not get.", f.Message)
+
+	// A machine that fails says so. It must not say that the entry does not exist.
+	machine.set(func() {
+		machine.failure[leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure] = &titleFailure{codes.Internal, "the disk is broken"}
+	})
+	assert.Contains(t, runControl(t, "memory", "get", printed).requireFailure(t, cli.CodeInternal).Message, "the disk is broken")
+}
+
 func TestMemorySetFile(t *testing.T) {
 	machine := newFakeMemory(portEntry())
 	machine.git = &leapmuxv1.GetGitInfoResponse{CheckoutRoot: "/repo", AttachedBranch: "feat/docs", RepositoryKey: "github.com/acme/app"}
@@ -572,6 +904,8 @@ func TestMemoryLinkAndUnlink(t *testing.T) {
 	data := runControl(t, "memory", "link", "github.com/acme/app", "repository:git.example.com/acme/app").Data(t)
 	assert.Equal(t, []any{"github.com/acme/app", "git.example.com/acme/app"}, data["repositories"])
 	assert.Equal(t, "github.com/acme/app", runControl(t, "memory", "unlink", "github.com/acme/app").Data(t)["repository"])
+	data = runControl(t, "memory", "link", "https://me:secret@github.com/Acme/App.git", "git@git.example.com:acme/app").Data(t)
+	assert.Equal(t, []any{"github.com/acme/app", "git.example.com/acme/app"}, data["repositories"], "the keys that the Worker gets")
 	runControl(t, "memory", "link", "github.com/acme/app").requireFailure(t, cli.CodeUsage)
 	runControl(t, "memory", "unlink", " ").requireFailure(t, cli.CodeUsage)
 }
@@ -777,10 +1111,18 @@ func TestMemory_AsksTheMachineOfTheAgent(t *testing.T) {
 }
 
 func TestWorkspaceDelete_CountsTheEntriesOfTheMemory(t *testing.T) {
-	for name, machine := range map[string]*fakeMemory{"with entries": newFakeMemory(portEntry(), clockEntry()), "empty": newFakeMemory(), "no machine answers": nil} {
+	waits := newFakeMemory()
+	waits.status = storeWaitsForFirst
+	for name, machine := range map[string]*fakeMemory{
+		"with entries": newFakeMemory(portEntry(), clockEntry()), "empty": newFakeMemory(), "no machine answers": nil, "a machine without a copy": waits,
+	} {
 		t.Run(name, func(t *testing.T) {
 			harness := startAccountHub(t)
+			// Before the first command, because each command can ask every online machine.
 			harness.perWorker = map[string]controlipc.LocalDispatcher{}
+			if machine != nil {
+				harness.perWorker["worker-B"] = machine
+			}
 			workspaceID, _ := runControl(t, "workspace", "create", "CI").Data(t)["id"].(string)
 			require.NotEmpty(t, workspaceID)
 			harness.hub.layout = newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
@@ -788,7 +1130,6 @@ func TestWorkspaceDelete_CountsTheEntriesOfTheMemory(t *testing.T) {
 				harness.hub.workers = workerRows("worker-A")
 			} else {
 				harness.hub.workers = onlineWorkers("worker-B")
-				harness.perWorker["worker-B"] = machine
 			}
 			out := runControl(t, "workspace", "delete", workspaceID)
 			data := out.Data(t)
@@ -804,6 +1145,7 @@ func TestWorkspaceDelete_CountsTheEntriesOfTheMemory(t *testing.T) {
 				assert.NotContains(t, out.Stderr, "shared memory")
 			default:
 				assert.NotContains(t, data, "memory_entries", "nobody counted them")
+				assert.Contains(t, out.Stderr, "No online machine could count the entries of the shared memory in this workspace. LeapMux moves them to Deleted, and keeps them there for 30 days.")
 			}
 		})
 	}

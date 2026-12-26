@@ -6,16 +6,20 @@ import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_p
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { KEY_BROWSER_PREFS, localStorageRemove, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { deferred } from '~/test-support/async'
 import { levels, memoryMachine, memoryMachines, memoryWorkerRpc, refused } from '~/test-support/fakeMemoryWorker'
 import { card, cards, idle, openLevel, pick, press, renderMemoryView, type } from '~/test-support/memoryView'
 
-const { showInfoToast, showWarnToast, saveBytesFile, copyTextToClipboard } = vi.hoisted(() => ({
-  showInfoToast: vi.fn<(message: string, action?: { label: string, run: () => void }) => void>(),
+interface Action { label: string, run: () => void }
+const { showInfoToast, showWarnToast, showWarnToastWithLoggedCause, showWarningNotificationToast, saveBytesFile, copyTextToClipboard } = vi.hoisted(() => ({
+  showInfoToast: vi.fn<(message: string, action?: Action) => void>(),
   showWarnToast: vi.fn<(message: string, err?: unknown) => void>(),
+  showWarnToastWithLoggedCause: vi.fn<(message: string, err: unknown) => void>(),
+  showWarningNotificationToast: vi.fn<(content: { title: string, body: string, destination?: Action }, err?: unknown) => void>(),
   saveBytesFile: vi.fn(async (_bytes: Uint8Array, _name: string) => null),
   copyTextToClipboard: vi.fn(async (_text: string) => true),
 }))
-vi.mock('~/components/common/Toast', async importOriginal => ({ ...await importOriginal<object>(), showInfoToast, showWarnToast }))
+vi.mock('~/components/common/Toast', async importOriginal => ({ ...await importOriginal<object>(), showInfoToast, showWarnToast, showWarnToastWithLoggedCause, showWarningNotificationToast }))
 vi.mock('~/lib/fileDownload', () => ({ saveBytesFile }))
 vi.mock('~/lib/clipboard', () => ({ copyTextToClipboard }))
 vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: { getName: (id: string) => id } }))
@@ -31,6 +35,10 @@ function byAgent(provider = AgentProvider.CODEX, workspaceId = 'w1', title = 'Fi
 const NO_ANSWER = () => new ChannelError('transport', 'The machine did not answer within 10 seconds.')
 
 const lastToast = () => showInfoToast.mock.calls.at(-1)!
+/** The last warning that has a button. */
+const lastWarning = () => showWarningNotificationToast.mock.calls.at(-1)![0]
+/** The search field of the view. */
+const search = (text: string) => type(screen.getByLabelText('Search the memory'), text)
 const levelRows = () => [...within(screen.getByTestId('memory-levels')).getAllByRole('button')].map(row => row.textContent)
 
 beforeEach(() => setStorageAccountForTests('user-1'))
@@ -286,6 +294,30 @@ describe('add and edit', () => {
     expect(machine.versions.size).toBe(1)
   })
 
+  it('keeps the name of the machine that did not answer when another one takes over', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.position = 9n
+    const laptop = memoryMachine('laptop')
+    const { offline } = await renderMemoryView(parts)
+    await press('Add Entry')
+    await type(screen.getByLabelText('Title'), 'Port')
+    await type(screen.getByLabelText('Text'), 'It is 5433.')
+    machine.before = (method) => {
+      if (method === 'changeMemoryEntries')
+        throw NO_ANSWER()
+    }
+    await press('Save')
+    await offline('mac-mini')
+    expect(screen.getByText('mac-mini did not answer, so LeapMux does not know whether the entry is saved. Your text is still here.')).toBeVisible()
+    // The next machine can also give no answer, and then the text says so.
+    laptop.before = machine.before
+    await press('Retry')
+    expect(screen.getByText(/^laptop did not answer/)).toBeVisible()
+    laptop.before = undefined
+    await press('Retry')
+    expect(cards()).toEqual(['Port'])
+  })
+
   it('asks before it drops a text that is not saved', async () => {
     const machine = memoryMachine('mac-mini')
     machine.give('a', { title: 'A', text: 'first' })
@@ -312,6 +344,194 @@ describe('add and edit', () => {
     expect(onClose).not.toHaveBeenCalled()
     await press('Discard')
     expect(onClose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a save whose answer comes late', () => {
+  /** Hold each change of an entry and of the instructions until the test ends it. */
+  function hold(machine: ReturnType<typeof memoryMachine>) {
+    const answer = deferred<void>()
+    machine.before = method => method === 'changeMemoryEntries' || method === 'setMemoryInstructions'
+      ? answer.promise
+      : undefined
+    return async (end: { refusal?: Error } = {}) => {
+      machine.before = undefined
+      if (end.refusal)
+        answer.reject(end.refusal)
+      else
+        answer.resolve()
+      await idle()
+    }
+  }
+  const SECRET = () => refused(Code.InvalidArgument, 'This text contains a GitHub token.')
+  const question = () => screen.queryByRole('dialog', { name: 'Discard Your Text' })
+
+  it('opens the next form only after it, and closes no other form', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('b', { title: 'B', text: 'x' })
+    machine.give('a', { title: 'A', text: 'first' })
+    await renderMemoryView(parts)
+    await press('Edit “A”')
+    await type(screen.getByLabelText('Text'), 'second')
+    const end = hold(machine)
+    await press('Save')
+    await press('Edit “B”')
+    // The text is on its way, so there is nothing to discard.
+    expect(question()).toBeNull()
+    expect(screen.getByLabelText('Title')).toHaveValue('A')
+    await end()
+    expect(question()).toBeNull()
+    expect(card('A')).toHaveTextContent('second')
+    expect(screen.getByLabelText('Title')).toHaveValue('B')
+    await type(screen.getByLabelText('Text'), 'A long text.')
+    expect(screen.getByLabelText('Text')).toHaveTextContent('A long text.')
+  })
+
+  it('shows the level that the user selected meanwhile, for the instructions also', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.giveInstructions(levels.user(), 'First.')
+    machine.give('b', { title: 'B', level: levels.repository(REPO) })
+    await renderMemoryView(parts)
+    await press('Edit Instructions')
+    await type(screen.getByLabelText('Text'), 'Second.')
+    const end = hold(machine)
+    await press('Save')
+    await openLevel('acme/payments-api')
+    expect(question()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'You' })).toBeVisible()
+    await end()
+    expect(screen.getByRole('heading', { name: 'acme/payments-api' })).toBeVisible()
+    expect(cards()).toEqual(['B'])
+    expect(machine.instructions[0]?.instructions?.text).toBe('Second.')
+  })
+
+  it('closes the dialog after it', async () => {
+    const machine = memoryMachine('mac-mini')
+    const { onClose } = await renderMemoryView(parts)
+    await press('Add Entry')
+    await type(screen.getByLabelText('Title'), 'Port')
+    await type(screen.getByLabelText('Text'), 'It is 5433.')
+    const end = hold(machine)
+    await press('Save')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+    await waitFor(() => expect(screen.getByTestId('memory-dialog')).toHaveAttribute('data-closing'))
+    await waitFor(() => expect(screen.getByTestId('memory-dialog')).not.toHaveAttribute('data-closing'))
+    expect(onClose).not.toHaveBeenCalled()
+    await end()
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(machine.present([...machine.versions.keys()][0]!)?.entry?.title).toBe('Port')
+  })
+
+  it('keeps the form after a refusal, and asks then about the text', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('b', { title: 'B', text: 'x' })
+    machine.give('a', { title: 'A', text: 'first' })
+    await renderMemoryView(parts)
+    await press('Edit “A”')
+    await type(screen.getByLabelText('Text'), 'a token')
+    const end = hold(machine)
+    await press('Save')
+    await press('Edit “B”')
+    await end({ refusal: SECRET() })
+    expect(question()).toBeVisible()
+    await press('Keep Editing')
+    expect(screen.getByLabelText('Title')).toHaveValue('A')
+    expect(screen.getByLabelText('Text')).toHaveTextContent('a token')
+    expect(screen.getByText('This text contains a GitHub token.')).toBeVisible()
+    // Nothing waits any more, so the next save opens no other form.
+    await type(screen.getByLabelText('Text'), 'no token')
+    await press('Save')
+    expect(screen.queryByLabelText('Text')).toBeNull()
+  })
+
+  it('does not cancel with Escape, as Cancel does not', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', text: 'first' })
+    await renderMemoryView(parts)
+    await press('Edit “A”')
+    await type(screen.getByLabelText('Text'), 'a token')
+    const end = hold(machine)
+    fireEvent.keyDown(screen.getByLabelText('Title'), { key: 'Enter', metaKey: true })
+    await idle()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(fireEvent.keyDown(screen.getByLabelText('Title'), { key: 'Escape' }), 'the dialog gets no key').toBe(false)
+    await end({ refusal: SECRET() })
+    expect(screen.getByText('This text contains a GitHub token.')).toBeVisible()
+    expect(screen.getByLabelText('Text')).toHaveTextContent('a token')
+    fireEvent.keyDown(screen.getByLabelText('Title'), { key: 'Escape' })
+    await idle()
+    expect(screen.queryByLabelText('Text')).toBeNull()
+  })
+
+  it('does not close two versions with Escape', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', text: 'first' })
+    await renderMemoryView(parts)
+    await press('Edit “A”')
+    await type(screen.getByLabelText('Text'), 'mine')
+    machine.give('a', { title: 'A', text: 'theirs' })
+    await press('Save')
+    const end = hold(machine)
+    await press('Save Mine')
+    expect(fireEvent.keyDown(screen.getByLabelText('Yours'), { key: 'Escape' })).toBe(false)
+    await end({ refusal: SECRET() })
+    expect(screen.getByLabelText('Yours')).toHaveValue('mine')
+    expect(screen.getByText('This text contains a GitHub token.')).toBeVisible()
+  })
+
+  describe('after the view closed', () => {
+    async function closedDuringSave(open: string) {
+      const machine = memoryMachine('mac-mini')
+      machine.giveInstructions(levels.user(), 'First.')
+      machine.give('a', { title: 'A', text: 'first' })
+      const { unmount, onClose } = await renderMemoryView(parts)
+      await press(open)
+      await type(screen.getByLabelText('Text'), 'mine')
+      const end = hold(machine)
+      await press('Save')
+      unmount()
+      return { machine, end, onClose }
+    }
+
+    it('says a refusal in a toast', async () => {
+      const { end } = await closedDuringSave('Edit “A”')
+      await end({ refusal: SECRET() })
+      expect(showWarnToastWithLoggedCause.mock.calls.map(([text]) => text)).toEqual(['LeapMux did not save the entry. This text contains a GitHub token.'])
+    })
+
+    it('says a conflict in a toast', async () => {
+      const { machine, end } = await closedDuringSave('Edit “A”')
+      machine.give('a', { title: 'A', text: 'theirs' })
+      await end()
+      expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('LeapMux did not save the entry, because somebody changed it meanwhile.')
+    })
+
+    it('says a conflict of the instructions in a toast', async () => {
+      const { end } = await closedDuringSave('Edit Instructions')
+      await end({ refusal: refused(Code.Aborted, 'Somebody changed this meanwhile. Look at it again.') })
+      expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('LeapMux did not save the text, because somebody changed it meanwhile.')
+    })
+
+    it('says that nobody knows the result, and sends the same change again', async () => {
+      const { machine, end } = await closedDuringSave('Edit “A”')
+      await end({ refusal: NO_ANSWER() })
+      expect(lastWarning()).toMatchObject({ title: 'mac-mini did not answer, so LeapMux does not know whether the entry is saved.', destination: { label: 'Retry' } })
+      expect(showInfoToast).not.toHaveBeenCalled()
+      lastWarning().destination!.run()
+      await idle()
+      const [first, second] = machine.requestsOf('changeMemoryEntries')
+      expect(second).toEqual(first)
+      expect(machine.present('a')?.entry?.text).toBe('mine')
+      expect(showInfoToast.mock.calls.map(([text]) => text)).toEqual(['LeapMux saved the entry.'])
+    })
+
+    it('says a success once', async () => {
+      const { machine, end, onClose } = await closedDuringSave('Edit “A”')
+      machine.present('a')!.runningReaders = 2
+      await end()
+      expect(showInfoToast.mock.calls.map(([text]) => text)).toEqual(['LeapMux saved the entry.'])
+      expect(onClose).not.toHaveBeenCalled()
+    })
   })
 })
 
@@ -493,6 +713,21 @@ describe('a conflict', () => {
     expect(card('A')).toHaveTextContent('mine')
   })
 
+  it('can save again when somebody changed the entry before the second try of a save without an answer', async () => {
+    const { machine } = await conflict(machine => machine.give('a', { title: 'A', text: 'theirs' }, byAgent()))
+    machine.before = (method) => {
+      if (method === 'changeMemoryEntries')
+        throw NO_ANSWER()
+    }
+    await press('Save Mine')
+    machine.before = undefined
+    machine.give('a', { title: 'A', text: 'once more' })
+    await press('Retry')
+    expect(screen.getByRole('group', { name: 'Now' })).toHaveTextContent('once more')
+    await press('Save Mine')
+    expect(card('A')).toHaveTextContent('mine')
+  })
+
   it('brings back an entry that an agent deleted meanwhile', async () => {
     const { machine } = await conflict(machine => machine.give('a', { title: 'A', text: 'first' }, { ...byAgent(), deleted: true }))
     expect(screen.getByText('Codex in Token store deleted this entry while you edited it.')).toBeVisible()
@@ -561,6 +796,41 @@ describe('delete, move, and undo', () => {
     expect(document.activeElement).toHaveAttribute('data-memory-entry', 'a')
   })
 
+  it.each([
+    ['at the first try', false],
+    ['at the second try, after a missing answer', true],
+  ])('undoes only the entries that a move changed, %s', async (_, loses) => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', text: 'retry' })
+    machine.give('b', { title: 'B', text: 'retry', level: levels.repository(REPO) })
+    await renderMemoryView(parts)
+    await search('retry')
+    fireEvent.keyDown(screen.getByLabelText('Search the memory'), { key: 'Enter' })
+    await idle()
+    fireEvent.click(screen.getByLabelText('Select “A”'))
+    fireEvent.click(screen.getByLabelText('Select “B”'))
+    await idle()
+    if (loses) {
+      machine.after = (method) => {
+        if (method === 'changeMemoryEntries')
+          throw NO_ANSWER()
+      }
+    }
+    await press('Move to', screen.getByRole('region', { name: 'Selection Actions' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'You' }))
+    await idle()
+    if (loses) {
+      machine.after = undefined
+      await press('Retry')
+    }
+    expect(lastToast()[0]).toBe('Moved 2 entries to You.')
+    lastToast()[1]!.run()
+    await idle()
+    expect(machine.requestsOf('changeMemoryEntries').at(-1)!.changes).toMatchObject([{ entryId: 'b', change: { case: 'undo' } }])
+    expect(machine.present('a')?.deleted, 'A stood on this level before').toBe(false)
+    expect(machine.present('b')?.entry?.level).toEqual(levels.repository(REPO))
+  })
+
   it('does not undo what somebody else did meanwhile', async () => {
     const machine = memoryMachine('mac-mini')
     machine.give('a', { title: 'A', text: 'first' })
@@ -601,6 +871,153 @@ describe('delete, move, and undo', () => {
     expect(second.changeId).toBe(first.changeId)
     expect(cards()).toEqual([])
     expect(screen.queryByText(/did not answer/)).toBeNull()
+  })
+
+  it('says which machine did not answer when it went away before the error arrived', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.position = 9n
+    machine.give('a', { title: 'A' })
+    memoryMachine('laptop').give('a', { title: 'A' })
+    const { offline } = await renderMemoryView(parts)
+    const lost = deferred<void>()
+    machine.before = method => method === 'changeMemoryEntries'
+      ? lost.promise
+      : undefined
+    await pick('A', 'Delete')
+    await offline('mac-mini')
+    lost.reject(NO_ANSWER())
+    await idle()
+    expect(screen.getByText('mac-mini did not answer, so LeapMux does not know whether the change is saved.')).toBeVisible()
+  })
+
+  it('undoes from the toast after the view closed, and says when nobody knows the result', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A' })
+    const { unmount } = await renderMemoryView(parts)
+    await pick('A', 'Delete')
+    unmount()
+    machine.before = (method) => {
+      if (method === 'changeMemoryEntries')
+        throw NO_ANSWER()
+    }
+    lastToast()[1]!.run()
+    await idle()
+    expect(showWarningNotificationToast).toHaveBeenCalledOnce()
+    expect(lastWarning()).toMatchObject({ title: 'mac-mini did not answer, so LeapMux does not know whether the change is saved.', destination: { label: 'Retry' } })
+    machine.before = undefined
+    lastWarning().destination!.run()
+    await idle()
+    const [, first, second] = machine.requestsOf('changeMemoryEntries')
+    expect(second).toEqual(first)
+    expect(machine.present('a')?.deleted).toBe(false)
+    expect(showWarningNotificationToast).toHaveBeenCalledOnce()
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('says that nobody knows the result of a change also when the view closed meanwhile', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A' })
+    const { unmount } = await renderMemoryView(parts)
+    const lost = deferred<void>()
+    machine.before = method => method === 'changeMemoryEntries'
+      ? lost.promise
+      : undefined
+    await pick('A', 'Delete')
+    unmount()
+    lost.reject(NO_ANSWER())
+    await idle()
+    expect(lastWarning()).toMatchObject({ title: 'mac-mini did not answer, so LeapMux does not know whether the change is saved.', destination: { label: 'Retry' } })
+    machine.before = undefined
+    lastWarning().destination!.run()
+    await idle()
+    expect(machine.present('a')?.deleted).toBe(true)
+    expect(lastToast()[0]).toBe('Deleted. LeapMux keeps it for 30 days.')
+  })
+
+  it('undoes after the change that runs at the time of the click', async () => {
+    const machine = memoryMachine('mac-mini')
+    for (const id of ['c', 'b', 'a'])
+      machine.give(id, { title: id.toUpperCase() })
+    await renderMemoryView(parts)
+    await pick('A', 'Delete')
+    const undoA = lastToast()[1]!.run
+    await pick('B', 'Delete')
+    const undoB = lastToast()[1]!.run
+    const answer = deferred<void>()
+    machine.after = method => method === 'changeMemoryEntries'
+      ? answer.promise
+      : undefined
+    await pick('C', 'Delete')
+    undoA()
+    undoB()
+    await idle()
+    expect(machine.requestsOf('changeMemoryEntries')).toHaveLength(3)
+    machine.after = undefined
+    answer.resolve()
+    await idle()
+    expect(machine.requestsOf('changeMemoryEntries').slice(3).map(request => request.changes[0].entryId)).toEqual(['a', 'b'])
+    expect(cards().toSorted()).toEqual(['A', 'B'])
+    // The buttons of the view work again.
+    expect(screen.getByRole('button', { name: 'Edit “A”' })).toBeEnabled()
+    await pick('A', 'Delete')
+    expect(cards()).toEqual(['B'])
+  })
+
+  describe('with more entries than one batch holds', () => {
+    /** Selects 150 entries. The first 100 are one batch. */
+    async function selectMany() {
+      const machine = memoryMachine('mac-mini')
+      for (let i = 149; i >= 0; i--)
+        machine.give(`e${i}`, { title: `E${i}`, text: 'x' })
+      machine.give('r', { title: 'R', level: levels.repository(REPO) })
+      await renderMemoryView(parts)
+      fireEvent.click(screen.getByLabelText('Select “E0”'))
+      fireEvent.click(screen.getByLabelText('Select “E149”'), { shiftKey: true })
+      await idle()
+      expect(screen.getByText('150 selected')).toBeVisible()
+      return { machine, bar: screen.getByRole('region', { name: 'Selection Actions' }) }
+    }
+
+    it('stops a deletion at the first conflict, and takes back what it deleted', async () => {
+      const { machine, bar } = await selectMany()
+      machine.give('e120', { title: 'E120', text: 'theirs' }, byAgent())
+      await press('Delete', bar)
+      expect(cards()).toHaveLength(50)
+      expect(showWarnToast).not.toHaveBeenCalled()
+      expect(showInfoToast).not.toHaveBeenCalled()
+      expect(lastWarning()).toMatchObject({ title: 'Deleted 100 of 150 entries.', body: 'Somebody changed one of the others meanwhile.', destination: { label: 'Undo' } })
+      // The rest stays selected for a second try.
+      expect(screen.getByText('50 selected')).toBeVisible()
+      lastWarning().destination!.run()
+      await idle()
+      expect(cards()).toHaveLength(150)
+      expect(card('E120')).toHaveTextContent('theirs')
+    })
+
+    it('says why a machine refused the rest of a move', async () => {
+      const { machine, bar } = await selectMany()
+      let calls = 0
+      machine.before = (method) => {
+        if (method === 'changeMemoryEntries' && ++calls === 2)
+          throw refused(Code.FailedPrecondition, 'This level holds 500 entries, the most that it can hold.')
+      }
+      await press('Move to', bar)
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'acme/payments-api' }))
+      await idle()
+      expect(cards()).toHaveLength(50)
+      expect(lastWarning()).toMatchObject({ title: 'Moved 100 of 150 entries to acme/payments-api.', body: 'This level holds 500 entries, the most that it can hold.', destination: { label: 'Undo' } })
+    })
+
+    it('says how many entries an undo brought back', async () => {
+      const { machine, bar } = await selectMany()
+      await press('Delete', bar)
+      expect(lastToast()[0]).toBe('Deleted 150 entries. LeapMux keeps them for 30 days.')
+      machine.give('e120', { title: 'E120', text: 'theirs' }, byAgent())
+      lastToast()[1]!.run()
+      await idle()
+      expect(cards()).toHaveLength(101)
+      expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('LeapMux took back the change of 100 of 150 entries. Somebody changed one of the others meanwhile.')
+    })
   })
 
   it('moves two selected entries', async () => {
@@ -693,10 +1110,6 @@ describe('the deleted entries', () => {
 })
 
 describe('the search', () => {
-  async function search(text: string) {
-    await type(screen.getByLabelText('Search the memory'), text)
-  }
-
   it('covers the present level, and every level after Enter', async () => {
     const machine = memoryMachine('mac-mini')
     machine.give('a', { title: 'Clock', text: 'x' })
@@ -754,6 +1167,59 @@ describe('the instructions', () => {
     expect(screen.queryByTestId('memory-instructions')).toBeNull()
   })
 
+  it('shows the saved text, also when the next read fails', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.giveInstructions(levels.user(), 'First.')
+    await renderMemoryView(parts)
+    await press('Edit Instructions')
+    await type(screen.getByLabelText('Text'), 'Second.')
+    machine.before = (method) => {
+      if (method === 'listMemory')
+        throw NO_ANSWER()
+    }
+    await press('Save')
+    expect(await within(screen.getByTestId('memory-instructions')).findByText('Second.')).toBeVisible()
+    await press('Edit Instructions')
+    await type(screen.getByLabelText('Text'), 'Third.')
+    await press('Save')
+    expect(machine.requestsOf('setMemoryInstructions').map(request => request.expectedChangeId)).toEqual(['instructions-1', 'instructions-2'])
+  })
+
+  it('keeps the open form while the user searches', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.giveInstructions(levels.user(), 'First.')
+    machine.give('a', { title: 'A', text: 'x' })
+    await renderMemoryView(parts)
+    await press('Edit Instructions')
+    const field = screen.getByLabelText('Text')
+    await type(field, 'My long unsaved text')
+    await search('nothing')
+    expect(cards()).toEqual([])
+    expect(screen.getByLabelText('Text')).toBe(field)
+    await search('')
+    expect(screen.getByLabelText('Text')).toBe(field)
+    expect(field).toHaveTextContent('My long unsaved text')
+    // A search in every level leaves the form, so it asks.
+    await search('a')
+    fireEvent.keyDown(screen.getByLabelText('Search the memory'), { key: 'Enter' })
+    await idle()
+    await press('Discard', screen.getByRole('dialog', { name: 'Discard Your Text' }))
+    expect(screen.queryByTestId('memory-instructions')).toBeNull()
+  })
+
+  it('opens the form of new instructions also during a search', async () => {
+    memoryMachine('mac-mini').give('a', { title: 'A', text: 'x' })
+    await renderMemoryView(parts)
+    await search('a')
+    fireEvent.click(screen.getByTestId('memory-level-more'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add Instructions' }))
+    await idle()
+    expect(within(screen.getByTestId('memory-instructions')).getByLabelText('Text')).toBeVisible()
+    await press('Cancel')
+    expect(screen.queryByTestId('memory-instructions')).toBeNull()
+    expect(cards()).toEqual(['A'])
+  })
+
   it('shows the present text after a conflict', async () => {
     const machine = memoryMachine('mac-mini')
     machine.giveInstructions(levels.user(), 'First.')
@@ -770,6 +1236,92 @@ describe('the instructions', () => {
     expect(screen.getByRole('group', { name: 'Now' })).toHaveTextContent('Theirs.')
     await press('Save Mine')
     expect(await within(screen.getByTestId('memory-instructions')).findByText('Mine.')).toBeVisible()
+  })
+})
+
+describe('an entry of an archived workspace', () => {
+  /** The account has the workspace and its title, and the workspace is not active. */
+  const archive = { activeWorkspaces: () => [{ id: 'w1', title: 'Token store' }], workspaceTitle: (id: string) => ({ w1: 'Token store', w9: 'Old release' })[id] }
+  const changesOf = (machine: ReturnType<typeof memoryMachine>) => machine.requestsOf('changeMemoryEntries')
+
+  it('returns from Deleted only to another level', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', level: levels.workspace('w9') }, { deleted: true })
+    await renderMemoryView(parts, {}, archive)
+    await openLevel('Deleted')
+    expect(within(card('A')).queryByRole('button', { name: 'Restore' })).toBeNull()
+    await press('Move to', card('A'))
+    expect(screen.queryByRole('menuitemradio', { name: 'Old release' })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'You' }))
+    await idle()
+    expect(changesOf(machine)[0].changes).toMatchObject([{ change: { case: 'restoreChangeId' } }, { change: { case: 'moveTo', value: levels.user() } }])
+  })
+
+  it('does not return to an earlier version there', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', text: 'one', level: levels.workspace('w9') })
+    machine.give('a', { title: 'A', text: 'two' })
+    machine.give('a', { title: 'A', text: 'three' })
+    await renderMemoryView(parts, {}, archive)
+    await pick('A', 'History…')
+    const [, second, first] = within(screen.getByTestId('memory-history')).getAllByRole('listitem')
+    expect(within(second!).getByRole('button', { name: 'Restore' })).toBeEnabled()
+    expect(within(first!).getByRole('button', { name: 'Restore' })).toBeDisabled()
+  })
+
+  it('does not go back there with an undo', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.seenUntil = new Date(0)
+    machine.give('a', { title: 'A', level: levels.workspace('w9') })
+    machine.give('a', { title: 'A', level: levels.user() }, byAgent())
+    await renderMemoryView(parts, {}, archive)
+    await press('Undo', card('A'))
+    expect(showWarnToast).toHaveBeenLastCalledWith('This workspace is archived.')
+    expect(changesOf(machine)).toHaveLength(0)
+
+    // The same for the button of a toast.
+    machine.give('b', { title: 'B', level: levels.workspace('w9') })
+    cleanup()
+    await renderMemoryView(parts, { level: 'workspace:w9' }, archive)
+    await pick('B', 'Move to')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'You' }))
+    await idle()
+    expect(changesOf(machine)).toHaveLength(1)
+    lastToast()[1]!.run()
+    await idle()
+    expect(changesOf(machine)).toHaveLength(1)
+    expect(showWarnToast).toHaveBeenCalledTimes(2)
+  })
+
+  it('goes back to Deleted with an undo', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.seenUntil = new Date(0)
+    machine.give('a', { title: 'A', level: levels.workspace('w9') }, { deleted: true })
+    // An agent brought this one back on another level.
+    machine.give('b', { title: 'B', level: levels.workspace('w9') }, { deleted: true })
+    machine.give('b', { title: 'B', level: levels.user() }, byAgent())
+    await renderMemoryView(parts, {}, archive)
+    await press('Undo', card('B'))
+    expect(machine.present('b')?.deleted).toBe(true)
+
+    await openLevel('Deleted')
+    await press('Move to', card('A'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'You' }))
+    await idle()
+    lastToast()[1]!.run()
+    await idle()
+    expect(machine.present('a')?.deleted).toBe(true)
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('can change while it stands there', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.seenUntil = new Date(0)
+    machine.give('a', { title: 'A', text: 'one', level: levels.workspace('w9') })
+    machine.give('a', { title: 'A', text: 'two', level: levels.workspace('w9') }, byAgent())
+    await renderMemoryView(parts, { level: 'workspace:w9' }, archive)
+    await press('Undo', card('A'))
+    expect(card('A')).toHaveTextContent('one')
   })
 })
 
@@ -793,6 +1345,62 @@ describe('the history', () => {
     expect(screen.queryByRole('dialog', { name: /^History/ })).toBeNull()
     expect(card('A')).toHaveTextContent('two')
     expect(machine.requestsOf('changeMemoryEntries')[0].changes).toMatchObject([{ expectedChangeId: 'a-3', change: { case: 'restoreChangeId', value: 'a-2' } }])
+  })
+
+  it('offers no undo for a version with the present text, because the undo would take back an earlier change', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', text: 'one' }, { runningReaders: 1 })
+    machine.give('a', { title: 'A', text: 'two' }, { runningReaders: 1 })
+    machine.give('a', { title: 'A', text: 'one' }, { runningReaders: 1 })
+    await renderMemoryView(parts)
+    await pick('A', 'History…')
+    await press('Restore', within(screen.getByTestId('memory-history')).getAllByRole('listitem')[2])
+    expect(machine.versions.get('a')).toHaveLength(3)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Restored version 1.', undefined)
+  })
+
+  it('stays open when the change of another entry ends', async () => {
+    const machine = memoryMachine('mac-mini')
+    for (const id of ['b', 'a']) {
+      machine.give(id, { title: id.toUpperCase(), text: 'one' })
+      machine.give(id, { title: id.toUpperCase(), text: 'two' })
+    }
+    await renderMemoryView(parts)
+    await pick('A', 'History…')
+    const answer = deferred<void>()
+    machine.before = method => method === 'changeMemoryEntries'
+      ? answer.promise
+      : undefined
+    await press('Restore', screen.getByTestId('memory-history'))
+    fireEvent.click(within(screen.getByTestId('memory-history')).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByTestId('memory-history')).toBeNull())
+    await pick('B', 'History…')
+    answer.resolve()
+    await idle()
+    expect(lastToast()[0]).toBe('Restored version 1.')
+    expect(screen.getByRole('dialog', { name: 'History of “B”' })).toBeVisible()
+  })
+
+  it('says in the dialog that nobody knows whether a version is restored, and tries again', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { title: 'A', text: 'one' })
+    machine.give('a', { title: 'A', text: 'two' })
+    await renderMemoryView(parts)
+    await pick('A', 'History…')
+    const dialog = screen.getByTestId('memory-history')
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    machine.before = (method) => {
+      if (method === 'changeMemoryEntries')
+        throw NO_ANSWER()
+    }
+    await press('Restore', dialog)
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('mac-mini did not answer, so LeapMux does not know whether the change is saved.')
+    machine.before = undefined
+    await press('Retry', dialog)
+    const [first, second] = machine.requestsOf('changeMemoryEntries')
+    expect(second).toEqual(first)
+    expect(screen.queryByTestId('memory-history')).toBeNull()
+    expect(card('A')).toHaveTextContent('one')
   })
 
   it('offers a retry when the versions do not load', async () => {
@@ -835,6 +1443,33 @@ describe('the repositories', () => {
     lastToast()[1]!.run()
     await idle()
     expect(machine.repositoryGroups).toEqual([[REPO, 'git.example.com/acme-labs/payments-api']])
+  })
+
+  it('says in a toast how a link ended after the view closed', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('a', { level: levels.repository(REPO) })
+    machine.give('b', { level: levels.repository('b.example/x') })
+    const { unmount } = await renderMemoryView(parts, { level: `repository:${REPO}` })
+    fireEvent.click(screen.getByTestId('memory-level-more'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Same Repository As…' }))
+    await idle()
+    fireEvent.click(screen.getByTestId('memory-same-repository-choice-trigger'))
+    await idle()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'b.example/x' }))
+    const lost = deferred<void>()
+    machine.before = method => method === 'linkMemoryRepositories'
+      ? lost.promise
+      : undefined
+    await press('Link', screen.getByTestId('memory-same-repository'))
+    unmount()
+    lost.reject(NO_ANSWER())
+    await idle()
+    expect(lastWarning()).toMatchObject({ title: 'mac-mini did not answer, so LeapMux does not know whether the link is saved.', destination: { label: 'Retry' } })
+    machine.before = undefined
+    lastWarning().destination!.run()
+    await idle()
+    expect(machine.repositoryGroups).toEqual([[REPO, 'b.example/x']])
+    expect(lastToast()[0]).toBe('LeapMux saved the link.')
   })
 
   it('opens the launcher with the task for AGENTS.md, and not while the memory is off', async () => {
@@ -898,10 +1533,29 @@ describe('the states', () => {
     }
     await renderMemoryView(parts)
     expect(notice()).toBe('LeapMux could not load the memory from mac-mini. The machine did not answer within 10 seconds.Retry')
+    // Nobody read the memory yet, so the view does not say that it is empty.
+    expect(screen.queryByText('No entries yet')).toBeNull()
+    await openLevel('Deleted')
+    expect(screen.queryByText('Nothing is deleted')).toBeNull()
+    await openLevel('You')
     machine.before = undefined
     await press('Retry')
     expect(notice()).toBeUndefined()
     expect(cards()).toEqual(['A'])
+  })
+
+  it('says that a level is empty when it knows so from an earlier read', async () => {
+    const machine = memoryMachine('mac-mini')
+    const { push } = await renderMemoryView(parts)
+    machine.before = () => {
+      throw NO_ANSWER()
+    }
+    machine.position++
+    await push()
+    expect(notice()).toMatch(/^LeapMux could not load the memory from mac-mini\./)
+    expect(screen.getByText('No entries yet')).toBeVisible()
+    await openLevel('Deleted')
+    expect(screen.getByText('Nothing is deleted')).toBeVisible()
   })
 
   it('can only read while no machine is online', async () => {

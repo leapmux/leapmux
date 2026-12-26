@@ -429,7 +429,7 @@ func (b *Base) preparePromptBlocks(sessionID string, input agent.Input) (provide
 	classified := agent.ClassifyAttachments(input.Attachments)
 	content := input.Text
 	if b.hooks.MemoryBlock == nil {
-		content = providerkit.JoinMemory(input)
+		content = providerkit.JoinInertMemory(input, b.hooks.MemoryReferences)
 	}
 	native := classified
 	var plan providerkit.PDFInput

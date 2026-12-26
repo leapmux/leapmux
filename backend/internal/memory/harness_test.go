@@ -3,6 +3,7 @@ package memory
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,7 +70,7 @@ func (s *store) model() *Model {
 	}
 	return New(objects, Options{
 		Versions: func(objectID string) ([]Version, error) {
-			return append([]Version{s.present[objectID]}, s.history[objectID]...), nil
+			return s.versions(strings.TrimPrefix(objectID, seal.MemoryObjectPrefix)), nil
 		},
 		Workspace:      func(id string) WorkspaceState { return s.archived[id] },
 		WorkspaceTitle: func(id string) string { return s.titles[id] },
@@ -160,6 +161,16 @@ func (s *store) entry(id string, level Level, confirmed bool) {
 func (s *store) get(id string) Version { return s.present[seal.MemoryObjectPrefix+id] }
 
 func (s *store) changeID(id string) string { return s.get(id).ChangeID }
+
+// versions returns every version of an object, the newest first.
+func (s *store) versions(id string) []Version {
+	return append([]Version{s.get(id)}, s.history[seal.MemoryObjectPrefix+id]...)
+}
+
+func (s *store) firstChangeID(id string) string {
+	versions := s.versions(id)
+	return versions[len(versions)-1].ChangeID
+}
 
 func add(id string, level Level, title, text string) *leapmuxv1.MemoryEntryChange {
 	return &leapmuxv1.MemoryEntryChange{EntryId: id, Change: &leapmuxv1.MemoryEntryChange_Add{

@@ -86,7 +86,7 @@ export const DeleteRoleDialog: Component<{ role: MemoryRoleView, onClose: () => 
     catch (err) {
       if (isUnconfirmed(err)) {
         setPending(changeId)
-        showWarnToast(`${noAnswerText(store, 'the deletion')} Try again.`)
+        showWarnToast(`${noAnswerText(err, 'the deletion')} Try again.`)
       }
       else {
         setPending(undefined)

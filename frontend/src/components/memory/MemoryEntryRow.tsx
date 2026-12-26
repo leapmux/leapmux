@@ -1,4 +1,6 @@
 import type { Component } from 'solid-js'
+import type { MemoryDraft } from './MemoryEntryForm'
+import type { SaveOutcome } from './useMemorySave'
 import type { MemoryEntry, MemoryEntryView, MemoryFilePassage } from '~/generated/proto/leapmux/v1/memory_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import PenLine from 'lucide-solid/icons/pen-line'
@@ -26,7 +28,7 @@ import { MemoryEntryForm } from './MemoryEntryForm'
 import { MemoryText } from './MemoryText'
 import { editChange, isoTime, useMemoryView } from './memoryView'
 import { MoveTargets } from './MoveMenu'
-import { hasConflict, noAnswerText, readersText } from './useMemoryWriter'
+import { readersText } from './useMemoryWriter'
 
 /** The entry as text, for the clipboard. */
 export function entryAsText({ title, text }: Pick<MemoryEntry, 'title' | 'text'>): string {
@@ -47,23 +49,26 @@ export function passageText({ path, branch, defaultBranch, fileChanged }: Memory
 const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (props) => {
   // oxlint-disable-next-line solid/reactivity -- What the user saw at the start of the edit.
   const seen = props.entry
-  const [mine, setMine] = createSignal<{ title: string, text: string }>()
+  const [mine, setMine] = createSignal<MemoryDraft>()
   const view = useMemoryView()
   const { store, names } = view
   /** The entry as it is now, also a deleted one. */
   const present = createMemo<MemoryEntryView>(last =>
     [...store.entries(), ...store.deleted()].find(({ entryId }) => entryId === seen.entryId) ?? last, seen)
 
-  const save = async (against: MemoryEntryView, draft: { title: string, text: string }, changeId: string) => {
+  let readers: Promise<number> = Promise.resolve(0)
+  const save = async (against: MemoryEntryView, draft: MemoryDraft, changeId: string): Promise<SaveOutcome> => {
     const edit = editChange(seen.entryId, against.changeId, draft.title, draft.text)
-    const readers = store.runningReaders(new Set([seen.entryId]))
-    const results = await store.changeEntries(against.deleted
+    // At the same time, so a machine that answers late delays the toast only once.
+    readers = store.runningReaders(new Set([seen.entryId]))
+    const { conflict } = await store.changeEntries(against.deleted
       ? [{ entryId: seen.entryId, change: { case: 'restoreChangeId', value: '' } }, edit]
       : [edit], changeId)
-    if (hasConflict(results)) {
-      setMine(draft)
-      return
-    }
+    return conflict
+      ? 'conflict'
+      : 'saved'
+  }
+  const finish = async () => {
     props.onDone()
     const text = readersText(await readers)
     if (text)
@@ -88,8 +93,10 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
           text={seen.entry?.text ?? ''}
           maxBytes={MEMORY_LIMITS.entryTextMaxBytes}
           block={view.block()}
-          noAnswer={() => noAnswerText(store, 'the entry')}
+          what="the entry"
           onSave={(draft, changeId) => save(seen, draft, changeId)}
+          onSaved={() => void finish()}
+          onConflict={setMine}
           onCancel={props.onDone}
           onDirty={view.setDirty}
         />
@@ -105,9 +112,11 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
           hasTitle
           maxBytes={MEMORY_LIMITS.entryTextMaxBytes}
           block={view.block()}
-          noAnswer={() => noAnswerText(store, 'the entry')}
+          what="the entry"
           onKeepTheirs={props.onDone}
           onSaveMine={(next, changeId) => save(present(), next, changeId)}
+          onSaved={() => void finish()}
+          onConflict={setMine}
         />
       )}
     </Show>
@@ -177,7 +186,6 @@ export const MemoryEntryRow: Component<MemoryEntryRowProps> = (props) => {
     </Show>
   )
 
-  const undo = () => void writer.write([{ entryId: props.entry.entryId, expectedChangeId: props.entry.changeId, change: { case: 'undo', value: {} } }], { countReaders: true })
   const copy = async () => {
     if (await copyTextToClipboard(entryAsText(entry())))
       showInfoToast('Copied the entry.')
@@ -208,7 +216,7 @@ export const MemoryEntryRow: Component<MemoryEntryRowProps> = (props) => {
         <div class={styles.cardActions}>
           <Show when={isNew()}>
             <Tooltip text={view.block()}>
-              <button type="button" class="outline small" disabled={writer.busy() || Boolean(view.block())} onClick={undo}>Undo</button>
+              <button type="button" class="outline small" disabled={writer.busy() || Boolean(view.block())} onClick={() => void writer.undoLatest(props.entry, { countReaders: true })}>Undo</button>
             </Tooltip>
           </Show>
           <Show when={!props.entry.waiting}>

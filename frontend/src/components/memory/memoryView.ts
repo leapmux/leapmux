@@ -2,7 +2,7 @@ import type { LevelKey } from './levelKeys'
 import type { EntryChange, MemoryStore } from '~/stores/memory.store'
 import { create } from '@bufbuild/protobuf'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
-import { createMemo, createSignal, useContext } from 'solid-js'
+import { createMemo, createSignal, onCleanup, useContext } from 'solid-js'
 import { MemoryTextEditSchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
 import { createStableContext } from '~/lib/createStableContext'
@@ -29,14 +29,27 @@ export function createMemoryView(store: MemoryStore) {
   const [dirty, setDirty] = createSignal(false)
   /** What waits until the user decides about the text of the open form. */
   const [leaving, setLeaving] = createSignal<() => void>()
+  let saving = false
+  /** What the user did elsewhere while a save of the open form runs. */
+  let afterSave: (() => void) | undefined
+  onCleanup(() => {
+    afterSave = undefined
+  })
 
   const closeForm = () => {
     setEditing(undefined)
     setDirty(false)
   }
 
-  /** Run `then`, which closes the open form. With a text that is not saved, ask the user first. */
+  /**
+   * Run `then`, which closes the open form. With a text that is not saved, ask the user first. During a save, wait for its
+   * end: a saved text needs no question, and the form must still be there for a refusal.
+   */
   const leaveForm = (then: () => void): boolean => {
+    if (saving) {
+      afterSave = then
+      return false
+    }
     if (dirty()) {
       setLeaving(() => then)
       return false
@@ -55,6 +68,15 @@ export function createMemoryView(store: MemoryStore) {
     openForm: (form: string) => leaveForm(() => setEditing(form)),
     closeForm,
     setDirty,
+    /** A save of the open form starts, or it is over. */
+    setSaving: (now: boolean): void => {
+      saving = now
+      const then = afterSave
+      if (now || !then)
+        return
+      afterSave = undefined
+      leaveForm(then)
+    },
     leaveForm,
     leaving,
     /** The user keeps the text, or drops it and leaves. */

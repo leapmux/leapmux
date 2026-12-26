@@ -558,6 +558,26 @@ func TestControlAnswerResultOf(t *testing.T) {
 		assert.False(t, e.Retryable(), "the same answer to the same handle cannot succeed")
 	}
 
+	// The Worker keeps the first answer, so this command decided nothing.
+	for state, token := range map[leapmuxv1.ControlResponseState]string{
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED: "completed",
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED: "delivered",
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING:   "pending",
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN: "uncertain",
+	} {
+		// With an error text, the Worker can also mean that it does not know whose answer counts.
+		for errText, want := range map[string]string{
+			"":                    "request c1 already has another answer (" + token + "), so the agent does not get this one",
+			"storage unavailable": "request c1 can have another answer (" + token + "), and the Worker cannot confirm this one: storage unavailable",
+		} {
+			_, err = controlAnswerResultOf("ag-1", "c1", &leapmuxv1.AnswerControlResponse{State: state, AnsweredBefore: true, Error: errText})
+			e := cli.FromError(err)
+			assert.Equal(t, cli.CodeConflict, e.Code, token)
+			assert.Equal(t, want, e.Message)
+			assert.False(t, e.Retryable())
+		}
+	}
+
 	_, err = controlAnswerResultOf("ag-1", "c1", &leapmuxv1.AnswerControlResponse{State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, Error: "the agent's process ended"})
 	e := cli.FromError(err)
 	assert.Equal(t, cli.CodeUnavailable, e.Code, "an answer that was not sent can be sent again")
@@ -724,15 +744,19 @@ func TestAgentApproveOverIPC_PermissionsRefusesBeforeTheApproval(t *testing.T) {
 
 func TestAgentApproveOverIPC_PermissionsKeepsThePresetWhenTheApprovalFails(t *testing.T) {
 	id := fullTestID("ag-2")
-	w := approvalWorker(t, id, permissionPrompt())
-	w.answerResponse = &leapmuxv1.AnswerControlResponse{State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED}
-	runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeConflict)
-	assert.Len(t, w.recordedAnswers(), 1)
-	assert.Empty(t, w.settings, "another client answered, so nobody approved with Bypass")
+	for name, response := range map[string]*leapmuxv1.AnswerControlResponse{
+		"the agent withdrew the request": {State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED},
+		"another client answered it":     {State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, AnsweredBefore: true},
+	} {
+		w := approvalWorker(t, id, permissionPrompt())
+		w.answerResponse = response
+		runControl(t, "agent", "approve", id, "claim-1", "--permissions", "bypass").requireFailure(t, cli.CodeConflict)
+		assert.Len(t, w.recordedAnswers(), 1, name)
+		assert.Empty(t, w.settings, "%s, so nobody approved with Bypass", name)
+	}
 }
 
-// The Worker answers "pending" also while the answer of another client is on its way, and that
-// answer can be a refusal.
+// A pending answer can still fail, and then the agent never gets the approval.
 func TestAgentApproveOverIPC_PermissionsKeepsThePresetWithoutAConfirmedApproval(t *testing.T) {
 	id := fullTestID("ag-2")
 	w := approvalWorker(t, id, permissionPrompt())

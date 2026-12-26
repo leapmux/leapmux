@@ -331,6 +331,11 @@ func (m *memoryCall) importItems(origin *leapmuxv1.MemoryImportOrigin, items []*
 	if err != nil {
 		return nil, err
 	}
+	for _, one := range chosen {
+		if err := m.checkTarget(one.level); err != nil { // The source can suggest the level.
+			return nil, err
+		}
+	}
 	if choice.dryRun {
 		listed := memoryImportItems{Items: []memoryImportItem{}}
 		for _, one := range chosen {

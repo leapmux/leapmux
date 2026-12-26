@@ -3,7 +3,7 @@ title: "Memoria compartida y roles"
 description: "Dé una misma memoria a los agentes de todos los proveedores: guarde datos, decida qué pueden añadir los agentes, asigne roles e importe las notas que ya tiene."
 type: docs
 weight: 5
-source_blob: 235435d34988acf41f55648d196cbd0a75d7a4e2
+source_blob: df5b25b065d402a5876950c7833114af622b6652
 ---
 
 La memoria compartida contiene datos e instrucciones que leen todos los agentes en LeapMux, sea cual sea su proveedor. Esta página muestra cómo activarla, cómo trabajar con sus entradas y dónde las guarda LeapMux.
@@ -70,7 +70,7 @@ La pregunta aparece en la [lista de pestañas que requieren su atención](/docs/
 
 - **Allow** guarda la entrada y la confirma.
 - **Allow for This Workspace Only** (permitir solo para este espacio de trabajo), en el menú situado junto a **Allow**, guarda el texto como una entrada de este espacio de trabajo. Si el agente quería modificar una entrada existente, esta se mantiene sin cambios para todos los agentes que no están en este espacio de trabajo. Un mensaje le indica que la entrada anterior se conserva, y el botón **Undo** de ese mensaje elimina la nueva.
-- **Edit Before Allowing…** (editar antes de permitir), en el mismo menú, le permite cambiar antes el texto o el ámbito.
+- **Edit Before Allowing…** (editar antes de permitir), en el mismo menú, le permite cambiar antes el texto. Para guardar la entrada en otro ámbito, responda con el comando `leapmux memory approve <change> --level <level>` en lugar de usar el menú. El comando `leapmux memory requests` enumera los cambios que esperan su respuesta.
 - **Deny** no guarda nada. Para explicar el motivo al agente, haga clic en la propia pregunta y escríbalo en el cuadro de diálogo.
 
 ## Asignar un rol a un agente {#give-an-agent-a-role}
@@ -83,7 +83,7 @@ Un rol describe el trabajo de un agente, como “Reviewer” (revisor), y usted 
 
 El lanzador selecciona las opciones que define el rol. Para asignar otro rol a un agente en ejecución, haga clic con el botón derecho en su pestaña y seleccione **Role**. El agente recibe las instrucciones nuevas con el siguiente mensaje que le llega, pero conserva su programa y su modelo.
 
-Un rol funciona incluso cuando la memoria compartida está desactivada. En ese caso, los agentes con ese rol reciben las instrucciones, pero no las entradas.
+Un rol funciona incluso cuando la memoria compartida está desactivada. En ese caso, los agentes con ese rol reciben las instrucciones, pero no las entradas. Además, cualquier agente puede seguir leyendo con un comando todos los roles y sus instrucciones, pero nada más de la memoria.
 
 Un agente nuevo también puede [iniciarse sin la memoria del espacio de trabajo](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab), para que dé una opinión independiente.
 
@@ -127,7 +127,7 @@ LeapMux elimina una entrada cuando la rama predeterminada contiene el texto de e
 Cada una de sus máquinas guarda la memoria compartida completa y los títulos de todos sus espacios de trabajo, como texto legible, en el archivo `worker.db` de su Worker. El Hub se limita a transmitir los cambios de una máquina a las demás, cifrados de modo que no puede leerlos. La página [Modelo de confianza](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) indica qué protección ofrece esto.
 
 - **Al menos una máquina debe estar en línea.** De lo contrario, la aplicación muestra los últimos títulos y entradas que conoce, y usted no puede modificarlos.
-- **Una máquina nueva** obtiene su copia de otra que esté en línea. Hasta entonces, lo único que puede hacer es guardar entradas nuevas.
+- **Una máquina nueva** obtiene su copia de otra que esté en línea. Hasta entonces, puede guardar solo entradas nuevas y los títulos de los espacios de trabajo nuevos. Si sus otras máquinas ya no existen, [elimínelas](/docs/machines/workers/#remove-a-machine). A partir de ese momento, la máquina nueva continúa con lo que ya tiene.
 - **Una máquina que estuvo sin conexión** recibe los cambios cuando vuelve a conectarse. Si estuvo sin conexión más de {{< duration account-store-retention >}}, recibe una copia completa.
 - **Una máquina que usted elimina** conserva su copia en el disco y no recibe más cambios. Si era su única máquina, usted pierde la memoria y los títulos, a menos que [vuelva a registrar la misma máquina](/docs/self-hosting/managing-workers/#remove-a-worker).
 
@@ -143,7 +143,7 @@ Una segunda máquina es una copia de seguridad de todo. Si tiene una sola, haga 
 ## Limitaciones de algunos agentes {#limits-of-single-agents}
 
 - **Command Code** recibe la memoria, pero puede guardar una entrada solo con **Bypass permissions**. En su otro modo, rechaza todos los comandos que necesitan un permiso.
-- **Codex y Muse Code** deben ejecutar `leapmux` fuera de su sandbox mientras este tiene la red desactivada. Le piden permiso para hacerlo.
+- **Codex y Muse Code** deben ejecutar `leapmux` fuera de su sandbox mientras este tiene la red desactivada, así que piden permiso para hacerlo. El propio LeapMux [permite los comandos `leapmux memory` simples](/docs/agents/permissions/#answer-an-approval-prompt), excepto en una máquina Windows. Usted ve todas las demás solicitudes.
 - **Los subagentes de un programa** no reciben la memoria automáticamente, excepto en Codex, Antigravity CLI y DeepSeek Harness. Pueden leerla con `leapmux memory list`.
 
 ## Usar la línea de comandos {#use-the-command-line}
@@ -165,7 +165,7 @@ LeapMux identifica un repositorio por su repositorio remoto. Cuando usted cambia
 
 ### Una entrada muestra “Not sent yet” (todavía sin enviar) {#an-entry-shows-not-sent-yet}
 
-Esta máquina no puede conectarse al Hub, así que ninguna otra máquina ni ningún agente tiene todavía la entrada. LeapMux la envía cuando se restablece la conexión.
+Esta máquina no puede conectarse al Hub, o todavía espera que otra máquina le envíe la copia de la memoria. Por eso, ninguna otra máquina ni ningún agente tiene todavía la entrada. LeapMux envía la entrada cuando se restablece la conexión o cuando llega la copia.
 
 ## Páginas relacionadas {#related}
 

@@ -923,6 +923,17 @@ describe('NeedsAttentionSection answers', () => {
       expect(toast.showWarnToast).not.toHaveBeenCalled()
     })
 
+    it('keeps the permissions when somebody else answered', async () => {
+      const asked = request('a')
+      const queue = renderQueue([asked], () => both)
+      queue.answer.mockResolvedValueOnce('answered-before')
+      choose('a', 'Allow and Use Bypass Permissions')
+      await settle()
+      expect(queue.answer).toHaveBeenCalledExactlyOnceWith(asked, ALLOW)
+      expect(apply).not.toHaveBeenCalled()
+      expect(toast.showWarnToast).not.toHaveBeenCalled()
+    })
+
     it('changes no permissions with Allow, Deny, or a refused approval', async () => {
       const queue = renderQueue([request('a'), request('b'), request('c')], () => both)
       queue.answer.mockRejectedValueOnce(new Error('the Worker is offline'))

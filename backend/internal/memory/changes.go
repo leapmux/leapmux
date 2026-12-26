@@ -149,6 +149,9 @@ type draft struct {
 	next    *leapmuxv1.MemoryEntry
 	level   Level
 	deleted bool
+	// touchesConfirmed: a change other than set_passage worked on a confirmed text. The result can
+	// look the same, and the mark "confirmed" is then gone.
+	touchesConfirmed bool
 
 	changes []*leapmuxv1.MemoryEntryChange
 	results []int
@@ -192,6 +195,9 @@ func (m *Model) change(d *draft, actor Actor, change *leapmuxv1.MemoryEntryChang
 	expected, err := m.expected(d, change)
 	if err != nil {
 		return err
+	}
+	if d.next.GetConfirmed() && change.GetSetPassage() == nil {
+		d.touchesConfirmed = true
 	}
 	switch c := change.GetChange().(type) {
 	case *leapmuxv1.MemoryEntryChange_Add:
@@ -528,15 +534,12 @@ func (m *Model) asks(d *draft, actor Actor, reason string) bool {
 	if actor.Agent == nil || m.Mode() == leapmuxv1.MemoryMode_MEMORY_MODE_BYPASS {
 		return false
 	}
-	if reason != "" {
+	// The user has a say in what the user approved, and in what every agent reads.
+	if reason != "" || d.touchesConfirmed {
 		return true
 	}
 	content := !d.deleted && (d.arrives() || !sameText(d.next, d.present.Entry()))
-	if !content && d.deleted == d.present.Object.GetDeleted() {
-		return false // Only the passage changes.
-	}
-	// The user has a say in what every agent reads, and in what the user approved.
-	return d.present.Entry().GetConfirmed() || (content && (d.level.Kind == LevelUser || d.level.Kind == LevelRole))
+	return content && (d.level.Kind == LevelUser || d.level.Kind == LevelRole)
 }
 
 // object returns the entry as it goes into the account store.

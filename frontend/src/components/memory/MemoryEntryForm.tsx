@@ -1,18 +1,17 @@
 import type { Component } from 'solid-js'
+import type { SaveOutcome } from './useMemorySave'
 import { createSignal, createUniqueId, onMount, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
-import { formatErrorMessage } from '~/lib/errors'
-import { generateId } from '~/lib/sync/id'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
-import { isUnconfirmed } from '~/stores/memory.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './memory.css'
 import { MemoryTextEditor } from './MemoryTextEditor'
 import { NoticeBox } from './NoticeBox'
+import { useMemorySave } from './useMemorySave'
 
 export interface MemoryDraft {
   title: string
@@ -28,10 +27,14 @@ export interface MemoryEntryFormProps {
   'maxBytes': number
   /** Why nobody can save now. The user can still write. */
   'block': string | undefined
-  /** Says what a missing answer means for this text. */
-  'noAnswer': () => string
-  /** Save the draft. It does not run for a draft without a change, which closes the form. A repeated call with the same change ID saves nothing twice. It rejects when the draft is not saved. */
-  'onSave': (draft: MemoryDraft, changeId: string) => Promise<void>
+  /** The thing that the user saves, such as "the entry". It stands in the text about a missing answer. */
+  'what': string
+  /** Save the draft, as `send` of `SaveSteps`. It does not run for a draft without a change, which closes the form. */
+  'onSave': (draft: MemoryDraft, changeId: string) => Promise<SaveOutcome>
+  /** The draft is saved, so the form closes. */
+  'onSaved': () => void
+  /** Somebody changed the text meanwhile, so the draft is not saved. */
+  'onConflict'?: (draft: MemoryDraft) => void
   'onCancel': () => void
   /** Whether the form has a text that closing it would lose. */
   'onDirty': (dirty: boolean) => void
@@ -44,10 +47,7 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
   const hasTitle = () => props.title !== undefined
   // oxlint-disable-next-line solid/reactivity -- The form keeps the text of the user when the entry changes.
   const [draft, setDraft] = createSignal<MemoryDraft>({ title: props.title ?? '', text: props.text })
-  const [busy, setBusy] = createSignal(false)
-  const [refusal, setRefusal] = createSignal<string>()
-  /** The change that nobody confirmed. The fields are read-only then, because a retry sends the same text. */
-  const [pending, setPending] = createSignal<string>()
+  const { busy, refusal, pending, run, forget } = useMemorySave(() => props.what)
   let titleField: HTMLInputElement | undefined
   let focusText: (() => void) | undefined
   let form!: HTMLDivElement
@@ -63,35 +63,23 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
   const isChanged = () => draft().title !== start.title || draft().text !== start.text
   const edit = (patch: Partial<MemoryDraft>) => {
     setDraft({ ...draft(), ...patch })
-    setRefusal(undefined)
+    forget()
     props.onDirty(isChanged())
   }
 
-  const save = async () => {
+  const save = () => {
     if (!canSave())
       return
     if (!isChanged()) {
       props.onCancel()
       return
     }
-    const changeId = pending() ?? generateId()
-    setBusy(true)
-    setRefusal(undefined)
-    try {
-      await props.onSave({ title: draft().title.trim(), text: draft().text }, changeId)
-    }
-    catch (err) {
-      if (isUnconfirmed(err)) {
-        setPending(changeId)
-      }
-      else {
-        setPending(undefined)
-        setRefusal(formatErrorMessage(err))
-      }
-    }
-    finally {
-      setBusy(false)
-    }
+    const next = { title: draft().title.trim(), text: draft().text }
+    void run({
+      send: changeId => props.onSave(next, changeId),
+      saved: () => props.onSaved(),
+      conflict: () => props.onConflict?.(next),
+    })
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -102,11 +90,12 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
       // The dialog closes with this key otherwise.
       e.preventDefault()
       e.stopPropagation()
-      props.onCancel()
+      if (!busy())
+        props.onCancel()
     }
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
-      void save()
+      save()
     }
     else if (e.key === 'Enter' && e.target === titleField) {
       e.preventDefault()
@@ -148,23 +137,25 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
         autoFocus={props.title !== ''}
         focusRef={(focus) => { focusText = focus }}
         onChange={text => edit({ text })}
-        onSave={() => void save()}
+        onSave={save}
       />
       <Show when={refusal()}>
         {text => <NoticeBox warning>{text()}</NoticeBox>}
       </Show>
-      <Show when={pending() !== undefined}>
-        <NoticeBox
-          warning
-          actions={<button type="button" class="outline small" disabled={busy() || Boolean(props.block)} onClick={() => void save()}>Retry</button>}
-        >
-          {`${props.noAnswer()} Your text is still here.`}
-        </NoticeBox>
+      <Show when={pending()}>
+        {missing => (
+          <NoticeBox
+            warning
+            actions={<button type="button" class="outline small" disabled={busy() || Boolean(props.block)} onClick={save}>Retry</button>}
+          >
+            {`${missing().text} Your text is still here.`}
+          </NoticeBox>
+        )}
       </Show>
       <div class={actionsFooter}>
         <button type="button" class="outline" disabled={busy()} onClick={() => props.onCancel()}>Cancel</button>
         <Tooltip text={props.block}>
-          <button type="button" disabled={!canSave() || pending() !== undefined} onClick={() => void save()}>
+          <button type="button" disabled={!canSave() || pending() !== undefined} onClick={save}>
             <Show when={busy()}><Spinner /></Show>
             Save
           </button>

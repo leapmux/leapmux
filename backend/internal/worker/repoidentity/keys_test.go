@@ -72,6 +72,16 @@ func TestWithoutCredentials(t *testing.T) {
 		"https://user:secret@example.com":             "https://example.com",
 		"https://user:secret@example.com?x=@":         "https://example.com?x=@",
 		"ssh://git@github.com/acme/api":               "ssh://git@github.com/acme/api",
+		"ssh://git:secret@example.com:2222/acme/api":  "ssh://git@example.com:2222/acme/api",
+		"ssh://git:a:b@c@example.com/acme/api":        "ssh://git@example.com/acme/api",
+		"ssh://:secret@example.com/acme/api":          "ssh://example.com/acme/api",
+		"ssh://example.com/acme/a:b@c":                "ssh://example.com/acme/a:b@c",
+		"ftp://user:secret@example.com/acme/api":      "ftp://user@example.com/acme/api",
+		"gcrypt::https://user:secret@example.com/api": "gcrypt::https://example.com/api",
+		"gcrypt::ssh://git:secret@example.com/api":    "gcrypt::ssh://git@example.com/api",
+		"gcrypt::git@example.com:acme/api":            "gcrypt::git@example.com:acme/api",
+		"a::b::https://user:secret@example.com/api":   "a::b::https://example.com/api",
+		"file:///srv/git/a:b@c":                       "file:///srv/git/a:b@c",
 		"git@github.com:acme/api":                     "git@github.com:acme/api",
 		"/srv/git/a@b.git":                            "/srv/git/a@b.git",
 		"":                                            "",
@@ -80,7 +90,8 @@ func TestWithoutCredentials(t *testing.T) {
 	}
 }
 
-// gitSource reads from real repositories, as gitutil does.
+// gitSource reads from real repositories, as gitutil does. Git finds the Git directory of a place by
+// itself, because no test uses a bare repository with a configuration that forbids it.
 func gitSource(t *testing.T) Source {
 	t.Helper()
 	output := func(ctx context.Context, folder string, args ...string) (string, error) {
@@ -88,7 +99,8 @@ func gitSource(t *testing.T) Source {
 		return strings.TrimSpace(string(out)), err
 	}
 	return Source{
-		Remotes: func(ctx context.Context, folder string) ([]Remote, error) {
+		Remotes: func(ctx context.Context, place Place) ([]Remote, error) {
+			folder := place.Path
 			names, err := output(ctx, folder, "remote")
 			if err != nil {
 				return nil, ErrNoRepository
@@ -104,9 +116,10 @@ func gitSource(t *testing.T) Source {
 			}
 			return remotes, nil
 		},
-		CommonGitDir: func(ctx context.Context, folder string) (string, error) {
-			return output(ctx, folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		CommonGitDir: func(ctx context.Context, place Place) (string, error) {
+			return output(ctx, place.Path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		},
+		FindGitDir: func(_ context.Context, path string) (string, error) { return FindGitDir(path) },
 	}
 }
 
@@ -148,17 +161,28 @@ func TestKeys_GitFails(t *testing.T) {
 	works := gitSource(t)
 	failure := errors.New("bad config line 1")
 	for name, src := range map[string]Source{
-		"it reads no remote": {CommonGitDir: works.CommonGitDir, Remotes: func(context.Context, string) ([]Remote, error) { return nil, failure }},
+		"it reads no remote": {CommonGitDir: works.CommonGitDir, Remotes: func(context.Context, Place) ([]Remote, error) { return nil, failure }},
 		"it finds no Git directory": {
-			Remotes:      func(context.Context, string) ([]Remote, error) { return nil, nil },
-			CommonGitDir: func(context.Context, string) (string, error) { return "", failure },
+			Remotes:      func(context.Context, Place) ([]Remote, error) { return nil, nil },
+			CommonGitDir: func(context.Context, Place) (string, error) { return "", failure },
 		},
-		"it reads no remote of the source": {CommonGitDir: works.CommonGitDir, Remotes: func(_ context.Context, dir string) ([]Remote, error) {
-			if dir == folder {
+		"it reads no remote of the source": {
+			CommonGitDir: works.CommonGitDir,
+			FindGitDir:   func(_ context.Context, path string) (string, error) { return path, nil },
+			Remotes: func(_ context.Context, place Place) ([]Remote, error) {
+				if place.Path == folder {
+					return []Remote{{Name: "origin", URL: "/srv/git/api.git"}}, nil
+				}
+				return nil, failure
+			},
+		},
+		"it cannot look at the source": {
+			CommonGitDir: works.CommonGitDir,
+			FindGitDir:   func(context.Context, string) (string, error) { return "", failure },
+			Remotes: func(context.Context, Place) ([]Remote, error) {
 				return []Remote{{Name: "origin", URL: "/srv/git/api.git"}}, nil
-			}
-			return nil, failure
-		}},
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -204,6 +228,28 @@ func TestKeys_Remotes(t *testing.T) {
 		})
 	}
 	assert.Empty(t, keysOf(t, gitSource(t), t.TempDir()), "outside of a repository")
+}
+
+// Each status of each checkout reads the main key, so a usual remote must not cost a second Git command.
+func TestMainKey_AsksGitOnceForAUsualRemote(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	src := Source{
+		Remotes: func(context.Context, Place) ([]Remote, error) {
+			calls = append(calls, "remotes")
+			return []Remote{{Name: "origin", URL: "https://github.com/acme/api"}}, nil
+		},
+		CommonGitDir: func(context.Context, Place) (string, error) {
+			calls = append(calls, "common dir")
+			return "", nil
+		},
+		FindGitDir: func(context.Context, string) (string, error) {
+			calls = append(calls, "find")
+			return "", nil
+		},
+	}
+	assert.Equal(t, "github.com/acme/api", mainKeyOf(t, src, "/src/api"))
+	assert.Equal(t, []string{"remotes"}, calls)
 }
 
 func TestEnsureKey_ALocalID(t *testing.T) {

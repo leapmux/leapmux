@@ -164,7 +164,10 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		var in leapmuxv1.EnqueueAgentInputRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.mu.Lock()
-		w.queue = &leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{{Id: in.GetInputId(), State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}}}
+		w.queue = &leapmuxv1.AgentInputQueueSnapshot{
+			ActiveTurn: w.queue.GetActiveTurn(),
+			Items:      []*leapmuxv1.QueuedAgentInput{{Id: in.GetInputId(), State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}},
+		}
 		snapshot := proto.Clone(w.queue).(*leapmuxv1.AgentInputQueueSnapshot)
 		w.mu.Unlock()
 		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{Snapshot: snapshot})
@@ -667,6 +670,33 @@ func TestAgentSendWaitOverIPC_PrintsEveryReplyWithAll(t *testing.T) {
 	o := finishLiveRun(t, ctx, run)
 	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
 	assert.Equal(t, "Let me check.\n\nAll 12 tests pass.\n", o.Stdout, "the text form prints the replies alone")
+}
+
+// With --wait, the command prints the reply itself, so it does not say why the message waits.
+func TestAgentSendWaitOverIPC_PrintsNoHintWhileTheMessageWaits(t *testing.T) {
+	id := fullTestID("ag-2")
+	start := func() *activityWorker {
+		w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+		w.queue.ActiveTurn = true
+		startAgentWorker(t, id, w)
+		return w
+	}
+	start()
+	assert.Contains(t, runControlText(t, "agent", "send", id, "Run the tests").Stderr, "Queued. The agent is working and reads this after its turn.",
+		"without --wait, the message of this test has a hint")
+
+	w := start()
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", id, "Run the tests", "--wait")
+	in := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+	w.deliver(in.GetInputId(), false, replyRow(0, "All 12 tests pass."))
+	w.setState(id, idle)
+
+	o := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
+	assert.Equal(t, "All 12 tests pass.\n", o.Stdout)
+	assert.NotContains(t, o.Stderr, "Queued")
 }
 
 func TestAgentSendWaitOverIPC_RefusesAnAgentThatWaitsForTheUser(t *testing.T) {

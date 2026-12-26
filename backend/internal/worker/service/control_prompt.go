@@ -160,7 +160,11 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 		if readErr != nil {
 			return nil, readErr
 		}
-		return &leapmuxv1.AnswerControlResponse{State: state}, nil
+		answeredBefore, readErr := svc.answeredBefore(dbAgent, r, "")
+		if readErr != nil {
+			return nil, readErr
+		}
+		return &leapmuxv1.AnswerControlResponse{State: state, AnsweredBefore: answeredBefore}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -171,22 +175,22 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 	}); answerErr == nil {
 		opErr := svc.resumeControlResponseFinalization(bgCtx(), existing)
 		state, errText := svc.reportControlResponseState(dbAgent, r.GetRequestId(), r.GetClaimToken(), opErr)
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText, AnsweredBefore: !svc.isStoredAnswer(dbAgent, existing, r)}, nil
 	} else if !errors.Is(answerErr, sql.ErrNoRows) {
 		return nil, answerErr
 	}
 	row, found, err := svc.Output.LookupControlRequest(bgCtx(), dbAgent.ID, r.GetRequestId())
 	if err != nil {
 		state, stateErr := controlResponseState(bgCtx(), svc.Output, dbAgent.ID, r.GetRequestId(), r.GetClaimToken())
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errors.Join(err, stateErr).Error()}, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errors.Join(err, stateErr).Error()), nil
 	}
 	if !found || row.ClaimToken != r.GetClaimToken() {
 		state, stateErr := controlResponseState(bgCtx(), svc.Output, dbAgent.ID, r.GetRequestId(), r.GetClaimToken())
-		response := &leapmuxv1.AnswerControlResponse{State: state}
+		errText := ""
 		if stateErr != nil {
-			response.Error = stateErr.Error()
+			errText = stateErr.Error()
 		}
-		return response, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errText), nil
 	}
 	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
 	// A payload that is no JSON object states its fault, which is the refusal.
@@ -197,7 +201,7 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 	meta := storedControlRequestMetadata(row)
 	if refusal := storedControlRequestRefusal(plugin, dbAgent.ID, meta); refusal != nil {
 		state, errText := svc.reportControlResponseState(dbAgent, row.RequestID, row.ClaimToken, refusal)
-		return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+		return svc.controlAnswerResponse(dbAgent, r, "", state, errText), nil
 	}
 	reqInput := controlRequestInput(svc.Queries, plugin, dbAgent.ID, row.controlRequest())
 	prompt := agent.ReadControlPrompt(plugin, reqInput)
@@ -205,22 +209,37 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 		// The provider does not recognize the request (agent.UnrecognizedControlPrompt).
 		return nil, unanswerableControlRequest()
 	}
+	chosen, err := chooseWorkerAnswer(plugin, meta, reqInput, prompt, r)
+	if err != nil {
+		return nil, err
+	}
+	chosen.deliveryID, chosen.observedRequest, chosen.byLeapMux = id.Generate(), &meta, byLeapMux
+	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
+	if err != nil {
+		return nil, err
+	}
+	return svc.controlAnswerResponse(dbAgent, r, chosen.deliveryID, state, errText), nil
+}
+
+// chooseWorkerAnswer builds the answer that the call r gives to the request of meta.
+func chooseWorkerAnswer(plugin agent.Provider, meta controlResponseRequestMetadata, request agent.ControlRequestInput, prompt *leapmuxv1.ControlPrompt, r *leapmuxv1.AnswerControlRequest) (workerAnswer, error) {
 	input := agent.ControlAnswerInput{
-		Request:   reqInput,
-		RequestID: row.RequestID,
+		Request:   request,
+		RequestID: meta.RequestID,
 		Prompt:    prompt,
 		Decision:  r.GetDecision(),
 	}
-	chosen := workerAnswer{claimToken: r.GetClaimToken(), observedRequest: &meta, originClientID: r.GetClientId(), byLeapMux: byLeapMux}
+	chosen := workerAnswer{claimToken: r.GetClaimToken(), originClientID: r.GetClientId()}
 	var answer agent.ControlAnswer
-	if native != nil {
+	var err error
+	if native := r.GetNativeResponse(); native != nil {
 		answer, input.Decision, err = matchNativePermissionAnswer(plugin, input, native.GetContent())
 		chosen.nativeContent = native.GetContent()
 	} else {
 		answer, err = plugin.AnswerControlRequest(input)
 	}
 	if err != nil {
-		return nil, err
+		return workerAnswer{}, err
 	}
 	if answer.FollowUp != "" {
 		chosen.followUp = agent.FeedbackFollowUp(answer.FollowUp)
@@ -228,17 +247,13 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 	chosen.planApproval = answer.PlanApproval
 	if controlprompt.AsksSecret(prompt) {
 		if err := redactWorkerAnswer(plugin, meta, input, answer, &chosen); err != nil {
-			return nil, err
+			return workerAnswer{}, err
 		}
 	} else {
 		chosen.content = answer.Content
 		chosen.decision = deliveredControlDecision(plugin, meta, input, answer)
 	}
-	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
-	if err != nil {
-		return nil, err
-	}
-	return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+	return chosen, nil
 }
 
 var errControlGroupConflict = errors.New("one or more questions are no longer pending")
@@ -250,6 +265,35 @@ type preparedGroupAnswer struct {
 	plan           controlResponsePlan
 	submitted      []byte
 	storedDecision []byte
+}
+
+// completedControlGroup returns the response for a group whose items all have a completed answer under
+// one shared input, and nil for every other group. The caller can repeat its own call, or somebody
+// else can have answered the group before.
+func (svc *Service) completedControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerControlGroupRequest) (*leapmuxv1.AnswerControlGroupResponse, error) {
+	sharedInput, answeredBefore := "", false
+	for _, item := range r.GetItems() {
+		existing, err := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
+			AgentID: dbAgent.ID, RequestID: item.GetRequestId(), ClaimToken: item.GetClaimToken(),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if existing.State != storedStateCompleted || existing.InputID == "" || sharedInput != "" && sharedInput != existing.InputID {
+			return nil, nil
+		}
+		sharedInput = existing.InputID
+		answeredBefore = answeredBefore || !svc.isStoredAnswer(dbAgent, existing, &leapmuxv1.AnswerControlRequest{
+			RequestId: item.GetRequestId(), ClaimToken: item.GetClaimToken(), Decision: item.GetDecision(), ClientId: r.GetClientId(),
+		})
+	}
+	return &leapmuxv1.AnswerControlGroupResponse{
+		State:          leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+		AnsweredBefore: answeredBefore,
+	}, nil
 }
 
 // answerControlGroup answers one or more pending non-blocking question
@@ -275,7 +319,7 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 		if err != nil {
 			return nil, err
 		}
-		return &leapmuxv1.AnswerControlGroupResponse{State: resp.GetState(), Error: resp.GetError()}, nil
+		return &leapmuxv1.AnswerControlGroupResponse{State: resp.GetState(), Error: resp.GetError(), AnsweredBefore: resp.GetAnsweredBefore()}, nil
 	}
 
 	seenRequestIDs := make(map[string]struct{}, len(items))
@@ -298,6 +342,9 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 
 	finish, err := svc.admitAgentMutation(bgCtx(), dbAgent)
 	if errors.Is(err, errAgentPublicationClosed) {
+		if completed, readErr := svc.completedControlGroup(dbAgent, r); completed != nil || readErr != nil {
+			return completed, readErr
+		}
 		return &leapmuxv1.AnswerControlGroupResponse{
 			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED,
 			Error: errRetiredControlFollowUp.Error(),
@@ -308,35 +355,8 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 	}
 	defer finish()
 
-	// Check for an idempotent retry where every item already completed under one shared input.
-	allCompleted := true
-	sharedExistingInput := ""
-	for _, item := range items {
-		existing, answerErr := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
-			AgentID: dbAgent.ID, RequestID: item.GetRequestId(), ClaimToken: item.GetClaimToken(),
-		})
-		if errors.Is(answerErr, sql.ErrNoRows) {
-			allCompleted = false
-			break
-		}
-		if answerErr != nil {
-			return nil, answerErr
-		}
-		if existing.State != storedStateCompleted || existing.InputID == "" {
-			allCompleted = false
-			break
-		}
-		if sharedExistingInput == "" {
-			sharedExistingInput = existing.InputID
-		} else if sharedExistingInput != existing.InputID {
-			allCompleted = false
-			break
-		}
-	}
-	if allCompleted {
-		return &leapmuxv1.AnswerControlGroupResponse{
-			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
-		}, nil
+	if completed, err := svc.completedControlGroup(dbAgent, r); completed != nil || err != nil {
+		return completed, err
 	}
 
 	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
@@ -502,6 +522,7 @@ func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerCont
 				AgentSessionID:  entry.meta.AgentSessionID,
 				InputID:         sharedInputID,
 				Decision:        entry.storedDecision,
+				ClientID:        r.GetClientId(),
 			})
 			if err != nil {
 				return err

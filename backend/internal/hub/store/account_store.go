@@ -27,7 +27,7 @@ import (
 
 const (
 	// AccountStoreRetention is how long a change and a complete copy wait for a Worker. One
-	// that no active machine has waits longer.
+	// that no active machine can send to the others waits longer.
 	AccountStoreRetention = contracts.MemoryLimitsRecoverDays * 24 * time.Hour
 	// AccountCopyClaim is how long an unfinished copy keeps every other source away.
 	AccountCopyClaim = 10 * time.Minute
@@ -82,7 +82,8 @@ type AccountObjectRevision struct {
 // AccountStoreProgress is how far one Worker is.
 type AccountStoreProgress struct {
 	WorkerID string
-	// ConfirmedPosition is the last position that the Hub recognized.
+	// ConfirmedPosition is the last position that the Hub recognized, also of a Worker that
+	// needs a copy.
 	ConfirmedPosition uint64
 	// StatedPosition is the last position that the Worker stated, also an unknown one.
 	StatedPosition uint64
@@ -371,6 +372,10 @@ func (s *accountStore) completeWorkers() (map[string]bool, error) {
 // isOnlyCopy reports whether the removal of a Worker can lose something, for a store with
 // at least one object that is not deleted. It loses nothing when one other Worker has
 // everything, or everything that this one has.
+//
+// One case stays without a question. A new order can start without a change that this Worker has
+// (see mayRebuild), and this Worker sends the change again when it joins the order. Until then, the
+// Hub does not know of the change any more, so a removal in between loses it.
 func (s *accountStore) isOnlyCopy(workerID string, complete map[string]bool) (bool, error) {
 	for _, other := range s.others(workerID) {
 		if complete[other] {
@@ -430,9 +435,9 @@ func (s *accountStore) has(workerID string) (uint64, error) {
 // had returns the last position that a Worker confirmed, while it states no lower one. Its database
 // still has everything up to there, also when the Hub does not know its history any more. A Worker
 // whose database returned from a backup states a lower position.
-func (s *accountStore) had(workerID string, stated uint64) uint64 {
-	if confirmed := s.progress[workerID].ConfirmedPosition; stated >= confirmed {
-		return confirmed
+func (s *accountStore) had(workerID string) uint64 {
+	if p := s.progress[workerID]; p.StatedPosition >= p.ConfirmedPosition {
+		return p.ConfirmedPosition
 	}
 	return 0
 }
@@ -447,15 +452,24 @@ func (s *accountStore) opensMore(workerID, other string, after uint64) (bool, er
 	return more, nil
 }
 
-// covered returns the last position up to which some active machine has everything. After the
-// removal of a writer, only the Hub can have a change above it. Without an active machine,
-// nobody has a key for any change, so all of them count as covered.
+// covered returns the last position whose changes some active machine has and can send to the
+// others. Only a Worker that can open each later change reaches the head, and only from there it
+// sends a copy. So another one does not count: the order can start again without its changes.
+// After the removal of a writer, only the Hub can have a change above the returned position.
+// Without an active machine, nobody has a key for any change, so all of them count as covered.
 func (s *accountStore) covered() (uint64, error) {
 	if len(s.workers) == 0 {
 		return s.head.Position, nil
 	}
+	complete, err := s.completeWorkers()
+	if err != nil {
+		return 0, err
+	}
 	var position uint64
 	for _, w := range s.workers {
+		if !complete[w.ID] {
+			continue
+		}
 		has, err := s.has(w.ID)
 		if err != nil {
 			return 0, err
@@ -467,27 +481,33 @@ func (s *accountStore) covered() (uint64, error) {
 
 // expiredCopies returns the Workers whose copy goes at the cleanup: an unfinished one after
 // AccountCopyClaim, and a complete one after AccountStoreRetention. A complete copy stays
-// while no active machine confirmed its position, because its source can be gone.
-func (s *accountStore) expiredCopies() []string {
+// while no active machine that has everything confirmed its position, because then nobody can
+// send another one (see covered). A copy below the last deleted change is of no use, so it goes.
+func (s *accountStore) expiredCopies() ([]string, error) {
+	complete, err := s.completeWorkers()
+	if err != nil {
+		return nil, err
+	}
 	var confirmed uint64
 	for _, w := range s.workers {
-		if p := s.progress[w.ID]; !p.NeedsCopy {
+		if p := s.progress[w.ID]; complete[w.ID] && !p.NeedsCopy {
 			confirmed = max(confirmed, p.ConfirmedPosition)
 		}
 	}
 	var expired []string
 	for forWorkerID, c := range s.copies {
 		age := s.now.Sub(c.StartedAt)
-		if (!c.Complete && age > AccountCopyClaim) || (age > AccountStoreRetention && c.Position <= confirmed) {
+		replaceable := c.Position <= confirmed || c.Position < s.head.DroppedPosition
+		if (!c.Complete && age > AccountCopyClaim) || (age > AccountStoreRetention && replaceable) {
 			expired = append(expired, forWorkerID)
 		}
 	}
-	return expired
+	return expired, nil
 }
 
 // drop deletes the changes that nobody needs any more, and the ones that wait too long or
 // take too much space. It deletes only the oldest ones, so no gap can come. Only the limit
-// of the space deletes a change that no active machine has. Otherwise nobody would ever read
+// of the space deletes a change above the covered ones. Otherwise nobody would ever read
 // it: a machine that comes back later, and one that must start the order again, need it.
 func (s *accountStore) drop() (bool, error) {
 	from := s.head.DroppedPosition
@@ -643,45 +663,71 @@ func (s *accountStore) deleteUnfinishedCopies(sourceWorkerID string) error {
 	return nil
 }
 
-// mayRebuild reports whether the order can start again from this Worker. Either it has
-// more than the Hub, which returned from a backup. Or nobody can send it a copy: every other
-// Worker also needs one, and this one comes first. A Worker that never asked counts as one
-// with the position 0.
-//
-// A rebuild deletes every change and every copy that waits at the Hub. So the Worker must not
-// take away what only another one can still get from there: that one comes first, or it reads
-// its changes first. Between two Workers that can open the same changes, the higher position
-// counts, and then the smaller ID. The keys of two Workers can also differ in both directions, when two
-// writers withheld a key from different machines. Then nobody rebuilds, and the user decides
-// with the removal of a machine, which asks first.
-func (s *accountStore) mayRebuild(workerID string, position uint64) (bool, error) {
-	had := s.had(workerID, position)
+// lacksKeys reports whether a Worker must wait for another active one, because that one can open a
+// change that this Worker neither has nor can open. A change that the other one already holds does
+// not count: it sends the change again when it joins a new order (see mayRebuild).
+func (s *accountStore) lacksKeys(workerID string) (bool, error) {
+	had := s.had(workerID)
 	for _, other := range s.others(workerID) {
-		p, asked := s.progress[other]
-		c, err := s.usableCopy(other)
-		if err != nil || (c != nil && (position <= s.head.Position || (c.Complete && c.Position > had))) {
-			return false, err
-		}
 		has, err := s.has(other)
 		if err != nil {
 			return false, err
 		}
-		theirs, err := s.opensMore(other, workerID, max(has, had))
-		if err != nil || theirs {
+		more, err := s.opensMore(other, workerID, max(has, had, s.had(other)))
+		if err != nil || more {
+			return more, err
+		}
+	}
+	return false, nil
+}
+
+// mayRebuild reports whether the order can start again from this Worker, by the position that it
+// stated last. Either it has more than the Hub, which returned from a backup. Or nobody can send
+// it a copy: every other Worker also needs one, and this one comes first. A Worker that never asked
+// has nothing, so it counts only while it can open more than this one. An old registration that
+// nobody uses then holds nobody back.
+//
+// A rebuild deletes every change and every copy that waits at the Hub. So the Worker must not
+// take away what only another one can still get from there: that one comes first, or it reads
+// its changes first (see lacksKeys). A change that another one already holds does not hold this
+// Worker back, because its holder sends the change again after it got a copy of the new order. It
+// gets no copy from a Worker that cannot confirm its keys. The Hub does not know whether a Worker
+// can, so Store.rebuild of the Worker checks that.
+//
+// Between the Workers that wait for no other one because of a key, the higher position counts, and
+// then the smaller ID. A Worker that must wait itself holds nobody back. So the Workers wait for
+// each other in a ring only when the keys alone form one, such as when two writers withheld a key
+// from different machines. Then nobody rebuilds, and the user decides with the removal of a
+// machine, which asks first.
+func (s *accountStore) mayRebuild(workerID string) (bool, error) {
+	position, had := s.progress[workerID].StatedPosition, s.had(workerID)
+	aboveHead := position > s.head.Position
+	for _, other := range s.others(workerID) {
+		c, err := s.usableCopy(other)
+		if err != nil || (c != nil && (!aboveHead || (c.Complete && c.Position > had))) {
 			return false, err
 		}
-		if position > s.head.Position {
+	}
+	waits, err := s.lacksKeys(workerID)
+	if err != nil || waits {
+		return false, err
+	}
+	if aboveHead {
+		return true, nil
+	}
+	for _, other := range s.others(workerID) {
+		p, asked := s.progress[other]
+		if !asked {
 			continue
 		}
-		if asked && !p.NeedsCopy {
+		if !p.NeedsCopy {
 			return false, nil
 		}
-		mine, err := s.opensMore(workerID, other, s.had(other, p.StatedPosition))
-		if err != nil {
+		if p.StatedPosition < position || (p.StatedPosition == position && other > workerID) {
+			continue
+		}
+		if otherWaits, err := s.lacksKeys(other); err != nil || !otherWaits {
 			return false, err
-		}
-		if !mine && (p.StatedPosition > position || (p.StatedPosition == position && other < workerID)) {
-			return false, nil
 		}
 	}
 	return true, nil
@@ -720,8 +766,11 @@ func SyncAccountStore(ctx context.Context, tx Store, caller AccountStoreCaller, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if known {
+		progress.ConfirmedPosition = held.GetPosition()
+	}
 	if known && !needsCopy {
-		progress.ConfirmedPosition, progress.NeedsCopy = held.GetPosition(), false
+		progress.NeedsCopy = false
 		if err := s.putProgress(progress); err != nil {
 			return nil, nil, err
 		}
@@ -754,7 +803,7 @@ func SyncAccountStore(ctx context.Context, tx Store, caller AccountStoreCaller, 
 		if err := s.deleteUnfinishedCopies(caller.WorkerID); err != nil {
 			return nil, nil, err
 		}
-		if err := s.nextStepWithoutHistory(caller.WorkerID, held.GetPosition(), req.GetLeftAfter(), resp); err != nil {
+		if err := s.nextStepWithoutHistory(caller.WorkerID, req.GetLeftAfter(), resp); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -765,7 +814,7 @@ func SyncAccountStore(ctx context.Context, tx Store, caller AccountStoreCaller, 
 }
 
 // nextStepWithoutHistory sets the step for a Worker that cannot continue from its position.
-func (s *accountStore) nextStepWithoutHistory(workerID string, position, leftAfter uint64, resp *leapmuxv1.SyncAccountStoreResponse) error {
+func (s *accountStore) nextStepWithoutHistory(workerID string, leftAfter uint64, resp *leapmuxv1.SyncAccountStoreResponse) error {
 	c, err := s.usableCopy(workerID)
 	if err != nil {
 		return err
@@ -777,7 +826,7 @@ func (s *accountStore) nextStepWithoutHistory(workerID string, position, leftAft
 		}}
 		return nil
 	}
-	rebuild, err := s.mayRebuild(workerID, position)
+	rebuild, err := s.mayRebuild(workerID)
 	if err != nil {
 		return err
 	}
@@ -785,7 +834,8 @@ func (s *accountStore) nextStepWithoutHistory(workerID string, position, leftAft
 		resp.Step = &leapmuxv1.SyncAccountStoreResponse_WaitForCopy{WaitForCopy: &emptypb.Empty{}}
 		return nil
 	}
-	left, more, err := s.changesAfter(workerID, max(leftAfter, s.head.DroppedPosition))
+	// The Worker has every change up to had already, and a full copy brought some of them without a key.
+	left, more, err := s.changesAfter(workerID, max(leftAfter, s.head.DroppedPosition, s.had(workerID)))
 	if err != nil {
 		return err
 	}
@@ -1102,7 +1152,11 @@ func RebuildAccountStore(ctx context.Context, tx Store, caller AccountStoreCalle
 	if req.GetSeenHeadPosition() != s.head.Position || proposed.GetPosition() != max(s.head.Position, held)+1 {
 		return false, nil, nil
 	}
-	allowed, err := s.mayRebuild(caller.WorkerID, held)
+	// The rule counts by the position that a Worker stated last, and this request states it again.
+	stated := s.progress[caller.WorkerID]
+	stated.StatedPosition = held
+	s.progress[caller.WorkerID] = stated
+	allowed, err := s.mayRebuild(caller.WorkerID)
 	if err != nil || !allowed {
 		return false, nil, err
 	}
@@ -1233,7 +1287,10 @@ func CleanAccountStores(ctx context.Context, st Store, now time.Time) (int64, er
 			if err != nil {
 				return err
 			}
-			expired := s.expiredCopies()
+			expired, err := s.expiredCopies()
+			if err != nil {
+				return err
+			}
 			changed = len(expired) > 0
 			for _, forWorkerID := range expired {
 				if err := s.deleteCopy(forWorkerID); err != nil {

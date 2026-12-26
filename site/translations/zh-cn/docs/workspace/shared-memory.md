@@ -3,7 +3,7 @@ title: "共享记忆与角色"
 description: "让所有厂商的智能体共用一套记忆：保存事实，决定智能体可以添加哪些内容，为智能体分配角色，并导入您已有的笔记。"
 type: docs
 weight: 5
-source_blob: 235435d34988acf41f55648d196cbd0a75d7a4e2
+source_blob: df5b25b065d402a5876950c7833114af622b6652
 ---
 
 共享记忆保存事实和指令，供 LeapMux 中的所有智能体读取，无论智能体来自哪个厂商。本页介绍如何开启共享记忆、如何管理其中的条目，以及 LeapMux 将它们存储在哪里。
@@ -70,7 +70,7 @@ LeapMux 会将已删除的条目和以前的版本保留 {{< duration account-st
 
 - **Allow** 会保存条目，并将其标记为已确认。
 - **Allow for This Workspace Only** 位于 **Allow** 旁边的菜单中，会将文本保存为该工作空间的条目。如果智能体想要更改某个条目，则对于该工作空间之外的所有智能体，原条目保持不变。此时会出现一条消息，说明原条目仍然保留，点击其中的 **Undo** 按钮可以删除新条目。
-- **Edit Before Allowing…** 位于同一个菜单中，可以让您先更改文本或层级。
+- **Edit Before Allowing…** 位于同一个菜单中，可以让您先更改文本，再允许。如需将条目保存到其他层级，请改用命令 `leapmux memory approve <change> --level <level>` 回答。命令 `leapmux memory requests` 会列出等待您决定的更改。
 - **Deny** 不会保存任何内容。如需告诉智能体拒绝的原因，请点击问题本身，然后在对话框中写明原因。
 
 ## 为智能体分配角色 {#give-an-agent-a-role}
@@ -83,7 +83,7 @@ LeapMux 会将已删除的条目和以前的版本保留 {{< duration account-st
 
 启动器会填入该角色的选项。如需为正在运行的智能体更换角色，请右键点击其标签页，然后选择 **Role**。智能体会随下一次输入收到新的指令，但其程序和模型保持不变。
 
-即使共享记忆已关闭，角色仍然有效。此时，具有该角色的智能体会收到指令，但不会收到条目。
+即使共享记忆已关闭，角色仍然有效。此时，具有该角色的智能体会收到指令，但不会收到条目。所有智能体仍可通过命令读取全部角色及其指令，但无法读取共享记忆中的其他内容。
 
 如果需要独立的意见，还可以[让新的智能体在启动时不使用工作空间的记忆](/docs/agents/start-an-agent/#set-the-title-or-open-the-agent-under-another-tab)。
 
@@ -127,7 +127,7 @@ LeapMux 无法导入 GitHub Copilot 的笔记，因为该程序将笔记保存�
 您的每台机器都保存完整的共享记忆和所有工作空间的标题，并以明文形式存储在该机器 Worker 的 `worker.db` 文件中。Hub 只负责将一台机器上的更改传递给其他机器，而且无法读取这些更改。这能提供哪些保护，请参阅[信任模型](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。
 
 - **必须至少有一台机器在线。**\ 否则，应用会显示它最后获取的标题和条目，而您无法更改它们。
-- **新机器**会从另一台在线的机器获取副本。在此之前，它只能保存新条目。
+- **新机器**会从另一台在线的机器获取副本。在此之前，它只能保存新条目和新工作空间的标题。如果您的其他机器已经不存在，请在 LeapMux 中[移除这些机器](/docs/machines/workers/#remove-a-machine)。之后，新机器会以已有的内容继续工作。
 - **曾经离线的机器**会在恢复连接后收到更改。如果离线时间超过 {{< duration account-store-retention >}}，它会收到完整的副本。
 - **您移除的机器**会在磁盘上保留其副本，但不会再收到更改。如果它是您唯一的机器，您会失去共享记忆和标题，除非[重新注册同一台机器](/docs/self-hosting/managing-workers/#remove-a-worker)。
 
@@ -143,7 +143,7 @@ LeapMux 无法导入 GitHub Copilot 的笔记，因为该程序将笔记保存�
 ## 个别智能体的限制 {#limits-of-single-agents}
 
 - **Command Code** 会收到记忆，但只有在使用 **Bypass permissions** 时才能保存条目。在另一种模式下，它会拒绝所有需要权限的命令。
-- **Codex 和 Muse Code** 的沙盒禁用网络时，它们必须在沙盒之外运行 `leapmux`。它们会为此请求您的许可。
+- **Codex 和 Muse Code** 的沙盒禁用网络时，它们必须在沙盒之外运行 `leapmux`，因此会请求许可。除 Windows 机器外，LeapMux 会自行[允许简单的 `leapmux memory` 命令](/docs/agents/permissions/#answer-an-approval-prompt)。其他审批请求都会向您显示。
 - **程序的子智能体**不会自动收到记忆，Codex、Antigravity CLI 和 DeepSeek Harness 的子智能体除外。子智能体可以使用 `leapmux memory list` 读取记忆。
 
 ## 使用命令行 {#use-the-command-line}
@@ -165,7 +165,7 @@ LeapMux 根据远程仓库来识别仓库。更改 checkout 的远程仓库后�
 
 ### 条目显示“Not sent yet”（尚未发送） {#an-entry-shows-not-sent-yet}
 
-此机器无法连接到 Hub，因此其他机器和任何智能体都还没有收到该条目。恢复连接后，LeapMux 会发送该条目。
+此机器无法连接到 Hub，或者仍在等待另一台机器提供共享记忆的副本，因此其他机器和任何智能体都还没有收到该条目。恢复连接或收到副本后，LeapMux 会发送该条目。
 
 ## 相关页面 {#related}
 

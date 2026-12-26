@@ -351,6 +351,18 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   /** A launcher without a workspace creates one, and that one has no memory yet. */
   const offersWithoutMemory = () => memory()?.settings()?.enabled === true && launch.draft.workspaceId !== ''
   const withoutMemory = () => form.withoutWorkspaceMemory ?? props.initialWithoutWorkspaceMemory ?? false
+  /**
+   * The role and the choice for the memory of the workspace, when the user chose them or when the Worker would take
+   * other ones. For a field that is absent, the Worker takes the one of the source of a fork with its history, and
+   * otherwise none. So a cleared choice is a field with an empty value.
+   */
+  const requestedMemory = () => {
+    const takesSource = props.forkHeader !== undefined && form.history
+    return {
+      ...((form.roleId !== undefined || roleId() !== (takesSource ? props.initialRoleId ?? '' : '')) && { roleId: roleId() }),
+      ...((form.withoutWorkspaceMemory !== undefined || withoutMemory() !== (takesSource && props.initialWithoutWorkspaceMemory === true)) && { withoutWorkspaceMemory: withoutMemory() }),
+    }
+  }
 
   const sessionId = createSessionIdState(agentProvider)
   sessionId.setValue(form.resume)
@@ -528,8 +540,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             ...resolveStartupOptionValues(startupGroups(), startupValues()),
           },
           gitSetup: gitMode.toGitSetup(),
-          ...(roleId() && { roleId: roleId() }),
-          ...(withoutMemory() && { withoutWorkspaceMemory: true }),
+          ...requestedMemory(),
           ...(sessionId.trimmed()
             ? {
                 sessionSource: {

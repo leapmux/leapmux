@@ -13,7 +13,7 @@ import { levels, memoryMachine, memoryMachines, memoryWorkerRpc } from '~/test-s
 import { idle, press, type } from '~/test-support/memoryView'
 import { provideMemoryShell } from './memoryShell'
 
-const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
+const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn(), showWarnToastWithLoggedCause: vi.fn() }))
 vi.mock('~/components/common/Toast', () => toast)
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc())
 const { createMemoryStore } = await import('~/stores/memory.store')
@@ -27,7 +27,7 @@ async function open(edit = false) {
   const accounts = createAccountStoreStore()
   const [workers, setWorkers] = createSignal([create(WorkerSchema, { id: 'a', online: true })])
   const onClose = vi.fn()
-  render(() => {
+  const { unmount } = render(() => {
     const store = createMemoryStore({ workers, workersLoaded: () => true, accounts })
     provideMemoryShell({
       activeWorkspaces: () => [{ id: 'w1', title: 'Token store' }],
@@ -45,6 +45,7 @@ async function open(edit = false) {
   await push()
   return {
     onClose,
+    unmount,
     push,
     offline: async () => {
       setWorkers([])
@@ -184,7 +185,7 @@ describe('the dialog of a change', () => {
     expect(dialog().getByRole('textbox', { name: 'Proposed' })).toHaveAttribute('readonly')
     lost.reject(new ChannelError('transport', 'The machine did not answer within 10 seconds.'))
     await idle()
-    expect(toast.showWarnToast.mock.lastCall?.[0]).toBe('mac-mini did not answer, so LeapMux does not know whether your answer is saved. Try again.')
+    expect(toast.showWarnToastWithLoggedCause.mock.lastCall?.[0]).toBe('mac-mini did not answer, so LeapMux does not know whether your answer is saved. Try again.')
     expect(onClose).not.toHaveBeenCalled()
     expect(dialog().getByRole('textbox', { name: 'Proposed' })).toHaveValue('Mine.')
     machine.before = undefined
@@ -193,6 +194,22 @@ describe('the dialog of a change', () => {
     expect(ids).toHaveLength(2)
     expect(ids[1]).toBe(ids[0])
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('closes no other dialog when the answer comes after its end', async () => {
+    machine.askChange('q1', 'e1', { text: 'x' })
+    const { onClose, unmount } = await open()
+    const answer = deferred<void>()
+    machine.after = method => method === 'decideMemoryRequest'
+      ? answer.promise
+      : undefined
+    await press('Allow')
+    // The host shows another question in its place.
+    unmount()
+    answer.resolve()
+    await idle()
+    expect(machine.requests.get('q1')?.request?.state).toBe(MemoryRequestState.ALLOWED)
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('keeps the text on the screen when the question goes away', async () => {

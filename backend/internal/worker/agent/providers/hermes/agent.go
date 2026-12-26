@@ -318,7 +318,7 @@ func (a *Agent) deliverInput(sessionID string, input agent.Input) (agent.NativeI
 		return agent.NativeInputReceipt{}, err
 	}
 	if input.Memory != "" {
-		joined := providerkit.JoinMemory(agent.Input{Text: prompt.text, Memory: inertReferences(input.Memory)})
+		joined := providerkit.JoinInertMemory(agent.Input{Text: prompt.text, Memory: input.Memory}, memoryReferences)
 		// Hermes writes a note about a file into the text, such as where a recording stands, and the
 		// separate text for the model replaces that note.
 		if len(prompt.attachments) == 0 && utf8.RuneCountInString(joined) <= apiTextLimit {

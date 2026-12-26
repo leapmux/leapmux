@@ -117,23 +117,23 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 연결이 무엇인지는 [사용자별 한도](/docs/self-hosting/configuration/#limits-for-each-user)에서 설명합니다.
 
-### 느린 연결을 위한 메모리 {#memory-for-slow-connections}
+### 느린 연결을 위한 시스템 메모리 {#memory-for-slow-connections}
 
-클라이언트가 데이터를 느리게 읽는 동안 Hub는 그 데이터를 메모리에 보관합니다. `queue_budget` 설정은 연결 종류마다 메모리를 따로 할당하므로, 한 종류의 연결이 다른 종류의 연결을 막을 수 없습니다. 값이 `0`이면 Hub가 사용할 수 있는 메모리의 일정 비율을 할당합니다.
+클라이언트가 데이터를 느리게 읽는 동안 Hub는 그 데이터를 시스템 메모리에 보관합니다. `queue_budget` 설정은 연결 종류마다 시스템 메모리를 따로 할당하므로, 한 종류의 연결이 다른 종류의 연결을 막을 수 없습니다. 값이 `0`이면 Hub가 사용할 수 있는 시스템 메모리의 일정 비율을 할당합니다.
 
-| 필드 | 연결 | `0`일 때의 비율 | 메모리가 가득 찼을 때 |
+| 필드 | 연결 | `0`일 때의 비율 | 시스템 메모리가 가득 찼을 때 |
 | --- | --- | --- | --- |
 | `relay_bytes` | 웹 앱과 데스크톱 앱 | 12.5% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
 | `worker_bytes` | Worker | 6.25% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
 | `userevents_bytes` | 워크스페이스와 탭의 실시간 업데이트 | 6.25% | Hub는 업데이트를 받을 수 없는 연결을 닫습니다. 클라이언트가 다시 연결해 전체 상태를 받습니다. |
 
-각 비율로 할당되는 메모리는 최대 8 GiB입니다. Hub는 `GOMEMLIMIT` 변수의 값을 자신이 사용할 수 있는 메모리로 봅니다. 이 변수가 없으면 컨테이너의 한도를, 컨테이너의 한도도 없으면 컴퓨터의 메모리를 기준으로 합니다. Hub는 시작할 때마다 할당한 양을 로그에 기록합니다.
+각 비율로 할당되는 시스템 메모리는 최대 8 GiB입니다. Hub는 `GOMEMLIMIT` 변수의 값을 자신이 사용할 수 있는 시스템 메모리로 봅니다. 이 변수가 없으면 컨테이너의 한도를, 컨테이너의 한도도 없으면 컴퓨터의 시스템 메모리를 기준으로 합니다. Hub는 시작할 때마다 할당한 양을 로그에 기록합니다.
 
 [Hub의 로그](/docs/self-hosting/services/#check-status-and-logs)에서 바꿔야 할 이유가 확인될 때만 값을 변경하세요.
 
-- **`"reason":"pool_pressure"`가 있는 줄이 많을 때:** 메모리에 비해 연결이 너무 많습니다. 메시지가 `channel relay`로 시작하면 `relay_bytes`를, `worker connect stream`으로 시작하면 `worker_bytes`를 늘리세요.
-- **`userevents: shared queue memory is full` 또는 `"limit":"bytes"`가 있는 줄이 많을 때:** 실시간 업데이트에 할당된 메모리가 너무 적습니다. `userevents_bytes`를 늘리세요.
-- **`"reason":"over_budget"` 또는 `"limit":"frames"`가 있는 줄이 많을 때:** 데이터가 도착하는 속도보다 클라이언트가 읽는 속도가 느립니다. 터미널에서 큰 파일을 출력하는 경우가 그 예입니다. 메모리를 늘려도 효과가 오래가지 않습니다.
+- **`"reason":"pool_pressure"`가 있는 줄이 많을 때:** 시스템 메모리에 비해 연결이 너무 많습니다. 메시지가 `channel relay`로 시작하면 `relay_bytes`를, `worker connect stream`으로 시작하면 `worker_bytes`를 늘리세요.
+- **`userevents: shared queue memory is full` 또는 `"limit":"bytes"`가 있는 줄이 많을 때:** 실시간 업데이트에 할당된 시스템 메모리가 너무 적습니다. `userevents_bytes`를 늘리세요.
+- **`"reason":"over_budget"` 또는 `"limit":"frames"`가 있는 줄이 많을 때:** 데이터가 도착하는 속도보다 클라이언트가 읽는 속도가 느립니다. 터미널에서 큰 파일을 출력하는 경우가 그 예입니다. 시스템 메모리를 늘려도 효과가 오래가지 않습니다.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'

@@ -304,7 +304,8 @@ message SetWorkspaceTitleRequest {
   // The version that the caller saw (WorkspaceInfoView.change_id). Empty: the last writer
   // wins. Aborted means that the title has another version.
   string expected_change_id = 3;
-  string change_id = 4; // Chosen by the caller. A repeated call returns the first result.
+  // Chosen by the caller. A repeated call makes no second change, and it returns the present title.
+  string change_id = 4;
   // The caller created the workspace, and this is its first title. It replaces no title that
   // the workspace got meanwhile. Only such a title can wait for the Hub or for a copy: a
   // machine that lacks the present title cannot tell a rename from a first title.

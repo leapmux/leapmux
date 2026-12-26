@@ -112,6 +112,23 @@ describe('createWorkspaceMemory', () => {
     await expect(memory.move(APP)).resolves.toBe('Somebody changed the memory of this workspace meanwhile. Try again.')
   })
 
+  it('stops at the first batch that somebody changed or that the machine refuses, and says how many entries moved', async () => {
+    for (let i = 0; i < 250; i++)
+      machine.give(`e${i}`, { level: levels.workspace('w1') })
+    const { memory } = await harness()
+    let calls = 0
+    // The newest entry is the first one, so this one stands in the second batch.
+    machine.give('e100', { level: levels.workspace('w1') }, { deleted: true })
+    await expect(memory.move(APP)).resolves.toBe('LeapMux moved 100 of 250 entries. Somebody changed one of the others meanwhile. Try again.')
+    expect(machine.requestsOf('changeMemoryEntries')).toHaveLength(2)
+    await idle()
+    expect(memory.entries()).toBe(149)
+    machine.before = method => method === 'changeMemoryEntries' && ++calls === 2
+      ? Promise.reject(refused(Code.FailedPrecondition, 'This level holds 500 entries, the most that it can hold.'))
+      : undefined
+    await expect(memory.move(APP)).resolves.toBe('LeapMux moved 100 of 149 entries. This level holds 500 entries, the most that it can hold.')
+  })
+
   it('gives the reason of the machine', async () => {
     machine.give('mine', { level: levels.workspace('w1') })
     const { memory } = await harness()

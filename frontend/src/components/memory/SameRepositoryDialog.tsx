@@ -6,14 +6,11 @@ import { Dialog } from '~/components/common/Dialog'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
-import { formatErrorMessage } from '~/lib/errors'
-import { generateId } from '~/lib/sync/id'
-import { isUnconfirmed } from '~/stores/memory.store'
 import { levelKey, levelParts } from './levelKeys'
 import * as styles from './memory.css'
 import { useMemoryView } from './memoryView'
 import { NoticeBox } from './NoticeBox'
-import { noAnswerText } from './useMemoryWriter'
+import { useMemorySave } from './useMemorySave'
 
 /** The repositories of the memory that can be linked with `key`. */
 export function linkable(view: MemoryView, key: string): { key: string, name: string }[] {
@@ -30,25 +27,18 @@ export const SameRepositoryDialog: Component<{ repositoryKey: string, onClose: (
   const { store, names } = view
   const options = createMemo(() => linkable(view, props.repositoryKey).map(({ key, name }) => ({ value: key, label: name })))
   const [chosen, setChosen] = createSignal('')
-  const [busy, setBusy] = createSignal(false)
-  const [problem, setProblem] = createSignal<string>()
-  let pending: string | undefined
+  const { busy, refusal, pending, run, forget } = useMemorySave(() => 'the link')
+  const problem = () => refusal() ?? (pending() && `${pending()!.text} Try again.`)
 
-  const link = async () => {
-    const changeId = pending ?? generateId()
-    setBusy(true)
-    setProblem(undefined)
-    try {
-      await store.linkRepositories([props.repositoryKey, chosen()], changeId)
-      props.onClose()
-    }
-    catch (err) {
-      pending = isUnconfirmed(err) ? changeId : undefined
-      setProblem(pending ? `${noAnswerText(store, 'the link')} Try again.` : formatErrorMessage(err))
-    }
-    finally {
-      setBusy(false)
-    }
+  const link = () => {
+    const keys = [props.repositoryKey, chosen()]
+    void run({
+      send: async (changeId) => {
+        await store.linkRepositories(keys, changeId)
+        return 'saved'
+      },
+      saved: () => props.onClose(),
+    })
   }
 
   return (
@@ -66,7 +56,7 @@ export const SameRepositoryDialog: Component<{ repositoryKey: string, onClose: (
             disabled={busy()}
             data-testid="memory-same-repository-choice"
             onChange={(key) => {
-              pending = undefined
+              forget()
               setChosen(key)
             }}
           />
@@ -79,7 +69,7 @@ export const SameRepositoryDialog: Component<{ repositoryKey: string, onClose: (
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Cancel</button>
         <Tooltip text={view.block()}>
-          <button type="button" disabled={busy() || !chosen() || Boolean(view.block())} onClick={() => void link()}>
+          <button type="button" disabled={busy() || !chosen() || Boolean(view.block())} onClick={link}>
             <Show when={busy()}><Spinner /></Show>
             Link
           </button>

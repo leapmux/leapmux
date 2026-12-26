@@ -16,6 +16,11 @@ export function repositoryLevel(key: string): Level {
   return { level: { case: 'repositoryKey', value: key } }
 }
 
+/** The level of the repository that a folder of the Worker belongs to. */
+export function folderLevel(folder: string): Level {
+  return { level: { case: 'repositoryPath', value: folder } }
+}
+
 export function workspaceLevel(workspaceId: string): Level {
   return { level: { case: 'workspaceId', value: workspaceId } }
 }
@@ -41,6 +46,12 @@ export async function addMemoryEntryViaAPI(server: MemoryServer, title: string, 
   return entryId
 }
 
+/** Get the task that writes the entries of the repository of `workingDir` into its AGENTS.md. */
+export async function memoryTaskViaAPI(server: MemoryServer, workingDir: string): Promise<string> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  return (await channel.callWorker(server.workerId, WorkerMemoryService.method.getMemoryIncorporationPrompt, { workingDir })).prompt
+}
+
 /** Write the instructions of a level that has none. */
 export async function setMemoryInstructionsViaAPI(server: MemoryServer, level: Level, text: string): Promise<void> {
   const channel = await getTestChannel(server.hubUrl, server.adminToken)
@@ -53,6 +64,22 @@ export async function addMemoryRoleViaAPI(server: MemoryServer, role: MessageIni
   const roleId = generateId()
   await channel.callWorker(server.workerId, WorkerMemoryService.method.saveMemoryRole, { roleId, role, changeId: generateId() })
   return roleId
+}
+
+/** Read what the test user saved, without what differs between two accounts, such as the times and the revisions. */
+export async function readMemoryViaAPI(server: MemoryServer) {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const { method } = WorkerMemoryService
+  const [{ entries, instructions }, { roles }] = await Promise.all([
+    channel.callWorker(server.workerId, method.listMemory, {}),
+    channel.callWorker(server.workerId, method.listMemoryRoles, {}),
+  ])
+  const byText = (a: { text?: string | undefined }, b: { text?: string | undefined }) => (a.text ?? '').localeCompare(b.text ?? '')
+  return {
+    entries: entries.map(({ entryId, entry }) => ({ entryId, title: entry?.title, text: entry?.text, level: entry?.level, confirmed: entry?.confirmed })).toSorted(byText),
+    instructions: instructions.map(({ instructions }) => ({ text: instructions?.text, level: instructions?.level })).toSorted(byText),
+    roles: roles.map(({ roleId, role }) => ({ roleId, role })),
+  }
 }
 
 /**

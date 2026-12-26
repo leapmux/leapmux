@@ -14,6 +14,7 @@ import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type {
   ImportableMemory,
   ImportMemoriesResponse,
+  ListMemoryRequestsResponse,
   MemoryChangeResult,
   MemoryEntryChangeSchema,
   MemoryEntryView,
@@ -38,7 +39,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'soli
 import { workerMemory, workerPrivate } from '~/api/workerRpc'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
-import { DecideMemoryRequestRequestSchema, MemoryEntryViewSchema, MemoryRequestState, MemoryRequestViewSchema, MemoryRoleViewSchema } from '~/generated/proto/leapmux/v1/memory_pb'
+import { DecideMemoryRequestRequestSchema, MemoryChangeOutcome, MemoryEntryViewSchema, MemoryLevelSchema, MemoryRepositoryGroupSchema, MemoryRequestState, MemoryRequestViewSchema, MemoryRoleViewSchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { refusalCode } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
@@ -105,6 +106,21 @@ export type RoleDraft = MessageInitShape<typeof MemoryRoleSchema>
 export type ImportOrigin = { case: 'program', value: AgentProvider } | { case: 'exportFile', value: Uint8Array }
 export type ImportSelection = MessageInitShape<typeof MemoryImportSelectionSchema>
 
+/** What a change of entries did. The machine saves them in batches, and the first batch that it does not save ends the change. */
+export interface EntriesChange {
+  /** The results of the saved batches. */
+  saved: readonly MemoryChangeResult[]
+  /**
+   * The versions that this change made, one for each entry. An entry that was already as the change wants it has none:
+   * its result holds the version of an earlier change, so an undo of that version would take back something else.
+   */
+  made: readonly MemoryEntryView[]
+  /** Somebody changed an entry of the next batch meanwhile, so nothing of this batch is saved. */
+  conflict: boolean
+  /** Why the next batch is not saved. When the machine refuses the first one, the change rejects, because nothing is saved then. */
+  refusal?: unknown
+}
+
 /** How a question ended. */
 export interface DecidedQuestion {
   request: MemoryRequestView | undefined
@@ -151,12 +167,39 @@ function replaced<T>(items: readonly T[], id: string, idOf: (item: T) => string,
     : items.with(at, next)
 }
 
+/** The text of a level, which is the same for two messages of one level. */
+function levelId(level: MemoryLevel | undefined): string {
+  return level
+    ? toJsonString(MemoryLevelSchema, level)
+    : ''
+}
+
+/** Replace each group that has one of `members` with the group of `keys`. A group needs at least two repositories. */
+function regrouped(groups: readonly MemoryRepositoryGroup[], members: readonly string[], keys: readonly string[]): readonly MemoryRepositoryGroup[] {
+  const others = groups.filter(({ repositoryKeys }) => !repositoryKeys.some(key => members.includes(key)))
+  return keys.length < 2
+    ? others
+    : [...others, create(MemoryRepositoryGroupSchema, { repositoryKeys: [...keys] })]
+}
+
+/** A machine did not answer a call. The message is the one of the cause. */
+export class NoAnswerError extends Error {
+  /** The machine that got the call. Another one can be the source when the error arrives. */
+  readonly workerId: string
+
+  constructor(workerId: string, cause: unknown) {
+    super(formatErrorMessage(cause), { cause })
+    this.name = 'NoAnswerError'
+    this.workerId = workerId
+  }
+}
+
 /**
  * Whether nobody knows if a change is saved: the machine did not answer. A second call with the same
  * change ID then changes nothing twice.
  */
-export function isUnconfirmed(err: unknown): boolean {
-  return refusalCode(err) === undefined && !(err instanceof NoAccountStoreError)
+export function isUnconfirmed(err: unknown): err is NoAnswerError {
+  return err instanceof NoAnswerError
 }
 
 /** The change ID of one batch of a change. The Worker accepts at most 48 characters. */
@@ -273,18 +316,45 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
       : content()?.state
   })
 
+  // ---- Calls ----
+
+  /**
+   * Run a call at the source, or at the machine `at`. `apply` takes the answer in, unless the account or the source is
+   * another one now: what the store has then comes from another machine.
+   */
+  async function ask<T>(run: (workerId: string) => Promise<T>, apply?: (answer: T) => void, at?: string): Promise<T> {
+    const started = untrack(session)
+    let asked = ''
+    const call = (workerId: string) => {
+      asked = workerId
+      return run(workerId)
+    }
+    let answer: T
+    try {
+      answer = await (at === undefined
+        ? accounts.call(call)
+        : accounts.callAt(at, call))
+    }
+    catch (err) {
+      throw refusalCode(err) !== undefined || err instanceof NoAccountStoreError
+        ? err
+        : new NoAnswerError(asked, err)
+    }
+    if (untrack(session) === started && untrack(accounts.source)?.workerId === asked)
+      apply?.(answer)
+    return answer
+  }
+
   // ---- Changes ----
 
-  /** Run a change at the source. `apply` takes the answer in, unless the account is another one now. */
-  async function change<T>(run: (workerId: string) => Promise<T>, apply?: (answer: T) => void): Promise<T> {
+  /** Run a change as `ask` does, and read the memory again after it. */
+  async function change<T>(run: (workerId: string) => Promise<T>, apply?: (answer: T) => void, at?: string): Promise<T> {
     const started = untrack(session)
     try {
-      const answer = await accounts.call(run)
-      if (untrack(session) === started) {
+      return await ask(run, (answer) => {
         answers++
         apply?.(answer)
-      }
-      return answer
+      }, at)
     }
     finally {
       // Also after a failure, because nobody knows then what the machine has.
@@ -316,29 +386,48 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
 
   /**
    * Change entries. Every batch of 100 arrives completely or not at all. A repeated call with the same
-   * `changeId` changes nothing twice.
+   * `changeId` changes nothing twice, so it also continues after a missing answer, which rejects.
    */
-  async function changeEntries(changes: readonly EntryChange[], changeId = generateId()): Promise<MemoryChangeResult[]> {
-    const results: MemoryChangeResult[] = []
+  async function changeEntries(changes: readonly EntryChange[], changeId = generateId()): Promise<EntriesChange> {
+    const saved: MemoryChangeResult[] = []
+    const made = new Map<string, MemoryEntryView>()
+    const end = (rest: Pick<EntriesChange, 'conflict' | 'refusal'>): EntriesChange => ({ saved, made: [...made.values()], ...rest })
     for (let start = 0; start < changes.length; start += MEMORY_LIMITS.changesPerBatch) {
       const batch = changes.slice(start, start + MEMORY_LIMITS.changesPerBatch)
       const id = changes.length > MEMORY_LIMITS.changesPerBatch
         ? batchId(changeId, start / MEMORY_LIMITS.changesPerBatch)
         : changeId
-      const answer = await change(
-        workerId => workerMemory.changeMemoryEntries(workerId, { changeId: id, changes: [...batch] }),
-        ({ results }) => takeEntries(results.map(result => result.entry)),
-      )
-      results.push(...answer.results)
+      try {
+        const { results } = await change(
+          workerId => workerMemory.changeMemoryEntries(workerId, { changeId: id, changes: [...batch] }),
+          ({ results }) => takeEntries(results.map(result => result.entry)),
+        )
+        if (results.some(({ outcome }) => outcome === MemoryChangeOutcome.CONFLICT))
+          return end({ conflict: true })
+        saved.push(...results)
+        for (const { entry } of results) {
+          if (entry?.changeId === id)
+            made.set(entry.entryId, entry)
+        }
+      }
+      catch (err) {
+        if (saved.length === 0 || isUnconfirmed(err))
+          throw err
+        return end({ conflict: false, refusal: err })
+      }
     }
-    return results
+    return end({ conflict: false })
   }
 
-  /** A decided question, or `undefined` while it waits, and when nobody can say it. */
-  async function decidedQuestion(requestId: string): Promise<MemoryRequestView | undefined> {
+  /** A decided question, or `undefined` while it waits, and when nobody can say it. `remove` takes a decided one away. */
+  async function decidedQuestion(requestId: string, remove: () => void): Promise<MemoryRequestView | undefined> {
+    const decided = ({ requests }: ListMemoryRequestsResponse) =>
+      requests.find(view => view.requestId === requestId && view.request?.state !== MemoryRequestState.WAITING)
     try {
-      const { requests } = await accounts.call(workerId => workerMemory.listMemoryRequests(workerId, { includeDecided: true }))
-      return requests.find(view => view.requestId === requestId && view.request?.state !== MemoryRequestState.WAITING)
+      return decided(await ask(
+        workerId => workerMemory.listMemoryRequests(workerId, { includeDecided: true }),
+        answer => decided(answer) && remove(),
+      ))
     }
     catch (err) {
       log.debug('Failed to read a decided question', { err })
@@ -360,20 +449,12 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
       if (isUnconfirmed(err))
         unconfirmedAnswers.set(key, changeId)
       const decided = refusalCode(err) === Code.Aborted
-        ? await decidedQuestion(request.requestId)
+        ? await decidedQuestion(request.requestId, remove)
         : undefined
       if (!decided)
         throw err
-      remove()
       return { request: decided, byOther: true }
     }
-  }
-
-  /** Run a call at the machine that has the notes, or at the source for a file. */
-  function atOrigin<T>(workerId: string | undefined, run: (workerId: string) => Promise<T>): Promise<T> {
-    return workerId === undefined
-      ? accounts.call(run)
-      : accounts.callAt(workerId, run)
   }
 
   // ---- Sums over every online machine ----
@@ -440,11 +521,12 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
     levels: accounts.levels,
     /** Ask again which machine has which copy. Nothing else depends on it, so a failure keeps the last answer. */
     refreshMachines: async (): Promise<void> => {
-      const started = untrack(session)
       try {
-        const { machines } = await accounts.call(workerId => workerPrivate.getAccountStore(workerId, {}))
-        if (untrack(session) === started)
-          update(() => ({ machines }))
+        await ask(
+          // The last answer that the source got from the Hub can be older than the copy of another machine.
+          workerId => workerPrivate.getAccountStore(workerId, { refresh: true }),
+          ({ machines }) => update(() => ({ machines })),
+        )
       }
       catch (err) {
         log.debug('Failed to read the state of the machines', { err })
@@ -459,7 +541,15 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
 
     changeEntries,
     setInstructions: async (level: MemoryLevel, text: string, expectedChangeId: string, changeId = generateId()): Promise<void> => {
-      await change(workerId => workerMemory.setMemoryInstructions(workerId, { level, text, expectedChangeId, changeId }))
+      await change(
+        workerId => workerMemory.setMemoryInstructions(workerId, { level, text, expectedChangeId, changeId }),
+        // A level without a text has no instructions.
+        ({ instructions: saved }) => update(prev => ({
+          instructions: replaced(prev.instructions, levelId(level), view => levelId(view.instructions?.level), saved?.instructions?.text
+            ? saved
+            : undefined),
+        })),
+      )
     },
     setSettings: async (next: Omit<MessageInitShape<typeof SetMemorySettingsRequestSchema>, '$typeName' | 'changeId'>, changeId = generateId()): Promise<void> => {
       await change(
@@ -486,15 +576,35 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
           repositories: keys.map(value => ({ level: { case: 'repositoryKey', value } })),
           changeId,
         }),
+        ({ repositoryKeys }) => update(prev => ({ repositoryGroups: regrouped(prev.repositoryGroups, repositoryKeys, repositoryKeys) })),
       )
     },
     unlinkRepository: async (key: string, changeId = generateId()): Promise<void> => {
-      await change(workerId => workerMemory.unlinkMemoryRepository(workerId, { repository: { level: { case: 'repositoryKey', value: key } }, changeId }))
+      await change(
+        workerId => workerMemory.unlinkMemoryRepository(workerId, { repository: { level: { case: 'repositoryKey', value: key } }, changeId }),
+        () => update(({ repositoryGroups: groups }) => ({
+          repositoryGroups: regrouped(groups, [key], groups.flatMap(({ repositoryKeys }) => (repositoryKeys.includes(key)
+            ? repositoryKeys.filter(other => other !== key)
+            : []))),
+        })),
+      )
     },
     decide,
     /** Hide a question until a time. Without one, it shows again. */
     snooze: async (requestId: string, until: Date | undefined, changeId = generateId()): Promise<void> => {
-      await change(workerId => workerMemory.snoozeMemoryRequest(workerId, { requestId, ...(until && { until: timestampFromDate(until) }), changeId }))
+      const snoozed = until && { snoozedUntil: timestampFromDate(until) }
+      await change(
+        workerId => workerMemory.snoozeMemoryRequest(workerId, { requestId, ...(snoozed && { until: snoozed.snoozedUntil }), changeId }),
+        () => update(({ requests }) => ({
+          requests: requests.map((view) => {
+            if (view.requestId !== requestId || !view.request)
+              return view
+            const { snoozedUntil: _, ...request } = view.request
+            // The snooze is a new version of the question, and an answer states the version that it belongs to.
+            return { ...view, request: { ...request, ...snoozed }, changeId }
+          }),
+        })),
+      )
     },
     /** The user closed the view. Nothing depends on the answer, so a failure costs only a mark. */
     markSeen: async (until: Date): Promise<void> => {
@@ -521,10 +631,10 @@ export function createMemoryStore(deps: MemoryStoreDeps) {
       (await accounts.callAt(workerId, at => workerMemory.listMemoryPrograms(at, {}))).programs,
     /** What an import can take. The notes of a program stand on one machine, and every machine can read a file. */
     importable: async (origin: ImportOrigin, workerId?: string): Promise<readonly ImportableMemory[]> =>
-      (await atOrigin(workerId, at => workerMemory.listImportableMemories(at, { origin: { origin } }))).items,
+      (await ask(at => workerMemory.listImportableMemories(at, { origin: { origin } }), undefined, workerId)).items,
     /** Import what the user selected. It can take longer than a usual call, so it waits while the machine is connected. */
     importItems: (origin: ImportOrigin, selections: readonly ImportSelection[], workerId?: string, changeId = generateId()): Promise<ImportMemoriesResponse> =>
-      change(source => atOrigin(workerId ?? source, at => workerMemory.importMemories(at, { changeId, origin: { origin }, selections: [...selections] }, { waitWhileConnected: true, retryUnavailable: false }))),
+      change(at => workerMemory.importMemories(at, { changeId, origin: { origin }, selections: [...selections] }, { waitWhileConnected: true, retryUnavailable: false }), undefined, workerId),
     /** What an agent has. Only the machine of the agent knows it. */
     memoryOfAgent: (workerId: string, agentId: string, signal?: AbortSignal) =>
       accounts.callAt(workerId, at => workerMemory.listMemory(at, { agentId }, signal && { signal })),

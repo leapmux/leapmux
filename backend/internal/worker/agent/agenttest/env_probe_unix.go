@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -56,6 +57,10 @@ func (r ProbeRun) Values(key string) []string {
 	}
 	return values
 }
+
+// Env returns the whole environment of the run as sorted `KEY=value` lines, so a test can compare two
+// runs.
+func (r ProbeRun) Env() []string { return slices.Sorted(slices.Values(r.env)) }
 
 // NewEnvProbe writes the fake, named binary, into a new directory. Pass
 // Program to a start that takes a shellwrap.Spec, so no PATH lookup can find the

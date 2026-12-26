@@ -85,39 +85,39 @@ func TestRole_TheChoicesOfANewAgent(t *testing.T) {
 		preset  leapmuxv1.PermissionPresetKind
 	}{
 		"nothing stated": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "reviewer"}, program: codexProgram,
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer")}, program: codexProgram,
 			options: map[string]string{agent.OptionIDModel: "gpt-role", agent.OptionIDEffort: "high"}, preset: agent.PermissionPresetBypass,
 		},
 		"the model and the effort stated": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "reviewer", AgentProvider: codexProgram, Options: map[string]string{agent.OptionIDModel: "mine", agent.OptionIDEffort: "low"}},
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer"), AgentProvider: codexProgram, Options: map[string]string{agent.OptionIDModel: "mine", agent.OptionIDEffort: "low"}},
 			program: codexProgram, options: map[string]string{agent.OptionIDModel: "mine", agent.OptionIDEffort: "low"}, preset: agent.PermissionPresetBypass,
 		},
 		"a preset stated": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "reviewer", PermissionPreset: agent.PermissionPresetSmart},
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer"), PermissionPreset: agent.PermissionPresetSmart},
 			program: codexProgram, options: map[string]string{agent.OptionIDModel: "gpt-role"}, preset: agent.PermissionPresetSmart,
 		},
 		"a permission mode stated": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "reviewer", Options: map[string]string{agent.OptionIDPermissionMode: codex.ModeUnlessTrusted}},
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer"), Options: map[string]string{agent.OptionIDPermissionMode: codex.ModeUnlessTrusted}},
 			program: codexProgram, options: map[string]string{agent.OptionIDPermissionMode: codex.ModeUnlessTrusted},
 		},
 		"one option of the preset stated": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "reviewer", Options: map[string]string{contracts.CodexOptionPermissionProfile: codex.ProfileReadOnly}},
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer"), Options: map[string]string{contracts.CodexOptionPermissionProfile: codex.ProfileReadOnly}},
 			program: codexProgram, options: map[string]string{contracts.CodexOptionPermissionProfile: codex.ProfileReadOnly},
 		},
 		"another program": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "reviewer", AgentProvider: claudeCode},
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer"), AgentProvider: claudeCode},
 			program: claudeCode, options: map[string]string{agent.OptionIDPermissionMode: contracts.ClaudeModeBypassPermissions}, preset: agent.PermissionPresetBypass,
 		},
 		"a permission mode of the role": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "strict"}, program: codexProgram,
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("strict")}, program: codexProgram,
 			options: map[string]string{agent.OptionIDPermissionMode: codex.ModeUnlessTrusted},
 		},
 		"the permission mode belongs to another program": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "strict", AgentProvider: claudeCode}, program: claudeCode,
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("strict"), AgentProvider: claudeCode}, program: claudeCode,
 			options: map[string]string{agent.OptionIDPermissionMode: contracts.ClaudeModeAuto},
 		},
 		"a role for any program": {
-			request: &leapmuxv1.OpenAgentRequest{RoleId: "any", AgentProvider: codexProgram}, program: codexProgram, preset: agent.PermissionPresetSmart,
+			request: &leapmuxv1.OpenAgentRequest{RoleId: new("any"), AgentProvider: codexProgram}, program: codexProgram, preset: agent.PermissionPresetSmart,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -155,22 +155,22 @@ func TestRole_WhatThisMachineDoesNotHave(t *testing.T) {
 		return testError{code: writer.errors[0].code, message: writer.errors[0].message}
 	}
 	notFound := int32(codes.NotFound)
-	assert.Equal(t, testError{code: notFound, message: "This role does not exist."}, refused(&leapmuxv1.OpenAgentRequest{RoleId: "gone"}))
-	assert.Equal(t, testError{code: notFound, message: "This role does not exist."}, refused(&leapmuxv1.OpenAgentRequest{RoleId: "nope"}))
-	assert.Equal(t, testError{code: notFound, message: `The role "Explorer" needs Grok Build, which this machine does not have.`}, refused(&leapmuxv1.OpenAgentRequest{RoleId: "grok"}))
-	f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: "grok", AgentProvider: codexProgram, WorkingDir: f.repo}) // An explicit choice wins.
+	assert.Equal(t, testError{code: notFound, message: "This role does not exist."}, refused(&leapmuxv1.OpenAgentRequest{RoleId: new("gone")}))
+	assert.Equal(t, testError{code: notFound, message: "This role does not exist."}, refused(&leapmuxv1.OpenAgentRequest{RoleId: new("nope")}))
+	assert.Equal(t, testError{code: notFound, message: `The role "Explorer" needs Grok Build, which this machine does not have.`}, refused(&leapmuxv1.OpenAgentRequest{RoleId: new("grok")}))
+	f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: new("grok"), AgentProvider: codexProgram, WorkingDir: f.repo}) // An explicit choice wins.
 
-	_, opts := f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: "model", WorkingDir: f.repo})
+	_, opts := f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: new("model"), WorkingDir: f.repo})
 	assert.Equal(t, "gpt-new", opts.Options[agent.OptionIDModel], "nobody knows the models before the first start")
 	recordProviderOptionCatalog(t.Context(), f.svc.Queries, f.svc.Agents.Registry(), codexProgram, []*leapmuxv1.AvailableOptionGroup{{
 		Id: agent.OptionIDModel, Label: "Model", Mutable: true, Options: []*leapmuxv1.AvailableOption{{Id: "gpt-old", Name: "Old"}},
 	}})
-	assert.Equal(t, testError{code: notFound, message: `The role "Tester" needs the model gpt-new, which Codex does not offer on this machine.`}, refused(&leapmuxv1.OpenAgentRequest{RoleId: "model"}))
-	_, opts = f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: "model", Options: map[string]string{agent.OptionIDModel: "gpt-old"}, WorkingDir: f.repo})
+	assert.Equal(t, testError{code: notFound, message: `The role "Tester" needs the model gpt-new, which Codex does not offer on this machine.`}, refused(&leapmuxv1.OpenAgentRequest{RoleId: new("model")}))
+	_, opts = f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: new("model"), Options: map[string]string{agent.OptionIDModel: "gpt-old"}, WorkingDir: f.repo})
 	assert.Equal(t, "gpt-old", opts.Options[agent.OptionIDModel])
 
 	f.waitForCopy()
-	_, opts = f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: "model", Options: map[string]string{agent.OptionIDModel: "gpt-old"}, WorkingDir: f.repo})
+	_, opts = f.open(direct(), &leapmuxv1.OpenAgentRequest{RoleId: new("model"), Options: map[string]string{agent.OptionIDModel: "gpt-old"}, WorkingDir: f.repo})
 	assert.NotEmpty(t, opts, "an old copy still knows the role")
 }
 
@@ -178,13 +178,14 @@ func TestRole_AMachineThatWaitsForItsFirstCopy(t *testing.T) {
 	t.Parallel()
 	f := newRoleFixture(t)
 	f.waitForCopy()
-	writer := openAgentAs(t, f.d, direct(), &leapmuxv1.OpenAgentRequest{RoleId: "reviewer", WorkingDir: f.repo})
+	writer := openAgentAs(t, f.d, direct(), &leapmuxv1.OpenAgentRequest{RoleId: new("reviewer"), WorkingDir: f.repo})
 	require.Len(t, writer.errors, 1)
 	assert.Equal(t, codeFailedPrecondition, writer.errors[0].code)
 	assert.Contains(t, writer.errors[0].message, "waits for its first copy")
 }
 
-// An agent that comes from another one keeps the role. The choices then come from the source.
+// An agent that comes from another one keeps the role and the choice for the memory of the workspace, unless
+// the request states them. An empty role and a false choice count also. The other choices come from the source.
 func TestRole_OfAForkAndOfACopyOfTheSettings(t *testing.T) {
 	t.Parallel()
 	for _, start := range []string{"fork", "settings"} {
@@ -197,32 +198,76 @@ func TestRole_OfAForkAndOfACopyOfTheSettings(t *testing.T) {
 				WorkingDir: f.repo, WorkspaceID: "ws1", RoleID: "reviewer", WithoutWorkspaceMemory: true, Options: marshalOptions(OptionMap{agent.OptionIDModel: "gpt-changed", agent.OptionIDEffort: "low"}),
 			})
 			require.NoError(t, f.svc.Queries.UpdateAgentSessionID(t.Context(), db.UpdateAgentSessionIDParams{ID: "source", AgentSessionID: "session-1"}))
-			request := func(role string) *leapmuxv1.OpenAgentRequest {
+			request := func(role *string, withoutMemory *bool) *leapmuxv1.OpenAgentRequest {
 				if start == "settings" {
-					return &leapmuxv1.OpenAgentRequest{RoleId: role, SessionSource: &leapmuxv1.OpenAgentRequest_SettingsSourceAgentId{SettingsSourceAgentId: "source"}}
+					return &leapmuxv1.OpenAgentRequest{
+						RoleId: role, WithoutWorkspaceMemory: withoutMemory, SessionSource: &leapmuxv1.OpenAgentRequest_SettingsSourceAgentId{SettingsSourceAgentId: "source"},
+					}
 				}
 				return &leapmuxv1.OpenAgentRequest{
-					RoleId: role, WorkingDir: f.repo, AgentProvider: codexProgram, Options: map[string]string{agent.OptionIDModel: "gpt-changed"},
+					RoleId: role, WithoutWorkspaceMemory: withoutMemory, WorkingDir: f.repo, AgentProvider: codexProgram, Options: map[string]string{agent.OptionIDModel: "gpt-changed"},
 					SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}},
 				}
 			}
-			info, opts := f.open(direct(), request(""))
+			info, opts := f.open(direct(), request(nil, nil))
 			assert.Equal(t, "reviewer", info.GetRoleId())
 			assert.True(t, info.GetWithoutWorkspaceMemory())
 			assert.Equal(t, "gpt-changed", opts.Options[agent.OptionIDModel], "the user changed the model of the source")
 
-			info, opts = f.open(direct(), request("tester"))
+			info, opts = f.open(direct(), request(new("tester"), nil))
 			assert.Equal(t, "tester", info.GetRoleId())
+			assert.True(t, info.GetWithoutWorkspaceMemory())
 			if start == "fork" {
 				assert.Equal(t, "high", opts.Options[agent.OptionIDEffort], "the request leaves the effort open")
 			} else {
 				assert.Equal(t, "low", opts.Options[agent.OptionIDEffort], "the settings are the ones of the source")
 			}
 
+			info, opts = f.open(direct(), request(new(""), nil))
+			assert.Empty(t, info.GetRoleId(), "the user chose no role")
+			assert.True(t, info.GetWithoutWorkspaceMemory())
+			assert.Equal(t, "gpt-changed", opts.Options[agent.OptionIDModel])
+			info, _ = f.open(direct(), request(nil, new(false)))
+			assert.Equal(t, "reviewer", info.GetRoleId())
+			assert.False(t, info.GetWithoutWorkspaceMemory(), "the user wants the memory of the workspace again")
+
 			// A role that is gone gives nothing, and it does not stop a copy of its agent.
 			f.call(direct(), leapmuxv1connect.WorkerMemoryServiceDeleteMemoryRoleProcedure, &leapmuxv1.DeleteMemoryRoleRequest{RoleId: "reviewer", ChangeId: f.nextChange()}, &leapmuxv1.DeleteMemoryRoleResponse{})
-			f.open(direct(), request(""))
+			f.open(direct(), request(nil, nil))
 		})
+	}
+}
+
+// The switch turns off the memory and not the roles. So an agent reads each role completely, and it reads
+// and changes nothing else.
+func TestRole_AnAgentReadsTheRolesWhileTheMemoryIsOff(t *testing.T) {
+	t.Parallel()
+	f := newRoleFixture(t)
+	f.save("reviewer", &leapmuxv1.MemoryRole{Name: "Reviewer", Instructions: "Look for races.", Provider: codexProgram, Model: "gpt-role", Effort: "high"})
+	f.agent("with-role", db.CreateAgentParams{WorkingDir: f.repo, WorkspaceID: "ws1", RoleID: "reviewer"})
+	f.apply(direct(), addEntry("of-role", onRole("reviewer"), "Races hide in the retry."), addEntry("of-repository", onRepository(testRepositoryKey), "Run the linter."))
+
+	for name, caller := range map[string]channel.Caller{"the user": direct(), "the agent with the role": agentTabCaller("with-role"), "another agent": agentTabCaller("agent-1")} {
+		resp := &leapmuxv1.ListMemoryRolesResponse{}
+		f.call(caller, leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure, &leapmuxv1.ListMemoryRolesRequest{}, resp)
+		require.Len(t, resp.GetRoles(), 1, name)
+		assert.Equal(t, "reviewer", resp.GetRoles()[0].GetRoleId(), name)
+		assert.Equal(t, "Look for races.", resp.GetRoles()[0].GetRole().GetInstructions(), name)
+		assert.Equal(t, "gpt-role", resp.GetRoles()[0].GetRole().GetModel(), name)
+		assert.EqualValues(t, 1, resp.GetRoles()[0].GetEntries(), "%s: a number is no entry", name)
+	}
+
+	refused := f.reads()
+	delete(refused, leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure)
+	refused[leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure] = &leapmuxv1.ListMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{onRole("reviewer")}}
+	refused[leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure] = &leapmuxv1.ExportMemoryRequest{Levels: []*leapmuxv1.MemoryLevel{onRole("reviewer")}}
+	refused[leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure] = &leapmuxv1.GetMemoryEntryRequest{EntryId: "of-role"}
+	refused[leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure] = &leapmuxv1.ChangeMemoryEntriesRequest{
+		ChangeId: f.nextChange(), Changes: []*leapmuxv1.MemoryEntryChange{addEntry("new", onRole("reviewer"), "Text.")},
+	}
+	for procedure, req := range refused {
+		assert.Equal(t, testError{code: codeFailedPrecondition, message: "The shared memory is off. The user can turn it on in Preferences."},
+			f.callAs(t, agentTabCaller("with-role"), procedure, req, &emptypb.Empty{}), procedure)
 	}
 }
 
@@ -234,7 +279,7 @@ func TestRole_AnAgentOpensAnAgent(t *testing.T) {
 	f.agent("opener", db.CreateAgentParams{WorkingDir: f.repo, WorkspaceID: "ws1", RoleID: "reviewer"})
 	info, _ := f.open(agentTabCaller("opener"), &leapmuxv1.OpenAgentRequest{WorkingDir: f.repo, AgentProvider: codexProgram})
 	assert.Empty(t, info.GetRoleId())
-	info, _ = f.open(agentTabCaller("opener"), &leapmuxv1.OpenAgentRequest{WorkingDir: f.repo, AgentProvider: codexProgram, RoleId: "reviewer", WithoutWorkspaceMemory: true})
+	info, _ = f.open(agentTabCaller("opener"), &leapmuxv1.OpenAgentRequest{WorkingDir: f.repo, AgentProvider: codexProgram, RoleId: new("reviewer"), WithoutWorkspaceMemory: new(true)})
 	assert.Equal(t, "reviewer", info.GetRoleId())
 	assert.True(t, info.GetWithoutWorkspaceMemory())
 }

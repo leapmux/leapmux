@@ -20,6 +20,9 @@ type MemoryWire struct {
 	Steer func(t *testing.T, request agent.SteerRequest) []byte
 	// BlockBehind is for a program that makes the title of a session out of the start of a message.
 	BlockBehind bool
+	// ReadsReferences is for a program that replaces a reference to a file in a message by the content
+	// of the file.
+	ReadsReferences bool
 }
 
 // MemoryBlockForTest is a block of the shared memory as the Worker makes it.
@@ -38,9 +41,14 @@ const (
 //   - The model reads the block once, and before the text of the user, except with BlockBehind.
 //   - A text that holds only the words of the user stays free of the block.
 //   - An input without a block has no trace of one.
+//   - A reference to a file in the block is inert with ReadsReferences, and it stays as it stands
+//     without. A reference in the text of the user always stays, because the user asks for the file.
 func RunMemoryConformance(t *testing.T, wire MemoryWire) {
 	t.Helper()
-	const text = "Which port does the server use?"
+	const (
+		reference = "@file:notes.txt"
+		text      = "Which port does the server of " + reference + " use?"
+	)
 	send := map[string]func(*testing.T, string) []byte{"an input": func(t *testing.T, block string) []byte {
 		return wire.Send(t, agent.Input{Text: text, Memory: block})
 	}}
@@ -72,6 +80,16 @@ func RunMemoryConformance(t *testing.T, wire MemoryWire) {
 				want = text + "\n\n" + MemoryBlockForTest
 			}
 			assert.Equal(t, want, blocks[0])
+		})
+		t.Run(name+" with a reference in the block", func(t *testing.T) {
+			want := reference
+			if wire.ReadsReferences {
+				want = "＠file:notes.txt"
+			}
+			const fact = "The other ports stand in "
+			sent := strings.Join(requestStrings(t, send(t, strings.Replace(MemoryBlockForTest, memoryFactForTest, fact+reference, 1))), "\n")
+			assert.Contains(t, sent, fact+want)
+			assert.Contains(t, sent, text)
 		})
 	}
 }

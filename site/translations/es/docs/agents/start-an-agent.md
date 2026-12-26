@@ -3,7 +3,7 @@ title: "Iniciar un agente"
 description: "Inicie un agente en LeapMux: elija su carpeta, su worktree de Git, su modelo y sus permisos, y envíe el primer mensaje. También puede iniciar varios a la vez."
 type: docs
 weight: 1
-source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
+source_blob: 54d4896ddc236f637b42a7c2ba2084e15e6c9a8a
 ---
 
 Inicie un agente de programación en la carpeta que elija, con o sin un primer mensaje.
@@ -47,7 +47,7 @@ Los controles situados debajo del campo de mensaje determinan cómo se ejecuta e
 - **Modo:** cómo trabaja el agente, por ejemplo en el modo Plan. En la mayoría de los agentes, el modo también decide qué hace el agente sin preguntar. Consulte [el modo de un agente nuevo](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (el botón **…**): **Smart permissions**, **Bypass permissions** y los demás ajustes del agente. En un tile estrecho, y con algunos agentes, el modo también está aquí.
 
-El botón **No Role** (sin rol), situado encima del campo de mensaje, asigna al agente un [rol](/docs/workspace/shared-memory/#give-an-agent-a-role), como “Reviewer” (revisor). Un rol contiene instrucciones para el agente y puede definir los valores de los controles anteriores.
+El botón **No Role** (sin rol), situado encima del campo de mensaje, asigna al agente un [rol](/docs/workspace/shared-memory/#give-an-agent-a-role), como “Reviewer” (revisor). El botón aparece cuando existe al menos un rol o mientras la memoria compartida está activada. Un rol contiene instrucciones para el agente y puede definir los valores de los controles anteriores.
 
 Más tarde puede cambiar todo esto, excepto el propio agente. El rol se cambia en el menú de la pestaña, y los demás ajustes, en el chat.
 
@@ -93,7 +93,7 @@ Haga clic en **Options**, en la fila situada encima del campo de mensaje, para v
 - **Placement:** **Top-level**, o **Child tab** para abrir el agente debajo de otra pestaña.
 - **Title:** el nombre de la pestaña. LeapMux sugiere uno.
 - **Resume an existing session:** Continúe una conversación anterior. Consulte [Reanudar una sesión anterior](/docs/agents/restart-and-fork/#resume-an-old-session).
-- **Start without the memory of the workspace** (iniciar sin la memoria del espacio de trabajo): El agente no recibe las entradas que guardaron los demás agentes de este espacio de trabajo. Use esta opción para obtener una opinión independiente. El agente sí recibe las entradas del repositorio, las de su rol y las del ámbito **You** (usted), y puede leer las demás con un comando. La casilla aparece mientras la [memoria compartida](/docs/workspace/shared-memory/) está activada.
+- **Start without the memory of the workspace** (iniciar sin la memoria del espacio de trabajo): El agente no recibe ni las instrucciones ni las entradas de este espacio de trabajo. Use esta opción para obtener una opinión independiente. El agente sí recibe las instrucciones y las entradas del repositorio, de su rol y del ámbito **You** (usted), y puede leer las demás con un comando. La casilla aparece mientras la [memoria compartida](/docs/workspace/shared-memory/) está activada, pero no en el lanzador de un espacio de trabajo nuevo.
 
 Muse Code añade aquí **Folder trust**, que decide si el agente carga la configuración del proyecto.
 

@@ -1342,6 +1342,7 @@ export const AppShell: Component = () => {
     workspaceIds: () => liveWorkspaces().map(({ id }) => id),
     tabsOf: id => tabView.forWorkspace(id),
     pinsOf: pins.forWorkspace,
+    isPinned: id => liveWorkspaces().some(row => row.id === id && row.pinned),
     repoGitStore,
     linkedWith: memoryNames.linkedWith,
   })
@@ -2330,6 +2331,7 @@ export const AppShell: Component = () => {
   // Workspace selection switches in place — there is no per-workspace URL.
   function handleSelectWorkspace(id: string) {
     endFocusRequest()
+    workspaceRepositories.reveal(id)
     showWorkspace(id)
   }
 
@@ -2344,10 +2346,12 @@ export const AppShell: Component = () => {
    * same order, as a click on the tab in the sidebar (see the tree's
    * `onTabClick` in WorkspaceSectionContent). The selection activates the tab
    * and focuses its tile first, which works for a workspace that is not on
-   * screen yet, and the switch then brings that workspace into view.
+   * screen yet, and the switch then brings that workspace into view. The list
+   * of the workspaces must show it, so its group opens.
    */
   function revealTab(tab: Tab, options?: TabSelectOptions) {
     tabOps.handleTabSelect(tab, options)
+    workspaceRepositories.reveal(tab.workspaceId)
     // Not `handleSelectWorkspace`, which ends the focus request that the selection just made.
     if (tab.workspaceId !== workspace.activeWorkspaceId())
       showWorkspace(tab.workspaceId)

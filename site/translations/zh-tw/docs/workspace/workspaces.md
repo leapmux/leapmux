@@ -3,7 +3,7 @@ title: "管理工作空間"
 description: "建立工作空間、從側邊欄尋找分頁、依儲存庫將工作空間分組、釘選資料夾，並在多部裝置上使用同一個工作空間。"
 type: docs
 weight: 1
-source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
+source_blob: 634ce488d036983df149df1070b393c9414ecbef
 ---
 
 **工作空間**包含一項工作的所有分頁，例如一項功能或一項錯誤修正。其中的分頁可以使用您任何一台機器上的任何資料夾。本頁說明如何建立工作空間、如何在其中尋找分頁，以及如何讓側邊欄保持整齊。
@@ -75,9 +75,9 @@ source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
 
 {{< screenshot src="workspaces-by-repository" alt="側邊欄，每個儲存庫各有一個群組，下方是 Several repositories 與 No repository 群組" caption="每個工作空間都位於其儲存庫的群組中。" >}}
 
-工作空間所屬的群組取決於其分頁的資料夾，因此您無法將工作空間拖曳到其他群組。儲存庫的群組之後還有 3 個群組：
+工作空間所屬的群組取決於其分頁的資料夾與[已釘選的資料夾](#pin-a-repository-or-a-folder)，因此您無法將工作空間拖曳到其他群組。儲存庫的群組之後還有 3 個群組：
 
-- **Several repositories** 包含分頁位於多個儲存庫的工作空間。
+- **Several repositories** 包含分頁或已釘選的資料夾位於多個儲存庫的工作空間。
 - **No repository** 包含資料夾不在 Git 中的工作空間。
 - **Repository not known** 只有在某台機器離線，且此瀏覽器從未見過該機器上的資料夾時，才會出現。
 
@@ -126,7 +126,7 @@ source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
 
 ### 工作空間沒有標題 {#a-workspace-has-no-title}
 
-標題由您的機器保存，而目前沒有任何機器在線上。該項目會改為顯示工作空間的儲存庫或其中一個分頁，您仍然可以開啟該工作空間。若要再次看到標題，請啟動您的其中一台機器。
+標題由您的機器保存，而目前沒有任何機器在線上。該項目會改為顯示分頁的類型與數量，例如「2 agents, 1 terminal」，您仍然可以開啟該工作空間。若要再次看到標題，請啟動您的其中一台機器。
 
 ### 已釘選的位置顯示警告 {#a-pinned-location-shows-a-warning}
 

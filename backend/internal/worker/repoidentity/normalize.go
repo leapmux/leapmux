@@ -25,6 +25,9 @@ var defaultPorts = map[string]string{"http": "80", "https": "443", "ssh": "22", 
 var (
 	windowsPath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	schemeForm  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	// Git reads "<transport>::<address>" with the program git-remote-<transport>, such as
+	// git-remote-gcrypt.
+	helperForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+.-]*::`)
 	// A host can come from a repository of somebody else, and it becomes an argument of ssh.
 	plainHost = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 )
@@ -36,6 +39,13 @@ func Normalize(remote string, sshHost func(string) string) (key, localPath strin
 	remote = strings.TrimSpace(remote)
 	if remote == "" || strings.ContainsFunc(remote, unicode.IsControl) {
 		return "", ""
+	}
+	if helper := helperForm.FindString(remote); helper != "" {
+		// The address behind these two is a command or the numbers of open files.
+		if helper == "ext::" || helper == "fd::" {
+			return "", ""
+		}
+		return Normalize(strings.TrimPrefix(remote, helper), sshHost)
 	}
 	if windowsPath.MatchString(remote) {
 		return "", remote
@@ -108,16 +118,26 @@ func repositoryKey(scheme, host, port, repository string, sshHost func(string) s
 	return key
 }
 
-// WithoutCredentials removes the user and the password from an HTTP URL, so that nobody sees them.
-// An SSH URL keeps its user, because Git needs it.
+// WithoutCredentials removes the password from a remote URL, so that nobody sees it. An HTTP URL
+// loses its user also, because it can be a token. Every other URL keeps its user, because Git needs
+// it for SSH.
 func WithoutCredentials(remote string) string {
-	scheme, rest, ok := strings.Cut(remote, "://")
-	if !ok || (!strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https")) {
-		return remote
+	if helper := helperForm.FindString(remote); helper != "" {
+		return helper + WithoutCredentials(strings.TrimPrefix(remote, helper))
 	}
+	scheme := schemeForm.FindString(remote)
+	rest := remote[len(scheme):]
 	end := strings.IndexAny(rest, "/?#")
 	if end < 0 {
 		end = len(rest)
 	}
-	return scheme + "://" + rest[strings.LastIndex(rest[:end], "@")+1:]
+	at := strings.LastIndex(rest[:end], "@")
+	if scheme == "" || at < 0 {
+		return remote
+	}
+	user, _, _ := strings.Cut(rest[:at], ":")
+	if user == "" || strings.EqualFold(scheme, "http://") || strings.EqualFold(scheme, "https://") {
+		return scheme + rest[at+1:]
+	}
+	return scheme + user + rest[at:]
 }

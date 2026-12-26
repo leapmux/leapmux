@@ -604,6 +604,29 @@ func (h *history) checkDeletedWorkspaces(st *state) {
 	}
 }
 
+// modelSteps is how many random things one history does. Some defects need a machine that lacks a
+// key and a break of 30 days, and only a long history finds them. The odd seeds are short, because
+// all histories together must stay far below the ten minutes that go test gives a package.
+func modelSteps(seed uint64) int {
+	if seed%2 == 0 {
+		return 200
+	}
+	return 100
+}
+
+func runHistory(t *testing.T, b *bench, seed uint64, kind int, realSeal bool) {
+	t.Helper()
+	h := newHistory(t, b, seed, kind, realSeal)
+	for range modelSteps(seed) {
+		h.step()
+	}
+	if broken := h.finish(); len(broken) > 0 {
+		t.Errorf("seed %d: %s", seed, strings.Join(broken[:min(len(broken), 6)], "\n"))
+	}
+}
+
+var modelKinds = []string{noBackup: "no backup returns", anyBackup: "a Hub or a machine returns", hubBackup: "only the Hub returns"}
+
 // TestModel runs random histories against the real store functions of the Hub on SQLite.
 // Section 8 of the plan says what each kind promises. A failure states its seed.
 func TestModel(t *testing.T) {
@@ -612,8 +635,7 @@ func TestModel(t *testing.T) {
 	if testing.Short() {
 		runs, realRuns = 100, 5
 	}
-	kinds := []string{"no backup returns", "a Hub or a machine returns", "only the Hub returns"}
-	for kind, name := range kinds {
+	for kind, name := range modelKinds {
 		for _, realSeal := range []bool{false, true} {
 			n, name := runs, name
 			if realSeal {
@@ -624,16 +646,29 @@ func TestModel(t *testing.T) {
 					t.Parallel()
 					b := newBench(t)
 					for seed := group; seed < n; seed += groups {
-						h := newHistory(t, b, uint64(seed), kind, realSeal)
-						for range 140 {
-							h.step()
-						}
-						if broken := h.finish(); len(broken) > 0 {
-							t.Errorf("seed %d: %s", seed, strings.Join(broken[:min(len(broken), 6)], "\n"))
-						}
+						runHistory(t, b, uint64(seed), kind, realSeal)
 					}
 				})
 			}
 		}
+	}
+}
+
+// Each of these histories failed once. In 51892, a change was lost. The other two ended with
+// machines that wait for each other.
+func TestModel_TheSeedsThatFailedBefore(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind int
+		seed uint64
+	}{
+		{noBackup, 50156},
+		{noBackup, 51892},
+		{anyBackup, 51302},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", modelKinds[tc.kind], tc.seed), func(t *testing.T) {
+			t.Parallel()
+			runHistory(t, newBench(t), tc.seed, tc.kind, false)
+		})
 	}
 }
