@@ -278,3 +278,53 @@ func TestIntegrationManifestPages(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.FileExists(t, filepath.Join(root, names[0]))
 }
+
+func TestIntegrationRejectsShellSpec(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	clock := testutil.NewQuartzMock(t)
+	root := testutil.NewGitRepo(t)
+	m := New(t.TempDir(), root, clock)
+	defer m.Close()
+	c := channel.LocalAgentCaller(userid.MustNew("user"))
+
+	snap, err := m.PreviewIntegration(ctx, c, &pb.PreviewIntegrationRequest{
+		Inputs: &pb.WorktreeInputs{Dir: root, Base: "main", Selectors: []string{root}},
+	}, 65536)
+	require.NoError(t, err)
+	require.NotEmpty(t, snap.Id)
+
+	shellSpecs := []*pb.ProcessSpec{
+		{Argv: []string{"echo hi"}, UseShell: true},
+		{Argv: []string{"git"}, Shell: "sh"},
+	}
+	for i, spec := range shellSpecs {
+		_, err := m.VerifyIntegration(ctx, c, &pb.VerifyIntegrationRequest{
+			Action: "reserve",
+			Run: &pb.VerificationRun{
+				Source:           "source",
+				Targets:          []string{"source"},
+				SnapshotId:       snap.Id,
+				SnapshotSelector: snap.Id,
+				RequestId:        fmt.Sprintf("reject-shell-%d", i),
+				Command:          spec,
+			},
+		}, 65536)
+		require.Error(t, err, "reserve must reject shell spec %+v", spec)
+
+		runID := fmt.Sprintf("r_%026d", i)
+		_, err = m.VerifyIntegration(ctx, c, &pb.VerifyIntegrationRequest{
+			Action: "prepare",
+			Id:     runID,
+			Run: &pb.VerificationRun{
+				Id:           runID,
+				Command:      spec,
+				ObjectFormat: "sha1",
+				Size:         1,
+				Candidate:    strings.Repeat("a", 40),
+				Expires:      clock.Now().Add(launchWindow).Unix(),
+			},
+		}, 65536)
+		require.Error(t, err, "prepare must reject shell spec %+v", spec)
+	}
+}

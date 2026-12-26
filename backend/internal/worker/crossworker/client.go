@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -328,6 +329,7 @@ func (c *Client) StreamInner(ctx context.Context, targetWorkerID string, userID 
 // *tunnel.Channel implements it, and a test substitutes a fake.
 type streamRPCChannel interface {
 	streamChannel
+	ClosedErr() error
 	SendRequestNoWait(ctx context.Context, req *leapmuxv1.InnerRpcRequest, handlers tunnel.RPCHandlers) (uint64, error)
 	UnregisterPending(reqID uint64)
 	UnregisterStream(reqID uint64)
@@ -339,25 +341,37 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 	done := make(chan struct{})
 	var doneOnce sync.Once
 	var streamErr error
-	// stopping drops queued frames as soon as teardown begins, while sendMu
-	// serializes onMsg calls and lets teardown wait for an in-flight onMsg to
-	// finish before runStream returns to its ConnectRPC handler.
+	finish := func(err error) {
+		doneOnce.Do(func() {
+			streamErr = err
+			close(done)
+		})
+	}
+	// stopping drops queued frames as soon as teardown begins, while sendMu and
+	// closed act as the single settlement gate across all terminal paths so no
+	// frame is delivered after End: true or an error frame, and teardown waits
+	// for any in-flight onMsg before runStream returns.
 	var stopping atomic.Bool
 	var sendMu sync.Mutex
 	var closed bool
-	forward := func(m *leapmuxv1.InnerStreamMessage) (error, bool) {
+	forward := func(m *leapmuxv1.InnerStreamMessage) (sent bool, settled bool, sendErr error) {
 		if stopping.Load() {
-			return nil, false
+			return false, false, nil
 		}
 		sendMu.Lock()
 		defer sendMu.Unlock()
 		if closed {
-			return nil, false
+			return false, false, nil
 		}
-		if onMsg == nil {
-			return nil, true
+		if onMsg != nil {
+			sendErr = onMsg(m)
 		}
-		return onMsg(m), true
+		if sendErr != nil || m.GetEnd() || m.GetError() != nil {
+			closed = true
+			stopping.Store(true)
+			settled = true
+		}
+		return true, settled, sendErr
 	}
 	// A streaming RPC can end with a unary error (InnerRpcResponse) instead of
 	// a stream frame -- "unknown method", "no dispatcher configured" or "too many
@@ -372,34 +386,17 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 	reqID, err := ch.SendRequestNoWait(ctx, req, tunnel.RPCHandlers{
 		Response: respCh,
 		Stream: func(m *leapmuxv1.InnerStreamMessage) {
-			if rpcErr := m.GetError(); rpcErr != nil {
-				// Assign streamErr inside the Once so it is written exactly once,
-				// happens-before close(done); a trailing error frame after the
-				// terminating one is a no-op and never races `return streamErr`.
-				doneOnce.Do(func() {
-					// Forward the error frame before the stream ends, as the
-					// same-worker path does (controlipc.streamCollector), so the
-					// caller reads the worker's error with its code.
-					_, _ = forward(m)
-					streamErr = channelwire.ErrorOf(rpcErr)
-					close(done)
-				})
+			_, settled, sendErr := forward(m)
+			if !settled {
 				return
 			}
-			sendErr, sent := forward(m)
-			if !sent {
-				return
-			}
-			if sendErr != nil {
-				stopping.Store(true)
-				doneOnce.Do(func() {
-					streamErr = sendErr
-					close(done)
-				})
-				return
-			}
-			if m.GetEnd() {
-				doneOnce.Do(func() { close(done) })
+			switch {
+			case m.GetError() != nil:
+				finish(channelwire.ErrorOf(m.GetError()))
+			case sendErr != nil:
+				finish(sendErr)
+			default:
+				finish(nil)
 			}
 		},
 	})
@@ -417,10 +414,27 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 	defer ch.UnregisterStream(reqID)
 	defer stopping.Store(true)
 	// Expose a controller so the local-IPC router can forward UpdateStream
-	// revisions and cancellations onto this dedicated channel's correlation id. Without it,
-	// a sibling-worker WatchEvents subscription can never revise its interest.
+	// frames and cancellations onto this dedicated channel's correlation id.
+	var ctrlErrCh chan error
 	if bindCtrl != nil {
-		bindCtrl(newCrossWorkerStreamCtrl(ch, reqID))
+		if req.GetMethod() == leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure {
+			ctrlErrCh = make(chan error, 1)
+			bindCtrl(newOrderedCrossWorkerStreamCtrl(ch, reqID, func(err error) {
+				select {
+				case ctrlErrCh <- err:
+				default:
+				}
+			}))
+		} else {
+			bindCtrl(newCrossWorkerStreamCtrl(ch, reqID))
+		}
+	}
+	settleError := func(rpcErr *channelwire.RPCError, errFrame *leapmuxv1.InnerStreamMessage) error {
+		if _, settled, _ := forward(errFrame); settled {
+			finish(rpcErr)
+		}
+		<-done
+		return streamErr
 	}
 	select {
 	case <-done:
@@ -429,14 +443,63 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 		// Server returned a non-stream response: for a streaming RPC this is an
 		// error envelope. Surface it instead of hanging.
 		//
-		// No nil arm: recvLoop never delivers nil and respCh is never closed, so a
-		// closed channel wakes the ch.Context().Done() arm below (see
+		// No nil branch: recvLoop never delivers nil and respCh is never closed, so a
+		// closed channel wakes the ch.Context().Done() branch below (see
 		// tunnel.Channel.Close), never this one.
 		return channelwire.ErrorOf(resp.GetError())
+	case ctrlErr := <-ctrlErrCh:
+		var rpcErr *channelwire.RPCError
+		var errFrame *leapmuxv1.InnerStreamMessage
+		if errors.Is(ctrlErr, errStreamQueueOverflow) {
+			rpcErr = &channelwire.RPCError{
+				Code:    int32(connect.CodeResourceExhausted),
+				Message: ctrlErr.Error(),
+			}
+			errFrame = channelwire.NewStreamError(rpcErr.Code, rpcErr.Message)
+		} else {
+			cause := ch.ClosedErr()
+			if cause == nil {
+				cause = ctrlErr
+			}
+			rpcErr = &channelwire.RPCError{
+				Code:    int32(connect.CodeUnavailable),
+				Message: cause.Error(),
+				Reason:  leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED,
+			}
+			errFrame = channelwire.NewStreamErrorWithDetails(
+				rpcErr.Code,
+				rpcErr.Message,
+				leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED,
+				rpcErr.Reason,
+			)
+		}
+		return settleError(rpcErr, errFrame)
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-ch.Context().Done():
-		return ch.Context().Err()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cause := ch.ClosedErr()
+		if cause == nil {
+			cause = ch.Context().Err()
+		}
+		msg := "worker channel closed"
+		if cause != nil {
+			msg = cause.Error()
+		}
+		rpcErr := &channelwire.RPCError{
+			Code:    int32(connect.CodeUnavailable),
+			Message: msg,
+			Reason:  leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED,
+		}
+		errFrame := channelwire.NewStreamErrorWithDetails(
+			rpcErr.Code,
+			rpcErr.Message,
+			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED,
+			rpcErr.Reason,
+		)
+		return settleError(rpcErr, errFrame)
 	}
 }
 

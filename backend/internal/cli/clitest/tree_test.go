@@ -518,3 +518,39 @@ func TestCloneCommandFlags(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckTree_OptionalMutatingTargetsAllowlist(t *testing.T) {
+	t.Parallel()
+	allowed := cli.NewLeaf(cli.Leaf{
+		Use:      "exec [worker]",
+		Short:    "Run a command",
+		Mutates:  true,
+		Args:     map[string]string{"worker": "A worker id."},
+		Examples: []cli.Example{{Command: "tool worker exec"}},
+		Run:      noop,
+	})
+	disallowed := cli.NewLeaf(cli.Leaf{
+		Use:      "restart [worker]",
+		Short:    "Restart a worker",
+		Mutates:  true,
+		Args:     map[string]string{"worker": "A worker id."},
+		Examples: []cli.Example{{Command: "tool worker restart"}},
+		Run:      noop,
+	})
+
+	rootAllowed := cli.Group("tool", "A tool", cli.Group("worker", "Workers", allowed))
+	rAllowed := &recorder{}
+	CheckTree(rAllowed, rootAllowed, TreeRules{
+		Targets:                 []string{"worker"},
+		OptionalMutatingTargets: map[string][]string{"tool worker exec": {"worker"}},
+	})
+	assert.Empty(t, rAllowed.failures, rAllowed.all())
+
+	rootDisallowed := cli.Group("tool", "A tool", cli.Group("worker", "Workers", disallowed))
+	rDisallowed := &recorder{}
+	CheckTree(rDisallowed, rootDisallowed, TreeRules{
+		Targets:                 []string{"worker"},
+		OptionalMutatingTargets: map[string][]string{"tool worker exec": {"worker"}},
+	})
+	assert.Contains(t, rDisallowed.all(), "must be required")
+}

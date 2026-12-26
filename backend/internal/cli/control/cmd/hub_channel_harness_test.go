@@ -165,7 +165,6 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 // the test's dispatcher. channel.Dispatcher matches a method exactly and has no
 // catch-all, so a new procedure under test goes here.
 var harnessWorkerProcedures = []string{
-	leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure,
 	leapmuxv1connect.WorkerDevelopmentServiceCompareWorktreesProcedure,
 	leapmuxv1connect.WorkerDevelopmentServiceUploadFilesProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
@@ -210,6 +209,7 @@ func harnessDispatcher(disp controlipc.LocalDispatcher) *channel.Dispatcher {
 	// harness forwards that stream too. Without it, a close under the harness
 	// could not subscribe, and would resubscribe until its client wait passed.
 	dispatcher.Handle(leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, channel.Registration{Streaming: true}, disp.DispatchWith)
+	dispatcher.Handle(leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure, channel.Registration{Streaming: true}, disp.DispatchWith)
 	return dispatcher
 }
 

@@ -48,9 +48,10 @@ func TestDevelopmentAccess(t *testing.T) {
 		dispatchTestRequest(d, t.Context(), channel.LocalAgentCaller(owner), &pb.InnerRpcRequest{
 			Method: probe.method, Payload: []byte{0xff},
 		}, w)
-		require.Len(t, w.errors, 1, probe.method)
-		require.Equal(t, codeInvalidArgument, w.errors[0].code, probe.method)
-		require.Equal(t, "invalid request", w.errors[0].message, probe.method)
+		rejections := w.rejections()
+		require.Len(t, rejections, 1, probe.method)
+		require.Equal(t, codeInvalidArgument, rejections[0].code, probe.method)
+		require.Equal(t, "invalid request", rejections[0].message, probe.method)
 	}
 
 	repo, err := filepath.EvalSymlinks(testutil.NewGitRepo(t))
@@ -122,7 +123,7 @@ func TestDevelopmentAccess(t *testing.T) {
 		missing      string
 	}{
 		{"read-only execute", rpc.WorkerDevelopmentServiceExecuteProcessProcedure,
-			&pb.ExecuteProcessRequest{Start: run.Command}, readOnly, "worker:exec"},
+			&pb.ExecuteProcessRequest{Spec: run.Command}, readOnly, "worker:exec"},
 		{"read-only upload", rpc.WorkerDevelopmentServiceUploadFilesProcedure,
 			&pb.UploadFilesRequest{Open: &pb.TransferOptions{Path: filepath.Join(repo, "upload"), DryRun: true}}, readOnly, "file:write"},
 		{"capture without file read", rpc.WorkerDevelopmentServicePreviewIntegrationProcedure,
@@ -137,9 +138,10 @@ func TestDevelopmentAccess(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			w := newTestWriter()
 			dispatchScoped(d, test.grant, test.method, test.request, w)
-			require.Len(t, w.errors, 1)
-			require.Equal(t, codePermissionDenied, w.errors[0].code)
-			require.Contains(t, w.errors[0].message, test.missing)
+			rejections := w.rejections()
+			require.Len(t, rejections, 1)
+			require.Equal(t, codePermissionDenied, rejections[0].code)
+			require.Contains(t, rejections[0].message, test.missing)
 		})
 	}
 	for _, req := range []*pb.VerifyIntegrationRequest{reserve, record, lookup} {
@@ -228,22 +230,20 @@ func TestDevelopmentProcessReadFixture(t *testing.T) {
 	os.Exit(0)
 }
 
-type blockedProcessResponse struct {
+type refuseBindStreamWriter struct {
 	*testResponseWriter
-	started chan struct{}
-	release <-chan struct{}
 }
 
-func (w blockedProcessResponse) SendResponse(response *pb.InnerRpcResponse) error {
-	close(w.started)
-	<-w.release
-	return w.testResponseWriter.SendResponse(response)
+func (w *refuseBindStreamWriter) BindStream(channel.StreamController) (func(), bool) {
+	return nil, false
 }
 
-func TestDevelopmentRejectsOverlappingProcessReads(t *testing.T) {
+func TestDevelopmentExecuteProcessStream(t *testing.T) {
 	t.Parallel()
 	_, dispatcher, _ := setupTestService(t)
 	owner := userid.MustNew("user-1")
+	const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
+
 	for _, route := range []string{"direct", "local IPC", "relay"} {
 		t.Run(route, func(t *testing.T) {
 			ctx := testutil.WallClockContext(t)
@@ -257,70 +257,86 @@ func TestDevelopmentRejectsOverlappingProcessReads(t *testing.T) {
 				caller.RelayWorkerID = "relay-worker"
 				caller.SourceTabID = "source-tab"
 			}
-			const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
-			request := func(r *pb.ExecuteProcessRequest) *pb.InnerRpcRequest {
-				body, err := proto.Marshal(r)
-				require.NoError(t, err)
-				return &pb.InnerRpcRequest{Method: method, Payload: body}
-			}
-			call := func(r *pb.InnerRpcRequest, writer channel.ResponseWriter) {
-				dispatchTestRequest(dispatcher, ctx, caller, r, writer)
-			}
-			response := func(writer *testResponseWriter) *pb.ExecuteProcessResponse {
-				requireOK(t, writer)
-				out := new(pb.ExecuteProcessResponse)
-				require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), out))
-				return out
-			}
-			start := newTestWriter()
-			call(request(&pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
-				Argv: []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
-				Env:  []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"}, Stdin: true,
-			}}), start)
-			id := response(start).Id
-			read := request(&pb.ExecuteProcessRequest{Id: id})
-			release := make(chan struct{})
+			body, err := proto.Marshal(&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
+				Argv:  []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
+				Env:   []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
+				Stdin: true,
+			}})
+			require.NoError(t, err)
+
+			w := newTestWriter()
 			done := make(chan struct{})
-			first := blockedProcessResponse{testResponseWriter: newTestWriter(), started: make(chan struct{}), release: release}
-			defer func() {
-				if release != nil {
-					close(release)
-				}
-			}()
 			go func() {
 				defer close(done)
-				call(read, first)
+				dispatchTestRequest(dispatcher, ctx, caller, &pb.InnerRpcRequest{Method: method, Payload: body}, w)
 			}()
+
+			// Wait for ProcessStarted and Stdout ("output tail"), then close stdin with Eof: true.
+			testutil.RequireEventually(t, func() bool {
+				for _, m := range w.streamsSnapshot() {
+					var ev pb.ExecuteProcessEvent
+					if proto.Unmarshal(m.GetPayload(), &ev) == nil && string(ev.GetStdout()) == "output tail" {
+						return true
+					}
+				}
+				return false
+			})
+
+			eofPayload, err := proto.Marshal(&pb.ExecuteProcessInput{
+				Action: &pb.ExecuteProcessInput_Stdin{Stdin: &pb.ProcessStdinChunk{Eof: true}},
+			})
+			require.NoError(t, err)
+			w.deliverStreamRequest(eofPayload, false)
+
 			select {
-			case <-first.started:
+			case <-done:
 			case <-ctx.Done():
-				t.Fatal("first output response did not reach the sender")
+				t.Fatal("streaming ExecuteProcess handler did not finish")
 			}
-			eof := newTestWriter()
-			call(request(&pb.ExecuteProcessRequest{Id: id, Eof: true}), eof)
-			require.Empty(t, response(eof).Failure)
 
-			second := newTestWriter()
-			call(read, second)
-			require.Len(t, second.errors, 1, "a concurrent reader consumed a process response")
-			require.EqualValues(t, codes.FailedPrecondition, second.errors[0].code)
-			require.Contains(t, second.errors[0].message, "invalid process output token")
-			close(release)
-			release = nil
-			<-done
-			tail := response(first.testResponseWriter)
-			require.Equal(t, "output tail", string(tail.Stdout))
-			require.NotEmpty(t, tail.NextReadToken)
+			frames := w.streamsSnapshot()
+			require.GreaterOrEqual(t, len(frames), 3)
+			var first pb.ExecuteProcessEvent
+			require.NoError(t, proto.Unmarshal(frames[0].GetPayload(), &first))
+			require.NotNil(t, first.GetStarted())
 
-			last := newTestWriter()
-			call(request(&pb.ExecuteProcessRequest{Id: id, ReadToken: tail.NextReadToken}), last)
-			exit := response(last)
-			require.Empty(t, exit.NextReadToken)
-			require.Empty(t, exit.Failure)
-			require.NotNil(t, exit.ExitCode)
-			require.Zero(t, exit.GetExitCode())
+			var stdout strings.Builder
+			var exited *pb.ProcessExited
+			for _, m := range frames {
+				require.Nil(t, m.GetError())
+				if len(m.GetPayload()) == 0 {
+					continue
+				}
+				var ev pb.ExecuteProcessEvent
+				require.NoError(t, proto.Unmarshal(m.GetPayload(), &ev))
+				stdout.Write(ev.GetStdout())
+				if ex := ev.GetExited(); ex != nil {
+					require.True(t, m.GetEnd())
+					exited = ex
+				}
+			}
+			require.Equal(t, "output tail", stdout.String())
+			require.NotNil(t, exited)
+			require.Empty(t, exited.Failure)
+			require.NotNil(t, exited.ExitCode)
+			require.Zero(t, exited.GetExitCode())
 		})
 	}
+
+	t.Run("BindStream refusal fails cleanly", func(t *testing.T) {
+		ctx := testutil.WallClockContext(t)
+		body, err := proto.Marshal(&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
+			Argv: []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
+			Env:  []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
+		}})
+		require.NoError(t, err)
+		w := &refuseBindStreamWriter{testResponseWriter: newTestWriter()}
+		dispatchTestRequest(dispatcher, ctx, channel.LocalIPCCaller(owner), &pb.InnerRpcRequest{Method: method, Payload: body}, w)
+		rejections := w.rejections()
+		require.Len(t, rejections, 1)
+		require.EqualValues(t, codes.FailedPrecondition, rejections[0].code)
+		require.Contains(t, rejections[0].message, "stream binding unavailable")
+	})
 }
 
 func TestTerminalExecutionGrants(t *testing.T) {
@@ -345,12 +361,13 @@ func TestTerminalExecutionGrants(t *testing.T) {
 				require.Equal(t, codePermissionDenied, w.errors[0].code)
 			}
 			w = newTestWriter()
-			dispatchScoped(d, grant, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, &pb.ExecuteProcessRequest{Id: "missing"}, w)
-			require.Len(t, w.errors, 1)
+			dispatchScoped(d, grant, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, &pb.ExecuteProcessRequest{}, w)
+			rejections := w.rejections()
+			require.Len(t, rejections, 1)
 			if tc.exec {
-				require.EqualValues(t, codes.NotFound, w.errors[0].code)
+				require.EqualValues(t, codes.InvalidArgument, rejections[0].code)
 			} else {
-				require.Equal(t, codePermissionDenied, w.errors[0].code)
+				require.Equal(t, codePermissionDenied, rejections[0].code)
 			}
 			w = newTestWriter()
 			dispatchScoped(d, grant, rpc.WorkerTerminalServiceSendInputProcedure, &pb.SendInputRequest{TerminalId: "missing", Data: []byte("ls")}, w)

@@ -390,7 +390,7 @@ func TestChannelBufferedPeerResponse(t *testing.T) {
 		responses := make(chan *leapmuxv1.InnerRpcResponse, 1)
 		response := channelwire.NewPayloadResponse([]byte("finished"))
 		responses <- response
-		got, err := ch.waitForRPCResponse(t.Context(), responses, true)
+		got, err := ch.waitForRPCResponse(t.Context(), responses)
 		require.NoError(t, err)
 		require.Same(t, response, got)
 	}

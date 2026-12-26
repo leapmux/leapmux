@@ -256,8 +256,7 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 		return w.openErr
 	}
 	if w.ipc != nil {
-		untimed := w.untimedIPC || channelwire.IsProcessInputWrite(method, payload)
-		return localIPCCallInnerBest(ctx, w.ipc, untimed, w.workerID, method, payload, out)
+		return localIPCCallInnerBest(ctx, w.ipc, w.untimedIPC, w.workerID, method, payload, out)
 	}
 	if w.ch == nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}

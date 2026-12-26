@@ -3449,49 +3449,24 @@ func TestCallRequest_PreservesExplicitDeadlineAndAppliesFallbackWithoutDeadline(
 	})
 }
 
-func TestExecuteProcessInputSurvivesRPCFallbackWhileOutputContinues(t *testing.T) {
-	ch, peer, peerWS, _ := pairedRekeyChannel(t)
-	clock := testutil.NewQuartzMock(t)
-	ch.callClock = clock
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	const method = leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure
+func TestChannelClosedErrPreservesTransportClose(t *testing.T) {
+	t.Parallel()
+	ch, _, peerWS, _ := pairedRekeyChannel(t)
 
-	input, err := proto.Marshal(&leapmuxv1.ExecuteProcessRequest{Id: "session", Input: []byte("bytes")})
-	require.NoError(t, err)
-	inputDone := make(chan error, 1)
-	go func() {
-		_, err := ch.CallRPC(ctx, method, input)
-		inputDone <- err
-	}()
-	inputID, _ := readPeerRequest(t, peer, peerWS)
-	output, err := proto.Marshal(&leapmuxv1.ExecuteProcessRequest{Id: "session"})
-	require.NoError(t, err)
-	ack := &leapmuxv1.InnerMessage{Kind: &leapmuxv1.InnerMessage_Response{
-		Response: channelwire.NewPayloadResponse(nil),
-	}}
-	deadline := testutil.DeadlineContext(t)
-	for range 5 {
-		outputDone := make(chan error, 1)
-		go func() {
-			_, err := ch.CallRPC(ctx, method, output)
-			outputDone <- err
-		}()
-		outputID, _ := readPeerRequest(t, peer, peerWS)
-		clock.Advance(10 * time.Second).MustWait(deadline)
-		writePeerMessage(t, peer, peerWS, outputID, ack)
-		select {
-		case err := <-outputDone:
-			require.NoError(t, err)
-		case <-deadline.Done():
-			t.Fatal("output read did not finish")
-		}
-	}
-	writePeerMessage(t, peer, peerWS, inputID, ack)
-	select {
-	case err := <-inputDone:
-		require.NoError(t, err, "process stdin must still accept its acknowledgement after output reads across 50 seconds")
-	case <-deadline.Done():
-		t.Fatal("input write did not finish")
-	}
+	require.NoError(t, peerWS.Close(websocket.StatusPolicyViolation, contracts.CloseReasonTooManyConnections))
+	awaitSignal(t, ch.Context().Done(), "channel context cancellation")
+
+	assert.ErrorIs(t, ch.Context().Err(), context.Canceled)
+	var transportErr *TransportClosedError
+	require.ErrorAs(t, ch.ClosedErr(), &transportErr)
+	var closeErr websocket.CloseError
+	require.ErrorAs(t, ch.ClosedErr(), &closeErr)
+	assert.Equal(t, websocket.StatusPolicyViolation, closeErr.Code)
+	assert.Equal(t, contracts.CloseReasonTooManyConnections, closeErr.Reason)
+
+	// Local Close without a transport error falls back to context.Canceled.
+	localCh, _, _, _ := pairedRekeyChannel(t)
+	localCh.Close()
+	assert.ErrorIs(t, localCh.ClosedErr(), context.Canceled)
+	assert.NotErrorAs(t, localCh.ClosedErr(), &transportErr)
 }
