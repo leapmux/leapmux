@@ -2128,4 +2128,52 @@ describe('tabView', () => {
       })
     })
   })
+
+  it('orders pinned tabs before unpinned tabs in forWorkspace and forTile and updates held pinned state', () => {
+    withTestLayoutBridge((harness) => {
+      createRoot((dispose) => {
+        const { view } = mountView()
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'unpinned-early',
+          tileId: harness.rootTileId,
+          position: 'a',
+          pinned: false,
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'pinned-late',
+          tileId: harness.rootTileId,
+          position: 'z',
+          pinned: true,
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'pinned-early',
+          tileId: harness.rootTileId,
+          position: 'm',
+          pinned: true,
+        })
+
+        expect(view.forWorkspace(harness.workspaceId).map(t => [t.id, t.pinned])).toEqual([
+          ['pinned-early', true],
+          ['pinned-late', true],
+          ['unpinned-early', false],
+        ])
+        expect(view.forTile(harness.rootTileId).map(t => t.id)).toEqual([
+          'pinned-early',
+          'pinned-late',
+          'unpinned-early',
+        ])
+
+        // Held tab reflects pinned state updates via takeCandidate.
+        patchTab(harness, 'unpinned-early', { tileId: 'unknown-tile' })
+        expect(view.getById(TabType.AGENT, 'unpinned-early')?.pinned).toBe(false)
+        patchTab(harness, 'unpinned-early', { pinned: true })
+        expect(view.getById(TabType.AGENT, 'unpinned-early')?.pinned).toBe(true)
+
+        dispose()
+      })
+    })
+  })
 })

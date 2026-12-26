@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -100,6 +100,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les espaces de travail. Les questions et les demandes d’approbation passent en premier. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Déplace l’onglet dans une fenêtre flottante, ou le ramène dans la fenêtre principale. |
 | Locate Active Tab | Unbound | Unbound | Affiche l’onglet actuel dans la barre latérale. |
+| Toggle Pin Tab | Unbound | Unbound | Épingle ou désépingle l’onglet actif. |
 
 ### Lanceur {#launcher}
 
@@ -274,7 +275,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | Groupe | ID |
 | --- | --- |
 | Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
-| Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

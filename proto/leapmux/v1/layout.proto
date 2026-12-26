@@ -68,6 +68,7 @@ message LayoutTabRecord {
   optional TabFileViewMode file_view_mode = 10;
   optional TabFileDiffBase file_diff_base = 11;
   optional TabArtifactViewMode artifact_view_mode = 12;
+  bool pinned = 13;
 }
 
 message WorkspaceLayoutSummary {
@@ -131,7 +132,13 @@ message LayoutCommand {
     AddCheckoutPinCommand add_checkout_pin = 16;
     RemoveCheckoutPinCommand remove_checkout_pin = 17;
     SwapTilesCommand swap_tiles = 18;
+    SetTabPinnedCommand set_tab_pinned = 19;
   }
+}
+
+message SetTabPinnedCommand {
+  TabIdent tab = 1;
+  bool pinned = 2;
 }
 
 message SplitTileCommand {
@@ -345,6 +352,7 @@ enum LayoutCommandRejectionReason {
   LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED = 11;
   LAYOUT_COMMAND_REJECTION_REASON_FLOATING_MOVE_WITH_DESCENDANTS = 12;
   LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID = 13;
+  LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED = 14;
 }
 
 message LayoutCommandRejected {

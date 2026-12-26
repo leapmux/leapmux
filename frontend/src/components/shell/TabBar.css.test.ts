@@ -59,4 +59,33 @@ describe('TabBar.css', () => {
       /globalStyle\(`\[data-tile-size="minimal"\] \$\{collapsedNewTab\}`[\s\S]{0,120}?paddingLeft:\s*'var\(--space-1\)'/,
     )
   })
+
+  it('keeps pinned tabs visible in compact, minimal, micro, and coarse-pointer layouts and lays out dot alongside pin', () => {
+    const pinStyle = extractStyleCallBlock(source, 'tabPin')
+    expect(pinStyle).toContain(`color: 'var(--muted-foreground)'`)
+
+    const dividerStyle = extractStyleCallBlock(source, 'pinnedDivider')
+    expect(dividerStyle).toContain(`pointerEvents: 'none'`)
+    expect(dividerStyle).toContain(`backgroundColor: 'var(--border)'`)
+
+    const sheetDividerStyle = extractStyleCallBlock(source, 'sheetPinnedDivider')
+    expect(sheetDividerStyle).toContain(`pointerEvents: 'none'`)
+    expect(sheetDividerStyle).toContain(`backgroundColor: 'var(--border)'`)
+
+    expect(source).toMatch(
+      /globalStyle\(`\$\{tabTrailingSlot\}:has\(\$\{tabTrailingResting\}\):has\(\$\{tabPin\}\)`[\s\S]{0,120}?width:\s*'auto'[\s\S]{0,60}?gap:\s*'4px'/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`\$\{tab\}:not\(\[data-selected="true"\]\) \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`\[data-tile-size="compact"\] \$\{tab\} \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`\[data-tile-size="minimal"\] \$\{tab\} \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`\[data-tile-size="micro"\] \$\{tab\} \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
+    )
+  })
 })

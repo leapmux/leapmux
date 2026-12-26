@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: 4cfd6794f0796a1538ad49c66d764fab750564be
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -38,6 +38,17 @@ Um ponto em uma aba marca algo que você ainda não viu. O ponto desaparece quan
 Clique duas vezes em uma aba de agente ou de terminal, digite um nome e pressione `Enter`. As outras abas recebem o nome do que mostram, portanto não é possível renomeá-las.
 
 Uma nova aba de agente tem um nome gerado, como `Agent Gabe`. Quando o agente salva um plano, a aba recebe o título do plano. O LeapMux nunca muda um nome que você digitou.
+
+## Fixar uma aba {#pin-a-tab}
+
+Fixe uma aba para mantê-la no início da lista e protegê-la contra fechamento. Clique com o botão direito na aba na barra de abas ou na barra lateral esquerda e escolha **Pin Tab**. Você também pode definir uma tecla para **Toggle Pin Tab** em **Preferences → Keyboard Shortcuts**.
+
+- **Ordem:** As abas fixadas ficam no início da barra de abas, separadas das abas não fixadas por um divisor. Elas também aparecem primeiro em cada grupo e em cada lista de abas filhas na barra lateral esquerda. Arrastar uma aba a reordena apenas dentro do próprio grupo, fixado ou não fixado.
+- **Tiles estreitos:** Os tiles normais mantêm o título completo da aba ao lado do ícone de alfinete. Os tiles estreitos que exibem apenas ícones mostram tanto o ícone da aba quanto o ícone de alfinete.
+- **Proteção contra fechamento:** As abas fixadas ocultam **×**, ignoram o clique do botão do meio e `Delete`, e desativam **Close** no menu da aba. O LeapMux também se recusa a fechar uma aba pai, um tile, uma janela flutuante ou uma worktree enquanto houver alguma aba fixada neles. **Close All Viewers** pula abas de visualização fixadas.
+- **Mover abas:** Arraste uma aba fixada para outro tile ou workspace, ou escolha **Move Tabs** ao fechar um tile. A aba continua fixada no novo tile.
+
+Para desafixar uma aba, clique com o botão direito nela e escolha **Unpin Tab**, ou pressione sua tecla para **Toggle Pin Tab**. A aba vai para o início das abas não fixadas, e você pode fechá-la novamente.
 
 ## Fechar uma aba {#close-a-tab}
 

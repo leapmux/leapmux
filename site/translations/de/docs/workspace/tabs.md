@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: 4cfd6794f0796a1538ad49c66d764fab750564be
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -38,6 +38,17 @@ Ein Punkt auf einem Tab kennzeichnet etwas, das Sie noch nicht gesehen haben. De
 Doppelklicken Sie auf einen Agent- oder Terminal-Tab, geben Sie einen Namen ein und drücken Sie `Enter`. Andere Tabs übernehmen ihren Namen von dem, was sie zeigen. Sie können sie daher nicht umbenennen.
 
 Ein neuer Agent-Tab hat einen automatisch erzeugten Namen, zum Beispiel `Agent Gabe`. Wenn der Agent einen Plan speichert, erhält der Tab den Titel des Plans. Einen Namen, den Sie eingegeben haben, ändert LeapMux nie.
+
+## Einen Tab anheften {#pin-a-tab}
+
+Heften Sie einen Tab an, damit er am Anfang seiner Liste bleibt und vor dem Schließen geschützt ist. Klicken Sie mit der rechten Maustaste in der Tab-Leiste oder in der linken Seitenleiste auf den Tab und wählen Sie **Pin Tab** aus. Sie können **Toggle Pin Tab** auch unter **Preferences → Keyboard Shortcuts** ein Tastenkürzel zuweisen.
+
+- **Reihenfolge:** Angeheftete Tabs stehen am Anfang der Tab-Leiste, durch eine Trennlinie von nicht angehefteten Tabs getrennt. Auch in jeder Gruppe und jeder Liste untergeordneter Tabs in der linken Seitenleiste stehen sie zuerst. Wenn Sie einen Tab ziehen, ändern Sie die Reihenfolge nur innerhalb seiner eigenen angehefteten oder nicht angehefteten Gruppe.
+- **Schmale Kacheln:** Normale Kacheln zeigen weiterhin den vollständigen Tab-Titel neben dem Stecknadel-Symbol an. Schmale Kacheln, die nur Symbole anzeigen, zeigen sowohl das Tab-Symbol als auch das Stecknadel-Symbol an.
+- **Schließschutz:** Angeheftete Tabs blenden **×** aus, ignorieren Mittelklick und `Delete` und deaktivieren **Close** im Tab-Menü. LeapMux schließt auch keinen übergeordneten Tab, keine Kachel, kein schwebendes Fenster und keinen Worktree, solange ein Tab darin angeheftet ist. **Close All Viewers** überspringt angeheftete Viewer-Tabs.
+- **Tabs verschieben:** Ziehen Sie einen angehefteten Tab in eine andere Kachel oder einen anderen Workspace, oder wählen Sie **Move Tabs**, wenn Sie eine Kachel schließen. Der Tab bleibt in der neuen Kachel angeheftet.
+
+Um das Anheften eines Tabs aufzuheben, klicken Sie mit der rechten Maustaste darauf und wählen Sie **Unpin Tab** aus, oder drücken Sie Ihr Tastenkürzel für **Toggle Pin Tab**. Der Tab wandert an den Anfang der nicht angehefteten Tabs, und Sie können ihn wieder schließen.
 
 ## Einen Tab schließen {#close-a-tab}
 

@@ -258,6 +258,7 @@ message WorkspaceTab {
   string worker_id = 4;
   string workspace_id = 5;
   string parent_tab_id = 6;
+  bool pinned = 7;
 }
 
 message ListTabsRequest {

@@ -6,11 +6,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
-import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutCommandCommittedSchema, LayoutCommandRejectedSchema, LayoutCommandRejectionReason } from '~/generated/proto/leapmux/v1/layout_pb'
 import { deferred, settle } from '~/test-support/async'
-import { installTestLayoutBridge } from '~/test-support/layoutBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose } from './tabCloseTopology'
+import { closeTopologyFingerprint, commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -70,6 +70,7 @@ describe('commitTabTopology', () => {
           tileId: 'tile-1',
           workerId: 'w-1',
           position: 'a',
+          pinned: false,
           parentTabId: '',
           parentRev: 0n,
           nativeRootAgentId: '',
@@ -121,6 +122,62 @@ describe('commitTabTopology', () => {
         }
       }
       finally {
+        dispose()
+      }
+    })
+  })
+
+  it('prefers fresh Hub record.pinned in topologyTabs, fingerprints pinned flips, and exposes TAB_PINNED rejectedReason', async () => {
+    await createRoot(async (dispose) => {
+      const harness = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'tile-1' })
+      try {
+        addTestTab({ type: TabType.AGENT, id: 'a-1', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
+        const stores = createTestTabStores(harness.workspaceId)
+        expect(stores.view.getById(TabType.AGENT, 'a-1')?.pinned).toBe(false)
+
+        const freshRecord: LayoutTab = {
+          ...harness.confirmedState.tabs['a-1']!,
+          pinned: true,
+        }
+        const freshState = {
+          ...harness.confirmedState,
+          tabs: { 'a-1': freshRecord },
+        }
+        const pinnedTopology = { ordinary: [freshRecord], native: [], guards: [] }
+        const unpinnedTopology = { ordinary: [{ ...freshRecord, pinned: false }], native: [], guards: [] }
+
+        // topologyTabs overlays fresh Hub pinned: true onto stale local view pinned: false.
+        const tabs = topologyTabs(stores.view, pinnedTopology, freshState)
+        expect(tabs).toHaveLength(1)
+        expect(tabs[0]?.pinned).toBe(true)
+
+        // closeTopologyFingerprint changes when pinned flips.
+        expect(closeTopologyFingerprint(pinnedTopology)).not.toBe(closeTopologyFingerprint(unpinnedTopology))
+
+        // commitTabTopology exposes rejectedReason: TAB_PINNED.
+        harness.onCommit = vi.fn(async () => ({
+          kind: 'rejected' as const,
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.TAB_PINNED,
+            message: 'cannot close 1 pinned tab',
+          }),
+        }))
+        const outcome = await commitTabTopology({
+          view: stores.view,
+          layoutStore: stores.layoutStore,
+          retireAgentTabLocally: vi.fn(),
+          ownerWorkspaceFor: () => null,
+          migrateFocusAfterTabClose: vi.fn(),
+          closeTabWithAction: vi.fn(),
+        }, unpinnedTopology, tabs)
+        expect(outcome.status).toBe('rejected')
+        if (outcome.status !== 'committed') {
+          expect('rejectedReason' in outcome ? outcome.rejectedReason : undefined).toBe(LayoutCommandRejectionReason.TAB_PINNED)
+          expect(outcome.error).toContain('Unpin pinned tabs before closing them.')
+        }
+      }
+      finally {
+        harness.dispose()
         dispose()
       }
     })

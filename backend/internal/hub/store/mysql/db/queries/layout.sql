@@ -145,7 +145,7 @@ LEFT JOIN native_agent_tab_lineages l
   ON l.user_id = t.user_id AND l.tab_id = t.tab_id
 WHERE t.user_id = sqlc.arg(user_id)
   AND t.workspace_id IN (sqlc.slice('workspace_ids'))
-ORDER BY t.workspace_id, t.tile_id, t.position, t.tab_id;
+ORDER BY t.workspace_id, t.tile_id, t.pinned DESC, t.position, t.tab_id;
 
 -- name: ListLayoutTabsByWorkspace :many
 SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
@@ -154,7 +154,7 @@ LEFT JOIN native_agent_tab_lineages l
   ON l.user_id = t.user_id AND l.tab_id = t.tab_id
 WHERE t.user_id = sqlc.arg(user_id)
   AND t.workspace_id = sqlc.arg(workspace_id)
-ORDER BY t.tile_id, t.position, t.tab_id;
+ORDER BY t.tile_id, t.pinned DESC, t.position, t.tab_id;
 
 -- name: ListLayoutTabsByTile :many
 SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
@@ -163,7 +163,7 @@ LEFT JOIN native_agent_tab_lineages l
   ON l.user_id = t.user_id AND l.tab_id = t.tab_id
 WHERE t.user_id = sqlc.arg(user_id)
   AND t.tile_id = sqlc.arg(tile_id)
-ORDER BY t.position, t.tab_id;
+ORDER BY t.pinned DESC, t.position, t.tab_id;
 
 -- name: ListLayoutTabsByIDs :many
 SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
@@ -302,7 +302,7 @@ WHERE t.user_id = sqlc.arg(user_id)
 INSERT INTO layout_tabs (
     user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position,
     parent_tab_id, parent_rev, updated_rev,
-    display_mode, file_view_mode, file_diff_base, artifact_view_mode
+    display_mode, file_view_mode, file_diff_base, artifact_view_mode, pinned
 ) VALUES (
     sqlc.arg(user_id),
     sqlc.arg(tab_id),
@@ -317,7 +317,8 @@ INSERT INTO layout_tabs (
     sqlc.arg(display_mode),
     sqlc.arg(file_view_mode),
     sqlc.arg(file_diff_base),
-    sqlc.arg(artifact_view_mode)
+    sqlc.arg(artifact_view_mode),
+    sqlc.arg(pinned)
 )
 ON DUPLICATE KEY UPDATE
     workspace_id       = VALUES(workspace_id),
@@ -331,7 +332,8 @@ ON DUPLICATE KEY UPDATE
     display_mode       = VALUES(display_mode),
     file_view_mode     = VALUES(file_view_mode),
     file_diff_base     = VALUES(file_diff_base),
-    artifact_view_mode = VALUES(artifact_view_mode);
+    artifact_view_mode = VALUES(artifact_view_mode),
+    pinned             = VALUES(pinned);
 
 -- name: RepointLayoutTabTile :exec
 UPDATE layout_tabs
@@ -373,6 +375,14 @@ SET display_mode       = sqlc.arg(display_mode),
     file_diff_base     = sqlc.arg(file_diff_base),
     artifact_view_mode = sqlc.arg(artifact_view_mode),
     updated_rev        = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id = sqlc.arg(tab_id);
+
+-- name: UpdateLayoutTabPinned :exec
+UPDATE layout_tabs
+SET pinned      = sqlc.arg(pinned),
+    position    = sqlc.arg(position),
+    updated_rev = sqlc.arg(updated_rev)
 WHERE user_id = sqlc.arg(user_id)
   AND tab_id = sqlc.arg(tab_id);
 

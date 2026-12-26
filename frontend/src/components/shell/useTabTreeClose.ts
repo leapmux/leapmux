@@ -14,6 +14,7 @@ import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedPushOutcome } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   CloseTabsCommandSchema,
+  LayoutCommandRejectionReason,
   LayoutCommandSchema,
   SetTabParentCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -98,10 +99,26 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       if (!structure && !tabs.length)
         return undefined
       const ordinaryIds = new Set(topology.ordinary.map(tab => tab.tabId))
+      let reviewedTabs = tabs
+      if (structure && ordinaryIds.size > 0) {
+        const reviewedIds = new Set(tabs.map(tab => tab.id))
+        const extraPinnedNative = Object.values(snapshot.tabs).filter(
+          candidate => candidate.pinned
+            && candidate.nativeRootAgentId !== ''
+            && ordinaryIds.has(candidate.nativeRootAgentId)
+            && !reviewedIds.has(candidate.tabId),
+        )
+        if (extraPinnedNative.length > 0) {
+          reviewedTabs = [
+            ...tabs,
+            ...topologyTabs(view, { ordinary: [], native: extraPinnedNative, guards: [] }, snapshot),
+          ]
+        }
+      }
       return {
         plan,
         topology,
-        tabs,
+        tabs: reviewedTabs,
         ordinary: tabs.filter(tab => ordinaryIds.has(tab.id)),
       }
     }
@@ -160,9 +177,9 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         setCloseTree(previous => previous?.kind === 'close'
           ? { ...previous, review }
           : previous)
-      const refreshReview = async () => {
+      const refreshReview = async (forPinnedRejection?: string) => {
         refreshRequired = true
-        const fresh = await refreshCloseState(affectedWorkspaces)
+        const fresh = await refreshCloseState([])
         if (!fresh)
           return 'The Hub could not check the current tab set. Try again to refresh the review.'
         const replacement = capture(fresh)
@@ -176,6 +193,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         current = replacement
         updateReview(await buildReview(current, true))
         refreshRequired = false
+        if (replacement.tabs.some(tab => tab.pinned))
+          return undefined
+        if (forPinnedRejection)
+          return forPinnedRejection
         return 'The tabs or layout changed. Confirm the new review.'
       }
       setCloseTree({
@@ -290,6 +311,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           })
           if (outcome.status === 'stale')
             return refreshReview()
+          if (outcome.status === 'rejected' && outcome.rejectedReason === LayoutCommandRejectionReason.TAB_PINNED)
+            return refreshReview(outcome.error)
           if (outcome.status !== 'committed') {
             finish(false)
             showWarnToast(outcome.error)
@@ -347,10 +370,18 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       return false
     closeTreeInFlight = true
     try {
-      const initial = await refreshCloseState([tab.workspaceId])
+      const initial = await refreshCloseState([])
       const first = initial && staleTabRecovery(initial, tab)
       if (!first || !initial)
         return false
+      if (first.record.pinned) {
+        showWarnToast('Unpin this tab before closing it.')
+        return false
+      }
+      if (Object.values(initial.tabs).some(candidate => candidate.pinned && candidate.nativeRootAgentId === first.record.tabId)) {
+        showWarnToast('Unpin pinned child tabs before closing this tab.')
+        return false
+      }
       let reviewed = first
       const edgeSignature = (records: LayoutTab[]) => records.map(record => JSON.stringify([
         record.tabId,
@@ -462,6 +493,14 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       ]
       const topology = planTabClose(current, seeds, true)
       const closingTabs = topologyTabs(view, topology, current)
+      if (closingTabs.some(candidate => candidate.pinned)) {
+        showWarnToast(
+          closingTabs.some(candidate => candidate.id === tab.id && candidate.pinned)
+            ? 'Unpin this tab before closing it.'
+            : 'Unpin pinned child tabs before closing this tab.',
+        )
+        return false
+      }
       const outcome = await commitTabTopology(deps, topology, closingTabs, undefined, undefined, {
         showUndoToast: wsId => wsId === tab.workspaceId,
       })

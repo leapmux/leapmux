@@ -284,6 +284,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       }
       const workerId = rec.workerId
       const position = rec.position
+      const pinned = rec.pinned
       const displayMode = rec.displayMode
       const fileViewMode = rec.fileViewMode
       const fileDiffBase = rec.fileDiffBase
@@ -294,6 +295,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       const parentRev = rec.parentRev
       const nativeRootAgentId = rec.nativeRootAgentId || undefined
       const row = workerId === previous.workerId && position === previous.position
+        && pinned === previous.pinned
         && displayMode === previous.displayMode && fileViewMode === previous.fileViewMode
         && fileDiffBase === previous.fileDiffBase && artifactViewMode === previous.artifactViewMode
         && parentTabId === previous.parentTabId && parentRev === previous.parentRev
@@ -303,6 +305,7 @@ export function createTabView(opts: CreateTabViewOpts) {
             ...previous,
             workerId,
             position,
+            pinned,
             displayMode,
             fileViewMode,
             fileDiffBase,
@@ -416,6 +419,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       workspaceId: r.workspaceId,
       tileId: r.tileId,
       position: r.position,
+      pinned: r.pinned,
       workerId: r.workerId || undefined,
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
@@ -639,8 +643,13 @@ export function createTabView(opts: CreateTabViewOpts) {
     // `ops.ts`'s `liveTabsOnTile` sorts the same pair bytewise and its doc
     // promises "the visible order is identical before and after" — a promise
     // only this comparator can keep.
-    for (const list of grouped.values())
-      list.sort((a, b) => cmpStr(a.position ?? '', b.position ?? '') || cmpStr(a.id, b.id))
+    for (const list of grouped.values()) {
+      list.sort((a, b) =>
+        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+        || cmpStr(a.position ?? '', b.position ?? '')
+        || cmpStr(a.id, b.id),
+      )
+    }
     return grouped
   })
 
@@ -679,6 +688,7 @@ export function createTabView(opts: CreateTabViewOpts) {
         workerId: ref.workerId,
         tileId: '',
         position: '',
+        pinned: false,
         parentRev: 0n,
       }),
       undefined,

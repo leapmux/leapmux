@@ -2214,5 +2214,39 @@ describe('DeleteBranchDialog', () => {
       expect(hint).toHaveTextContent('The checkout defines local Git filters; working files were not inspected')
       expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
     })
+
+    it('blocks worktree tab close and deletion when pinned tabs exist', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+          worktreeRemovalForceReasons: ['The worktree has uncommitted changes'],
+        }),
+      )
+      const pinnedAgent = { ...makeAgentTab('a-pin'), pinned: true }
+      renderDialog({
+        isWorktree: true,
+        tabs: [pinnedAgent, makeTerminalTab('t-1')],
+      })
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(alert).toHaveAttribute('data-variant', 'warning')
+      expect(alert).toHaveTextContent('1 pinned tab on this worktree cannot be closed. Unpin it before closing tabs or deleting the worktree.')
+      expect(screen.getByRole('button', { name: 'Close Tabs, Keep Worktree' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Force Delete Worktree' })).toBeDisabled()
+    })
+
+    it('keeps non-worktree branch deletion enabled even when tabs are pinned', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
+        makeInspectResp({ isWorktree: false }),
+      )
+      renderDialog({
+        isWorktree: false,
+        tabs: [{ ...makeAgentTab('a-pin'), pinned: true }],
+      })
+      await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
+      expect(screen.queryByTestId('branch-delete-pinned-alert')).toBeNull()
+      pickMenuValue('branch-select-menu', 'main')
+      expect(deleteButton()).toBeEnabled()
+    })
   })
 })

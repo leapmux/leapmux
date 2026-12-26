@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: 4cfd6794f0796a1538ad49c66d764fab750564be
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -38,6 +38,17 @@ Un punto en una pestaña indica que hay algo que todavía no ha visto. El punto 
 Haga doble clic en una pestaña de agente o de terminal, escriba un nombre y presione `Enter`. Las demás pestañas toman su nombre de lo que muestran, por lo que no puede cambiarlo.
 
 Una pestaña de agente nueva tiene un nombre generado, como `Agent Gabe`. Cuando el agente guarda un plan, la pestaña recibe el título del plan. LeapMux nunca cambia un nombre que usted escribió.
+
+## Anclar una pestaña {#pin-a-tab}
+
+Ancle una pestaña para mantenerla al principio de su lista y protegerla contra el cierre. Haga clic con el botón derecho en la pestaña en la barra de pestañas o en la barra lateral izquierda y seleccione **Pin Tab**. También puede asignar una tecla a **Toggle Pin Tab** en **Preferences → Keyboard Shortcuts**.
+
+- **Orden:** Las pestañas ancladas permanecen al principio de la barra de pestañas, separadas de las no ancladas por una línea divisoria. También aparecen primero dentro de cada grupo y cada lista de pestañas hijas en la barra lateral izquierda. Al arrastrar una pestaña, esta se reordena solo dentro de su propio grupo, anclado o no anclado.
+- **Tiles estrechos:** Los tiles normales mantienen el título completo de la pestaña junto al icono de anclaje. Los tiles estrechos de solo iconos muestran tanto el icono de la pestaña como el icono de anclaje.
+- **Protección contra el cierre:** Las pestañas ancladas ocultan **×**, ignoran el clic con el botón central y `Delete`, y desactivan **Close** en el menú de la pestaña. LeapMux tampoco cierra una pestaña padre, un tile, una ventana flotante ni un worktree mientras alguna pestaña en su interior esté anclada. **Close All Viewers** omite las pestañas de visor ancladas.
+- **Mover pestañas:** Arrastre una pestaña anclada a otro tile o espacio de trabajo, o seleccione **Move Tabs** al cerrar un tile. La pestaña permanece anclada en el nuevo tile.
+
+Para desanclar una pestaña, haga clic con el botón derecho en ella y seleccione **Unpin Tab**, o presione la tecla asignada a **Toggle Pin Tab**. La pestaña pasa al principio de las pestañas no ancladas y puede volver a cerrarla.
 
 ## Cerrar una pestaña {#close-a-tab}
 

@@ -1680,6 +1680,13 @@ describe('canCloseTab and canRenameTab', () => {
     expect(canCloseTab(undefined)).toBe(true)
     expect(canRenameTab(undefined, agent)).toBe(true)
   })
+
+  it('blocks closing a pinned tab while allowing unpinned or omitted tabs', () => {
+    expect(canCloseTab(false, { pinned: true })).toBe(false)
+    expect(canCloseTab(false, { pinned: false })).toBe(true)
+    expect(canCloseTab(false)).toBe(true)
+    expect(canCloseTab(true, { pinned: false })).toBe(false)
+  })
 })
 
 describe('withoutLiveStatusFields', () => {

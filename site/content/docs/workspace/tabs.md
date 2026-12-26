@@ -42,6 +42,17 @@ Double-click an agent or a terminal tab, type a name, and press `Enter`. Other t
 
 A new agent tab has a generated name, such as `Agent Gabe`. When the agent saves a plan, the tab gets the title of the plan. LeapMux never changes a name that you typed.
 
+## Pin a tab
+
+Pin a tab to keep it at the front of its list and protect it from closing. Right-click the tab in the tab bar or the left sidebar and choose **Pin Tab**. You can also give **Toggle Pin Tab** a key in **Preferences → Keyboard Shortcuts**.
+
+- **Ordering:** Pinned tabs stay at the front of the tab bar, separated from unpinned tabs by a divider. They also appear first inside each group and child list in the left sidebar. Dragging a tab reorders it only within its own pinned or unpinned group.
+- **Narrow tiles:** Normal tiles keep the full tab title beside the pin icon. Narrow icon-only tiles show both the tab icon and the pin icon.
+- **Close protection:** Pinned tabs hide **×**, ignore middle-click and `Delete`, and disable **Close** in the tab menu. LeapMux also refuses to close a parent tab, a tile, a floating window, or a worktree while any tab inside it is pinned. **Close All Viewers** skips pinned viewer tabs.
+- **Moving tabs:** Drag a pinned tab to another tile or workspace, or choose **Move Tabs** when you close a tile. The tab stays pinned in the new tile.
+
+To unpin a tab, right-click it and choose **Unpin Tab**, or press your key for **Toggle Pin Tab**. The tab moves to the start of the unpinned tabs, and you can close it again.
+
 ## Close a tab
 
 {{< tip-of-the-day >}}

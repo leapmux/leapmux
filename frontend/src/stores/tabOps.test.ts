@@ -28,9 +28,11 @@ import {
   emitRemoveTab,
   emitRemoveTabs,
   emitReorderTabs,
+  emitSetTabPinned,
   emitSetTabPosition,
   emitSetTabPresentation,
   hasLiveTabRecord,
+  partitionedInsertPosition,
   positionAfterKey,
   positionAtEnd,
   removeArtifactTabConfirmed,
@@ -302,6 +304,7 @@ describe('tabOps', () => {
             tileId: 'main-tile',
             workerId: 'w-1',
             position: 'n',
+            pinned: false,
             parentTabId: '',
             parentRev: 0n,
             nativeRootAgentId: '',
@@ -670,6 +673,118 @@ describe('removeArtifactTabConfirmed', () => {
       }))
 
       await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('hub unreachable')
+    })
+  })
+})
+
+describe('tab pinning operations', () => {
+  const makeTab = (id: string, position: string, pinned: boolean, tileId = 'main-tile'): Tab => ({
+    type: TabType.AGENT,
+    id,
+    workspaceId: 'ws-test',
+    tileId,
+    position,
+    pinned,
+  })
+
+  it('enqueues SetTabPinnedCommand with coalesceKey tab-pin:<id>', () => {
+    withTestLayoutBridge((harness) => {
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: 'a',
+      })
+      const enqueueSpy = vi.spyOn(harness.bridge, 'enqueue')
+      const seq = emitSetTabPinned(TabType.AGENT, 'a1', true)
+      expect(seq).toBeGreaterThan(0)
+      expect(harness.speculativeState.tabs.a1?.pinned).toBe(true)
+      const cmd = harness.submittedCommands.at(-1)
+      expect(cmd?.kind.case).toBe('setTabPinned')
+      if (cmd?.kind.case === 'setTabPinned') {
+        expect(cmd.kind.value.tab?.tabId).toBe('a1')
+        expect(cmd.kind.value.pinned).toBe(true)
+      }
+      expect(enqueueSpy).toHaveBeenCalledWith(expect.anything(), { coalesceKey: 'tab-pin:a1' })
+    })
+  })
+
+  it('partitions intra-tile drags (leftward and rightward) and clamps cross-partition drops', () => {
+    const p1 = makeTab('p1', 'b', true)
+    const p2 = makeTab('p2', 'd', true)
+    const p3 = makeTab('p3', 'f', true)
+    const u1 = makeTab('u1', 'b', false)
+    const u2 = makeTab('u2', 'd', false)
+    const tileTabs = [p1, p2, p3, u1, u2]
+
+    // Rightward intra-tile drag inside pinned partition: p1 -> p2 lands between p2 ('d') and p3 ('f').
+    const p1ToP2 = partitionedInsertPosition(tileTabs, p1, tabKey(p2))
+    expect(p1ToP2 > 'd' && p1ToP2 < 'f').toBe(true)
+
+    // Rightward intra-tile drag to end of pinned partition: p1 -> p3 lands after p3 ('f').
+    const p1ToP3 = partitionedInsertPosition(tileTabs, p1, tabKey(p3))
+    expect(p1ToP3 > 'f').toBe(true)
+
+    // Leftward intra-tile drag inside pinned partition: p3 -> p1 lands before p1 ('b').
+    const p3ToP1 = partitionedInsertPosition(tileTabs, p3, tabKey(p1))
+    expect(p3ToP1 < 'b').toBe(true)
+
+    // Cross-partition drag: pinned p1 dragged onto unpinned u2 clamps to end of pinned partition (after p3 'f').
+    const p1ToU2 = partitionedInsertPosition(tileTabs, p1, tabKey(u2))
+    expect(p1ToU2 > 'f').toBe(true)
+
+    // Cross-partition drag: unpinned u2 dragged onto pinned p1 clamps to start of unpinned partition (before u1 'b').
+    const u2ToP1 = partitionedInsertPosition(tileTabs, u2, tabKey(p1))
+    expect(u2ToP1 < 'b').toBe(true)
+
+    // Cross-tile drop of external unpinned tab onto u2 inserts before u2 (between u1 'b' and u2 'd').
+    const extUnpinned = makeTab('ext', 'z', false, 'other-tile')
+    const extToU2 = partitionedInsertPosition(tileTabs, extUnpinned, tabKey(u2))
+    expect(extToU2 > 'b' && extToU2 < 'd').toBe(true)
+
+    // Omitted or unknown nearTabKey appends at the dragged tab's partition tail; empty targetTabs starts at lexoFirst.
+    const extPinned = makeTab('ext-p', 'z', true, 'other-tile')
+    expect(partitionedInsertPosition(tileTabs, extPinned) > 'f').toBe(true)
+    expect(partitionedInsertPosition(tileTabs, extUnpinned, 'missing:key') > 'd').toBe(true)
+    expect(partitionedInsertPosition([], extPinned)).toBe('n')
+
+    // emitReorderTabs applies partitionedInsertPosition to speculative state.
+    withTestLayoutBridge((harness) => {
+      for (const t of tileTabs) {
+        addTestTab({
+          type: t.type,
+          id: t.id,
+          tileId: harness.rootTileId,
+          position: t.position ?? '',
+          pinned: Boolean(t.pinned),
+        })
+      }
+      emitReorderTabs(tileTabs, tabKey(u2), tabKey(p1))
+      const newPos = harness.speculativeState.tabs.u2?.position ?? ''
+      expect(newPos < 'b').toBe(true)
+    })
+  })
+
+  it('merges pinned and unpinned tabs onto separate tails in emitMergeTabsIntoTile', () => {
+    withTestLayoutBridge((harness) => {
+      seedLeafChild(harness, 'dest')
+      addTestTab({ type: TabType.AGENT, id: 'src-p', tileId: harness.rootTileId, position: 'a', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'src-u', tileId: harness.rootTileId, position: 'b', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'dst-p', tileId: 'dest', position: 'd', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-u', tileId: 'dest', position: 'b', pinned: false })
+
+      const sourceTabs = [
+        makeTab('src-p', 'a', true, harness.rootTileId),
+        makeTab('src-u', 'b', false, harness.rootTileId),
+      ]
+      const targetTabs = [
+        makeTab('dst-p', 'd', true, 'dest'),
+        makeTab('dst-u', 'b', false, 'dest'),
+      ]
+
+      emitMergeTabsIntoTile(sourceTabs, targetTabs, 'dest')
+      expect(harness.speculativeState.tabs['src-p']?.position).toBe('dn')
+      expect(harness.speculativeState.tabs['src-u']?.position).toBe('bn')
     })
   })
 })

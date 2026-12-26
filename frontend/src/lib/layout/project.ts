@@ -39,6 +39,7 @@ export interface RenderedTab {
   readonly workerId: string
   readonly tileId: string
   readonly position: string
+  readonly pinned: boolean
   readonly displayMode?: TabDisplayMode | undefined
   readonly fileViewMode?: TabFileViewMode | undefined
   readonly fileDiffBase?: TabFileDiffBase | undefined
@@ -605,6 +606,7 @@ export function projectLayout(state: LayoutState, cache?: ProjectionCache): Proj
       workerId: t.workerId,
       tileId: t.tileId,
       position: t.position,
+      pinned: t.pinned,
       displayMode: t.displayMode,
       fileViewMode: t.fileViewMode,
       fileDiffBase: t.fileDiffBase,

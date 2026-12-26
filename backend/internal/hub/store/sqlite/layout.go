@@ -84,6 +84,7 @@ func layoutTabFromDB(t gendb.LayoutTab, nativeRootAgentID string) store.LayoutTa
 		FileViewMode:      t.FileViewMode,
 		FileDiffBase:      t.FileDiffBase,
 		ArtifactViewMode:  t.ArtifactViewMode,
+		Pinned:            t.Pinned != 0,
 	}
 }
 
@@ -590,6 +591,10 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		p.ParentRev > math.MaxInt64 || p.UpdatedRev > math.MaxInt64 {
 		return store.ErrInvalidArgument
 	}
+	var pinned int64
+	if p.Pinned {
+		pinned = 1
+	}
 	return s.conn.queryError(s.conn.q.UpsertLayoutTab(ctx, gendb.UpsertLayoutTabParams{
 		UserID:           owner,
 		TabID:            p.TabID,
@@ -605,6 +610,7 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		FileViewMode:     p.FileViewMode,
 		FileDiffBase:     p.FileDiffBase,
 		ArtifactViewMode: p.ArtifactViewMode,
+		Pinned:           pinned,
 	}))
 }
 
@@ -681,6 +687,24 @@ func (s *layoutStore) UpdateTabPresentation(ctx context.Context, p store.UpdateT
 		UpdatedRev:       int64(p.UpdatedRev),
 		UserID:           owner,
 		TabID:            p.TabID,
+	}))
+}
+
+func (s *layoutStore) UpdateTabPinned(ctx context.Context, p store.UpdateTabPinnedParams) error {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || p.TabID == "" || p.UpdatedRev > math.MaxInt64 {
+		return store.ErrInvalidArgument
+	}
+	var pinned int64
+	if p.Pinned {
+		pinned = 1
+	}
+	return s.conn.queryError(s.conn.q.UpdateLayoutTabPinned(ctx, gendb.UpdateLayoutTabPinnedParams{
+		Pinned:     pinned,
+		Position:   p.Position,
+		UpdatedRev: int64(p.UpdatedRev),
+		UserID:     owner,
+		TabID:      p.TabID,
 	}))
 }
 

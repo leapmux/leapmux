@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -100,6 +100,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 워크스페이스를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | 탭을 플로팅 창으로 옮기거나 메인 창으로 되돌립니다. |
 | Locate Active Tab | Unbound | Unbound | 현재 탭을 사이드바에서 보여 줍니다. |
+| Toggle Pin Tab | Unbound | Unbound | 현재 탭을 고정하거나 고정을 해제합니다. |
 
 ### 런처 {#launcher}
 
@@ -274,7 +275,7 @@ leapmux settings set keybindings '[
 | 그룹 | ID |
 | --- | --- |
 | 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
-| 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | 파일 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

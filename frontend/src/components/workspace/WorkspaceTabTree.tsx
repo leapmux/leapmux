@@ -502,6 +502,7 @@ const TabLeaf: Component<{
     : undefined
   const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
   const isNativeSubagent = () => isSubagentTab(props.tab)
+  const canCloseLeaf = () => props.canClose && canCloseTab(Boolean(props.archived), props.tab)
   const hasNotificationDot = () => Boolean(props.tab.hasNotification || props.hiddenChildNotification)
   /* oxlint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
@@ -552,13 +553,16 @@ const TabLeaf: Component<{
         props.onDblClick()
       }}
       onAuxClick={(e) => {
-        if (e.button !== 1 || !props.canClose || props.isClosing)
+        if (e.button !== 1 || !canCloseLeaf() || props.isClosing)
           return
         e.preventDefault()
         e.stopPropagation()
         props.onClose?.()
       }}
       data-testid="tab-tree-leaf"
+      data-pinned={props.tab.pinned
+        ? 'true'
+        : undefined}
       data-contains-current={props.containsCurrent || undefined}
       aria-current={props.isActive ? 'true' : undefined}
       data-active={props.isActive ? 'true' : 'false'}
@@ -649,6 +653,13 @@ const TabLeaf: Component<{
       <Show when={props.isActive && !props.isEditing}>
         <Check size={14} class={css.tabIcon} aria-hidden="true" />
       </Show>
+      <Show when={props.tab.pinned}>
+        <Tooltip text="Pinned">
+          <span class={css.pin} data-testid="sidebar-tab-pin">
+            <Pin size={12} aria-label="Pinned" />
+          </span>
+        </Tooltip>
+      </Show>
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
         {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
       </Show>
@@ -670,7 +681,7 @@ const TabLeaf: Component<{
       </Show>
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
       <div class={sidebarActions}>
-        <Show when={props.canClose}>
+        <Show when={canCloseLeaf()}>
           <IconButton
             icon={X}
             iconSize="sm"
@@ -709,8 +720,12 @@ const TabLeaf: Component<{
             {...(props.onRename !== undefined
               ? { onRename: props.onRename }
               : {})}
-            {...(props.canClose && props.onClose !== undefined
-              ? { onClose: props.onClose }
+            {...(props.canClose
+              ? props.tab.pinned
+                ? { closeDisabledReason: 'Unpin this tab before closing it' }
+                : props.onClose !== undefined
+                  ? { onClose: props.onClose }
+                  : {}
               : {})}
             {...(props.isClosing !== undefined
               ? { isClosing: props.isClosing }
@@ -1237,8 +1252,9 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
   const sel = useRowSelection()
   const [rowEl, setRowEl] = createContextMenuAnchor()
   const count = () => props.place().nodes.length
+  const unpinnedViewerTabs = createMemo(() => props.place().nodes.map(n => n.tab).filter(t => !t.pinned))
   const closeAll = () => {
-    const tabs = props.place().nodes.map(n => n.tab)
+    const tabs = unpinnedViewerTabs()
     if (tabs.length > 0)
       sel.tabItemOps()?.onCloseTabs?.(tabs)
   }
@@ -1263,14 +1279,28 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
             contextMenuFor={rowEl}
             data-testid="viewers-context-menu"
           >
-            {menuItem(
-              <>
-                <Icon icon={X} size="sm" />
-                Close All Viewers
-              </>,
-              closeAll,
-              'viewers-close-all',
-            )}
+            <Show
+              when={unpinnedViewerTabs().length > 0}
+              fallback={(
+                <DisabledReasonMenuItem
+                  reason="All viewer tabs are pinned"
+                  onClick={() => {}}
+                  data-testid="viewers-close-all"
+                >
+                  <Icon icon={X} size="sm" />
+                  Close All Viewers
+                </DisabledReasonMenuItem>
+              )}
+            >
+              {menuItem(
+                <>
+                  <Icon icon={X} size="sm" />
+                  Close All Viewers
+                </>,
+                closeAll,
+                'viewers-close-all',
+              )}
+            </Show>
           </DropdownMenu>
         </Show>
       )}

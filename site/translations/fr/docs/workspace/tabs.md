@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: 4cfd6794f0796a1538ad49c66d764fab750564be
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -38,6 +38,17 @@ Un point sur un onglet signale un élément que vous n’avez pas encore vu. Ce 
 Double-cliquez sur l’onglet d’un agent ou d’un terminal, saisissez un nom et appuyez sur `Enter`. Les autres onglets tirent leur nom de ce qu’ils affichent : vous ne pouvez donc pas les renommer.
 
 Un nouvel onglet d’agent a un nom généré, comme `Agent Gabe`. Lorsque l’agent enregistre un plan, l’onglet prend le titre du plan. LeapMux ne modifie jamais un nom que vous avez saisi.
+
+## Épingler un onglet {#pin-a-tab}
+
+Épinglez un onglet pour le garder en tête de sa liste et le protéger contre la fermeture. Faites un clic droit sur l’onglet dans la barre d’onglets ou la barre latérale gauche, puis choisissez **Pin Tab**. Vous pouvez aussi attribuer un raccourci à **Toggle Pin Tab** dans **Preferences → Keyboard Shortcuts**.
+
+- **Ordre :** les onglets épinglés restent au début de la barre d’onglets, séparés des onglets non épinglés par une ligne. Ils apparaissent aussi en premier dans chaque groupe et chaque liste d’onglets enfants de la barre latérale gauche. Faire glisser un onglet ne modifie sa position qu’au sein de son groupe, épinglé ou non épinglé.
+- **Tuiles étroites :** les tuiles normales conservent le titre complet de l’onglet à côté de l’icône d’épingle. Les tuiles étroites n’affichant que des icônes montrent à la fois l’icône de l’onglet et l’icône d’épingle.
+- **Protection contre la fermeture :** les onglets épinglés masquent **×**, ignorent le clic du bouton central et `Delete`, et désactivent **Close** dans le menu de l’onglet. LeapMux refuse aussi de fermer un onglet parent, une tuile, une fenêtre flottante ou un worktree tant qu’un onglet à l’intérieur est épinglé. **Close All Viewers** ignore les onglets de visionneuse épinglés.
+- **Déplacer des onglets :** faites glisser un onglet épinglé vers une autre tuile ou un autre espace de travail, ou choisissez **Move Tabs** lorsque vous fermez une tuile. L’onglet reste épinglé dans la nouvelle tuile.
+
+Pour désépingler un onglet, faites un clic droit dessus et choisissez **Unpin Tab**, ou appuyez sur votre raccourci pour **Toggle Pin Tab**. L’onglet se place au début des onglets non épinglés et vous pouvez de nouveau le fermer.
 
 ## Fermer un onglet {#close-a-tab}
 

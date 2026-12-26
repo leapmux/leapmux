@@ -240,6 +240,9 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabEditInput: 'tabEditInput',
   tabTrailingSlot: 'tabTrailingSlot',
   tabTrailingResting: 'tabTrailingResting',
+  tabPin: 'tabPin',
+  pinnedDivider: 'pinnedDivider',
+  sheetPinnedDivider: 'sheetPinnedDivider',
   tabClose: 'tabClose',
   tooltipTrigger: 'tooltipTrigger',
   newTabWrapper: 'newTabWrapper',
@@ -2554,4 +2557,205 @@ it('renders [TabTypeIcon] [WorkerIcon] on multi-Worker tabs and omits WorkerIcon
   expect(termSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:linux')
 
   expect(usageRow!.querySelector('[data-testid="worker-icon"]')).toBeNull()
+})
+
+it('renders pinned tabs with pin indicator, divider, disabled close menu item, and close protection', () => {
+  const onClose = vi.fn()
+  const onTogglePin = vi.fn()
+  const initialTabs: Tab[] = [
+    {
+      type: TabType.AGENT,
+      id: 'p-quiet',
+      workspaceId: 'ws-1',
+      workerId: 'w1',
+      title: 'Pinned quiet',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      agentStatus: AgentStatus.ACTIVE,
+      pinned: true,
+    },
+    {
+      type: TabType.AGENT,
+      id: 'p-notify',
+      workspaceId: 'ws-1',
+      workerId: 'w1',
+      title: 'Pinned marked',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+      pinned: true,
+      hasNotification: true,
+    },
+    {
+      type: TabType.TERMINAL,
+      id: 'u-1',
+      workspaceId: 'ws-1',
+      workerId: 'w1',
+      title: 'Shell',
+      status: TerminalStatus.READY,
+      pinned: false,
+    },
+  ]
+  const [tabs, setTabs] = createSignal<Tab[]>(initialTabs)
+  const [archived, setArchived] = createSignal(false)
+
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={tabs()}
+        activeTabKey={tabKey(initialTabs[0]!)}
+        archived={archived()}
+        onClose={onClose}
+        tabItemOps={{ onTogglePin }}
+      />
+    </PreferencesProvider>
+  ))
+
+  const rows = screen.getAllByTestId('tab')
+  expect(rows[0]).toHaveAttribute('data-pinned', 'true')
+  expect(rows[1]).toHaveAttribute('data-pinned', 'true')
+  expect(rows[2]).not.toHaveAttribute('data-pinned')
+
+  // Pinned tabs show the pin indicator without a close button, and keep the
+  // notification dot beside the pin when both are present.
+  expect(within(rows[0]!).getByTestId('tab-pin')).toBeInTheDocument()
+  expect(within(rows[0]!).queryByTestId('tab-close')).toBeNull()
+  expect(within(rows[1]!).getByTestId('tab-pin')).toBeInTheDocument()
+  expect(within(rows[1]!).getByTestId('tab-notification')).toBeInTheDocument()
+  expect(within(rows[1]!).queryByTestId('tab-close')).toBeNull()
+  expect(within(rows[2]!).queryByTestId('tab-pin')).toBeNull()
+  expect(within(rows[2]!).getByTestId('tab-close')).toBeInTheDocument()
+
+  // Divider renders immediately after the last pinned tab when unpinned tabs follow.
+  const divider = screen.getByTestId('tab-pinned-divider')
+  expect(divider).toHaveAttribute('aria-hidden', 'true')
+  expect(rows[1]!.nextElementSibling).toBe(divider)
+  expect(divider.nextElementSibling).toBe(rows[2]!)
+
+  // Middle-click and Delete key do not close pinned tabs, while unpinned tabs still close.
+  fireEvent(rows[0]!, new MouseEvent('auxclick', { button: 1, bubbles: true }))
+  fireEvent.keyDown(within(rows[0]!).getByRole('tab'), { key: 'Delete' })
+  expect(onClose).not.toHaveBeenCalled()
+
+  fireEvent(rows[2]!, new MouseEvent('auxclick', { button: 1, bubbles: true }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(onClose).toHaveBeenLastCalledWith(initialTabs[2])
+
+  // TabContextMenu exposes Unpin Tab and a disabled Close item with reason on pinned tabs.
+  const pinnedCloseItem = within(rows[0]!).getByTestId('tab-menu-close')
+  expect(pinnedCloseItem).toBeDisabled()
+  fireEvent.click(pinnedCloseItem)
+  expect(onClose).toHaveBeenCalledTimes(1)
+
+  const unpinItem = within(rows[0]!).getByTestId('tab-menu-unpin')
+  fireEvent.click(unpinItem)
+  expect(onTogglePin).toHaveBeenCalledWith(initialTabs[0])
+
+  // Archived workspaces still render the pin indicator even without notifications.
+  setArchived(true)
+  expect(within(rows[0]!).getByTestId('tab-pin')).toBeInTheDocument()
+  expect(within(rows[0]!).queryByTestId('tab-menu-close')).toBeNull()
+
+  // When all tabs are pinned and no unpinned tab follows, omit the divider.
+  setArchived(false)
+  setTabs(prev => prev.slice(0, 2))
+  expect(screen.queryByTestId('tab-pinned-divider')).toBeNull()
+
+  // Reactively toggling pinned on a mounted row swaps pin/close/divider and context menu state in place.
+  const firstRowBeforeToggle = screen.getAllByTestId('tab')[0]!
+  setTabs(prev => prev.map((t, idx) => idx === 1
+    ? { ...t, pinned: false }
+    : t))
+  const rowsAfterToggle = screen.getAllByTestId('tab')
+  expect(rowsAfterToggle[0]).toBe(firstRowBeforeToggle)
+  expect(rowsAfterToggle[1]).not.toHaveAttribute('data-pinned')
+  expect(within(rowsAfterToggle[1]!).queryByTestId('tab-pin')).toBeNull()
+  expect(within(rowsAfterToggle[1]!).getByTestId('tab-close')).toBeInTheDocument()
+  expect(within(rowsAfterToggle[1]!).getByTestId('tab-menu-close')).not.toBeDisabled()
+  expect(screen.getByTestId('tab-pinned-divider')).toBeInTheDocument()
+})
+
+it('renders the pinned divider between a pinned tab and a trailing local draft tab', () => {
+  const drafts = createDraftTabStore()
+  drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1', mode: 'agent' })
+  const pinnedTab: Tab = {
+    type: TabType.AGENT,
+    id: 'p-only',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Pinned only',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+    pinned: true,
+  }
+
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[pinnedTab]}
+        activeTabKey={tabKey(pinnedTab)}
+        launcher={{ drafts, close: noop } as unknown as Launcher}
+      />
+    </PreferencesProvider>
+  ))
+
+  const pinnedRow = screen.getByTestId('tab')
+  const divider = screen.getByTestId('tab-pinned-divider')
+  const draftRow = screen.getByTestId('draft-tab')
+  expect(pinnedRow.nextElementSibling).toBe(divider)
+  expect(divider.nextElementSibling).toBe(draftRow)
+})
+
+it('shows pin indicators in the mobile tab chip and a horizontal divider in the mobile TabSheet', () => {
+  const mobile = createMobileOverlayState()
+  mobile.toggleSheet()
+  const pinnedTab: Tab = {
+    type: TabType.AGENT,
+    id: 'm-pinned',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Pinned mobile',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+    pinned: true,
+  }
+  const unpinnedTab: Tab = {
+    type: TabType.TERMINAL,
+    id: 'm-unpinned',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Unpinned mobile',
+    status: TerminalStatus.READY,
+    pinned: false,
+  }
+
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[pinnedTab, unpinnedTab]}
+        activeTabKey={tabKey(pinnedTab)}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+
+  const chip = screen.getByTestId('tab-chip')
+  expect(within(chip).getByTestId('tab-chip-pin')).toHaveAttribute('aria-label', 'Pinned')
+
+  const sheetRows = screen.getAllByTestId('tab-sheet-row')
+  expect(sheetRows[0]).toHaveAttribute('data-pinned', 'true')
+  expect(within(sheetRows[0]!).getByTestId('tab-pin')).toBeInTheDocument()
+  expect(within(sheetRows[0]!).queryByTestId('tab-close')).toBeNull()
+  expect(within(sheetRows[1]!).getByTestId('tab-close')).toBeInTheDocument()
+
+  const sheetDivider = screen.getByTestId('tab-sheet-pinned-divider')
+  expect(sheetDivider).toHaveAttribute('aria-hidden', 'true')
+  expect(sheetRows[0]!.nextElementSibling).toBe(sheetDivider)
+  expect(sheetDivider.nextElementSibling).toBe(sheetRows[1]!)
 })

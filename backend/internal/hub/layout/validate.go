@@ -305,6 +305,7 @@ func TabToProto(t store.LayoutTab) *leapmuxv1.LayoutTabRecord {
 		ParentTabId:       t.ParentTabID,
 		ParentRev:         t.ParentRev,
 		NativeRootAgentId: t.NativeRootAgentID,
+		Pinned:            t.Pinned,
 	}
 	if t.DisplayMode != nil {
 		v := *t.DisplayMode

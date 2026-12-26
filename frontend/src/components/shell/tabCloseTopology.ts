@@ -97,7 +97,8 @@ export function sameCheckoutReview(previous: CloseTabTreeReview, next: CloseTabT
 
 export function closeTopologyFingerprint(topology: TabCloseTopology): string {
   return JSON.stringify([
-    topology.native.map(tab => JSON.stringify([tab.tabId, tab.tileId, tab.workerId])).sort(),
+    topology.ordinary.map(tab => JSON.stringify([tab.tabId, tab.pinned])).sort(),
+    topology.native.map(tab => JSON.stringify([tab.tabId, tab.tileId, tab.workerId, tab.pinned])).sort(),
     topology.guards.map(guard => toJsonString(TabCloseGuardSchema, guard)).sort(),
   ])
 }
@@ -137,6 +138,7 @@ export function topologyTabs(view: TabView, topology: TabCloseTopology, state: L
       id: record.tabId,
       workspaceId,
       tileId,
+      pinned: record.pinned,
       workerId: record.workerId || undefined,
       parentTabId: record.nativeRootAgentId
         ? undefined
@@ -374,6 +376,7 @@ export async function commitTabTopology(
     )
     return {
       status: stale ? 'stale' as const : response.kind,
+      rejectedReason,
       error: response.kind === 'rejected'
         ? `The Hub refused to close these tabs. ${rejectionLabel(response.reason)}`
         : 'The Hub could not confirm this close. Check the current workspace tabs.',

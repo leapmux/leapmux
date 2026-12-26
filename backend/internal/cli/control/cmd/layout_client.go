@@ -358,6 +358,9 @@ func (lc *layoutCall) submitCloseCommand(cmd *leapmuxv1.LayoutCommand, closedTab
 		return lc.unknownCloseOutcome(closedTabs, err)
 	}
 	if err := layoutCommandError(result); err != nil {
+		if result.GetRejected().GetReason() == leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED {
+			return cli.Wrap(cli.CodeConflict, err, "")
+		}
 		return cli.Wrap(cli.CodeConflict, err, "the tabs changed before the close committed; review the tabs again")
 	}
 	if result.GetCommitted() == nil {
@@ -403,6 +406,12 @@ func layoutCommandError(res *leapmuxv1.LayoutCommandResult) error {
 	rej := res.GetRejected()
 	if rej == nil {
 		return nil
+	}
+	if rej.GetReason() == leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED {
+		if msg := rej.GetMessage(); msg != "" {
+			return errors.New(msg)
+		}
+		return errors.New("pinned tabs cannot be closed; unpin them first")
 	}
 	if msg := rej.GetMessage(); msg != "" {
 		return fmt.Errorf("layout command rejected: %s (%s)", rej.GetReason().String(), msg)

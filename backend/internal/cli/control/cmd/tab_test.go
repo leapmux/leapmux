@@ -1758,3 +1758,96 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 		}, gotOrder)
 	})
 }
+
+func TestTabPinUnpin(t *testing.T) {
+	tabID := fullTestID("pin-tab")
+	state := newStateBuilder().
+		workspace("ws-1", "root-1").
+		leafNode("root-1", "", "n").
+		tabAt(tabID, "root-1", "a", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		st
+
+	hub := &cmdCaptureHub{
+		recordingHub: &recordingHub{
+			locateTab: &leapmuxv1.WorkspaceTab{
+				Tab:         &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+				WorkspaceId: "ws-1",
+				TileId:      "root-1",
+				WorkerId:    "worker-A",
+			},
+			layout: state,
+		},
+	}
+	startCustomSpawnIPC(t, hub, nil)
+
+	// Human output for pin.
+	out := runControlText(t, "tab", "pin", tabID)
+	require.Empty(t, out.Stderr)
+	assert.Contains(t, out.Stdout, "Pinned tab "+tabID)
+	require.Len(t, hub.submitted, 1)
+	require.Len(t, hub.submitted[0], 1)
+	pinCmd := hub.submitted[0][0].GetSetTabPinned()
+	require.NotNil(t, pinCmd)
+	assert.Equal(t, tabID, pinCmd.GetTab().GetTabId())
+	assert.True(t, pinCmd.GetPinned())
+
+	// JSON output for pin.
+	pinData := runControl(t, "tab", "pin", tabID).Data(t)
+	assert.Equal(t, tabID, pinData["tab_id"])
+	assert.Equal(t, true, pinData["pinned"])
+
+	// JSON output for unpin.
+	unpinData := runControl(t, "tab", "unpin", tabID).Data(t)
+	assert.Equal(t, tabID, unpinData["tab_id"])
+	assert.Equal(t, false, unpinData["pinned"])
+	require.Len(t, hub.submitted, 3)
+	unpinCmd := hub.submitted[2][0].GetSetTabPinned()
+	require.NotNil(t, unpinCmd)
+	assert.Equal(t, tabID, unpinCmd.GetTab().GetTabId())
+	assert.False(t, unpinCmd.GetPinned())
+
+	// Human output for unpin.
+	unpinText := runControlText(t, "tab", "unpin", tabID)
+	require.Empty(t, unpinText.Stderr)
+	assert.Contains(t, unpinText.Stdout, "Unpinned tab "+tabID)
+}
+
+func TestTabListPinnedOrdering(t *testing.T) {
+	unpinnedID := fullTestID("ord-unpin")
+	pinnedID := fullTestID("ord-pin")
+	hub := &recordingHub{
+		tabs: []*leapmuxv1.WorkspaceTab{
+			{
+				WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
+				Position: "a", Pinned: false,
+				Tab: &leapmuxv1.TabIdent{TabId: unpinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+			},
+			{
+				WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
+				Position: "z", Pinned: true,
+				Tab: &leapmuxv1.TabIdent{TabId: pinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+			},
+		},
+		locateTab: &leapmuxv1.WorkspaceTab{
+			WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
+			Position: "z", Pinned: true,
+			Tab: &leapmuxv1.TabIdent{TabId: pinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+		},
+	}
+	startSpawnIPC(t, hub, nil)
+
+	listData := runControl(t, "tab", "list").Data(t)
+	rawTabs, ok := listData["tabs"].([]any)
+	require.True(t, ok)
+	require.Len(t, rawTabs, 2)
+	first := rawTabs[0].(map[string]any)
+	second := rawTabs[1].(map[string]any)
+	assert.Equal(t, pinnedID, first["id"])
+	assert.Equal(t, true, first["pinned"])
+	assert.Equal(t, unpinnedID, second["id"])
+	assert.Equal(t, false, second["pinned"])
+
+	getData := runControl(t, "tab", "get", pinnedID).Data(t)
+	assert.Equal(t, pinnedID, getData["id"])
+	assert.Equal(t, true, getData["pinned"])
+}

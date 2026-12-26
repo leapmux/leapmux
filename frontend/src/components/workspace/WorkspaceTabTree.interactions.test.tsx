@@ -3842,3 +3842,88 @@ it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses dup
     vi.useRealTimers()
   }
 })
+
+it('renders inline pin indicator without hover close, blocks middle-click, and passes disabled close reason on pinned tabs', () => {
+  const onClose = vi.fn()
+  const onTogglePin = vi.fn()
+  const pinnedTab: Tab = { ...makeTab(TabType.AGENT, 'p1', 'Pinned Agent'), workerId: 'w1', workingDir: '/tmp/work', pinned: true }
+  const unpinnedTab: Tab = { ...makeTab(TabType.AGENT, 'u1', 'Regular Agent'), workerId: 'w1', workingDir: '/tmp/work', pinned: false }
+
+  renderTree(() => (
+    <WorkspaceTabTree
+      repoGitStore={repoGitStore}
+      tabs={[unpinnedTab, pinnedTab]}
+      activeTabKey={null}
+      onTabClick={() => {}}
+      tabItemOps={{ onClose, onTogglePin }}
+      isLocalWorkerFn={() => false}
+      isWorkerStreamOnline={() => true}
+      workspaceId="ws-pin"
+    />
+  ))
+
+  const rows = screen.getAllByTestId('tab-tree-leaf')
+  expect(rows.map(r => r.getAttribute('data-tab-id'))).toEqual(['p1', 'u1'])
+
+  const pinnedRow = rows[0]!
+  const unpinnedRow = rows[1]!
+  expect(pinnedRow).toHaveAttribute('data-pinned', 'true')
+  expect(within(pinnedRow).getByTestId('sidebar-tab-pin')).toBeInTheDocument()
+  expect(within(pinnedRow).queryByTestId('workspace-tab-close')).toBeNull()
+
+  expect(unpinnedRow).not.toHaveAttribute('data-pinned')
+  expect(within(unpinnedRow).queryByTestId('sidebar-tab-pin')).toBeNull()
+  expect(within(unpinnedRow).getByTestId('workspace-tab-close')).toBeInTheDocument()
+
+  // Middle-click is ignored on pinned tabs and closes unpinned tabs.
+  fireEvent(pinnedRow, new MouseEvent('auxclick', { button: 1, bubbles: true }))
+  expect(onClose).not.toHaveBeenCalled()
+  fireEvent(unpinnedRow, new MouseEvent('auxclick', { button: 1, bubbles: true }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(callAt(onClose.mock.calls)[0]).toMatchObject({ id: 'u1' })
+
+  // Context menu exposes Unpin Tab and disabled Close with reason on pinned tabs.
+  const pinnedCloseItem = within(pinnedRow).getByTestId('tab-menu-close')
+  expect(pinnedCloseItem).toBeDisabled()
+  expect(reasonOf(pinnedCloseItem)).toBe('Unpin this tab before closing it')
+  fireEvent.click(pinnedCloseItem)
+  expect(onClose).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(within(pinnedRow).getByTestId('tab-menu-unpin'))
+  expect(onTogglePin).toHaveBeenCalledTimes(1)
+  expect(callAt(onTogglePin.mock.calls)[0]).toMatchObject({ id: 'p1' })
+})
+
+it('skips pinned viewers in Close All Viewers and disables the action when every viewer is pinned', () => {
+  const onCloseTabs = vi.fn()
+  const pinnedArtifact: Tab = { ...makeTab(TabType.ARTIFACT, 'v-pinned', 'Pinned Report'), workerId: 'w1', pinned: true }
+  const unpinnedImage: Tab = { ...makeTab(TabType.IMAGE, 'v-open', 'Screenshot'), workerId: 'w1', pinned: false }
+  const [tabs, setTabs] = createSignal<Tab[]>([pinnedArtifact, unpinnedImage])
+
+  renderTree(() => (
+    <WorkspaceTabTree
+      repoGitStore={repoGitStore}
+      tabs={tabs()}
+      activeTabKey={null}
+      onTabClick={() => {}}
+      tabItemOps={{ onCloseTabs }}
+      isLocalWorkerFn={() => false}
+      isWorkerStreamOnline={() => true}
+      workspaceId="ws-viewers"
+    />
+  ))
+
+  const closeAll = screen.getByTestId('viewers-close-all')
+  expect(closeAll).not.toBeDisabled()
+  fireEvent.click(closeAll)
+  expect(onCloseTabs).toHaveBeenCalledTimes(1)
+  expect(callAt(onCloseTabs.mock.calls)[0].map((t: Tab) => t.id)).toEqual(['v-open'])
+
+  // When only pinned viewers remain, Close All Viewers renders disabled with a reason.
+  setTabs([pinnedArtifact])
+  const disabledCloseAll = screen.getByTestId('viewers-close-all')
+  expect(disabledCloseAll).toBeDisabled()
+  expect(reasonOf(disabledCloseAll)).toBe('All viewer tabs are pinned')
+  fireEvent.click(disabledCloseAll)
+  expect(onCloseTabs).toHaveBeenCalledTimes(1)
+})

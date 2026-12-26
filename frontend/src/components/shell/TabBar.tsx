@@ -16,6 +16,7 @@ import GitFork from 'lucide-solid/icons/git-fork'
 import Menu from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
+import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
@@ -274,6 +275,18 @@ export const TabBar: Component<TabBarProps> = (props) => {
     ? `draft:${item.draft.id}`
     : tabKey(item.tab)
   const rows = createKeyedRows(items, keyOf)
+  const lastPinnedKey = createMemo<string | null>(() => {
+    const list = items()
+    let lastIdx = -1
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]!
+      if (item.kind === 'crdt' && item.tab.pinned)
+        lastIdx = i
+    }
+    if (lastIdx === -1 || lastIdx >= list.length - 1)
+      return null
+    return keyOf(list[lastIdx]!)
+  })
   const [roving, setRoving] = createSignal<string>()
   const selectedKey = () => {
     const item = displayed()
@@ -593,6 +606,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
         data-testid={surface.rowTestId}
         data-tab-type={tabTypeLabel(tab().type)}
         data-tab-id={tab().id}
+        data-pinned={tab().pinned
+          ? 'true'
+          : undefined}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
         onClick={() => {
           if (wasDragging) {
@@ -621,7 +637,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-label={tabDisplayLabel(tab())}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
-                if (canCloseTab(props.archived) && !isClosing())
+                if (canCloseTab(props.archived, tab()) && !isClosing())
                   void closeReal(event.currentTarget, tab())
               })}
             >
@@ -640,12 +656,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
         <Show when={tabProgressView(tab())}>
           {progress => <TabProgressWash progress={progress()} />}
         </Show>
-        <Show when={tab().hasNotification || canCloseTab(props.archived)}>
+        <Show when={tab().hasNotification || tab().pinned || canCloseTab(props.archived, tab())}>
           <span class={styles.tabTrailingSlot}>
             <Show when={tab().hasNotification}>
               <NotificationDot testId="tab-notification" class={styles.tabTrailingResting} />
             </Show>
-            <Show when={canCloseTab(props.archived)}>
+            <Show when={tab().pinned}>
+              <TabBarTooltip text="Pinned">
+                <span class={styles.tabPin} data-testid="tab-pin" aria-label="Pinned">
+                  <Pin size={12} aria-hidden="true" />
+                </span>
+              </TabBarTooltip>
+            </Show>
+            <Show when={canCloseTab(props.archived, tab())}>
               <IconButton
                 icon={X}
                 class={styles.tabClose}
@@ -687,9 +710,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
               }
             : {})}
           {...(canCloseTab(props.archived)
-            ? {
-                onClose: () => props.onClose(tab()),
-              }
+            ? tab().pinned
+              ? {
+                  closeDisabledReason: 'Unpin this tab before closing it',
+                }
+              : {
+                  onClose: () => props.onClose(tab()),
+                }
             : {})}
           {...(!props.archived && props.newTab.onReopenClosedTab
             ? {
@@ -730,7 +757,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
     onAuxClick: (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault()
-        if (!canCloseTab(props.archived) || props.closingTabKeys?.has(tabKey(tab())))
+        if (!canCloseTab(props.archived, tab()) || props.closingTabKeys?.has(tabKey(tab())))
           return
         void props.onClose(tab())
       }
@@ -764,9 +791,25 @@ export const TabBar: Component<TabBarProps> = (props) => {
     const current = item()
     if (current.kind === 'crdt') {
       const tab = () => (item() as Extract<StripItem, { kind: 'crdt' }>).tab
-      return axis === 'x'
-        ? renderStripRow(tab, dnd)
-        : renderSheetRow(tab, dnd)
+      const key = keyOf(current)
+      return (
+        <>
+          {axis === 'x'
+            ? renderStripRow(tab, dnd)
+            : renderSheetRow(tab, dnd)}
+          <Show when={lastPinnedKey() === key}>
+            <div
+              class={axis === 'x'
+                ? styles.pinnedDivider
+                : styles.sheetPinnedDivider}
+              aria-hidden="true"
+              data-testid={axis === 'x'
+                ? 'tab-pinned-divider'
+                : 'tab-sheet-pinned-divider'}
+            />
+          </Show>
+        </>
+      )
     }
     const d = current.draft
     const key = keyOf(current)
@@ -1180,6 +1223,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                         <span class={styles.mobileClippedLabel}>{tabDisplayLabel(tab())}</span>
                         <Show when={tab().hasNotification}>
                           <NotificationDot testId="tab-notification" />
+                        </Show>
+                        <Show when={tab().pinned}>
+                          <Pin size={12} class={styles.tabPin} data-testid="tab-chip-pin" aria-label="Pinned" />
                         </Show>
                       </>
                     )}

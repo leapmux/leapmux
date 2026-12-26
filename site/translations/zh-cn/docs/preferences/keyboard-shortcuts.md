@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -100,6 +100,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有工作空间中查找。问题和审批请求优先。 |
 | Toggle Floating Tab（切换标签页的浮动状态） | `⇧⌘O` | `Ctrl+Shift+O` | 将标签页移到浮动窗口中，或移回主窗口。 |
 | Locate Active Tab（定位当前标签页） | Unbound | Unbound | 在侧边栏中显示当前标签页。 |
+| Toggle Pin Tab（切换标签页的固定状态） | Unbound | Unbound | 固定或取消固定当前标签页。 |
 
 ### 启动器 {#launcher}
 
@@ -274,7 +275,7 @@ leapmux settings set keybindings '[
 | 分组 | ID |
 | --- | --- |
 | 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
-| 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
+| 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | 启动器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 文件 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |

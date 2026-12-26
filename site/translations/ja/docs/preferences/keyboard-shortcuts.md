@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -100,6 +100,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 対応が必要な次のタブを、すべてのワークスペースから探します。質問と承認リクエストが優先されます。 |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | タブをフローティングウィンドウに移動するか、メインウィンドウに戻します。 |
 | Locate Active Tab | Unbound | Unbound | 現在のタブをサイドバーに表示します。 |
+| Toggle Pin Tab | Unbound | Unbound | アクティブなタブのピン留めを切り替えます。 |
 
 ### ランチャー {#launcher}
 
@@ -274,7 +275,7 @@ leapmux settings set keybindings '[
 | グループ | ID |
 | --- | --- |
 | アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
-| タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
+| タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | ファイル | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |

@@ -76,6 +76,7 @@ function snapshotFromLayoutState(state: LayoutState | null | undefined) {
       tileId: t.tileId,
       workerId: t.workerId,
       position: t.position,
+      pinned: t.pinned,
       parentTabId: t.parentTabId,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId,

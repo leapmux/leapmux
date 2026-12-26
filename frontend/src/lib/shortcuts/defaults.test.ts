@@ -72,6 +72,12 @@ describe('default keybindings', () => {
     ])
   })
 
+  it('registers app.togglePinTab unbound by default with !dialogOpen', () => {
+    expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.togglePinTab')).toEqual([
+      { key: '', command: 'app.togglePinTab', when: '!dialogOpen' },
+    ])
+  })
+
   it('pins the seven chat landmark navigation bindings whole', () => {
     const when = 'activeTabType == "agent" && !terminalFocused && !browserFocused && !dialogOpen'
     const ids = new Set([

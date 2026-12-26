@@ -421,6 +421,29 @@ describe('useCrossWorkspaceMove', () => {
       dispose()
     })
   })
+
+  it('emits an empty position so MoveTabCommand appends within the dragged tab partition', async () => {
+    await createRoot(async (dispose) => {
+      const h = setup()
+      addTestTab({ type: TabType.AGENT, id: 'dst-pin', tileId: TARGET_TILE, position: 'b', workerId: 'w1', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-unpin', tileId: TARGET_TILE, position: 'z', workerId: 'w1', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'src-pin', tileId: ACTIVE_TILE, position: 'a', workerId: 'w1', pinned: true })
+
+      h.move(TARGET_WS, key(TabType.AGENT, 'src-pin'))
+      await flush()
+
+      const cmd = h.harness.submittedCommands.at(-1)
+      expect(cmd?.kind.case).toBe('moveTab')
+      if (cmd?.kind.case === 'moveTab')
+        expect(cmd.kind.value.position).toBe('')
+      expect(h.view.forTile(TARGET_TILE).map(t => [t.id, t.pinned])).toEqual([
+        ['dst-pin', true],
+        ['src-pin', true],
+        ['dst-unpin', false],
+      ])
+      dispose()
+    })
+  })
 })
 
 describe('sidebar tab drag ID parsing', () => {

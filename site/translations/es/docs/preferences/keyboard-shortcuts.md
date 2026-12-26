@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -100,6 +100,7 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Busca en todos los espacios de trabajo. Las preguntas y las solicitudes de aprobación tienen prioridad. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Mueve la pestaña a una ventana flotante, o de vuelta a la ventana principal. |
 | Locate Active Tab | Unbound | Unbound | Muestra la pestaña actual en la barra lateral. |
+| Toggle Pin Tab | Unbound | Unbound | Ancla o desancla la pestaña activa. |
 
 ### Lanzador {#launcher}
 
@@ -274,7 +275,7 @@ Una entrada puede tener una condición en `when`, como `"when": "activeTabType =
 | Grupo | ID |
 | --- | --- |
 | Aplicación y espacios de trabajo | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
-| Pestañas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| Pestañas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Lanzador | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposición y vista | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Archivos | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

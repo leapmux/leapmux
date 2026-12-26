@@ -57,6 +57,7 @@ export interface LayoutTab {
   readonly tileId: string
   readonly workerId: string
   readonly position: string
+  readonly pinned: boolean
   readonly parentTabId: string
   readonly parentRev: bigint
   readonly nativeRootAgentId: string
@@ -138,6 +139,7 @@ export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
     tileId: rec.tileId,
     workerId: rec.workerId,
     position: rec.position,
+    pinned: rec.pinned,
     parentTabId: rec.parentTabId,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId,

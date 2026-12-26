@@ -23,9 +23,11 @@ import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/pro
 import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   CloseArtifactViewerResponseSchema,
+  CloseTileCommandSchema,
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
+  LayoutCommandSchema,
   LayoutStateSnapshotSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -131,6 +133,7 @@ function snapshotFromLayoutState(state: LayoutState | null | undefined) {
       tileId: t.tileId,
       workerId: t.workerId,
       position: t.position,
+      pinned: t.pinned,
       parentTabId: t.parentTabId,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId,
@@ -150,13 +153,13 @@ function snapshotFromLayoutState(state: LayoutState | null | undefined) {
   })
 }
 
-const mockGetLayoutSnapshot = vi.fn(() => Promise.resolve({
+const mockGetLayoutSnapshot = vi.fn((..._args: unknown[]) => Promise.resolve({
   snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),
 }))
 
 vi.mock('~/api/clients', () => ({
   layoutClient: {
-    getLayoutSnapshot: () => mockGetLayoutSnapshot(),
+    getLayoutSnapshot: (...args: unknown[]) => mockGetLayoutSnapshot(...args),
     closeArtifactViewer: vi.fn(),
   },
   workerClient: {
@@ -6886,6 +6889,197 @@ describe('useTabOperations artifacts library tab', () => {
             ;(bridge as { confirmedState: () => LayoutState | null }).confirmedState = origConfirmed
             ;(bridge as { speculativeState: () => LayoutState | null }).speculativeState = origSpeculative
           }
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+  })
+
+  describe('tab pinning guards and toggle', () => {
+    it('blocks handleTabClose on a pinned tab and on unpinned parents with pinned ordinary or native children with zero Worker RPCs', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = setup()
+          addTestTab({ type: TabType.AGENT, id: 'pinned-self', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: true })
+          addTestTab({ type: TabType.AGENT, id: 'parent-ord', tileId: 'tile-1', position: 'b', workerId: 'w-1', pinned: false })
+          addTestTab({ type: TabType.FILE, id: 'child-pinned', tileId: 'tile-1', position: 'c', workerId: 'w-1', parentTabId: 'parent-ord', pinned: true })
+          addTestTab({ type: TabType.AGENT, id: 'parent-nat', tileId: 'tile-1', position: 'd', workerId: 'w-1', pinned: false })
+          addTestTab({ type: TabType.AGENT, id: 'native-pinned', tileId: 'tile-1', position: 'e', workerId: 'w-1', nativeRootAgentId: 'parent-nat', pinned: true })
+
+          expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'pinned-self')!)).toBe(false)
+          expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin this tab before closing it.')
+
+          expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'parent-ord')!)).toBe(false)
+          expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin pinned child tabs before closing this tab.')
+
+          expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'parent-nat')!)).toBe(false)
+          expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin pinned child tabs before closing this tab.')
+
+          expect(mockInspectLastTabClose).not.toHaveBeenCalled()
+          expect(s.handleAgentClose).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('toggles pinned state in active workspaces and ignores archived workspaces', () => {
+      createRoot((dispose) => {
+        try {
+          let archived = false
+          const s = setup(undefined, undefined, { isWorkspaceArchived: () => archived })
+          addTestTab({ type: TabType.AGENT, id: 'pin-target', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
+
+          s.ops.handleTogglePin(s.view.getById(TabType.AGENT, 'pin-target')!)
+          expect(s.harness.speculativeState.tabs['pin-target']?.pinned).toBe(true)
+
+          archived = true
+          s.ops.handleTogglePin(s.view.getById(TabType.AGENT, 'pin-target')!)
+          expect(s.harness.speculativeState.tabs['pin-target']?.pinned).toBe(true)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('allows unpinned lost-worker parent with pinned healthy ordinary child into lost-worker recovery, while refusing pinned stale tab or cross-workspace pinned native child', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = setup(undefined, (id: string) => id !== 'w-dead')
+          seedWorkspace(s.harness, 'ws-other', 'tile-other')
+          mockGetWorker.mockRejectedValue(new ConnectError('worker missing', Code.NotFound))
+
+          // 1. Unpinned stale parent on lost worker with pinned healthy ordinary child enters lost-worker recovery.
+          addTestTab({ type: TabType.AGENT, id: 'dead-parent', tileId: 'tile-1', position: 'a', workerId: 'w-dead', pinned: false })
+          addTestTab({ type: TabType.FILE, id: 'healthy-pinned-child', tileId: 'tile-1', position: 'b', workerId: 'w-live', parentTabId: 'dead-parent', pinned: true })
+
+          const pendingRecovery = s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'dead-parent')!)
+          await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('lost-worker-recovery'))
+          expect(mockGetLayoutSnapshot).toHaveBeenCalledWith({ workspaceIds: [] })
+          s.ops.closeTree()!.cancel()
+          expect(await pendingRecovery).toBe(false)
+
+          // 2. Unpinned stale root agent with a cross-workspace live pinned native subagent view is blocked before dialog.
+          addTestTab({ type: TabType.AGENT, id: 'dead-root', tileId: 'tile-1', position: 'c', workerId: 'w-dead', pinned: false })
+          addTestTab({ type: TabType.AGENT, id: 'cross-ws-native-pin', workspaceId: 'ws-other', tileId: 'tile-other', position: 'a', workerId: 'w-dead', nativeRootAgentId: 'dead-root', pinned: true })
+
+          expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'dead-root')!)).toBe(false)
+          expect(s.ops.closeTree()).toBeNull()
+          expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin pinned child tabs before closing this tab.')
+
+          // 3. Stale tab concurrently pinned on Hub is refused inside reviewLostWorkerTab.
+          addTestTab({ type: TabType.AGENT, id: 'stale-concurrent-pin', tileId: 'tile-1', position: 'd', workerId: 'w-dead', pinned: false })
+          const staleLocalTab = s.view.getById(TabType.AGENT, 'stale-concurrent-pin')!
+          mockGetLayoutSnapshot.mockImplementationOnce(async () => {
+            const snap = snapshotFromLayoutState(getLayoutBridge()?.speculativeState())!
+            for (const row of snap.tabs) {
+              if (row.tab?.tabId === 'stale-concurrent-pin')
+                row.pinned = true
+            }
+            return { snapshot: snap }
+          })
+          expect(await s.ops.handleTabClose(staleLocalTab)).toBe(false)
+          expect(s.ops.closeTree()).toBeNull()
+          expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin this tab before closing it.')
+        }
+        finally {
+          mockGetWorker.mockReset()
+          dispose()
+        }
+      })
+    })
+
+    it('blocks closeNativeView when Worker lineage returns a pinned nested native descendant', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = setup()
+          addTestTab({ type: TabType.AGENT, id: 'root-a', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
+          addTestTab({ type: TabType.AGENT, id: 'nat-parent', tileId: 'tile-1', position: 'b', workerId: 'w-1', nativeRootAgentId: 'root-a', pinned: false })
+          addTestTab({ type: TabType.AGENT, id: 'nat-grandchild', tileId: 'tile-1', position: 'c', workerId: 'w-1', nativeRootAgentId: 'root-a', pinned: true })
+
+          mockListAgents.mockResolvedValueOnce({
+            agents: [
+              { id: 'nat-parent', parentAgentId: 'root-a', rootAgentId: 'root-a' },
+              { id: 'nat-grandchild', parentAgentId: 'nat-parent', rootAgentId: 'root-a' },
+            ],
+          })
+
+          expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'nat-parent')!)).toBe(false)
+          expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin pinned child tabs before closing this tab.')
+          expect(s.harness.speculativeState.tabs['nat-parent']).toBeDefined()
+        }
+        finally {
+          mockListAgents.mockReset()
+          dispose()
+        }
+      })
+    })
+
+    it('refreshes CloseTabTreeDialog in place on concurrent TAB_PINNED rejection and surfaces error if no pinned tab remains', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = setup()
+          seedWorkspace(s.harness, 'ws-other', 'tile-other')
+          addTestTab({ type: TabType.AGENT, id: 'tile-root', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
+          addTestTab({ type: TabType.AGENT, id: 'tile-child', tileId: 'tile-1', position: 'b', workerId: 'w-1', parentTabId: 'tile-root', pinned: false })
+
+          const structuralClose = {
+            workspaceId: 'ws-test',
+            build: (state: LayoutState) => ({
+              physicalTabs: Object.values(state.tabs)
+                .filter(t => t.tileId === 'tile-1')
+                .map(t => ({ tabType: t.tabType, tabId: t.tabId })),
+              buildCommand: () => create(LayoutCommandSchema, {
+                kind: {
+                  case: 'closeTile',
+                  value: create(CloseTileCommandSchema, { tileId: 'tile-1' }),
+                },
+              }),
+            }),
+          }
+
+          const pendingClose = s.ops.closeTabTree([], structuralClose, true)
+          await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('close'))
+
+          // Case 1: Concurrent cross-workspace pinned native view causes TAB_PINNED rejection -> refreshes in place with undefined error.
+          s.harness.onCommit = vi.fn(async () => ({
+            kind: 'rejected' as const,
+            reason: create(LayoutCommandRejectedSchema, {
+              reason: LayoutCommandRejectionReason.TAB_PINNED,
+              message: 'cannot close 1 pinned tab',
+            }),
+          }))
+          addTestTab({ type: TabType.AGENT, id: 'cross-ws-nat', workspaceId: 'ws-other', tileId: 'tile-other', position: 'a', workerId: 'w-1', nativeRootAgentId: 'tile-root', pinned: true })
+
+          const tree1 = s.ops.closeTree()!
+          if (tree1.kind !== 'close')
+            throw new Error('expected close tree')
+          const firstMsg = await tree1.confirm(new Set())
+          expect(firstMsg).toBeUndefined()
+          expect(mockGetLayoutSnapshot).toHaveBeenCalledWith({ workspaceIds: [] })
+          const refreshedTree = s.ops.closeTree()
+          expect(refreshedTree?.kind).toBe('close')
+          if (refreshedTree?.kind === 'close')
+            expect(refreshedTree.review.tabs.some(t => t.id === 'cross-ws-nat' && t.pinned)).toBe(true)
+
+          // Case 2: If Hub rejects TAB_PINNED but refresh finds no pinned tab, returns outcome.error instead of hiding it.
+          s.harness.mutateConfirmed((st) => {
+            const nextTabs = { ...st.tabs }
+            delete nextTabs['cross-ws-nat']
+            return { ...st, tabs: nextTabs }
+          })
+          const tree2 = s.ops.closeTree()!
+          if (tree2.kind !== 'close')
+            throw new Error('expected close tree')
+          const secondMsg = await tree2.confirm(new Set())
+          expect(secondMsg).toContain('Unpin pinned tabs before closing them.')
+
+          s.ops.closeTree()!.cancel()
+          expect(await pendingClose).toBe(false)
         }
         finally {
           dispose()

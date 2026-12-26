@@ -380,6 +380,7 @@ CREATE TABLE layout_tabs (
     file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 5),
     file_diff_base     SMALLINT CHECK (file_diff_base BETWEEN 1 AND 2),
     artifact_view_mode SMALLINT CHECK (artifact_view_mode BETWEEN 1 AND 4),
+    pinned             BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (user_id, tab_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
     FOREIGN KEY (user_id, tile_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE

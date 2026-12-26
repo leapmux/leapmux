@@ -13,6 +13,7 @@ import type {
   ReplaceGridWithLeafCommand,
   RewriteWorkspaceLayoutCommand,
   SetTabParentCommand,
+  SetTabPinnedCommand,
   SetTabPresentationCommand,
   SplitTileCommand,
   SwapTilesCommand,
@@ -28,7 +29,7 @@ import {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { after as lexoAfter, first as lexoFirst } from '~/lib/lexorank'
+import { after as lexoAfter, first as lexoFirst, mid as lexoMid } from '~/lib/lexorank'
 import { cmpStr } from '~/lib/sync/id'
 
 export const MAX_GRID_DIMENSION = 20
@@ -235,6 +236,8 @@ function sortTabsDeterministically(tabs: LayoutTab[]): void {
     const c1 = cmpStr(a.tileId, b.tileId)
     if (c1 !== 0)
       return c1
+    if (a.pinned !== b.pinned)
+      return a.pinned ? -1 : 1
     const c2 = cmpStr(a.position, b.position)
     if (c2 !== 0)
       return c2
@@ -242,9 +245,11 @@ function sortTabsDeterministically(tabs: LayoutTab[]): void {
   })
 }
 
-function nextTileTabPosition(existing: readonly LayoutTab[]): string {
+function nextTileTabPosition(existing: readonly LayoutTab[], pinned: boolean): string {
   let maxPos = ''
   for (const t of existing) {
+    if (t.pinned !== pinned)
+      continue
     if (cmpStr(t.position, maxPos) > 0)
       maxPos = t.position
   }
@@ -269,12 +274,24 @@ function migrateTabsOntoTile(
   moving: readonly LayoutTab[],
   existingOnDest: readonly LayoutTab[],
 ): void {
-  let nextPos = nextTileTabPosition(existingOnDest)
-  for (let i = 0; i < moving.length; i++) {
-    const t = moving[i]!
-    const pos = i === 0
-      ? nextPos
-      : (nextPos = lexoAfter(nextPos))
+  let nextPinnedPos = nextTileTabPosition(existingOnDest, true)
+  let nextUnpinnedPos = nextTileTabPosition(existingOnDest, false)
+  let placedPinned = false
+  let placedUnpinned = false
+  for (const t of moving) {
+    let pos: string
+    if (t.pinned) {
+      if (placedPinned)
+        nextPinnedPos = lexoAfter(nextPinnedPos)
+      pos = nextPinnedPos
+      placedPinned = true
+    }
+    else {
+      if (placedUnpinned)
+        nextUnpinnedPos = lexoAfter(nextUnpinnedPos)
+      pos = nextUnpinnedPos
+      placedUnpinned = true
+    }
     tabs[t.tabId] = {
       ...t,
       workspaceId,
@@ -282,6 +299,14 @@ function migrateTabsOntoTile(
       position: pos,
     }
   }
+}
+
+function hasBlockedPinnedTab(state: LayoutState, closedIds: ReadonlySet<string>): boolean {
+  for (const t of Object.values(state.tabs)) {
+    if (t.pinned && (closedIds.has(t.tabId) || (t.nativeRootAgentId !== '' && closedIds.has(t.nativeRootAgentId))))
+      return true
+  }
+  return false
 }
 
 function applyTabCloseMutations(
@@ -321,7 +346,7 @@ function applyTabCloseMutations(
 }
 
 /**
- * Pure deterministic reducer mirroring all 18 Hub commands in
+ * Pure deterministic reducer mirroring all 19 Hub commands in
  * `backend/internal/hub/layout/commands.go`.
  *
  * When a target entity (`node_id`, `window_id`, `tab_id`, or `workspace_id`) is
@@ -362,6 +387,8 @@ export function applyLayoutCommand(state: LayoutState | null, cmd: LayoutCommand
       return reduceSetTabParent(state, cmd.kind.value)
     case 'setTabPresentation':
       return reduceSetTabPresentation(state, cmd.kind.value)
+    case 'setTabPinned':
+      return reduceSetTabPinned(state, cmd.kind.value)
     case 'closeTabs':
       return reduceCloseTabs(state, cmd.kind.value)
     case 'addCheckoutPin':
@@ -769,7 +796,7 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
       physicalTabs.push(t)
   }
   const closedIds = collectStructuralClosedIds(state, physicalTabs, cmd.additionalCloseTabs)
-  if (!closedIds)
+  if (!closedIds || hasBlockedPinnedTab(state, closedIds))
     return state
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
@@ -835,7 +862,7 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
     const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
-    if (!closedIds || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+    if (!closedIds || hasBlockedPinnedTab(state, closedIds) || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
@@ -943,7 +970,7 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
     const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
-    if (!closedIds || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+    if (!closedIds || hasBlockedPinnedTab(state, closedIds) || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
@@ -1221,7 +1248,7 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
       return state
   }
 
-  const pos = cmd.position || nextTileTabPosition(listTabsByTile(state.tabs, targetTileId))
+  const pos = cmd.position || nextTileTabPosition(listTabsByTile(state.tabs, targetTileId), tab.pinned)
   const tabs: Record<string, LayoutTab> = {
     ...state.tabs,
     [tid]: {
@@ -1398,6 +1425,61 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
   }
 }
 
+function reduceSetTabPinned(state: LayoutState, cmd: SetTabPinnedCommand): LayoutState {
+  const tid = cmd.tab?.tabId ?? ''
+  if (!tid)
+    return state
+  const tab = state.tabs[tid]
+  if (!tab || !state.workspaces[tab.workspaceId])
+    return state
+  if (cmd.tab!.tabType !== TabType.UNSPECIFIED && tab.tabType !== cmd.tab!.tabType)
+    return state
+
+  let position = tab.position
+  if (tab.pinned !== cmd.pinned) {
+    if (cmd.pinned) {
+      let maxPinnedPos = ''
+      for (const t of Object.values(state.tabs)) {
+        if (t.tileId === tab.tileId && t.tabId !== tid && t.pinned && cmpStr(t.position, maxPinnedPos) > 0)
+          maxPinnedPos = t.position
+      }
+      position = maxPinnedPos === ''
+        ? lexoFirst()
+        : lexoAfter(maxPinnedPos)
+    }
+    else {
+      let minUnpinnedPos = ''
+      for (const t of Object.values(state.tabs)) {
+        if (t.tileId === tab.tileId && t.tabId !== tid && !t.pinned) {
+          if (minUnpinnedPos === '' || cmpStr(t.position, minUnpinnedPos) < 0)
+            minUnpinnedPos = t.position
+        }
+      }
+      if (minUnpinnedPos === '') {
+        position = lexoFirst()
+      }
+      else {
+        const cand = lexoMid('', minUnpinnedPos)
+        position = cand !== '' && cmpStr(cand, minUnpinnedPos) < 0
+          ? cand
+          : minUnpinnedPos
+      }
+    }
+  }
+
+  return {
+    ...state,
+    tabs: {
+      ...state.tabs,
+      [tid]: {
+        ...tab,
+        pinned: cmd.pinned,
+        position,
+      },
+    },
+  }
+}
+
 function reduceCloseTabs(state: LayoutState, cmd: CloseTabsCommand): LayoutState {
   if (cmd.tabs.length === 0)
     return state
@@ -1413,6 +1495,9 @@ function reduceCloseTabs(state: LayoutState, cmd: CloseTabsCommand): LayoutState
       return state
     closedIds.add(tid)
   }
+
+  if (hasBlockedPinnedTab(state, closedIds))
+    return state
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!applyTabCloseMutations(tabs, closedIds, cmd.reparents))

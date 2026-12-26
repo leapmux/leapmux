@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 13437fa780b297a198219b80723246be3756f94d
+source_blob: cabfa9f8d2e786da866b7654b710372e26c08957
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -100,6 +100,7 @@ As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mes
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Pesquisa em todos os workspaces. As perguntas e as solicitações de aprovação vêm primeiro. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Move a aba para uma janela flutuante ou de volta para a janela principal. |
 | Locate Active Tab | Unbound | Unbound | Mostra a aba atual na barra lateral. |
+| Toggle Pin Tab | Unbound | Unbound | Fixa ou desafixa a aba ativa. |
 
 ### Launcher {#launcher}
 
@@ -274,7 +275,7 @@ Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \
 | Grupo | IDs |
 | --- | --- |
 | Aplicativo e workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
-| Abas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| Abas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout e visualização | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Arquivos | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |

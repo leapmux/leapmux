@@ -272,7 +272,7 @@ leapmux section move "Workspaces" --sidebar right --last
 
 ## `leapmux tab`
 
-List, close, rename, move and reveal tabs of every type, and set their status.
+List, close, pin, rename, move and reveal tabs of every type, and set their status.
 
 ### `leapmux tab list`
 
@@ -350,6 +350,40 @@ leapmux tab close 87a19d5f
 
 # Close the last tab of a worktree and keep the worktree.
 leapmux tab close 87a19d5f --worktree keep
+```
+
+### `leapmux tab pin`
+
+Pin a tab so it stays first and cannot be closed.
+
+_Mutates state._
+
+```text
+leapmux tab pin <tab> [flags]
+```
+
+_Common: `<tab>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab pin self
+leapmux tab pin 87a19d5f
+```
+
+### `leapmux tab unpin`
+
+Unpin a pinned tab.
+
+_Mutates state._
+
+```text
+leapmux tab unpin <tab> [flags]
+```
+
+_Common: `<tab>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab unpin self
+leapmux tab unpin 87a19d5f
 ```
 
 ### `leapmux tab set-parent`

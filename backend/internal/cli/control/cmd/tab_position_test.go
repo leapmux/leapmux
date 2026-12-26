@@ -155,3 +155,50 @@ func TestTabMove_SkipsRedundantLocateTileOnSameTile(t *testing.T) {
 	assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceLocateTileProcedure,
 		"reordering within the tab's own tile must not call LocateTile")
 }
+
+func TestResolvePositionSpec_PinnedPartitions(t *testing.T) {
+	raw := newStateBuilder().
+		workspace("ws-1", "root-1").
+		leafNode("root-1", "", "n").
+		tabAt("p1", "root-1", "g", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt("p2", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt("u1", "root-1", "h", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt("u2", "root-1", "p", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		st
+	for _, tab := range raw.Tabs {
+		if tab.GetTab().GetTabId() == "p1" || tab.GetTab().GetTabId() == "p2" {
+			tab.Pinned = true
+		}
+	}
+	state := indexLayoutSnapshot(raw)
+
+	// Cross-partition tab move returns usage error.
+	_, _, err := resolvePositionSpec(state, "", "p1", positionSpec{kind: positionAfter, refID: "u1"})
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+	assert.Contains(t, err.Error(), "cannot place a pinned tab relative to an unpinned tab")
+
+	_, _, err = resolvePositionSpec(state, "", "u1", positionSpec{kind: positionBefore, refID: "p1"})
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+	assert.Contains(t, err.Error(), "cannot place an unpinned tab relative to a pinned tab")
+
+	// Within-partition tab move considers only pinned peers.
+	tileID, firstPinnedPos, err := resolvePositionSpec(state, "root-1", "p2", positionSpec{kind: positionFirst})
+	require.NoError(t, err)
+	assert.Equal(t, "root-1", tileID)
+	assert.Less(t, firstPinnedPos, "g")
+
+	_, lastPinnedPos, err := resolvePositionSpec(state, "root-1", "p1", positionSpec{kind: positionLast})
+	require.NoError(t, err)
+	assert.Greater(t, lastPinnedPos, "n")
+	assert.Less(t, lastPinnedPos, "p", "pinned last ignores unpinned peer position p")
+
+	// tab open (movingTabID == "") targeting a pinned tab places at index 0 of unpinned peers.
+	for _, kind := range []positionKind{positionBefore, positionAfter} {
+		tileID, pos, err := resolvePositionSpec(state, "", "", positionSpec{kind: kind, refID: "p1"})
+		require.NoError(t, err)
+		assert.Equal(t, "root-1", tileID)
+		assert.Less(t, pos, "h", "new unpinned tab lands before first unpinned peer u1")
+	}
+}

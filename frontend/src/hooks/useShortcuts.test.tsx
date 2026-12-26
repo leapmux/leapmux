@@ -123,6 +123,7 @@ function makeProps() {
     tabOps: {
       handleTabClose: vi.fn(),
       handleTabSelect: vi.fn(),
+      handleTogglePin: vi.fn(),
     },
     openAgentDraft: vi.fn(),
     openTerminalDraft: vi.fn(),
@@ -1550,6 +1551,85 @@ describe('useShortcuts', () => {
       renderShortcuts(props)
 
       expect(getContext('activeTabType')).toBe('usage')
+    })
+  })
+
+  describe('app.togglePinTab and pinned app.closeActiveTab', () => {
+    it('registers app.togglePinTab under Tab and toggles the focused tab when writable', () => {
+      const focusedTab: Tab = {
+        type: TabType.AGENT,
+        id: 'a-1',
+        workspaceId: 'ws-1',
+        pinned: false,
+      }
+      let archived = false
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        resolveFocusedTab: () => focusedTab,
+        isActiveWorkspaceArchived: () => archived,
+      }
+      renderShortcuts(props)
+
+      expect(getCommand('app.togglePinTab')).toMatchObject({ title: 'Toggle Pin Tab', category: 'Tab' })
+
+      executeCommand('app.togglePinTab')
+      expect(props.tabOps.handleTogglePin).toHaveBeenCalledExactlyOnceWith(focusedTab)
+
+      archived = true
+      executeCommand('app.togglePinTab')
+      expect(props.tabOps.handleTogglePin).toHaveBeenCalledOnce()
+    })
+
+    it('ignores app.togglePinTab when a local draft tab is active', () => {
+      const focusedTab: Tab = {
+        type: TabType.AGENT,
+        id: 'a-1',
+        workspaceId: 'ws-1',
+        pinned: false,
+      }
+      const draft = {
+        id: 'draft-1',
+        tileId: 'tile-1',
+        workspaceId: 'ws-1',
+        mode: 'agent',
+      }
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        layoutStore: { focusedTileId: () => 'tile-1' },
+        resolveFocusedTab: () => focusedTab,
+        launcher: {
+          drafts: {
+            displayedItem: () => ({ kind: 'draft', draft }),
+          },
+        } as unknown as NonNullable<UseShortcutsProps['launcher']>,
+      }
+      renderShortcuts(props)
+
+      executeCommand('app.togglePinTab')
+      expect(props.tabOps.handleTogglePin).not.toHaveBeenCalled()
+    })
+
+    it('delegates closing a pinned active tab to handleTabClose in active workspaces but blocks when archived', () => {
+      const pinnedTab: Tab = {
+        type: TabType.AGENT,
+        id: 'a-pin',
+        workspaceId: 'ws-1',
+        pinned: true,
+      }
+      let archived = false
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        resolveFocusedTab: () => pinnedTab,
+        isActiveWorkspaceArchived: () => archived,
+      }
+      renderShortcuts(props)
+
+      executeCommand('app.closeActiveTab')
+      expect(props.tabOps.handleTabClose).toHaveBeenCalledExactlyOnceWith(pinnedTab)
+
+      archived = true
+      executeCommand('app.closeActiveTab')
+      expect(props.tabOps.handleTabClose).toHaveBeenCalledOnce()
     })
   })
 })

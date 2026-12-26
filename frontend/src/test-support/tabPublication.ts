@@ -48,6 +48,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       tileId?: string
       workerId?: string
       position?: string
+      pinned?: boolean
       parentTabId?: string
       nativeRootAgentId?: string
       presentation?: TabPresentation | undefined
@@ -63,6 +64,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       workspaceId: result.workspaceId,
       tileId: result.tileId,
       position: result.position,
+      pinned: at.pinned ?? false,
       workerId: at.workerId ?? 'w1',
       parentTabId: at.nativeRootAgentId ? '' : result.parentTabId,
       parentRev: 0n,

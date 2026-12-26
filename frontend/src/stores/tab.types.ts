@@ -132,6 +132,7 @@ export interface BaseTab {
   /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
   attentionOccurredAtMs?: bigint | undefined
   position?: string | undefined
+  pinned?: boolean | undefined
   tileId?: string | undefined
   workerId?: string | undefined
   parentTabId?: string | undefined
@@ -426,6 +427,7 @@ export interface TabItemOps {
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   onClose?: (tab: Tab) => void
   onCloseTabs?: (tabs: readonly Tab[]) => void
+  onTogglePin?: (tab: Tab) => void
   onRename?: (tab: Tab, title: string) => void
   onChooseParent?: (tab: Tab) => void
   onDetach?: (tab: Tab) => void

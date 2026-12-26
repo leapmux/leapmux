@@ -9,12 +9,14 @@ import {
   MoveTabCommandSchema,
   ReorderTabsCommandSchema,
   SetTabParentCommandSchema,
+  SetTabPinnedCommandSchema,
   SetTabPresentationCommandSchema,
   TabPlacementTargetSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import {
   canSetTabParent,
+  cmpStr,
   getLayoutBridge,
   ordinaryTabRecord,
   tabWorkspaces,
@@ -207,10 +209,68 @@ export function emitSetTabPresentation(
   }), { coalesceKey: `tab-pres:${id}:${fields}` })
 }
 
+export function emitSetTabPinned(type: TabType, id: string, pinned: boolean): number {
+  const bridge = getLayoutBridge()
+  if (!bridge)
+    return 0
+  return bridge.enqueue(create(LayoutCommandSchema, {
+    kind: {
+      case: 'setTabPinned',
+      value: create(SetTabPinnedCommandSchema, {
+        tab: create(TabIdentSchema, { tabType: type, tabId: id }),
+        pinned,
+      }),
+    },
+  }), { coalesceKey: `tab-pin:${id}` })
+}
+
 function tabPositionView(tab: Tab): { position?: string } {
   return tab.position === undefined
     ? {}
     : { position: tab.position }
+}
+
+/**
+ * Computes the LexoRank position for placing `draggedTab` on a tile holding
+ * `targetTabs` (which includes `draggedTab` for intra-tile reorders and
+ * excludes it for cross-tile drops), clamped to `draggedTab`'s pinned/unpinned
+ * partition.
+ */
+export function partitionedInsertPosition(
+  targetTabs: readonly Tab[],
+  draggedTab: Tab,
+  nearTabKey?: string,
+): string {
+  const draggedPinned = Boolean(draggedTab.pinned)
+  const draggedKey = tabKey(draggedTab)
+  const samePartition = targetTabs.filter(t => Boolean(t.pinned) === draggedPinned)
+  const fromIdx = samePartition.findIndex(t => tabKey(t) === draggedKey)
+  const peers = fromIdx === -1
+    ? samePartition
+    : samePartition.filter((_, i) => i !== fromIdx)
+
+  let insertIdx = peers.length
+  if (nearTabKey) {
+    const nearTab = targetTabs.find(t => tabKey(t) === nearTabKey)
+    if (nearTab) {
+      if (Boolean(nearTab.pinned) !== draggedPinned) {
+        insertIdx = draggedPinned ? peers.length : 0
+      }
+      else {
+        const samePartitionNearIdx = samePartition.findIndex(t => tabKey(t) === nearTabKey)
+        if (samePartitionNearIdx === fromIdx) {
+          insertIdx = fromIdx
+        }
+        else {
+          const peerIdx = peers.findIndex(t => tabKey(t) === nearTabKey)
+          if (peerIdx !== -1)
+            insertIdx = peerIdx + (fromIdx !== -1 && fromIdx < samePartitionNearIdx ? 1 : 0)
+        }
+      }
+    }
+  }
+
+  return positionAtInsertIdx(peers.map(tabPositionView), insertIdx)
 }
 
 export function emitMoveTabToTile(type: TabType, id: string, tileId: string, position = ''): number {
@@ -228,11 +288,10 @@ export function emitReorderTabs(tabsInTile: Tab[], fromKey: string, toKey: strin
   const toIdx = tabsInTile.findIndex(t => tabKey(t) === toKey)
   if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx)
     return 0
-  const reordered = tabsInTile.map(t => ({ ...t }))
-  const [moved] = reordered.splice(fromIdx, 1)
+  const moved = tabsInTile[fromIdx]
   if (moved === undefined)
     return 0
-  const newPosition = positionAtInsertIdx(reordered.map(tabPositionView), toIdx)
+  const newPosition = partitionedInsertPosition(tabsInTile, moved, toKey)
   return emitSetTabPosition(moved.type, moved.id, newPosition)
 }
 
@@ -244,13 +303,29 @@ export function emitMergeTabsIntoTile(
   const bridge = getLayoutBridge()
   if (!bridge || sourceTabs.length === 0)
     return 0
-  let lastPos = targetTabs.at(-1)?.position ?? ''
+  let lastPinnedPos = ''
+  let lastUnpinnedPos = ''
+  for (const t of targetTabs) {
+    const pos = t.position ?? ''
+    if (t.pinned) {
+      if (cmpStr(pos, lastPinnedPos) > 0)
+        lastPinnedPos = pos
+    }
+    else if (cmpStr(pos, lastUnpinnedPos) > 0) {
+      lastUnpinnedPos = pos
+    }
+  }
   let lastSeq = 0
   for (const tab of sourceTabs) {
-    const newPos = lastPos
-      ? after(lastPos)
-      : first()
-    lastPos = newPos
+    let newPos: string
+    if (tab.pinned) {
+      newPos = lastPinnedPos ? after(lastPinnedPos) : first()
+      lastPinnedPos = newPos
+    }
+    else {
+      newPos = lastUnpinnedPos ? after(lastUnpinnedPos) : first()
+      lastUnpinnedPos = newPos
+    }
     lastSeq = bridge.enqueue(makeMoveTabCommand(tab.type, tab.id, targetTileId, newPos))
   }
   return lastSeq

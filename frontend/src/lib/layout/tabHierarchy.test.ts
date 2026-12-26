@@ -55,6 +55,7 @@ function hierarchyState(): LayoutState {
         position: 'a',
         parentTabId: '',
         parentRev: 3n,
+        pinned: false,
         nativeRootAgentId: '',
       },
       'child-file': {
@@ -66,6 +67,7 @@ function hierarchyState(): LayoutState {
         position: 'b',
         parentTabId: 'agent-root',
         parentRev: 7n,
+        pinned: false,
         nativeRootAgentId: '',
       },
       'native-sub': {
@@ -77,6 +79,7 @@ function hierarchyState(): LayoutState {
         position: 'c',
         parentTabId: '',
         parentRev: 1n,
+        pinned: false,
         nativeRootAgentId: 'agent-root',
       },
       'other-ws-agent': {
@@ -88,6 +91,7 @@ function hierarchyState(): LayoutState {
         position: 'a',
         parentTabId: '',
         parentRev: 1n,
+        pinned: false,
         nativeRootAgentId: '',
       },
     },

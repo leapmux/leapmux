@@ -933,16 +933,16 @@ export function parseTabKey(key: string): { type: TabType, id: string } | null {
  * Whether a tab may be closed from a surface that renders `archived`'s
  * workspace.
  *
- * An archived workspace takes no mutation, so no tab type keeps a close
- * control. The tab itself is therefore NOT a parameter, unlike
- * {@link canRenameTab}: the answer is the same for every type, and taking a tab
- * it never reads would read as a per-type rule that does not exist.
+ * An archived workspace takes no mutation, and a pinned tab cannot be closed
+ * directly until unpinned. Passing `tab` checks both; omitting `tab` checks
+ * only workspace writability (for menus that still show a disabled Close item
+ * or shortcuts that delegate to `handleTabClose` for toast feedback).
  *
- * Shared by the tab bar, the sidebar tree and the close shortcut, which render
+ * Shared by the tab bar, the sidebar tree, and the close shortcut, which render
  * or act on the same tabs and must not disagree about which of them close.
  */
-export function canCloseTab(archived: boolean | undefined): boolean {
-  return !archived
+export function canCloseTab(archived: boolean | undefined, tab?: { pinned?: boolean | undefined }): boolean {
+  return !archived && !tab?.pinned
 }
 
 /**

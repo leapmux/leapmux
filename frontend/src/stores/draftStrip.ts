@@ -22,15 +22,19 @@ export function isDraftPublication(draft: DraftPlacement, tab: Tab): boolean {
 // A canonical publication occupies its own Hub position even before its reply.
 export function draftStrip<D extends DraftPlacement>(tabs: readonly Tab[], drafts: readonly D[]): StripItem<D>[] {
   const indices = new Map(tabs.map((tab, index) => [tab.id, index]))
+  let firstUnpinnedIdx = tabs.findIndex(tab => !tab.pinned)
+  if (firstUnpinnedIdx === -1)
+    firstUnpinnedIdx = tabs.length
   const gaps = new Map<number, D[]>()
   for (const draft of drafts) {
     const published = tabs[indices.get(draft.preparedTabId ?? '') ?? -1]
     if (published && isDraftPublication(draft, published))
       continue
     const left = indices.get(draft.leftId ?? '')
-    const gap = left === undefined
+    const rawGap = left === undefined
       ? indices.get(draft.rightId ?? '') ?? tabs.length
       : left + 1
+    const gap = Math.max(rawGap, firstUnpinnedIdx)
     const group = gaps.get(gap)
     if (group)
       group.push(draft)

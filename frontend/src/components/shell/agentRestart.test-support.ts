@@ -100,6 +100,7 @@ export function restartFixture(provider = AgentProvider.CODEX, label?: string) {
       parentTabId: t.parentTabId ?? '',
       tileId: t.tileId!,
       position: t.position ?? t.id,
+      pinned: Boolean(t.pinned),
       nativeRootAgentId: t.nativeRootAgentId ?? '',
       parentRev: 0n,
     }))

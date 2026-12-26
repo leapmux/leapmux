@@ -1,22 +1,9 @@
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { positionAtInsertIdx } from '~/lib/lexorank'
 import { emitMoveTabToWorkspace } from '~/stores/tabOps'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
-
-/**
- * Position-only view for the lexorank helpers, whose items take an optional
- * `position` without explicit undefined. A tab may carry an explicit undefined
- * (the proto convention), so omit the key rather than pass it through.
- */
-function tabPositionView(tab: Tab): { position?: string } {
-  return tab.position === undefined
-    ? {}
-    : { position: tab.position }
-}
 
 export interface UseCrossWorkspaceMoveArgs {
   getActiveWorkspaceId: () => string | null
@@ -111,13 +98,10 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     if (!resolvedTargetTileId)
       return
 
-    // Emit the canonical move. This IS the optimistic update: the batch lands
-    // in speculativeState synchronously, so the projection — and therefore
-    // both workspaces' views — reflect it immediately, whether or not the
-    // tab's worker is reachable.
-    const tileTabs = view.forTile(resolvedTargetTileId)
-    const resolvedTargetPosition = positionAtInsertIdx(tileTabs.map(tabPositionView), tileTabs.length)
-    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition, announceDetachedLinks)
+    // Emit the canonical move with an empty position so MoveTabCommand /
+    // nextTileTabPosition appends within the dragged tab's pinned/unpinned
+    // partition identically on the client and Hub.
+    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, '', announceDetachedLinks)
 
     // Focus the destination tile in the DESTINATION workspace's slot. The
     // user may still be looking at the source workspace (dropping a tab onto

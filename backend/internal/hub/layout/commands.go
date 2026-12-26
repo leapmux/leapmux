@@ -226,6 +226,8 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 			addTabID(k.SetTabParent.GetParentTabId())
 		case *leapmuxv1.LayoutCommand_SetTabPresentation:
 			addTab(k.SetTabPresentation.GetTab())
+		case *leapmuxv1.LayoutCommand_SetTabPinned:
+			addTab(k.SetTabPinned.GetTab())
 		case *leapmuxv1.LayoutCommand_CloseTabs:
 			for _, t := range k.CloseTabs.GetTabs() {
 				addTab(t)
@@ -447,6 +449,8 @@ func (c *batchExecContext) executeOne(ctx context.Context, env *leapmuxv1.Layout
 		return c.execSetTabParent(ctx, k.SetTabParent)
 	case *leapmuxv1.LayoutCommand_SetTabPresentation:
 		return c.execSetTabPresentation(ctx, k.SetTabPresentation)
+	case *leapmuxv1.LayoutCommand_SetTabPinned:
+		return c.execSetTabPinned(ctx, k.SetTabPinned)
 	case *leapmuxv1.LayoutCommand_CloseTabs:
 		return c.execCloseTabs(ctx, k.CloseTabs)
 	case *leapmuxv1.LayoutCommand_AddCheckoutPin:
@@ -1035,7 +1039,7 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		if err != nil {
 			return cmdOutcome{}, err
 		}
-		pos = nextTileTabPosition(existing)
+		pos = nextTileTabPosition(existing, tabRow.Pinned)
 	}
 
 	if err := ls.RepointTabsTile(ctx, store.RepointTabTileParams{
@@ -1282,6 +1286,86 @@ func (c *batchExecContext) execSetTabPresentation(ctx context.Context, cmd *leap
 	return cmdOutcome{}, nil
 }
 
+func (c *batchExecContext) execSetTabPinned(ctx context.Context, cmd *leapmuxv1.SetTabPinnedCommand) (cmdOutcome, error) {
+	tabIdent := cmd.GetTab()
+	if tabIdent == nil || tabIdent.GetTabId() == "" {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "tab is required"), nil
+	}
+	ls := c.tx.Layout()
+	owner := c.input.Owner
+	tabRow, err := ls.GetTab(ctx, owner, tabIdent.GetTabId())
+	if errors.Is(err, store.ErrNotFound) {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab not found"), nil
+	}
+	if err != nil {
+		return cmdOutcome{}, err
+	}
+	if tabIdent.GetTabType() != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED && tabRow.TabType != tabIdent.GetTabType() {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab type mismatch"), nil
+	}
+	if _, reason, msg, err := c.checkWorkspaceWritable(ctx, tabRow.WorkspaceID); err != nil || reason != 0 {
+		return rejectOutcome(reason, msg), err
+	}
+
+	pinned := cmd.GetPinned()
+	pos := tabRow.Position
+	if tabRow.Pinned != pinned {
+		tileTabs, err := ls.ListTabsByTile(ctx, owner, tabRow.TileID)
+		if err != nil {
+			return cmdOutcome{}, err
+		}
+		if pinned {
+			maxPinnedPos := ""
+			for _, t := range tileTabs {
+				if t.TabID == tabRow.TabID || !t.Pinned {
+					continue
+				}
+				if t.Position > maxPinnedPos {
+					maxPinnedPos = t.Position
+				}
+			}
+			if maxPinnedPos == "" {
+				pos = lexorank.First()
+			} else {
+				pos = lexorank.After(maxPinnedPos)
+			}
+		} else {
+			minUnpinnedPos := ""
+			hasUnpinned := false
+			for _, t := range tileTabs {
+				if t.TabID == tabRow.TabID || t.Pinned {
+					continue
+				}
+				if !hasUnpinned || t.Position < minUnpinnedPos {
+					minUnpinnedPos = t.Position
+					hasUnpinned = true
+				}
+			}
+			if !hasUnpinned {
+				pos = lexorank.First()
+			} else {
+				cand := lexorank.Mid("", minUnpinnedPos)
+				if cand != "" && cand < minUnpinnedPos {
+					pos = cand
+				} else {
+					pos = minUnpinnedPos
+				}
+			}
+		}
+	}
+
+	if err := ls.UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+		UserID:     owner,
+		TabID:      tabRow.TabID,
+		Pinned:     pinned,
+		Position:   pos,
+		UpdatedRev: c.newRev,
+	}); err != nil {
+		return cmdOutcome{}, err
+	}
+	return cmdOutcome{}, nil
+}
+
 // tabCloseSpec unifies validation and execution across CloseTabs, CloseTile,
 // CloseFloatingWindow, and ReplaceGridWithLeaf.
 type tabCloseSpec struct {
@@ -1502,6 +1586,56 @@ func (c *batchExecContext) validateTabClose(ctx context.Context, spec tabCloseSp
 			}
 			lostWorkerCloses++
 		}
+	}
+
+	// Reject closing any pinned tab or any ordinary agent tab whose closure would
+	// retire a live pinned native subagent view (even on another tile).
+	blockedPinnedIDs := make(map[string]struct{})
+	type nativeLineageExpect struct {
+		workerID string
+		rootID   string
+	}
+	lineageCandidates := make(map[string]nativeLineageExpect)
+	for _, t := range closedTabs {
+		if t.Pinned {
+			blockedPinnedIDs[t.TabID] = struct{}{}
+		}
+		if IsOrdinaryTab(t) && t.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT && t.WorkerID != "" {
+			lineages, err := ls.ListNativeAgentLineagesByRoot(ctx, owner, t.WorkerID, t.TabID)
+			if err != nil {
+				return nil, 0, "", err
+			}
+			for _, lin := range lineages {
+				if _, alreadyClosing := closedByID[lin.TabID]; alreadyClosing {
+					continue
+				}
+				lineageCandidates[lin.TabID] = nativeLineageExpect{workerID: t.WorkerID, rootID: t.TabID}
+			}
+		}
+	}
+	if len(lineageCandidates) > 0 {
+		candidateIDs := make([]string, 0, len(lineageCandidates))
+		for tid := range lineageCandidates {
+			candidateIDs = append(candidateIDs, tid)
+		}
+		slices.Sort(candidateIDs)
+		liveNativeTabs, err := ls.ListTabsByIDs(ctx, owner, candidateIDs)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		for _, nt := range liveNativeTabs {
+			exp := lineageCandidates[nt.TabID]
+			if nt.Pinned && nt.WorkerID == exp.workerID && nt.NativeRootAgentID == exp.rootID {
+				blockedPinnedIDs[nt.TabID] = struct{}{}
+			}
+		}
+	}
+	if len(blockedPinnedIDs) > 0 {
+		msg := "1 pinned tab cannot be closed; unpin it first"
+		if len(blockedPinnedIDs) > 1 {
+			msg = fmt.Sprintf("%d pinned tabs cannot be closed; unpin them first", len(blockedPinnedIDs))
+		}
+		return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, msg, nil
 	}
 
 	// Pure lost-Worker recovery rules (matching tab_hierarchy.go:198-215, 412-417).
@@ -2637,6 +2771,12 @@ func sortTabsDeterministically(tabs []store.LayoutTab) {
 		if c := cmp.Compare(a.TileID, b.TileID); c != 0 {
 			return c
 		}
+		if a.Pinned != b.Pinned {
+			if a.Pinned {
+				return -1
+			}
+			return 1
+		}
 		if c := cmp.Compare(a.Position, b.Position); c != 0 {
 			return c
 		}
@@ -2644,9 +2784,12 @@ func sortTabsDeterministically(tabs []store.LayoutTab) {
 	})
 }
 
-func nextTileTabPosition(existing []store.LayoutTab) string {
+func nextTileTabPosition(existing []store.LayoutTab, pinned bool) string {
 	maxPos := ""
 	for _, t := range existing {
+		if t.Pinned != pinned {
+			continue
+		}
 		if t.Position > maxPos {
 			maxPos = t.Position
 		}
@@ -2658,14 +2801,26 @@ func nextTileTabPosition(existing []store.LayoutTab) string {
 }
 
 func (c *batchExecContext) migrateTabsOntoTile(ctx context.Context, workspaceID, destTileID string, moving []store.LayoutTab, existingOnDest []store.LayoutTab) error {
-	nextPos := nextTileTabPosition(existingOnDest)
+	nextPinnedPos := nextTileTabPosition(existingOnDest, true)
+	nextUnpinnedPos := nextTileTabPosition(existingOnDest, false)
+	placedPinned := false
+	placedUnpinned := false
 	ls := c.tx.Layout()
 	owner := c.input.Owner
-	for i, t := range moving {
-		pos := nextPos
-		if i > 0 {
-			pos = lexorank.After(nextPos)
-			nextPos = pos
+	for _, t := range moving {
+		var pos string
+		if t.Pinned {
+			if placedPinned {
+				nextPinnedPos = lexorank.After(nextPinnedPos)
+			}
+			pos = nextPinnedPos
+			placedPinned = true
+		} else {
+			if placedUnpinned {
+				nextUnpinnedPos = lexorank.After(nextUnpinnedPos)
+			}
+			pos = nextUnpinnedPos
+			placedUnpinned = true
 		}
 		if err := ls.RepointTabsTile(ctx, store.RepointTabTileParams{
 			UserID:      owner,

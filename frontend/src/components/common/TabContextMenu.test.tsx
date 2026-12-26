@@ -294,4 +294,47 @@ describe('TabContextMenu', () => {
       activateBindings([], 'workspace')
     }
   })
+
+  it('renders Pin Tab, Unpin Tab, and disabled Close reason, and exposes pinning for native subagent views when not archived', () => {
+    const onTogglePin = vi.fn()
+    const { unmount: u1 } = render(() => (
+      <TabContextMenu pinned={false} onTogglePin={onTogglePin} onClose={vi.fn()} />
+    ))
+    const pinBtn = screen.getByTestId('tab-menu-pin')
+    expect(pinBtn).toHaveTextContent('Pin Tab')
+    fireEvent.click(pinBtn)
+    expect(onTogglePin).toHaveBeenCalledOnce()
+    expect(screen.getByTestId('tab-menu-close')).toBeEnabled()
+    u1()
+
+    const { unmount: u2 } = render(() => (
+      <TabContextMenu
+        pinned
+        onTogglePin={onTogglePin}
+        closeDisabledReason="Unpin this tab before closing it"
+      />
+    ))
+    const unpinBtn = screen.getByTestId('tab-menu-unpin')
+    expect(unpinBtn).toHaveTextContent('Unpin Tab')
+    const disabledClose = screen.getByTestId('tab-menu-close')
+    expect(disabledClose).toBeDisabled()
+    expect(disabledClose).toHaveTextContent('Close')
+    u2()
+
+    // sharedTabMenuActions includes Pin/Unpin on native subagent views (parentTabId === undefined), and omits when archived.
+    const nativeTab: Tab = {
+      type: TabType.AGENT,
+      id: 'native-1',
+      workspaceId: 'ws-1',
+      nativeRootAgentId: 'root-1',
+      pinned: true,
+    }
+    const nativeProps = sharedTabMenuActions(nativeTab, { onTogglePin }, false)
+    expect(nativeProps.pinned).toBe(true)
+    expect(nativeProps.onTogglePin).toBeTypeOf('function')
+    nativeProps.onTogglePin?.()
+    expect(onTogglePin).toHaveBeenLastCalledWith(nativeTab)
+
+    expect(sharedTabMenuActions(nativeTab, { onTogglePin }, true)).toEqual({})
+  })
 })

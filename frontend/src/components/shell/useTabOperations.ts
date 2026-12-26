@@ -47,7 +47,7 @@ import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { closedTabItemFromTab } from '~/stores/closedTabs.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
-import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
+import { emitRemoveTab, emitSetTabPinned, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
 import { closeState, commitTabTopology, refreshCloseState, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
@@ -656,17 +656,25 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    */
   const handleTabClose = async (tab: Tab, closeOpts?: { skipBusyConfirm?: boolean }): Promise<boolean> => {
     const bridge = getLayoutBridge()
+    const state = bridge?.speculativeState() ?? undefined
+    if (tab.pinned || state?.tabs[tab.id]?.pinned) {
+      showWarnToast('Unpin this tab before closing it.')
+      return false
+    }
     const initialAccount = closeState()?.userId
     const isStillCurrentAccount = () => getLayoutBridge() === bridge && (!bridge || closeState()?.userId === initialAccount)
     const closedItem = closedTabItemFromTab(tab, opts.metadata.get(tab.id))
     let hadDialog = false
     let workerWasUnreachable = false
-    const state = bridge?.speculativeState() ?? undefined
     const topology = state
       ? planTabClose(state, [tab.id], true)
       : undefined
     if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) !== true && await treeClose.workerMissing(tab.workerId))
       return treeClose.reviewLostWorkerTab(tab)
+    if (topology && (topology.ordinary.some(t => t.pinned) || topology.native.some(t => t.pinned))) {
+      showWarnToast('Unpin pinned child tabs before closing this tab.')
+      return false
+    }
     if (topology && topology.ordinary.length > 1)
       return treeClose.closeTabTree([tab])
     const key = tabKey(tab)
@@ -924,6 +932,12 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return true
   }
 
+  const handleTogglePin = (tab: Tab) => {
+    if (opts.isWorkspaceArchived?.(tab.workspaceId))
+      return
+    emitSetTabPinned(tab.type, tab.id, !tab.pinned)
+  }
+
   // Repeated clicks share the same byte array. A reload or a different Git
   // version supplies a new array even when the file name stays the same.
   const inlineDocumentIds = new WeakMap<Uint8Array, number>()
@@ -1036,6 +1050,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     captureWorktreeTabReview: worktreeClose.captureWorktreeTabReview,
     handleTabSelect,
     handleTabClose,
+    handleTogglePin,
     closeTabWithAction,
     closeWorktreeTabsKeeping: worktreeClose.closeWorktreeTabsKeeping,
     handleFileOpen: payloadOpen.handleFileOpen,

@@ -152,3 +152,50 @@ func TestWorkspaceService_ListTabs_ListsNothingForACallerWithNoWorkspace(t *test
 	require.NoError(t, err)
 	assert.Empty(t, resp.GetTabs())
 }
+
+func TestWorkspaceService_ListTabsAndLocateTab_PopulatesPinned(t *testing.T) {
+	t.Parallel()
+
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "tabs-pinned-user")
+	uid := userid.MustNew(user.ID)
+	wsID := storetest.SeedWorkspace(t, st, user.ID, "Pinned WS")
+	worker := storetest.SeedWorker(t, st, user.ID)
+
+	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
+		UserID: uid, NodeID: "tile-1", WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+		UserID: uid, WorkspaceID: wsID, TileID: "tile-1",
+		TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "tab-unpinned",
+		WorkerID: worker.ID, Position: "a", UpdatedRev: 1, Pinned: false,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+		UserID: uid, WorkspaceID: wsID, TileID: "tile-1",
+		TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "tab-pinned",
+		WorkerID: worker.ID, Position: "z", UpdatedRev: 2, Pinned: true,
+	}))
+
+	svc := service.NewWorkspaceService(st, nil)
+	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: uid})
+
+	listResp, err := svc.ListTabs(ctx, &leapmuxv1.ListTabsRequest{WorkspaceIds: []string{wsID}})
+	require.NoError(t, err)
+	require.Len(t, listResp.GetTabs(), 2)
+	assert.Equal(t, "tab-pinned", listResp.GetTabs()[0].GetTab().GetTabId())
+	assert.True(t, listResp.GetTabs()[0].GetPinned())
+	assert.Equal(t, "tab-unpinned", listResp.GetTabs()[1].GetTab().GetTabId())
+	assert.False(t, listResp.GetTabs()[1].GetPinned())
+
+	locPinned, err := svc.LocateTab(ctx, &leapmuxv1.LocateTabRequest{
+		TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "tab-pinned",
+	})
+	require.NoError(t, err)
+	assert.True(t, locPinned.GetTab().GetPinned())
+
+	locUnpinned, err := svc.LocateTab(ctx, &leapmuxv1.LocateTabRequest{
+		TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "tab-unpinned",
+	})
+	require.NoError(t, err)
+	assert.False(t, locUnpinned.GetTab().GetPinned())
+}

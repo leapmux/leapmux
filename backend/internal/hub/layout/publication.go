@@ -20,6 +20,9 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
+// ErrTabPinned indicates that a live tab is pinned and cannot be closed until unpinned.
+var ErrTabPinned = errors.New("tab is pinned; unpin it before closing")
+
 // PublicationReach checks the trusted origin of a Worker tab publication.
 type PublicationReach func(context.Context, store.Store, ...string) (bool, error)
 
@@ -348,9 +351,18 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	}
 	result.tileID = tileID
 
-	siblings, err := tx.Layout().ListTabsByTile(ctx, owner, tileID)
+	allTileTabs, err := tx.Layout().ListTabsByTile(ctx, owner, tileID)
 	if err != nil {
 		return result, err
+	}
+	siblings := make([]store.LayoutTab, 0, len(allTileTabs))
+	pinnedOnTile := make(map[string]bool)
+	for _, tab := range allTileTabs {
+		if tab.Pinned {
+			pinnedOnTile[tab.TabID] = true
+			continue
+		}
+		siblings = append(siblings, tab)
 	}
 	slices.SortFunc(siblings, func(a, b store.LayoutTab) int {
 		if c := strings.Compare(a.Position, b.Position); c != 0 {
@@ -365,18 +377,23 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	case leapmuxv1.TabInsertion_TAB_INSERTION_LAST:
 		index = len(siblings)
 	case leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER:
-		index = -1
-		for i, tab := range siblings {
-			if tab.TabID == placement.GetRelativeTabId() {
-				index = i
-				break
+		if pinnedOnTile[placement.GetRelativeTabId()] {
+			// New tabs are always unpinned; place immediately after the pinned partition.
+			index = 0
+		} else {
+			index = -1
+			for i, tab := range siblings {
+				if tab.TabID == placement.GetRelativeTabId() {
+					index = i
+					break
+				}
 			}
-		}
-		if index < 0 {
-			return result, errors.New("the reference tab is no longer on the destination tile")
-		}
-		if placement.GetInsertion() == leapmuxv1.TabInsertion_TAB_INSERTION_AFTER {
-			index++
+			if index < 0 {
+				return result, errors.New("the reference tab is no longer on the destination tile")
+			}
+			if placement.GetInsertion() == leapmuxv1.TabInsertion_TAB_INSERTION_AFTER {
+				index++
+			}
 		}
 	default:
 		return result, fmt.Errorf("unsupported tab insertion %s", placement.GetInsertion())
@@ -1048,6 +1065,9 @@ func (e *Engine) CloseArtifactViewer(ctx context.Context, owner userid.UserID, w
 		}
 		if err != nil {
 			return layoutTxResult{}, err
+		}
+		if tab.Pinned {
+			return layoutTxResult{}, ErrTabPinned
 		}
 		if !viewer.Revoked {
 			if err := tx.ArtifactViewerLifetimes().Revoke(ctx, owner, tabID); err != nil {

@@ -91,6 +91,40 @@ export const tabTrailingResting = style({
   pointerEvents: 'none',
 })
 
+export const tabPin = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  color: 'var(--muted-foreground)',
+  lineHeight: 0,
+})
+
+export const pinnedDivider = style({
+  width: '1px',
+  height: '16px',
+  alignSelf: 'center',
+  backgroundColor: 'var(--border)',
+  flexShrink: 0,
+  pointerEvents: 'none',
+})
+
+export const sheetPinnedDivider = style({
+  height: '1px',
+  width: '100%',
+  backgroundColor: 'var(--border)',
+  marginBlock: 'var(--space-1)',
+  flexShrink: 0,
+  pointerEvents: 'none',
+})
+
+// Pinned tabs never render `tabClose`; when a notification dot is also
+// present, expand the trailing slot so the dot and pin sit side by side.
+globalStyle(`${tabTrailingSlot}:has(${tabTrailingResting}):has(${tabPin})`, {
+  width: 'auto',
+  gap: '4px',
+})
+
 export const tabClose = style({
   width: '16px',
   height: '16px',
@@ -163,7 +197,7 @@ globalStyle(`${tab}:not([data-selected="true"]) ${tabClose}`, {
   },
 })
 
-globalStyle(`${tab}:not([data-selected="true"]) ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+globalStyle(`${tab}:not([data-selected="true"]) ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
   '@media': {
     '(pointer: coarse)': {
       display: 'none',
@@ -322,7 +356,7 @@ globalStyle(`[data-tile-size="compact"] ${tabText}`, {
   display: 'none',
 })
 
-globalStyle(`[data-tile-size="compact"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+globalStyle(`[data-tile-size="compact"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
   display: 'none',
 })
 
@@ -395,7 +429,7 @@ globalStyle(`[data-tile-size="minimal"] ${tabText}`, {
   display: 'none',
 })
 
-globalStyle(`[data-tile-size="minimal"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+globalStyle(`[data-tile-size="minimal"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
   display: 'none',
 })
 
@@ -452,7 +486,7 @@ globalStyle(`[data-tile-size="micro"] ${tabText}`, {
   display: 'none',
 })
 
-globalStyle(`[data-tile-size="micro"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+globalStyle(`[data-tile-size="micro"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
   display: 'none',
 })
 
