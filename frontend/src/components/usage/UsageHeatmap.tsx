@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { UsagePaceMode } from '~/lib/browserPreferences'
 import type { MergedBucketRow } from '~/lib/usageAggregation'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Index, Show } from 'solid-js'
 import { createAnchoredTooltip } from '~/components/common/Tooltip'
 import { formatLocalYmd, formatShortMonthDay } from '~/lib/usageAggregation'
 import { formatCompactTokens } from './UsageQuotaMeter'
@@ -220,28 +220,31 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
               role="group"
               aria-label="8-week local activity heatmap"
             >
-              <For each={calendar().cells}>
+              <Index each={calendar().cells}>
                 {(cell) => {
-                  const summary = cellSummary(cell)
-                  const cellClass = cell.state === 'active' && cell.tier !== undefined
-                    ? `${styles.heatmapCellByState.active} ${styles.heatmapActiveTier[cell.tier]}`
-                    : styles.heatmapCellByState[cell.state]
+                  const summary = () => cellSummary(cell())
+                  const cellClass = () => {
+                    const current = cell()
+                    return current.state === 'active' && current.tier !== undefined
+                      ? `${styles.heatmapCellByState.active} ${styles.heatmapActiveTier[current.tier]}`
+                      : styles.heatmapCellByState[current.state]
+                  }
                   return (
                     <button
                       type="button"
-                      class={cellClass}
-                      aria-label={summary}
-                      data-heatmap-date={cell.dateKey}
-                      data-heatmap-state={cell.state}
-                      data-heatmap-tier={cell.tier}
-                      onMouseEnter={e => activateCell(e.currentTarget, cell.dateKey)}
-                      onMouseLeave={() => deactivateCell(cell.dateKey)}
-                      onFocus={e => activateCell(e.currentTarget, cell.dateKey)}
-                      onBlur={() => deactivateCell(cell.dateKey)}
+                      class={cellClass()}
+                      aria-label={summary()}
+                      data-heatmap-date={cell().dateKey}
+                      data-heatmap-state={cell().state}
+                      data-heatmap-tier={cell().tier}
+                      onMouseEnter={e => activateCell(e.currentTarget, cell().dateKey)}
+                      onMouseLeave={() => deactivateCell(cell().dateKey)}
+                      onFocus={e => activateCell(e.currentTarget, cell().dateKey)}
+                      onBlur={() => deactivateCell(cell().dateKey)}
                     />
                   )
                 }}
-              </For>
+              </Index>
             </div>
           </div>
 

@@ -4,6 +4,7 @@ import type { MergedTimeSeriesBucket, TokenBucketTotals } from '~/lib/usageAggre
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ChartResultBody } from '~/components/chat/results/chartResult'
 import { UsageStackedChart } from '~/components/usage/UsageStackedChart'
 import {
@@ -282,5 +283,50 @@ describe('chartRuntime', () => {
       expect(view.container.querySelector('svg[role="img"]')).not.toBeNull()
     })
     expect(rafSpy).toHaveBeenCalled()
+  })
+
+  it('tracks RenderReadiness while the chart chunk is pending and clears it on load or failure', async () => {
+    const source: ChartResult = {
+      shape: 'bar',
+      labels: ['A', 'B'],
+      series: [{ label: 'S', values: [3, 6] }],
+    }
+
+    // Load success path: pending while chunk promise is unresolved, measurable once loaded.
+    const deferredLoad = createDeferred<ChartRuntime>()
+    _resetChartRuntimeForTest(() => deferredLoad.promise)
+
+    let loadScope!: ReturnType<typeof createRenderReadinessScope>
+    const loadView = render(() => {
+      loadScope = createRenderReadinessScope()
+      return <ChartResultBody source={source} readiness={loadScope} />
+    })
+    expect(loadScope.pending()).toBe(true)
+    expect(loadScope.measurable()).toBe(false)
+
+    deferredLoad.resolve(realBundle)
+    await waitFor(() => {
+      expect(loadScope.pending()).toBe(false)
+      expect(loadScope.measurable()).toBe(true)
+    })
+    loadView.unmount()
+
+    // Load failure path: pending clears when the chart falls back to data tables.
+    const deferredFail = createDeferred<ChartRuntime>()
+    _resetChartRuntimeForTest(() => deferredFail.promise)
+
+    let failScope!: ReturnType<typeof createRenderReadinessScope>
+    const failView = render(() => {
+      failScope = createRenderReadinessScope()
+      return <ChartResultBody source={source} readiness={failScope} />
+    })
+    expect(failScope.pending()).toBe(true)
+
+    deferredFail.reject(new Error('network error'))
+    await waitFor(() => {
+      expect(failScope.pending()).toBe(false)
+      expect(failScope.measurable()).toBe(true)
+    })
+    expect(failView.container.querySelector('table')).not.toBeNull()
   })
 })

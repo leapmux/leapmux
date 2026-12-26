@@ -1,7 +1,8 @@
 import type { MergedBucketRow } from '~/lib/usageAggregation'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { HIDE_DELAY_MS, SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { UsageHeatmap } from './UsageHeatmap'
 
 function dayBucket(localDayKey: string, totalTokens: bigint): MergedBucketRow {
@@ -163,27 +164,46 @@ describe('UsageHeatmap', () => {
   })
 
   it('keeps button opacity at full contrast for focus rings and refreshes hovered summary when buckets update', () => {
-    const [buckets, setBuckets] = createSignal<MergedBucketRow[]>([
-      dayBucket('2026-12-25', 100_000n),
-      dayBucket('2026-12-22', 10_000n), // low-activity tier (< 25%)
-    ])
-    const { container, getByTestId } = render(() => (
-      <UsageHeatmap buckets={buckets()} now={FIXED_TODAY} />
-    ))
+    vi.useFakeTimers()
+    try {
+      const [buckets, setBuckets] = createSignal<MergedBucketRow[]>([
+        dayBucket('2026-12-25', 100_000n),
+        dayBucket('2026-12-22', 10_000n), // low-activity tier (< 25%)
+      ])
+      const { container, getByTestId } = render(() => (
+        <UsageHeatmap buckets={buckets()} now={FIXED_TODAY} />
+      ))
 
-    const lowBtn = container.querySelector<HTMLButtonElement>('button[data-heatmap-date="2026-12-22"]')!
-    // Low-activity cells must not dim the whole <button> (and its :focus-visible outline) with inline opacity.
-    expect(lowBtn.style.opacity).toBe('')
-    expect(lowBtn).toHaveAttribute('data-heatmap-tier', '1')
+      const lowBtn = container.querySelector<HTMLButtonElement>('button[data-heatmap-date="2026-12-22"]')!
+      // Low-activity cells must not dim the whole <button> (and its :focus-visible outline) with inline opacity.
+      expect(lowBtn.style.opacity).toBe('')
+      expect(lowBtn).toHaveAttribute('data-heatmap-tier', '1')
 
-    fireEvent.focus(lowBtn)
-    expect(getByTestId('usage-heatmap-hover')).toHaveTextContent('Dec 22: 10.0K tokens')
+      fireEvent.focus(lowBtn)
+      expect(getByTestId('usage-heatmap-hover')).toHaveTextContent('Dec 22: 10.0K tokens')
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
 
-    // Live data refresh while focused updates the summary without requiring blur/re-focus.
-    setBuckets([
-      dayBucket('2026-12-25', 100_000n),
-      dayBucket('2026-12-22', 45_000n),
-    ])
-    expect(getByTestId('usage-heatmap-hover')).toHaveTextContent('Dec 22: 45.0K tokens')
+      // Single shared anchored tooltip renders for the active cell (never 56 tooltip nodes).
+      const tooltips = document.querySelectorAll('[role="tooltip"]')
+      expect(tooltips).toHaveLength(1)
+      expect(tooltips[0]).toHaveTextContent('Dec 22: 10.0K tokens')
+
+      // Live data refresh while focused updates both inline summary and shared tooltip without recreating the button.
+      setBuckets([
+        dayBucket('2026-12-25', 100_000n),
+        dayBucket('2026-12-22', 45_000n),
+      ])
+      expect(container.querySelector('button[data-heatmap-date="2026-12-22"]')).toBe(lowBtn)
+      expect(getByTestId('usage-heatmap-hover')).toHaveTextContent('Dec 22: 45.0K tokens')
+      expect(document.querySelector('[role="tooltip"]')).toHaveTextContent('Dec 22: 45.0K tokens')
+
+      // Blur dismisses the shared tooltip cleanly after the hide delay.
+      fireEvent.blur(lowBtn)
+      vi.advanceTimersByTime(HIDE_DELAY_MS)
+      expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(0)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

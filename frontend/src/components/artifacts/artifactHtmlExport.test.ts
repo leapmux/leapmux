@@ -362,6 +362,58 @@ describe('buildPortableArtifactHtml', () => {
     expect(infiniteLegend![0]).toContain('Finite')
     expect(infiniteLegend![0]).not.toContain('Infinite')
 
+    // Point-only radar falls back to data tables without emitting a blank polar SVG
+    const pointOnlyRadarJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Point Radar',
+      shape: ArtifactChartShape.RADAR,
+      labels: ['A', 'B'],
+      series: [
+        {
+          id: 's1',
+          label: 'Coords',
+          data: {
+            case: 'points',
+            value: { points: [{ x: 1, y: 2 }] },
+          },
+        },
+      ],
+    }))
+    const pointOnlyRadarHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(pointOnlyRadarJson), { title: 'Point Radar' }),
+    })
+    expect(pointOnlyRadarHtml).not.toContain('<svg')
+    expect(pointOnlyRadarHtml).toContain('aria-label="Chart points"')
+
+    // Multi-series polarArea discloses that only the first series is plotted
+    const multiPolarJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Multi Polar',
+      shape: ArtifactChartShape.POLAR_AREA,
+      labels: ['North', 'South'],
+      series: [
+        { id: 's1', label: 'First', data: { case: 'values', value: { values: [10, 20] } } },
+        { id: 's2', label: 'Second', data: { case: 'values', value: { values: [30, 40] } } },
+      ],
+    }))
+    const multiPolarHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(multiPolarJson), { title: 'Multi Polar' }),
+    })
+    expect(multiPolarHtml).toContain('plots the first series')
+
+    // Multi-series bar chart with no series labels omits the empty legend wrapper
+    const unlabeledBarJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Unlabeled Bars',
+      shape: ArtifactChartShape.BAR,
+      labels: ['A', 'B'],
+      series: [
+        { id: 's1', data: { case: 'values', value: { values: [1, 2] } } },
+        { id: 's2', data: { case: 'values', value: { values: [3, 4] } } },
+      ],
+    }))
+    const unlabeledBarHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(unlabeledBarJson), { title: 'Unlabeled Bars' }),
+    })
+    expect(unlabeledBarHtml).not.toContain('class="export-chart-legend"')
+
     // Empty and failed charts skip SVG serialization cleanly
     const emptyChartJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
       title: 'Empty',

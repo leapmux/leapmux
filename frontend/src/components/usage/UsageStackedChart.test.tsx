@@ -163,15 +163,26 @@ describe('UsageStackedChart', () => {
     expect(container.querySelectorAll('[data-testid="usage-chart-y-max"]')).toHaveLength(1)
   })
 
-  it('preserves zero-token middle buckets on the X-axis and renders a single 0 tick when all series are hidden', () => {
+  it('preserves zero-token middle buckets on the X-axis, renders a single 0 tick, and keeps buckets keyboard-navigable when all series are hidden', async () => {
     const matchMedia = stubMatchMedia(query => query === '(prefers-reduced-motion: reduce)')
 
     try {
-      const { container, getByTestId } = render(() => (
+      const { container, getByTestId, findByTestId } = render(() => (
         <UsageStackedChart timeSeries={SERIES} totals={SERIES_TOTALS} metric="tokens" granularity="day" />
       ))
 
       const svg = getByTestId('usage-chart-svg')
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 640,
+        bottom: 220,
+        width: 640,
+        height: 220,
+        toJSON: () => ({}),
+      })
       const xTickLabels = Array.from(svg.querySelectorAll('text[data-ts-key^="x-tick-label:"]'))
         .map(el => el.textContent)
       expect(xTickLabels).toContain('Dec 2')
@@ -192,6 +203,13 @@ describe('UsageStackedChart', () => {
       const xTickLabelsAfter = Array.from(svg.querySelectorAll('text[data-ts-key^="x-tick-label:"]'))
         .map(el => el.textContent)
       expect(xTickLabelsAfter).toContain('Dec 2')
+
+      // Transparent anchor rows still let keyboard focus inspect buckets when every series is hidden
+      fireEvent.focus(svg)
+      fireEvent.keyDown(svg, { key: 'ArrowRight' })
+      const tip = await findByTestId('usage-chart-tooltip')
+      expect(tip.textContent).toContain('Dec 1')
+      expect(tip.textContent).toContain('60.0M tok')
     }
     finally {
       matchMedia.restore()
