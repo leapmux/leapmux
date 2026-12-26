@@ -105,7 +105,7 @@ test.describe('Offline close and cross-workspace move', () => {
           // class after the release.
           await mouseDragOnto(page, {
             from: await boxCenter(tabById(page, movedAgentId)),
-            to: await boxCenter(workspaceRow(page, wsB)),
+            to: workspaceRow(page, wsB),
           })
 
           // wsA is left empty and wsB gained the tab, without a Worker round-trip.

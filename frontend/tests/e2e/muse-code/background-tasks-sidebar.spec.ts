@@ -39,10 +39,11 @@ museTest('background-tasks-sidebar: a native workflow shows a live row and its f
         codeExecutionToolCall(native.provider, 'muse-sidebar-workflow', script),
       ],
     },
+    { text: 'The native workflow launched.' },
     { text: 'The native workflow completed.' },
   )
   await sendMessage(page, modelScript.prompt('Run the sidebar workflow and report its word.'))
-  await modelScript.waitForSteps(start + 2)
+  await modelScript.waitForSteps(start + 3)
   await waitForAgentIdle(page)
 
   const row = backgroundTaskRows(page).filter({ hasText: 'Native code' }).first()

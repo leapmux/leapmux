@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -863,5 +865,93 @@ func TestOhMyPiApprovalControlRequestPropagatesSpanID(t *testing.T) {
 		controls := r.sink.PublishedControls()
 		require.Len(t, controls, 1)
 		assert.Empty(t, controls[0].SpanID)
+	})
+}
+
+func TestOhMyPiPlanApprovalReadsPlanFileAndStaysManualInYolo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reads full plan file and never auto-approves in yolo", func(t *testing.T) {
+		t.Parallel()
+		planPath := filepath.Join(t.TempDir(), "demo-plan.md")
+		fullPlan := "# Full Demo Plan\n\n- Step 1\n- Step 2\n- Step 3"
+		require.NoError(t, os.WriteFile(planPath, []byte(fullPlan), 0o600))
+
+		r := withCatalog(newRig(t))
+		require.True(t, r.agent.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.OhMyPiApprovalModeYolo}).AppliedLive)
+		frame := mustJSON(t, map[string]any{
+			"type":         contracts.OhMyPiEventExtensionUIRequest,
+			"id":           "plan-1",
+			"method":       contracts.OhMyPiDialogMethodSelect,
+			"approval":     true,
+			"title":        "Approve plan \"demo\" and start implementation?\n\n# Truncated…",
+			"options":      []string{planDialogApprove, planDialogRefine},
+			"planFilePath": planPath,
+		})
+		r.emit(frame)
+
+		controls := r.sink.PublishedControls()
+		require.Len(t, controls, 1)
+		assert.Equal(t, "plan-1", controls[0].RequestID)
+		assert.Equal(t, fullPlan, controls[0].Plan)
+		r.mu.Lock()
+		var autoResponses int
+		for _, cmd := range r.commands {
+			if cmd.Type == contracts.OhMyPiEventExtensionUIResponse {
+				autoResponses++
+			}
+		}
+		r.mu.Unlock()
+		assert.Zero(t, autoResponses, "yolo mode must not auto-approve a plan dialog")
+
+		var foundPlan bool
+		for _, msg := range r.sink.Messages() {
+			var assembled struct {
+				Type string `json:"type"`
+				Kind string `json:"kind"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(msg.Content, &assembled) == nil && assembled.Kind == string(agent.AssembledMessageKindPlan) {
+				assert.Equal(t, fullPlan, assembled.Text)
+				foundPlan = true
+			}
+		}
+		assert.True(t, foundPlan, "full plan must be persisted as an assembled plan message")
+	})
+
+	t.Run("falls back to dialog title body when planFilePath is unreadable", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		frame := mustJSON(t, map[string]any{
+			"type":         contracts.OhMyPiEventExtensionUIRequest,
+			"id":           "plan-2",
+			"method":       contracts.OhMyPiDialogMethodSelect,
+			"title":        "Approve plan \"fallback\" and start implementation?\n\n# Title Plan\n\n- Keep files safe.",
+			"options":      []string{planDialogApprove, planDialogRefine},
+			"planFilePath": filepath.Join(t.TempDir(), "missing.md"),
+		})
+		r.emit(frame)
+
+		controls := r.sink.PublishedControls()
+		require.Len(t, controls, 1)
+		assert.Equal(t, "# Title Plan\n\n- Keep files safe.", controls[0].Plan)
+	})
+
+	t.Run("omits assembled plan row when both planFilePath and title body are empty", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		frame := mustJSON(t, map[string]any{
+			"type":    contracts.OhMyPiEventExtensionUIRequest,
+			"id":      "plan-3",
+			"method":  contracts.OhMyPiDialogMethodSelect,
+			"title":   "Approve plan \"empty\" and start implementation?",
+			"options": []string{planDialogApprove, planDialogRefine},
+		})
+		r.emit(frame)
+
+		controls := r.sink.PublishedControls()
+		require.Len(t, controls, 1)
+		assert.Empty(t, controls[0].Plan)
+		assert.Empty(t, r.sink.Messages())
 	})
 }

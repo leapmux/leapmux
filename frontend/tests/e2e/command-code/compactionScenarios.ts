@@ -19,7 +19,7 @@ export async function exerciseCommandCodeCompaction(context: ManagedNativeScenar
     await sendNativeAnswer(context, index === 0
       ? `Keep ${old} in the old task.`
       : recent
-        ? `Recent native task ${'padding '.repeat(18000)}`
+        ? `Recent native task${' padding'.repeat(18000)}`
         : `Prepare native compaction turn ${index}.`, `The native preparation turn ${index} completed.`, {
       entry: recent ? 'insert' : 'type',
     })

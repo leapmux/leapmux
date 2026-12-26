@@ -3,7 +3,7 @@ title: "Berechtigungen und Genehmigungen"
 description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
 ---
 
 Ein Agent fragt Sie, bevor er etwas tut, das sein Berechtigungsmodus nicht erlaubt. Diese Seite erklärt, was ein neuer Agent ohne Rückfrage tut, wie Sie das ändern und wie Sie dem Agent antworten.
@@ -33,7 +33,7 @@ Jeder Agent hat eigene Namen für seine Modi. LeapMux ergänzt zwei Voreinstellu
 
 - Nicht jeder Agent hat **Smart permissions**. Die [Funktionsmatrix](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut) zeigt, welche Agents diese Voreinstellung bieten. Die Prüfung ist ein Teil des Agents. Sie verwendet oft ein Modell, das Fehler machen und Tokens verbrauchen kann.
 - **Bypass permissions** ist bei jedem Agent außer Pi verfügbar. Einige Agents wenden ihre eigenen Verbotsregeln trotzdem an.
-- Der Plan-Modus ist bei Muse Code und Oh My Pi nicht verfügbar. In Antigravity CLI verhindert er keine Dateiänderungen.
+- Der Plan-Modus ist bei Muse Code nicht verfügbar. In Antigravity CLI verhindert er keine Dateiänderungen.
 
 {{< callout type="warning" >}}
 **Bypass permissions** bleibt eingeschaltet, bis Sie den Modus verlassen. Der Agent kann dann ohne Rückfrage Dateien löschen und jeden beliebigen Befehl ausführen.
@@ -43,7 +43,7 @@ Jeder Agent hat eigene Namen für seine Modi. LeapMux ergänzt zwei Voreinstellu
 
 - **Vor dem Start:** Wählen Sie den Modus unter dem Nachrichtenfeld des Launchers aus. Wenn Sie dort keinen Modus sehen, öffnen Sie **More Agent Options** (**…**). Dieses Menü enthält auch **Smart permissions** und **Bypass permissions**.
 - **Während einer Sitzung:** Wählen Sie den Modus in der Statusleiste unter dem Composer aus oder öffnen Sie das Menü **+**.
-- **Plan-Modus:** Wählen Sie ihn wie die anderen Modi aus oder drücken Sie `Shift+Tab` im Composer. Bei Qoder CLI, Hermes und Pi funktioniert das Tastenkürzel nicht. Bei Hermes geben Sie `/plan` und die Aufgabe ein. Pi benötigt für seinen Befehl `/plan` eine [Erweiterung](/agents/pi/).
+- **Plan-Modus:** Wählen Sie ihn wie die anderen Modi aus oder drücken Sie `Shift+Tab` im Composer. Bei Qoder CLI, Hermes, Pi und Oh My Pi funktioniert das Tastenkürzel nicht. Bei Hermes geben Sie `/plan` und die Aufgabe ein. Bei Oh My Pi geben Sie `/plan` ein, um in den Plan-Modus zu wechseln, und `/plan off`, um ihn zu verlassen. Pi benötigt für seinen Befehl `/plan` eine [Erweiterung](/agents/pi/).
 
 Bei einigen Agents gibt der Modus nur an, wie der Agent arbeitet, und eine zweite Einstellung entscheidet, wann er nachfragt. Die [Tabelle der Startmodi](#what-a-new-agent-can-do) zeigt diese Einstellung hinter dem Modus, zum Beispiel **Approvals** bei Grok Build. Sie finden diese Einstellung im Launcher unter **…** und während einer Sitzung im Menü **+**. Die Statusleiste zeigt nur den Modus. Sie sehen dort also nicht, ob **Bypass permissions** bei einem solchen Agent eingeschaltet ist.
 
@@ -83,7 +83,10 @@ Im Plan-Modus schreibt der Agent einen Plan und bittet Sie mit **Plan ready for 
    - **Bypass** führt alles ohne Rückfrage aus.
    - Das Minuszeichen (**Unchanged**) wählt den Modus aus, den der Agent nach einem Plan verwendet:
      - Claude Code kehrt zu dem Modus zurück, der vor dem Plan aktiv war, auch wenn das **Bypass permissions** ist. Wenn Claude Code im Plan-Modus gestartet wurde, kehrt es zum Modus **Default** zurück, der bei Ihnen nachfragt.
-     - Codex und GitHub Copilot behalten die Berechtigungen, die sie jetzt haben, auch wenn das **Bypass permissions** ist.
+     - Codex, GitHub Copilot und Oh My Pi behalten die Berechtigungen, die sie jetzt haben, auch wenn das **Bypass permissions** ist.
+     - Antigravity CLI verwendet den Modus **Default**, der vor Dateiänderungen und Befehlen nachfragt.
+     - Devin verwendet den Modus **Code**, der Dateien im Ordner ändert und vor Befehlen oder Änderungen außerhalb des Ordners nachfragt.
+     - ZCode verwendet den Modus **Build**, der Dateien ändert, Befehle ausführt und vor riskanten Aktionen nachfragt.
      - Qoder CLI verwendet den Modus **Accept Edits**, der Dateien ohne Rückfrage ändert.
    - Grok Build, DeepSeek Harness und Pi zeigen keine solche Auswahl. Diese Agents arbeiten mit den Berechtigungen weiter, die sie jetzt haben.
 3. Um die Arbeit mit einem leeren Kontext zu beginnen, der nur den Plan enthält, schalten Sie **Clear Context** ein. Die Zahl daneben zeigt, wie voll der Kontext jetzt ist.
@@ -100,8 +103,6 @@ Einige Agents können nach einem Secret fragen, zum Beispiel nach dem `sudo`-Pas
 - LeapMux hat keine Kontrolle darüber, was der Agent mit dem Wert tut.
 
 Senden Sie ein Passwort nie als normale Nachricht. Jede Nachricht bleibt im Chat gespeichert.
-
-OpenCode speichert die Secrets, die Sie ihm geben. Um sie zu sehen und zu entfernen, öffnen Sie das Menü **+** und wählen Sie **Stored Secrets…** aus.
 
 ## Die Befehlszeile verwenden {#use-the-command-line}
 

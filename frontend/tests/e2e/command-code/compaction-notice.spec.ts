@@ -17,7 +17,7 @@ commandCodeTest('runs the actual native summarizer and retains the completed com
 commandCodeTest('keeps the answer visible after a large preparation message clears the composer', async ({ native }) => {
   const history = Array.from({ length: 60 }, (_, index) => `Native preparation line ${index}.`).join('\n\n')
   await sendNativeAnswer(native, 'Prepare enough native history to scroll.', history)
-  await sendNativeAnswer(native, `Recent native task ${'padding '.repeat(18000)}`, 'The large preparation turn completed.', { entry: 'insert' })
+  await sendNativeAnswer(native, `Recent native task${' padding'.repeat(18000)}`, 'The large preparation turn completed.', { entry: 'insert' })
   await expect.poll(() => chatDistanceFromBottom(native.page)).toBeLessThanOrEqual(1)
 })
 

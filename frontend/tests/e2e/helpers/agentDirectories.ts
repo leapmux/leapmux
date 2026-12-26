@@ -142,7 +142,17 @@ async function proveReads(context: ManagedNativeScenarioContext, allowed: string
 
 export async function exerciseAgentDirectories(
   context: ManagedNativeScenarioContext,
-  { restart = false, verifyRemoved, verifyLaunch }: { restart?: boolean, verifyRemoved?: (path: string) => Promise<void>, verifyLaunch?: (roots: string[]) => void } = {},
+  {
+    restart = false,
+    phase = 'all',
+    verifyRemoved,
+    verifyLaunch,
+  }: {
+    restart?: boolean
+    phase?: 'all' | 'fresh-and-fork' | 'resume'
+    verifyRemoved?: (path: string) => Promise<void>
+    verifyLaunch?: (roots: string[]) => void
+  } = {},
 ) {
   const { page, workspaceId, provider, leapmuxServer: server } = context
   const { workerId } = server
@@ -313,7 +323,9 @@ export async function exerciseAgentDirectories(
   }
   expect(initial.additionalDirs).toEqual([])
   expect(initial.scratchId).toBe('')
-  if (!restart) {
+  const runFreshAndFork = !restart && phase !== 'resume'
+  const runResume = !restart && phase !== 'fresh-and-fork'
+  if (runFreshAndFork) {
     const scratch = await open(undefined, [])
     expect(scratch.status, scratch.startupError).toBe(AgentStatus.ACTIVE)
     expect(scratch.scratchId).toMatch(/^[a-z0-9]{48}$/i)
@@ -340,7 +352,7 @@ export async function exerciseAgentDirectories(
     expect(expected.acceptsGrant).toBe(true)
     await closeAgent(initial.id)
   }
-  else if (!expected.fork) {
+  else if (runFreshAndFork && !expected.fork) {
     await refuse(primary, forkFrom(initial.id))
   }
   if (!expected.acceptsGrant) {
@@ -385,12 +397,18 @@ export async function exerciseAgentDirectories(
     await verifySavedDirectories([extra])
     return
   }
-  await proveReads(context, [primary, extra])
-  await verifySavedDirectories([extra])
-  await sendMessage(page, '/clear')
-  await expect(visibleOnly(page.getByText('Context cleared', { exact: true })).first()).toBeVisible()
-  await proveReads(context, [primary, extra])
-  await verifySavedDirectories([extra])
+  if (runFreshAndFork) {
+    await proveReads(context, [primary, extra])
+    await verifySavedDirectories([extra])
+    await sendMessage(page, '/clear')
+    await expect(visibleOnly(page.getByText('Context cleared', { exact: true })).first()).toBeVisible()
+    await proveReads(context, [primary, extra])
+    await verifySavedDirectories([extra])
+  }
+  else {
+    await proveReads(context, [primary, extra])
+    await verifySavedDirectories([extra])
+  }
   async function checkRemoval(removed: string) {
     await verifyRemoved?.(removed)
     if (provider === AgentProvider.GITHUB_COPILOT || provider === AgentProvider.ZCODE) {
@@ -431,7 +449,7 @@ export async function exerciseAgentDirectories(
     ], resumeFrom(handle))
     return
   }
-  if (expected.fork) {
+  if (runFreshAndFork && expected.fork) {
     const next = verifyWrites
       ? policyDirectory('fork')
       : newNativeWorkingDir(context, 'directory-fork-')
@@ -448,6 +466,8 @@ export async function exerciseAgentDirectories(
     await closeAgent(fork.id)
   }
   await closeAgent(agent.id)
+  if (!runResume)
+    return
   if (expected.resume) {
     const replacement = verifyWrites
       ? policyDirectory('replacement')

@@ -18,6 +18,8 @@ import (
 //   - A tool approval is a `select` titled "Allow tool: <name>", whose
 //     further lines state the call's details, and whose options hold Approve
 //     and Deny. It offers no "always" answer.
+//   - A plan approval is a `select` whose options hold "Approve and execute"
+//     and "Refine plan", with a `planFilePath` or plan-approval title.
 //   - Any other `select` is a question, answered with one of its options.
 //   - A `form` holds the HTML form of an `ask` call. A form of choice fields
 //     is a list of questions, and any other form is the form of an
@@ -33,6 +35,15 @@ import (
 const (
 	approvalCommandLabel = "Command: "
 	approvalSafetyChecks = "\nProvider safety checks:"
+)
+
+// The two choices of omp's native plan-approval select (`rpc-plan.ts`), and
+// the custom message type of the internal plan-mode instructions that omp
+// injects without `display: false`.
+const (
+	planDialogApprove         = "Approve and execute"
+	planDialogRefine          = "Refine plan"
+	customTypePlanModeContext = "plan-mode-context"
 )
 
 // selectDefaultTitle heads a select that states no title.
@@ -83,6 +94,40 @@ func (p ompControlPayload) isApprovalWithOptions(options []string) bool {
 	return strings.HasPrefix(p.text("title"), contracts.OhMyPiApprovalDialogTitlePrefix) &&
 		slices.Contains(options, contracts.OhMyPiApprovalDialogApprove) &&
 		slices.Contains(options, contracts.OhMyPiApprovalDialogDeny)
+}
+
+func isPlanApprovalTitle(title string) bool {
+	first, _, _ := strings.Cut(title, "\n")
+	return strings.HasPrefix(first, "Approve plan ") && strings.HasSuffix(first, " and start implementation?")
+}
+
+func isPlanApprovalDialog(method, title, planFilePath string, options []string) bool {
+	if method != contracts.OhMyPiDialogMethodSelect {
+		return false
+	}
+	if !slices.Contains(options, planDialogApprove) || !slices.Contains(options, planDialogRefine) {
+		return false
+	}
+	return strings.TrimSpace(planFilePath) != "" || isPlanApprovalTitle(title)
+}
+
+func planBodyFromTitle(title string) string {
+	_, body, ok := strings.Cut(title, "\n\n")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(body)
+}
+
+func (p ompControlPayload) isPlanApprovalWithOptions(options []string) bool {
+	return isPlanApprovalDialog(p.method(), p.text("title"), p.text("planFilePath"), options)
+}
+
+func (p ompControlPayload) isPlanApproval() bool {
+	if !p.isExtensionUIRequest() || p.method() != contracts.OhMyPiDialogMethodSelect {
+		return false
+	}
+	return p.isPlanApprovalWithOptions(p.stringOptions())
 }
 
 // isApproval reports whether the request is omp's tool approval: a `select`
@@ -140,6 +185,14 @@ func (ompProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv
 	}
 	if payload.isExtensionUIRequest() && payload.method() == contracts.OhMyPiDialogMethodSelect {
 		options := payload.stringOptions()
+		if payload.isPlanApprovalWithOptions(options) {
+			return &leapmuxv1.ControlPrompt{
+				Kind: &leapmuxv1.ControlPrompt_Plan{Plan: planPrompt(options)},
+				// The composer's text revises the plan: it refuses the plan, and
+				// the Worker sends the text after the refusal.
+				EditorPurpose: leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_FEEDBACK,
+			}
+		}
 		if payload.isApprovalWithOptions(options) {
 			return &leapmuxv1.ControlPrompt{
 				Kind: &leapmuxv1.ControlPrompt_Permission{Permission: approvalPrompt(payload, input)},
@@ -389,6 +442,11 @@ func (ompProvider) AnswerControlRequest(input agent.ControlAnswerInput) (agent.C
 			return approvalAnswer(input)
 		}
 		return genericAnswer(input)
+	case *leapmuxv1.ControlPrompt_Plan:
+		if !payload.isPlanApproval() {
+			return agent.ControlAnswer{}, agent.InvalidControlDecision("the Oh My Pi request is not a plan approval")
+		}
+		return agent.AnswerNeutralPlan(input)
 	case *leapmuxv1.ControlPrompt_Dialog:
 		return dialogAnswer(input)
 	case *leapmuxv1.ControlPrompt_Elicitation:
@@ -518,4 +576,60 @@ func dialogAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, error) {
 	default:
 		return cancelResponse(input.RequestID)
 	}
+}
+
+// planPrompt reads omp's plan-approval select. The full plan is persisted to
+// the transcript when the dialog arrives (recordPlanApproval), because omp's
+// dialog title truncates plans longer than 12 lines. Any option beyond Approve
+// and Refine becomes a choice.
+func planPrompt(options []string) *leapmuxv1.PlanPrompt {
+	plan := &leapmuxv1.PlanPrompt{}
+	for _, option := range options {
+		if option != planDialogApprove && option != planDialogRefine {
+			plan.Choices = append(plan.Choices, &leapmuxv1.PlanChoice{
+				Id: option, Label: option, Effect: leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_OTHER,
+			})
+		}
+	}
+	return plan
+}
+
+// resolvePlanApproval translates the neutral plan decision built by
+// AnswerNeutralPlan into omp's extension_ui_response, and queues refusal
+// feedback as a follow-up message because omp's select carries no reason.
+func resolvePlanApproval(ctx agent.ControlResponseContext, payload ompControlPayload) agent.ControlResponseResolution {
+	result := agent.DefaultControlResponseResolution(ctx)
+	_, behavior, message, decoded := agent.DecodeControlBehavior(ctx.ResponseContent)
+	if !decoded || (behavior != contracts.ControlAnswerBehaviorAllow && behavior != contracts.ControlAnswerBehaviorDeny) {
+		result.Refuse(agent.RefusalNoDecision)
+		return result
+	}
+	choice := agent.DecodeControlChoice(ctx.ResponseContent)
+	var value string
+	switch {
+	case choice != "":
+		if !slices.Contains(payload.stringOptions(), choice) {
+			result.Refuse(agent.RefusalUnofferedOption(leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, choice))
+			return result
+		}
+		value = choice
+	case behavior == contracts.ControlAnswerBehaviorAllow:
+		value = planDialogApprove
+	default:
+		value = planDialogRefine
+	}
+	answer, err := valueResponse(ctx.RequestID, value)
+	if err != nil {
+		result.Refuse(agent.RefusalUnencodableReply)
+		return result
+	}
+	result.Content = answer.Content
+	result.PlanModeControl = agent.PlanModeControlExit
+	if behavior == contracts.ControlAnswerBehaviorDeny && choice == "" && agent.TrimJavaScriptSpace(message) != "" {
+		result.FollowUp = agent.ControlFollowUp{
+			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
+			Text: message,
+		}
+	}
+	return result
 }

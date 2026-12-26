@@ -1,45 +1,76 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import process from 'node:process'
 import { expect } from '@playwright/test'
 import { WS_CHANNEL_ROUTE } from '../../../src/generated/contracts/wire'
 import { AgentProvider, BackgroundTaskKind, BackgroundTaskStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
 import { finishCleanup, withCleanup } from '../helpers/cleanup'
+import { heldToolScript } from '../helpers/nativeLifecycle'
+import { currentNativeAgent } from '../helpers/nativeScenario'
 import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
+import { isAlive } from '../helpers/processTree'
 import { backgroundBashToolCall } from '../helpers/providerToolCalls'
+import { quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
 import { backgroundTaskRowsIncludingHidden, backgroundTasksSection, expectNoRegistryRows, HELD_CHILD_TASK, openHeldChildTab, requireRegistryRow } from '../helpers/subagentRegistry'
-import { expectClipsLongText, expectClipsToOneLine, sendMessage, tabById } from '../helpers/ui'
+import { expectClipsLongText, expectClipsToOneLine, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
 import { closeAgentViaAPI } from '../helpers/workerTabs'
 import { registerClaudeChildReportRules } from './childReportRule'
 
 /** Test native task rows, title clipping, and registry hydration. */
 claudeTest.describe('Claude subagent background tasks', () => {
-  claudeTest('background shell appears as a non-clickable shell row', async ({ authenticatedWorkspace, page, modelScript }) => {
-    void authenticatedWorkspace
-    // A long command lets the test measure title clipping at the section edge.
-    const start = await modelScript.queue({
-      toolCalls: [
-        backgroundBashToolCall(
-          AgentProvider.CLAUDE_CODE,
-          'bg-shell',
-          'sleep 3 && echo BG-MARKER-A-DELIBERATELY-LONG-COMMAND-THAT-REACHES-THE-EDGE-OF-THE-SECTION',
-        ),
-      ],
-    }, { text: 'The command runs in the background.' })
-    await sendMessage(page, modelScript.prompt('Start the background shell probe.'))
-    await modelScript.waitForSteps(start + 2)
+  claudeTest('background shell appears as a non-clickable shell row', async ({ native, page, modelScript }) => {
+    const agent = await currentNativeAgent(native)
+    const marker = uniqueMarker()
+    const startedFile = join(agent.workingDir, `bg-shell-started-${marker}`)
+    const releaseFile = join(agent.workingDir, `bg-shell-release-${marker}`)
+    const command = `${quotePosixShellArgument(process.execPath)} -e ${quotePosixShellArgument(heldToolScript({ startedFile, releaseFile }))}`
+    let pid = 0
 
-    // A running background task keeps the agent busy. Wait for its row instead of idle.
-    const shellRow = await requireRegistryRow(page, 'shell')
+    await withCleanup(async () => {
+      const start = await modelScript.queue(
+        {
+          toolCalls: [
+            backgroundBashToolCall(AgentProvider.CLAUDE_CODE, 'bg-shell', command),
+          ],
+        },
+        { text: 'The command runs in the background.' },
+        { text: 'The background command completed.' },
+      )
+      await sendMessage(page, modelScript.prompt('Start the background shell probe.'))
+      await modelScript.waitForSteps(start + 2)
+      await expect.poll(() => existsSync(startedFile)).toBe(true)
+      pid = Number(readFileSync(startedFile, 'utf8'))
+      expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)
 
-    await expect(backgroundTasksSection(page)).toBeVisible()
-    await expect(shellRow).toHaveAttribute('data-child-agent-id', '')
-    // Static shell rows use the same font weight as clickable subagent rows.
-    await expect(shellRow).toHaveCSS('font-weight', '400')
+      // A running background task keeps the agent busy. Wait for its row instead of idle.
+      const shellRow = await requireRegistryRow(page, 'shell')
 
-    // The native command must stay on one line and clip inside the section.
-    // Browser measurements verify the composed styles and the actual overflow.
-    const title = shellRow.locator('[class*="taskTitle"]').first()
-    await expectClipsToOneLine(title)
-    await expectClipsLongText(title)
+      await expect(backgroundTasksSection(page)).toBeVisible()
+      await expect(shellRow).toHaveAttribute('data-child-agent-id', '')
+      // Static shell rows use the same font weight as clickable subagent rows.
+      await expect(shellRow).toHaveCSS('font-weight', '400')
+
+      // The native command must stay on one line and clip inside the section.
+      // Browser measurements verify the composed styles and the actual overflow.
+      const title = shellRow.locator('[class*="taskTitle"]').first()
+      await expectClipsToOneLine(title)
+      await expectClipsLongText(title)
+
+      writeFileSync(releaseFile, '')
+      await modelScript.waitForSteps(start + 3)
+      await waitForAgentIdle(page)
+    }, async () => {
+      if (!existsSync(releaseFile))
+        writeFileSync(releaseFile, '')
+      if (pid === 0 && existsSync(startedFile)) {
+        const parsed = Number(readFileSync(startedFile, 'utf8'))
+        if (Number.isSafeInteger(parsed) && parsed > 0)
+          pid = parsed
+      }
+      if (pid > 0)
+        await expect.poll(() => isAlive(pid)).toBe(false)
+    })
   })
 })
 

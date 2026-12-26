@@ -401,7 +401,7 @@ test.describe('Git File Status', () => {
     // Clicking Split must succeed without Save as Artifact intercepting pointer events,
     // and activate the Split mode button.
     const splitButton = toolbar.locator('[data-testid="diff-mode-split"]')
-    await splitButton.click({ timeout: 5_000 })
+    await splitButton.click()
     // Move the pointer off the button so `:hover` (`--primary-hover`) does not mask `--primary`.
     await page.mouse.move(0, 0)
     const primaryColor = await page.evaluate(() => {

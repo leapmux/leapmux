@@ -155,6 +155,31 @@ describe('createChatPaginationPolicy', () => {
     })
   })
 
+  it('suppresses older prefetch on a short list while newer rows remain staged below', () => {
+    createRoot((dispose) => {
+      const [stagedNewer, setStagedNewer] = createSignal(true)
+      const { policy } = createTestPolicy({
+        getEl: () => scrollElement({ scrollHeight: 200, clientHeight: 400 }),
+        isAtBottom: () => true,
+        hasNewer: () => false,
+        stagedNewer,
+      })
+
+      let runs = 0
+      createRenderEffect(() => {
+        policy.suppressOlderPrefetchAtLiveTail()
+        runs += 1
+      })
+      expect(runs).toBe(1)
+      expect(policy.suppressOlderPrefetchAtLiveTail()).toBe(true)
+
+      setStagedNewer(false)
+      expect(runs).toBe(1)
+      expect(policy.suppressOlderPrefetchAtLiveTail()).toBe(false)
+      dispose()
+    })
+  })
+
   it('loads no older page while rows are staged above', () => {
     createRoot((dispose) => {
       let staged = true

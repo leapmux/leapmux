@@ -3,7 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, listWorkersViaAPI, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
+import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevateSessionViaAPI, listWorkersViaAPI, listWorkspacesViaAPI, openAgentViaAPI, TEST_NEWUSER_PASSWORD } from './helpers/api'
 import { boxCenter } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
@@ -81,6 +81,7 @@ test('creates a workspace with no Workers and shares the pin without publishing 
     expect(await activeWorkspaceId(page)).toBe(workspaceId)
     await expect(page.getByTestId('worker-setup-panel')).toBeVisible()
     await expect(page.getByTestId('tab')).toHaveCount(0)
+    await elevateSessionViaAPI(hubUrl, cookie, TEST_NEWUSER_PASSWORD)
     await withNativeWorker({ ...leapmuxServer, adminToken: cookie }, { dataDirPrefix: 'empty-worker', workerName: 'Workspace test Worker' }, async ({ server, dataDir }) => {
       await expect(visibleLauncher(page).getByTestId('worker-select-menu-trigger')).toContainText('Workspace test Worker')
       await expect(page.getByTestId('tab')).toHaveCount(0)

@@ -72,10 +72,11 @@ museTest('groups the child runs of one native workflow under its heading', async
         codeExecutionToolCall(native.provider, 'muse-grouping-workflow', workflowScript(first, second)),
       ],
     },
+    { text: 'The native grouping workflow launched.' },
     { text: parentAnswer },
   )
   await sendMessage(page, modelScript.prompt('Run the native grouping workflow and report its result.'))
-  await modelScript.waitForSteps(start + 2)
+  await modelScript.waitForSteps(start + 3)
   await expect(assistantBubbles(page).filter({ hasText: parentAnswer })).toHaveCount(1)
   const agent = await currentNativeAgent(native)
   const snapshot = await readNativeMessageSnapshot(native, agent.id)

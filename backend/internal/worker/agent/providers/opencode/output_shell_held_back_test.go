@@ -15,10 +15,9 @@ import (
 )
 
 // OpenCode holds back the end of the output of a running command when the page
-// could end inside a secret that it must scrub (the `env_secrets` flag), or inside
-// a character of several bytes. The page then states no output, the cursor of the
-// read, and a larger size. The held bytes reach a later page, so the reader waits
-// for the next poll and reads from the same cursor again.
+// could end inside a multi-byte character. The page then states no output, the
+// cursor of the read, and a larger size. The held bytes reach a later page, so
+// the reader waits for the next poll and reads from the same cursor again.
 func TestNativeShellOutputWaitsForTheBytesThatOpenCodeHoldsBack(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)

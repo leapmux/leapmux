@@ -1362,7 +1362,7 @@ const TOOL_VOCABULARY = {
     bash: (id, command) => ({
       id,
       name: ANTIGRAVITY_TOOL.RunCommand,
-      arguments: { CommandLine: command, WaitMsBeforeAsync: 1000, toolSummary: command },
+      arguments: { CommandLine: command, WaitMsBeforeAsync: 10000, toolSummary: command },
     }),
     backgroundBash: (id, command) => ({
       id,
@@ -1984,20 +1984,6 @@ export function completeGoalToolCall(provider: AgentProvider, id: string): MockM
 /** One call of a Model Context Protocol tool, in the provider's own shape. */
 export function mcpToolCall(provider: AgentProvider, id: string, request: McpToolRequest): MockModelToolCall {
   return requireBuilder(vocabulary(provider).mcpTool, provider, 'MCP tool')(id, request)
-}
-
-/**
- * Ask for an environment secret through OpenCode's experimental `request_secret` tool, which OpenCode offers only with
- * its `env_secrets` flag. `name` is an uppercase POSIX identifier, which the tool requires.
- */
-export function opencodeRequestSecretToolCall(id: string, name: string, reason: string): MockModelToolCall {
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(name))
-    throw new Error(`The OpenCode secret request needs an uppercase POSIX name, not ${JSON.stringify(name)}.`)
-  return {
-    id,
-    name: 'request_secret',
-    arguments: { name, reason },
-  }
 }
 
 /**

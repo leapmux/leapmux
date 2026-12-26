@@ -233,7 +233,7 @@ codexTest.describe('codex subagent lifecycle', () => {
     // first one, so the second transcript has no parent tile to open beside.
     await mouseDragOnto(page, {
       from: await boxCenter(tabById(page, firstTabId)),
-      to: await boxCenter(workspaceRow(page, destination)),
+      to: workspaceRow(page, destination),
     })
     await expect.poll(() => tilesOf(destination)).toEqual({
       [firstTabId]: expect.any(String),

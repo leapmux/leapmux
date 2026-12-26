@@ -55,7 +55,6 @@ import {
   ohMyPiAskFormToolCall,
   ohMyPiTodoToolCall,
   ohMyPiYieldToolCall,
-  opencodeRequestSecretToolCall,
   piCodemodeToolCall,
   piEditorProbeToolCall,
   piMcpResourceToolCall,
@@ -1022,20 +1021,6 @@ describe('mcpToolCall', () => {
       name: 'execute',
       arguments: { code: 'return await tools["form_probe"]["echo"]({"text":"hi"})' },
     })
-  })
-})
-
-describe('opencodeRequestSecretToolCall', () => {
-  it('asks for one named environment secret with its reason', () => {
-    expect(opencodeRequestSecretToolCall('secret-call', 'LEAPMUX_E2E_KEY', 'The probe needs a key.')).toEqual({
-      id: 'secret-call',
-      name: 'request_secret',
-      arguments: { name: 'LEAPMUX_E2E_KEY', reason: 'The probe needs a key.' },
-    })
-  })
-
-  it.each(['', 'leapmux_key', '1KEY', 'KEY-NAME'])('refuses the name %j, which the tool does not take', (name) => {
-    expect(() => opencodeRequestSecretToolCall('secret-call', name, 'reason')).toThrow('uppercase POSIX name')
   })
 })
 

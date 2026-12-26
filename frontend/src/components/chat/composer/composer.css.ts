@@ -25,6 +25,8 @@ export const statusBarLeft = style({
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
+  // Reserve one axis-chip row so the composer does not jump when Worker option chips hydrate.
+  minHeight: 'calc(var(--text-8) + 4px)',
   // Allow shrinking so the right cluster (limit/context) is always visible.
   // Chips truncate via their own maxWidth/ellipsis rather than wrapping.
   minWidth: 0,

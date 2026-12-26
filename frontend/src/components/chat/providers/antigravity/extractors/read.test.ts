@@ -173,6 +173,42 @@ describe('antigravity read extraction', () => {
       { filePath: '/workspace/shots/banner.webp', mimeType: 'image/webp' },
     ])
 
+    const viewFileTempMedia = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_VIEW_FILE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'read-img-5', name: 'read_file', argumentsJson: '{"Path":"/workspace/shots/photo.png"}' },
+      },
+      viewFile: {
+        absolutePathUri: 'file:///workspace/shots/photo.png',
+        mediaData: {
+          mimeType: 'image/png',
+          inlineData: '',
+          sourceUri: 'file:///workspace/shots/photo.png',
+          uri: '/tmp/brain/.tempmediaStorage/media_abc.png',
+        },
+      },
+    })!
+    expect(antigravityReadImages(viewFileTempMedia)).toEqual([
+      { filePath: '/workspace/shots/photo.png', mimeType: 'image/png' },
+    ])
+
+    const viewFileTempMediaSourceUriOnly = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_VIEW_FILE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      viewFile: {
+        mediaData: {
+          mimeType: 'image/png',
+          inlineData: '',
+          source_uri: 'file:///workspace/shots/source-only.png',
+          uri: '/tmp/brain/.tempmediaStorage/media_xyz.png',
+        },
+      },
+    })!
+    expect(antigravityReadImages(viewFileTempMediaSourceUriOnly)).toEqual([
+      { filePath: '/workspace/shots/source-only.png', mimeType: 'image/png' },
+    ])
+
     const nonImageBinary = antigravityStep({
       type: 'CORTEX_STEP_TYPE_GENERIC',
       status: 'CORTEX_STEP_STATUS_DONE',

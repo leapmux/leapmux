@@ -388,3 +388,30 @@ func TestOpenCodeRetireRunResetsSpansAndProgress(t *testing.T) {
 	assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
 	assert.Contains(t, sink.ProgressUpdates(), agent.ResetProgress())
 }
+
+func TestOpenCodeMetadataEventsDoNotResetLiveModelProgress(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	a, sink := assemblyAgent(t, rpc)
+	a.root.setNativeActivity(true, false)
+
+	require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, "session.text.delta", map[string]any{
+		"sessionID":          "ses_1",
+		"assistantMessageID": "msg_1",
+		"ordinal":            0,
+		"delta":              "hello streamed world",
+	})))
+	for _, eventType := range []string{"session.renamed", "session.step.first-token", "session.step.streamed", "session.usage.updated"} {
+		require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, eventType, map[string]any{
+			"sessionID":          "ses_1",
+			"assistantMessageID": "msg_1",
+			"title":              "Auto title",
+		})))
+	}
+
+	assert.Empty(t, sink.Notifications(), "hidden metadata events must not persist notifications or reset model progress")
+	assert.Empty(t, sink.Messages())
+	updates := sink.ProgressUpdates()
+	assert.NotEmpty(t, updates)
+	assert.NotContains(t, updates, agent.ResetModelProgress())
+}

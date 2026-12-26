@@ -49,9 +49,6 @@ type openCodeSessionInfo struct {
 		Busy    *int64 `json:"busy"`
 		Idle    *int64 `json:"idle"`
 	} `json:"time"`
-	// ProjectID is the project of the session's directory, which keeps the
-	// project secrets of OpenCode's store (env_secret_store.go).
-	ProjectID string `json:"projectID"`
 }
 
 type openCodeSessionCreate struct {

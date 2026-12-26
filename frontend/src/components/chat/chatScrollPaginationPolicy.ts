@@ -101,7 +101,9 @@ export function createChatPaginationPolicy(deps: ChatPaginationPolicyDeps) {
 
   const suppressOlderPrefetchAtLiveTail = (): boolean => {
     const element = deps.getEl()
-    if (!element || cannotScroll(element))
+    // Wait while loaded newer rows are still staged below: the currently admitted prefix can
+    // look shorter than the viewport before the live tail joins and makes the list scrollable.
+    if (!element || (cannotScroll(element) && !untrack(deps.stagedNewer)))
       return false
     if (!deps.hasNewer() && deps.isAtBottom())
       return true

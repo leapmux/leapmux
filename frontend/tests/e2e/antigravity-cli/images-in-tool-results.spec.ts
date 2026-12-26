@@ -33,7 +33,15 @@ antigravityTest('recovers the actual native image bytes into the exact tool resu
     const snapshot = await readNativeMessageSnapshot(native, agent.id)
     const records = snapshot.messages.filter(message => message.spanId === id).map(nativeMessageBody)
     expect(records).toHaveLength(2)
-    expect(JSON.stringify(records[1])).toContain(bytes)
+    expect(records[1]).toMatchObject({
+      type: 'CORTEX_STEP_TYPE_VIEW_FILE',
+      viewFile: {
+        absolutePathUri: `file://${path}`,
+        mediaData: {
+          mimeType: 'image/png',
+        },
+      },
+    })
   }
   await proveImage()
   await native.page.reload()

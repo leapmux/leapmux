@@ -179,7 +179,7 @@ func launchOpenCodeServer(ctx context.Context, opts agent.Options, sink agent.Pr
 		return nil, nil, err
 	}
 	cmd := prepared.Cmd
-	cmd.Env = withOpenCodeEnvSecrets(envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pins...))
+	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pins...)
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
 		cancel()

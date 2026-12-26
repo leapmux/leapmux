@@ -169,8 +169,7 @@ func (a *Agent) readNativeShellOutput(ctx context.Context, run *openCodeRun, too
 		}
 		// A page that keeps the cursor below the size and states no output is
 		// valid: OpenCode holds back the end of a running command's output that
-		// can end inside a character of several bytes, or inside a secret that
-		// its env_secrets flag scrubs. The next poll reads the bytes again.
+		// can end inside a multi-byte character. The next poll reads the bytes again.
 		if page.Cursor < cursor || page.Size < page.Cursor || (page.Cursor == cursor && page.Output != "") {
 			slog.Warn("OpenCode shell output has an invalid byte cursor", "shell_id", shellID, "cursor", page.Cursor, "size", page.Size)
 			return

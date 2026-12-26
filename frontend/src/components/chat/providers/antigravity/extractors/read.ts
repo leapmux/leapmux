@@ -20,10 +20,22 @@ export function isAntigravityBinaryImageNotice(text: string): boolean {
   return binaryImageNoticeMime(text) !== undefined
 }
 
-function resolveMediaPath(uri: string, fallbackPath: string, preferFallbackOnTemp: boolean): string {
-  const resolvedUri = uri
+function uriToPath(uri: string): string {
+  return uri
     ? (fileUriToPath(uri) ?? uri)
     : ''
+}
+
+function pickMediaURI(entry: Record<string, unknown> | null | undefined): string {
+  const rawUri = pickString(entry, 'uri')
+  const sourceUri = pickString(entry, 'sourceUri') || pickString(entry, 'source_uri')
+  if (rawUri && !TEMP_MEDIA_SEGMENT.test(uriToPath(rawUri)))
+    return rawUri
+  return sourceUri || rawUri
+}
+
+function resolveMediaPath(uri: string, fallbackPath: string, preferFallbackOnTemp: boolean): string {
+  const resolvedUri = uriToPath(uri)
   if (!resolvedUri)
     return fallbackPath
   if (preferFallbackOnTemp && fallbackPath && TEMP_MEDIA_SEGMENT.test(resolvedUri))
@@ -45,7 +57,11 @@ function mediaEntryToImage(
   if (mimeType && !isImageMime)
     return null
   const uri = pickString(entry, 'uri')
-  const filePath = resolveMediaPath(uri, fallbackPath, preferFallbackOnTemp)
+  const sourcePath = uriToPath(pickString(entry, 'sourceUri') || pickString(entry, 'source_uri'))
+  const effectiveFallback = (fallbackPath && (!preferFallbackOnTemp || !TEMP_MEDIA_SEGMENT.test(fallbackPath)))
+    ? fallbackPath
+    : (sourcePath || fallbackPath)
+  const filePath = resolveMediaPath(uri, effectiveFallback, preferFallbackOnTemp)
   if (data) {
     const image = parseImageBlock({
       type: 'image',
@@ -82,7 +98,7 @@ function genericMediaEntries(step: AntigravityStep): Record<string, unknown>[] {
 
 export function antigravityReadRequest(step: AntigravityStep): ReadRequest {
   const view = pickObject(step.raw, 'viewFile')
-  const binaryURI = pickString(pickObject(view, 'binaryData'), 'uri') || pickString(pickObject(view, 'mediaData'), 'uri')
+  const binaryURI = pickMediaURI(pickObject(view, 'binaryData')) || pickMediaURI(pickObject(view, 'mediaData'))
   const uri = pickString(view, 'absolutePathUri') || binaryURI
   return { path: pickString(step.args, 'Path') || fileUriToPath(uri) || uri }
 }
@@ -117,7 +133,7 @@ export function antigravityReadImages(step: AntigravityStep): ImageResultSource[
   for (const entry of [binary, media]) {
     if (!entry)
       continue
-    const image = mediaEntryToImage(entry, viewFallback, false)
+    const image = mediaEntryToImage(entry, viewFallback, true)
     if (image)
       return [image]
   }

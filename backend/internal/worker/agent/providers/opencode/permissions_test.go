@@ -123,7 +123,6 @@ func TestAskBeforeChangesRulesKeepTheDecisionsOfTheAgent(t *testing.T) {
 				{"skill", "review", "allow"},
 				{"todowrite", "*", "allow"},
 				{"question", "*", "allow"},
-				{"request_secret", "KEY", "allow"},
 				{"execute", "*", "allow"},
 				{"subagent", "general", "allow"},
 				{"external_directory", "/other/*", "allow"},

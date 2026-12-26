@@ -217,7 +217,7 @@ describe('validateCodingAgentMatrix', () => {
     it('states the tested Muse version in the provider note', () => {
       const { checklist } = readCodingAgentMatrix()
       const provider = checklist.providerGroups.flat().find(provider => provider.id === 'muse-code')
-      expect(provider.userNote).toContain('Muse Code 1.5.0')
+      expect(provider.userNote).toContain('Muse Code 1.5.5')
     })
 
     it('describes the shared workflow row and native Muse child session', () => {
@@ -1003,12 +1003,11 @@ describe('validateCodingAgentMatrix', () => {
         'github-copilot',
         'hermes',
         'oh-my-pi',
-        'opencode',
       ])
       expect(withSupport('leapmux-limit')).toEqual([])
-      // OpenCode asks for a secret through its experimental request_secret tool, whose env_secrets flag LeapMux turns on.
+      // OpenCode 2.6.7 removed the experimental env_secrets feature and drops writeOnly on MCP forms.
+      expect(row.opencode.support).toBe('agent-limit')
       expect(row.opencode.detailNote).toContain('env_secrets')
-      expect(row.opencode.detailNote).toContain('PUT /api/experimental/secret')
       // Copilot keeps the write-only mark of an MCP form field, so LeapMux masks it.
       expect(row['github-copilot'].detailNote).toContain('writeOnly')
     })
@@ -1723,5 +1722,44 @@ echo "version v1.2.3+build.4"
     }
     expect(await installedVersion('example', contract, { PATH: root })).toBe('1.2.3+build.4')
     expect(existsSync(marker)).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('links the committed Hermes installs directory into an isolated HERMES_HOME without removing the source', async () => {
+    const { root } = fixture()
+    const realHome = join(root, 'real-home')
+    const installs = join(realHome, '.hermes', 'installs')
+    mkdirSync(installs, { recursive: true })
+    const sentinel = join(installs, 'committed.txt')
+    writeFileSync(sentinel, 'ok')
+    const file = join(root, 'hermes')
+    writeFileSync(file, `#!/bin/sh
+if [ "$HOME" = "${realHome}" ]; then exit 2; fi
+if [ ! -f "$HERMES_HOME/installs/committed.txt" ]; then exit 3; fi
+echo "hermes 1.1.1"
+`, { mode: 0o700 })
+    const contract = {
+      providers: {
+        hermes: {
+          displayName: 'Hermes',
+          executables: ['hermes'],
+        },
+      },
+    }
+    expect(await installedVersion('hermes', contract, { PATH: root, HOME: realHome })).toBe('1.1.1')
+    expect(existsSync(sentinel)).toBe(true)
+
+    const customHermesHome = join(root, 'custom-hermes')
+    const customInstalls = join(customHermesHome, 'installs')
+    mkdirSync(customInstalls, { recursive: true })
+    const customSentinel = join(customInstalls, 'committed.txt')
+    writeFileSync(customSentinel, 'custom')
+    expect(await installedVersion('hermes', contract, { PATH: root, HOME: join(root, 'empty-home'), HERMES_HOME: customHermesHome })).toBe('1.1.1')
+    expect(existsSync(customSentinel)).toBe(true)
+
+    const fallbackFile = join(root, 'hermes')
+    writeFileSync(fallbackFile, `#!/bin/sh
+echo "hermes 1.1.1"
+`, { mode: 0o700 })
+    expect(await installedVersion('hermes', contract, { PATH: root, HOME: join(root, 'no-installs') })).toBe('1.1.1')
   })
 })

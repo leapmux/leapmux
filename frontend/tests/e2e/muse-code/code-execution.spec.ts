@@ -52,10 +52,11 @@ museTest('runs native workflow source and retains its output and error after rel
         codeExecutionToolCall(native.provider, 'muse-native-code', outputScript(outputMarker, text => modelScript.prompt(text))),
       ],
     },
+    { text: 'The native output workflow launched.' },
     { text: 'The native workflow returned its marker.' },
   )
   await sendMessage(page, modelScript.prompt('Run the native output workflow and report its result.'))
-  await modelScript.waitForSteps(outputStart + 2)
+  await modelScript.waitForSteps(outputStart + 3)
   await waitForAgentIdle(page)
 
   const failureStart = await modelScript.queue(
@@ -64,10 +65,11 @@ museTest('runs native workflow source and retains its output and error after rel
         codeExecutionToolCall(native.provider, 'muse-native-code-failure', failureScript(failureMarker, text => modelScript.prompt(text))),
       ],
     },
+    { text: 'The native failure workflow launched.' },
     { text: 'The native workflow threw its marker.' },
   )
   await sendMessage(page, modelScript.prompt('Run the native failure workflow and report its error.'))
-  await modelScript.waitForSteps(failureStart + 2)
+  await modelScript.waitForSteps(failureStart + 3)
   await waitForAgentIdle(page)
 
   await expect(chatScrollContainer(page).getByText(new RegExp(`${outputMarker}42`))).toBeVisible()
@@ -100,6 +102,7 @@ museTest('delivers the native workflow result to the next model request', async 
       ],
     },
     { text: 'The native workflow launched.' },
+    { text: 'The native workflow receipt arrived.' },
   )
   await sendMessage(page, modelScript.prompt('Run the native receipt workflow and report its result.'))
   // The workflow completes in the background and its reconciliation turn carries
@@ -108,6 +111,6 @@ museTest('delivers the native workflow result to the next model request', async 
     const status = await modelScript.status()
     return status.requests.some(request => (JSON.stringify(request.body) ?? '').includes(`${marker}42`))
   }).toBe(true)
-  await modelScript.waitForSteps(start + 2)
+  await modelScript.waitForSteps(start + 3)
   await waitForAgentIdle(page)
 })

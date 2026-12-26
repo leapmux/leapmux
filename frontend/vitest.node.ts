@@ -623,7 +623,6 @@ export const NODE_SHARED_TEST_FILES = [
   'tests/e2e/oh-my-pi/scenarios.test.ts',
   'tests/e2e/opencode/childScenario.test.ts',
   'tests/e2e/opencode/compactionNotice.test.ts',
-  'tests/e2e/opencode/envSecret.test.ts',
   'tests/e2e/opencode/mcpScenario.test.ts',
   'tests/e2e/opencode/nativeShellOutcome.test.ts',
   'tests/e2e/opencode/nativeToolRecords.test.ts',

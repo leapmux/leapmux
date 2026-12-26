@@ -18,6 +18,7 @@ import {
   TEST_ADMIN_DISPLAY_NAME,
   TEST_ADMIN_PASSWORD,
   TEST_ADMIN_USERNAME,
+  TEST_NEWUSER_PASSWORD,
 } from './api'
 import { finishCleanup } from './cleanup'
 import { E2E_HUB_HOST } from './hubTransport'
@@ -35,8 +36,6 @@ import { startTlsProxy } from './tlsProxy'
 export interface SuiteServerState {
   setupEnv?: Record<string, string>
   hubUrl: string
-  /** The resolved primary bind address that the hub publishes as its default URL. */
-  boundHubUrl: string
   adminToken: string
   /**
    * The administrator user ID.
@@ -206,22 +205,23 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
 
     // The hub writes its resolved bind set to <runtime-dir>/endpoints.json once every
     // listener is bound; the TCP entry there is the port the browser reaches.
-    const { hubUrl, listen } = await waitForHubStart(hubEndpointsFilePath(hubDataDir(dataDir), hubSpawnEnv(hubEnvOverrides)), proc)
-    const boundHubUrl = `http://${listen}`
+    const { hubUrl } = await waitForHubStart(hubEndpointsFilePath(hubDataDir(dataDir), hubSpawnEnv(hubEnvOverrides)), proc)
     const adminToken = await loginViaAPI(hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD)
     await elevateSessionViaAPI(hubUrl, adminToken, TEST_ADMIN_PASSWORD)
     const [adminUserId, workerId, newuserToken, baselineHubSettings] = await Promise.all([
       getUserId(hubUrl, adminToken),
       getWorkerId(hubUrl, adminToken),
-      signUpViaAPI(hubUrl, 'newuser', 'password123', 'New User', 'new@test.com'),
+      signUpViaAPI(hubUrl, 'newuser', TEST_NEWUSER_PASSWORD, 'New User', 'new@test.com'),
       // The setup writes no hub setting, so this list holds only what the hub stored itself.
       listCustomizedHubSettingsViaAPI(hubUrl, adminToken, TEST_ADMIN_PASSWORD),
     ])
+    // Grant newuser the same 2-hour elevation window as admin so shards running past the
+    // 5-minute FreshAuthenticationWindow can still register private Workers under newuser.
+    await elevateSessionViaAPI(hubUrl, newuserToken, TEST_NEWUSER_PASSWORD)
 
     return {
       state: {
         hubUrl,
-        boundHubUrl,
         adminToken,
         adminUserId,
         workerId,

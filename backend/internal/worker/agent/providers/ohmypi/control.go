@@ -43,6 +43,8 @@ type dialogHeader struct {
 	Timeout float64 `json:"timeout"`
 	// HTML is the form that a `form` dialog asks.
 	HTML string `json:"html"`
+	// PlanFilePath is the file of the plan that a plan approval asks about.
+	PlanFilePath string `json:"planFilePath"`
 }
 
 type pendingDialog struct {
@@ -80,6 +82,10 @@ func (h dialogHeader) approvalTool() string {
 func (h dialogHeader) isToolApproval() bool {
 	return h.approvalTool() != "" && slices.Contains(h.Options, contracts.OhMyPiApprovalDialogApprove) &&
 		slices.Contains(h.Options, contracts.OhMyPiApprovalDialogDeny)
+}
+
+func (h dialogHeader) isPlanApproval() bool {
+	return isPlanApprovalDialog(h.Method, h.Title, h.PlanFilePath, h.Options)
 }
 
 // deadline returns the wait after which omp answers the dialog itself, or zero
@@ -231,9 +237,14 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 		}
 	}
 	if err == nil {
+		var planText string
+		if head.isPlanApproval() {
+			planText = a.recordPlanApproval(head)
+		}
 		err = a.sink.PublishControlRequest(agent.ControlRequest{
 			RequestID:      head.ID,
 			Payload:        payload,
+			Plan:           planText,
 			SourceSeq:      sourceSeq,
 			SpanID:         spanID,
 			AgentSessionID: pending.replyReceipt.SessionID,
@@ -266,6 +277,36 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 	if current {
 		a.cancelDialog(head.ID)
 	}
+}
+
+// recordPlanApproval reads the full plan file of a plan-approval dialog (falling
+// back to the body snippet inside the dialog title), saves it on the session, and
+// persists an assembled plan row in the transcript. Returns the plan text so the
+// published control request carries it for Clear Context execution.
+func (a *Agent) recordPlanApproval(head dialogHeader) string {
+	var plan string
+	if strings.TrimSpace(head.PlanFilePath) != "" {
+		var err error
+		plan, err = providerkit.ReadPlanFile(head.PlanFilePath)
+		if err != nil {
+			slog.Warn("omp plan file not readable", "agent_id", a.AgentID(), "error", err)
+		}
+	}
+	if strings.TrimSpace(plan) == "" {
+		plan = planBodyFromTitle(head.Title)
+	}
+	if strings.TrimSpace(plan) == "" {
+		return ""
+	}
+	providerkit.SavePlan(a.sink, plan)
+	raw, err := agent.MarshalAssembledMessage(agent.AssembledMessageKindPlan, plan, agent.MessageCompletionComplete)
+	if err == nil {
+		err = a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{})
+	}
+	if agent.OutputFailed(err) {
+		slog.Error("omp persist plan", "agent_id", a.AgentID(), "error", err)
+	}
+	return plan
 }
 
 // forgetOpenDialog drops a dialog that omp no longer waits on: the reader answered

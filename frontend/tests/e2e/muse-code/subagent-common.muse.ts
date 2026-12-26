@@ -263,6 +263,7 @@ export async function openMuseChild(native: ManagedNativeScenarioContext, held: 
         codeExecutionToolCall(native.provider, 'muse-child-workflow', `export default async function workflow(host) { return await host.agent({ input: ${JSON.stringify(childInput)} }); }`),
       ],
     },
+    { text: 'The parent launched the native child workflow.' },
     { text: 'The parent received the native child outcome.' },
   )
   let childId: string | undefined
@@ -277,7 +278,7 @@ export async function openMuseChild(native: ManagedNativeScenarioContext, held: 
     if (held)
       await modelScript.waitForGate(MUSE_CHILD_GATE)
     else
-      await modelScript.waitForSteps(start + 2)
+      await modelScript.waitForSteps(start + 3)
     await tabById(page, parentId).click()
     if (!held)
       await waitForAgentIdle(page)
@@ -293,7 +294,7 @@ export async function openMuseChild(native: ManagedNativeScenarioContext, held: 
     }
     const finish = async () => {
       await modelScript.releaseGateIfHeld(MUSE_CHILD_GATE)
-      await modelScript.waitForSteps(start + 2)
+      await modelScript.waitForSteps(start + 3)
       await tabById(page, parentId).click()
       await waitForAgentIdle(page)
       await tabById(page, openedChildId).click()

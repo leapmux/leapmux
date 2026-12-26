@@ -3,7 +3,7 @@ title: "权限与审批"
 description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
 ---
 
 智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
@@ -33,7 +33,7 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 - 并非每个智能体都有 **Smart permissions**。[功能矩阵](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut)列出了哪些智能体具有该选项。该检查是智能体的一部分，通常会使用模型，而模型可能出错，也可能消耗 token。
 - 除 Pi 之外，每个智能体都可以使用 **Bypass permissions**。某些智能体仍会应用自己的拒绝规则。
-- Muse Code 和 Oh My Pi 没有 Plan 模式。在 Antigravity CLI 中，Plan 模式不会阻止更改文件。
+- Muse Code 没有 Plan 模式。在 Antigravity CLI 中，Plan 模式不会阻止更改文件。
 
 {{< callout type="warning" >}}
 **Bypass permissions** 会一直保持启用，直到您退出该模式。在此期间，智能体无需询问即可删除文件和运行任何命令。
@@ -43,7 +43,7 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 - **启动之前：**\ 在启动器的消息输入框下方选择模式。如果那里没有显示模式，请打开 **More Agent Options**（**…**）。该菜单还包含 **Smart permissions** 和 **Bypass permissions**。
 - **会话期间：**\ 在 composer 下方的状态栏中选择模式，或打开 **+** 菜单。
-- **Plan 模式：**\ 像其他模式一样选择，或在 composer 中按 `Shift+Tab`。该按键不适用于 Qoder CLI、Hermes 和 Pi。对于 Hermes，请输入 `/plan` 和任务内容。Pi 需要安装[扩展](/agents/pi/)才能使用 `/plan` 命令。
+- **Plan 模式：**\ 像其他模式一样选择，或在 composer 中按 `Shift+Tab`。该按键不适用于 Qoder CLI、Hermes、Pi 和 Oh My Pi。对于 Hermes，请输入 `/plan` 和任务内容。对于 Oh My Pi，请输入 `/plan` 进入 Plan 模式，输入 `/plan off` 退出。Pi 需要安装[扩展](/agents/pi/)才能使用 `/plan` 命令。
 
 对于某些智能体，模式只说明智能体的工作方式，何时询问则由第二项设置决定。[启动模式表](#what-a-new-agent-can-do)在模式之后列出了该设置，例如 Grok Build 的 **Approvals**。在启动器中，该设置位于 **…** 下；在会话期间，它位于 **+** 菜单中。状态栏只显示模式，因此不会告诉您这类智能体是否启用了 **Bypass permissions**。
 
@@ -83,7 +83,10 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
    - **Bypass** 无需询问即可执行所有操作。
    - 减号（**Unchanged**）选择智能体在计划之后使用的模式：
      - Claude Code 会恢复到计划之前的模式，即使该模式是 **Bypass permissions** 也是如此。如果 Claude Code 启动时就处于 Plan 模式，则会恢复为 **Default**，该模式会询问您。
-     - Codex 和 GitHub Copilot 会保留当前的权限，即使当前权限是 **Bypass permissions** 也是如此。
+     - Codex、GitHub Copilot 和 Oh My Pi 会保留当前的权限，即使当前权限是 **Bypass permissions** 也是如此。
+     - Antigravity CLI 使用 **Default**，它在更改文件和运行命令之前会询问。
+     - Devin 使用 **Code**，它会更改文件夹中的文件，并在运行命令或更改文件夹之外的文件之前询问。
+     - ZCode 使用 **Build**，它会更改文件和运行命令，并在执行有风险的操作之前询问。
      - Qoder CLI 使用 **Accept Edits**，它无需询问即可更改文件。
    - Grok Build、DeepSeek Harness 和 Pi 不显示此类选项。它们会使用当前的权限继续。
 3. 如需以只包含计划的空上下文开始工作，请开启 **Clear Context**。旁边的数字表示上下文当前的占用程度。
@@ -100,8 +103,6 @@ OpenCode、Command Code 和 Hermes 会编写计划，但不请求批准。在 Op
 - LeapMux 不控制智能体如何使用该值。
 
 切勿将密码作为普通消息发送。聊天会保留每条消息。
-
-OpenCode 会存储您提供给它的机密信息。如需查看和移除这些信息，请打开 **+** 菜单，然后选择 **Stored Secrets…**。
 
 ## 使用命令行 {#use-the-command-line}
 

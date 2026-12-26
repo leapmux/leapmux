@@ -124,7 +124,7 @@ moveTest('announces the two detached links only after the workspace move commits
   try {
     await mouseDragOnto(page, {
       from: await boxCenter(tabById(page, parent)),
-      to: await boxCenter(workspaceRow(page, destination)),
+      to: workspaceRow(page, destination),
     })
     await expect(firstRow).not.toHaveAttribute('data-parent-tab-id', /./)
     await expect(secondRow).not.toHaveAttribute('data-parent-tab-id', /./)
