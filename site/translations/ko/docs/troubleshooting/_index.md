@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
+source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
 ---
 
 이 페이지의 표에서 지금 겪는 증상을 찾아 옆에 적힌 대로 확인하세요. 그다음 증상을 클릭하면 해결 방법이 열립니다. 어떤 확인을 실행해도 구성은 바뀌지 않습니다.
@@ -132,6 +132,7 @@ SSH로 추가한 컴퓨터라면 두 번째와 세 번째 확인 대신, 로그�
 | [앱에서 `invalid_grant` 오류가 발생함](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 로그인한 컴퓨터 중 하나 |
 | [다시 시작한 뒤 워크스페이스가 사라짐](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`를 실행하거나, `docker inspect <container>`로 볼륨을 확인하세요. | 서버 |
 | [백업을 복원한 뒤 Hub가 시작되지 않음](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | 서버 |
+| [브라우저 또는 앱의 로컬 저장소가 손상됨](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | **Menu → Troubleshooting…**\ 을 열고 로컬 저장소를 초기화하세요. | 앱 |
 
 ## 서비스와 컨테이너 {#services-and-containers}
 

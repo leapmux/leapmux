@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
+source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
 ---
 
 在下面的表格中找到您看到的现象，并执行旁边列出的检查。然后点击该现象，打开对应的解决方法。这些检查都不会更改您的部署。
@@ -132,6 +132,7 @@ LeapMux 由三个部分组成，它们可以分别在三台不同的电脑上运
 | [应用报告 `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 任意一台已登录的电脑 |
 | [重启后，您的工作空间消失](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`，或者使用 `docker inspect <container>` 查看卷 | 服务器 |
 | [还原备份后，Hub 无法启动](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | 服务器 |
+| [浏览器或应用的本地存储已损坏](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | 打开 **Menu → Troubleshooting…** 并重置本地存储。 | 应用 |
 
 ## 服务与容器 {#services-and-containers}
 

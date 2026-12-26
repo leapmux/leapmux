@@ -3,7 +3,7 @@ title: "Résoudre les problèmes d’authentification et de données"
 description: "Mot de passe refusé, clé d’accès inopérante, échec d’un fournisseur d’identité, application sans accès, espaces de travail perdus ou Hub qui ne démarre pas."
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 66f66e360c1cddb39a15c85e34ab7f1cbcb684a7
 ---
 
 Cette page vous aide lorsque vous ne pouvez pas vous connecter à votre compte, lorsqu’une application perd son accès ou lorsque des données sont absentes. Certaines solutions nécessitent l’intervention de l’administrateur du Hub. L’administrateur exécute les commandes `leapmux admin` sur n’importe quel ordinateur, comme l’indique la page [Administrer un Hub en cours d’exécution](/docs/self-hosting/admin-cli/).
@@ -177,6 +177,18 @@ Pour les deux premiers messages, restaurez le bon fichier de clés. Le Hub n’a
 3. Démarrez le Hub.
 
 **S’il n’existe aucune copie de la clé,** personne ne peut lire les données chiffrées de cette base de données, et le Hub ne démarre pas avec cette base. Déplacez l’ancienne base de données et démarrez le Hub avec une base vide. Créez de nouveau les comptes. Pour chaque Worker, arrêtez-le, supprimez `credentials.json` dans son répertoire de données et [enregistrez-le de nouveau](/docs/machines/outbound-worker/). Les anciens espaces de travail et les anciens onglets ne réapparaissent pas.
+
+## Le stockage local du navigateur ou de l’application est corrompu {#local-browser-or-app-storage-is-corrupted}
+
+Lorsque le stockage local IndexedDB est corrompu, les paramètres propres à cet appareil, les brouillons ou le contenu mis en cache peuvent ne plus se charger. Vos espaces de travail du Hub, vos agents en cours d’exécution et vos terminaux restent intacts.
+
+Cette opération supprime les données uniquement locales de tous les comptes présents dans ce navigateur ou dans LeapMux Desktop, notamment les brouillons de messages non envoyés, les brouillons d’onglets, l’historique des onglets fermés, les paramètres personnalisés sur cet appareil, la disposition de la barre latérale et les associations d’utilisation entre Workers.
+
+1. Cliquez sur le bouton **Menu** (☰) et choisissez **Troubleshooting…** (sous macOS dans LeapMux Desktop, vous pouvez aussi ouvrir **LeapMux Desktop → Troubleshooting…**).
+2. Laissez **Also delete trusted Worker keys** décoché, sauf si le stockage des clés de Workers de confiance est lui-même endommagé. Cocher cette option supprime les clés de Workers de confiance, ce qui amène LeapMux à faire de nouveau confiance à chaque Worker lors du premier contact.
+3. Cliquez sur **Reset Local Storage**, puis cliquez de nouveau pour confirmer.
+
+LeapMux supprime ses bases de données IndexedDB locales et recharge la fenêtre. Si un autre onglet ou une autre fenêtre bloque la suppression, fermez les autres onglets LeapMux et réessayez.
 
 ## Pages associées {#related}
 

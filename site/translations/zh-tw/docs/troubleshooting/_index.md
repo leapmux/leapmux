@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
+source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
 ---
 
 請在下列其中一個表格中找到您看到的情況，並執行旁邊列出的檢查。接著按一下該情況，即可開啟對應的解決方法。這些檢查都不會變更您的環境。
@@ -132,6 +132,7 @@ LeapMux 有 3 個元件，可以分別在 3 台不同的電腦上執行。只有
 | [應用程式回報 `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 任何已登入的電腦 |
 | [重新啟動後，工作空間消失](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`，或使用 `docker inspect <container>` 查看磁碟區（volume） | 伺服器 |
 | [還原備份後，Hub 無法啟動](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | 伺服器 |
+| [瀏覽器或應用程式的本機儲存空間已損毀](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | 開啟 **Menu → Troubleshooting…** 並重設本機儲存空間。 | 應用程式 |
 
 ## 服務與容器 {#services-and-containers}
 

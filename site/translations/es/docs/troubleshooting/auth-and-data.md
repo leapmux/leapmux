@@ -3,7 +3,7 @@ title: "Resolver problemas de inicio de sesión y datos"
 description: "Qué hacer si se rechaza la contraseña, falla una llave de acceso o un proveedor, una aplicación pierde acceso, faltan espacios de trabajo o el Hub no se inicia."
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 66f66e360c1cddb39a15c85e34ab7f1cbcb684a7
 ---
 
 Esta página le ayuda cuando no puede iniciar sesión, cuando una aplicación pierde su acceso o cuando faltan datos. Algunas soluciones requieren la intervención del administrador del Hub. El administrador ejecuta los comandos `leapmux admin` en cualquier equipo, como muestra la página [Administrar un Hub en ejecución](/docs/self-hosting/admin-cli/).
@@ -177,6 +177,18 @@ Para los dos primeros mensajes, restaure el archivo de claves correcto. El Hub n
 3. Inicie el Hub.
 
 **Si no existe ninguna copia de la clave,** nadie puede leer los datos cifrados de esta base de datos, y el Hub no se inicia con ella. Mueva la base de datos antigua a otro lugar e inicie el Hub con una vacía. Vuelva a crear las cuentas. Detenga cada Worker, elimine `credentials.json` de su directorio de datos y [regístrelo de nuevo](/docs/machines/outbound-worker/). Los espacios de trabajo y las pestañas anteriores no se recuperan.
+
+## El almacenamiento local del navegador o de la aplicación está dañado {#local-browser-or-app-storage-is-corrupted}
+
+Cuando el almacenamiento local de IndexedDB está dañado, es posible que las preferencias de este dispositivo, los borradores o el contenido en caché dejen de cargarse. Sus espacios de trabajo del Hub, los agentes en ejecución y las terminales permanecen intactos.
+
+Esta acción elimina los datos únicamente locales de todas las cuentas en este navegador o en LeapMux Desktop, incluidos los borradores de mensajes no enviados, los borradores de pestañas, el historial de pestañas cerradas, las preferencias específicas de este dispositivo, la disposición de la barra lateral y los vínculos de uso entre Workers.
+
+1. Haga clic en el botón **Menu** (☰) y seleccione **Troubleshooting…** (en macOS con LeapMux Desktop, también puede abrir **LeapMux Desktop → Troubleshooting…**).
+2. Deje desmarcada la casilla **Also delete trusted Worker keys**, salvo que el propio almacenamiento de claves de Workers de confianza esté dañado. Si la marca, se eliminan las claves de Workers de confianza y LeapMux volverá a confiar en cada Worker en el primer contacto.
+3. Haga clic en **Reset Local Storage** y vuelva a hacer clic para confirmar.
+
+LeapMux elimina sus propias bases de datos locales de IndexedDB y recarga la ventana. Si otra pestaña o ventana bloquea la eliminación, cierre las demás pestañas de LeapMux e inténtelo de nuevo.
 
 ## Páginas relacionadas {#related}
 

@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
+source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
 ---
 
 Suchen Sie in einer der Tabellen, was Sie auf dem Bildschirm sehen, und führen Sie die Prüfung daneben aus. Klicken Sie dann auf das Symptom, um die Lösung zu öffnen. Keine Prüfung ändert Ihr Setup.
@@ -132,6 +132,7 @@ Alle Lösungen finden Sie auf der Seite [Probleme mit Anmeldung und Daten behebe
 | [Eine App meldet `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Auf einem beliebigen Computer, auf dem Sie angemeldet sind |
 | [Ihre Workspaces sind nach einem Neustart verschwunden](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`, oder `docker inspect <container>` für die Volumes | Auf dem Server |
 | [Der Hub startet nicht, nachdem Sie eine Sicherung wiederhergestellt haben](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | Auf dem Server |
+| [Der lokale Browser- oder App-Speicher ist beschädigt](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | Öffnen Sie **Menu → Troubleshooting…** und setzen Sie den lokalen Speicher zurück. | In der App |
 
 ## Dienste und Container {#services-and-containers}
 
