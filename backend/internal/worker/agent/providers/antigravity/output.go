@@ -25,6 +25,10 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if a.IsDiscardingOutput() {
 		return nil
 	}
+	var plannerText, plannerThinking string
+	if step.Type == contracts.AntigravityStepTypePlannerResponse {
+		plannerText, plannerThinking = step.PlannerResponse.visibleContent()
+	}
 	a.Mu.Lock()
 	if !a.cascadeCurrentLocked(state) || state.closed {
 		a.Mu.Unlock()
@@ -50,8 +54,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	record.status = step.Status
 	record.executionID = step.Metadata.ExecutionID
 	record.plannerResponse = step.Type == contracts.AntigravityStepTypePlannerResponse
-	replyText, _ := step.PlannerResponse.visibleContent()
-	record.replyText = record.plannerResponse && replyText != ""
+	record.replyText = record.plannerResponse && plannerText != ""
 	record.raw = append(json.RawMessage(nil), raw...)
 	record.modelUsage = step.Metadata.ModelUsage
 	record.toolStep = isToolStep(step)
@@ -67,7 +70,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	a.Mu.Unlock()
 
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
-		a.applyPlannerResponse(state, index, step)
+		a.applyPlannerResponse(state, index, step, plannerText, plannerThinking)
 	}
 	a.linkChildren(state, index, step)
 	if step.runsWorkflow() && !isOpenStepStatus(step.Status) {
@@ -105,7 +108,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if previousStatus == contracts.AntigravityStepStatusWaiting {
 		a.withdrawInteraction(state, index)
 	}
-	return a.persistStep(state, index, step, raw)
+	return a.persistStepWithPlannerContent(state, index, step, raw, plannerText, plannerThinking)
 }
 
 func (a *Agent) persistLiveStep(state *cascadeState, index int, raw json.RawMessage, spanID string) error {
@@ -153,11 +156,17 @@ func isToolStep(step antigravityStep) bool {
 }
 
 func (response antigravityPlannerResponse) visibleContent() (text, thinking string) {
-	text = response.ModifiedResponse
-	if blankPlannerText(text) {
-		text = response.Response
-		if blankPlannerText(text) {
-			text = ""
+	rawText := response.ModifiedResponse
+	if blankPlannerText(rawText) {
+		rawText = response.Response
+		if blankPlannerText(rawText) {
+			rawText = ""
+		}
+	}
+	if rawText != "" {
+		processed := preprocessAntigravityPlannerMarkdown(rawText)
+		if !blankPlannerText(processed) {
+			text = processed
 		}
 	}
 	thinking = response.Thinking
@@ -172,9 +181,10 @@ func blankPlannerText(text string) bool {
 	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }) == ""
 }
 
-func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigravityStep) {
-	text, thinking := step.PlannerResponse.visibleContent()
-	recovered := text != "" || thinking != "" ||
+func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigravityStep, text, thinking string) {
+	hasRawPlannerText := !blankPlannerText(step.PlannerResponse.ModifiedResponse) ||
+		!blankPlannerText(step.PlannerResponse.Response)
+	recovered := hasRawPlannerText || thinking != "" ||
 		step.Status == contracts.AntigravityStepStatusDone && len(step.PlannerResponse.ToolCalls) > 0
 	scope := stepMessageKey(state.id, index)
 	a.Mu.Lock()
@@ -210,6 +220,14 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 }
 
 func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep, raw json.RawMessage) error {
+	var plannerText, plannerThinking string
+	if step.Type == contracts.AntigravityStepTypePlannerResponse {
+		plannerText, plannerThinking = step.PlannerResponse.visibleContent()
+	}
+	return a.persistStepWithPlannerContent(state, index, step, raw, plannerText, plannerThinking)
+}
+
+func (a *Agent) persistStepWithPlannerContent(state *cascadeState, index int, step antigravityStep, raw json.RawMessage, plannerText, plannerThinking string) error {
 	if a.IsDiscardingOutput() {
 		return nil
 	}
@@ -242,12 +260,11 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 		if step.Metadata.ModelUsage.hasTokens() {
 			a.recordPlannerStepUsage(state, index, step)
 		}
-		text, thinking := step.PlannerResponse.visibleContent()
-		if text == "" && thinking == "" {
+		if plannerText == "" && plannerThinking == "" {
 			a.finalizeStep(state, index, step, spanID)
 			return nil
 		}
-		splitPlannerResponse = text != "" && thinking != ""
+		splitPlannerResponse = plannerText != "" && plannerThinking != ""
 	case contracts.AntigravityStepTypeUserInput:
 		if state.parent == nil && step.Status == contracts.AntigravityStepStatusDone {
 			for _, item := range step.UserInput.Items {
