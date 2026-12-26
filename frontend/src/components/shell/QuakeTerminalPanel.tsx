@@ -6,9 +6,10 @@ import type { TabView } from '~/stores/tabView'
 import { X } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
-import { TerminalView } from '~/components/terminal/TerminalView'
+import { focusedTerminalId, TerminalView } from '~/components/terminal/TerminalView'
 import { usePreferences } from '~/context/PreferencesContext'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
+import { TERMINAL_KEY_BAR_HIDE_SELECTOR, TERMINAL_KEY_BAR_SELECTOR } from '~/lib/terminalKeyBar'
 import * as styles from './QuakeTerminalPanel.css'
 
 export interface QuakeTerminalPanelProps {
@@ -99,11 +100,33 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
       // cancels the request even if the element it hits already has focus.
       const document = el.ownerDocument
       const isInTerminal = (target: EventTarget | null) => target instanceof Node && terminalBody?.contains(target) === true
+      const isInKeyBarAction = (target: EventTarget | null) => {
+        if (!(target instanceof Node))
+          return false
+        const targetEl = target instanceof Element
+          ? target
+          : target.parentElement
+        if (
+          targetEl?.closest(TERMINAL_KEY_BAR_SELECTOR) == null
+          || targetEl.closest(TERMINAL_KEY_BAR_HIDE_SELECTOR) != null
+        ) {
+          return false
+        }
+        const focused = focusedTerminalId()
+        const quakeTerminalId = entry()?.terminalId
+        return focused === undefined || focused === quakeTerminalId
+      }
       const onPointerDown = (event: PointerEvent) => {
-        setFocusRequested(isInTerminal(event.target))
+        if (isInTerminal(event.target)) {
+          setFocusRequested(true)
+          return
+        }
+        if (isInKeyBarAction(event.target))
+          return
+        setFocusRequested(false)
       }
       const onFocusIn = (event: FocusEvent) => {
-        if (!isInTerminal(event.target))
+        if (!isInTerminal(event.target) && !isInKeyBarAction(event.target))
           setFocusRequested(false)
       }
       document.addEventListener('pointerdown', onPointerDown, true)
@@ -138,8 +161,7 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
           ref={attachPanel}
           class={styles.quakePanel}
           data-testid="quake-panel"
-          // The hook the shell's focus restore reads: a close only pulls the
-          // caret back to the composer when focus is still inside this box.
+          // DOM marker identifying the Quake panel container.
           data-quake-panel
           data-quake-orientation={preferences.quakeOrientation()}
           data-quake-open={open()

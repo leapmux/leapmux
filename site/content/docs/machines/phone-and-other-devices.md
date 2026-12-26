@@ -59,6 +59,7 @@ LeapMux uses the phone layout when the window is narrower than 768 pixels. Most 
 - **One tile at a time:** Splits, grids, and floating windows stay on the computer. Tap the name of the current tab at the top to choose another tab of the same tile.
 - **Sidebars:** Swipe right to open the workspaces, where you find the tabs of the other tiles. Swipe left to open the files. The buttons at the top do the same.
 - **Menus:** Press and hold a tab or a row to open its menu.
+- **Terminal keys:** When the on-screen keyboard is open in a terminal, a bar above it gives you `Esc`, `Tab`, `^C`, one-shot `Ctrl` and `Alt`, arrow keys, and common shell symbols (`|`, `/`, `-`, `~`). Tapping the terminal keeps the keyboard open; tap **Hide Keyboard** at the right edge of the bar to close it.
 - **Notifications:** LeapMux sends no push notifications. Open the page to see which agents wait for you.
 
 ## Use HTTPS

@@ -54,6 +54,19 @@ export async function getTerminalRows(page: Page): Promise<number> {
 }
 
 /**
+ * Read the exact bytes forwarded through the active terminal's input gate, in order.
+ * Returns the empty string while the test hook is not registered.
+ */
+export async function getTerminalInputLog(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const read = (window as any).__getActiveTerminalInputLog
+    return typeof read === 'function'
+      ? read() as string
+      : ''
+  })
+}
+
+/**
  * Wait until the text of the active terminal contains `text`.
  * The wait ends before the deadline of the test, so a text that never shows fails here with its own message.
  */

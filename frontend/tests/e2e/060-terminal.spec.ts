@@ -7,7 +7,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { openPreferencesAs, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { activeXterm, focusActiveTerminal, getTerminalRows, getTerminalText, terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { activeXterm, focusActiveTerminal, getTerminalInputLog, getTerminalRows, getTerminalText, terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppAs, openPreferencesDialog, openTerminalLauncher, openTerminalViaUI, openWorkspace, setInitialBrowserPref, setWorkingDir, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
 import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 
@@ -792,7 +792,7 @@ test.describe('Terminal', () => {
     // The shell runs this command only when no reply precedes it on the line.
     await typeInTerminal(page, 'echo AFTER_""SWITCH')
     await waitForTerminalText(page, 'AFTER_SWITCH')
-    const sent = await page.evaluate(() => (window as any).__getActiveTerminalInputLog() as string)
+    const sent = await getTerminalInputLog(page)
     expect(sent).not.toContain('rgb:')
     expect(sent).not.toMatch(/\d+;\d+R/)
     expect(await getTerminalText(page)).not.toContain('rgb:')
@@ -819,7 +819,7 @@ test.describe('Terminal', () => {
     await expect(inverse).toHaveCSS('color', `rgb(${channels.map(channel => Number.parseInt(channel, 16)).join(', ')})`)
 
     await typeInTerminal(page, String.raw`printf '\033]11;?\033\\'`)
-    await expect.poll(() => page.evaluate(() => (window as any).__getActiveTerminalInputLog() as string))
+    await expect.poll(() => getTerminalInputLog(page))
       .toContain(`\x1B]11;rgb:${channels.map(channel => channel.repeat(2)).join('/')}\x1B\\`)
   })
 

@@ -1661,3 +1661,99 @@ describe('createTerminalInstance link handling', () => {
     }
   })
 })
+
+describe('onTerminalInput', () => {
+  it('reports fromUser metadata synchronously across user input, live automatic replies, and replay', () => {
+    let fireUserInput: (() => void) | undefined
+    let fireData: ((data: string) => void) | undefined
+    const instance = {
+      replaying: false,
+      terminal: {
+        onUserInput: (cb: () => void) => {
+          fireUserInput = cb
+        },
+        onData: (cb: (data: string) => void) => {
+          fireData = cb
+        },
+      },
+    } as never
+
+    const received: Array<{ data: string, fromUser: boolean }> = []
+    onTerminalInput(instance, (data, meta) => {
+      received.push({ data, fromUser: meta.fromUser })
+    })
+
+    // User input sets fromUser: true, and the next live automatic reply resets it synchronously to false.
+    fireUserInput!()
+    fireData!('a')
+    fireData!('\x1B[1;1R')
+
+    // During replay, user input still delivers with fromUser: true while automatic replies are dropped.
+    ;(instance as { replaying: boolean }).replaying = true
+    fireUserInput!()
+    fireData!('b')
+    fireData!('\x1B[?1;2c')
+
+    expect(received).toEqual([
+      { data: 'a', fromUser: true },
+      { data: '\x1B[1;1R', fromUser: false },
+      { data: 'b', fromUser: true },
+    ])
+  })
+
+  it('marks pointer- and scroll-driven xterm emissions as fromUser: false without dropping them during replay', async () => {
+    let fireUserInput: (() => void) | undefined
+    let fireData: ((data: string) => void) | undefined
+    const element = document.createElement('div')
+    const instance = {
+      replaying: false,
+      terminal: {
+        element,
+        onUserInput: (cb: () => void) => {
+          fireUserInput = cb
+        },
+        onData: (cb: (data: string) => void) => {
+          fireData = cb
+        },
+      },
+    } as never
+
+    const received: Array<{ data: string, fromUser: boolean }> = []
+    onTerminalInput(instance, (data, meta) => {
+      received.push({ data, fromUser: meta.fromUser })
+    })
+
+    // Touch-scroll in alt-screen triggers xterm onUserInput + onData during touchmove.
+    element.dispatchEvent(new Event('touchmove', { bubbles: true }))
+    fireUserInput!()
+    fireData!('\x1B[B')
+
+    // Wheel-as-keys and mouse reports during replay still pass through, marked non-keyboard.
+    ;(instance as { replaying: boolean }).replaying = true
+    element.dispatchEvent(new Event('wheel', { bubbles: true }))
+    fireUserInput!()
+    fireData!('\x1B[A')
+
+    await Promise.resolve()
+
+    // Subsequent keyboard input after pointer/scroll microtask clears is marked fromUser: true.
+    fireUserInput!()
+    fireData!('c')
+
+    // Mouse events also mark emissions non-keyboard, and a synchronous keydown clears the flag immediately.
+    element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    fireUserInput!()
+    fireData!('\x1B[<0;5;8M')
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true }))
+    fireUserInput!()
+    fireData!('d')
+
+    expect(received).toEqual([
+      { data: '\x1B[B', fromUser: false },
+      { data: '\x1B[A', fromUser: false },
+      { data: 'c', fromUser: true },
+      { data: '\x1B[<0;5;8M', fromUser: false },
+      { data: 'd', fromUser: true },
+    ])
+  })
+})

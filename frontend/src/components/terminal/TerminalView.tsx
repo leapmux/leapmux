@@ -17,6 +17,7 @@ import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib
 import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
 import { matchDomCellBackground } from '~/lib/terminalCellBackground'
 import { attachTerminalIme } from '~/lib/terminalIme'
+import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR, terminalKeyBarStore } from '~/lib/terminalKeyBar'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
@@ -161,11 +162,15 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
   // `delete`, not `= undefined`: the field is optional without `undefined`,
   // so omitting the key is the spelling for "no IME layer".
   delete instance.ime
+  if (instance.terminal.textarea && document.activeElement === instance.terminal.textarea)
+    instance.terminal.textarea.blur()
   instance.dispose()
   instances.delete(id)
   screenApplied.delete(id)
   syncedPresenceEpoch.delete(id)
   forgetTerminalInput(id)
+  terminalKeyBarStore.clearForTerminal(id)
+  notifyTerminalDeactivated(id)
 }
 
 export function getTerminalInstance(id: string): TerminalInstance | undefined {
@@ -182,8 +187,35 @@ export function getTerminalInstance(id: string): TerminalInstance | undefined {
  * layer's `terminalFocused` context is true whenever it holds focus.
  */
 export function focusedTerminalId(): string | undefined {
-  const el = document.activeElement?.closest<HTMLElement>('[data-terminal-id]')
-  return el?.dataset.terminalId || undefined
+  const el = document.activeElement?.closest<HTMLElement>(TERMINAL_HOST_SELECTOR)
+  if (!isInteractiveTerminalWrapper(el))
+    return undefined
+  return el.dataset.terminalId || undefined
+}
+
+/** Whether a mounted terminal instance is currently interactive on screen. */
+export function isTerminalInteractive(id: string): boolean {
+  const wrapper = instances.get(id)?.terminal.element?.closest<HTMLElement>(TERMINAL_HOST_SELECTOR)
+  return isInteractiveTerminalWrapper(wrapper)
+}
+
+/** Whether a mounted terminal currently has DECCKM application cursor keys enabled. */
+export function isTerminalApplicationCursorKeysMode(id: string): boolean {
+  return Boolean(instances.get(id)?.terminal.modes?.applicationCursorKeysMode)
+}
+
+/** Move DOM focus back to a mounted terminal's helper textarea if not already focused. */
+export function focusTerminalInstance(id: string): void {
+  const inst = instances.get(id)
+  if (inst?.terminal.textarea && document.activeElement !== inst.terminal.textarea)
+    inst.terminal.focus()
+}
+
+/** Blur a mounted terminal's helper textarea when it currently holds DOM focus. */
+export function blurTerminalInstance(id: string): void {
+  const textarea = instances.get(id)?.terminal.textarea
+  if (textarea && document.activeElement === textarea)
+    textarea.blur()
 }
 
 /**
@@ -191,7 +223,7 @@ export function focusedTerminalId(): string | undefined {
  *
  * The same `sendInput` an `onData` keystroke takes, so a synthesized control
  * sequence goes through the identical gate, input log and RPC. A terminal that
- * that is not mounted is silently skipped -- the caller resolved the id from
+ * is not mounted is silently skipped -- the caller resolved the id from
  * the focused element, so a missing instance means a dispose in between.
  */
 export function writeToTerminalInstance(id: string, data: string): void {
@@ -249,6 +281,20 @@ export function addTerminalInstanceReadyListener(cb: TerminalInstanceReadyListen
 
 function notifyTerminalInstanceReady(id: string): void {
   for (const cb of terminalInstanceReadyListeners)
+    cb(id)
+}
+
+/** Called when a terminal hides off screen or disposes — used to reconcile focus-dependent chrome. */
+type TerminalDeactivatedListener = (id: string) => void
+const terminalDeactivatedListeners = new Set<TerminalDeactivatedListener>()
+
+export function addTerminalDeactivatedListener(cb: TerminalDeactivatedListener): () => void {
+  terminalDeactivatedListeners.add(cb)
+  return () => terminalDeactivatedListeners.delete(cb)
+}
+
+function notifyTerminalDeactivated(id: string): void {
+  for (const cb of terminalDeactivatedListeners)
     cb(id)
 }
 
@@ -446,9 +492,11 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
         onInput(id, data)
       }
       const emit = (data: string) => send(utf8Encoder.encode(data))
+      const emitUserText = (data: string) => emit(terminalKeyBarStore.consume(id, data))
 
       // Programmatic writes (keyboard shortcuts via writeToFocusedTerminal,
-      // the e2e input hook) take the same path as keystrokes.
+      // the e2e input hook, and mobile key-bar buttons) take the same path as
+      // keystrokes without re-applying one-shot key-bar modifiers.
       inst.sendInput = send
 
       // Attached on every platform: the IME rules, clipboard/OS shortcut
@@ -459,7 +507,12 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       inst.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) =>
         shouldTerminalHandleKeyEvent(e, inst, isMac()))
 
-      onTerminalInput(inst, emit)
+      onTerminalInput(inst, (data, meta) => {
+        if (meta.fromUser)
+          emitUserText(data)
+        else
+          emit(data)
+      })
 
       // Take over composed input, which xterm mishandles badly enough that CJK
       // is unusable on WebKit (see ~/lib/terminalIme). Attached after open()
@@ -470,7 +523,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // throw here would escape onMount to the route-level error boundary and
       // blank every tile, so keep the failure to the composition path and log.
       try {
-        inst.ime = attachTerminalIme(inst.terminal, emit)
+        inst.ime = attachTerminalIme(inst.terminal, emitUserText)
       }
       catch (err) {
         log.error('IME layer failed to attach; composed input is disabled', { id, err })
@@ -559,6 +612,17 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   // update can replace that tab without changing which terminal should focus.
   const onScreen = createMemo(() => props.active && props.visible)
   const tileFocused = createMemo(() => props.tileFocused)
+
+  createEffect(on(onScreen, (visible, prevVisible) => {
+    if (prevVisible !== true || visible)
+      return
+    const instance = instances.get(props.terminalId)
+    if (instance?.terminal.textarea && ref?.ownerDocument.activeElement === instance.terminal.textarea)
+      instance.terminal.textarea.blur()
+    terminalKeyBarStore.clearForTerminal(props.terminalId)
+    notifyTerminalDeactivated(props.terminalId)
+  }))
+
   createEffect(on([onScreen, tileFocused], ([visible]) => {
     if (!visible)
       return
@@ -664,7 +728,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
         [styles.terminalWrapperHidden]: !props.active,
       }}
       data-terminal-id={props.terminalId}
-      data-active={props.active ? 'true' : 'false'}
+      data-active={onScreen() ? 'true' : 'false'}
     >
       <div ref={ref} class={styles.xtermHost} />
       <Show when={!props.contentReady}>

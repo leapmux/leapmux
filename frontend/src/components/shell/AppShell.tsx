@@ -48,6 +48,7 @@ import { dismissNotificationToast, showInfoToast, showNotificationToast, showSti
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
+import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
@@ -582,8 +583,9 @@ export const AppShell: Component = () => {
   // fine-pointer device, which has no keyboard to take screen space.
   const softKeyboardUp = useVisualViewportInset()
   // One recognizer for every surface: a short still tap outside an editor
-  // puts the on-screen keyboard away. `dismissSoftKeyboard` is a no-op when
-  // no keyboard is covering the screen.
+  // puts the on-screen keyboard away, while taps on terminal content keep or
+  // raise it. `dismissSoftKeyboard` is a no-op when no keyboard is covering
+  // the screen.
   onCleanup(attachDismissSoftKeyboardOnTap())
 
   // Mobile layout state. The overlay state is the ONE owner of "which
@@ -3576,6 +3578,9 @@ export const AppShell: Component = () => {
                 </Show>
               </ContextSelectionComposer.Provider>
             </div>
+            <Show when={softKeyboardUp() && (!isMobileLayout() || mobileOverlay() === 'none')}>
+              <TerminalKeyBar visible />
+            </Show>
             <RecoveredDrafts drafts={drafts} />
           </TabDragProvider>
         </SectionDragProvider>

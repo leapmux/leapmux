@@ -3,7 +3,7 @@ title: "Usar un teléfono u otro equipo"
 description: "Abra el LeapMux que se ejecuta en su equipo desde un teléfono, una tableta o un segundo equipo, a través de su red doméstica o de una VPN privada."
 type: docs
 weight: 6
-source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
+source_blob: 9352ad9186fb7ea578a2d6d05a33d5ada2138726
 ---
 
 Abra el LeapMux que se ejecuta en su equipo desde un teléfono, una tableta o un segundo equipo. Verá los mismos espacios de trabajo y podrá responder a un agente desde allí.
@@ -56,6 +56,7 @@ LeapMux usa la disposición para teléfonos cuando la ventana tiene menos de 768
 - **Un solo tile a la vez:** Las divisiones, las cuadrículas y las ventanas flotantes permanecen en el equipo. Toque el nombre de la pestaña actual en la parte superior para elegir otra pestaña del mismo tile.
 - **Barras laterales:** Deslice el dedo hacia la derecha para abrir los espacios de trabajo, donde encontrará las pestañas de los demás tiles. Deslícelo hacia la izquierda para abrir los archivos. Los botones de la parte superior hacen lo mismo.
 - **Menús:** Mantenga presionada una pestaña o una fila para abrir su menú.
+- **Teclas de la terminal:** Cuando el teclado en pantalla está abierto en una terminal, una barra situada encima de él ofrece `Esc`, `Tab`, `^C`, las teclas de flecha y los símbolos habituales del shell (`|`, `/`, `-`, `~`), además de `Ctrl` y `Alt`, que se aplican solo a la tecla siguiente. Al tocar la terminal, el teclado permanece abierto. Para cerrarlo, toque **Hide Keyboard** en el extremo derecho de la barra.
 - **Notificaciones:** LeapMux no envía notificaciones push. Abra la página para ver qué agentes esperan su respuesta.
 
 ## Usar HTTPS {#use-https}

@@ -6,6 +6,7 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { motion } from '~/styles/tokens'
 import { inputOrEditableHosts, popoverHost } from '~/test-support/embeddedUi'
 import { pointerEvent } from '~/test-support/pointer'
+import { createMockXtermDom } from '~/test-support/xtermDom'
 import { attachDismissSoftKeyboardOnTap } from './dismissSoftKeyboardOnTap'
 import { setSoftKeyboardVisible } from './softKeyboard'
 
@@ -48,21 +49,11 @@ function attachTerminal(opts: { active?: boolean, readOnly?: boolean, disabled?:
   wrapper.dataset.active = opts.active === false
     ? 'false'
     : 'true'
-  const xterm = document.createElement('div')
-  xterm.className = 'xterm'
-  const screen = document.createElement('div')
-  screen.className = 'xterm-screen'
-  const helpers = document.createElement('div')
-  helpers.className = 'xterm-helpers'
-  const textarea = document.createElement('textarea')
-  textarea.className = 'xterm-helper-textarea'
+  const { element: xterm, screen, textarea } = createMockXtermDom()
   if (opts.readOnly)
     textarea.readOnly = true
   if (opts.disabled)
     textarea.disabled = true
-  helpers.appendChild(textarea)
-  screen.appendChild(helpers)
-  xterm.appendChild(screen)
   wrapper.appendChild(xterm)
   return { wrapper, screen, textarea }
 }
@@ -239,10 +230,10 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     expect(document.activeElement).toBe(editor)
   })
 
-  // xterm focuses its helper from a compatibility `mousedown` that, on
-  // touch, arrives after our `pointerup` dismiss. Swallow that focus so a
-  // tap on the terminal hides the keyboard instead of hiding it and
-  // showing it again.
+  // A surface can focus an editor from a compatibility `mousedown` or `click`
+  // that, on touch, arrives after our `pointerup` dismiss. Swallow that focus
+  // so a dismiss tap hides the keyboard instead of hiding it and showing it
+  // again.
   it('releases an editor that the same tap focuses after the dismiss', () => {
     const editor = focusedEditor()
     const surface = attach(document.createElement('div'))
@@ -362,8 +353,9 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     expect(document.activeElement).toBe(editor)
   })
 
-  it('toggles terminal soft keyboard focus on repeated touch taps on terminal content', () => {
+  it('keeps terminal focus on repeated touch taps while the keyboard is up and focuses when down', () => {
     const { screen, textarea } = attachTerminal()
+    const otherEditor = attach(document.createElement('textarea'))
     stop = attachDismissSoftKeyboardOnTap()
 
     // Starts with keyboard down: first tap focuses the terminal helper.
@@ -371,17 +363,19 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     tap(screen)
     expect(document.activeElement).toBe(textarea)
 
-    // Keyboard is now up: second tap blurs it and swallows follow-up mousedown focus.
+    // Keyboard is now up: tapping terminal content keeps the helper focused
+    // without blurring or arming focus swallowing.
     setSoftKeyboardVisible(true)
+    const events: string[] = []
+    textarea.addEventListener('blur', () => events.push('blur'))
+    textarea.addEventListener('focus', () => events.push('focus'))
     tap(screen)
-    expect(document.activeElement).not.toBe(textarea)
-    textarea.focus()
-    expect(document.activeElement).not.toBe(textarea)
-
-    // Keyboard is down again: third tap focuses the terminal helper again.
-    setSoftKeyboardVisible(false)
-    tap(screen)
+    expect(events).toEqual([])
     expect(document.activeElement).toBe(textarea)
+
+    // Focus swallowing was not armed by the terminal tap.
+    otherEditor.focus()
+    expect(document.activeElement).toBe(otherEditor)
   })
 
   it('re-triggers focus on touch tap when the terminal textarea stayed focused after OS keyboard dismissal', () => {
@@ -400,32 +394,81 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     expect(document.activeElement).toBe(textarea)
   })
 
-  it('toggles when the tap lands directly on xterm helper textarea over the cursor cell', () => {
+  it('keeps focus when tapping directly on xterm helper textarea while keyboard is up and raises it when down', () => {
     const { textarea } = attachTerminal()
     stop = attachDismissSoftKeyboardOnTap()
 
     setSoftKeyboardVisible(true)
     textarea.focus()
     tap(textarea)
-    expect(document.activeElement).not.toBe(textarea)
+    expect(document.activeElement).toBe(textarea)
 
+    textarea.blur()
     setSoftKeyboardVisible(false)
     tap(textarea)
     expect(document.activeElement).toBe(textarea)
   })
 
-  it('brings focus back on a quick second tap while the keyboard viewport is still recovering from blur', () => {
-    const { screen, textarea } = attachTerminal()
-    stop = attachDismissSoftKeyboardOnTap()
+  it('keeps terminal focus when tapping non-button chrome inside the terminal key bar', () => {
+    const { textarea } = attachTerminal()
+    const keyBar = attach(document.createElement('div'))
+    keyBar.setAttribute('data-terminal-key-bar', '')
+    const strip = document.createElement('div')
+    const trailing = document.createElement('div')
+    keyBar.append(strip, trailing)
+    const otherEditor = attach(document.createElement('textarea'))
 
     setSoftKeyboardVisible(true)
     textarea.focus()
+    stop = attachDismissSoftKeyboardOnTap()
+
+    for (const target of [keyBar, strip, trailing]) {
+      tap(target)
+      expect(document.activeElement).toBe(textarea)
+    }
+
+    // Confirm focus swallowing was never armed.
+    otherEditor.focus()
+    expect(document.activeElement).toBe(otherEditor)
+  })
+
+  it('moves focus to a tapped terminal while the keyboard is up and another editor held focus', () => {
+    const chatInput = focusedEditor()
+    const { screen, textarea } = attachTerminal()
+    stop = attachDismissSoftKeyboardOnTap()
+
     tap(screen)
+
+    expect(document.activeElement).toBe(textarea)
+    expect(document.activeElement).not.toBe(chatInput)
+  })
+
+  it('still dismisses a focused terminal when tapping a non-terminal surface while the keyboard is up', () => {
+    const { textarea } = attachTerminal()
+    const surface = attach(document.createElement('div'))
+    setSoftKeyboardVisible(true)
+    textarea.focus()
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(surface)
     expect(document.activeElement).not.toBe(textarea)
 
-    // Viewport has not recovered yet (`isSoftKeyboardVisible()` is still true),
-    // but no editor holds focus on pointerdown — treat the tap as showing again.
-    tap(screen)
+    // Follow-up focus synthesized on the same tap is swallowed.
+    textarea.focus()
+    expect(document.activeElement).not.toBe(textarea)
+  })
+
+  it('does not intercept mouse clicks on terminal content when the soft keyboard is up or down', () => {
+    const { screen, textarea } = attachTerminal()
+    stop = attachDismissSoftKeyboardOnTap()
+
+    setSoftKeyboardVisible(false)
+    tap(screen, { pointerType: 'mouse' })
+    expect(document.activeElement).not.toBe(textarea)
+
+    setSoftKeyboardVisible(true)
+    textarea.focus()
+    tap(screen, { pointerType: 'mouse' })
     expect(document.activeElement).toBe(textarea)
   })
 
@@ -479,16 +522,6 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     expect(document.activeElement).not.toBe(textarea)
   })
 
-  it('does not intercept mouse clicks on terminal content when the soft keyboard is down', () => {
-    const { screen, textarea } = attachTerminal()
-    setSoftKeyboardVisible(false)
-    stop = attachDismissSoftKeyboardOnTap()
-
-    tap(screen, { pointerType: 'mouse' })
-
-    expect(document.activeElement).not.toBe(textarea)
-  })
-
   it('does not focus an inactive, disabled, or read-only terminal on touch tap', () => {
     setSoftKeyboardVisible(false)
     stop = attachDismissSoftKeyboardOnTap()
@@ -504,7 +537,7 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     }
   })
 
-  it('does not toggle when a touch tap lands on a control inside a terminal wrapper', () => {
+  it('does not focus the terminal when a touch tap lands on a control inside a terminal wrapper', () => {
     const { wrapper, textarea } = attachTerminal()
     const button = document.createElement('button')
     wrapper.appendChild(button)
@@ -529,6 +562,69 @@ describe('attachDismissSoftKeyboardOnTap', () => {
 
     tap(text)
 
+    expect(document.activeElement).toBe(textarea)
+  })
+
+  it('brings focus back to a tapped terminal while the keyboard viewport is still recovering from blur', () => {
+    const { screen, textarea } = attachTerminal()
+    setSoftKeyboardVisible(true)
+    expect(document.activeElement).toBe(document.body)
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen)
+
+    expect(document.activeElement).toBe(textarea)
+  })
+
+  it('moves focus to a tapped terminal on stylus (pen) taps while another editor holds focus', () => {
+    const chatInput = focusedEditor()
+    const { screen, textarea } = attachTerminal()
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen, { pointerType: 'pen' })
+
+    expect(document.activeElement).toBe(textarea)
+    expect(document.activeElement).not.toBe(chatInput)
+  })
+
+  it('ignores an inert terminal wrapper on touch tap and still dismisses another focused editor', () => {
+    const chatInput = focusedEditor()
+    const { wrapper, screen, textarea } = attachTerminal()
+    wrapper.setAttribute('inert', '')
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen)
+
+    expect(document.activeElement).not.toBe(textarea)
+    expect(document.activeElement).not.toBe(chatInput)
+  })
+
+  it('skips composedPath traversal on desktop mouse clicks when no soft keyboard is visible', () => {
+    const surface = attach(document.createElement('div'))
+    setSoftKeyboardVisible(false)
+    stop = attachDismissSoftKeyboardOnTap()
+
+    const down = pointerEvent('pointerdown', { pointerType: 'mouse' })
+    const up = pointerEvent('pointerup', { pointerType: 'mouse' })
+    const composedPathSpy = vi.spyOn(up, 'composedPath')
+    surface.dispatchEvent(down)
+    surface.dispatchEvent(up)
+
+    expect(composedPathSpy).not.toHaveBeenCalled()
+  })
+
+  it('keeps focus without blur-refocus when tapping a terminal that already holds focus with the keyboard up', () => {
+    const { screen, textarea } = attachTerminal()
+    setSoftKeyboardVisible(true)
+    textarea.focus()
+    const blurSpy = vi.spyOn(textarea, 'blur')
+    const focusSpy = vi.spyOn(textarea, 'focus')
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen)
+
+    expect(blurSpy).not.toHaveBeenCalled()
+    expect(focusSpy).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(textarea)
   })
 })

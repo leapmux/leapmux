@@ -1,10 +1,11 @@
 import type { Page } from '@playwright/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { activeXterm, clickTerminalText, getTerminalRows, terminalXterm, waitForTerminalReady, waitForTerminalText } from './terminal'
+import { activeXterm, clickTerminalText, getTerminalInputLog, getTerminalRows, terminalXterm, waitForTerminalReady, waitForTerminalText } from './terminal'
 import { startTestDeadline, WAIT_REPORT_MARGIN_MS } from './testDeadline'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  Reflect.deleteProperty(window, '__getActiveTerminalInputLog')
   Reflect.deleteProperty(window, '__getActiveTerminalRows')
   Reflect.deleteProperty(window, '__getActiveTerminalText')
   Reflect.deleteProperty(window, '__activeTerminalPointAt')
@@ -60,6 +61,17 @@ describe('getTerminalRows', () => {
 
   it('reads 0 before xterm registers the hook', async () => {
     await expect(getTerminalRows(page)).resolves.toBe(0)
+  })
+})
+
+describe('getTerminalInputLog', () => {
+  it('reads the recorded input bytes from the hook of the active terminal', async () => {
+    Reflect.set(window, '__getActiveTerminalInputLog', () => 'ls\r')
+    await expect(getTerminalInputLog(page)).resolves.toBe('ls\r')
+  })
+
+  it('returns an empty string before xterm registers the hook', async () => {
+    await expect(getTerminalInputLog(page)).resolves.toBe('')
   })
 })
 
