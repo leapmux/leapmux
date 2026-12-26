@@ -650,6 +650,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [@milkdown/plugin-listener 7.25.0 (MIT)](#milkdownplugin-listener-7250-mit)
 - [@milkdown/preset-gfm 7.25.0 (MIT)](#milkdownpreset-gfm-7250-mit)
 - [@milkdown/prose 7.25.0 (MIT)](#milkdownprose-7250-mit)
+- [@milkdown/transformer 7.25.0 (MIT)](#milkdowntransformer-7250-mit)
 - [@milkdown/utils 7.25.0 (MIT)](#milkdownutils-7250-mit)
 - [@noble/ciphers 2.5.0 (MIT)](#nobleciphers-250-mit)
 - [@noble/curves 2.5.0 (MIT)](#noblecurves-250-mit)
@@ -92810,6 +92811,32 @@ SOFTWARE.
 ```
 
 ### @milkdown/prose 7.25.0 (MIT)
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2020-present Mirone
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### @milkdown/transformer 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
