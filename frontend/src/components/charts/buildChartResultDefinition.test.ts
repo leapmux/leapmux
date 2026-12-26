@@ -684,4 +684,92 @@ describe('buildChartResultDefinition', () => {
     })
     expect(signedSvg).toContain('chart-zero-baseline')
   })
+
+  it('plots scatter and bubble series carrying plain numeric values as categorical dots', () => {
+    const scatterSpec: ChartResult = {
+      shape: 'scatter',
+      labels: ['Jan', 'Feb'],
+      series: [{ label: 'Samples', values: [17, 29] }],
+    }
+    const scatterDef = buildChartResultDefinition(scatterSpec, { interactive: true })
+    const scatterScene = createChartScene(scatterDef, { width: 560, height: 315 })
+    expect(scatterScene.points).toHaveLength(2)
+    const scatterSvg = renderChartResultSvg(scatterSpec)
+    assertCleanSvg(scatterSvg)
+    expect(scatterSvg.match(/<circle\b/g)).toHaveLength(2)
+    expect(scatterSvg).toContain('Jan')
+    expect(scatterSvg).toContain('Feb')
+
+    // Bubble values draw translucent dots and mix cleanly with categorical bars
+    const mixedSpec: ChartResult = {
+      shape: 'bar',
+      labels: ['Q1', 'Q2'],
+      series: [
+        { label: 'Bars', shape: 'bar', values: [10, 20] },
+        { label: 'Bubbles', shape: 'bubble', values: [15, 25] },
+      ],
+    }
+    const mixedSvg = renderChartResultSvg(mixedSpec)
+    assertCleanSvg(mixedSvg)
+    expect(mixedSvg.match(/<circle\b/g)).toHaveLength(2)
+    expect(mixedSvg).toContain('fill-opacity="0.55"')
+  })
+
+  it('enforces a 1px minimum bar height floor for tiny non-zero bars while keeping zero bars at 0px', () => {
+    const findBarRects = (source: ChartResult) => {
+      const scene = createChartScene(
+        buildChartResultDefinition(source, { interactive: true }),
+        { width: 560, height: 315 },
+      )
+      const rects: Array<{ y: number, height: number, yValue: number, pointY: number }> = []
+      const walk = (nodes: typeof scene.nodes) => {
+        for (const node of nodes) {
+          if (node.kind === 'group') {
+            walk(node.children)
+          }
+          else if (node.kind === 'rect' && node.interaction?.point) {
+            rects.push({
+              y: node.y,
+              height: node.height,
+              yValue: Number(node.interaction.point.yValue),
+              pointY: node.interaction.point.y,
+            })
+          }
+        }
+      }
+      walk(scene.nodes)
+      return { scene, rects }
+    }
+
+    // Tiny positive bar [1, 100_000] renders >= 1px tall, extending upward from baseline.
+    const pos = findBarRects({
+      shape: 'bar',
+      labels: ['Tiny', 'Huge'],
+      series: [{ label: 'S', values: [1, 100_000] }],
+    })
+    const tinyPos = pos.rects.find(r => r.yValue === 1)!
+    expect(tinyPos.height).toBeGreaterThanOrEqual(1)
+    expect(tinyPos.pointY).toBeCloseTo(tinyPos.y, 4)
+
+    // Tiny negative bar [-1, 100_000] renders >= 1px tall, extending downward from zero baseline.
+    const neg = findBarRects({
+      shape: 'bar',
+      labels: ['TinyNeg', 'Huge'],
+      series: [{ label: 'S', values: [-1, 100_000] }],
+    })
+    const tinyNeg = neg.rects.find(r => r.yValue === -1)!
+    const hugePos = neg.rects.find(r => r.yValue === 100_000)!
+    const zeroY = hugePos.y + hugePos.height
+    expect(tinyNeg.height).toBeGreaterThanOrEqual(1)
+    expect(tinyNeg.y).toBeCloseTo(zeroY, 4)
+    expect(tinyNeg.pointY).toBeCloseTo(tinyNeg.y + tinyNeg.height, 4)
+
+    // Zero bars remain 0px so zero stays visually distinct from non-zero bars.
+    const flatZero = findBarRects({
+      shape: 'bar',
+      labels: ['A', 'B'],
+      series: [{ label: 'S', values: [0, 0] }],
+    })
+    expect(flatZero.rects.every(r => r.height === 0)).toBe(true)
+  })
 })

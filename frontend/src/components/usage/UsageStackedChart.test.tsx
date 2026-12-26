@@ -346,4 +346,40 @@ describe('UsageStackedChart', () => {
       .map(el => el.textContent)
     expect(new Set(tinyYLabels).size).toBe(tinyYLabels.length)
   })
+
+  it('enforces a 1px minimum height floor for tiny positive stacked segments without shifting the column top or inflating empty buckets', () => {
+    const matchMedia = stubMatchMedia(query => query === '(prefers-reduced-motion: reduce)')
+    try {
+      const tinyReasoningDay: MergedTimeSeriesBucket = {
+        ...bucket(1, 50_000_000, 10_000_000, 120_000_000n),
+        tokens: tokens(50_000_000, 10_000_000, { reasoning: 500 }),
+        totalTokens: 60_000_500n,
+      }
+      const emptyDay = bucket(2, 0, 0, null)
+      const { getByTestId } = render(() => (
+        <UsageStackedChart
+          timeSeries={[tinyReasoningDay, emptyDay]}
+          totals={tokens(50_000_000, 10_000_000, { reasoning: 500 })}
+          metric="tokens"
+          granularity="day"
+        />
+      ))
+
+      const svg = getByTestId('usage-chart-svg')
+      const inputBounds = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-01:uncachedInput"]')!)
+      const reasoningBounds = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-01:reasoning"]')!)
+      const cacheReadBounds = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-01:cacheRead"]')!)
+      const emptyBounds = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-02:__empty"]')!)
+
+      // 500 reasoning tokens on a 60M scale must remain visible (>= 1px), flush between input and cache read.
+      expect(reasoningBounds.height).toBeGreaterThanOrEqual(0.99)
+      expect(reasoningBounds.bottom).toBeCloseTo(inputBounds.top, 1)
+      expect(cacheReadBounds.bottom).toBeCloseTo(reasoningBounds.top, 1)
+      // Empty zero-token anchor stays 0px tall.
+      expect(emptyBounds.height).toBe(0)
+    }
+    finally {
+      matchMedia.restore()
+    }
+  })
 })

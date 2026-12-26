@@ -44,6 +44,7 @@ import {
   seriesValues,
 } from '~/components/chat/model/chartResult'
 import { chartSeriesColor } from '~/styles/chartPalette'
+import { withMinBarHeight } from './barMinHeight'
 import { formatChartTooltipNumber, formatCompactAxisNumber } from './chartFormatters'
 import { WARM_PRECISION_CHART_THEME } from './chartThemeTokens'
 
@@ -611,10 +612,8 @@ function buildCartesianDefinition(
     const shape = chartShapeOf(source, series)
     const vals = seriesValues(series)
     const pts = seriesPoints(series)
-    const isCoordinateSeries = shape === 'scatter' || shape === 'bubble'
-      ? pts.length > 0
-      : pts.length > 0 && vals.length === 0
-    const isCategoricalSeries = (shape === 'bar' || shape === 'line' || shape === 'area') && !isCoordinateSeries && vals.length > 0
+    const isCoordinateSeries = pts.length > 0
+    const isCategoricalSeries = !isCoordinateSeries && vals.length > 0
     return {
       series,
       index,
@@ -629,6 +628,7 @@ function buildCartesianDefinition(
 
   let maxValuesLen = 0
   let hasCategoricalBar = false
+  let hasCategoricalLineOrArea = false
   let hasCategorical = false
   let hasCoordinate = false
 
@@ -637,6 +637,8 @@ function buildCartesianDefinition(
       hasCategorical = true
       if (item.shape === 'bar')
         hasCategoricalBar = true
+      else if (item.shape === 'line' || item.shape === 'area')
+        hasCategoricalLineOrArea = true
       const len = seriesValues(item.series).length
       if (len > maxValuesLen)
         maxValuesLen = len
@@ -665,7 +667,7 @@ function buildCartesianDefinition(
   const categoryKeys = Array.from({ length: categoryCount }, (_, i) => String(i))
 
   // Add crosshair behind marks for pure line/area interactive charts
-  if (options.interactive && hasCategorical && !hasCategoricalBar && !hasCoordinate) {
+  if (options.interactive && hasCategoricalLineOrArea && !hasCategoricalBar && !hasCoordinate) {
     marks.push(
       crosshair({
         x: { stroke: 'var(--border)', strokeDasharray: '3 3' },
@@ -702,17 +704,20 @@ function buildCartesianDefinition(
   }
   if (barRows.length > 0) {
     marks.push(
-      barY(barRows, {
-        id: 'chart-bars',
-        x: 'categoryKey',
-        y: 'plotValue',
-        z: 'seriesKey',
-        color: 'seriesKey',
-        key: 'id',
-        fill: row => row.color,
-        layout: group({ padding: 0.14 }),
-        radius: { end: 2 },
-      }),
+      withMinBarHeight(
+        barY(barRows, {
+          id: 'chart-bars',
+          x: 'categoryKey',
+          y: 'plotValue',
+          z: 'seriesKey',
+          color: 'seriesKey',
+          key: 'id',
+          fill: row => row.color,
+          layout: group({ padding: 0.14 }),
+          radius: { end: 2 },
+        }),
+        { minHeight: 1, stacked: false },
+      ),
     )
   }
 
@@ -758,6 +763,32 @@ function buildCartesianDefinition(
         )
       }
     }
+    else if (item.isCategoricalSeries && (item.shape === 'scatter' || item.shape === 'bubble')) {
+      const rows = buildCategoryRows({
+        series: item.series,
+        seriesIndex: item.index,
+        seriesKey: item.seriesKey,
+        seriesName: item.seriesName,
+        color: item.color,
+        scaleFactor: yScaleFactor,
+        fallbackPlotValue: 0,
+      })
+      if (rows.length > 0) {
+        marks.push(
+          dot(rows, {
+            id: `chart-dot-${item.index}`,
+            x: 'categoryKey',
+            y: 'plotValue',
+            z: 'seriesKey',
+            color: 'seriesKey',
+            key: 'id',
+            r: 3,
+            fill: item.color,
+            fillOpacity: item.shape === 'bubble' ? 0.55 : 1,
+          }),
+        )
+      }
+    }
     else if (item.isCoordinateSeries) {
       const isBubble = item.shape === 'bubble'
       const rows = buildCoordinateRows({
@@ -775,17 +806,20 @@ function buildCartesianDefinition(
       const xScaleOpt = isMixed ? { xScale: 'xPoint' as const } : {}
       if (item.shape === 'bar') {
         marks.push(
-          barY(rows, {
-            id: `chart-coord-bar-${item.index}`,
-            x: 'plotX',
-            y: 'plotY',
-            ...xScaleOpt,
-            z: 'seriesKey',
-            color: 'seriesKey',
-            key: 'id',
-            fill: item.color,
-            radius: { end: 2 },
-          }),
+          withMinBarHeight(
+            barY(rows, {
+              id: `chart-coord-bar-${item.index}`,
+              x: 'plotX',
+              y: 'plotY',
+              ...xScaleOpt,
+              z: 'seriesKey',
+              color: 'seriesKey',
+              key: 'id',
+              fill: item.color,
+              radius: { end: 2 },
+            }),
+            { minHeight: 1, stacked: false },
+          ),
         )
       }
       else if (item.shape === 'line' || item.shape === 'area') {

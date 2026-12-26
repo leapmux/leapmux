@@ -351,18 +351,29 @@ describe('the chart body (ChartResultBody)', () => {
 
   it('draws a chart of more values than Math.min takes arguments', () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const values = Array.from({ length: 130_000 }, (_, index) => (index === 0 ? 1 : 0))
     const source: ChartResult = {
-      shape: 'scatter',
-      labels: [],
-      series: [
-        {
-          values: Array.from({ length: 130_000 }, (_, index) => index),
-        },
-      ],
+      shape: 'pie',
+      labels: ['NonZero'],
+      series: [{ values }],
     }
     const container = render(() => <ChartResultBody source={source} />).container
     expect(container.querySelector('svg')).not.toBeNull()
     expect(container.textContent).not.toContain('carries no data')
+  })
+
+  it('draws dots for scatter series carrying plain numeric values', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const container = draw({
+      type: 'scatter',
+      data: {
+        labels: ['Jan', 'Feb'],
+        datasets: [{ label: 'Samples', data: [17, 29] }],
+      },
+    })
+    expect(container.querySelectorAll('g.ts-chart__dot circle')).toHaveLength(2)
+    expect(container.textContent).toContain('Jan')
+    expect(container.textContent).toContain('Feb')
   })
 
   it('omits empty legends, filters non-finite pie slices from legends, falls back to tables for point-only polar charts, and discloses multi-series polarArea', () => {

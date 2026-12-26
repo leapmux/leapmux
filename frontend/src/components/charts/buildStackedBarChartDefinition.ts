@@ -8,6 +8,7 @@ import { barY, stack } from '@tanstack/charts'
 import { crosshair } from '@tanstack/charts/crosshair'
 import { scaleBand } from '@tanstack/charts/scales/band'
 import { scaleLinear } from '@tanstack/charts/scales/linear'
+import { withMinBarHeight } from './barMinHeight'
 import { WARM_PRECISION_CHART_THEME } from './chartThemeTokens'
 
 export interface StackedBarRow {
@@ -83,18 +84,21 @@ export function buildStackedBarChartDefinition<TRow extends StackedBarRow = Stac
         },
         y: false,
       }),
-      barY(options.rows, {
-        id: 'stacked-bars',
-        x: row => row.categoryKey,
-        y: row => row.value,
-        z: row => row.seriesKey,
-        color: row => row.seriesKey,
-        key: row => row.id,
-        layout: stack({ order: options.seriesOrder }),
-        maxThickness: 34,
-        radius: { end: 2 },
-        fill: row => row.fill,
-      }),
+      withMinBarHeight(
+        barY(options.rows, {
+          id: 'stacked-bars',
+          x: row => row.categoryKey,
+          y: row => row.value,
+          z: row => row.seriesKey,
+          color: row => row.seriesKey,
+          key: row => row.id,
+          layout: stack({ order: options.seriesOrder }),
+          maxThickness: 34,
+          radius: { end: 2 },
+          fill: row => row.fill,
+        }),
+        { minHeight: 1, stacked: true },
+      ),
     ],
     focus: 'group-x',
     keyboard: true,
