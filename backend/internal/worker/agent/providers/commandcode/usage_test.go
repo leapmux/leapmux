@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,11 +160,16 @@ func TestCommandCodeSubagentStopRecordsChildUsage(t *testing.T) {
 func TestCommandCodePollUsageQuotaHTTPAndBYOK(t *testing.T) {
 	t.Parallel()
 
+	// PollUsageQuota sends its two requests at the same time, and the server
+	// handles each one in a goroutine of its own.
+	var mu sync.Mutex
 	var authHeaders []string
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
 		paths = append(paths, r.URL.RequestURI())
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/whoami":
