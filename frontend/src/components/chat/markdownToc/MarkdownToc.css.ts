@@ -1,15 +1,20 @@
 import { keyframes, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { floatingCardSurface, touchScrollContain } from '~/styles/popover.css'
+import { floatingCardSurface, frostedOverlayProperties, touchScrollContain } from '~/styles/popover.css'
 import { clippedText, controlReset, overlineProperties } from '~/styles/shared.css'
 import { CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR } from '../chatChromeVars'
 import {
+  TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX,
   TOC_COARSE_ROW_HEIGHT_PX,
   TOC_INDENT_STEP_PX,
+  TOC_MINIMIZED_BUTTON_SIZE_PX,
   TOC_PANEL_WIDTH_PX,
   TOC_ROW_GAP_PX,
   TOC_ROW_HEIGHT_PX,
 } from './tocModel'
+
+/** Right inset for viewer panes (`MarkdownFileView`, `ArtifactTabView`) so the ToC clears scrollbars. */
+export const VIEWER_TOC_RIGHT_OFFSET = 'calc(var(--space-3) + 8px)'
 
 /**
  * Right inset for full-width chat rows (`assistant-text`, `ThinkingMessage`,
@@ -42,6 +47,16 @@ const panelEnter = keyframes({
   },
 })
 
+const tocAnchorBase = {
+  vars: {
+    '--toc-right-offset': '0px',
+  },
+  position: 'absolute',
+  pointerEvents: 'auto',
+  right: 'var(--toc-right-offset, 0px)',
+  maxWidth: 'calc(100% - var(--toc-right-offset, 0px) - var(--space-3))',
+} as const
+
 export const tocHost = style({
   position: 'relative',
   minWidth: 0,
@@ -55,26 +70,14 @@ export const clampedOverlay = style({
 })
 
 export const pinnedAnchor = style({
-  vars: {
-    '--toc-right-offset': '0px',
-  },
-  position: 'absolute',
+  ...tocAnchorBase,
   zIndex: 5,
-  pointerEvents: 'auto',
-  right: 'var(--toc-right-offset, 0px)',
-  maxWidth: 'calc(100% - var(--toc-right-offset, 0px) - var(--space-3))',
 })
 
 export const clampedAnchor = style({
-  vars: {
-    '--toc-right-offset': '0px',
-  },
-  position: 'absolute',
+  ...tocAnchorBase,
   top: 0,
-  pointerEvents: 'auto',
   willChange: 'transform',
-  right: 'var(--toc-right-offset, 0px)',
-  maxWidth: 'calc(100% - var(--toc-right-offset, 0px) - var(--space-3))',
 })
 
 export const panel = style([
@@ -202,20 +205,13 @@ export const itemLabel = style([
 export const minimizedButton = style([
   controlReset,
   {
-    'width': '28px',
-    'height': '28px',
+    ...frostedOverlayProperties,
+    'width': `${TOC_MINIMIZED_BUTTON_SIZE_PX}px`,
+    'height': `${TOC_MINIMIZED_BUTTON_SIZE_PX}px`,
     'boxSizing': 'border-box',
     'display': 'inline-flex',
     'alignItems': 'center',
     'justifyContent': 'center',
-    'borderRadius': 'var(--radius-large)',
-    'backgroundColor': 'var(--overlay-surface)',
-    // `-webkit-backdrop-filter` must precede `backdrop-filter`: LightningCSS
-    // drops the unprefixed declaration when the prefixed one comes last.
-    'WebkitBackdropFilter': 'var(--overlay-backdrop)',
-    'backdropFilter': 'var(--overlay-backdrop)',
-    'border': '1px solid var(--overlay-border)',
-    'boxShadow': 'var(--overlay-shadow)',
     'color': 'var(--muted-foreground)',
     'cursor': 'pointer',
     'selectors': {
@@ -230,8 +226,8 @@ export const minimizedButton = style([
     },
     '@media': {
       '(pointer: coarse)': {
-        width: '36px',
-        height: '36px',
+        width: `${TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX}px`,
+        height: `${TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX}px`,
       },
     },
   },

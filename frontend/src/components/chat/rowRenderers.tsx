@@ -79,12 +79,9 @@ export function renderRowContent(
         : undefined
       return (
         <MarkdownTocHost
-          disabled={context?.premeasureMode === true}
+          context={context}
           initialTopPx={28}
-          stickyTopPx={8}
           rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
-          anchorScrollClearancePx={context?.anchorScrollClearancePx}
-          onAnchorJump={context?.onAnchorJump}
         >
           <MarkdownText
             text={row.text}

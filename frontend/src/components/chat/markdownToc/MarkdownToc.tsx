@@ -1,19 +1,19 @@
 import type { Accessor, JSX } from 'solid-js'
-import type {
-  MarkdownTocHeading,
-  MarkdownTocPlacement,
-  MarkdownTocSurface,
-} from './tocModel'
+import type { MarkdownTocHeading } from './tocModel'
 import ListTree from 'lucide-solid/icons/list-tree'
 import Minus from 'lucide-solid/icons/minus'
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
+import { LAYOUT_PIVOT_IGNORE_ATTRIBUTE } from '~/components/chat/chatLayoutPivot'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { focusWithoutTooltip, Tooltip } from '~/components/common/Tooltip'
 import { joinClassNames } from '~/lib/classNames'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
+import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { MARKDOWN_ANCHOR_ATTRIBUTE } from '~/lib/linkFragments'
 import { pluralize } from '~/lib/plural'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './MarkdownToc.css'
 import {
   collectMarkdownHeadings,
@@ -21,11 +21,18 @@ import {
   estimateTocPanelHeightPx,
   findActiveHeadingIndex,
   findScrollContainerForToc,
-  isHeadingVisibleForScrollSpy,
+  isDocumentScrollElement,
   jumpToMarkdownHeading,
+  measureVisibleHeadingRect,
+  readScrollViewportRect,
   shouldShowMarkdownToc,
   TOC_ACTIVE_SCROLL_OFFSET_PX,
   TOC_AUTO_EXPAND_MIN_WIDTH_PX,
+  TOC_COARSE_MIN_PANEL_HEIGHT_PX,
+  TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX,
+  TOC_MIN_HEADINGS,
+  TOC_MIN_PANEL_HEIGHT_PX,
+  TOC_MINIMIZED_BUTTON_SIZE_PX,
   TOC_NARROW_AUTO_MINIMIZE_WIDTH_PX,
   TOC_PANEL_MAX_HEIGHT_PX,
 } from './tocModel'
@@ -34,23 +41,19 @@ import {
   setMarkdownTocExpandedPreference,
 } from './tocPreference'
 
-export interface MarkdownTocProps {
-  placement: MarkdownTocPlacement
-  surface: MarkdownTocSurface
+export type MarkdownTocProps = {
   contentEl: Accessor<HTMLElement | undefined>
   scrollEl?: Accessor<HTMLElement | undefined> | undefined
-  viewportEl?: Accessor<HTMLElement | undefined> | undefined
   disabled?: boolean | undefined
   stickyTopPx?: number | undefined
-  initialTopPx?: number | undefined
   bottomClearancePx?: number | undefined
   rightOffset?: string | undefined
   anchorScrollClearancePx?: number | undefined
   onAnchorJump?: ((anchor: string) => void) | undefined
-}
-
-const MINIMIZED_BUTTON_HEIGHT_PX = 28
-const COARSE_MINIMIZED_BUTTON_HEIGHT_PX = 36
+} & (
+  | { mode: 'viewer', initialTopPx?: never }
+  | { mode: 'embedded', initialTopPx?: number | undefined }
+)
 
 function readElementHeightPx(el: HTMLElement): number {
   if (el.offsetHeight > 0)
@@ -59,15 +62,41 @@ function readElementHeightPx(el: HTMLElement): number {
 }
 
 function readViewportWidthPx(el: HTMLElement): number {
+  if (isDocumentScrollElement(el)) {
+    const win = el.ownerDocument.defaultView
+    if (win && win.innerWidth > 0)
+      return win.innerWidth
+  }
   if (el.clientWidth > 0)
     return el.clientWidth
   return Math.round(el.getBoundingClientRect().width)
 }
 
 function readViewportHeightPx(el: HTMLElement): number {
+  if (isDocumentScrollElement(el)) {
+    const win = el.ownerDocument.defaultView
+    if (win && win.innerHeight > 0)
+      return win.innerHeight
+  }
   if (el.clientHeight > 0)
     return el.clientHeight
   return Math.round(el.getBoundingClientRect().height)
+}
+
+function readScrollAtBottom(scroll: HTMLElement): boolean {
+  if (isDocumentScrollElement(scroll)) {
+    const win = scroll.ownerDocument.defaultView
+    const scrollTop = win?.scrollY ?? scroll.scrollTop
+    const clientHeight = win && win.innerHeight > 0
+      ? win.innerHeight
+      : scroll.clientHeight
+    return scrollTop > 0
+      && scroll.scrollHeight > clientHeight + 1
+      && scrollTop + clientHeight >= scroll.scrollHeight - 1
+  }
+  return scroll.scrollTop > 0
+    && scroll.scrollHeight > scroll.clientHeight + 1
+    && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1
 }
 
 function sameHeadingList(
@@ -110,124 +139,126 @@ function scrollListItemIntoNearestView(listEl: HTMLElement, itemEl: HTMLElement)
 /**
  * Floating table of contents panel for rendered Markdown documents.
  *
- * Supports two positioning modes:
- * - `'pinned'` inside a non-scrolling viewport stage (`MarkdownFileView`, `ArtifactTabView`)
- * - `'clamped'` inside an embedded document wrapper (`MarkdownTocHost`) using
- *   synchronous `getBoundingClientRect()`-clamped `translate3d` positioning so
- *   virtualized rows with `transform: translateY(...)` track scroll cleanly.
+ * Supports two modes:
+ * - `'viewer'`: pinned inside a non-scrolling viewport stage (`MarkdownFileView`,
+ *   `ArtifactTabView`) with persisted wide-pane expand state.
+ * - `'embedded'`: clamped inside an embedded document wrapper (`MarkdownTocHost`)
+ *   using synchronous `getBoundingClientRect()`-clamped `translate3d` positioning
+ *   so virtualized rows with `transform: translateY(...)` track scroll cleanly.
  */
 export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
   const panelId = createUniqueId()
-  const [headings, setHeadings] = createSignal<MarkdownTocHeading[]>([])
+  const [headingStore, setHeadingStore] = createStore<{ items: MarkdownTocHeading[] }>({ items: [] })
   const [contentHeightPx, setContentHeightPx] = createSignal(0)
   const [viewportWidthPx, setViewportWidthPx] = createSignal(0)
   const [viewportHeightPx, setViewportHeightPx] = createSignal(0)
   const [measuredPanelHeightPx, setMeasuredPanelHeightPx] = createSignal(0)
   const [activeHeadingId, setActiveHeadingId] = createSignal<string | undefined>(undefined)
   const [coarsePointer, setCoarsePointer] = createSignal(false)
-  const [chatExpanded, setChatExpanded] = createSignal(false)
-  const [narrowExpanded, setNarrowExpanded] = createSignal(false)
+  const [localExpanded, setLocalExpanded] = createSignal(false)
   const [panelEl, setPanelEl] = createSignal<HTMLElement | undefined>(undefined)
   const [clampedAnchorEl, setClampedAnchorEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [resolvedScrollEl, setResolvedScrollEl] = createSignal<HTMLElement | null>(null)
 
+  let overlayRootEl: HTMLDivElement | undefined
   let listEl: HTMLUListElement | undefined
   let minimizeButtonEl: HTMLButtonElement | undefined
   let restoreButtonEl: HTMLButtonElement | undefined
-  let resolvedScrollEl: HTMLElement | null = null
   let disposed = false
   onCleanup(() => {
     disposed = true
   })
 
   const stickyTopPx = () => props.stickyTopPx ?? 8
-  const initialTopPx = () => props.initialTopPx ?? 0
+  const initialTopPx = () => (props.mode === 'embedded'
+    ? (props.initialTopPx ?? 0)
+    : 0)
   const bottomClearancePx = () => props.bottomClearancePx ?? 12
   const rightOffset = () => props.rightOffset ?? '0px'
   const anchorScrollClearancePx = () => props.anchorScrollClearancePx ?? 0
+
+  const hasEnoughHeadings = createMemo(() => headingStore.items.length >= TOC_MIN_HEADINGS)
+
+  const minPanelHeightPx = () => (coarsePointer()
+    ? TOC_COARSE_MIN_PANEL_HEIGHT_PX
+    : TOC_MIN_PANEL_HEIGHT_PX)
 
   const maxPanelHeightPx = createMemo(() => {
     const vh = viewportHeightPx()
     const available = vh > 0
       ? Math.max(0, vh - stickyTopPx() - bottomClearancePx())
       : TOC_PANEL_MAX_HEIGHT_PX
+    if (available < minPanelHeightPx())
+      return 0
     return Math.min(TOC_PANEL_MAX_HEIGHT_PX, available)
   })
 
   const estimatedPanelHeightPx = createMemo(() =>
-    estimateTocPanelHeightPx(headings().length, {
+    estimateTocPanelHeightPx(headingStore.items.length, {
       maxPanelHeightPx: maxPanelHeightPx(),
       coarsePointer: coarsePointer(),
     }),
   )
 
   const isWideViewer = createMemo(() =>
-    props.surface === 'viewer' && viewportWidthPx() >= TOC_AUTO_EXPAND_MIN_WIDTH_PX,
+    props.mode === 'viewer' && viewportWidthPx() >= TOC_AUTO_EXPAND_MIN_WIDTH_PX,
   )
 
   const expanded = createMemo(() => {
     if (props.disabled)
       return false
-    if (props.surface === 'chat')
-      return chatExpanded()
     if (isWideViewer())
       return getMarkdownTocExpandedPreference() ?? true
-    return narrowExpanded()
-  })
-
-  const effectivePanelHeightPx = createMemo(() => {
-    const estimated = estimatedPanelHeightPx()
-    if (expanded()) {
-      const measured = measuredPanelHeightPx()
-      if (measured > 0)
-        return Math.min(estimated, measured)
-    }
-    return estimated
+    return localExpanded()
   })
 
   const visible = createMemo(() => {
     if (props.disabled)
       return false
+    const availableContentHeight = props.mode === 'embedded'
+      ? Math.max(0, contentHeightPx() - initialTopPx())
+      : contentHeightPx()
     return shouldShowMarkdownToc({
-      headingCount: headings().length,
-      contentHeightPx: contentHeightPx(),
-      tocPanelHeightPx: effectivePanelHeightPx(),
+      headingCount: headingStore.items.length,
+      contentHeightPx: availableContentHeight,
+      tocPanelHeightPx: estimatedPanelHeightPx(),
     })
   })
 
   const setExpandedState = (next: boolean) => {
-    if (props.surface === 'chat') {
-      setChatExpanded(next)
-      return
-    }
     if (isWideViewer()) {
       setMarkdownTocExpandedPreference(next)
       return
     }
-    setNarrowExpanded(next)
+    setLocalExpanded(next)
   }
 
   const updateScrollSpy = (
     content: HTMLElement,
     scroll: HTMLElement | null,
     currentHeadings: readonly MarkdownTocHeading[],
-    placement: MarkdownTocPlacement,
+    mode: MarkdownTocProps['mode'],
     clearancePx: number,
+    precomputed?: { scrollRect: { top: number, bottom: number }, hostRect?: DOMRect | undefined },
   ) => {
+    if (!untrack(visible) || !untrack(expanded))
+      return
     if (currentHeadings.length === 0 || !scroll) {
       setActiveHeadingId(undefined)
       return
     }
-    const scrollRect = scroll.getBoundingClientRect()
+    const scrollRect = precomputed?.scrollRect ?? readScrollViewportRect(scroll)
     const tops: Array<number | null> = currentHeadings.map((heading) => {
-      if (!heading.element.isConnected || !isHeadingVisibleForScrollSpy(heading.element))
+      if (!heading.element.isConnected)
         return null
-      return heading.element.getBoundingClientRect().top - scrollRect.top
+      const rect = measureVisibleHeadingRect(heading.element)
+      if (!rect)
+        return null
+      return rect.top - scrollRect.top
     })
-    const scrollAtBottom = scroll.scrollTop > 0
-      && scroll.scrollHeight > scroll.clientHeight + 1
-      && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1
-    const atBottom = placement === 'clamped'
-      ? scrollAtBottom && content.getBoundingClientRect().bottom <= scrollRect.bottom + 1
+    const scrollAtBottom = readScrollAtBottom(scroll)
+    const atBottom = mode === 'embedded'
+      ? scrollAtBottom && (precomputed?.hostRect ?? content.getBoundingClientRect()).bottom <= scrollRect.bottom + 1
       : scrollAtBottom
     const threshold = clearancePx + TOC_ACTIVE_SCROLL_OFFSET_PX
     const index = findActiveHeadingIndex(tops, threshold, atBottom)
@@ -239,22 +270,23 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
   const updateClampedPosition = (
     content: HTMLElement,
     scroll: HTMLElement | null,
-    placement: MarkdownTocPlacement,
+    mode: MarkdownTocProps['mode'],
+    precomputed?: { scrollRect: { top: number, bottom: number }, hostRect: DOMRect },
   ) => {
-    if (placement !== 'clamped')
+    if (mode !== 'embedded')
       return
     const anchorEl = untrack(clampedAnchorEl)
     if (!anchorEl || !scroll)
       return
-    const scrollRect = scroll.getBoundingClientRect()
-    const hostRect = content.getBoundingClientRect()
+    const scrollRect = precomputed?.scrollRect ?? readScrollViewportRect(scroll)
+    const hostRect = precomputed?.hostRect ?? content.getBoundingClientRect()
     const hostHeight = readElementHeightPx(content)
     const isExpanded = untrack(expanded)
     const tocHeight = isExpanded
       ? (untrack(measuredPanelHeightPx) || untrack(estimatedPanelHeightPx))
       : (anchorEl.offsetHeight || (untrack(coarsePointer)
-          ? COARSE_MINIMIZED_BUTTON_HEIGHT_PX
-          : MINIMIZED_BUTTON_HEIGHT_PX))
+          ? TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX
+          : TOC_MINIMIZED_BUTTON_SIZE_PX))
     const offsetY = computeClampedTocOffsetPx({
       scrollTopEdgePx: scrollRect.top,
       hostTopPx: hostRect.top,
@@ -267,150 +299,74 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     anchorEl.style.transform = `translate3d(0, ${offsetY}px, 0)`
   }
 
-  // Track coarse pointer media query only when enabled.
-  createEffect(() => {
-    if (props.disabled)
+  const updatePositionAndSpy = (
+    content: HTMLElement,
+    scroll: HTMLElement | null,
+    mode: MarkdownTocProps['mode'],
+    clearancePx: number,
+  ) => {
+    if (!scroll)
       return
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function')
+    const needsClamping = mode === 'embedded' && untrack(clampedAnchorEl) !== undefined
+    const needsSpy = untrack(visible) && untrack(expanded)
+    if (!needsClamping && !needsSpy)
       return
-    const mq = window.matchMedia('(pointer: coarse)')
-    setCoarsePointer(mq.matches)
-    const onChange = (event: MediaQueryListEvent) => {
-      setCoarsePointer(event.matches)
-    }
-    mq.addEventListener('change', onChange)
-    onCleanup(() => {
-      mq.removeEventListener('change', onChange)
-    })
-  })
+    const scrollRect = readScrollViewportRect(scroll)
+    const hostRect = needsClamping
+      ? content.getBoundingClientRect()
+      : undefined
+    if (needsClamping && hostRect)
+      updateClampedPosition(content, scroll, mode, { scrollRect, hostRect })
+    if (needsSpy)
+      updateScrollSpy(content, scroll, untrack(() => headingStore.items), mode, clearancePx, { scrollRect, hostRect })
+  }
 
-  // Measure live expanded panel height via ResizeObserver so font-metric
-  // variance never flickers a newly expanded panel out of visibility.
+  // Effect A: Lightweight heading collection and DOM mutation watch.
+  // Clears state immediately when disabled or unmounted so stale headings never
+  // flash or retain detached DOM nodes.
   createEffect(() => {
-    if (props.disabled) {
-      setMeasuredPanelHeightPx(0)
-      return
-    }
-    const el = panelEl()
-    if (!el) {
-      setMeasuredPanelHeightPx(0)
-      return
-    }
-    const placement = props.placement
-    const measurePanel = () => {
-      setMeasuredPanelHeightPx(readElementHeightPx(el))
-      const content = untrack(props.contentEl)
-      if (content)
-        updateClampedPosition(content, resolvedScrollEl, placement)
-    }
-    measurePanel()
-    if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(measurePanel)
-      ro.observe(el)
-      onCleanup(() => {
-        ro.disconnect()
-      })
-    }
-  })
-
-  // Re-apply clamped offset immediately whenever anchor mounts or layout props change.
-  createEffect(() => {
-    if (props.disabled || props.placement !== 'clamped')
-      return
-    const content = props.contentEl()
-    const anchor = clampedAnchorEl()
-    // Track reactive geometry inputs.
-    expanded()
-    measuredPanelHeightPx()
-    estimatedPanelHeightPx()
-    contentHeightPx()
-    initialTopPx()
-    stickyTopPx()
-    bottomClearancePx()
-    if (!content || !anchor)
-      return
-    const scroll = props.scrollEl?.() ?? resolvedScrollEl ?? findScrollContainerForToc(content)
-    updateClampedPosition(content, scroll, 'clamped')
-  })
-
-  // Main observation effect: scans headings, measures content & viewport, listens
-  // to passive scroll events, and tracks virtualizer transform updates in clamped mode.
-  createEffect(() => {
-    if (props.disabled) {
-      resolvedScrollEl = null
-      return
-    }
-    const content = props.contentEl()
+    const content = props.disabled
+      ? undefined
+      : props.contentEl()
     if (!content) {
-      resolvedScrollEl = null
-      setHeadings([])
-      setContentHeightPx(0)
+      batch(() => {
+        setHeadingStore('items', [])
+        setContentHeightPx(0)
+        setActiveHeadingId(undefined)
+        setMeasuredPanelHeightPx(0)
+        setResolvedScrollEl(null)
+      })
       return
     }
-
-    const placement = props.placement
-    const clearancePx = anchorScrollClearancePx()
-    const explicitScroll = props.scrollEl?.()
-    const scroll = explicitScroll ?? findScrollContainerForToc(content)
-    resolvedScrollEl = scroll
-    const explicitViewport = props.viewportEl?.()
-    const viewport = explicitViewport ?? scroll ?? content
 
     let effectDisposed = false
     let pendingMutationRefresh = false
-    let pendingTransformRefresh = false
 
-    const measureDimensions = () => {
-      setContentHeightPx(readElementHeightPx(content))
-      if (viewport) {
-        setViewportWidthPx(readViewportWidthPx(viewport))
-        setViewportHeightPx(readViewportHeightPx(viewport))
-      }
-    }
-
-    const refreshHeadingsAndLayout = () => {
+    const syncHeadings = () => {
       if (effectDisposed || disposed)
         return
       const next = collectMarkdownHeadings(content)
-      setHeadings(prev => (sameHeadingList(prev, next)
-        ? prev
-        : next))
-      measureDimensions()
-      updateScrollSpy(content, scroll, next, placement, clearancePx)
-      updateClampedPosition(content, scroll, placement)
+      if (!sameHeadingList(untrack(() => headingStore.items), next))
+        setHeadingStore('items', reconcile(next, { key: 'id' }))
     }
 
-    const handlePositionAndSpy = () => {
-      if (effectDisposed || disposed)
-        return
-      updateClampedPosition(content, scroll, placement)
-      updateScrollSpy(content, scroll, untrack(headings), placement, clearancePx)
-    }
-
-    const scheduleMutationRefresh = () => {
-      if (pendingMutationRefresh)
-        return
-      pendingMutationRefresh = true
-      queueMicrotask(() => {
-        pendingMutationRefresh = false
-        refreshHeadingsAndLayout()
-      })
-    }
-
-    const scheduleTransformRefresh = () => {
-      if (pendingTransformRefresh)
-        return
-      pendingTransformRefresh = true
-      queueMicrotask(() => {
-        pendingTransformRefresh = false
-        handlePositionAndSpy()
-      })
-    }
-
-    refreshHeadingsAndLayout()
+    syncHeadings()
 
     const mutationObserver = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(scheduleMutationRefresh)
+      ? new MutationObserver((records) => {
+          // Ignore self-mutations caused by mounting/toggling the ToC overlay
+          // inside `MarkdownTocHost`'s outer wrapper element.
+          const overlay = overlayRootEl
+          if (overlay && records.every(record => overlay.contains(record.target)))
+            return
+          if (pendingMutationRefresh)
+            return
+          pendingMutationRefresh = true
+          queueMicrotask(() => {
+            pendingMutationRefresh = false
+            syncHeadings()
+          })
+        })
       : undefined
     mutationObserver?.observe(content, {
       childList: true,
@@ -419,11 +375,111 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
       attributeFilter: [MARKDOWN_ANCHOR_ATTRIBUTE],
     })
 
+    onCleanup(() => {
+      effectDisposed = true
+      mutationObserver?.disconnect()
+    })
+  })
+
+  // Effect B: Dimension observation and coarse-pointer tracking. Runs only
+  // once the host has at least TOC_MIN_HEADINGS headings, avoiding per-row
+  // `getComputedStyle` walks, `matchMedia`, and `ResizeObserver` overhead on
+  // 0- and 1-heading chat rows.
+  createEffect(() => {
+    if (props.disabled || !hasEnoughHeadings()) {
+      setResolvedScrollEl(null)
+      return
+    }
+    const content = props.contentEl()
+    if (!content) {
+      setResolvedScrollEl(null)
+      return
+    }
+
+    const explicitScroll = props.scrollEl?.()
+    const scroll = explicitScroll ?? findScrollContainerForToc(content)
+    const viewport = scroll ?? content
+
+    let effectDisposed = false
+
+    const measureDimensions = () => {
+      if (effectDisposed || disposed)
+        return
+      batch(() => {
+        setContentHeightPx(readElementHeightPx(content))
+        setViewportWidthPx(readViewportWidthPx(viewport))
+        setViewportHeightPx(readViewportHeightPx(viewport))
+      })
+    }
+
+    batch(() => {
+      setResolvedScrollEl(scroll)
+      measureDimensions()
+    })
+
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(pointer: coarse)')
+      setCoarsePointer(mq.matches)
+      const onChange = (event: MediaQueryListEvent) => {
+        setCoarsePointer(event.matches)
+      }
+      mq.addEventListener('change', onChange)
+      onCleanup(() => {
+        mq.removeEventListener('change', onChange)
+      })
+    }
+
+    const resizeObserver = createRafResizeObserver(() => {
+      if (effectDisposed || disposed)
+        return
+      measureDimensions()
+      updateScrollSpy(content, scroll, untrack(() => headingStore.items), props.mode, untrack(anchorScrollClearancePx))
+    })
+    resizeObserver?.observe(content)
+    if (viewport !== content)
+      resizeObserver?.observe(viewport)
+
+    onCleanup(() => {
+      effectDisposed = true
+      resizeObserver?.disconnect()
+    })
+  })
+
+  // Effect C: Active scroll and virtualizer-transform listeners. Runs only when
+  // the ToC is actually visible so off-threshold chat rows attach zero scroll
+  // or style-mutation listeners.
+  createEffect(() => {
+    if (props.disabled || !visible())
+      return
+    const content = props.contentEl()
+    const scroll = resolvedScrollEl()
+    if (!content || !scroll)
+      return
+
+    const mode = props.mode
+    const clearancePx = anchorScrollClearancePx()
+    let effectDisposed = false
+    let pendingTransformRefresh = false
+
+    const handleScrollOrTransform = () => {
+      if (effectDisposed || disposed)
+        return
+      updatePositionAndSpy(content, scroll, mode, clearancePx)
+    }
+
     let transformObserver: MutationObserver | undefined
-    if (props.placement === 'clamped' && typeof MutationObserver !== 'undefined') {
+    if (mode === 'embedded' && typeof MutationObserver !== 'undefined') {
       const chatRow = content.closest('[data-chat-row-id]')
       if (chatRow) {
-        transformObserver = new MutationObserver(scheduleTransformRefresh)
+        transformObserver = new MutationObserver(() => {
+          if (pendingTransformRefresh)
+            return
+          pendingTransformRefresh = true
+          queueMicrotask(() => {
+            pendingTransformRefresh = false
+            handleScrollOrTransform()
+          })
+        })
         transformObserver.observe(chatRow, {
           attributes: true,
           attributeFilter: ['style'],
@@ -437,38 +493,81 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
       }
     }
 
-    const resizeObserver = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => {
-          if (effectDisposed || disposed)
-            return
-          measureDimensions()
-          handlePositionAndSpy()
-        })
-      : undefined
-    resizeObserver?.observe(content)
-    if (viewport && viewport !== content)
-      resizeObserver?.observe(viewport)
-    if (scroll && scroll !== content && scroll !== viewport)
-      resizeObserver?.observe(scroll)
-
-    const scrollTarget: EventTarget | null = scroll === document.documentElement || scroll === document.body
+    const scrollTarget: EventTarget = isDocumentScrollElement(scroll)
       ? window
       : scroll
-    scrollTarget?.addEventListener('scroll', handlePositionAndSpy, { passive: true })
+    scrollTarget.addEventListener('scroll', handleScrollOrTransform, { passive: true })
 
     onCleanup(() => {
       effectDisposed = true
-      mutationObserver?.disconnect()
       transformObserver?.disconnect()
-      resizeObserver?.disconnect()
-      scrollTarget?.removeEventListener('scroll', handlePositionAndSpy)
+      scrollTarget.removeEventListener('scroll', handleScrollOrTransform)
     })
   })
 
-  const handleMinimize = (restoreFocus: boolean) => {
-    setExpandedState(false)
-    if (!restoreFocus)
+  // Effect D: Measure live expanded panel height for embedded clamping.
+  createEffect(() => {
+    if (props.disabled) {
+      setMeasuredPanelHeightPx(0)
       return
+    }
+    const el = panelEl()
+    if (!el) {
+      setMeasuredPanelHeightPx(0)
+      return
+    }
+    const measurePanel = () => {
+      setMeasuredPanelHeightPx(readElementHeightPx(el))
+    }
+    measurePanel()
+    const ro = createRafResizeObserver(measurePanel)
+    ro?.observe(el)
+    onCleanup(() => {
+      ro?.disconnect()
+    })
+  })
+
+  // Effect E: Single reactive owner for clamped offset when anchor mounts or
+  // layout/size signals change (scroll and transform events call
+  // `updatePositionAndSpy` directly).
+  createEffect(() => {
+    if (props.disabled || props.mode !== 'embedded' || !visible())
+      return
+    const content = props.contentEl()
+    const anchor = clampedAnchorEl()
+    const scroll = resolvedScrollEl()
+    // Track reactive geometry inputs.
+    expanded()
+    measuredPanelHeightPx()
+    estimatedPanelHeightPx()
+    contentHeightPx()
+    coarsePointer()
+    initialTopPx()
+    stickyTopPx()
+    bottomClearancePx()
+    if (!content || !anchor || !scroll)
+      return
+    updateClampedPosition(content, scroll, 'embedded')
+  })
+
+  // Effect F: Refresh scroll-spy whenever the panel becomes visible & expanded
+  // or its headings/clearance change.
+  createEffect(() => {
+    if (props.disabled || !visible() || !expanded())
+      return
+    const content = props.contentEl()
+    const scroll = resolvedScrollEl()
+    const items = headingStore.items
+    // Track length so appends refresh active heading immediately.
+    void items.length
+    const clearancePx = anchorScrollClearancePx()
+    if (!content || !scroll)
+      return
+    updateScrollSpy(content, scroll, items, props.mode, clearancePx)
+  })
+
+  const handleMinimize = () => {
+    setExpandedState(false)
     queueMicrotask(() => {
       if (!disposed && restoreButtonEl?.isConnected)
         focusWithoutTooltip(restoreButtonEl, { preventScroll: true })
@@ -494,7 +593,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
     if (listEl)
       scrollListItemIntoNearestView(listEl, buttonEl)
     if (viewportWidthPx() > 0 && viewportWidthPx() < TOC_NARROW_AUTO_MINIMIZE_WIDTH_PX)
-      handleMinimize(true)
+      handleMinimize()
   }
 
   const handlePanelKeyDown = (event: KeyboardEvent) => {
@@ -502,7 +601,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
       return
     event.preventDefault()
     event.stopPropagation()
-    handleMinimize(true)
+    handleMinimize()
   }
 
   const renderContent = (): JSX.Element => (
@@ -527,14 +626,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
       )}
     >
       <nav
-        ref={(el) => {
-          setPanelEl(el)
-          onCleanup(() => {
-            setPanelEl(prev => (prev === el
-              ? undefined
-              : prev))
-          })
-        }}
+        ref={bindElementSignal(setPanelEl)}
         id={panelId}
         class={styles.panel}
         style={{ 'max-height': `${maxPanelHeightPx()}px` }}
@@ -545,7 +637,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
         <div class={styles.header}>
           <div class={styles.headerHeading}>
             <span class={styles.title}>Contents</span>
-            <span class={styles.count}>{pluralize(headings().length, 'heading')}</span>
+            <span class={styles.count}>{pluralize(headingStore.items.length, 'heading')}</span>
           </div>
           <IconButton
             ref={(el) => {
@@ -558,7 +650,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
             aria-expanded={true}
             aria-controls={panelId}
             data-testid="markdown-toc-minimize"
-            onClick={() => handleMinimize(true)}
+            onClick={handleMinimize}
           />
         </div>
         <ul
@@ -567,7 +659,7 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
           }}
           class={styles.list}
         >
-          <For each={headings()}>
+          <For each={headingStore.items}>
             {(heading) => {
               const isActive = () => activeHeadingId() === heading.id
               return (
@@ -601,15 +693,23 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
   return (
     <Show when={visible()}>
       <Show
-        when={props.placement === 'clamped'}
+        when={props.mode === 'embedded'}
         fallback={(
           <div
+            ref={(el) => {
+              overlayRootEl = el
+              onCleanup(() => {
+                if (overlayRootEl === el)
+                  overlayRootEl = undefined
+              })
+            }}
             class={styles.pinnedAnchor}
             style={{
               'top': `${stickyTopPx()}px`,
               '--toc-right-offset': rightOffset(),
             }}
             data-selection-skip=""
+            {...{ [LAYOUT_PIVOT_IGNORE_ATTRIBUTE]: '' }}
             data-testid="markdown-toc"
             data-toc-state={expanded()
               ? 'expanded'
@@ -620,18 +720,19 @@ export function MarkdownToc(props: MarkdownTocProps): JSX.Element {
         )}
       >
         <div
+          ref={(el) => {
+            overlayRootEl = el
+            onCleanup(() => {
+              if (overlayRootEl === el)
+                overlayRootEl = undefined
+            })
+          }}
           class={styles.clampedOverlay}
           data-selection-skip=""
+          {...{ [LAYOUT_PIVOT_IGNORE_ATTRIBUTE]: '' }}
         >
           <div
-            ref={(el) => {
-              setClampedAnchorEl(el)
-              onCleanup(() => {
-                setClampedAnchorEl(prev => (prev === el
-                  ? undefined
-                  : prev))
-              })
-            }}
+            ref={bindElementSignal(setClampedAnchorEl)}
             class={styles.clampedAnchor}
             style={{ '--toc-right-offset': rightOffset() }}
             data-testid="markdown-toc"

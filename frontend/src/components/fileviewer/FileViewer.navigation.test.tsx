@@ -20,7 +20,7 @@ import { deferred } from '~/test-support/async'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
 import { pngBytes } from '~/test-support/imageBytes'
-import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { previewResp, statResp } from '~/test-support/workerRpcMocks'
@@ -357,9 +357,9 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
         overflowY: el === scrollPane ? 'auto' : 'visible',
       }) as CSSStyleDeclaration)
 
-      triggerResizeObserverForSync(topBar)
-      triggerResizeObserverForSync(contentWrapper)
-      triggerResizeObserverForSync(scrollPane)
+      await triggerResizeObserverFor(topBar)
+      await triggerResizeObserverFor(contentWrapper)
+      await triggerResizeObserverFor(scrollPane)
 
       // 88 + 16 = 104px clearance updates both pinned ToC top offset and fragment jump clearance.
       const toc = view.getByTestId('markdown-toc')

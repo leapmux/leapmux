@@ -15,6 +15,9 @@ import { clampScrollTop } from './chatScrollGeometry'
 // does not change it.
 // ---------------------------------------------------------------------------
 
+/** Attribute marking floating overlays that `selectPivotElement` must skip. */
+export const LAYOUT_PIVOT_IGNORE_ATTRIBUTE = 'data-layout-pivot-ignore'
+
 /** The deepest level below the row element that `selectPivotElement` descends to. */
 const PIVOT_MAX_DEPTH = 8
 /** Above this many children, `selectPivotElement` finds the child by a binary search. */
@@ -109,6 +112,8 @@ function boxChildren(element: Element, rectOf: RectReader, depth = 0): ArrayLike
     return element.children
   const out: Element[] = []
   for (const child of element.children) {
+    if (child.hasAttribute(LAYOUT_PIVOT_IGNORE_ATTRIBUTE))
+      continue
     if (depth < PIVOT_MAX_BOXLESS_DEPTH && child.childElementCount > 0 && hasNoBox(rectOf(child))) {
       const inner = boxChildren(child, rectOf, depth + 1)
       for (let i = 0; i < inner.length; i++)

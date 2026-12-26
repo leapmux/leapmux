@@ -84,7 +84,6 @@ type ThinkingBubbleProps = {
   label: string
   stateKey: MessageUiKey
   context?: ExpandableMarkdownRenderContext
-  enableToc?: boolean
   tocRightOffset?: string
 } & (
   | { text: string, renderBody?: never }
@@ -98,29 +97,6 @@ export function ThinkingBubble(props: ThinkingBubbleProps): JSX.Element {
   // (THINKING follows expandAgentThoughts; PLAN_EXECUTION collapses) via
   // useSharedExpandedState, so renderer defaults stay centralized.
   const [expanded, setExpanded] = useSharedExpandedState(() => props.context, stateKey)
-  const body = (): JSX.Element => {
-    if (props.renderBody)
-      return props.renderBody()
-    // The props union pairs `text` with an absent `renderBody`, so the body has
-    // its text whenever this line runs.
-    const text = props.text
-    if (text === undefined)
-      return null
-    if (!props.enableToc)
-      return <MarkdownText text={text} context={props.context} />
-    return (
-      <MarkdownTocHost
-        disabled={props.context?.premeasureMode === true}
-        initialTopPx={0}
-        stickyTopPx={8}
-        rightOffset={props.tocRightOffset ?? CHAT_ROW_TOC_RIGHT_OFFSET}
-        anchorScrollClearancePx={props.context?.anchorScrollClearancePx}
-        onAnchorJump={props.context?.onAnchorJump}
-      >
-        <MarkdownText text={text} context={props.context} />
-      </MarkdownTocHost>
-    )
-  }
 
   return (
     <>
@@ -145,7 +121,21 @@ export function ThinkingBubble(props: ThinkingBubbleProps): JSX.Element {
           : null}
       >
         <div class={thinkingContent}>
-          {body()}
+          <Show
+            when={props.renderBody}
+            fallback={(
+              <Show when={props.text !== undefined}>
+                <MarkdownTocHost
+                  context={props.context}
+                  rightOffset={props.tocRightOffset ?? CHAT_ROW_TOC_RIGHT_OFFSET}
+                >
+                  <MarkdownText text={props.text!} context={props.context} />
+                </MarkdownTocHost>
+              </Show>
+            )}
+          >
+            {renderBody => renderBody()()}
+          </Show>
         </div>
       </Show>
     </>
@@ -162,7 +152,6 @@ export function ThinkingMessage(props: { text: string, context?: ExpandableMarkd
       icon={Brain}
       label="Thinking"
       stateKey={props.context?.expandUiKey ?? MESSAGE_UI_KEY.THINKING}
-      enableToc
       {...(props.context !== undefined
         ? { context: props.context }
         : {})}
@@ -177,7 +166,6 @@ export function PlanExecutionMessage(props: { text: string, context?: Expandable
       icon={PlaneTakeoff}
       label="Execute plan"
       stateKey={props.context?.expandUiKey ?? MESSAGE_UI_KEY.PLAN_EXECUTION}
-      enableToc
       tocRightOffset={FLUSH_BUBBLE_TOC_RIGHT_OFFSET}
       {...(props.context !== undefined
         ? { context: props.context }
@@ -255,12 +243,8 @@ export function UserContentMessage(props: {
       </Show>
       <Show when={hasText()}>
         <MarkdownTocHost
-          disabled={props.context?.premeasureMode === true}
-          initialTopPx={0}
-          stickyTopPx={8}
+          context={props.context}
           rightOffset={FLUSH_BUBBLE_TOC_RIGHT_OFFSET}
-          anchorScrollClearancePx={props.context?.anchorScrollClearancePx}
-          onAnchorJump={props.context?.onAnchorJump}
         >
           <Show
             when={pickSegments()}

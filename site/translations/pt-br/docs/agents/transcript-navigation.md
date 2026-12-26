@@ -3,7 +3,7 @@ title: "Encontrar um ponto em um chat longo"
 description: "Encontre os seus prompts, os erros e a primeira mensagem nova em um chat longo com o cabeçalho, a estrutura de tópicos, o trilho de rolagem e os atalhos."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
 ---
 
 Esta página mostra como encontrar um ponto em um chat longo: um dos seus prompts, um erro ou a primeira mensagem que é nova para você. Tudo isso funciona no chat inteiro, inclusive nas mensagens antigas que o navegador ainda não carregou.
@@ -37,6 +37,10 @@ Clique no cabeçalho ou pressione `⌥⌘O` / `Ctrl+Alt+O` para abrir **Outline*
 Uma compactação do contexto aparece em **All**, abaixo do prompt que a antecedeu.
 
 Em um celular e em um tile estreito, a estrutura de tópicos ocupa toda a largura do chat. Toque fora dela para fechá-la.
+
+## Navegar entre os títulos de uma mensagem {#jump-between-headings-in-a-message}
+
+Uma mensagem longa em Markdown, um plano, um relatório ou um artefato Markdown incorporado com dois ou mais títulos exibe um botão flutuante **Show Table of Contents** no canto superior direito. Clique nele para abrir o painel **Contents**, acompanhar o título ativo enquanto você rola a mensagem e ir diretamente para qualquer seção. Clique em **Minimize Table of Contents** ou pressione `Escape` para recolhê-lo novamente.
 
 ## Ir até um ponto com o trilho de rolagem {#jump-with-the-scroll-rail}
 

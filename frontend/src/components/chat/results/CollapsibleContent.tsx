@@ -77,12 +77,9 @@ export function CollapsibleContent(props: CollapsibleContentProps): JSX.Element 
       <Match when={props.kind === 'markdown-tool-result'}>
         {/* The full body renders as Markdown in the worker, whatever its size. */}
         <MarkdownTocHost
-          disabled={props.isCollapsed || props.context?.premeasureMode === true}
-          initialTopPx={0}
-          stickyTopPx={8}
+          context={props.context}
+          disabled={props.isCollapsed}
           rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
-          anchorScrollClearancePx={props.context?.anchorScrollClearancePx}
-          onAnchorJump={props.context?.onAnchorJump}
         >
           <MarkdownText
             text={props.text}

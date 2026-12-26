@@ -220,6 +220,21 @@ describe('findScrollContainerForToc', () => {
 
     overflowByEl.set(scrollAuto, 'visible')
     expect(findScrollContainerForToc(content)).toBe(document.scrollingElement)
+
+    // Prefers an actually vertically overflowing outer scroller over a non-overflowing inner overflow-x wrapper.
+    const outerScroller = document.createElement('div')
+    const innerHorizWrapper = document.createElement('div')
+    const nestedContent = document.createElement('div')
+    innerHorizWrapper.appendChild(nestedContent)
+    outerScroller.appendChild(innerHorizWrapper)
+    document.body.appendChild(outerScroller)
+    Object.defineProperty(innerHorizWrapper, 'scrollHeight', { value: 200, configurable: true })
+    Object.defineProperty(innerHorizWrapper, 'clientHeight', { value: 200, configurable: true })
+    Object.defineProperty(outerScroller, 'scrollHeight', { value: 1000, configurable: true })
+    Object.defineProperty(outerScroller, 'clientHeight', { value: 400, configurable: true })
+    overflowByEl.set(innerHorizWrapper, 'auto')
+    overflowByEl.set(outerScroller, 'auto')
+    expect(findScrollContainerForToc(nestedContent)).toBe(outerScroller)
   })
 })
 
@@ -301,5 +316,14 @@ describe('jumpToMarkdownHeading', () => {
 
     expect(doc.querySelector('h1')?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(false)
     expect(doc.querySelector('h2')?.hasAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)).toBe(true)
+  })
+
+  it('omits local-markdown-image-error spans from extracted heading labels', () => {
+    const doc = document.createElement('div')
+    doc.setAttribute(MARKDOWN_DOCUMENT_ATTRIBUTE, '')
+    doc.innerHTML = `<h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="diagram">Diagram <span class="local-markdown-image-error"> — File not found</span></h2>`
+    const headings = collectMarkdownHeadings(doc)
+    expect(headings).toHaveLength(1)
+    expect(headings[0]?.text).toBe('Diagram')
   })
 })

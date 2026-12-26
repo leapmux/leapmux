@@ -3,7 +3,7 @@ title: "Fichiers et diffs"
 description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes à l’agent avec un commentaire et prévisualisez Markdown, images et HTML."
 type: docs
 weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+source_blob: 22907e822c23a74541cb2bf8a098b6a50fc115cd
 ---
 
 La section **Files** de la barre latérale droite affiche le dossier de l’onglet actif, sur la machine où cet onglet s’exécute. Utilisez-la pour voir ce qu’un agent a modifié, pour lire un fichier et pour renvoyer des lignes à l’agent avec un commentaire.
@@ -96,6 +96,8 @@ Le menu **`⋯`** d’une ligne propose les actions suivantes :
 LeapMux coupe les lignes après 1 000 caractères. Un bouton à l’endroit de la coupure affiche le reste de la ligne.
 
 {{< screenshot src="file-viewer-markdown" alt="Un fichier README dans la vue côte à côte, avec le texte mis en forme à gauche et le code source Markdown à droite. Trois icônes en haut à droite permettent de changer de vue." caption="Pour un fichier Markdown ou SVG, trois icônes permettent d’afficher la vue mise en forme, les deux vues ou le code source." >}}
+
+Dans **Rendered View** et **Side-by-Side View**, un long fichier Markdown comportant au moins deux titres affiche un panneau flottant **Contents** en haut à droite. Il met en évidence votre section actuelle pendant le défilement, et un clic permet d’accéder directement à ce titre. Dans un volet large, le panneau s’ouvre déplié ; **Minimize Table of Contents** le replie en un bouton icône **Show Table of Contents** et mémorise votre choix pour les autres fichiers. Dans un volet étroit, il s’ouvre réduit.
 
 Pour zoomer sur une image, maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez l’image. Faites-la glisser pour la déplacer.
 

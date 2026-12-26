@@ -971,6 +971,7 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/chat/markdownLinkTooltip.test.tsx',
   'src/components/chat/markdownLocalLinks.test.ts',
   'src/components/chat/markdownRendering.test.ts',
+  'src/components/chat/markdownToc/MarkdownToc.test.tsx',
   'src/components/chat/markdownToc/tocModel.test.ts',
   'src/components/chat/markdownToc/tocPreference.test.ts',
   'src/components/chat/messageActions.test.tsx',

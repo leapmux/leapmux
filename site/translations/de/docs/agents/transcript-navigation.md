@@ -3,7 +3,7 @@ title: "Eine Stelle in einem langen Chat finden"
 description: "Ihre Prompts, die Fehler und die erste neue Nachricht in einem langen Chat finden: mit der Kopfzeile, der Gliederung, der Scroll-Leiste und Tastenkürzeln."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
 ---
 
 Diese Seite zeigt, wie Sie in einem langen Chat eine Stelle finden: einen Ihrer Prompts, einen Fehler oder die erste Nachricht, die für Sie neu ist. Das alles funktioniert für den ganzen Chat, auch für alte Nachrichten, die der Browser noch nicht geladen hat.
@@ -37,6 +37,10 @@ Klicken Sie auf die Kopfzeile oder drücken Sie `⌥⌘O` / `Ctrl+Alt+O`, um die
 Eine Komprimierung des Kontexts erscheint unter **All**, unterhalb des Prompts, auf den sie folgte.
 
 Auf einem Smartphone und in einer schmalen Kachel öffnet sich die Gliederung über die ganze Breite des Chats. Tippen Sie außerhalb der Gliederung, um sie zu schließen.
+
+## Zwischen Überschriften in einer Nachricht springen {#jump-between-headings-in-a-message}
+
+Eine lange Markdown-Nachricht, ein Plan, ein Bericht oder ein Inline-Markdown-Artefakt mit zwei oder mehr Überschriften zeigt oben rechts eine schwebende Schaltfläche **Show Table of Contents**. Klicken Sie darauf, um das Panel **Contents** zu öffnen, die aktive Überschrift beim Scrollen durch diese Nachricht zu verfolgen und direkt zu einem beliebigen Abschnitt zu springen. Klicken Sie auf **Minimize Table of Contents** oder drücken Sie `Escape`, um das Panel wieder einzuklappen.
 
 ## Mit der Scroll-Leiste springen {#jump-with-the-scroll-rail}
 

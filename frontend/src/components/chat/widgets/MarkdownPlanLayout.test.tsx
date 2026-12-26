@@ -2,7 +2,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { MarkdownPlanLayout } from '~/components/chat/widgets/MarkdownPlanLayout'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 
 describe('MarkdownPlanLayout', () => {
   it('renders the markdown body when planText is provided', async () => {
@@ -83,7 +83,7 @@ describe('MarkdownPlanLayout', () => {
       const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
       host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(host)
+      await triggerResizeObserverFor(host)
 
       const toc = live.getByTestId('markdown-toc')
       expect(toc.getAttribute('data-toc-state')).toBe('minimized')
@@ -102,7 +102,7 @@ describe('MarkdownPlanLayout', () => {
       const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
       premeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(premeasureHost)
+      await triggerResizeObserverFor(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

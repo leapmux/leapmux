@@ -3,7 +3,7 @@ title: "文件与差异"
 description: "查看智能体更改了哪些内容，比较文件的不同版本，将代码行连同评论发回给智能体，并预览 Markdown、图片和 HTML。"
 type: docs
 weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+source_blob: 22907e822c23a74541cb2bf8a098b6a50fc115cd
 ---
 
 右侧边栏的 **Files** 分区显示当前标签页的文件夹，该文件夹位于运行此标签页的机器上。您可以在此查看智能体更改的内容、阅读文件，并将代码行连同评论发回给智能体。
@@ -96,6 +96,8 @@ LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同
 LeapMux 会将超过 1,000 个字符的行截断。点击截断处的按钮可以显示该行的其余内容。
 
 {{< screenshot src="file-viewer-markdown" alt="并排视图中的 README 文件，左侧为渲染后的文本，右侧为 Markdown 源代码。右上角的三个图标用于切换视图。" caption="三个图标用于将 Markdown 或 SVG 文件在渲染视图、双视图和源代码之间切换。" >}}
+
+在 **Rendered View** 和 **Side-by-Side View** 中，包含两个或更多标题的长 Markdown 文件会在右上角显示一个浮动的 **Contents** 面板。滚动时面板会高亮显示当前小节，点击即可直接跳转到对应标题。在较宽的窗格中面板默认展开，点击 **Minimize Table of Contents** 会将其折叠为 **Show Table of Contents** 图标按钮，并为其他文件记住您的选择。在较窄的窗格中面板默认处于最小化状态。
 
 如需缩放图片，请按住 `⌘` 或 `Ctrl` 并滚动滚轮，或者双指捏合。拖动即可移动图片。
 

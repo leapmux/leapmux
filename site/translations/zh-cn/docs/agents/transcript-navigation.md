@@ -3,7 +3,7 @@ title: "在长聊天中定位"
 description: "使用顶栏、大纲、滚动轨道和键盘快捷键，在很长的智能体聊天中找到您的提示词、错误和第一条新消息。"
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
 ---
 
 本页介绍如何在长聊天中找到某个位置：您的某条提示词、某个错误，或您尚未看过的第一条消息。所有功能都适用于整个聊天，包括浏览器尚未加载的旧消息。
@@ -37,6 +37,10 @@ LeapMux 会标记聊天中的重要位置。被标记的位置称为“标记点
 上下文压缩显示在 **All** 下，位于压缩之前的那条提示词下方。
 
 在手机上和较窄的 tile 中，大纲打开时会占满整个聊天宽度。点按大纲以外的区域即可将其关闭。
+
+## 在消息中的标题间跳转 {#jump-between-headings-in-a-message}
+
+包含两个或更多标题的长 Markdown 消息、计划、报告或内联 Markdown artifact 会在右上角显示一个浮动的 **Show Table of Contents** 按钮。点击该按钮可打开 **Contents** 面板，在滚动该消息时跟踪当前标题，并直接跳转到任意小节。点击 **Minimize Table of Contents** 或按 `Escape` 可再次折叠面板。
 
 ## 使用滚动轨道跳转 {#jump-with-the-scroll-rail}
 

@@ -1,10 +1,12 @@
 import type { JSX } from 'solid-js'
+import type { MarkdownRenderContext } from '../renderContext'
 import { createSignal } from 'solid-js'
 import { MarkdownToc } from './MarkdownToc'
 import * as styles from './MarkdownToc.css'
 
 export interface MarkdownTocHostProps {
   children: JSX.Element
+  context?: MarkdownRenderContext | undefined
   disabled?: boolean | undefined
   initialTopPx?: number | undefined
   stickyTopPx?: number | undefined
@@ -26,16 +28,15 @@ export function MarkdownTocHost(props: MarkdownTocHostProps): JSX.Element {
     <div ref={setHostEl} class={styles.tocHost}>
       {props.children}
       <MarkdownToc
-        placement="clamped"
-        surface="chat"
+        mode="embedded"
         contentEl={hostEl}
-        disabled={props.disabled}
+        disabled={props.disabled === true || props.context?.premeasureMode === true}
         initialTopPx={props.initialTopPx}
         stickyTopPx={props.stickyTopPx}
         bottomClearancePx={props.bottomClearancePx}
         rightOffset={props.rightOffset}
-        anchorScrollClearancePx={props.anchorScrollClearancePx}
-        onAnchorJump={props.onAnchorJump}
+        anchorScrollClearancePx={props.anchorScrollClearancePx ?? props.context?.anchorScrollClearancePx}
+        onAnchorJump={props.onAnchorJump ?? props.context?.onAnchorJump}
       />
     </div>
   )

@@ -3,7 +3,7 @@ title: "Artefactos"
 description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
 weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
 ---
 
 Un **artefacto** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.
@@ -54,6 +54,7 @@ Haga clic en **Turn into Artifact** en el dibujo para conservarlo. Cuando una re
 - **Comparar dos imágenes:** Haga clic en **Compare**, elija la otra versión y seleccione **Swipe**, **Overlay** o **Split**. Este botón aparece cuando una imagen o un SVG tiene dos versiones.
 - **Hacer zoom en una imagen:** Mantenga presionada la tecla `⌘` o `Ctrl` y gire la rueda de desplazamiento, o pellizque la imagen. Arrástrela para moverla.
 - **Volver al chat:** Haga clic en **Message** para ver el mensaje con el que se publicó el artefacto.
+- **Saltar entre encabezados Markdown:** En **Preview**, un artefacto Markdown largo con dos o más encabezados muestra un panel flotante **Contents** en la parte superior derecha. Haga clic en un encabezado para saltar a él, o use **Minimize Table of Contents** y **Show Table of Contents** para contraer o expandir el panel.
 
 Una imagen animada aparece al principio como imagen fija. Haga clic en **Play** para iniciarla. Cuando su sistema solicita reducir el movimiento, el botón está desactivado.
 

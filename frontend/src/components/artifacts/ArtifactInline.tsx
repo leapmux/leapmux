@@ -351,21 +351,33 @@ export function ArtifactInline(props: {
       >
         {loaded => (
           <div class={artifactCardBody} ref={element => measurePreview(element, loaded)}>
-            <MarkdownTocHost
-              disabled={loaded.revision.kind !== ArtifactKind.MARKDOWN || props.measure === true}
-              initialTopPx={0}
-              stickyTopPx={8}
-              rightOffset={INLINE_ARTIFACT_TOC_RIGHT_OFFSET}
+            <Show
+              when={loaded.revision.kind === ArtifactKind.MARKDOWN}
+              fallback={(
+                <ArtifactDocument
+                  workerId={props.context?.workerId ?? ''}
+                  body={loaded}
+                  document={document()}
+                  visible={visible()}
+                  readiness={props.readiness}
+                  inline
+                />
+              )}
             >
-              <ArtifactDocument
-                workerId={props.context?.workerId ?? ''}
-                body={loaded}
-                document={document()}
-                visible={visible()}
-                readiness={props.readiness}
-                inline
-              />
-            </MarkdownTocHost>
+              <MarkdownTocHost
+                disabled={props.measure === true}
+                rightOffset={INLINE_ARTIFACT_TOC_RIGHT_OFFSET}
+              >
+                <ArtifactDocument
+                  workerId={props.context?.workerId ?? ''}
+                  body={loaded}
+                  document={document()}
+                  visible={visible()}
+                  readiness={props.readiness}
+                  inline
+                />
+              </MarkdownTocHost>
+            </Show>
           </div>
         )}
       </Show>

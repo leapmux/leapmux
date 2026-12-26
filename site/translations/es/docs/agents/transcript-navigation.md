@@ -3,7 +3,7 @@ title: "Encontrar un punto en un chat largo"
 description: "Encuentre sus prompts, los errores y el primer mensaje nuevo de un chat largo con el encabezado, el esquema, el riel de desplazamiento y los atajos."
 type: docs
 weight: 6
-source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
+source_blob: 66dc6ce942f0df4def176cac8a2bb6ce558e2ae3
 ---
 
 Esta página explica cómo encontrar un punto en un chat largo: uno de sus prompts, un error o el primer mensaje nuevo para usted. Todo ello funciona en el chat completo, también con los mensajes antiguos que el navegador todavía no ha cargado.
@@ -37,6 +37,10 @@ Haga clic en el encabezado, o presione `⌥⌘O` / `Ctrl+Alt+O`, para abrir el e
 Una compactación del contexto aparece en **All**, debajo del prompt al que siguió.
 
 En un teléfono y en un tile estrecho, el esquema se abre cubriendo todo el ancho del chat. Toque fuera de él para cerrarlo.
+
+## Saltar entre encabezados de un mensaje {#jump-between-headings-in-a-message}
+
+Un mensaje largo en Markdown, un plan, un informe o un artefacto Markdown integrado con dos o más encabezados muestra un botón flotante **Show Table of Contents** en la parte superior derecha. Haga clic en él para abrir el panel **Contents**, seguir el encabezado activo al desplazarse por ese mensaje y saltar directamente a cualquier sección. Haga clic en **Minimize Table of Contents** o presione `Escape` para contraerlo de nuevo.
 
 ## Saltar con el riel de desplazamiento {#jump-with-the-scroll-rail}
 

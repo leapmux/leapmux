@@ -9,7 +9,7 @@ import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/a
 import { clearSettingsLabelCache, updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { elementText, renderDivider, renderThreadElement, renderThreadGlyph, renderThreadHasIcon, renderThreadText } from '~/test-support/messageRenderProbes'
-import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { renderNotificationBlocks } from './notificationRenderers'
 
 describe('renderNotificationBlocks loading state', () => {
@@ -1083,7 +1083,7 @@ describe('the notification thread: subagent_report', () => {
       const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
       host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(host)
+      await triggerResizeObserverFor(host)
 
       expect(live.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       live.unmount()
@@ -1095,7 +1095,7 @@ describe('the notification thread: subagent_report', () => {
       const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
       premeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(premeasureHost)
+      await triggerResizeObserverFor(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -6,6 +7,30 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { agentTabs, assistantBubbles, chatScrollContainer, visibleOnly } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+
+async function scrollNearestVerticalAncestor(
+  target: Locator,
+  position: { kind: 'bottom' } | { kind: 'relativeToElement', offsetPx: number },
+): Promise<void> {
+  await target.evaluate((el, pos) => {
+    let scroller: HTMLElement | null = el.parentElement
+    while (scroller) {
+      const oy = getComputedStyle(scroller).overflowY
+      if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 1)
+        break
+      scroller = scroller.parentElement
+    }
+    if (!scroller)
+      return
+    if (pos.kind === 'bottom') {
+      scroller.scrollTop = scroller.scrollHeight
+      return
+    }
+    const scrollerRect = scroller.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    scroller.scrollTop += (elRect.top - scrollerRect.top) + pos.offsetPx
+  }, position)
+}
 
 function fillerParagraphs(prefix: string, count: number): string[] {
   return Array.from(
@@ -55,7 +80,7 @@ const test = base.extend({
 })
 
 test.describe('floating Markdown table of contents', () => {
-  test('gates visibility by height, tracks scroll, jumps and syncs Split source, and persists viewer minimize state', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('controls visibility by height, tracks scroll, jumps and syncs Split source, and persists viewer minimize state', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     await sendScriptedMarkdownTurn(page, modelScript, {
       prompt: 'Link workspace Markdown files.',
@@ -94,17 +119,7 @@ test.describe('floating Markdown table of contents', () => {
 
     // 4. Scrolling manually updates scroll-spy active pill.
     const deploymentHeading = fileContent.locator('h2[data-md-anchor="deployment"]')
-    await deploymentHeading.evaluate((el) => {
-      let cur: HTMLElement | null = el.parentElement
-      while (cur) {
-        const oy = getComputedStyle(cur).overflowY
-        if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 1) {
-          cur.scrollTop = cur.scrollHeight
-          return
-        }
-        cur = cur.parentElement
-      }
-    })
+    await scrollNearestVerticalAncestor(deploymentHeading, { kind: 'bottom' })
     const deploymentItem = toc.getByTestId('markdown-toc-item').filter({ hasText: 'Deployment' })
     await expect(deploymentItem).toHaveAttribute('aria-current', 'location')
 
@@ -217,20 +232,7 @@ test.describe('floating Markdown table of contents', () => {
     expect(rowTranslateY).toBeGreaterThan(1000)
 
     // Verify initial resting position clears top-right ToolHeaderActions (`initialTopPx = 28`) and right ChatScrollRail.
-    await targetRow.evaluate((row) => {
-      let scroller: HTMLElement | null = row.parentElement
-      while (scroller) {
-        const oy = getComputedStyle(scroller).overflowY
-        if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 1)
-          break
-        scroller = scroller.parentElement
-      }
-      if (!scroller)
-        return
-      const scrollerRect = scroller.getBoundingClientRect()
-      const rowRect = row.getBoundingClientRect()
-      scroller.scrollTop += (rowRect.top - scrollerRect.top) - 40
-    })
+    await scrollNearestVerticalAncestor(targetRow, { kind: 'relativeToElement', offsetPx: -40 })
     await expect.poll(async () => {
       const [rowRect, tocRect, scrollRect] = await Promise.all([
         targetRow.boundingBox(),
@@ -243,20 +245,7 @@ test.describe('floating Markdown table of contents', () => {
     }).toBe(true)
 
     // Scroll deep into the middle of the tall row so the row top is far above the viewport top.
-    await targetRow.evaluate((row) => {
-      let scroller: HTMLElement | null = row.parentElement
-      while (scroller) {
-        const oy = getComputedStyle(scroller).overflowY
-        if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 1)
-          break
-        scroller = scroller.parentElement
-      }
-      if (!scroller)
-        return
-      const scrollerRect = scroller.getBoundingClientRect()
-      const rowRect = row.getBoundingClientRect()
-      scroller.scrollTop += (rowRect.top - scrollerRect.top) + 450
-    })
+    await scrollNearestVerticalAncestor(targetRow, { kind: 'relativeToElement', offsetPx: 450 })
 
     // Minimized ToC stays clamped inside the visible scroll viewport while scrolled mid-row.
     await expect.poll(async () => {
@@ -291,9 +280,10 @@ test.describe('floating Markdown table of contents', () => {
     })
     const closingBubble = visibleOnly(assistantBubbles(page).filter({ hasText: 'Closing note paragraph 14' })).first()
     await expect(closingBubble).toBeVisible()
-    const tocBounds = await toc.boundingBox().catch(() => null)
-    const rowBounds = await targetRow.boundingBox().catch(() => null)
-    if (tocBounds && rowBounds)
-      expect(tocBounds.y + tocBounds.height).toBeLessThanOrEqual(rowBounds.y + rowBounds.height + 2)
+    if ((await toc.count()) > 0 && (await targetRow.count()) > 0) {
+      const [tocBounds, rowBounds] = await Promise.all([toc.boundingBox(), targetRow.boundingBox()])
+      if (tocBounds && rowBounds)
+        expect(tocBounds.y + tocBounds.height).toBeLessThanOrEqual(rowBounds.y + rowBounds.height + 2)
+    }
   })
 })

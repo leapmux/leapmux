@@ -6,6 +6,8 @@ import {
   MARKDOWN_LINE_SELECTED_ATTRIBUTE,
   scrollElementIntoViewWithClearance,
 } from '~/lib/linkFragments'
+import { LOCAL_IMAGE_ERROR_CLASS } from '~/lib/localLinks'
+import { BLOCKED_IMAGE_CHIP_CLASS } from '~/lib/rehypeBlockRemoteImages'
 
 export interface MarkdownTocHeading {
   id: string
@@ -16,8 +18,7 @@ export interface MarkdownTocHeading {
   element: HTMLElement
 }
 
-export type MarkdownTocPlacement = 'pinned' | 'clamped'
-export type MarkdownTocSurface = 'viewer' | 'chat'
+export type MarkdownTocMode = 'viewer' | 'embedded'
 
 export const TOC_MIN_HEADINGS = 2
 export const TOC_PANEL_WIDTH_PX = 224
@@ -31,6 +32,10 @@ export const TOC_ROW_GAP_PX = 2
 export const TOC_INDENT_STEP_PX = 12
 export const TOC_MAX_DEPTH = 4
 export const TOC_ACTIVE_SCROLL_OFFSET_PX = 24
+export const TOC_MINIMIZED_BUTTON_SIZE_PX = 28
+export const TOC_COARSE_MINIMIZED_BUTTON_SIZE_PX = 36
+export const TOC_MIN_PANEL_HEIGHT_PX = TOC_CHROME_HEIGHT_PX + TOC_ROW_HEIGHT_PX
+export const TOC_COARSE_MIN_PANEL_HEIGHT_PX = TOC_CHROME_HEIGHT_PX + TOC_COARSE_ROW_HEIGHT_PX
 
 const HEADING_SELECTOR = [
   `h1[${MARKDOWN_ANCHOR_ATTRIBUTE}]`,
@@ -182,7 +187,7 @@ function topLevelMarkdownDocuments(container: HTMLElement): Element[] {
 
 /**
  * Extract readable heading text while skipping decorative `aria-hidden="true"`
- * elements and `.blocked-remote-image-chip` placeholders, preserving `<img alt>`.
+ * elements and injected remote/local image status chips, preserving `<img alt>`.
  */
 export function extractHeadingLabel(el: HTMLElement): string {
   const parts: string[] = []
@@ -198,7 +203,8 @@ export function extractHeadingLabel(el: HTMLElement): string {
     const element = node as Element
     if (
       element.getAttribute('aria-hidden') === 'true'
-      || element.classList.contains('blocked-remote-image-chip')
+      || element.classList.contains(BLOCKED_IMAGE_CHIP_CLASS)
+      || element.classList.contains(LOCAL_IMAGE_ERROR_CLASS)
     ) {
       skipped = true
       return
@@ -221,11 +227,11 @@ export function extractHeadingLabel(el: HTMLElement): string {
 }
 
 /**
- * Return `false` when `el` is hidden inside a closed ancestor `<details>`
- * (outside that `<details>` element's direct `<summary>`) or has no rendered
- * layout box.
+ * Measure `el`'s client rect when visible for scroll-spy, or return `null` when
+ * `el` sits inside a closed ancestor `<details>` (outside that `<details>`
+ * element's direct `<summary>`) or has no rendered layout box.
  */
-export function isHeadingVisibleForScrollSpy(el: HTMLElement): boolean {
+export function measureVisibleHeadingRect(el: HTMLElement): DOMRect | null {
   let prev: Element = el
   let current: Element | null = el.parentElement
   while (current !== null) {
@@ -234,17 +240,26 @@ export function isHeadingVisibleForScrollSpy(el: HTMLElement): boolean {
       && !(prev.tagName === 'SUMMARY' && prev.parentElement === current)
     ) {
       if (!(current as HTMLDetailsElement).open)
-        return false
+        return null
     }
     prev = current
     current = current.parentElement
   }
   if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0)
-    return false
+    return null
   const rect = el.getBoundingClientRect()
   if (rect.width === 0 && rect.height === 0)
-    return false
-  return true
+    return null
+  return rect
+}
+
+/**
+ * Return `false` when `el` is hidden inside a closed ancestor `<details>`
+ * (outside that `<details>` element's direct `<summary>`) or has no rendered
+ * layout box.
+ */
+export function isHeadingVisibleForScrollSpy(el: HTMLElement): boolean {
+  return measureVisibleHeadingRect(el) !== null
 }
 
 /**
@@ -274,12 +289,14 @@ export function collectMarkdownHeadings(container: HTMLElement): MarkdownTocHead
     return []
   const depths = normalizeHeadingDepths(raw.map(item => item.level))
   const usedIds = new Set<string>()
+  const nextSuffix = new Map<string, number>()
   return raw.map((item, index) => {
     let id = item.anchor
     if (usedIds.has(id)) {
-      let suffix = 2
+      let suffix = nextSuffix.get(item.anchor) ?? 2
       while (usedIds.has(`${item.anchor}#${suffix}`))
         suffix++
+      nextSuffix.set(item.anchor, suffix + 1)
       id = `${item.anchor}#${suffix}`
     }
     usedIds.add(id)
@@ -294,19 +311,60 @@ export function collectMarkdownHeadings(container: HTMLElement): MarkdownTocHead
   })
 }
 
+/** Whether `scroll` is the document root scroller (`documentElement` or `body`). */
+export function isDocumentScrollElement(scroll: HTMLElement): boolean {
+  const doc = scroll.ownerDocument
+  return scroll === doc.documentElement || scroll === doc.body
+}
+
 /**
- * Find the nearest vertically scrollable ancestor of `el`, skipping
- * `overflow-y: clip` boxes and falling back to `document.scrollingElement`
- * only when no scrollable ancestor exists.
+ * Read the visible vertical viewport edges for `scroll` in client coordinates.
+ * For `documentElement`/`body`, the viewport edges are `[0, innerHeight]`
+ * rather than the scrolled layout box returned by `getBoundingClientRect()`.
+ */
+export function readScrollViewportRect(scroll: HTMLElement): { top: number, bottom: number } {
+  if (isDocumentScrollElement(scroll)) {
+    const win = scroll.ownerDocument.defaultView
+    const height = win && win.innerHeight > 0
+      ? win.innerHeight
+      : scroll.clientHeight
+    return { top: 0, bottom: height }
+  }
+  const rect = scroll.getBoundingClientRect()
+  return { top: rect.top, bottom: rect.bottom }
+}
+
+function nextAncestorElement(el: HTMLElement): HTMLElement | null {
+  if (el.parentElement)
+    return el.parentElement
+  const root = el.getRootNode()
+  if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot && root.host instanceof HTMLElement)
+    return root.host
+  return null
+}
+
+/**
+ * Find the nearest vertically scrollable ancestor of `el`, preferring an
+ * ancestor that actually overflows vertically (`scrollHeight > clientHeight + 1`)
+ * so non-overflowing `overflow-x: auto` wrappers do not shadow an outer vertical
+ * scroller. Skips `overflow-y: clip` boxes and falls back to the nearest
+ * potential vertical scroller, then `document.scrollingElement`.
  */
 export function findScrollContainerForToc(el: HTMLElement): HTMLElement | null {
-  let current: HTMLElement | null = el.parentElement
+  let firstPotential: HTMLElement | null = null
+  let current: HTMLElement | null = nextAncestorElement(el)
   while (current !== null) {
     const overflowY = getComputedStyle(current).overflowY
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
-      return current
-    current = current.parentElement
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      if (current.scrollHeight > current.clientHeight + 1)
+        return current
+      if (firstPotential === null)
+        firstPotential = current
+    }
+    current = nextAncestorElement(current)
   }
+  if (firstPotential !== null)
+    return firstPotential
   const scrolling = el.ownerDocument?.scrollingElement
   return scrolling instanceof HTMLElement
     ? scrolling
@@ -333,16 +391,12 @@ export function jumpToMarkdownHeading(
   const docs = container
     ? topLevelMarkdownDocuments(container)
     : []
-  if (docs.length > 0) {
-    for (const doc of docs) {
-      clearMarkdownDocumentAttribute(doc, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-      clearMarkdownDocumentAttribute(doc, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
-    }
-  }
-  else {
-    const fallbackRoot = heading.element.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? container
-    clearMarkdownDocumentAttribute(fallbackRoot, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
-    clearMarkdownDocumentAttribute(fallbackRoot, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
+  const targets: Array<Element | null> = docs.length > 0
+    ? docs
+    : [heading.element.closest(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`) ?? container]
+  for (const target of targets) {
+    clearMarkdownDocumentAttribute(target, MARKDOWN_ANCHOR_TARGET_ATTRIBUTE)
+    clearMarkdownDocumentAttribute(target, MARKDOWN_LINE_SELECTED_ATTRIBUTE)
   }
   heading.element.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
   options?.onAnchorJump?.(heading.anchor)

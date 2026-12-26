@@ -10,7 +10,7 @@ import { toolResultContentAnsi, toolResultContentPre } from '~/components/chat/t
 import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest, highlightsStatus } from '~/lib/highlightsEngine'
 import { plainRenderedMarkdown } from '~/lib/markdownSegments'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 
 describe('CollapsibleContent', () => {
   afterEach(() => {
@@ -288,12 +288,12 @@ describe('CollapsibleContent', () => {
       const host = view.container.firstElementChild as HTMLElement
       Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
       host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(host)
+      await triggerResizeObserverFor(host)
 
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
       setCollapsed(false)
-      triggerResizeObserverForSync(host)
+      await triggerResizeObserverFor(host)
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       const outputs = view.container.querySelectorAll('[data-tool-output-preview]')
       expect(outputs).toHaveLength(1)

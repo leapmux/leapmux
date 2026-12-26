@@ -377,6 +377,7 @@ export const splitDivider = style({
 })
 
 export const splitPaneMarkdown = style({
+  boxSizing: 'border-box',
   padding: 'var(--space-4)',
   vars: {
     '--md-highlight-bleed-start': 'var(--space-4)',

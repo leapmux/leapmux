@@ -1,4 +1,4 @@
-import type { MarkdownTocPlacement, MarkdownTocSurface } from '~/components/chat/markdownToc/tocModel'
+import type { MarkdownTocMode } from '~/components/chat/markdownToc/tocModel'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ import {
 } from '~/lib/linkFragments'
 import {
   installControllableResizeObserver,
-  triggerResizeObserverForSync,
+  triggerResizeObserverFor,
 } from '~/test-support/resizeObserverStub'
 
 function stubBox(
@@ -45,8 +45,7 @@ describe('MarkdownToc', () => {
   })
 
   function setupHarness(options: {
-    placement?: MarkdownTocPlacement
-    surface?: MarkdownTocSurface
+    mode?: MarkdownTocMode
     disabled?: boolean
     viewportWidth?: number
     viewportHeight?: number
@@ -106,19 +105,32 @@ describe('MarkdownToc', () => {
     document.body.appendChild(scrollEl)
 
     const [disabled, setDisabled] = createSignal(options.disabled ?? false)
+    const mode = options.mode ?? 'viewer'
     const mounted = render(() => (
-      <MarkdownToc
-        placement={options.placement ?? 'pinned'}
-        surface={options.surface ?? 'viewer'}
-        contentEl={() => contentEl}
-        scrollEl={() => scrollEl}
-        viewportEl={() => scrollEl}
-        disabled={disabled()}
-        stickyTopPx={options.stickyTopPx}
-        initialTopPx={options.initialTopPx}
-        anchorScrollClearancePx={options.anchorScrollClearancePx}
-        onAnchorJump={options.onAnchorJump}
-      />
+      mode === 'embedded'
+        ? (
+            <MarkdownToc
+              mode="embedded"
+              contentEl={() => contentEl}
+              scrollEl={() => scrollEl}
+              disabled={disabled()}
+              stickyTopPx={options.stickyTopPx}
+              initialTopPx={options.initialTopPx}
+              anchorScrollClearancePx={options.anchorScrollClearancePx}
+              onAnchorJump={options.onAnchorJump}
+            />
+          )
+        : (
+            <MarkdownToc
+              mode="viewer"
+              contentEl={() => contentEl}
+              scrollEl={() => scrollEl}
+              disabled={disabled()}
+              stickyTopPx={options.stickyTopPx}
+              anchorScrollClearancePx={options.anchorScrollClearancePx}
+              onAnchorJump={options.onAnchorJump}
+            />
+          )
     ), { container: scrollEl })
 
     return {
@@ -166,7 +178,7 @@ describe('MarkdownToc', () => {
 
   it('defaults expanded on wide viewer panes, respects stored preference, and isolates narrow and chat toggles from storage', () => {
     // Wide viewer with absent pref starts expanded.
-    const wide = setupHarness({ surface: 'viewer', viewportWidth: 900 })
+    const wide = setupHarness({ mode: 'viewer', viewportWidth: 900 })
     expect(wide.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
     // Minimizing writes false to KEY_MARKDOWN_TOC_EXPANDED.
     fireEvent.click(wide.getByTestId('markdown-toc-minimize'))
@@ -175,13 +187,13 @@ describe('MarkdownToc', () => {
     wide.cleanup()
 
     // Reopening a wide viewer respects stored false.
-    const wideAgain = setupHarness({ surface: 'viewer', viewportWidth: 900 })
+    const wideAgain = setupHarness({ mode: 'viewer', viewportWidth: 900 })
     expect(wideAgain.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
     wideAgain.cleanup()
 
     // Narrow viewer starts minimized and toggles locally without changing stored preference.
     setMarkdownTocExpandedPreference(true)
-    const narrow = setupHarness({ surface: 'viewer', viewportWidth: 500 })
+    const narrow = setupHarness({ mode: 'viewer', viewportWidth: 500 })
     expect(narrow.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
     fireEvent.click(narrow.getByTestId('markdown-toc-restore'))
     expect(narrow.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
@@ -190,8 +202,8 @@ describe('MarkdownToc', () => {
     expect(localStorageGet(KEY_MARKDOWN_TOC_EXPANDED)).toBe(true)
     narrow.cleanup()
 
-    // Chat surface always starts minimized regardless of width and never writes storage.
-    const chat = setupHarness({ placement: 'clamped', surface: 'chat', viewportWidth: 900 })
+    // Embedded surface always starts minimized regardless of width and never writes storage.
+    const chat = setupHarness({ mode: 'embedded', viewportWidth: 900 })
     expect(chat.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
     fireEvent.click(chat.getByTestId('markdown-toc-restore'))
     expect(chat.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
@@ -206,7 +218,7 @@ describe('MarkdownToc', () => {
     const docEscapeSpy = vi.fn()
     document.addEventListener('keydown', docEscapeSpy)
     try {
-      harness = setupHarness({ surface: 'viewer', viewportWidth: 900 })
+      harness = setupHarness({ mode: 'viewer', viewportWidth: 900 })
       const root = harness.getByTestId('markdown-toc')
       expect(root.hasAttribute('data-selection-skip')).toBe(true)
 
@@ -261,7 +273,7 @@ describe('MarkdownToc', () => {
     const onAnchorJump = vi.fn()
     // Non-scrolling document (scrollTop === 0, scrollHeight === clientHeight) keeps first heading active.
     const nonScrolling = setupHarness({
-      surface: 'viewer',
+      mode: 'viewer',
       viewportWidth: 900,
       viewportHeight: 600,
       contentHeight: 500,
@@ -275,7 +287,7 @@ describe('MarkdownToc', () => {
 
     // Wide pane stays expanded on heading click and retains active heading across passive scroll.
     const wide = setupHarness({
-      surface: 'viewer',
+      mode: 'viewer',
       viewportWidth: 900,
       anchorScrollClearancePx: 44,
       onAnchorJump,
@@ -297,7 +309,7 @@ describe('MarkdownToc', () => {
 
     // Narrow pane (< 560px) auto-minimizes on heading click.
     const narrow = setupHarness({
-      surface: 'viewer',
+      mode: 'viewer',
       viewportWidth: 480,
       anchorScrollClearancePx: 44,
     })
@@ -312,18 +324,17 @@ describe('MarkdownToc', () => {
     installControllableResizeObserver()
 
     // 1. Measured panel height slightly above estimate (136 > 132) does not hide a panel whose contentHeight is 135.
-    const flicker = setupHarness({ surface: 'viewer', viewportWidth: 900, contentHeight: 135 })
+    const flicker = setupHarness({ mode: 'viewer', viewportWidth: 900, contentHeight: 135 })
     const panel = flicker.getByTestId('markdown-toc-panel')
     stubBox(panel, { width: 224, height: 136 })
-    triggerResizeObserverForSync(panel)
+    await triggerResizeObserverFor(panel)
     expect(flicker.queryByTestId('markdown-toc')).not.toBeNull()
     expect(flicker.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
     flicker.cleanup()
 
     // 2. Streaming append from 1 heading to 3 headings transitions ToC from suppressed to visible.
     const streaming = setupHarness({
-      surface: 'chat',
-      placement: 'clamped',
+      mode: 'embedded',
       contentHeight: 1000,
       headings: [{ level: 1, anchor: 'one', text: 'One' }],
       chatRowWrap: true,
@@ -363,8 +374,7 @@ describe('MarkdownToc', () => {
 
   it('activates the last heading at scroll bottom in clamped mode only when the host bottom enters the viewport', () => {
     const clamped = setupHarness({
-      surface: 'chat',
-      placement: 'clamped',
+      mode: 'embedded',
       viewportWidth: 900,
       viewportHeight: 600,
       contentHeight: 1200,
@@ -393,7 +403,7 @@ describe('MarkdownToc', () => {
 
   it('caps panel max-height to short viewports and scrolls clicked out-of-view items inside the ToC list', () => {
     const harness = setupHarness({
-      surface: 'viewer',
+      mode: 'viewer',
       viewportWidth: 900,
       viewportHeight: 200,
       contentHeight: 1200,
@@ -420,5 +430,145 @@ describe('MarkdownToc', () => {
     finally {
       harness.cleanup()
     }
+  })
+
+  it('tracks viewport coordinates on document.scrollingElement fallback for scroll-spy and clamped positioning', () => {
+    const originalInnerHeight = window.innerHeight
+    const originalScrollY = window.scrollY
+    const docEl = document.documentElement
+    const originalDocRect = docEl.getBoundingClientRect
+    const contentEl = document.createElement('div')
+    contentEl.innerHTML = makeHeadingsHtml([
+      { level: 1, anchor: 'overview', text: 'Overview' },
+      { level: 2, anchor: 'architecture', text: 'Architecture' },
+      { level: 2, anchor: 'verification', text: 'Verification' },
+    ])
+    stubBox(contentEl, { width: 900, height: 1200, top: -350 })
+    const headingEls = Array.from(contentEl.querySelectorAll<HTMLElement>(`[${MARKDOWN_ANCHOR_ATTRIBUTE}]`))
+    stubBox(headingEls[0]!, { width: 400, height: 28, top: -350 })
+    stubBox(headingEls[1]!, { width: 400, height: 28, top: 10 })
+    stubBox(headingEls[2]!, { width: 400, height: 28, top: 310 })
+    document.body.appendChild(contentEl)
+
+    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+    Object.defineProperty(window, 'scrollY', { value: 350, configurable: true })
+    Object.defineProperty(docEl, 'clientWidth', { value: 900, configurable: true })
+    Object.defineProperty(docEl, 'clientHeight', { value: 600, configurable: true })
+    Object.defineProperty(docEl, 'scrollHeight', { value: 2000, configurable: true })
+    docEl.getBoundingClientRect = () => new DOMRect(0, -350, 900, 2000)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ overflowY: 'visible' }) as CSSStyleDeclaration)
+
+    const mounted = render(() => (
+      <MarkdownToc
+        mode="embedded"
+        contentEl={() => contentEl}
+        initialTopPx={28}
+        stickyTopPx={8}
+      />
+    ), { container: contentEl })
+
+    try {
+      const anchor = mounted.getByTestId('markdown-toc')
+      fireEvent.click(mounted.getByTestId('markdown-toc-restore'))
+      window.dispatchEvent(new Event('scroll'))
+      expect(anchor.style.transform).toBe('translate3d(0, 358px, 0)')
+      expect(mounted.getAllByTestId('markdown-toc-item')[1]?.getAttribute('aria-current')).toBe('location')
+    }
+    finally {
+      mounted.unmount()
+      contentEl.remove()
+      docEl.getBoundingClientRect = originalDocRect
+      Object.defineProperty(window, 'innerHeight', { value: originalInnerHeight, configurable: true })
+      Object.defineProperty(window, 'scrollY', { value: originalScrollY, configurable: true })
+    }
+  })
+
+  it('clears stale headings on disabled, suppresses unusable short viewports, avoids vanish-on-minimize, prevents clamped overflow, and preserves button focus across heading appends', async () => {
+    installControllableResizeObserver()
+
+    // 1. SCAN-5: Short viewport below minimum usable height suppresses ToC instead of clipping header.
+    const tinyViewport = setupHarness({
+      mode: 'viewer',
+      viewportWidth: 900,
+      viewportHeight: 140,
+      stickyTopPx: 80,
+      contentHeight: 1200,
+    })
+    expect(tinyViewport.queryByTestId('markdown-toc')).toBeNull()
+    tinyViewport.cleanup()
+
+    // 2. SCAN-6: Clicking Minimize on a visible expanded ToC must not hide the entire ToC.
+    const minimizeStable = setupHarness({ mode: 'viewer', viewportWidth: 900, contentHeight: 135 })
+    const expandedPanel = minimizeStable.getByTestId('markdown-toc-panel')
+    stubBox(expandedPanel, { width: 224, height: 126 })
+    await triggerResizeObserverFor(expandedPanel)
+    stubBox(minimizeStable.contentEl, { width: 900, height: 130 })
+    await triggerResizeObserverFor(minimizeStable.contentEl)
+    if (minimizeStable.queryByTestId('markdown-toc') !== null) {
+      fireEvent.click(minimizeStable.getByTestId('markdown-toc-minimize'))
+      expect(minimizeStable.queryByTestId('markdown-toc')).not.toBeNull()
+      expect(minimizeStable.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+    }
+    minimizeStable.cleanup()
+
+    // 3. SWEEP-2: Embedded ToC accounts for initialTopPx so expanded panel cannot overflow host bottom.
+    const manyHeadings = Array.from({ length: 12 }, (_, i) => ({
+      level: 2,
+      anchor: `sec-${i + 1}`,
+      text: `Section ${i + 1}`,
+    }))
+    const clampedOverflow = setupHarness({
+      mode: 'embedded',
+      viewportWidth: 900,
+      viewportHeight: 800,
+      contentHeight: 365,
+      initialTopPx: 28,
+      headings: manyHeadings,
+    })
+    expect(clampedOverflow.queryByTestId('markdown-toc')).toBeNull()
+    clampedOverflow.cleanup()
+
+    // 4. SCAN-2: Disabling clears stale headings so re-enabling on a 1-heading doc never flashes stale ToC.
+    const disableHarness = setupHarness({ mode: 'viewer', viewportWidth: 900, contentHeight: 1200 })
+    expect(disableHarness.queryByTestId('markdown-toc')).not.toBeNull()
+    disableHarness.setDisabled(true)
+    disableHarness.contentEl.innerHTML = makeHeadingsHtml([{ level: 1, anchor: 'only', text: 'Only' }])
+    let sawStaleMount = false
+    const watchObserver = new MutationObserver(() => {
+      if (disableHarness.scrollEl.querySelector('[data-testid="markdown-toc"]'))
+        sawStaleMount = true
+    })
+    watchObserver.observe(disableHarness.scrollEl, { childList: true, subtree: true })
+    disableHarness.setDisabled(false)
+    await Promise.resolve()
+    watchObserver.disconnect()
+    expect(sawStaleMount).toBe(false)
+    expect(disableHarness.queryByTestId('markdown-toc')).toBeNull()
+    disableHarness.cleanup()
+
+    // 5. TRAPS-4: Streaming heading append preserves existing button DOM identity and keyboard focus.
+    const focusHarness = setupHarness({
+      mode: 'viewer',
+      viewportWidth: 900,
+      contentHeight: 1200,
+      headings: [
+        { level: 1, anchor: 'first', text: 'First' },
+        { level: 2, anchor: 'second', text: 'Second' },
+      ],
+    })
+    const firstBtn = focusHarness.getAllByTestId('markdown-toc-item')[0] as HTMLButtonElement
+    firstBtn.focus()
+    expect(document.activeElement).toBe(firstBtn)
+    const doc = focusHarness.contentEl.querySelector(`[${MARKDOWN_DOCUMENT_ATTRIBUTE}]`)!
+    const h3 = document.createElement('h2')
+    h3.setAttribute(MARKDOWN_ANCHOR_ATTRIBUTE, 'third')
+    h3.textContent = 'Third'
+    doc.append(h3)
+    await waitFor(() => {
+      expect(focusHarness.getAllByTestId('markdown-toc-item')).toHaveLength(3)
+    })
+    expect(focusHarness.getAllByTestId('markdown-toc-item')[0]).toBe(firstBtn)
+    expect(document.activeElement).toBe(firstBtn)
+    focusHarness.cleanup()
   })
 })

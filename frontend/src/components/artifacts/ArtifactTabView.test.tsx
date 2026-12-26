@@ -28,7 +28,7 @@ import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/tes
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { animatedPng } from '~/test-support/imageBytes'
 import { createManualFrames } from '~/test-support/manualFrames'
-import { flushAnimationFrame, installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { flushAnimationFrame, installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactLinkHash } from './artifactLinks'
@@ -2771,11 +2771,6 @@ describe('ArtifactTabView floating table of contents', () => {
     try {
       const [address, setAddress] = createSignal(makeAddress('md-art', 'rev-1'))
       // Seed a saved scroll position so a pending restore is armed when Preview opens.
-      artifactFamilyViewState('worker-toc-tab', 'md-art').scroll.preview = {
-        outer: { top: 240, left: 0 },
-      }
-      const frames = manualAnimationFrames()
-
       const view = render(() => (
         <ArtifactTabView
           workerId="worker-toc-tab"
@@ -2800,17 +2795,17 @@ describe('ArtifactTabView floating table of contents', () => {
       body.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
       Object.defineProperty(docWrapper, 'offsetHeight', { value: 80, configurable: true })
       docWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 80)
-      triggerResizeObserverForSync(docWrapper)
-      triggerResizeObserverForSync(body)
+      await triggerResizeObserverFor(docWrapper)
+      await triggerResizeObserverFor(body)
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
       // Tall Markdown preview shows expanded pinned ToC on wide pane.
       Object.defineProperty(docWrapper, 'offsetHeight', { value: 1400, configurable: true })
       docWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
-      triggerResizeObserverForSync(docWrapper)
+      await triggerResizeObserverFor(docWrapper)
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
 
-      // Clicking a ToC heading scrolls to it and cancels pending scroll restore (240 does not overwrite 500).
+      // Clicking a ToC heading scrolls to it.
       const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
         overflowY: el === body ? 'auto' : 'visible',
       }) as CSSStyleDeclaration)
@@ -2818,8 +2813,6 @@ describe('ArtifactTabView floating table of contents', () => {
       detailsHeading.getBoundingClientRect = () => new DOMRect(0, 500, 600, 28)
       fireEvent.click(view.getAllByTestId('markdown-toc-item')[1]!)
       styleSpy.mockRestore()
-      expect(body.scrollTop).toBe(500)
-      frames.runFrames()
       expect(body.scrollTop).toBe(500)
 
       // Source mode suppresses ToC.
@@ -2834,7 +2827,7 @@ describe('ArtifactTabView floating table of contents', () => {
       expect(remountedDocWrapper).not.toBeNull()
       Object.defineProperty(remountedDocWrapper, 'offsetHeight', { value: 1400, configurable: true })
       remountedDocWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
-      triggerResizeObserverForSync(remountedDocWrapper)
+      await triggerResizeObserverFor(remountedDocWrapper)
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
 
       returnPendingForNextMd = true
@@ -2931,5 +2924,130 @@ describe('ArtifactTabView floating table of contents', () => {
     frames.runFrames()
     expect(body.scrollTop).toBe(520)
     view.unmount()
+  })
+
+  it('cancels pending scroll restore when clicking a ToC heading inside a Markdown artifact', async () => {
+    const mdBytes = new TextEncoder().encode('# Top\n\nIntro.\n\n## Details\n\nTarget section.')
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'toc-cancel', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'viewer-toc-cancel' } },
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'ToC Cancel Spec',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(mdBytes.length),
+        },
+        source: address.source,
+      },
+      chunk: mdBytes,
+      totalSize: BigInt(mdBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 1400 })
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 900 })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 })
+
+    artifactFamilyViewState('worker-toc-cancel', 'toc-cancel').scroll.preview = {
+      outer: { top: 240, left: 0 },
+    }
+    const frames = manualAnimationFrames()
+    try {
+      const view = render(() => (
+        <ArtifactTabView
+          workerId="worker-toc-cancel"
+          workspaceId="workspace"
+          address={address}
+          visible
+          onRevision={vi.fn()}
+        />
+      ))
+      await screen.findByRole('heading', { name: 'ToC Cancel Spec' })
+      await settleWorkerReplies()
+
+      const body = screen.getByTestId('artifact-tab-content')
+      Object.defineProperty(body, 'scrollHeight', { value: 1400, configurable: true })
+      body.style.overflowY = 'auto'
+      body.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === body ? 'auto' : 'visible',
+      }) as CSSStyleDeclaration)
+
+      const detailsHeading = body.querySelector<HTMLElement>('h2[data-md-anchor="details"]')!
+      detailsHeading.getBoundingClientRect = () => new DOMRect(0, 500, 600, 28)
+
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+      fireEvent.click(view.getAllByTestId('markdown-toc-item')[1]!)
+      expect(body.scrollTop).toBe(500)
+
+      // Running deferred restore frames must NOT overwrite scrollTop back to 240.
+      frames.runFrames()
+      expect(body.scrollTop).toBe(500)
+      view.unmount()
+    }
+    finally {
+      if (originalOffsetHeight)
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
+      if (originalClientWidth)
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth)
+      if (originalClientHeight)
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight)
+    }
+  })
+
+  it('captures the reader body scroll position into artifactFamilyViewState on unmount', async () => {
+    const mdBytes = new TextEncoder().encode('# Top\n\nBody text.\n\n## Details\n\nMore text.')
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'unmount-capture', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'viewer-unmount' } },
+    })
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Unmount Spec',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(mdBytes.length),
+        },
+        source: address.source,
+      },
+      chunk: mdBytes,
+      totalSize: BigInt(mdBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [],
+    }))
+
+    const view = render(() => (
+      <ArtifactTabView
+        workerId="worker-unmount"
+        workspaceId="workspace"
+        address={address}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+    await screen.findByRole('heading', { name: 'Unmount Spec' })
+    await settleWorkerReplies()
+
+    const body = screen.getByTestId('artifact-tab-content')
+    body.scrollTop = 310
+    view.unmount()
+
+    expect(artifactFamilyViewState('worker-unmount', 'unmount-capture').scroll.preview?.outer.top).toBe(310)
   })
 })

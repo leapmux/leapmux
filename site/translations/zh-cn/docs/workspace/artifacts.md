@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
 weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
 ---
 
 **artifact** 是您保留下来的成果，例如计划、示意图、表格、报告或屏幕截图。它在单独的标签页中打开，并保留每个版本。即使聊天已经很长，或者磁盘上的文件已经更改，仍然可以再次找到它。
@@ -54,6 +54,7 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 - **比较两张图片：**\ 点击 **Compare**，选择另一个版本，然后选择 **Swipe**、**Overlay** 或 **Split**。当图片或 SVG 有两个版本时，会出现此按钮。
 - **缩放图片：**\ 按住 `⌘` 或 `Ctrl` 并滚动滚轮，或者双指捏合。拖动即可移动图片。
 - **返回聊天：**\ 点击 **Message**，查看发布该 artifact 的消息。
+- **在 Markdown 标题间跳转：**\ 在 **Preview** 中，包含两个或更多标题的长 Markdown artifact 会在右上角显示一个浮动的 **Contents** 面板。点击标题即可跳转，或使用 **Minimize Table of Contents** 和 **Show Table of Contents** 折叠或展开面板。
 
 动画图片最初显示为静态图片。点击 **Play** 即可播放。如果系统要求减弱动态效果，该按钮会处于禁用状态。
 

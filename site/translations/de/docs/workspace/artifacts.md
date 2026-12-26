@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 10
-source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
+source_blob: dd34f860225b7a10649e846f6ebc5bbb2524fcf7
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -54,6 +54,7 @@ Klicken Sie auf der Zeichnung auf **Turn into Artifact**, um sie aufzubewahren. 
 - **Zwei Bilder vergleichen:** Klicken Sie auf **Compare**, wählen Sie die andere Version aus und wählen Sie **Swipe**, **Overlay** oder **Split**. Diese Schaltfläche erscheint, wenn ein Bild oder eine SVG-Datei zwei Versionen hat.
 - **Ein Bild zoomen:** Halten Sie `⌘` oder `Ctrl` gedrückt und drehen Sie das Mausrad, oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild, um es zu verschieben.
 - **Zum Chat zurückkehren:** Klicken Sie auf **Message**, um die Nachricht zu sehen, mit der das Artefakt veröffentlicht wurde.
+- **Zwischen Markdown-Überschriften springen:** In **Preview** zeigt ein langes Markdown-Artefakt mit zwei oder mehr Überschriften oben rechts ein schwebendes Panel **Contents**. Klicken Sie auf eine Überschrift, um dorthin zu springen, oder verwenden Sie **Minimize Table of Contents** und **Show Table of Contents**, um das Panel einzuklappen oder aufzuklappen.
 
 Ein animiertes Bild ist zunächst ein Standbild. Klicken Sie auf **Play**, um es zu starten. Wenn in Ihrem System reduzierte Bewegung eingestellt ist, ist die Schaltfläche deaktiviert.
 

@@ -17,7 +17,7 @@ import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
-import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { markdownContainer, splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
 
@@ -193,7 +193,7 @@ describe('MarkdownFileView', () => {
     await settleWorkerReplies()
 
     const pane = container.querySelector(`.${splitPaneMarkdown}`)
-    expect(pane?.classList.contains(markdownContent)).toBe(true)
+    expect(pane?.querySelector(`.${markdownContent}`)).not.toBeNull()
     expect(pane?.querySelector('h1')?.textContent).toBe('Split')
   })
 
@@ -632,9 +632,9 @@ describe('MarkdownFileView floating table of contents', () => {
     const content = encoder.encode(docText)
     const [mode, setMode] = createSignal<FileDisplayMode>('render')
 
-    const stubPaneGeometry = (container: HTMLElement, contentHeight: number, paneWidth = 900) => {
+    const stubPaneGeometry = async (container: HTMLElement, contentHeight: number, paneWidth = 900) => {
       const scrollPane = container.querySelector<HTMLElement>(`.${markdownContainer}`)
-        ?? container.querySelector(`.${splitPaneMarkdown}`)?.closest<HTMLElement>(`.${splitPane}`)
+        ?? container.querySelector<HTMLElement>(`.${splitPane}.${splitPaneMarkdown}`)
       expect(scrollPane).not.toBeNull()
       const contentWrapper = scrollPane!.firstElementChild as HTMLElement
       Object.defineProperty(scrollPane!, 'clientWidth', { value: paneWidth, configurable: true })
@@ -643,8 +643,8 @@ describe('MarkdownFileView floating table of contents', () => {
       scrollPane!.getBoundingClientRect = () => new DOMRect(0, 0, paneWidth, 600)
       Object.defineProperty(contentWrapper, 'offsetHeight', { value: contentHeight, configurable: true })
       contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, paneWidth, contentHeight)
-      triggerResizeObserverForSync(contentWrapper)
-      triggerResizeObserverForSync(scrollPane!)
+      await triggerResizeObserverFor(contentWrapper)
+      await triggerResizeObserverFor(scrollPane!)
     }
 
     try {
@@ -659,11 +659,11 @@ describe('MarkdownFileView floating table of contents', () => {
       await settleWorkerReplies()
 
       // Short document suppresses ToC completely.
-      stubPaneGeometry(view.container, 80)
+      await stubPaneGeometry(view.container, 80)
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
       // Tall document on wide pane shows expanded pinned ToC.
-      stubPaneGeometry(view.container, 1200, 900)
+      await stubPaneGeometry(view.container, 1200, 900)
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
       expect(view.getAllByTestId('markdown-toc-item')).toHaveLength(3)
 
@@ -675,11 +675,13 @@ describe('MarkdownFileView floating table of contents', () => {
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Architecture')
 
-      // Re-expand and switch render -> split -> verify split heading click syncs Shadow DOM source line without line-selected on left pane.
+      // Re-expand and switch render -> split -> verify split pane keeps splitPaneMarkdown padding outside renderedContentEl and syncs source line with clearance.
       fireEvent.click(view.getByTestId('markdown-toc-restore'))
       setMode('split')
       await settleWorkerReplies()
-      stubPaneGeometry(view.container, 1200, 900)
+      const splitScrollPane = view.container.querySelector<HTMLElement>(`.${splitPane}`)!
+      expect(splitScrollPane.classList.contains(splitPaneMarkdown)).toBe(true)
+      await stubPaneGeometry(view.container, 1200, 900)
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
 
       fireEvent.click(view.getAllByTestId('markdown-toc-item')[2]!)
@@ -692,7 +694,7 @@ describe('MarkdownFileView floating table of contents', () => {
       // Switching split -> render preserves ToC visibility (identity-guarded cleanup does not clobber incoming refs).
       setMode('render')
       await settleWorkerReplies()
-      stubPaneGeometry(view.container, 1200, 900)
+      await stubPaneGeometry(view.container, 1200, 900)
       expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
 
       // Source mode hides ToC completely.

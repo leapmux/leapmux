@@ -32,6 +32,7 @@ import { createViewerPosition, createViewerSession } from '~/components/common/v
 import { usePreferences } from '~/context/PreferencesContext'
 import { ARTIFACT_KIND_BY_EXTENSION } from '~/generated/contracts/artifact-kinds'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -41,9 +42,11 @@ import { isHtmlExt, isSvgExt } from '~/lib/fileType'
 import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
+import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
@@ -823,7 +826,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const [topBarEl, setTopBarEl] = createSignal<HTMLDivElement | undefined>(undefined)
   const [topBarClearancePx, setTopBarClearancePx] = createSignal<number>(floatingToolbarClearancePx)
+  const topBarClearanceGapPx = floatingToolbarClearancePx - DESIGN_TOKENS.richCard.floatingToolbarButtonPx
   createEffect(() => {
+    if (!isWorkingMode() || viewMode() !== 'markdown') {
+      setTopBarClearancePx(floatingToolbarClearancePx)
+      return
+    }
     const el = topBarEl()
     if (!el) {
       setTopBarClearancePx(floatingToolbarClearancePx)
@@ -834,16 +842,14 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         ? el.offsetHeight
         : el.getBoundingClientRect().height
       const next = height > 0
-        ? Math.max(floatingToolbarClearancePx, Math.ceil(height + 16))
+        ? Math.max(floatingToolbarClearancePx, Math.ceil(height + topBarClearanceGapPx))
         : floatingToolbarClearancePx
       setTopBarClearancePx(next)
     }
     measureTopBar()
-    if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(measureTopBar)
-      ro.observe(el)
-      onCleanup(() => ro.disconnect())
-    }
+    const ro = createRafResizeObserver(measureTopBar)
+    ro?.observe(el)
+    onCleanup(() => ro?.disconnect())
   })
 
   return (
@@ -852,14 +858,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         <div
           class={styles.floatingTopBar}
           data-testid="file-viewer-top-bar"
-          ref={(el) => {
-            setTopBarEl(el)
-            onCleanup(() => {
-              setTopBarEl(prev => (prev === el
-                ? undefined
-                : prev))
-            })
-          }}
+          ref={bindElementSignal(setTopBarEl)}
         >
           <Show when={showToolbar()}>
             <DiffModeToolbar

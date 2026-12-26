@@ -261,12 +261,8 @@ function renderNotificationBlockElements(
             {`${block.label || 'Subagent'} ${verb}`}
           </div>
           <MarkdownTocHost
-            disabled={context?.premeasureMode === true}
-            initialTopPx={0}
-            stickyTopPx={8}
+            context={context}
             rightOffset="0px"
-            anchorScrollClearancePx={context?.anchorScrollClearancePx}
-            onAnchorJump={context?.onAnchorJump}
           >
             <MarkdownText text={block.text} context={withBlockKeyScope(context, `notif:${i}:`)} />
           </MarkdownTocHost>

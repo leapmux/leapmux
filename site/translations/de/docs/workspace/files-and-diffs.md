@@ -3,7 +3,7 @@ title: "Dateien und Diffs"
 description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
 weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+source_blob: 22907e822c23a74541cb2bf8a098b6a50fc115cd
 ---
 
 Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
@@ -96,6 +96,8 @@ Das Menü **`⋯`** einer Zeile enthält diese Aktionen:
 LeapMux schneidet eine Zeile nach 1.000 Zeichen ab. Eine Schaltfläche an dieser Stelle zeigt den Rest der Zeile.
 
 {{< screenshot src="file-viewer-markdown" alt="Eine README-Datei in der Side-by-Side-Ansicht, mit dem gerenderten Text links und dem Markdown-Quelltext rechts. Drei Symbole oben rechts wechseln die Ansicht." caption="Mit drei Symbolen wechseln Sie bei einer Markdown- oder SVG-Datei zwischen der gerenderten Ansicht, beiden Ansichten und dem Quelltext." >}}
+
+In **Rendered View** und **Side-by-Side View** zeigt eine lange Markdown-Datei mit zwei oder mehr Überschriften oben rechts ein schwebendes Panel **Contents**. Es hebt beim Scrollen den aktuellen Abschnitt hervor, und mit einem Klick springen Sie direkt zu dieser Überschrift. In einem breiten Bereich öffnet sich das Panel aufgeklappt; **Minimize Table of Contents** klappt es zu einer Symbolschaltfläche **Show Table of Contents** ein und merkt sich Ihre Wahl für andere Dateien. In einem schmalen Bereich öffnet es sich minimiert.
 
 Um ein Bild zu zoomen, halten Sie `⌘` oder `Ctrl` gedrückt und drehen Sie das Mausrad, oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild, um es zu verschieben.
 

@@ -59,12 +59,8 @@ export function MarkdownPlanLayout(props: MarkdownPlanLayoutProps): JSX.Element 
         <hr />
         <div style={{ 'font-size': 'var(--text-regular)' }}>
           <MarkdownTocHost
-            disabled={props.context?.premeasureMode === true || !props.planText}
-            initialTopPx={0}
-            stickyTopPx={8}
+            context={props.context}
             rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
-            anchorScrollClearancePx={props.context?.anchorScrollClearancePx}
-            onAnchorJump={props.context?.onAnchorJump}
           >
             <MarkdownText text={props.planText} context={props.context} />
           </MarkdownTocHost>

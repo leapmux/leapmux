@@ -118,6 +118,23 @@ describe('selectPivotElement', () => {
     expect(selectPivotElement(row, 100, 600)).toBe(row)
   })
 
+  it('ignores a floating MarkdownToc clampedOverlay sibling and selects prose inside the host', () => {
+    const proseParagraph = box(100, 180)
+    const markdownDoc = box(0, 800, [
+      box(0, 100),
+      proseParagraph,
+      box(180, 800),
+    ])
+    const tocAnchor = box(100, 128)
+    tocAnchor.setAttribute('data-testid', 'markdown-toc')
+    const clampedOverlay = box(0, 800, [tocAnchor])
+    clampedOverlay.setAttribute('data-layout-pivot-ignore', '')
+    const tocHost = box(0, 800, [markdownDoc, clampedOverlay])
+    const row = box(0, 800, [tocHost])
+
+    expect(selectPivotElement(row, 100, 600)).toBe(proseParagraph)
+  })
+
   it('returns the row element when it has no child', () => {
     const row = box(0, 300)
     expect(selectPivotElement(row, 100, 600)).toBe(row)

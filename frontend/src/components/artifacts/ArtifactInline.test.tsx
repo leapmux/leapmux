@@ -14,7 +14,7 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { chars, pngBytes, u32be } from '~/test-support/imageBytes'
 import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
 import { stubBoundingRect } from '~/test-support/pointer'
-import { installControllableResizeObserver, triggerResizeObserverForSync, triggerResizeObservers } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor, triggerResizeObserverForSync, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactInline } from './ArtifactInline'
 import { artifactCardBody, artifactPanZoomInline } from './artifacts.css'
@@ -901,7 +901,7 @@ describe('ArtifactInline floating table of contents', () => {
       const tocHost = liveMd.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(tocHost, 'offsetHeight', { value: 900, configurable: true })
       tocHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(tocHost)
+      await triggerResizeObserverFor(tocHost)
       expect(liveMd.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       liveMd.unmount()
 
@@ -928,7 +928,7 @@ describe('ArtifactInline floating table of contents', () => {
       const measureHost = measureMd.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(measureHost, 'offsetHeight', { value: 900, configurable: true })
       measureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(measureHost)
+      await triggerResizeObserverFor(measureHost)
       expect(measureMd.queryByTestId('markdown-toc')).toBeNull()
       measureMd.unmount()
 
@@ -970,10 +970,13 @@ describe('ArtifactInline floating table of contents', () => {
         expect(mermaid.container.querySelectorAll('h1[data-md-anchor], h2[data-md-anchor]').length).toBeGreaterThanOrEqual(2)
       })
       await settleWorkerReplies()
-      const mermaidHost = mermaid.container.querySelector(`.${artifactCardBody}`)!.firstElementChild as HTMLElement
+      const mermaidCardBody = mermaid.container.querySelector<HTMLElement>(`.${artifactCardBody}`)!
+      // Non-Markdown inline artifacts must sit directly inside artifactCardBody without a block MarkdownTocHost wrapper.
+      expect(mermaidCardBody.firstElementChild?.getAttribute('data-markdown-document')).not.toBeNull()
+      const mermaidHost = mermaidCardBody.firstElementChild as HTMLElement
       Object.defineProperty(mermaidHost, 'offsetHeight', { value: 900, configurable: true })
       mermaidHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
-      triggerResizeObserverForSync(mermaidHost)
+      await triggerResizeObserverFor(mermaidHost)
       expect(mermaid.queryByTestId('markdown-toc')).toBeNull()
       mermaid.unmount()
     }

@@ -15,6 +15,7 @@ import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
+import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -30,6 +31,7 @@ import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
+import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
@@ -714,14 +716,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         </header>
         <div class={artifactReaderStage}>
           <div
-            ref={(el) => {
-              setBodyEl(el)
-              onCleanup(() => {
-                setBodyEl(prev => (prev === el
-                  ? undefined
-                  : prev))
-              })
-            }}
+            ref={setBodyEl}
             class={artifactReaderBody}
             data-testid="artifact-tab-content"
             aria-busy={loading()
@@ -790,14 +785,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                         >
                           <div
                             class={artifactDocumentContent}
-                            ref={(el) => {
-                              setDocumentContentEl(el)
-                              onCleanup(() => {
-                                setDocumentContentEl(prev => (prev === el
-                                  ? undefined
-                                  : prev))
-                              })
-                            }}
+                            ref={bindElementSignal(setDocumentContentEl)}
                           >
                             {renderDocument()}
                           </div>
@@ -823,15 +811,13 @@ function ArtifactReader(props: ArtifactTabViewProps) {
             </Switch>
           </div>
           <MarkdownToc
+            mode="viewer"
             disabled={displayedBody()?.revision.kind !== ArtifactKind.MARKDOWN || view() !== 'preview' || loading()}
-            placement="pinned"
-            surface="viewer"
             contentEl={documentContentEl}
             scrollEl={bodyEl}
-            viewportEl={bodyEl}
             stickyTopPx={8}
             bottomClearancePx={12}
-            rightOffset="calc(var(--space-3) + 8px)"
+            rightOffset={VIEWER_TOC_RIGHT_OFFSET}
             onAnchorJump={() => position.cancelRestore()}
           />
         </div>

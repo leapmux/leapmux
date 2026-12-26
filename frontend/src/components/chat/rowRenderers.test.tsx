@@ -5,7 +5,7 @@ import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ERROR_MARKER, INTERRUPTION_MARKER } from './assembledMessage'
 import { createMessageUiState } from './chatMessageUiState'
@@ -292,7 +292,9 @@ describe('renderExtractedRow a message from another agent', () => {
     expect(queryByTestId('agent-message-sender')).toBeNull()
     expect(container.textContent).toContain('Run the tests')
   })
+})
 
+describe('renderExtractedRow assistant-text floating table of contents', () => {
   it('mounts a minimized clamped ToC with initialTopPx clearance for tall assistant-text rows and suppresses it in premeasureMode', async () => {
     const originalObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
@@ -307,7 +309,7 @@ describe('renderExtractedRow a message from another agent', () => {
       const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
       host.getBoundingClientRect = () => new DOMRect(0, 100, 700, 900)
-      triggerResizeObserverForSync(host)
+      await triggerResizeObserverFor(host)
 
       const toc = live.getByTestId('markdown-toc')
       expect(toc.getAttribute('data-toc-state')).toBe('minimized')
@@ -323,7 +325,7 @@ describe('renderExtractedRow a message from another agent', () => {
       const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
       Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
       premeasureHost.getBoundingClientRect = () => new DOMRect(0, 100, 700, 900)
-      triggerResizeObserverForSync(premeasureHost)
+      await triggerResizeObserverFor(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

@@ -3,7 +3,7 @@ title: "Arquivos e diffs"
 description: "Veja o que um agente alterou, compare versões de um arquivo, envie linhas ao agente com um comentário e pré-visualize Markdown, imagens e HTML."
 type: docs
 weight: 7
-source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+source_blob: 22907e822c23a74541cb2bf8a098b6a50fc115cd
 ---
 
 A seção **Files** da barra lateral direita mostra a pasta da aba ativa, na máquina em que essa aba roda. Use-a para ver o que um agente alterou, ler um arquivo e enviar linhas de volta ao agente com um comentário.
@@ -96,6 +96,8 @@ O menu **`⋯`** de uma linha tem estas ações:
 O LeapMux corta uma linha depois de 1.000 caracteres. Um botão no ponto do corte mostra o restante da linha.
 
 {{< screenshot src="file-viewer-markdown" alt="Arquivo README na visualização lado a lado, com o texto renderizado à esquerda e o código-fonte Markdown à direita. Três ícones no canto superior direito alternam a visualização." caption="Três ícones alternam um arquivo Markdown ou SVG entre a visualização renderizada, as duas visualizações e o código-fonte." >}}
+
+Em **Rendered View** e **Side-by-Side View**, um arquivo Markdown longo com dois ou mais títulos exibe um painel flutuante **Contents** no canto superior direito. Ele destaca a seção atual conforme você rola, e um clique leva diretamente a esse título. Em uma área larga, o painel abre expandido; **Minimize Table of Contents** o recolhe para um botão de ícone **Show Table of Contents** e memoriza sua escolha para outros arquivos. Em uma área estreita, ele abre minimizado.
 
 Para ampliar uma imagem, mantenha `⌘` ou `Ctrl` pressionado e gire a roda do mouse, ou faça o gesto de pinça. Arraste para mover a imagem.
 
