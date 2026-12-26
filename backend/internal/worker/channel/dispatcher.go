@@ -396,10 +396,17 @@ func (w shapedWriter) SendErrorWithDetails(code int32, message string, domain le
 	return w.SendStream(channelwire.NewStreamErrorWithDetails(code, message, domain, reason))
 }
 
-// SendStreamContext forwards context-aware stream sends to the wrapped writer
-// when it supports them, and falls back to SendStream otherwise.
+// SendStreamContext forwards context-aware stream sends to the wrapped writer.
 func (w shapedWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
-	if scoped, ok := w.ResponseWriter.(interface {
+	return SendStreamContext(ctx, w.ResponseWriter, msg)
+}
+
+// SendStreamContext sends a stream message that the end of ctx can withdraw,
+// when the writer supports that, and falls back to SendStream otherwise.
+// ResponseWriter does not declare the method, so a wrapper that embeds
+// ResponseWriter hides it. Such a wrapper must forward it with this function.
+func SendStreamContext(ctx context.Context, w ResponseWriter, msg *leapmuxv1.InnerStreamMessage) error {
+	if scoped, ok := w.(interface {
 		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
 	}); ok {
 		return scoped.SendStreamContext(ctx, msg)

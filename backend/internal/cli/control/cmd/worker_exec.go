@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
@@ -295,9 +296,23 @@ func writeExecOutput(inv *cli.Invocation, kind string, data []byte) error {
 }
 
 func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec *pb.ProcessSpec, last *pb.ProcessExited) error {
+	// The stream and the input goroutine share this context, so its cause
+	// states what ended the command early: an interrupt or an input failure.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// streamError returns the error to report after a stream operation failed
+	// with err. A canceled stream fails with a plain cancellation, so the cause
+	// of the cancellation replaces it.
+	streamError := func(err error) error {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		return w.withVersion(ctx, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, err)
+	}
+
 	stream, err := openExecProcessStream(ctx, w, &pb.ExecuteProcessRequest{Spec: spec})
 	if err != nil {
-		return err
+		return streamError(err)
 	}
 	exited := false
 	defer func() {
@@ -309,9 +324,9 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 	firstEvent, err := stream.Next(ctx)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return errors.New("process stream ended before start")
+			err = errors.New("process stream ended before start")
 		}
-		return err
+		return streamError(err)
 	}
 	started := firstEvent.GetStarted()
 	if started == nil {
@@ -323,20 +338,18 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 		}
 	}
 
-	runCtx, cancelRun := context.WithCancelCause(ctx)
-	defer cancelRun(nil)
 	if spec.Stdin {
-		input, release := commandInput(runCtx, inv.Stdin)
+		input, release := commandInput(ctx, inv.Stdin)
 		finished := make(chan struct{})
 		defer func() {
-			cancelRun(nil)
+			cancel(nil)
 			<-finished
 			release()
 		}()
 		go func() {
 			defer close(finished)
 			buf := make([]byte, started.ChunkLimit)
-			for runCtx.Err() == nil {
+			for ctx.Err() == nil {
 				select {
 				case <-stream.InputClosed():
 					return
@@ -347,24 +360,24 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 				n, readErr := input.Read(buf)
 				if n == 0 && readErr != io.EOF {
 					if readErr != nil {
-						cancelRun(readErr)
+						cancel(readErr)
 						return
 					}
 					continue
 				}
-				if runCtx.Err() != nil {
+				if ctx.Err() != nil {
 					return
 				}
 				if n > 0 {
-					if err := stream.AcquireInputCredit(runCtx); err != nil {
-						if !errors.Is(err, tunnelflow.ErrWindowClosed) && runCtx.Err() == nil {
-							cancelRun(err)
+					if err := stream.AcquireInputCredit(ctx); err != nil {
+						if !errors.Is(err, tunnelflow.ErrWindowClosed) && ctx.Err() == nil {
+							cancel(err)
 						}
 						return
 					}
 				}
 				eof := readErr == io.EOF
-				if err := stream.SendInput(runCtx, buf[:n], eof); err != nil {
+				if err := stream.SendInput(ctx, buf[:n], eof); err != nil {
 					select {
 					case <-stream.InputClosed():
 						return
@@ -372,11 +385,11 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 						return
 					default:
 					}
-					cancelRun(err)
+					cancel(err)
 					return
 				}
 				if readErr != nil && readErr != io.EOF {
-					cancelRun(readErr)
+					cancel(readErr)
 					return
 				}
 				if eof {
@@ -389,15 +402,12 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 	batchSize := stream.OutputCreditBatch()
 	consumed := 0
 	for {
-		ev, err := stream.Next(runCtx)
+		ev, err := stream.Next(ctx)
 		if err != nil {
-			if cause := context.Cause(runCtx); cause != nil && ctx.Err() == nil {
-				return cause
-			}
 			if errors.Is(err, io.EOF) {
-				return errors.New("process stream ended before exit")
+				err = errors.New("process stream ended before exit")
 			}
-			return err
+			return streamError(err)
 		}
 		switch kind := ev.Event.(type) {
 		case *pb.ExecuteProcessEvent_Stdout:
@@ -419,11 +429,8 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 			return errors.New("unexpected process stream event")
 		}
 		if consumed >= batchSize {
-			if err := stream.SendOutputCredit(runCtx, consumed); err != nil {
-				if cause := context.Cause(runCtx); cause != nil && ctx.Err() == nil {
-					return cause
-				}
-				return err
+			if err := stream.SendOutputCredit(ctx, consumed); err != nil {
+				return streamError(err)
 			}
 			consumed = 0
 		}

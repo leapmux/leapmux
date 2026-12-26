@@ -3,6 +3,7 @@ package crossworker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -29,6 +30,8 @@ type scriptedStreamChannel struct {
 	frames    []*leapmuxv1.InnerStreamMessage
 	response  *leapmuxv1.InnerRpcResponse
 	onSendReq func(context.Context, uint64, []byte) error
+	// requestErr makes SendRequestNoWait fail, so the sibling answers nothing.
+	requestErr error
 
 	mu                  sync.Mutex
 	sent                *leapmuxv1.InnerRpcRequest
@@ -58,6 +61,9 @@ func (c *scriptedStreamChannel) SendStreamRequest(ctx context.Context, id uint64
 func (*scriptedStreamChannel) CancelStream(context.Context, uint64) error { return nil }
 
 func (c *scriptedStreamChannel) SendRequestNoWait(_ context.Context, req *leapmuxv1.InnerRpcRequest, handlers tunnel.RPCHandlers) (uint64, error) {
+	if c.requestErr != nil {
+		return 0, c.requestErr
+	}
 	c.mu.Lock()
 	c.sent = req
 	c.mu.Unlock()
@@ -156,8 +162,10 @@ func TestRunStream_ForwardsEveryFrameOfACleanStream(t *testing.T) {
 }
 
 // A sibling worker can refuse a stream with a unary error. runStream returns
-// it as a channelwire.RPCError that keeps the code, and forwards no frame.
-func TestRunStream_ReturnsAUnaryRefusalWithItsCode(t *testing.T) {
+// it as a channelwire.RPCError that keeps the code, and forwards the same error
+// as a frame. The frame tells the CLI that the sibling answered: the local
+// socket reports its own refusal as a Connect error only.
+func TestRunStream_ForwardsAUnaryRefusalWithItsCode(t *testing.T) {
 	ch := &scriptedStreamChannel{
 		ctx:      t.Context(),
 		response: channelwire.NewErrorResponse(12, "unknown method"),
@@ -169,7 +177,57 @@ func TestRunStream_ReturnsAUnaryRefusalWithItsCode(t *testing.T) {
 	require.ErrorAs(t, err, &rpcErr)
 	assert.Equal(t, int32(12), rpcErr.Code)
 	assert.Equal(t, "unknown method", rpcErr.Message)
-	assert.Empty(t, frames)
+	require.Len(t, frames, 1)
+	assert.True(t, frames[0].GetEnd())
+	assert.Equal(t, int32(12), frames[0].GetError().GetCode())
+	assert.Equal(t, "unknown method", frames[0].GetError().GetMessage())
+}
+
+// The sibling channel can end before or while the relay sends the request. The
+// caller must learn of a lost connection, as it does when the channel ends later.
+func TestRunStream_ReportsAChannelThatEndsBeforeTheRequest(t *testing.T) {
+	t.Parallel()
+	closed := errors.New("peer websocket closed unexpectedly")
+	requestErr := fmt.Errorf("channel closed: %w", closed)
+
+	t.Run("channel ended", func(t *testing.T) {
+		t.Parallel()
+		chCtx, cancelCh := context.WithCancel(t.Context())
+		cancelCh()
+		recorder := &frameRecorder{}
+		err := runStream(testutil.DeadlineContext(t), &scriptedStreamChannel{ctx: chCtx, closedErr: closed, requestErr: requestErr}, watchRequest(), recorder.onMsg, nil)
+		var rpcErr *channelwire.RPCError
+		require.ErrorAs(t, err, &rpcErr)
+		assert.Equal(t, int32(connect.CodeUnavailable), rpcErr.Code)
+		assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, rpcErr.Reason)
+		assert.Contains(t, rpcErr.Message, closed.Error())
+		frames := recorder.recorded()
+		require.Len(t, frames, 1)
+		assert.True(t, frames[0].GetEnd())
+		assert.Equal(t, int32(connect.CodeUnavailable), frames[0].GetError().GetCode())
+		assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED, frames[0].GetError().GetReason())
+	})
+
+	t.Run("live channel refuses the request", func(t *testing.T) {
+		t.Parallel()
+		recorder := &frameRecorder{}
+		refused := errors.New("inner message too large")
+		err := runStream(testutil.DeadlineContext(t), &scriptedStreamChannel{ctx: t.Context(), requestErr: refused}, watchRequest(), recorder.onMsg, nil)
+		require.ErrorIs(t, err, refused)
+		assert.Empty(t, recorder.recorded())
+	})
+
+	t.Run("caller gave up", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		chCtx, cancelCh := context.WithCancel(t.Context())
+		cancelCh()
+		recorder := &frameRecorder{}
+		err := runStream(ctx, &scriptedStreamChannel{ctx: chCtx, requestErr: context.Canceled}, watchRequest(), recorder.onMsg, nil)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, recorder.recorded())
+	})
 }
 
 // A caller that gives up ends the stream with its own context's error.
@@ -270,20 +328,19 @@ func TestRunStream_AbortsAndReturnsOnMsgError(t *testing.T) {
 func TestRunStream_OrderedExecuteProcessAndOnErrorTeardown(t *testing.T) {
 	t.Parallel()
 
-	t.Run("ordered FIFO delivery and overflow while onMsg holds sendMu", func(t *testing.T) {
+	t.Run("ordered FIFO delivery", func(t *testing.T) {
 		t.Parallel()
 		chCtx, cancelCh := context.WithCancel(t.Context())
 		defer cancelCh()
 
+		payloads := []string{"first", "second", "third", "fourth"}
 		firstSendStarted := make(chan struct{})
 		releaseSends := make(chan struct{})
 		var sendOnce sync.Once
-		var sentMu sync.Mutex
-		var sentPayloads []string
+		sent := make(chan string, len(payloads))
 
 		ch := &scriptedStreamChannel{
-			ctx:    chCtx,
-			frames: []*leapmuxv1.InnerStreamMessage{{Payload: []byte("started")}},
+			ctx: chCtx,
 			onSendReq: func(ctx context.Context, _ uint64, payload []byte) error {
 				sendOnce.Do(func() { close(firstSendStarted) })
 				select {
@@ -291,10 +348,62 @@ func TestRunStream_OrderedExecuteProcessAndOnErrorTeardown(t *testing.T) {
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-				sentMu.Lock()
-				sentPayloads = append(sentPayloads, string(payload))
-				sentMu.Unlock()
+				sent <- string(payload)
 				return nil
+			},
+		}
+
+		ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+		defer cancel()
+		ctrlCh := make(chan channel.StreamController, 1)
+		errCh := make(chan error, 1)
+		req := &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure}
+		go func() {
+			errCh <- runStream(ctx, ch, req, nil, func(ctrl channel.StreamController) {
+				ctrlCh <- ctrl
+			})
+		}()
+
+		// Hold the first send, so every later frame waits in the queue at the
+		// same time and the controller must choose which one goes next.
+		ctrl := testutil.Receive(t, ctrlCh, "bound stream controller")
+		ctrl.OnClientFrame([]byte(payloads[0]))
+		testutil.Receive(t, firstSendStarted, "the first send")
+		for _, payload := range payloads[1:] {
+			ctrl.OnClientFrame([]byte(payload))
+		}
+		close(releaseSends)
+
+		var sentPayloads []string
+		for range payloads {
+			sentPayloads = append(sentPayloads, testutil.Receive(t, sent, "a sent frame"))
+		}
+		assert.Equal(t, payloads, sentPayloads)
+
+		cancel()
+		require.ErrorIs(t, testutil.Receive(t, errCh, "runStream cancellation"), context.Canceled)
+	})
+
+	t.Run("ordered queue overflow while onMsg holds sendMu", func(t *testing.T) {
+		t.Parallel()
+		chCtx, cancelCh := context.WithCancel(t.Context())
+		defer cancelCh()
+
+		firstSendStarted := make(chan struct{})
+		releaseSends := make(chan struct{})
+		var sendOnce sync.Once
+
+		ch := &scriptedStreamChannel{
+			ctx:    chCtx,
+			frames: []*leapmuxv1.InnerStreamMessage{{Payload: []byte("started")}},
+			onSendReq: func(ctx context.Context, _ uint64, _ []byte) error {
+				sendOnce.Do(func() { close(firstSendStarted) })
+				select {
+				case <-releaseSends:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 			},
 		}
 

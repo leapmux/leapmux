@@ -2046,6 +2046,25 @@ func TestBoundSenderLogsTheErrorOfAReply(t *testing.T) {
 		assert.Contains(t, out, "error_message=broken")
 	})
 
+	// A metadata-only method keeps its diagnostic out of the log. The dispatcher
+	// turns each error of a streaming method into a stream frame, so the test
+	// sends through the same writer.
+	t.Run("an error stream frame of a metadata-only method", func(t *testing.T) {
+		const diagnostic = "private-program"
+		buf := testutil.CaptureDefaultLogger(t)
+		sender := newSender()
+		sender.method = leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure
+		require.NoError(t, withReplyShape(sender, true).SendError(5, diagnostic))
+		out := buf.String()
+		assert.Contains(t, out, `msg="sending inner stream message"`)
+		assert.Contains(t, out, "method="+sender.method)
+		assert.Contains(t, out, "end=true")
+		assert.Contains(t, out, "is_error=true")
+		assert.Contains(t, out, "error_code=5")
+		assert.NotContains(t, out, "error_message")
+		assert.NotContains(t, out, diagnostic)
+	})
+
 	t.Run("a successful response", func(t *testing.T) {
 		buf := testutil.CaptureDefaultLogger(t)
 		require.NoError(t, newSender().SendResponse(channelwire.NewPayloadResponse([]byte("ok"))))

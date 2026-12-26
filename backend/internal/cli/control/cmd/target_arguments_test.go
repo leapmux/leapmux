@@ -83,8 +83,23 @@ func TestRejectBlankTargets_PositionalAndScopeFlagsBeforeDialing(t *testing.T) {
 		},
 		{
 			name:    "blank --ssh flag on worker exec",
-			args:    []string{"--json", "worker", "exec", "--ssh", "", "--", "uname"},
+			args:    []string{"worker", "exec", "--ssh", "", "--", "uname"},
 			wantMsg: "--ssh is empty",
+		},
+		{
+			name:    "blank agent after -- on interrupt",
+			args:    []string{"agent", "interrupt", "--", ""},
+			wantMsg: "the agent is empty",
+		},
+		{
+			name:    "whitespace agent after -- on interrupt",
+			args:    []string{"agent", "interrupt", "agent-1", "--", " \t "},
+			wantMsg: "the agent is empty",
+		},
+		{
+			name:    "blank workspace after -- on rename",
+			args:    []string{"workspace", "rename", "--", "", "title"},
+			wantMsg: "the workspace is empty",
 		},
 	}
 
@@ -92,7 +107,8 @@ func TestRejectBlankTargets_PositionalAndScopeFlagsBeforeDialing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := &recordingHub{}
 			startSpawnIPC(t, hub, nil)
-			f := runControl(t, tc.args...).requireFailure(t, cli.CodeUsage)
+			// The flag stands first, because "--" ends the flags of some cases.
+			f := runControlText(t, append([]string{"--json"}, tc.args...)...).requireFailure(t, cli.CodeUsage)
 			assert.Contains(t, f.Message, tc.wantMsg)
 			assert.Empty(t, hub.called(), "blank target must fail locally before any RPC")
 		})

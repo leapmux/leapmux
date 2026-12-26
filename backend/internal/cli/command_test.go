@@ -34,6 +34,14 @@ func TestParseArgSpecs(t *testing.T) {
 	assert.Nil(t, ParseArgSpecs("list plain-word"), "only <x> and [x] declare an argument")
 }
 
+func TestDeclaresDash(t *testing.T) {
+	assert.True(t, DeclaresDash("exec [worker] [flags] -- <program> [arg...]"))
+	assert.True(t, DeclaresDash("run -- <arg>"))
+	assert.False(t, DeclaresDash("interrupt <agent>..."))
+	assert.False(t, DeclaresDash("list --all"), "a flag is not the separator")
+	assert.False(t, DeclaresDash(""))
+}
+
 func TestNewLeaf_RefusesTheDescriptionOfAnUndeclaredArgument(t *testing.T) {
 	assert.PanicsWithValue(t, `cli: "get [tab]" describes the argument "agent", which its Use line does not declare`, func() {
 		NewLeaf(Leaf{Use: "get [tab]", Short: "x", Args: map[string]string{"agent": "An agent."}, Run: func(*Invocation) (any, error) { return nil, nil }})

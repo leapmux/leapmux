@@ -42,6 +42,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/tunnel"
+	"github.com/leapmux/leapmux/util/version"
 )
 
 func sendExecEvent(w channel.ResponseWriter, ev *pb.ExecuteProcessEvent, end bool) error {
@@ -442,6 +443,160 @@ func TestWorkerExecChannelCloseReceipt(t *testing.T) {
 	}
 }
 
+// startExecTransport serves dispatch over one transport of worker exec, and
+// returns the arguments that run a program over that transport.
+func startExecTransport(t *testing.T, transport string, dispatch controlipc.LocalDispatcher) []string {
+	t.Helper()
+	hub := &recordingHub{workers: workerRows("worker-A", "worker-B")}
+	switch transport {
+	case "local IPC":
+		startSpawnIPC(t, hub, dispatch)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+		return []string{"worker", "exec", "self"}
+	case "direct":
+		h := startHubChannelHarness(t, hub, dispatch)
+		return []string{"worker", "exec", "worker-B", "--hub", h.url}
+	case "sibling relay":
+		args, _ := startExecRelay(t, dispatch, startHubChannelHarness(t, hub, dispatch))
+		return args
+	}
+	t.Fatalf("unknown transport %q", transport)
+	return nil
+}
+
+// startExecRelay relays worker exec from worker-A, which serves local, to the
+// sibling worker-B of the harness. It returns the arguments as startExecTransport does.
+func startExecRelay(t *testing.T, local controlipc.LocalDispatcher, h *hubChannelHarness) ([]string, *crossworker.Client) {
+	t.Helper()
+	h.relayFromWorkerA.Store(true)
+	endpoint, err := hubtransport.New(h.url)
+	require.NoError(t, err)
+	t.Cleanup(endpoint.CloseIdleConnections)
+	relay := crossworker.New(t.Context(), endpoint, nil, execTestDelegation{})
+	t.Cleanup(relay.Close)
+	startSpawnIPC(t, h.hub, local, func(router *controlipc.Router) {
+		router.UserID = userid.MustNew(hubChannelUser)
+		router.CrossWorker = relay
+	})
+	return []string{"worker", "exec", "worker-B"}, relay
+}
+
+func TestWorkerExecInterruptReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		transport string
+		// chunks is the number of output chunks that the CLI writes before the
+		// interrupt. Zero interrupts the command before ProcessStarted.
+		chunks int
+	}{
+		{"before the start", "local IPC", 0},
+		{"after the start", "local IPC", 1},
+		{"before an output credit", "local IPC", channelwire.ExecOutputCreditBatch},
+		{"after the start over a channel", "direct", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			dispatch := funcDispatcher(func(streamCtx context.Context, _ channel.Caller, _ *pb.InnerRpcRequest, w channel.ResponseWriter) {
+				release, _ := w.BindStream(noopStreamCtrl{})
+				if release != nil {
+					defer release()
+				}
+				if tc.chunks == 0 {
+					cancel(cli.ErrInterrupted)
+					<-streamCtx.Done()
+					return
+				}
+				events := []*pb.ExecuteProcessEvent{{
+					Event: &pb.ExecuteProcessEvent_Started{
+						Started: &pb.ProcessStarted{
+							Id:                  "session",
+							ChunkLimit:          8192,
+							InitialOutputCredit: channelwire.ExecInitialOutputCredit,
+						},
+					},
+				}}
+				for range tc.chunks {
+					events = append(events, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("x")}})
+				}
+				for _, event := range events {
+					if err := sendExecEvent(w, event, false); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				<-streamCtx.Done()
+			})
+			args := startExecTransport(t, tc.transport, dispatch)
+			receipt := filepath.Join(t.TempDir(), "exec.json")
+			written := 0
+			stdout := writerFunc(func(p []byte) (int, error) {
+				if written++; written == tc.chunks {
+					cancel(cli.ErrInterrupted)
+				}
+				return len(p), nil
+			})
+			var stderr bytes.Buffer
+			code := cli.Execute(ctx, leapmuxRoot(NewCommand()), append(args, "--status-file", receipt, "--", "program"), strings.NewReader(""), stdout, &stderr)
+			require.Equal(t, cli.ExitInterrupted, code, stderr.String())
+			require.Equal(t, tc.chunks, written)
+			data, err := os.ReadFile(receipt)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"error":{"origin":"leapmux","code":"internal","message":"interrupted","disposition":"outcome_unknown"}}`, string(data))
+		})
+	}
+}
+
+func TestWorkerExecVersionMismatchHints(t *testing.T) {
+	build := &pb.BuildInfo{Version: "4.5.6"}
+	for _, tc := range []struct {
+		name  string
+		start func(t *testing.T) []string
+		peer  string
+	}{
+		// The tab socket reports a refusal of its own Worker as a Connect error,
+		// so the hints identify the socket and not the Worker id.
+		{"tab socket", func(t *testing.T) []string {
+			return startExecTransport(t, "local IPC", versionMismatchWorker{build: build})
+		}, "Worker IPC"},
+		// The sibling does not register the procedure, so its dispatcher refuses
+		// it with a unary error. The local Worker has another build, so the hints
+		// show which Worker they describe.
+		{"sibling Worker", func(t *testing.T) []string {
+			h := startHubChannelHarness(t, &recordingHub{workers: workerRows("worker-A", "worker-B")}, versionMismatchWorker{build: build})
+			h.dispatcher = channel.NewDispatcher()
+			h.dispatcher.Handle(rpc.WorkerSystemServicePingProcedure, channel.Registration{}, func(_ context.Context, _ channel.Caller, _ *pb.InnerRpcRequest, w channel.ResponseWriter) {
+				_ = w.SendResponse(channelwire.NewPayloadResponse(nil))
+			})
+			h.dispatcher.Handle(rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure, channel.Registration{}, versionMismatchWorker{build: build}.DispatchWith)
+			args, relay := startExecRelay(t, versionMismatchWorker{build: &pb.BuildInfo{Version: "9.9.9"}}, h)
+			// The CLI limits the time to read the build. Open the channel of that
+			// read now, so that a slow handshake cannot use up the limit.
+			_, err := relay.AcquireChannelForTest(testutil.WallClockContext(t), "worker-B", userid.MustNew(hubChannelUser))
+			require.NoError(t, err)
+			return args
+		}, "Worker worker-B"},
+		{"direct channel", func(t *testing.T) []string {
+			return startExecTransport(t, "direct", versionMismatchWorker{build: build})
+		}, "Worker worker-B"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := runControlText(t, append(tc.start(t), "--format", "ndjson", "--", "program")...)
+			require.Equal(t, cli.ExitCode(cli.CodeVersionMismatch), result.Code, result.Stderr)
+			lines := result.lines()
+			require.Len(t, lines, 1, result.Stdout)
+			var final workerExecResult
+			require.NoError(t, json.Unmarshal([]byte(lines[0]), &final))
+			require.Equal(t, cli.CodeVersionMismatch, final.Code)
+			require.Equal(t, []string{
+				"CLI build " + version.Format(),
+				tc.peer + " build 4.5.6",
+				"upgrade the CLI or the " + tc.peer + " to a build that supports this command",
+			}, final.Hints)
+		})
+	}
+}
+
 func TestWorkerExecStatusDestinationPreflight(t *testing.T) {
 	manager := development.New(t.TempDir(), t.TempDir(), quartz.NewReal())
 	defer manager.Close()
@@ -578,10 +733,11 @@ func TestWorkerExecInputContract(t *testing.T) {
 	})
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"wk", "exec", "self", "--stdin", "--", "cat"}, &unusualInput{}, io.Discard, io.Discard)
-	require.NotZero(t, code)
+	ctx := testutil.WallClockContext(t)
+	var stderr bytes.Buffer
+	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"wk", "exec", "self", "--stdin", "--", "cat"}, &unusualInput{}, io.Discard, &stderr)
+	require.Equal(t, cli.ExitFailure, code, stderr.String())
+	require.Contains(t, stderr.String(), io.ErrUnexpectedEOF.Error())
 	select {
 	case data := <-written:
 		require.Equal(t, "last", data)
@@ -718,6 +874,92 @@ func TestWorkerExecJoinsInput(t *testing.T) {
 	require.Equal(t, "z", string(data), "a completed exec must not consume another command's input")
 }
 
+// execFrameCounter counts the output frames that the Worker sends.
+type execFrameCounter struct {
+	developmentIPC
+	frames atomic.Int64
+}
+
+func (c *execFrameCounter) DispatchWith(ctx context.Context, caller channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
+	c.developmentIPC.DispatchWith(ctx, caller, req, execFrameCountingWriter{ResponseWriter: w, frames: &c.frames})
+}
+
+type execFrameCountingWriter struct {
+	channel.ResponseWriter
+	frames *atomic.Int64
+}
+
+func (w execFrameCountingWriter) count(msg *pb.InnerStreamMessage) {
+	var event pb.ExecuteProcessEvent
+	if proto.Unmarshal(msg.GetPayload(), &event) != nil {
+		return
+	}
+	switch event.Event.(type) {
+	case *pb.ExecuteProcessEvent_Stdout, *pb.ExecuteProcessEvent_Stderr:
+		w.frames.Add(1)
+	}
+}
+
+func (w execFrameCountingWriter) SendStream(msg *pb.InnerStreamMessage) error {
+	w.count(msg)
+	return w.ResponseWriter.SendStream(msg)
+}
+
+// SendStreamContext keeps the context-aware send of the wrapped writer, which
+// the Worker prefers to SendStream.
+func (w execFrameCountingWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
+	w.count(msg)
+	return channel.SendStreamContext(ctx, w.ResponseWriter, msg)
+}
+
+// blockingWriter blocks its first write until the test calls unblock.
+type blockingWriter struct {
+	buf         bytes.Buffer
+	blocked     chan struct{}
+	released    chan struct{}
+	blockOnce   sync.Once
+	releaseOnce sync.Once
+}
+
+func newBlockingWriter() *blockingWriter {
+	return &blockingWriter{blocked: make(chan struct{}), released: make(chan struct{})}
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.blockOnce.Do(func() {
+		close(w.blocked)
+		<-w.released
+	})
+	return w.buf.Write(p)
+}
+
+func (w *blockingWriter) unblock() { w.releaseOnce.Do(func() { close(w.released) }) }
+
+// workerWaitsForOutputCredit reports whether a Worker goroutine that sends
+// process output is parked in its output window. Window.Acquire parks only when
+// the window holds no credit, so the goroutine already sent a frame for each
+// credit that the client granted.
+func workerWaitsForOutputCredit() bool {
+	stacks := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(stacks, true)
+		if n < len(stacks) {
+			stacks = stacks[:n]
+			break
+		}
+		stacks = make([]byte, 2*len(stacks))
+	}
+	for goroutine := range strings.SplitSeq(string(stacks), "\n\n") {
+		state, _, _ := strings.Cut(goroutine, "\n")
+		if strings.Contains(state, " [select") &&
+			strings.Contains(goroutine, "tunnelflow.(*Window).Acquire(") &&
+			strings.Contains(goroutine, "development.processWriter.Write(") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestWorkerExecLargeStreamBackpressure(t *testing.T) {
 	// Payload exceeds both ExecInitialInputCredit and ExecInitialOutputCredit at budget=16384 (chunkLimit=8192):
 	// 150 * 8192 = 1,228,800 bytes > 128 * 8192 output and > 64 * 8192 input.
@@ -731,36 +973,33 @@ func TestWorkerExecLargeStreamBackpressure(t *testing.T) {
 		t.Run(transport, func(t *testing.T) {
 			manager := development.New(t.TempDir(), t.TempDir(), quartz.NewReal())
 			defer manager.Close()
-			dispatch := developmentIPC{manager}
-			hub := &recordingHub{workers: workerRows("worker-A", "worker-B")}
-			args := []string{"worker", "exec"}
-			switch transport {
-			case "local IPC":
-				startSpawnIPC(t, hub, dispatch)
-				t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-				args = append(args, "self")
-			case "direct":
-				h := startHubChannelHarness(t, hub, dispatch)
-				args = append(args, "worker-B", "--hub", h.url)
-			case "sibling relay":
-				h := startHubChannelHarness(t, hub, dispatch)
-				h.relayFromWorkerA.Store(true)
-				endpoint, err := hubtransport.New(h.url)
-				require.NoError(t, err)
-				defer endpoint.CloseIdleConnections()
-				relay := crossworker.New(t.Context(), endpoint, nil, execTestDelegation{})
-				defer relay.Close()
-				startSpawnIPC(t, hub, dispatch, func(router *controlipc.Router) {
-					router.UserID = userid.MustNew(hubChannelUser)
-					router.CrossWorker = relay
-				})
-				args = append(args, "worker-B")
-			}
+			dispatch := &execFrameCounter{developmentIPC: developmentIPC{manager}}
+			args := startExecTransport(t, transport, dispatch)
 			args = append(args, "--stdin", "--", os.Args[0], "-test.run=^TestWorkerExecChildFixture$", "--", "copy-zero")
-			result := runControlIn(t, want, args...)
-			require.Equal(t, 0, result.Code, result.Stderr)
-			require.Len(t, result.Stdout, len(want))
-			require.Equal(t, want, result.Stdout)
+
+			stdout := newBlockingWriter()
+			defer stdout.unblock()
+			var stderr bytes.Buffer
+			_, exit := executeLive(t, strings.NewReader(want), stdout, &stderr, args...)
+			select {
+			case <-stdout.blocked:
+			case code := <-exit:
+				t.Fatalf("the command exited with %d before it wrote output: %s", code, stderr.String())
+			}
+
+			// The client grants no credit while the first write blocks. The Worker
+			// then either waits for credit or sends more frames than its window permits.
+			require.Eventually(t, func() bool {
+				return dispatch.frames.Load() > channelwire.ExecInitialOutputCredit || workerWaitsForOutputCredit()
+			}, 30*time.Second, 10*time.Millisecond, "the Worker neither used its output credit nor waited for more")
+			require.EqualValues(t, channelwire.ExecInitialOutputCredit, dispatch.frames.Load(), "output frames that the Worker sent before the client granted credit")
+
+			stdout.unblock()
+			code := <-exit
+			require.Equal(t, 0, code, stderr.String())
+			got := stdout.buf.String()
+			require.Len(t, got, len(want))
+			require.Equal(t, want, got)
 		})
 	}
 }
@@ -769,11 +1008,10 @@ type fakeExecChannel struct {
 	ctx       context.Context
 	closedErr error
 
-	mu         sync.Mutex
-	handlers   tunnel.RPCHandlers
-	sendErr    error
-	sentFrames [][]byte
-	canceled   bool
+	mu       sync.Mutex
+	handlers tunnel.RPCHandlers
+	sendErr  error
+	canceled bool
 }
 
 func (f *fakeExecChannel) Context() context.Context { return f.ctx }
@@ -791,14 +1029,10 @@ func (f *fakeExecChannel) SendRPCNoWait(_ context.Context, _ string, _ []byte, h
 	f.mu.Unlock()
 	return 1, nil
 }
-func (f *fakeExecChannel) SendStreamRequest(_ context.Context, _ uint64, payload []byte) error {
+func (f *fakeExecChannel) SendStreamRequest(context.Context, uint64, []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.sendErr != nil {
-		return f.sendErr
-	}
-	f.sentFrames = append(f.sentFrames, append([]byte(nil), payload...))
-	return nil
+	return f.sendErr
 }
 func (f *fakeExecChannel) CancelStream(context.Context, uint64) error {
 	f.mu.Lock()
@@ -824,7 +1058,6 @@ func (*scriptedExecIPCHandler) UpdateStream(context.Context, *pb.UpdateStreamReq
 
 func TestExecProcessStreamProtocolValidation(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
 
 	marshalEvent := func(ev *pb.ExecuteProcessEvent) *pb.InnerStreamMessage {
 		b, err := proto.Marshal(ev)
@@ -850,6 +1083,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 	t.Run("invalid ProcessStarted variants rejected", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		badStarts := []struct {
 			name    string
 			stdin   bool
@@ -869,13 +1103,14 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 					Event: &pb.ExecuteProcessEvent_Started{Started: tc.started},
 				}))
 				_, err := s.Next(ctx)
-				require.Error(t, err)
+				require.ErrorContains(t, err, "invalid process session")
 			})
 		}
 	})
 
 	t.Run("duplicate Started and events before Started rejected", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		for _, ev := range []*pb.ExecuteProcessEvent{
 			{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: []byte("early")}},
 			{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 1}},
@@ -885,7 +1120,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 			s := newExecProcessStream(true)
 			s.handleFrame(marshalEvent(ev))
 			_, err := s.Next(ctx)
-			require.Error(t, err)
+			require.ErrorContains(t, err, "process event received before started", "%T", ev.Event)
 		}
 
 		s := newExecProcessStream(false)
@@ -900,30 +1135,31 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 	t.Run("InputCredit and InputClosed validation when stdin disabled or false", func(t *testing.T) {
 		t.Parallel()
-		for _, ev := range []*pb.ExecuteProcessEvent{
-			{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 1}},
-			{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true}},
+		ctx := testutil.DeadlineContext(t)
+		for _, tc := range []struct {
+			name    string
+			stdin   bool
+			event   *pb.ExecuteProcessEvent
+			wantMsg string
+		}{
+			{"InputCredit without stdin", false, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 1}}, "invalid process input credit"},
+			{"InputClosed without stdin", false, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: true}}, "invalid process input closed event"},
+			{"zero InputCredit", true, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputCredit{InputCredit: 0}}, "invalid process input credit"},
+			{"false InputClosed", true, &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: false}}, "invalid process input closed event"},
 		} {
-			s := newExecProcessStream(false)
-			s.handleFrame(marshalEvent(validStarted(false)))
-			s.handleFrame(marshalEvent(ev))
+			s := newExecProcessStream(tc.stdin)
+			s.handleFrame(marshalEvent(validStarted(tc.stdin)))
+			s.handleFrame(marshalEvent(tc.event))
 			_, err := s.Next(ctx)
-			require.NoError(t, err)
+			require.NoError(t, err, tc.name)
 			_, err = s.Next(ctx)
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.wantMsg, tc.name)
 		}
-
-		s := newExecProcessStream(true)
-		s.handleFrame(marshalEvent(validStarted(true)))
-		s.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_InputClosed{InputClosed: false}}))
-		_, err := s.Next(ctx)
-		require.NoError(t, err)
-		_, err = s.Next(ctx)
-		require.Error(t, err)
 	})
 
 	t.Run("InputCredit and InputClosed bypass full events queue", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		s := newExecProcessStream(true)
 		s.handleFrame(marshalEvent(validStarted(true)))
 		// Exhaust all 4 input credits.
@@ -949,8 +1185,9 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("AcquireInputCredit and SendInput short-circuit after InputClosed or stream end with unused tokens", func(t *testing.T) {
+	t.Run("AcquireInputCredit and SendInput short-circuit after InputClosed, stream end, or stream failure with unused tokens", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		s := newExecProcessStream(true)
 		sendCalls := 0
 		s.sendFrameFn = func(context.Context, []byte) error {
@@ -971,10 +1208,25 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.ErrorIs(t, s2.AcquireInputCredit(ctx), tunnelflow.ErrWindowClosed)
 		require.NoError(t, s2.SendInput(ctx, []byte("x"), true))
 		assert.Zero(t, sendCalls)
+
+		// A protocol error fails the stream, and Next still reports that error.
+		s3 := newExecProcessStream(true)
+		s3.sendFrameFn = s.sendFrameFn
+		s3.handleFrame(marshalEvent(validStarted(true)))
+		s3.handleFrame(marshalEvent(&pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Stdout{Stdout: make([]byte, 65)}}))
+		require.ErrorIs(t, s3.AcquireInputCredit(ctx), tunnelflow.ErrWindowClosed)
+		require.NoError(t, s3.SendInput(ctx, []byte("x"), true))
+		assert.Zero(t, sendCalls)
+		ev, err := s3.Next(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, ev.GetStarted())
+		_, err = s3.Next(ctx)
+		require.ErrorContains(t, err, "process output chunk exceeds limit")
 	})
 
 	t.Run("SendOutputCredit short-circuits after End:true so buffered ProcessExited drains cleanly", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		s := newExecProcessStream(false)
 		s.sendFrameFn = func(context.Context, []byte) error {
 			return errors.New("transport closed after End")
@@ -1005,6 +1257,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 	t.Run("oversized stdout chunk, events overflow, and clean End without Exited", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		// Oversized stdout chunk (> chunkLimit=64)
 		s1 := newExecProcessStream(false)
 		s1.handleFrame(marshalEvent(validStarted(false)))
@@ -1039,6 +1292,7 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 
 	t.Run("direct channel unary respCh error, StreamRejected, and SendInput failure", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		// Unary respCh error
 		fc1 := &fakeExecChannel{ctx: t.Context()}
 		s1, err := openChannelExecStream(ctx, fc1, false, nil)
@@ -1071,10 +1325,31 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		assert.Equal(t, stageRPCFailed, coded.Code)
 		assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 		s3.Cancel()
+		fc3.mu.Lock()
+		assert.True(t, fc3.canceled, "Cancel must send the cancel frame")
+		fc3.mu.Unlock()
+
+		// A channel that ends after ProcessStarted fails with its close error
+		chCtx, endChannel := context.WithCancel(t.Context())
+		defer endChannel()
+		fc4 := &fakeExecChannel{ctx: chCtx, closedErr: errors.New("peer websocket closed")}
+		s4, err := openChannelExecStream(ctx, fc4, false, nil)
+		require.NoError(t, err)
+		fc4.handlers.Stream(marshalEvent(validStarted(false)))
+		endChannel()
+		ev, err := s4.Next(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, ev.GetStarted())
+		_, err = s4.Next(ctx)
+		require.ErrorAs(t, err, &coded)
+		assert.Equal(t, stageRPCFailed, coded.Code)
+		assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+		assert.ErrorContains(t, err, "peer websocket closed")
 	})
 
 	t.Run("local IPC pre-start offline error vs post-start abrupt socket close", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		// Pre-start offline error arriving on first stream.Receive() -> stageChannelOpenFailed
 		preStartErr := connect.NewError(connect.CodeUnavailable, "worker is offline")
 		srv1 := connect.NewServer()
@@ -1095,37 +1370,69 @@ func TestExecProcessStreamProtocolValidation(t *testing.T) {
 		require.ErrorAs(t, err, &coded)
 		assert.Equal(t, stageChannelOpenFailed, coded.Code)
 
-		// Post-start abrupt socket close (io.ErrUnexpectedEOF) -> stageRPCFailed + CodeUnavailable
+		// A post-start disconnect or internal error -> stageRPCFailed + CodeUnavailable
 		startedPayload, err := proto.Marshal(validStarted(false))
 		require.NoError(t, err)
-		srv2 := connect.NewServer()
-		rpc.RegisterControlIPCServiceHandler(srv2, &scriptedExecIPCHandler{
-			streamFn: func(streamCtx context.Context, _ *pb.StreamInnerRequest, stream rpc.ControlIPCServiceStreamInnerServerStream) error {
-				if err := stream.Send(&pb.InnerStreamMessage{Payload: startedPayload}); err != nil {
-					return err
+		for _, tc := range []struct {
+			name string
+			// end ends the stream after the client received ProcessStarted.
+			end func(closeConnections func()) error
+			// wantErr is the transport error that the client keeps in the chain.
+			wantErr error
+		}{
+			{"abrupt socket close", func(closeConnections func()) error {
+				closeConnections()
+				return nil
+			}, io.ErrUnexpectedEOF},
+			{"internal error that the server reports", func(func()) error {
+				return connect.NewError(connect.CodeInternal, io.ErrUnexpectedEOF.Error())
+			}, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				startedReceived := make(chan struct{})
+				var closeConnections func()
+				srv2 := connect.NewServer()
+				rpc.RegisterControlIPCServiceHandler(srv2, &scriptedExecIPCHandler{
+					streamFn: func(streamCtx context.Context, _ *pb.StreamInnerRequest, stream rpc.ControlIPCServiceStreamInnerServerStream) error {
+						if err := stream.Send(&pb.InnerStreamMessage{Payload: startedPayload}); err != nil {
+							return err
+						}
+						// A close before the client reads the frame can discard the frame.
+						select {
+						case <-startedReceived:
+						case <-streamCtx.Done():
+							return streamCtx.Err()
+						}
+						return tc.end(closeConnections)
+					},
+				})
+				mux2 := http.NewServeMux()
+				connecthttp.Mount(mux2, srv2, connecthttp.WithReadMaxBytes(0))
+				httpSrv2 := httptest.NewServer(mux2)
+				t.Cleanup(httpSrv2.Close)
+				closeConnections = httpSrv2.CloseClientConnections
+				ipcClient2 := rpc.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpSrv2.Client(), httpSrv2.URL, connecthttp.WithReadMaxBytes(0))))
+				s2, err := openLocalIPCClientExecStream(ctx, ipcClient2, "worker-A", false, nil)
+				require.NoError(t, err)
+				ev, err := s2.Next(ctx)
+				require.NoError(t, err)
+				require.NotNil(t, ev.GetStarted())
+				close(startedReceived)
+				_, err = s2.Next(ctx)
+				var coded *codedRPCError
+				require.ErrorAs(t, err, &coded)
+				assert.Equal(t, stageRPCFailed, coded.Code)
+				assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+				if tc.wantErr != nil {
+					assert.ErrorIs(t, err, tc.wantErr)
 				}
-				// Return an abrupt internal error matching unexpected EOF on broken pipe.
-				return connect.NewError(connect.CodeInternal, io.ErrUnexpectedEOF.Error()).WithCause(io.ErrUnexpectedEOF)
-			},
-		})
-		mux2 := http.NewServeMux()
-		connecthttp.Mount(mux2, srv2, connecthttp.WithReadMaxBytes(0))
-		httpSrv2 := httptest.NewServer(mux2)
-		t.Cleanup(httpSrv2.Close)
-		ipcClient2 := rpc.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpSrv2.Client(), httpSrv2.URL, connecthttp.WithReadMaxBytes(0))))
-		s2, err := openLocalIPCClientExecStream(ctx, ipcClient2, "worker-A", false, nil)
-		require.NoError(t, err)
-		ev, err := s2.Next(ctx)
-		require.NoError(t, err)
-		require.NotNil(t, ev.GetStarted())
-		_, err = s2.Next(ctx)
-		require.ErrorAs(t, err, &coded)
-		assert.Equal(t, stageRPCFailed, coded.Code)
-		assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+			})
+		}
 	})
 
 	t.Run("OutputCreditBatch clamping and in-band RELAY_DISCONNECTED precedence", func(t *testing.T) {
 		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
 		for _, tc := range []struct {
 			initial uint32
 			want    int

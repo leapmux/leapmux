@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -238,6 +241,35 @@ func (w *refuseBindStreamWriter) BindStream(channel.StreamController) (func(), b
 	return nil, false
 }
 
+// backpressuredExecWriter accepts the first frame, then holds each later frame
+// until its context ends, as a transport with a full send gate does.
+type backpressuredExecWriter struct {
+	*testResponseWriter
+	accepted atomic.Bool
+	waiting  chan struct{}
+	unblock  chan struct{}
+}
+
+func (w *backpressuredExecWriter) SendStream(msg *pb.InnerStreamMessage) error {
+	return w.SendStreamContext(context.Background(), msg)
+}
+
+func (w *backpressuredExecWriter) SendStreamContext(ctx context.Context, msg *pb.InnerStreamMessage) error {
+	if w.accepted.CompareAndSwap(false, true) || msg.GetEnd() {
+		return w.testResponseWriter.SendStream(msg)
+	}
+	select {
+	case w.waiting <- struct{}{}:
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.unblock:
+		return errors.New("the test ended before the send was withdrawn")
+	}
+}
+
 func TestDevelopmentExecuteProcessStream(t *testing.T) {
 	t.Parallel()
 	_, dispatcher, _ := setupTestService(t)
@@ -322,6 +354,31 @@ func TestDevelopmentExecuteProcessStream(t *testing.T) {
 			require.Zero(t, exited.GetExitCode())
 		})
 	}
+
+	t.Run("a cancellation withdraws a blocked output frame", func(t *testing.T) {
+		ctx := testutil.WallClockContext(t)
+		body, err := proto.Marshal(&pb.ExecuteProcessRequest{Spec: &pb.ProcessSpec{
+			Argv:  []string{os.Args[0], "-test.run=^TestDevelopmentProcessReadFixture$"},
+			Env:   []string{"LEAPMUX_PROCESS_READ_FIXTURE=1"},
+			Stdin: true,
+		}})
+		require.NoError(t, err)
+		w := &backpressuredExecWriter{
+			testResponseWriter: newTestWriter(),
+			waiting:            make(chan struct{}, 1),
+			unblock:            make(chan struct{}),
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			dispatchTestRequest(dispatcher, ctx, channel.LocalIPCCaller(owner), &pb.InnerRpcRequest{Method: method, Payload: body}, w)
+		}()
+		// Release the handler even when the send ignores the cancellation.
+		defer func() { close(w.unblock); <-done }()
+		testutil.Receive(t, w.waiting, "a blocked output frame")
+		w.deliverStreamRequest(nil, true)
+		testutil.Receive(t, done, "the handler to return after the cancellation")
+	})
 
 	t.Run("BindStream refusal fails cleanly", func(t *testing.T) {
 		ctx := testutil.WallClockContext(t)

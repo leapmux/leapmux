@@ -35,7 +35,8 @@ import (
 // hand-written here, but WSReadLimit reads the contract's chunk cap so the
 // two cannot drift apart.
 const (
-	// MaxDevelopmentChunk limits each file transfer payload.
+	// MaxDevelopmentChunk limits each payload of a file transfer and of an
+	// integration verification.
 	MaxDevelopmentChunk = 64 << 10
 
 	// ExecMaxChunkBytes caps one streaming ExecuteProcess stdout, stderr, or

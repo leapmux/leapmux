@@ -1391,16 +1391,19 @@ func (b *boundSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
 // SendStreamContext allows a canceled caller to withdraw a stream message
 // that has yet to start sending. An in-progress message sends every chunk.
 func (b *boundSender) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
-	slog.Debug("sending inner stream message",
+	attrs := []any{
 		"channel_id", b.sender.channelID,
 		"correlation_id", b.requestID,
 		"method", b.method,
 		"end", msg.GetEnd(),
 		"is_error", msg.GetError() != nil,
 		"error_code", msg.GetError().GetCode(),
-		"error_message", msg.GetError().GetMessage(),
 		"payload_len", len(msg.GetPayload()),
-	)
+	}
+	if !rpcaccess.MetadataOnlyLogging(b.method) {
+		attrs = append(attrs, "error_message", msg.GetError().GetMessage())
+	}
+	slog.Debug("sending inner stream message", attrs...)
 	if err := b.sender.sendEncryptedContext(ctx, b.requestID, &leapmuxv1.InnerMessage{
 		Kind: &leapmuxv1.InnerMessage_Stream{Stream: msg},
 	}, nil); err != nil {

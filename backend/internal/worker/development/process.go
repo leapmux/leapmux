@@ -31,10 +31,6 @@ import (
 
 const maxQueuedProcessSignals = 16
 
-type streamContextSender interface {
-	SendStreamContext(context.Context, *pb.InnerStreamMessage) error
-}
-
 type execProtocolError struct {
 	code    codes.Code
 	message string
@@ -55,10 +51,7 @@ func (s *execStreamSender) sendRaw(msg *pb.InnerStreamMessage) error {
 	if err := s.deliveryCtx.Err(); err != nil {
 		return err
 	}
-	if scoped, ok := s.sender.(streamContextSender); ok {
-		return scoped.SendStreamContext(s.deliveryCtx, msg)
-	}
-	return s.sender.SendStream(msg)
+	return channel.SendStreamContext(s.deliveryCtx, s.sender, msg)
 }
 
 func (s *execStreamSender) sendEvent(event *pb.ExecuteProcessEvent, end bool) error {
@@ -96,12 +89,6 @@ func (s *execStreamSender) markFailed() {
 	s.outputWindow.Close()
 }
 
-func (s *execStreamSender) sendFailed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.failed
-}
-
 func (s *execStreamSender) sendError(code codes.Code, message string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,6 +97,25 @@ func (s *execStreamSender) sendError(code codes.Code, message string) {
 	}
 	s.ended = true
 	_ = s.sender.SendError(int32(code), message)
+}
+
+// finish sends the final frame of the stream. exited is nil when the client never
+// received ProcessStarted.
+func (s *execStreamSender) finish(ctrl *execStreamController, exited *pb.ProcessExited) {
+	if exited != nil && ctrl.protocolError() == nil && !ctrl.isCanceled() && s.deliveryCtx.Err() == nil {
+		event := &pb.ExecuteProcessEvent{Event: &pb.ExecuteProcessEvent_Exited{Exited: exited}}
+		if s.sendEvent(event, true) == nil {
+			return
+		}
+	}
+	// A protocol violation can arrive at any point above, also while the frame
+	// waits for the transport. failProtocol records the error before it cancels
+	// deliveryCtx, so this read finds each violation that withheld ProcessExited.
+	if pe := ctrl.protocolError(); pe != nil {
+		s.sendError(pe.code, pe.message)
+		return
+	}
+	s.sendBestEffortEnd()
 }
 
 func (s *execStreamSender) sendBestEffortEnd() {
@@ -525,7 +531,10 @@ func (p *commandOutputPipe) Read(buf []byte) (int, error) {
 // trackedCommand keeps the pipe and process results independent. os/exec
 // suppresses its copy error when the native wait also returns an ExitError.
 type trackedCommand struct {
-	owner              *procutil.ProcessOwner
+	owner *procutil.ProcessOwner
+	// ownerCanceled closes after the owner canceled the command, because the
+	// context of the command ended. It stays open when the root exits first.
+	ownerCanceled      chan struct{}
 	readEnds           [2]*commandOutputPipe
 	copyErrors         chan error
 	stopTracking       func() error
@@ -533,7 +542,14 @@ type trackedCommand struct {
 }
 
 func startTrackedCommand(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error) {
-	c := &trackedCommand{owner: procutil.PrepareProcess(cmd), copyErrors: make(chan error, 2)}
+	c := &trackedCommand{owner: procutil.PrepareProcess(cmd), ownerCanceled: make(chan struct{}), copyErrors: make(chan error, 2)}
+	if cancelOwner := cmd.Cancel; cancelOwner != nil {
+		// os/exec calls Cancel at most once.
+		cmd.Cancel = func() error {
+			defer close(c.ownerCanceled)
+			return cancelOwner()
+		}
+	}
 	for i, childEnd := range []*io.Writer{&cmd.Stdout, &cmd.Stderr} {
 		readEnd, writeEnd, err := os.Pipe()
 		if err != nil {
@@ -712,26 +728,9 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 	}
 	defer release()
 
-	finalizeStream := func(exited *pb.ProcessExited) error {
-		if pe := ctrl.protocolError(); pe != nil {
-			streamSender.sendError(pe.code, pe.message)
-			return nil
-		}
-		if streamSender.sendFailed() {
-			return nil
-		}
-		if deliveryCtx.Err() == nil && !ctrl.isCanceled() && exited != nil {
-			_ = streamSender.sendEvent(&pb.ExecuteProcessEvent{
-				Event: &pb.ExecuteProcessEvent_Exited{Exited: exited},
-			}, true)
-			return nil
-		}
-		streamSender.sendBestEffortEnd()
-		return nil
-	}
-
 	if deliveryCtx.Err() != nil {
-		return finalizeStream(nil)
+		streamSender.finish(ctrl, nil)
+		return nil
 	}
 
 	var childStdin io.WriteCloser
@@ -747,8 +746,6 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 			return err
 		}
 		defer closeStdin()
-		stopStdinCancel := context.AfterFunc(execCtx, closeStdin)
-		defer stopStdinCancel()
 	}
 
 	startedSent := make(chan struct{})
@@ -767,12 +764,31 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 		stderr:       true,
 		size:         int(limit),
 	}
-	owned, err := startTrackedCommand(cmd, m.clock, stdout, stderr)
+	owned, err := m.startCommand(cmd, m.clock, stdout, stderr)
 	if err != nil {
+		// exec.Cmd.Start refuses a context that ended after the check above.
+		if deliveryCtx.Err() != nil {
+			streamSender.finish(ctrl, nil)
+			return nil
+		}
 		return err
 	}
 
 	workerDone := make(chan struct{})
+	if spec.Stdin {
+		// The root can exit as soon as stdin reaches EOF. The owner must first
+		// capture the descendants, because a dead root does not lead to them, and
+		// record that the root still ran, because a timeout otherwise looks like
+		// a normal exit. Its cancellation does both.
+		stopStdinCancel := context.AfterFunc(execCtx, func() {
+			select {
+			case <-owned.ownerCanceled:
+				closeStdin()
+			case <-workerDone:
+			}
+		})
+		defer stopStdinCancel()
+	}
 	ownerReady := make(chan struct{})
 	close(ownerReady)
 
@@ -820,7 +836,8 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 		close(workerDone)
 		closeStdin()
 		helpers.Wait()
-		return finalizeStream(nil)
+		streamSender.finish(ctrl, nil)
+		return nil
 	}
 	close(startedSent)
 
@@ -896,5 +913,6 @@ func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, req *pb.
 	closeStdin()
 	helpers.Wait()
 
-	return finalizeStream(exited)
+	streamSender.finish(ctrl, exited)
+	return nil
 }

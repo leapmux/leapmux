@@ -240,9 +240,10 @@ func classifyLocalIPCExecErr(err error, startedSeen bool) error {
 		}
 		return &codedRPCError{Code: stageRPCFailed, Cause: err}
 	}
-	// After ProcessStarted, abrupt local IPC socket drops surface as
-	// connect.CodeInternal wrapping io.ErrUnexpectedEOF or raw transport errors.
-	// Classify them as CodeUnavailable so outcome_unknown and ExitUnavailable hold.
+	// After ProcessStarted, a dropped local IPC socket surfaces as CodeUnavailable,
+	// usually with io.ErrUnexpectedEOF as its cause. An aborted or failed handler
+	// surfaces as CodeInternal. Classify each one, and any error with no Connect
+	// code, as CodeUnavailable so outcome_unknown and ExitUnavailable hold.
 	if errors.Is(err, io.ErrUnexpectedEOF) || !errors.As(err, new(*connect.Error)) || connect.CodeOf(err) == connect.CodeInternal {
 		return &codedRPCError{
 			Code:  stageRPCFailed,

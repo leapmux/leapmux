@@ -747,7 +747,8 @@ func TestControlGroups_RefuseAnUnknownCommand(t *testing.T) {
 
 // TestCommandTree_KeepsTheRulesOfEveryLeaf runs the checks of every leaf of
 // the binary: a summary, examples that parse against the grammar, flag help
-// written one way, and no optional target on a command that changes state.
+// written one way, and no optional target on a command that changes state,
+// except the targets in OptionalMutatingTargets.
 func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
 	t.Parallel()
 	var targets []string

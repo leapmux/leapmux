@@ -762,7 +762,7 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 		stop()
 		return nil, err
 	}
-	owned, err := startTrackedCommand(cmd, m.clock, log, log)
+	owned, err := m.startCommand(cmd, m.clock, log, log)
 	if err != nil {
 		cancel()
 		stop()

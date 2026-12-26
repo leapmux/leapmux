@@ -293,7 +293,7 @@ func (c *Client) CallInner(ctx context.Context, targetWorkerID string, userID us
 		if _, ok := errors.AsType[*tunnel.TransportClosedError](err); ok {
 			// Preserve the dispatch phase across IPC. A Connect failure here
 			// would let tab close treat a lost reply as an offline Worker.
-			return nil, &channelwire.RPCError{Code: int32(connect.CodeUnavailable), Message: err.Error(), Reason: leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED}
+			return nil, relayDisconnected(err)
 		}
 		return nil, err
 	}
@@ -354,14 +354,14 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 	var stopping atomic.Bool
 	var sendMu sync.Mutex
 	var closed bool
-	forward := func(m *leapmuxv1.InnerStreamMessage) (sent bool, settled bool, sendErr error) {
+	forward := func(m *leapmuxv1.InnerStreamMessage) (settled bool, sendErr error) {
 		if stopping.Load() {
-			return false, false, nil
+			return false, nil
 		}
 		sendMu.Lock()
 		defer sendMu.Unlock()
 		if closed {
-			return false, false, nil
+			return false, nil
 		}
 		if onMsg != nil {
 			sendErr = onMsg(m)
@@ -371,7 +371,19 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 			stopping.Store(true)
 			settled = true
 		}
-		return true, settled, sendErr
+		return settled, sendErr
+	}
+	// settleError ends the stream with rpcErr, unless another outcome settled it
+	// first. The caller also gets the error as a frame, because the Connect error
+	// that the router makes of the returned one has no reason, and it looks like
+	// an error of the local socket.
+	settleError := func(rpcErr *channelwire.RPCError) error {
+		frame := channelwire.NewStreamErrorWithDetails(rpcErr.Code, rpcErr.Message, rpcErr.Domain, rpcErr.Reason)
+		if settled, _ := forward(frame); settled {
+			finish(rpcErr)
+		}
+		<-done
+		return streamErr
 	}
 	// A streaming RPC can end with a unary error (InnerRpcResponse) instead of
 	// a stream frame -- "unknown method", "no dispatcher configured" or "too many
@@ -386,7 +398,7 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 	reqID, err := ch.SendRequestNoWait(ctx, req, tunnel.RPCHandlers{
 		Response: respCh,
 		Stream: func(m *leapmuxv1.InnerStreamMessage) {
-			_, settled, sendErr := forward(m)
+			settled, sendErr := forward(m)
 			if !settled {
 				return
 			}
@@ -401,6 +413,10 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 		},
 	})
 	if err != nil {
+		if ctx.Err() == nil && ch.Context().Err() != nil {
+			// The channel ended before it accepted the request.
+			return settleError(relayDisconnected(err))
+		}
 		return err
 	}
 	// Defers run LIFO: stop admitting new frames first, unregister handlers
@@ -429,13 +445,6 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 			bindCtrl(newCrossWorkerStreamCtrl(ch, reqID))
 		}
 	}
-	settleError := func(rpcErr *channelwire.RPCError, errFrame *leapmuxv1.InnerStreamMessage) error {
-		if _, settled, _ := forward(errFrame); settled {
-			finish(rpcErr)
-		}
-		<-done
-		return streamErr
-	}
 	select {
 	case <-done:
 		return streamErr
@@ -446,60 +455,36 @@ func runStream(ctx context.Context, ch streamRPCChannel, req *leapmuxv1.InnerRpc
 		// No nil branch: recvLoop never delivers nil and respCh is never closed, so a
 		// closed channel wakes the ch.Context().Done() branch below (see
 		// tunnel.Channel.Close), never this one.
-		return channelwire.ErrorOf(resp.GetError())
-	case ctrlErr := <-ctrlErrCh:
-		var rpcErr *channelwire.RPCError
-		var errFrame *leapmuxv1.InnerStreamMessage
-		if errors.Is(ctrlErr, errStreamQueueOverflow) {
-			rpcErr = &channelwire.RPCError{
-				Code:    int32(connect.CodeResourceExhausted),
-				Message: ctrlErr.Error(),
-			}
-			errFrame = channelwire.NewStreamError(rpcErr.Code, rpcErr.Message)
-		} else {
-			cause := ch.ClosedErr()
-			if cause == nil {
-				cause = ctrlErr
-			}
-			rpcErr = &channelwire.RPCError{
-				Code:    int32(connect.CodeUnavailable),
-				Message: cause.Error(),
-				Reason:  leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED,
-			}
-			errFrame = channelwire.NewStreamErrorWithDetails(
-				rpcErr.Code,
-				rpcErr.Message,
-				leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED,
-				rpcErr.Reason,
-			)
+		if refusal, ok := errors.AsType[*channelwire.RPCError](channelwire.ErrorOf(resp.GetError())); ok {
+			return settleError(refusal)
 		}
-		return settleError(rpcErr, errFrame)
+		return nil
+	case ctrlErr := <-ctrlErrCh:
+		if errors.Is(ctrlErr, errStreamQueueOverflow) {
+			return settleError(&channelwire.RPCError{Code: int32(connect.CodeResourceExhausted), Message: ctrlErr.Error()})
+		}
+		cause := ch.ClosedErr()
+		if cause == nil {
+			cause = ctrlErr
+		}
+		return settleError(relayDisconnected(cause))
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-ch.Context().Done():
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		cause := ch.ClosedErr()
-		if cause == nil {
-			cause = ch.Context().Err()
-		}
-		msg := "worker channel closed"
-		if cause != nil {
-			msg = cause.Error()
-		}
-		rpcErr := &channelwire.RPCError{
-			Code:    int32(connect.CodeUnavailable),
-			Message: msg,
-			Reason:  leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED,
-		}
-		errFrame := channelwire.NewStreamErrorWithDetails(
-			rpcErr.Code,
-			rpcErr.Message,
-			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED,
-			rpcErr.Reason,
-		)
-		return settleError(rpcErr, errFrame)
+		return settleError(relayDisconnected(ch.ClosedErr()))
+	}
+}
+
+// relayDisconnected is the error of a call that lost the channel to its sibling
+// worker. The reason lets the CLI tell the lost reply from an offline worker.
+func relayDisconnected(cause error) *channelwire.RPCError {
+	return &channelwire.RPCError{
+		Code:    int32(connect.CodeUnavailable),
+		Message: cause.Error(),
+		Reason:  leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED,
 	}
 }
 

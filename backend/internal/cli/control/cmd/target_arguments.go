@@ -96,7 +96,9 @@ func configureControlTree(cmd *cobra.Command) {
 // must fail before any request, even if another selector comes first.
 func rejectBlankTargets(cmd *cobra.Command, specs []cli.ArgSpec, args []string) error {
 	positional := args
-	if dash := cmd.ArgsLenAtDash(); dash >= 0 {
+	// Only a command that declares "--" gives the values after it to a program.
+	// In every other command, a value after "--" can still be a target.
+	if dash := cmd.ArgsLenAtDash(); dash >= 0 && cli.DeclaresDash(cmd.Use) {
 		positional = args[:min(dash, len(args))]
 	}
 	if len(specs) > 0 {

@@ -30,8 +30,9 @@ type TreeRules struct {
 	// Targets lists the argument names that select an existing object, such
 	// as "tab". A command that changes state takes such an argument as a
 	// REQUIRED one: an optional one defaults to the caller's own object, so
-	// a bare invocation would act on the tab that runs it. Each such
-	// argument also states its forms in the help.
+	// a bare invocation would act on the tab that runs it.
+	// OptionalMutatingTargets lists the exceptions. Each such argument also
+	// states its forms in the help.
 	Targets []string
 	// RequireCompleteTargets requires every leaf that declares an argument in
 	// Targets to register a positional completion function (Leaf.Complete).

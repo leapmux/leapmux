@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,14 @@ func ParseArgSpecs(use string) []ArgSpec {
 		out = append(out, spec)
 	}
 	return out
+}
+
+// DeclaresDash reports whether a Use line declares "--", as in
+// "exec [worker] [flags] -- <program> [arg...]". Such a command separates the
+// arguments before "--" from those after it. In every other command, "--" only
+// ends the flags, and each value fills the next declared argument.
+func DeclaresDash(use string) bool {
+	return slices.Contains(strings.Fields(use), "--")
 }
 
 // specAt returns the declaration of the positional argument at index i.

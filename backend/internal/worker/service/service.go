@@ -1974,6 +1974,11 @@ type metadataOnlyPayloadWriter struct {
 	procedure string
 }
 
+// SendStreamContext forwards context-aware stream sends to the wrapped writer.
+func (w metadataOnlyPayloadWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+	return channel.SendStreamContext(ctx, w.ResponseWriter, msg)
+}
+
 // Register registers a plain owner-only handler.
 func (o ownerOnlyRegistrar) Register(procedure string, handler channel.HandlerFunc) {
 	o.RegisterMode(procedure, dispatchPlain, handler)

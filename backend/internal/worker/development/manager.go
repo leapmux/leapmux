@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
+	"os/exec"
 	"slices"
 	"sync"
 	"time"
@@ -63,6 +65,9 @@ type Manager struct {
 	ready          map[string]bool
 	staging        map[string]bool
 	sweep          *quartz.Timer
+	// startCommand is startTrackedCommand in production. A test replaces it to
+	// act immediately before or after the spawn.
+	startCommand func(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error)
 }
 
 func New(dataDir, home string, clock quartz.Clock) *Manager {
@@ -71,6 +76,7 @@ func New(dataDir, home string, clock quartz.Clock) *Manager {
 		root: dataDir, home: home, clock: clock, ctx: ctx, cancel: cancel,
 		sessions: map[string]*session{}, running: map[string]context.CancelFunc{},
 		imports: make(map[string]*packImport), pendingResults: make(map[string]*pb.VerifyIntegrationResponse), ready: map[string]bool{}, staging: map[string]bool{},
+		startCommand: startTrackedCommand,
 	}
 	m.scheduleSweep()
 	return m
@@ -109,8 +115,10 @@ func (m *Manager) admit(c channel.Caller, v any, cleanup func()) (*session, erro
 	return m.admitSession(c, v, cleanup, true)
 }
 
-// A session being prepared is under the opening request's deadline. Its
-// inactivity lease starts only when the caller can make a second request.
+// admitSession admits a session, with an inactivity lease when idle is true. A
+// session being prepared is under the opening request's deadline, so its lease
+// starts later, when the caller can make a second request. A streaming process
+// never gets a lease, because the end of its stream ends the session.
 func (m *Manager) admitSession(c channel.Caller, v any, cleanup func(), idle bool) (*session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
