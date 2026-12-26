@@ -152,7 +152,6 @@ export interface AgentMeta {
   /** Backend-authoritative: whether the tab can interrupt this agent's turn. */
   acceptsInterrupt?: boolean | undefined
   supportsFork?: boolean | undefined
-  supportsStoredSecrets?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
   /** How a queued input reaches the agent while its turn runs (see AgentInfo.queued_input_dispatch). */
   queuedInputDispatch?: QueuedInputDispatch | undefined
@@ -681,7 +680,6 @@ export function agentStateLevelMetadata(
     providerChildKey: level.providerChildKey,
     forkedFromAgentId: level.forkedFromAgentId,
     supportsFork: level.supportsFork,
-    supportsStoredSecrets: level.supportsStoredSecrets,
     supportsAgentRestart: level.supportsAgentRestart,
     backgroundTaskStatus: level.backgroundTaskStatus,
     resumeHandle: level.resumeHandle,

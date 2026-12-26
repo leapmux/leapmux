@@ -704,7 +704,7 @@ Choose the capitalization of English UI text by its role. The name of an action 
 | Choice or switch that names an action | Title case | **Keep Worktree**, **Create New Worktree**, **Keep Draft** |
 | Tab, section of Preferences, and accessible name of a menu | Title case | **New Tab**, **Developer Tools**, **Viewport Size** |
 | Heading inside a menu | Title case | **Sort By**, **Saved SSH Hosts** |
-| Title of a dialog or a page that states an action, or that repeats the label of the control that opens it | Title case, no trailing ellipsis | **Restart Worker**, **Verify Your Identity**, **Stored Secrets** |
+| Title of a dialog or a page that states an action, or that repeats the label of the control that opens it | Title case, no trailing ellipsis | **Restart Worker**, **Verify Your Identity**, **Preferences** |
 | Any other title: a question, a statement, or a thing | Sentence case | **Reset SSH Worker registration?**, **Worker public key changed**, **Session goal** |
 | Heading inside a page, a panel, or a dialog | Sentence case | **Tabs to close**, **Pending launches**, **To start again** |
 | Field label, name of a setting, table header, value of a choice, badge, status, and placeholder | Sentence case | **Display name**, **Terminal font size**, **This device**, Loading Workers… |

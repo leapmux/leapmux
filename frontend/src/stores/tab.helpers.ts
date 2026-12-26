@@ -197,7 +197,6 @@ export function protoToAgentTabFields(
     acceptsMessages: agent.acceptsMessages,
     acceptsInterrupt: agent.acceptsInterrupt,
     supportsFork: agent.supportsFork,
-    supportsStoredSecrets: agent.supportsStoredSecrets,
     supportsAgentRestart: agent.supportsAgentRestart,
     queuedInputDispatch: agent.queuedInputDispatch,
     permissionPresets: agent.permissionPresets,
@@ -549,7 +548,6 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     acceptsInterrupt: tab.acceptsInterrupt ?? false,
     queuedInputDispatch: tab.queuedInputDispatch ?? QueuedInputDispatch.NONE,
     rootAgentId: tab.rootAgentId ?? '',
-    supportsStoredSecrets: tab.supportsStoredSecrets ?? false,
     supportsAgentRestart: tab.supportsAgentRestart ?? false,
   } as AgentInfo
 }

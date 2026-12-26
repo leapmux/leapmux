@@ -1314,62 +1314,6 @@ _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-argu
 leapmux agent recover 87a19d5f
 ```
 
-### `leapmux agent secrets`
-
-List and remove the secrets that an agent's runtime stores for its shell commands.
-
-#### `leapmux agent secrets list`
-
-List the secrets that the runtime of a running agent stores and gives the agent's shell commands, by name and scope. The values stay in the runtime.
-
-The scope states where the runtime keeps a secret:
-
-- project: for the project of the agent's working directory.
-- global: for every project.
-
-The agent must run. -q prints the name of each secret.
-
-_Aliases: `ls`._
-
-```text
-leapmux agent secrets list [agent] [flags]
-```
-
-_Common: `[agent]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux agent secrets list 87a19d5f
-```
-
-#### `leapmux agent secrets remove`
-
-Remove one secret that the runtime of a running agent stores. The agent's later shell commands, and those of every agent that shares the store, no longer receive it.
-
-A name that the runtime stores in both scopes needs `--scope`.
-
-_Aliases: `rm` · Mutates state._
-
-```text
-leapmux agent secrets remove <agent> <name> [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `<name>` | the name of the secret, as `agent secrets list` prints it |
-
-| Flag | Description |
-|---|---|
-| `--scope string` | the scope of the secret: project or global |
-
-_Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
-
-```sh
-leapmux agent secrets remove 87a19d5f PROBE_API_KEY
-
-# Remove the global secret of a name that both scopes hold.
-leapmux agent secrets remove 87a19d5f PROBE_API_KEY --scope global
-```
-
 ### `leapmux agent search`
 
 Search agent conversation transcripts across one or more Workers.

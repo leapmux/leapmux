@@ -92,7 +92,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
-	registerAgentSecretHandlers(d, svc)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, dispatchTracked,
 		svc.handleOpenAgent)
 
@@ -1865,16 +1864,15 @@ func (svc *Service) agentToProtoWithTurns(a *db.Agent, live agentLiveness, gs *l
 		OptionGroups:      svc.optionGroupsForAgent(a),
 		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 
-		StartupError:          derived.startupError,
-		StartupMessage:        derived.startupMessage,
-		StartupPrompt:         derived.startupPrompt,
-		QueuedInputDispatch:   svc.queuedInputDispatch(a, isRunning),
-		SpawnedByAgentId:      a.SpawnedByAgentID,
-		ForkedFromAgentId:     a.ForkedFromAgentID,
-		SupportsFork:          fork.UnavailableReason == "",
-		ForkCapabilities:      fork,
-		SupportsAgentRestart:  svc.supportsAgentRestart(a),
-		SupportsStoredSecrets: svc.agentStoresSecrets(a),
+		StartupError:         derived.startupError,
+		StartupMessage:       derived.startupMessage,
+		StartupPrompt:        derived.startupPrompt,
+		QueuedInputDispatch:  svc.queuedInputDispatch(a, isRunning),
+		SpawnedByAgentId:     a.SpawnedByAgentID,
+		ForkedFromAgentId:    a.ForkedFromAgentID,
+		SupportsFork:         fork.UnavailableReason == "",
+		ForkCapabilities:     fork,
+		SupportsAgentRestart: svc.supportsAgentRestart(a),
 	}
 
 	if a.PendingPermissionPreset.Valid {

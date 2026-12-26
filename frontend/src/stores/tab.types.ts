@@ -216,8 +216,6 @@ export interface AgentTab extends BaseTab {
   acceptsInterrupt?: boolean | undefined
   /** Whether the source provider can fork the agent's conversation history. */
   supportsFork?: boolean | undefined
-  /** Whether the running agent's runtime stores secrets that the user can list and remove (AgentInfo.supports_stored_secrets). */
-  supportsStoredSecrets?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
   /**
    * How a queued input reaches the agent while its turn runs: Steer, Preempt,

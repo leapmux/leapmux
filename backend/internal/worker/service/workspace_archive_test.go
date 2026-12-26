@@ -710,9 +710,6 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, &leapmuxv1.RestartAgentRequest{AgentId: agentID}},
 		{leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure, &leapmuxv1.InspectAgentRestartRequest{AgentId: agentID}},
 		{leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure, &leapmuxv1.InterruptAgentRequest{AgentId: agentID}},
-		{leapmuxv1connect.WorkerAgentServiceRemoveAgentSecretProcedure, &leapmuxv1.RemoveAgentSecretRequest{
-			AgentId: agentID, Secret: &leapmuxv1.AgentStoredSecret{Name: "API_KEY", Scope: leapmuxv1.AgentSecretScope_AGENT_SECRET_SCOPE_GLOBAL},
-		}},
 		{leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 			AgentId: agentID, InputId: "input-1", Text: "hi",
 			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
