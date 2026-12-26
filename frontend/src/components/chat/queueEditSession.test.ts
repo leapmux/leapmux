@@ -345,17 +345,23 @@ describe('createQueueEditSession ownership loss', () => {
       expect(getAttachments(ctrlKey)).toEqual([ctrlAtt])
       expect(invalidateReads).not.toHaveBeenCalled()
 
+      // Overwrite AGENT_ID after loadQueueEdit snapshots normalAttachmentRestore, so any
+      // premature restore on agent switch (or missing restore on edit close) is observable.
+      const sentinel = makeTestAttachment('mutated-normal')
+      setAttachments(AGENT_ID, [sentinel])
+
       // Seed an edit attachment, then switch to another agent while the edit is still open:
       // switching agents must not prematurely restore and discard normalAttachmentRestore.
       setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-1')])
       setAgentId('a2')
       await flushMicrotasks()
       expect(getAttachments(ctrlKey)).toEqual([ctrlAtt])
-      expect(getAttachments(AGENT_ID)).toEqual([normalAtt])
+      expect(getAttachments(AGENT_ID)).toEqual([sentinel])
 
       // Return to a1 and simulate ownership loss while the control request is still active.
       setAgentId(AGENT_ID)
       await flushMicrotasks()
+      expect(getAttachments(AGENT_ID)).toEqual([sentinel])
       setSnapshot(snapshotOwnedBy(''))
       await flushMicrotasks()
 
@@ -372,6 +378,7 @@ describe('createQueueEditSession ownership loss', () => {
       session.loadQueueEdit(item!, false, false)
       setSnapshot(snapshotOwnedBy(CLIENT_ID))
       await vi.waitFor(() => expect(session.activeEditingInput()?.id).toBe(INPUT_ID))
+      setAttachments(AGENT_ID, [sentinel])
       setAttachments(EDIT_DRAFT_KEY, [makeTestAttachment('edit-2')])
       session.clearQueueEditArtifacts(session.activeEditingInput()!)
       await flushMicrotasks()

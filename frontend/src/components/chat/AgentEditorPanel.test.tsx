@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/te
 import { createSignal, ErrorBoundary, Show } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compactControl } from '~/components/common/CompactControl.css'
+import * as toast from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -30,6 +31,7 @@ import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { createAgentComposerActionStateStore } from './agentComposerActionState'
 import { AgentEditorPanel } from './AgentEditorPanel'
+import { ATTACHMENT_COUNT_WARNING, ATTACHMENT_SIZE_WARNING } from './attachmentIngestion'
 import { clearAttachments, forgetAgentAttachments, getAttachments, MAX_ATTACHMENTS_PER_ITEM, MAX_TOTAL_ATTACHMENT_SIZE, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { forgetAgentScheduleDrafts } from './composer/scheduleDrafts'
@@ -3745,6 +3747,8 @@ describe('agent editor panel control request attachments', () => {
     fireEvent.click(screen.getByRole('button', { name: '1' }))
     await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('page0.txt'))
 
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+
     // Enforce aggregate count cap across sibling pages: seed MAX_ATTACHMENTS_PER_ITEM - 1 on page 1,
     // so page 0 already has 1 (total = MAX_ATTACHMENTS_PER_ITEM) and adding another file on page 0 is rejected.
     const filler = Array.from({ length: MAX_ATTACHMENTS_PER_ITEM - 1 }, (_, i) => ({
@@ -3761,7 +3765,9 @@ describe('agent editor panel control request attachments', () => {
         files: [new File(['over'], 'overflow.txt', { type: 'text/plain' })],
       },
     })
+    await waitFor(() => expect(warnToast).toHaveBeenCalledWith(ATTACHMENT_COUNT_WARNING))
     expect(getAttachments(page0Key)).toHaveLength(1)
+    warnToast.mockClear()
 
     // Enforce aggregate byte cap across sibling pages.
     setAttachments(page1Key, [{
@@ -3777,6 +3783,7 @@ describe('agent editor panel control request attachments', () => {
         files: [new File(['12345'], 'too-big.txt', { type: 'text/plain' })],
       },
     })
+    await waitFor(() => expect(warnToast).toHaveBeenCalledWith(ATTACHMENT_SIZE_WARNING))
     expect(getAttachments(page0Key)).toHaveLength(1)
 
     // Clear page 1 attachments and submit: page 0 carries page0.txt, page 1 carries selected Bun with no attachments.
@@ -3854,6 +3861,7 @@ describe('agent editor panel control request attachments', () => {
 
   it('blocks paste and hides AttachmentStrip when allowCustomText is false or editorPurpose is none', async () => {
     vi.useRealTimers()
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
     const controlStore = createControlStore()
     renderPanel({ controlStore })
 
@@ -3872,15 +3880,18 @@ describe('agent editor panel control request attachments', () => {
       },
     })
     await waitForControlActionsReady()
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
 
     expect(screen.getByTestId('file-input')).toBeDisabled()
+    expect(screen.queryByTestId('attachment-strip')).toBeNull()
     expect(screen.queryByTestId('attachment-pill')).toBeNull()
     const proseMirror = screen.getByTestId('composer-editor').querySelector('.ProseMirror')
-    if (proseMirror) {
-      const ev = pasteImage(proseMirror, 'blocked.png')
-      expect(ev.defaultPrevented).toBe(true)
-      expect(proseMirror.textContent).not.toContain('data:image')
-    }
+    expect(proseMirror).not.toBeNull()
+    const ev = pasteImage(proseMirror!, 'blocked.png')
+    expect(ev.defaultPrevented).toBe(true)
+    expect(warnToast).toHaveBeenCalledWith('Attachments are not available right now')
+    expect(proseMirror!.textContent).not.toContain('data:image')
+    expect(screen.queryByTestId('attachment-strip')).toBeNull()
     expect(screen.queryByTestId('attachment-pill')).toBeNull()
   })
 
@@ -3978,7 +3989,7 @@ describe('agent editor panel control request attachments', () => {
         },
       ],
     })
-    const [queue, setQueue] = createSignal(queueSnapshot('client-a'))
+    const [queue, setQueue] = createSignal(queueSnapshot(''))
     const controlStore = createControlStore()
     addControlRequest(controlStore, {
       requestId: 'q-retry',
@@ -3989,8 +4000,20 @@ describe('agent editor panel control request attachments', () => {
       },
     })
 
-    let succeed = false
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockImplementation(async () => succeed)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>()
+      .mockRejectedValueOnce(new Error('delivery failed'))
+      .mockResolvedValueOnce(true)
+    const onBeginQueueEdit = vi.fn().mockResolvedValue({
+      snapshot: queueSnapshot('client-a'),
+      attachments: [
+        create(AttachmentSchema, {
+          filename: 'queued-note.txt',
+          mimeType: 'text/plain',
+          data: new TextEncoder().encode('queued'),
+        }),
+      ],
+      text: 'full queued',
+    })
 
     render(() => (
       <PreferencesProvider>
@@ -4003,11 +4026,7 @@ describe('agent editor panel control request attachments', () => {
           onControlAnswer={onControlAnswer}
           inputQueue={queue()}
           queueClientId="client-a"
-          onBeginQueueEdit={() => Promise.resolve({
-            snapshot: queueSnapshot('client-a'),
-            attachments: [],
-            text: 'full queued',
-          })}
+          onBeginQueueEdit={onBeginQueueEdit}
         />
       </PreferencesProvider>
     ))
@@ -4020,24 +4039,43 @@ describe('agent editor panel control request attachments', () => {
     })
     await waitFor(() => expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt'))
 
-    // Losing queue-edit ownership while control request is open must leave control attachments and normal draft intact.
-    setQueue(queueSnapshot(''))
-    await Promise.resolve()
+    // Adopting a queue edit while the control request holds attachments must populate the queue-edit
+    // bucket without disturbing the active control-request attachment strip.
+    const editDraftKey = queueEditDraftKey('a1', 'queued-1')
+    setQueue(queueSnapshot('client-a'))
+    await waitFor(() => expect(onBeginQueueEdit).toHaveBeenCalledOnce())
+    await waitFor(() => expect(getAttachments(editDraftKey).map(a => a.filename)).toEqual(['queued-note.txt']))
     expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt')
-    expect(getAttachments('a1')).toEqual([normalAtt])
 
-    // Failed submit retains attachments for retry.
+    // Mutate the normal-chat bucket with a sentinel so ownership loss proves normalAttachmentRestore
+    // actively restores [normalAtt] while clearing editDraftKey and keeping retry.txt intact.
+    const sentinel = {
+      id: 'sentinel-att',
+      file: new File(['sentinel'], 'sentinel.txt', { type: 'text/plain' }),
+      filename: 'sentinel.txt',
+      mimeType: 'text/plain',
+      data: new TextEncoder().encode('sentinel'),
+      size: 8,
+    }
+    setAttachments('a1', [sentinel])
+    setQueue(queueSnapshot(''))
+    await waitFor(() => expect(getAttachments(editDraftKey)).toEqual([]))
+    await waitFor(() => expect(getAttachments('a1')).toEqual([normalAtt]))
+    expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt')
+
+    // Rejected submit shows the error alert and retains attachments for retry.
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await waitFor(() => expect(onControlAnswer).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('delivery failed'))
     await waitFor(() => expect(screen.getByTestId('control-submit-btn')).toBeEnabled())
     expect(screen.getByTestId('attachment-pill')).toHaveTextContent('retry.txt')
 
-    // Retry succeeds and clears control attachments.
-    succeed = true
+    // Retry succeeds, clears the error alert, and clears control attachments.
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await waitFor(() => expect(onControlAnswer).toHaveBeenCalledTimes(2))
     const req = controlStore.getRequests('a1')[0]!
     await waitFor(() => expect(getAttachments(`a1-ctrl-${requestInstanceId(req)}-q-0`)).toEqual([]))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(getAttachments('a1')).toEqual([normalAtt])
   })
 })

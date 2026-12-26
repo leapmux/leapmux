@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -79,6 +80,14 @@ func readUploadBatches(t *testing.T, workingDir string) []string {
 		names = append(names, filepath.Join(uploadsDir, entry.Name()))
 	}
 	return names
+}
+
+func assertNoControlClaimRow(t *testing.T, svc *Service, agentID, requestID, claimToken string) {
+	t.Helper()
+	_, err := svc.Queries.GetControlResponseAnswer(t.Context(), db.GetControlResponseAnswerParams{
+		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken,
+	})
+	assert.ErrorIs(t, err, sql.ErrNoRows, "rejected control answer must not create a claim row")
 }
 
 type customControlProvider struct {
@@ -410,6 +419,56 @@ func TestAnswerControl_PermissionAndPlanRefusalAttachments(t *testing.T) {
 		assert.Equal(t, contracts.ControlAnswerBehaviorDeny, behavior)
 		assert.Equal(t, "Adjust the footer.\n\nAttached file (read with your tools):\n- "+wantPath, msg)
 	})
+
+	t.Run("Claude plan attachment-only refusal", func(t *testing.T) {
+		t.Parallel()
+		workingDir := t.TempDir()
+		svc, d, _ := setupTestService(t)
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID: "agent-1", WorkingDir: workingDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+		createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
+			AgentID: "agent-1", RequestID: "req-plan", ClaimToken: "claim-1",
+			Payload: claudeExitPlanModePayload(t, "req-plan", "1. Do X."),
+		})
+		var delivered [][]byte
+		svc.sendControlResponseFn = func(_ string, answer agent.RawInput) error {
+			delivered = append(delivered, append([]byte(nil), answer.Data...))
+			return nil
+		}
+
+		resp, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
+			AgentId: "agent-1", RequestId: "req-plan", ClaimToken: "claim-1",
+			Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Plan{Plan: &leapmuxv1.PlanDecision{
+				Approve: false,
+				Attachments: []*leapmuxv1.Attachment{
+					{Filename: "layout.png", MimeType: "image/png", Data: []byte{9, 10}},
+				},
+			}}},
+		})
+		require.Empty(t, errs)
+		assert.Empty(t, resp.GetError())
+		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, resp.GetState())
+		require.Len(t, delivered, 1)
+
+		batches := readUploadBatches(t, workingDir)
+		require.Len(t, batches, 1)
+		wantPath := filepath.Join(batches[0], "layout.png")
+		gotFile, err := os.ReadFile(wantPath)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{9, 10}, gotFile)
+		_, behavior, msg, ok := agent.DecodeControlBehavior(delivered[0])
+		require.True(t, ok)
+		assert.Equal(t, contracts.ControlAnswerBehaviorDeny, behavior)
+		wantMsg := "Attached file (read with your tools):\n- " + wantPath
+		assert.Equal(t, wantMsg, msg)
+
+		storedDecision := storedAnswerDecision(t, svc, "req-plan")
+		require.NotNil(t, storedDecision.GetPlan())
+		assert.False(t, storedDecision.GetPlan().GetApprove())
+		assert.Equal(t, wantMsg, storedDecision.GetPlan().GetFeedback())
+		assert.Empty(t, storedDecision.GetPlan().GetAttachments(), "stored plan decision must clear attachments")
+	})
 }
 
 // Scenario C: Muse 500-rune limit fails before any file is written.
@@ -467,7 +526,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 	t.Run("secret prompt rejects attachments", func(t *testing.T) {
 		t.Parallel()
 		workingDir := t.TempDir()
-		_, d, delivered := customProviderFixture(t, customControlProvider{
+		svc, d, delivered := customProviderFixture(t, customControlProvider{
 			prompt: &leapmuxv1.ControlPrompt{
 				Kind: &leapmuxv1.ControlPrompt_Dialog{Dialog: &leapmuxv1.DialogPrompt{
 					Title: "API key", Variant: leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET,
@@ -484,13 +543,14 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 		require.Len(t, errs, 1)
 		assert.Equal(t, codeInvalidArgument, errs[0].code)
 		assert.Empty(t, *delivered)
+		assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 		assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 	})
 
 	t.Run("CONTROL_EDITOR_PURPOSE_NONE rejects attachments", func(t *testing.T) {
 		t.Parallel()
 		workingDir := t.TempDir()
-		_, d, delivered := customProviderFixture(t, customControlProvider{
+		svc, d, delivered := customProviderFixture(t, customControlProvider{
 			prompt: &leapmuxv1.ControlPrompt{
 				Kind:          &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{Options: agent.AllowDenyOptions()}},
 				EditorPurpose: leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE,
@@ -505,6 +565,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 		require.Len(t, errs, 1)
 		assert.Equal(t, codeInvalidArgument, errs[0].code)
 		assert.Empty(t, *delivered)
+		assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 		assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 	})
 
@@ -524,7 +585,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 						Approve: false, Feedback: "no", Attachments: []*leapmuxv1.Attachment{smallFile},
 					}}}
 				}
-				_, d, delivered := customProviderFixture(t, customControlProvider{
+				svc, d, delivered := customProviderFixture(t, customControlProvider{
 					prompt:       prompt,
 					dropFeedback: true,
 				}, workingDir)
@@ -535,6 +596,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 				assert.Equal(t, codeInvalidArgument, errs[0].code)
 				assert.Contains(t, errs[0].message, "does not accept refusal attachments")
 				assert.Empty(t, *delivered)
+				assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 				assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 			})
 		}
@@ -650,13 +712,14 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				workingDir := t.TempDir()
-				_, d, delivered := customProviderFixture(t, customControlProvider{prompt: tc.prompt}, workingDir)
+				svc, d, delivered := customProviderFixture(t, customControlProvider{prompt: tc.prompt}, workingDir)
 				_, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
 					AgentId: "agent-1", RequestId: "req-1", ClaimToken: "claim-1", Decision: tc.decision,
 				})
 				require.Len(t, errs, 1)
 				assert.Equal(t, codeInvalidArgument, errs[0].code)
 				assert.Empty(t, *delivered)
+				assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 				assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 			})
 		}
@@ -669,7 +732,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 		t.Run("text-only null-byte CONTROL_FEEDBACK follow-up", func(t *testing.T) {
 			t.Parallel()
 			workingDir := t.TempDir()
-			_, d, delivered := customProviderFixture(t, customControlProvider{
+			svc, d, delivered := customProviderFixture(t, customControlProvider{
 				prompt:         agent.GenericPermissionPrompt(),
 				expandFollowUp: "bad\x00follow-up",
 			}, workingDir)
@@ -680,12 +743,45 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 			require.Empty(t, errs)
 			assert.Contains(t, resp.GetError(), "validate the response input")
 			assert.Empty(t, *delivered)
+			assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
+			assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
+		})
+
+		t.Run("text-only null-byte and oversized isPlanPrompt refusal", func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				name     string
+				feedback string
+			}{
+				{name: "null byte", feedback: "bad\x00plan"},
+				{name: "oversized", feedback: oversized},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					workingDir := t.TempDir()
+					svc, d, delivered := customProviderFixture(t, customControlProvider{
+						prompt:            &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{}}},
+						planPromptControl: true,
+					}, workingDir)
+					resp, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
+						AgentId: "agent-1", RequestId: "req-1", ClaimToken: "claim-1",
+						Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Plan{Plan: &leapmuxv1.PlanDecision{
+							Approve: false, Feedback: tc.feedback,
+						}}},
+					})
+					require.Empty(t, errs)
+					assert.Contains(t, resp.GetError(), "validate the response input")
+					assert.Empty(t, *delivered)
+					assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
+					assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
+				})
+			}
 		})
 
 		t.Run("attachment with provider-expanded oversized CONTROL_FEEDBACK writes zero files", func(t *testing.T) {
 			t.Parallel()
 			workingDir := t.TempDir()
-			_, d, delivered := customProviderFixture(t, customControlProvider{
+			svc, d, delivered := customProviderFixture(t, customControlProvider{
 				prompt:         agent.GenericPermissionPrompt(),
 				expandFollowUp: oversized,
 			}, workingDir)
@@ -698,13 +794,14 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 			require.Empty(t, errs)
 			assert.Contains(t, resp.GetError(), "validate the response input")
 			assert.Empty(t, *delivered)
+			assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 			assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 		})
 
 		t.Run("attachment with provider-expanded oversized isPlanPrompt refusal writes zero files", func(t *testing.T) {
 			t.Parallel()
 			workingDir := t.TempDir()
-			_, d, delivered := customProviderFixture(t, customControlProvider{
+			svc, d, delivered := customProviderFixture(t, customControlProvider{
 				prompt:            &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{}}},
 				expandPlanReject:  oversized,
 				planPromptControl: true,
@@ -718,6 +815,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 			require.Empty(t, errs)
 			assert.Contains(t, resp.GetError(), "validate the response input")
 			assert.Empty(t, *delivered)
+			assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 			assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 		})
 	})
@@ -725,7 +823,7 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 	t.Run("relative or missing working directory, stale claim, and Withhold leave zero files", func(t *testing.T) {
 		t.Parallel()
 		for _, badDir := range []string{"relative/path", filepath.Join(t.TempDir(), "missing")} {
-			_, d, delivered := customProviderFixture(t, customControlProvider{prompt: agent.GenericPermissionPrompt()}, badDir)
+			svc, d, delivered := customProviderFixture(t, customControlProvider{prompt: agent.GenericPermissionPrompt()}, badDir)
 			_, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
 				AgentId: "agent-1", RequestId: "req-1", ClaimToken: "claim-1",
 				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Permission{Permission: &leapmuxv1.PermissionDecision{
@@ -734,10 +832,11 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 			})
 			require.Len(t, errs, 1)
 			assert.Empty(t, *delivered)
+			assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 		}
 
 		workingDir := t.TempDir()
-		_, d, delivered := customProviderFixture(t, customControlProvider{prompt: agent.GenericPermissionPrompt()}, workingDir)
+		svc, d, delivered := customProviderFixture(t, customControlProvider{prompt: agent.GenericPermissionPrompt()}, workingDir)
 		resp, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
 			AgentId: "agent-1", RequestId: "req-1", ClaimToken: "stale-claim",
 			Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Permission{Permission: &leapmuxv1.PermissionDecision{
@@ -747,10 +846,12 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 		require.Empty(t, errs)
 		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, resp.GetState())
 		assert.Empty(t, *delivered)
+		assertNoControlClaimRow(t, svc, "agent-1", "req-1", "stale-claim")
+		assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 		assert.NoDirExists(t, filepath.Join(workingDir, ".leapmux"))
 
 		withholdDir := t.TempDir()
-		_, d2, delivered2 := customProviderFixture(t, customControlProvider{
+		svc2, d2, delivered2 := customProviderFixture(t, customControlProvider{
 			prompt:   agent.GenericPermissionPrompt(),
 			withhold: true,
 		}, withholdDir)
@@ -763,12 +864,13 @@ func TestAnswerControl_AttachmentPreWriteRejectionsLeaveZeroFiles(t *testing.T) 
 		require.Empty(t, errs2)
 		assert.NotEmpty(t, resp2.GetError())
 		assert.Empty(t, *delivered2)
+		assertNoControlClaimRow(t, svc2, "agent-1", "req-1", "claim-1")
 		assert.NoDirExists(t, filepath.Join(withholdDir, ".leapmux"))
 	})
 }
 
-// Scenario E: Post-write rollback on lost claim race and definite delivery failure;
-// preserved on ErrDeliveryUncertain.
+// Scenario E: Post-write rollback on lost claim race, claim query failure, and
+// definite delivery failure; preserved on ErrDeliveryUncertain.
 func TestAnswerControl_PostWriteRollbackAndUncertainRetention(t *testing.T) {
 	t.Parallel()
 	smallFile := &leapmuxv1.Attachment{Filename: "shot.png", MimeType: "image/png", Data: []byte{1, 2, 3}}
@@ -799,6 +901,49 @@ func TestAnswerControl_PostWriteRollbackAndUncertainRetention(t *testing.T) {
 		require.Empty(t, errs)
 		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, resp.GetState())
 		assert.Empty(t, readUploadBatches(t, workingDir), "lost claim race must roll back written upload batch")
+	})
+
+	t.Run("claim query failure removes written batch", func(t *testing.T) {
+		t.Parallel()
+		workingDir := t.TempDir()
+		svc, d, _ := setupTestService(t)
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID: "agent-1", WorkingDir: workingDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+		createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
+			AgentID: "agent-1", RequestID: "req-1", ClaimToken: "claim-1", Payload: []byte(claudeEditRequest),
+		})
+		var delivered [][]byte
+		svc.sendControlResponseFn = func(_ string, answer agent.RawInput) error {
+			delivered = append(delivered, append([]byte(nil), answer.Data...))
+			return nil
+		}
+
+		// Inject a SQLite trigger right after uploadBatch.Write finishes so claimControlResponseAnswer returns an error.
+		var triggerErr error
+		var batchesBeforeClaim int
+		t.Cleanup(uploads.BeforeUploadReturnsForTest(workingDir, func() {
+			entries, readErr := os.ReadDir(filepath.Join(workingDir, ".leapmux", "uploads"))
+			if readErr == nil {
+				batchesBeforeClaim = len(entries)
+			}
+			_, triggerErr = svc.DB.ExecContext(context.Background(), `CREATE TRIGGER fail_control_claim BEFORE INSERT ON control_deliveries BEGIN SELECT RAISE(ABORT, 'claim failed'); END`)
+		}))
+
+		resp, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
+			AgentId: "agent-1", RequestId: "req-1", ClaimToken: "claim-1",
+			Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Permission{Permission: &leapmuxv1.PermissionDecision{
+				OptionId: "deny", Attachments: []*leapmuxv1.Attachment{smallFile},
+			}}},
+		})
+		require.NoError(t, triggerErr)
+		assert.Equal(t, 1, batchesBeforeClaim, "upload batch must be written before claim runs")
+		require.Empty(t, errs)
+		assert.Contains(t, resp.GetError(), "reserve the control response")
+		assert.Contains(t, resp.GetError(), "claim failed")
+		assert.Empty(t, delivered)
+		assert.Empty(t, readUploadBatches(t, workingDir), "claim query failure must roll back written upload batch")
+		assertNoControlClaimRow(t, svc, "agent-1", "req-1", "claim-1")
 	})
 
 	t.Run("definite delivery failure removes written batch", func(t *testing.T) {

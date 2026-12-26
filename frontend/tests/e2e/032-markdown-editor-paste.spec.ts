@@ -3,6 +3,9 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { attachmentPills } from './helpers/attachments'
 import { codeBlockText, pasteText } from './helpers/composer'
+import { expandGoalsAndTodosSection, goalAction, goalsAndTodosSection } from './helpers/goalsAndTodos'
+import { sendScriptedTurn } from './helpers/scriptedTurn'
+import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
 import { focusComposer, PLATFORM_MOD, visibleOnly } from './helpers/ui'
 
 test.describe('Markdown Paste', () => {
@@ -176,5 +179,70 @@ test.describe('Base64 Image Paste Blocking', () => {
 
     while (await attachmentPills(page).count() > 0)
       await visibleOnly(page.getByTestId('attachment-remove')).first().click()
+  })
+
+  test('pasting or dropping an image file or data:image HTML when attachments are disallowed inserts no Base64 image', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    // Claude starts lazily and advertises /goal in its first turn's init frame.
+    await sendScriptedTurn(page, modelScript, { prompt: 'Reply with the single word: ready', answer: 'ready' })
+    await expect(goalsAndTodosSection(page)).toBeVisible()
+    await expandGoalsAndTodosSection(page)
+    await expect(goalAction(page, 'set')).toBeVisible()
+    await goalAction(page, 'set').click()
+
+    const goalEditor = page.locator('[data-testid="goal-editor"]:visible .ProseMirror')
+    await expect(goalEditor).toBeVisible()
+    await expect(page.locator('[data-testid="set-goal-submit"]:visible')).toBeEnabled()
+    await goalEditor.click()
+
+    await clearRecordedToasts(page)
+    const pngBytes = [...Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])]
+
+    const pastePrevented = await goalEditor.evaluate((el, bytes) => {
+      const file = new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' })
+      const data = new DataTransfer()
+      data.items.add(file)
+      const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+      el.dispatchEvent(event)
+      return event.defaultPrevented
+    }, pngBytes)
+
+    expect(pastePrevented).toBe(true)
+    await expectToastRecorded(page, 'Attachments are not available right now')
+    await expect(goalEditor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
+    await expect(goalEditor.locator('img[src]')).toHaveCount(0)
+    await expect(goalEditor).not.toContainText('data:image')
+    await expect(attachmentPills(page)).toHaveCount(0)
+
+    const dropPrevented = await goalEditor.evaluate((el, bytes) => {
+      const file = new File([new Uint8Array(bytes)], 'dropped.png', { type: 'image/png' })
+      const data = new DataTransfer()
+      data.items.add(file)
+      const event = new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true })
+      el.dispatchEvent(event)
+      return event.defaultPrevented
+    }, pngBytes)
+
+    expect(dropPrevented).toBe(true)
+    await expect(goalEditor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
+    await expect(goalEditor.locator('img[src]')).toHaveCount(0)
+    await expect(goalEditor).not.toContainText('data:image')
+    await expect(attachmentPills(page)).toHaveCount(0)
+
+    await goalEditor.evaluate((el) => {
+      const data = new DataTransfer()
+      data.setData('text/html', '<p>keep<img src="data:image/png;base64,iVBORw0KGgo=">text</p>')
+      data.setData('text/plain', 'keeptext')
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+
+    await expect(goalEditor).toContainText('keep')
+    await expect(goalEditor).toContainText('text')
+    await expect(goalEditor.locator('img:not(.ProseMirror-separator)')).toHaveCount(0)
+    await expect(goalEditor.locator('img[src]')).toHaveCount(0)
+    await expect(goalEditor).not.toContainText('data:image')
+    await expect(attachmentPills(page)).toHaveCount(0)
+
+    await page.locator('[data-testid="set-goal-dialog"]:visible').getByRole('button', { name: 'Cancel' }).click()
   })
 })

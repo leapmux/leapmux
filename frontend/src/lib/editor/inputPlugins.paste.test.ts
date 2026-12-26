@@ -74,7 +74,8 @@ describe('createMarkdownPastePlugin', () => {
     })
 
     expect(imageSources(view.state.doc)).toEqual([])
-    expect(view.state.doc.textContent).toContain('Note:')
+    expect(view.dom.querySelector('strong')?.textContent).toBe('Note:')
+    expect(view.state.doc.textContent.trim()).toBe('Note:')
   })
 
   it('preserves non-data image URLs in pasted HTML and Markdown', async () => {
