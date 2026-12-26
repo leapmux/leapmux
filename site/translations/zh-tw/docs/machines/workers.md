@@ -3,7 +3,7 @@ title: "您的機器（Worker）"
 description: "了解 Workers 清單：查看哪些機器在線上，重新連線、停止、重新啟動或更新機器，並檢查金鑰已變更的機器。"
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
 ---
 
 本頁說明左側邊欄的 **Workers** 區段。此區段會顯示執行代理程式的機器，您也可以從此處控制每台機器。
@@ -12,14 +12,26 @@ Worker 是 LeapMux 在機器上執行的元件，負責啟動該機器上的代�
 
 ## 查看清單 {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="Workers 區段，其中有 4 台機器：ml-train（帶有 SSH 徽章）、gpu-devbox 與 Local 顯示綠色圓點，staging-box 則顯示琥珀色圓點、Unknown host key 文字與 Verify Key 按鈕" caption="每一列是一台機器。圓點表示其狀態。" >}}
+{{< screenshot src="workers-sidebar-ssh" alt="Workers 區段，其中有 4 台機器：ml-train（帶有藍色 CPU 圖示與 SSH 徽章）、gpu-devbox（帶有橘色 Linux 圖示）與 Local（帶有藍綠色 macOS 圖示）顯示綠色圓點，staging-box 則顯示琥珀色圓點、Unknown host key 文字與 Verify Key 按鈕" caption="每一列是一台機器。彩色圖示可在整個應用程式中辨識該機器，圓點表示其狀態。" >}}
 
 - **綠色圓點：**\ 機器在線上。
 - **紅色圓點：**\ 機器處於離線狀態。其分頁會顯示最後的內容，但無法使用。
 - **琥珀色圓點：**\ 機器需要您處理。名稱下方的文字會說明原因。
 - **SSH 徽章：**\ LeapMux [透過 SSH](/docs/machines/ssh-hosts/) 連線至此機器。
 
+每台機器在首次註冊或啟動時，都會取得對應作業系統（Linux、macOS 或 Windows）的圖示，以及目前佈景主題調色盤中的一種顏色。當您有超過一台機器時，LeapMux 會在 checkout、資料夾與分頁上顯示該機器的彩色圖示，方便辨識每個項目所屬的機器。checkout 或資料夾內的分頁不會重複顯示機器圖示，但執行於另一台機器的子分頁除外。
+
 按一下某一列，即可查看連線至該機器的[通道](/docs/machines/tunnels/)。開啟其 `⋯` 選單，或在該列上按一下滑鼠右鍵，即可查看機器的版本、作業系統與所有操作。按兩下名稱即可變更名稱。
+
+### 變更機器的圖示與顏色 {#change-a-machines-icon-and-color}
+
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox 的 Customize Worker 對話方塊，顯示包含範例 checkout 列的即時預覽、9 個佈景主題色塊（已選取橘色）、Random 按鈕、圖示分類分頁、搜尋欄與圖示網格" caption="為機器選取佈景主題顏色，以及任意作業系統圖示或 Lucide 圖示。" >}}
+
+1. 按一下 **Workers** 中的機器圖示，或開啟該機器的 `⋯` 選單並選取 **Change Icon & Color…**。
+2. 從佈景主題調色盤中選取顏色，或按一下 **Random** 切換其他顏色。
+3. 選取作業系統圖示或搜尋任意 Lucide 圖示，然後按一下 **Save**。
+
+這項選擇會儲存在該機器上，並在切換佈景主題時自動調整。您也可以在執行 `leapmux daemon worker register` 時傳入 `--icon` 與 `--icon-color`。
 
 啟動代理程式、終端機或瀏覽器分頁時，請在啟動器的 **Worker** 選單中選取機器。
 

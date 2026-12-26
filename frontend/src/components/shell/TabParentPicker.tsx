@@ -5,6 +5,7 @@ import type { Tab } from '~/stores/tab.types'
 import { ChevronDown } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
+import { TabRef, TabRefIcons } from '~/components/common/EntityRef'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -238,6 +239,7 @@ export const TabParentPicker: Component<{
       return {
         value: tab.id,
         label,
+        leading: () => <TabRefIcons tab={tab} size="xs" />,
         searchText: `${label} ${detailText} ${tab.id}`,
         detail: {
           text: () => details().get(tab.id) ?? '',
@@ -287,10 +289,19 @@ export const TabParentPicker: Component<{
                 class={fullWidthFieldTrigger}
                 disabled={props.disabled ?? false}
               >
-                <ClippedText text={props.draft.parent()
-                  ? tabDisplayLabel(props.draft.parent()!)
-                  : 'Choose a tab'}
-                />
+                <Show
+                  when={props.draft.parent()}
+                  fallback={<ClippedText text="Choose a tab" />}
+                >
+                  {parent => (
+                    <TabRef
+                      tab={parent()}
+                      label={tabDisplayLabel(parent())}
+                      size="xs"
+                      clipLabel
+                    />
+                  )}
+                </Show>
                 <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
               </button>
             )}

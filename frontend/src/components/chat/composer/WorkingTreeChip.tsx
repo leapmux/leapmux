@@ -2,7 +2,8 @@ import type { JSX } from 'solid-js'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import { Show } from 'solid-js'
-import { WorkingTreeIcon, WorkingTreeTooltip } from '~/components/common/WorkingTree'
+import { CheckoutRefIcons } from '~/components/common/EntityRef'
+import { WorkingTreeTooltip } from '~/components/common/WorkingTree'
 import { BranchContextMenu } from '~/components/workspace/BranchContextMenu'
 import * as styles from './composer.css'
 
@@ -74,7 +75,7 @@ export function WorkingTreeChip(props: WorkingTreeChipProps): JSX.Element {
             // reason instead, which otherwise only reaches a user who opens the
             // menu.
             <WorkingTreeTooltip
-              info={props.workingTree}
+              info={{ ...props.workingTree, workerId: props.workingTree.workerId ?? props.workerId }}
               {...(props.disabledReason === undefined
                 ? {}
                 : { disabledReason: props.disabledReason })}
@@ -87,7 +88,13 @@ export function WorkingTreeChip(props: WorkingTreeChipProps): JSX.Element {
               >
                 {/* No `label`: the tooltip states the kind in words, and this
                     trigger is a real button, so a keyboard user opens it. */}
-                <WorkingTreeIcon isWorktree={props.workingTree.isWorktree} size="xs" />
+                <CheckoutRefIcons
+                  kind={props.workingTree.isWorktree
+                    ? 'worktree'
+                    : 'branch'}
+                  workerId={props.workerId}
+                  size="xs"
+                />
                 <span class={styles.axisChipLabel}>{chip().name}</span>
               </button>
             </WorkingTreeTooltip>

@@ -7,8 +7,9 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
+import { CheckoutRefIcons } from '~/components/common/EntityRef'
 import { PillGroup } from '~/components/common/PillGroup'
-import { WorkingTreeIcon, workingTreeKindLabel } from '~/components/common/WorkingTree'
+import { workingTreeKindLabel } from '~/components/common/WorkingTree'
 import { BranchGitStatusLines } from '~/components/workspace/BranchStatusInfo'
 import {
   contentForceReasons,
@@ -123,10 +124,13 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
     <section class={styles.checkoutCard} role="group" aria-labelledby={headingId}>
       <div class={styles.checkoutHeader}>
         <div class={styles.checkoutTitle}>
-          <WorkingTreeIcon
-            isWorktree={worktree()}
+          <CheckoutRefIcons
+            kind={worktree()
+              ? 'worktree'
+              : 'branch'}
+            workerId={props.row.workerId}
             size="xs"
-            label={workingTreeKindLabel(worktree())}
+            iconLabel={workingTreeKindLabel(worktree())}
           />
           <h4 id={headingId} class={styles.checkoutHeading}>{props.label}</h4>
         </div>

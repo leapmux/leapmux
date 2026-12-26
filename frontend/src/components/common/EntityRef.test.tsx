@@ -1,0 +1,123 @@
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { Tab } from '~/stores/tab.types'
+import { render } from '@solidjs/testing-library'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { workerInfoStore } from '~/stores/workerInfo.store'
+import { CheckoutRef, CheckoutRefIcons, TabRef, WorkerDisplayScope, WorkerRef } from './EntityRef'
+
+function makeRegistry(workerIds: string[]): WorkerRegistry {
+  const workers = workerIds.map(id => ({ id, online: true }) as unknown as Worker)
+  return {
+    workers: () => workers,
+    sshGatewayWorkers: () => [],
+    loaded: () => true,
+    error: () => null,
+    refetch: async () => {},
+    openRegisterWorker: () => {},
+    openConnectSsh: () => {},
+  }
+}
+
+function terminalTab(id: string, workerId: string): Tab {
+  return {
+    id,
+    type: TabType.TERMINAL,
+    title: 'zsh',
+    workerId,
+  } as Tab
+}
+
+const usageTab: Tab = {
+  id: 'usage-1',
+  type: TabType.USAGE,
+  title: 'Usage',
+} as Tab
+
+describe('EntityRef components', () => {
+  beforeEach(() => {
+    resetStorageAccountForTests()
+    setStorageAccountForTests('entity-ref-test')
+    workerInfoStore.applyIdentity('w1', { name: 'GPU Box', icon: 'os:linux', color: WorkerColor.ORANGE })
+    workerInfoStore.applyIdentity('w2', { name: 'Studio Mac', icon: 'os:macos', color: WorkerColor.TEAL })
+  })
+
+  afterEach(() => {
+    resetStorageAccountForTests()
+  })
+
+  it('always shows WorkerIcon on WorkerRef even in single-Worker setups', () => {
+    const { container } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1'])}>
+        <WorkerRef workerId="w1" />
+      </WorkerRegistryProvider>
+    ))
+    expect(container.querySelector('[data-testid="worker-icon"]')).toBeTruthy()
+    expect(container.textContent).toContain('GPU Box')
+  })
+
+  it('suppresses WorkerIcon on CheckoutRef and TabRef in single-Worker setups', () => {
+    const { container } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1'])}>
+        <CheckoutRef kind="worktree" workerId="w1" label="feature/auth" />
+        <TabRef tab={terminalTab('t1', 'w1')} label="zsh" />
+      </WorkerRegistryProvider>
+    ))
+    expect(container.querySelector('[data-testid="worker-icon"]')).toBeNull()
+    expect(container.querySelector('[data-testid="worktree-icon"]')).toBeTruthy()
+  })
+
+  it('shows WorkerIcon on CheckoutRef and TabRef in multi-Worker setups in [TypeIcon] [WorkerIcon] Label order', () => {
+    const { container } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
+        <CheckoutRef kind="worktree" workerId="w1" label="feature/auth" data-testid="checkout" />
+        <TabRef tab={terminalTab('t1', 'w2')} label="zsh" data-testid="tab" />
+        <TabRef tab={usageTab} label="Usage" data-testid="usage-tab" />
+      </WorkerRegistryProvider>
+    ))
+
+    const checkoutSvgs = container.querySelectorAll('[data-testid="checkout"] svg')
+    expect(checkoutSvgs).toHaveLength(2)
+    expect(checkoutSvgs[0]!.getAttribute('data-testid')).toBe('worktree-icon')
+    expect(checkoutSvgs[1]!.getAttribute('data-testid')).toBe('worker-icon')
+    expect(checkoutSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:linux')
+
+    const tabSvgs = container.querySelectorAll('[data-testid="tab"] svg')
+    expect(tabSvgs).toHaveLength(2)
+    expect(tabSvgs[0]!.getAttribute('data-testid')).toBeNull() // Terminal TabTypeIcon first
+    expect(tabSvgs[1]!.getAttribute('data-testid')).toBe('worker-icon') // WorkerIcon second
+    expect(tabSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:macos')
+
+    // Hub-wide Usage tab has no workerId, so no WorkerIcon.
+    expect(container.querySelector('[data-testid="usage-tab"] [data-testid="worker-icon"]')).toBeNull()
+  })
+
+  it('deduplicates same-Worker child tabs inside WorkerDisplayScope while showing cross-Worker tabs', () => {
+    const { container } = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w1', 'w2'])}>
+        <WorkerDisplayScope workerId="w1">
+          <TabRef tab={terminalTab('t-same', 'w1')} label="Same Worker" data-testid="same-tab" />
+          <TabRef tab={terminalTab('t-other', 'w2')} label="Other Worker" data-testid="other-tab" />
+        </WorkerDisplayScope>
+      </WorkerRegistryProvider>
+    ))
+
+    expect(container.querySelector('[data-testid="same-tab"] [data-testid="worker-icon"]')).toBeNull()
+    const otherIcon = container.querySelector('[data-testid="other-tab"] [data-testid="worker-icon"]')
+    expect(otherIcon).toBeTruthy()
+    expect(otherIcon!.getAttribute('data-worker-icon')).toBe('os:macos')
+  })
+
+  it('omits role="img" and empty aria-label when CheckoutRefIcons receives an empty iconLabel', () => {
+    const { container } = render(() => (
+      <CheckoutRefIcons kind="folder" iconLabel="" size="sm" />
+    ))
+    const svg = container.querySelector('svg')!
+    expect(svg.getAttribute('role')).toBeNull()
+    expect(svg.getAttribute('aria-label')).toBeNull()
+  })
+})

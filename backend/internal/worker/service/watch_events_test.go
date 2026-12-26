@@ -412,7 +412,7 @@ func TestWorkerPrivateEvents_CancelReleasesSubscriber(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return countSubscribers() == 1 }, 30*time.Second, 10*time.Millisecond,
 		"the second subscription must register")
-	svc.PrivateEvents.PublishWorkerIdentity(userid.MustNew("user-1"), "renamed", "", 0)
+	svc.PrivateEvents.PublishWorkerIdentity(userid.MustNew("user-1"), "renamed", "os:linux", leapmuxv1.WorkerColor_WORKER_COLOR_GREEN, "", 0)
 	require.Eventually(t, func() bool {
 		for _, frame := range second.streamsSnapshot() {
 			if len(frame.GetPayload()) == 0 {

@@ -123,6 +123,12 @@ export const workerInfoStore = {
       ? { name: machine.label, os: machine.os }
       : null
   },
+  getOs(workerId: string) {
+    return machines.find(row => row.workerId === workerId)?.os ?? ''
+  },
+  getAppearance() {
+    return null
+  },
 }
 
 export async function inspectMachine(machine: SetupMachine) {

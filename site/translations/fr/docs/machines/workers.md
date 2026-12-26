@@ -3,7 +3,7 @@ title: "Vos machines (Workers)"
 description: "Lisez la liste Workers : voyez quelle machine est en ligne, reconnectez-la, arrêtez-la, redémarrez-la ou mettez-la à jour, et vérifiez une clé qui a changé."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
 ---
 
 Cette page présente la section **Workers** de la barre latérale gauche. Cette section affiche les machines qui exécutent vos agents et vous permet de gérer chacune d’elles.
@@ -12,14 +12,26 @@ Un Worker est le composant de LeapMux qui s’exécute sur une machine et y dém
 
 ## Lire la liste {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="La section Workers avec quatre machines : ml-train, avec un badge SSH, gpu-devbox et Local ont un point vert, et staging-box a un point orange, le texte Unknown host key et le bouton Verify Key" caption="Chaque ligne correspond à une machine. Le point indique son état." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="La section Workers avec quatre machines : ml-train avec une icône de processeur bleue et un badge SSH, gpu-devbox avec une icône Linux orange, Local avec une icône macOS sarcelle (chacune avec un point vert), et staging-box avec un point orange, le texte Unknown host key et le bouton Verify Key" caption="Chaque ligne correspond à une machine. Son icône colorée l’identifie dans toute l’application, et le point indique son état." >}}
 
 - **Point vert :** la machine est en ligne.
 - **Point rouge :** la machine est hors ligne. Ses onglets affichent leur dernier contenu, et vous ne pouvez pas les utiliser.
 - **Point orange :** la machine requiert votre attention. La ligne située sous le nom en indique la raison.
 - **Badge SSH :** LeapMux se connecte à cette machine [via SSH](/docs/machines/ssh-hosts/).
 
+Chaque machine reçoit une icône correspondant à son système d’exploitation (Linux, macOS ou Windows) et une couleur de la palette du thème actif lors de son enregistrement ou de son premier démarrage. Lorsque vous disposez de plusieurs machines, LeapMux affiche l’icône colorée de la machine sur les checkouts, les dossiers et les onglets afin que vous puissiez identifier la machine à laquelle appartient chaque élément. Les onglets situés dans un checkout ou un dossier n’affichent pas à nouveau l’icône de la machine, sauf si un onglet enfant s’exécute sur une autre machine.
+
 Cliquez sur une ligne pour voir les [tunnels](/docs/machines/tunnels/) vers cette machine. Ouvrez son menu `⋯`, ou cliquez sur la ligne avec le bouton droit, pour voir sa version, son système d’exploitation et toutes les actions. Double-cliquez sur le nom pour le modifier.
+
+### Modifier l’icône et la couleur d’une machine {#change-a-machines-icon-and-color}
+
+{{< screenshot src="worker-appearance-dialog" alt="La boîte de dialogue Customize Worker pour gpu-devbox affichant un aperçu en direct avec un exemple de ligne de checkout, neuf pastilles de couleur du thème avec l’orange sélectionné, un bouton Random, des onglets de catégories d’icônes, un champ de recherche et une grille d’icônes" caption="Choisissez une couleur du thème et n’importe quelle icône de système d’exploitation ou Lucide pour une machine." >}}
+
+1. Cliquez sur l’icône de la machine dans **Workers**, ou ouvrez son menu `⋯` et choisissez **Change Icon & Color…**.
+2. Choisissez une couleur dans la palette du thème, ou cliquez sur **Random** pour en obtenir une autre.
+3. Choisissez une icône de système d’exploitation ou recherchez n’importe quelle icône Lucide, puis cliquez sur **Save**.
+
+Ce choix est enregistré sur la machine et s’adapte automatiquement lorsque vous changez de thème. Vous pouvez également passer `--icon` et `--icon-color` à `leapmux daemon worker register`.
 
 Lorsque vous démarrez un agent, un terminal ou un onglet de navigateur, c’est le menu **Worker** du lanceur qui détermine la machine.
 

@@ -12,6 +12,8 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/validate"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -19,8 +21,11 @@ import (
 func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, caller channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 		_, sshErr := exec.LookPath("ssh")
+		name, icon, color := svc.Identity()
 		sendProtoResponse(sender, &leapmuxv1.GetWorkerSystemInfoResponse{
-			Name:                       svc.DisplayName(),
+			Name:                       name,
+			Icon:                       icon,
+			Color:                      color,
 			ReviewableLifecycleActions: svc.reviewableLifecycleActions(caller),
 			LaunchKind:                 svc.WorkerControl.LaunchKind,
 			AttemptId:                  svc.WorkerControl.AttemptID,
@@ -40,6 +45,7 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, dispatchTracked, svc.handleRenameWorker)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, dispatchTracked, svc.handleUpdateWorkerAppearance)
 	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, dispatchTracked, svc.handleReviewHermesGatewayRestart)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure, dispatchTracked, svc.handleReviewWorkerLifecycle)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure, dispatchTracked, svc.handleApplyWorkerLifecycle)
@@ -57,10 +63,19 @@ var ErrEmptyDisplayName = errors.New("worker name cannot be empty")
 // ErrWorkerDBUnavailable reports that worker.db queries are not configured on the Service.
 var ErrWorkerDBUnavailable = errors.New("worker database is not configured")
 
-// RenameDisplayName validates, persists, and applies name under svc.renameMu
+// RenameDisplayName validates, persists, and applies name under svc.identityWriteMu
 // and broadcasts WorkerIdentityState to connected clients of the Worker's owner.
 func (svc *Service) RenameDisplayName(ctx context.Context, name string) (string, error) {
 	return svc.renameDisplayName(ctx, name, "", 0)
+}
+
+func (svc *Service) publishWorkerIdentityLocked(clientID string, clientSeq uint64) {
+	if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
+		name, icon, color := svc.Identity()
+		unlock := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO, "identity")
+		svc.PrivateEvents.PublishWorkerIdentity(owner, name, icon, color, clientID, clientSeq)
+		unlock()
+	}
 }
 
 func (svc *Service) renameDisplayName(ctx context.Context, name, clientID string, clientSeq uint64) (string, error) {
@@ -71,18 +86,73 @@ func (svc *Service) renameDisplayName(ctx context.Context, name, clientID string
 	if cleaned == "" {
 		return "", ErrEmptyDisplayName
 	}
-	svc.renameMu.Lock()
-	defer svc.renameMu.Unlock()
+	svc.identityWriteMu.Lock()
+	defer svc.identityWriteMu.Unlock()
 	if err := svc.Queries.SetWorkerDisplayName(ctx, cleaned); err != nil {
 		return "", err
 	}
 	svc.setDisplayName(cleaned)
-	if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
-		unlock := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO, "identity")
-		svc.PrivateEvents.PublishWorkerIdentity(owner, cleaned, clientID, clientSeq)
-		unlock()
-	}
+	svc.publishWorkerIdentityLocked(clientID, clientSeq)
 	return cleaned, nil
+}
+
+// ErrInvalidWorkerAppearance reports an UpdateWorkerAppearance request with an
+// invalid icon identifier or theme palette color.
+var ErrInvalidWorkerAppearance = errors.New("invalid worker appearance")
+
+func (svc *Service) updateAppearance(ctx context.Context, icon string, color leapmuxv1.WorkerColor, clientID string, clientSeq uint64) (string, leapmuxv1.WorkerColor, error) {
+	if svc.Queries == nil {
+		return "", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, ErrWorkerDBUnavailable
+	}
+	if err := workerdb.ValidateWorkerIcon(icon); err != nil {
+		return "", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, errors.Join(ErrInvalidWorkerAppearance, err)
+	}
+	if err := workerdb.ValidateWorkerColor(color); err != nil {
+		return "", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, errors.Join(ErrInvalidWorkerAppearance, err)
+	}
+	svc.identityWriteMu.Lock()
+	defer svc.identityWriteMu.Unlock()
+	c := color
+	if err := svc.Queries.SetWorkerAppearance(ctx, db.SetWorkerAppearanceParams{
+		Icon:  icon,
+		Color: &c,
+	}); err != nil {
+		return "", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, err
+	}
+	svc.setAppearance(icon, color)
+	svc.publishWorkerIdentityLocked(clientID, clientSeq)
+	return icon, color, nil
+}
+
+func sendIdentityMutationError(ctx context.Context, sender channel.ResponseWriter, err error, invalidErr error, op string, saveTarget string) {
+	switch {
+	case errors.Is(err, ErrWorkerDBUnavailable):
+		sendFailedPrecondition(sender, err.Error())
+	case errors.Is(err, invalidErr):
+		sendInvalidArgument(sender, err.Error())
+	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
+		_ = sender.SendError(int32(codes.Canceled), op+" was canceled")
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+		_ = sender.SendError(int32(codes.DeadlineExceeded), op+" timed out")
+	default:
+		sendInternalError(sender, "failed to save "+saveTarget)
+	}
+}
+
+func (svc *Service) handleUpdateWorkerAppearance(ctx context.Context, _ channel.Caller, req *leapmuxv1.UpdateWorkerAppearanceRequest, sender channel.ResponseWriter) {
+	if err := validatePrivateClientMeta(req.GetClientId(), req.GetClientSeq()); err != nil {
+		sendInvalidArgument(sender, err.Error())
+		return
+	}
+	icon, color, err := svc.updateAppearance(ctx, req.GetIcon(), req.GetColor(), req.GetClientId(), req.GetClientSeq())
+	if err != nil {
+		sendIdentityMutationError(ctx, sender, err, ErrInvalidWorkerAppearance, "worker appearance update", "worker appearance")
+		return
+	}
+	sendProtoResponse(sender, &leapmuxv1.UpdateWorkerAppearanceResponse{
+		Icon:  icon,
+		Color: color,
+	})
 }
 
 func (svc *Service) handleRenameWorker(ctx context.Context, _ channel.Caller, req *leapmuxv1.RenameWorkerRequest, sender channel.ResponseWriter) {
@@ -92,18 +162,7 @@ func (svc *Service) handleRenameWorker(ctx context.Context, _ channel.Caller, re
 	}
 	cleaned, err := svc.renameDisplayName(ctx, req.GetName(), req.GetClientId(), req.GetClientSeq())
 	if err != nil {
-		switch {
-		case errors.Is(err, ErrWorkerDBUnavailable):
-			sendFailedPrecondition(sender, err.Error())
-		case errors.Is(err, ErrEmptyDisplayName):
-			sendInvalidArgument(sender, err.Error())
-		case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-			_ = sender.SendError(int32(codes.Canceled), "worker rename was canceled")
-		case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-			_ = sender.SendError(int32(codes.DeadlineExceeded), "worker rename timed out")
-		default:
-			sendInternalError(sender, "failed to save worker name")
-		}
+		sendIdentityMutationError(ctx, sender, err, ErrEmptyDisplayName, "worker rename", "worker name")
 		return
 	}
 	sendProtoResponse(sender, &leapmuxv1.RenameWorkerResponse{Name: cleaned})

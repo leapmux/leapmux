@@ -266,6 +266,7 @@ tasks:
     deps:
       - generate-proto
       - generate-contracts
+      - generate-lucide-catalog
       - generate-spinners
       - generate-model-catalog
       - generate-tips
@@ -652,7 +653,33 @@ tasks:
 
   prepare-frontend:
     desc: Prepare frontend for builds
-    deps: [generate-proto, generate-contracts, generate-spinners, generate-tips, generate-frontend-icons, copy-frontend-notice]
+    deps: [generate-proto, generate-contracts, generate-lucide-catalog, generate-spinners, generate-tips, generate-frontend-icons, copy-frontend-notice]
+
+  generate-lucide-catalog:
+    desc: Generate lazy-loadable Lucide icon catalog from installed lucide-solid
+    deps: [install-frontend-deps]
+    sources:
+      - versions.env
+      - scripts/task-state.mjs
+      - scripts/sync-generated.mjs
+      - scripts/generate-lucide-catalog.mjs
+      - frontend/package.json
+      - frontend/bun.lock
+    vars:
+      JS_CONTEXT:
+        sh: *js_context_command
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}'
+      OUTPUTS: &outputs_generate_lucide_catalog
+        - frontend/src/generated/lucide-catalog/**/*
+    generates: *outputs_generate_lucide_catalog
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      - >-
+        bun scripts/sync-generated.mjs
+        --out frontend/src/generated/lucide-catalog frontend/src/generated/lucide-catalog
+        -- bun scripts/generate-lucide-catalog.mjs --staging {STAGING}
+      - *record_artifacts
 
   generate-tips:
     desc: Collect Tip of the Day shortcodes from site/content into the frontend

@@ -516,10 +516,7 @@ export function childContextFor(
       return undefined
     const short = shortRepoLabel(tabRepo.label)
     const branch = tabGit.branchLabel || null
-    const baseLabel = formatCheckoutLabel(short, branch)
-    const displayLabel = workerLabel
-      ? `${baseLabel} (${workerLabel})`
-      : baseLabel
+    const displayLabel = formatCheckoutLabel(short, branch)
     return {
       kind: 'checkout',
       workerId: tabWorker,
@@ -545,10 +542,7 @@ export function childContextFor(
   if (!workerDiffers && tabDir === parentDir)
     return undefined
   const tildified = tildifyForWorker(tabDir, info)
-  const compact = compactDirectoryLabel(tildified)
-  const displayLabel = workerLabel
-    ? `${compact} (${workerLabel})`
-    : compact
+  const displayLabel = compactDirectoryLabel(tildified)
   return {
     kind: 'directory',
     workerId: tabWorker,
@@ -911,12 +905,11 @@ export function buildTree(
       const toplevelSuffix = toplevelSuffixByCheckout.get(c)
       const info = workerInfoFn?.(c.workerId)
       const baseDisplay = formatCheckoutLabel(shortRepo, c.branchName)
-      const suffixes: string[] = []
-      if (workerCount > 1)
-        suffixes.push(resolveWorkerDisplayName(c.workerId, workerInfoFn))
-      if (toplevelSuffix)
-        suffixes.push(toplevelSuffix)
-      const qualifier = suffixes.join(', ')
+      // Cross-Worker collisions are now distinguished visually by the colored
+      // Worker icon on every multi-Worker checkout row (and confirmed by the
+      // Worker row inside WorkingTreeRows on hover), so only same-Worker
+      // multiple-clone path collisions keep a text qualifier.
+      const qualifier = toplevelSuffix ?? ''
       const displayLabel = qualifier
         ? baseDisplay + checkoutQualifierText(qualifier)
         : baseDisplay
@@ -983,9 +976,7 @@ export function buildTree(
       const workerLabel = workerCount > 1
         ? resolveWorkerDisplayName(raw.workerId, workerInfoFn)
         : ''
-      const displayLabel = workerLabel
-        ? `${baseLabel} (${workerLabel})`
-        : baseLabel
+      const displayLabel = baseLabel
       return {
         kind: 'directory' as const,
         key: raw.key,
@@ -1007,7 +998,10 @@ export function buildTree(
       const lc = a.displayLabel.localeCompare(b.displayLabel)
       if (lc !== 0)
         return lc
-      return a.dir.localeCompare(b.dir)
+      const dc = a.dir.localeCompare(b.dir)
+      if (dc !== 0)
+        return dc
+      return a.workerId.localeCompare(b.workerId)
     })
 
   // --- Finalize Viewers Place ---

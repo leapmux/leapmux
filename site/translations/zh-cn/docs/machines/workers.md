@@ -3,7 +3,7 @@ title: "您的机器（Worker）"
 description: "读懂 Workers 列表：查看哪些机器在线，重新连接、停止、重启或更新机器，以及检查密钥已更改的机器。"
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
 ---
 
 本页介绍左侧边栏的 **Workers** 分区。该分区显示运行智能体的机器，您也可以在其中控制每台机器。
@@ -12,14 +12,26 @@ Worker 是 LeapMux 在机器上运行的部分，负责启动该机器上的智�
 
 ## 读懂列表 {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="包含四台机器的 Workers 分区：ml-train（带有 SSH 徽标）、gpu-devbox 和 Local 显示绿点，staging-box 显示琥珀色点、文本 Unknown host key 和 Verify Key 按钮" caption="每行代表一台机器。圆点显示其状态。" >}}
+{{< screenshot src="workers-sidebar-ssh" alt="包含四台机器的 Workers 分区：ml-train（带有蓝色 CPU 图标和 SSH 徽标）、gpu-devbox（带有橙色 Linux 图标）和 Local（带有青色 macOS 图标）显示绿点，staging-box 显示琥珀色点、文本 Unknown host key 和 Verify Key 按钮" caption="每行代表一台机器。其彩色图标用于在应用中各处识别该机器，圆点显示其状态。" >}}
 
 - **绿点：**\ 机器在线。
 - **红点：**\ 机器离线。其标签页显示最后的内容，但无法使用。
 - **琥珀色点：**\ 机器需要您处理。名称下方的一行会说明原因。
 - **SSH 徽标：**\ LeapMux [通过 SSH](/docs/machines/ssh-hosts/) 连接到该机器。
 
+每台机器在首次注册或启动时，都会获得对应操作系统（Linux、macOS 或 Windows）的图标以及当前主题调色板中的一种颜色。当您有两台及以上机器时，LeapMux 会在 checkout、文件夹和标签页上显示对应机器的彩色图标，便于区分每项内容属于哪台机器。checkout 或文件夹内的标签页不会重复显示机器图标，但运行在另一台机器上的子标签页除外。
+
 点击一行，可以查看通向该机器的[隧道](/docs/machines/tunnels/)。打开其 `⋯` 菜单或右键点击该行，可以查看其版本、操作系统和所有操作。双击名称可以更改名称。
+
+### 更改机器的图标和颜色 {#change-a-machines-icon-and-color}
+
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox 的 Customize Worker 对话框，显示包含示例 checkout 行的实时预览、九个主题色块（已选中橙色）、Random 按钮、图标分类标签、搜索框和图标网格" caption="为机器选择主题颜色以及任意操作系统图标或 Lucide 图标。" >}}
+
+1. 点击 **Workers** 中的机器图标，或打开其 `⋯` 菜单并选择 **Change Icon & Color…**。
+2. 从主题调色板中选择颜色，或点击 **Random** 切换另一种颜色。
+3. 选择操作系统图标或搜索任意 Lucide 图标，然后点击 **Save**。
+
+所选设置保存在该机器上，并在您切换主题时自动适配。您也可以在运行 `leapmux daemon worker register` 时传入 `--icon` 和 `--icon-color`。
 
 启动智能体、终端或浏览器标签页时，在启动器的 **Worker** 菜单中选择机器。
 

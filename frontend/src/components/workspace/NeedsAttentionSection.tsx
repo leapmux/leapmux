@@ -7,10 +7,12 @@ import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-questio
 import X from 'lucide-solid/icons/x'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
+import { shouldShowWorkerIcon } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createTouchLongPressClickGuard } from '~/components/common/touchLongPressClickGuard'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
@@ -161,6 +163,17 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                 >
                   <span class={css.symbol} aria-hidden="true"><Icon icon={icons[item().tier]} size="sm" /></span>
                   <span class={css.title}>
+                    <Show when={shouldShowWorkerIcon('workerId' in item().tab
+                      ? item().tab.workerId
+                      : undefined)}
+                    >
+                      <WorkerIcon
+                        workerId={('workerId' in item().tab
+                          ? item().tab.workerId
+                          : '')!}
+                        size="xs"
+                      />
+                    </Show>
                     <span class={css.label}>{tabDisplayLabel(item().tab)}</span>
                     <Show when={item().timestamp > 0}>
                       <RelativeTime timestamp={item().timestamp} class={css.age} />

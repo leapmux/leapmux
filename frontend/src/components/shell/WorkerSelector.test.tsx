@@ -16,6 +16,7 @@ import {
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -779,6 +780,64 @@ describe('WorkerSelector', () => {
     openMenu('worker-select-menu')
     expect(screen.getByTestId('loading-menu-option-w-1')).toBeInTheDocument()
     expect(screen.getByTestId('loading-menu-option-w-2')).toBeInTheDocument()
+  })
+
+  it('updates offline SSH host leading icon reactively and preserves Monitor fallback icon on chip when workerId is not in options', () => {
+    workerInfoStore.applyIdentity('w-linked', { icon: 'lucide:cpu', color: WorkerColor.TEAL })
+    sshHostsStore.setGatewayHosts('gw-1', [
+      makeSshHost({
+        id: 'ssh-reactive',
+        target: 'gpu@host',
+        displayName: 'GPU Host',
+        workerId: '',
+        state: SshHostState.DISCONNECTED,
+        generation: 1n,
+      }),
+    ])
+
+    const [selectedId, setSelectedId] = createSignal('w-offline-missing')
+    const { container } = render(() => (
+      <WorkerSelector
+        variant="chip"
+        state={{
+          workerId: selectedId,
+          setWorkerId: setSelectedId,
+          workers: () => [makeWorker('gw-1')],
+          workersRefreshing: () => false,
+          refreshWorkers: vi.fn(),
+          prefetchOnlineWorkerInfos: vi.fn(),
+          sshHosts: sshHostsStore.hosts,
+          sshGatewayWorkers: () => [{ id: 'gw-1', name: 'Local GW', isLocal: true }],
+          sshAvailable: () => true,
+        }}
+      />
+    ))
+
+    // Chip has a selected workerId not present in options() -> keeps fallback Monitor icon.
+    const trigger = screen.getByTestId('worker-select-menu-trigger')
+    expect(trigger.querySelector('svg')).toBeTruthy()
+
+    // Open menu: offline SSH host initially has no remoteOs/workerId -> fallback server + neutral.
+    openMenu('worker-select-menu')
+    const optVal = encodeManagedSshHostMenuValue('gw-1', 'ssh-reactive')
+    const optionEl = container.querySelector(`[data-testid="loading-menu-option-${CSS.escape(optVal)}"]`)
+      ?? document.querySelector(`[data-testid="loading-menu-option-${CSS.escape(optVal)}"]`)
+    expect(optionEl?.querySelector('[data-testid="worker-icon"]')?.getAttribute('data-worker-color')).toBe('neutral')
+
+    // Update SSH host with linked workerId and remoteOs -> leading WorkerIcon updates reactively.
+    sshHostsStore.setGatewayHosts('gw-1', [
+      makeSshHost({
+        id: 'ssh-reactive',
+        target: 'gpu@host',
+        displayName: 'GPU Host',
+        workerId: 'w-linked',
+        state: SshHostState.DISCONNECTED,
+        generation: 2n,
+      }),
+    ])
+    const updatedIcon = document.querySelector(`[data-testid="loading-menu-option-${CSS.escape(optVal)}"] [data-testid="worker-icon"]`)
+    expect(updatedIcon?.getAttribute('data-worker-icon')).toBe('lucide:cpu')
+    expect(updatedIcon?.getAttribute('data-worker-color')).toBe('teal')
   })
 })
 

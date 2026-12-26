@@ -119,6 +119,8 @@ export interface SidebarSharedOptionalProps {
   onRestartHermesGateway?: ((workerId: string) => void) | undefined
   /** Rename a Worker or SSH host inline from the Workers sidebar section. */
   onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
+  /** Open the Customize Worker appearance dialog for a Worker. */
+  onEditWorkerAppearance?: ((workerId: string) => void) | undefined
   /** Open build details for a Worker and show the available recovery options. */
   onOpenVersionMismatch?: ((workerId: string) => void) | undefined
   /** Diagnostic PendingPlace reason resolver for Workspaces sidebar tabs. */

@@ -18,6 +18,8 @@ vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     fetchWorkerInfo,
     getName: (id: string) => names.get(id) ?? '',
+    getOs: () => '',
+    getAppearance: () => null,
   },
   shouldPrefetchOnline,
   resetOnlinePrefetch,

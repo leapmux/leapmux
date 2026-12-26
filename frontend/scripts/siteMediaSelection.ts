@@ -144,6 +144,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   'ssh-hosts': [
     'ssh-host-dialog',
     'workers-sidebar-ssh',
+    'worker-appearance-dialog',
   ],
   'browser-tab': [
     'browser-tab-agent-control',

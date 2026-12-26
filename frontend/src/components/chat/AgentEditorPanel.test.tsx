@@ -77,6 +77,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
       ? HOME
       : ''),
     getOs: () => 'linux',
+    getAppearance: () => null,
   },
 }))
 

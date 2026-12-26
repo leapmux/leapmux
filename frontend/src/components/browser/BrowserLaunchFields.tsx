@@ -6,6 +6,7 @@ import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { LabeledField } from '~/components/common/LabeledField'
 import { SelectMenu } from '~/components/common/SelectMenu'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { useActionRef } from '~/components/shell/launcherHelpers'
 import * as launcherStyles from '~/components/shell/TabLauncher.css'
 import { WorkerSetupFallback } from '~/components/shell/WorkerLaunchPanel'
@@ -113,6 +114,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
     props.workers().map(w => ({
       value: w.id,
       label: workerName(w.id),
+      leading: () => <WorkerIcon workerId={w.id} size="xs" />,
     })))
 
   // The names of the other Workers arrive when a menu opens, as

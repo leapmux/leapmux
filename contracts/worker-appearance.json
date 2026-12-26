@@ -1,0 +1,71 @@
+{
+  "_readme": "Single source of truth for Worker icon and theme-palette color vocabulary shared across Go and TypeScript. Every Worker icon ID uses an explicit pack prefix (`os:{linux,macos,windows}` for built-in OS icons, `lucide:<kebab-name>` for Lucide icons) so future icon packs can be added without collisions. `colors` maps every WorkerColor proto enum value to its slug, human label, and whether registration may assign it randomly; `task generate-contracts` verifies 1:1 coverage against the WorkerColor enum in worker_system.proto.",
+  "prefixes": {
+    "os": "os:",
+    "lucide": "lucide:"
+  },
+  "osIcons": {
+    "linux": "os:linux",
+    "darwin": "os:macos",
+    "windows": "os:windows",
+    "fallback": "lucide:server"
+  },
+  "customIcons": [
+    "os:linux",
+    "os:macos",
+    "os:windows"
+  ],
+  "maxIconLength": 71,
+  "colors": {
+    "WORKER_COLOR_UNSPECIFIED": {
+      "slug": "",
+      "label": "",
+      "randomEligible": false
+    },
+    "WORKER_COLOR_RED": {
+      "slug": "red",
+      "label": "Red",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_ORANGE": {
+      "slug": "orange",
+      "label": "Orange",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_AMBER": {
+      "slug": "amber",
+      "label": "Amber",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_GREEN": {
+      "slug": "green",
+      "label": "Green",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_TEAL": {
+      "slug": "teal",
+      "label": "Teal",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_BLUE": {
+      "slug": "blue",
+      "label": "Blue",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_INDIGO": {
+      "slug": "indigo",
+      "label": "Indigo",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_MAGENTA": {
+      "slug": "magenta",
+      "label": "Magenta",
+      "randomEligible": true
+    },
+    "WORKER_COLOR_NEUTRAL": {
+      "slug": "neutral",
+      "label": "Neutral",
+      "randomEligible": false
+    }
+  }
+}

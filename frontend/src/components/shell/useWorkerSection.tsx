@@ -27,6 +27,7 @@ import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
 import { RegisterWorkerDialog } from '~/components/workers/RegisterWorkerDialog'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import { formatSshTargetSummary, sshHostDisplayName } from '~/components/workers/sshHostFormat'
+import { WorkerAppearanceDialog } from '~/components/workers/WorkerAppearanceDialog'
 import * as workerStyles from '~/components/workers/workerSection.css'
 import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
 import { WorkerVersionMismatchDialog } from '~/components/workers/WorkerVersionDialogs'
@@ -117,6 +118,8 @@ export interface WorkerSection {
   openWorkerRemediation: (workerId: string) => void
   /** Show the build comparison and the available recovery options. */
   openVersionMismatchDetails: (workerId: string) => void
+  /** Open the Customize Worker icon and color dialog for a Worker. */
+  openEditAppearance: (workerId: string) => void
   sshHostActions: SshHostActions
   Dialogs: Component
 }
@@ -148,6 +151,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [removeBusy, setRemoveBusy] = createSignal(false)
   const [removeError, setRemoveError] = createSignal<string | null>(null)
   const [versionMismatchWorkerId, setVersionMismatchWorkerId] = createSignal<string | null>(null)
+  const [editingAppearanceWorkerId, setEditingAppearanceWorkerId] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
 
   // A failed first read also counts as loaded, and it leaves the list empty. That empty
@@ -824,6 +828,25 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         )}
       </Show>
 
+      <Show when={editingAppearanceWorkerId()} keyed>
+        {(workerId) => {
+          const workerObj = () => workers().find(w => w.id === workerId)
+          const workerName = () =>
+            sshHostsStore.hosts().find(entry => entry.host.workerId === workerId)?.host.config?.displayName
+            || workerInfoStore.workerInfo(workerId)?.name
+            || workerInfoStore.getName(workerId)
+            || workerId
+          return (
+            <WorkerAppearanceDialog
+              workerId={workerId}
+              workerName={workerName()}
+              online={workerObj()?.online ?? false}
+              onClose={() => setEditingAppearanceWorkerId(null)}
+            />
+          )
+        }}
+      </Show>
+
       <Show when={versionMismatchWorkerId()} keyed>
         {(workerId) => {
           const activeHost = () => updatableSshHostFor(workerId)
@@ -885,6 +908,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     buildNoticeFor,
     openWorkerRemediation,
     openVersionMismatchDetails,
+    openEditAppearance: setEditingAppearanceWorkerId,
     sshHostActions: {
       onOpenConnect: openConnectSsh,
       onConnect: sshConnections.connect,

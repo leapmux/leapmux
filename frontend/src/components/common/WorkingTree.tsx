@@ -9,8 +9,11 @@ import { Icon } from '~/components/common/Icon'
 import { PathTail } from '~/components/common/PathTail'
 import { SvgIconFrame } from '~/components/common/SvgIconFrame'
 import { Tooltip } from '~/components/common/Tooltip'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
+import { useIsMultiWorker } from '~/context/WorkerRegistryContext'
 import { tildify } from '~/lib/paths'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './WorkingTree.css'
 
 /**
@@ -207,6 +210,8 @@ export interface WorkingTreeInfo extends WorkingTreeKind {
    * on screen the row is noise, so the caller leaves it out.
    */
   worker?: string
+  /** Optional Worker ID so the Worker row renders its colored icon and resolves names in multi-Worker setups. */
+  workerId?: string
   /** Diff badge beside the name. Omit it where the caller has no stats. */
   stats?: DiffStats | null
 }
@@ -240,57 +245,68 @@ export interface WorkingTreeRowsProps extends WorkingTreeInfo {
  * caller that wants a copy affordance builds its own rows; see `AgentInfoCard`,
  * which keeps its three-column grid for exactly that reason.
  */
-export const WorkingTreeRows: Component<WorkingTreeRowsProps> = props => (
-  <div class={styles.rows} data-testid="working-tree-rows">
-    <span class={styles.label}>{workingTreeBranchRowLabel(props.isWorktree)}</span>
-    <span class={styles.kindValue}>
-      {/* The icon repeats what the label column already says, on purpose: this
+export const WorkingTreeRows: Component<WorkingTreeRowsProps> = (props) => {
+  const multiWorker = useIsMultiWorker
+  const workerName = () => props.worker || (multiWorker() && props.workerId
+    ? workerInfoStore.getName(props.workerId) || props.workerId
+    : '')
+  return (
+    <div class={styles.rows} data-testid="working-tree-rows">
+      <span class={styles.label}>{workingTreeBranchRowLabel(props.isWorktree)}</span>
+      <span class={styles.kindValue}>
+        {/* The icon repeats what the label column already says, on purpose: this
           is where a reader learns which glyph the row it hovered uses. It
           needs no `label`, because the column beside it prints the noun. */}
-      <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
+        <WorkingTreeIcon isWorktree={props.isWorktree} size="xs" />
+        <Show
+          when={props.singleLine}
+          fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
+        >
+          <PathTail
+            path={props.name}
+            class={styles.nameValue}
+            tooltip
+            data-testid="working-tree-name"
+          />
+        </Show>
+        <Show when={props.stats}>
+          {s => <DiffStatsBadge stats={s()} />}
+        </Show>
+      </span>
+      <span class={styles.label}>Directory</span>
       <Show
         when={props.singleLine}
-        fallback={<span class={styles.nameValue} data-testid="working-tree-name">{props.name}</span>}
+        fallback={(
+          <span class={styles.pathValue} data-testid="working-tree-directory">
+            {tildify(props.directory, props.homeDir, props.flavor)}
+          </span>
+        )}
       >
         <PathTail
-          path={props.name}
-          class={styles.nameValue}
-          tooltip
-          data-testid="working-tree-name"
+          path={tildify(props.directory, props.homeDir, props.flavor)}
+          class={styles.pathValue}
+          mutedPrefix
+          strongName
+          tooltip={props.directory}
+          data-testid="working-tree-directory"
         />
       </Show>
-      <Show when={props.stats}>
-        {s => <DiffStatsBadge stats={s()} />}
+      <Show when={workerName()}>
+        {name => (
+          <>
+            <span class={styles.label}>Worker</span>
+            <span class={styles.kindValue}>
+              <Show when={props.workerId}>
+                {id => <WorkerIcon workerId={id()} size="xs" />}
+              </Show>
+              <span class={styles.nameValue} data-testid="working-tree-worker">{name()}</span>
+            </span>
+          </>
+        )}
       </Show>
-    </span>
-    <span class={styles.label}>Directory</span>
-    <Show
-      when={props.singleLine}
-      fallback={(
-        <span class={styles.pathValue} data-testid="working-tree-directory">
-          {tildify(props.directory, props.homeDir, props.flavor)}
-        </span>
-      )}
-    >
-      <PathTail
-        path={tildify(props.directory, props.homeDir, props.flavor)}
-        class={styles.pathValue}
-        mutedPrefix
-        strongName
-        tooltip={props.directory}
-        data-testid="working-tree-directory"
-      />
-    </Show>
-    <Show when={props.worker}>
-      {name => (
-        <>
-          <span class={styles.label}>Worker</span>
-          <span class={styles.nameValue} data-testid="working-tree-worker">{name()}</span>
-        </>
-      )}
-    </Show>
-  </div>
-)
+    </div>
+  )
+}
 
 export interface WorkingTreeTooltipProps {
   /** The checkout the rows describe. */

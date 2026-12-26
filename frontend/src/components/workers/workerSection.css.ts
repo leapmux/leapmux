@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { iconSize } from '~/styles/tokens'
+import { iconButtonHover, iconSize } from '~/styles/tokens'
 
 /**
  * The workers list fills the width of its section, so a row clips its name.
@@ -29,14 +29,31 @@ export const chevronSpacer = style({
   width: iconSize.sm,
 })
 
+export const workerIconButton = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '2px',
+  margin: '-2px',
+  border: 'none',
+  borderRadius: 'var(--radius-small)',
+  background: 'transparent',
+  cursor: 'pointer',
+  flexShrink: 0,
+  transition: 'background var(--transition-fast)',
+  selectors: {
+    '&:hover:not(:disabled)': iconButtonHover,
+  },
+})
+
 export const sshSubtitle = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
-  // Match the name row's inset, left padding, chevron and gap.
+  // Match the name row's inset, left padding, chevron, gap, Worker icon, and gap.
   marginLeft: 'var(--overlay-inset)',
-  paddingLeft: `calc(var(--space-1) + ${iconSize.sm}px + var(--space-1))`,
+  paddingLeft: `calc(var(--space-1) + ${iconSize.sm}px + var(--space-1) + ${iconSize.sm}px + var(--space-1))`,
   paddingRight: 'var(--space-2)',
   paddingBottom: 'var(--space-1)',
   fontSize: 'var(--text-8)',

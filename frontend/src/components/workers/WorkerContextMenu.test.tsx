@@ -989,5 +989,106 @@ describe('WorkerContextMenu', () => {
       expect(restart).not.toHaveAttribute('aria-describedby')
       expect(stop).not.toHaveAttribute('aria-describedby')
     })
+
+    it('offers Change Icon & Color when online and disables it with a reason when offline', () => {
+      const onEditAppearance = vi.fn()
+      const onlineView = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onEditAppearance,
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const item = screen.getByTestId('worker-menu-appearance')
+      expect(item).toHaveTextContent('Change Icon & Color…')
+      expect(item).toBeEnabled()
+      item.click()
+      expect(onEditAppearance).toHaveBeenCalledOnce()
+      onlineView.unmount()
+
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: false,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onEditAppearance: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const offlineItem = screen.getByTestId('worker-menu-appearance')
+      expect(offlineItem).toBeDisabled()
+      expect(offlineItem).toHaveAccessibleDescription('Reconnect the Worker to change its icon and color.')
+    })
+
+    it('places section dividers around Change Icon & Color cleanly with and without Worker info rows', () => {
+      // No info rows, no tunnels, appearance is the first item -> no leading <hr>, one divider before Deregister.
+      const withoutInfo = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: false,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onEditAppearance: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const menuNoInfo = screen.getByTestId('worker-menu-appearance').closest('menu')!
+      expect(menuNoInfo.querySelector('hr:first-child, hr + hr')).toBeNull()
+      expect(menuNoInfo.querySelectorAll('hr')).toHaveLength(1)
+      withoutInfo.unmount()
+
+      // With info rows, appearance as sole primary action, tunnels, and Deregister -> three dividers (info | primary | tunnels | destructive).
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: {
+              name: 'GPU Box',
+              os: 'linux',
+              arch: 'amd64',
+              homeDir: '/home/dev',
+              version: '1.0.0',
+              commitHash: 'abc1234',
+              commitTime: '',
+              branch: 'main',
+              buildTime: '2026-01-01',
+              sshHostsEnabled: false,
+              sshAvailable: false,
+              sshManaged: false,
+              updatedAt: 1,
+            },
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onEditAppearance: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const menuWithInfo = screen.getByTestId('worker-menu-appearance').closest('menu')!
+      expect(menuWithInfo.querySelector('hr:first-child, hr + hr')).toBeNull()
+      expect(menuWithInfo.querySelectorAll('hr')).toHaveLength(3)
+    })
   })
 })

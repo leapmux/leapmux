@@ -3,11 +3,11 @@ import type { WorkspaceCreationInput } from '~/components/shell/useWorkspaceCrea
 import { createSignal, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
+import { WorkerRef } from '~/components/common/EntityRef'
 import { PathTail } from '~/components/common/PathTail'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { createTitleState } from '~/hooks/createTitleState'
 import { generateSlug } from '~/lib/wordSlugs'
-import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './NewWorkspaceDialog.css'
 
@@ -74,7 +74,7 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
                     <span class={styles.repoWorker}>
                       on
                       {' '}
-                      {workerInfoStore.getName(repo.workerId) || repo.workerId}
+                      <WorkerRef workerId={repo.workerId} size="xs" />
                     </span>
                   </div>
                   <label class={styles.pinToggle}>

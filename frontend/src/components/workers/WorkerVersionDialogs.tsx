@@ -5,6 +5,7 @@ import type { BuildComparisonResult } from '~/lib/buildComparison'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
+import { WorkerRef } from '~/components/common/EntityRef'
 import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerLifecycleAction as Action, WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { compareWorkerBuild, formatBuildLabel, orderBuilds } from '~/lib/buildComparison'
@@ -116,7 +117,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
     >
       <section>
         <p>
-          <strong>{workerName()}</strong>
+          <strong><WorkerRef workerId={props.workerId} label={workerName()} size="xs" /></strong>
           {' is running a different LeapMux build than this Hub, which can prevent tabs from restoring.'}
         </p>
         <BuildComparisonGrid

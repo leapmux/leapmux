@@ -161,7 +161,9 @@ func TestRegistrationFlagValueDoesNotOverridePendingHub(t *testing.T) {
 	require.True(t, state.Registered())
 	assert.Equal(t, env.url, state.HubURL)
 	assert.NoFileExists(t, cfg.PendingPath())
-	assert.NoFileExists(t, cfg.DBPath(), "registration must not start the worker")
+	paths, err := lifecycle.PathsFor(root)
+	require.NoError(t, err)
+	assert.NoFileExists(t, paths.RuntimeRecord, "registration must not start the worker")
 }
 
 func TestRegisterReconfirmsStateBeforeRemovingPending(t *testing.T) {

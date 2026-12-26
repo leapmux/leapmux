@@ -70,6 +70,8 @@ type Params struct {
 
 	WorkerID     string
 	Name         string
+	Icon         string
+	Color        leapmuxv1.WorkerColor
 	HomeDir      string
 	DataDir      string
 	SetupAccount func(context.Context) (devtools.Account, error)
@@ -349,6 +351,8 @@ func Wire(p Params) *Wiring {
 		DataDir:            p.DataDir,
 		WorkerID:           p.WorkerID,
 		Name:               p.Name,
+		Icon:               p.Icon,
+		Color:              p.Color,
 		ControlCLI:         p.ControlCLI,
 		SetupAccount:       p.SetupAccount,
 		SetupCommandSource: devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),

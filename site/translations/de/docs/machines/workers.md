@@ -3,7 +3,7 @@ title: "Ihre Rechner (Worker)"
 description: "Die Liste Workers zeigt, welche Rechner online sind. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
 ---
 
 Diese Seite erklärt den Abschnitt **Workers** der linken Seitenleiste. Er zeigt die Rechner, auf denen Ihre Agents laufen, und Sie steuern dort jeden Rechner.
@@ -12,14 +12,26 @@ Ein Worker ist der Teil von LeapMux, der auf einem Rechner läuft und dort die A
 
 ## Die Liste lesen {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="Der Abschnitt Workers mit vier Rechnern: ml-train mit dem Badge SSH, gpu-devbox und Local haben einen grünen Punkt, und staging-box hat einen gelben Punkt, den Text Unknown host key und die Schaltfläche Verify Key" caption="Jede Zeile ist ein Rechner. Der Punkt zeigt seinen Zustand." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="Der Abschnitt Workers mit vier Rechnern: ml-train mit einem blauen CPU-Symbol und dem Badge SSH, gpu-devbox mit einem orangefarbenen Linux-Symbol, Local mit einem petrolfarbenen macOS-Symbol (jeweils mit grünem Punkt) sowie staging-box mit einem gelben Punkt, dem Text Unknown host key und der Schaltfläche Verify Key" caption="Jede Zeile ist ein Rechner. Sein farbiges Symbol kennzeichnet ihn in der gesamten App, und der Punkt zeigt seinen Zustand." >}}
 
 - **Grüner Punkt:** Der Rechner ist online.
 - **Roter Punkt:** Der Rechner ist offline. Seine Tabs zeigen ihren letzten Inhalt, und Sie können sie nicht verwenden.
 - **Gelber Punkt:** Der Rechner erfordert Ihre Aufmerksamkeit. Die Zeile unter dem Namen gibt den Grund an.
 - **Badge SSH:** LeapMux verbindet sich mit diesem Rechner [über SSH](/docs/machines/ssh-hosts/).
 
+Jeder Rechner erhält beim Registrieren oder ersten Start ein Symbol für sein Betriebssystem (Linux, macOS oder Windows) und eine Farbe aus der Palette des aktiven Farbschemas. Wenn Sie mehr als einen Rechner haben, zeigt LeapMux das farbige Symbol des Rechners an Checkouts, Ordnern und Tabs an, damit Sie sofort erkennen, zu welchem Rechner jedes Element gehört. Tabs innerhalb eines Checkouts oder Ordners lassen das wiederholte Rechnersymbol weg, es sei denn, ein untergeordneter Tab läuft auf einem anderen Rechner.
+
 Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Öffnen Sie das Menü `⋯` oder klicken Sie mit der rechten Maustaste auf die Zeile, um die Version, das Betriebssystem und alle Aktionen anzuzeigen. Um den Namen zu ändern, doppelklicken Sie darauf.
+
+### Symbol und Farbe eines Rechners ändern {#change-a-machines-icon-and-color}
+
+{{< screenshot src="worker-appearance-dialog" alt="Der Dialog Customize Worker für gpu-devbox mit einer Live-Vorschau samt Beispiel-Checkout-Zeile, neun Farbfeldern des Farbschemas mit ausgewähltem Orange, einer Schaltfläche Random, Tabs für Symbolkategorien, einem Suchfeld und einem Symbolraster" caption="Wählen Sie eine Farbe aus dem Farbschema und ein beliebiges Betriebssystem- oder Lucide-Symbol für einen Rechner." >}}
+
+1. Klicken Sie in **Workers** auf das Symbol des Rechners oder öffnen Sie sein Menü `⋯` und wählen Sie **Change Icon & Color…** aus.
+2. Wählen Sie eine Farbe aus der Palette des Farbschemas aus oder klicken Sie auf **Random**, um eine andere Farbe zu erhalten.
+3. Wählen Sie ein Betriebssystem-Symbol aus oder suchen Sie nach einem beliebigen Lucide-Symbol, und klicken Sie dann auf **Save**.
+
+Die Auswahl wird auf dem Rechner gespeichert und passt sich automatisch an, wenn Sie das Farbschema wechseln. Sie können auch `--icon` und `--icon-color` an `leapmux daemon worker register` übergeben.
 
 Wenn Sie einen Agent, ein Terminal oder einen Browser-Tab starten, wählen Sie den Rechner im Menü **Worker** des Launchers aus.
 

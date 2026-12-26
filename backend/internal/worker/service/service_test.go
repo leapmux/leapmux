@@ -461,6 +461,8 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		DataDir:               "/data/x",
 		WorkerID:              "worker-1",
 		Name:                  "display-name",
+		Icon:                  "os:linux",
+		Color:                 leapmuxv1.WorkerColor_WORKER_COLOR_BLUE,
 		ControlCLI:            "/usr/local/bin/leapmux",
 		HubEndpoint:           hubEndpoint,
 		EncryptionMode:        "classic",
@@ -515,6 +517,10 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "/data/x", svc.DataDir)
 	assert.Equal(t, "worker-1", svc.WorkerID)
 	assert.Equal(t, "display-name", svc.Name)
+	gotName, gotIcon, gotColor := svc.Identity()
+	assert.Equal(t, "display-name", gotName)
+	assert.Equal(t, "os:linux", gotIcon)
+	assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_BLUE, gotColor)
 	assert.Equal(t, "/usr/local/bin/leapmux", svc.ControlCLI)
 	assert.True(t, svc.WorkerControl.EphemeralSetup)
 	assert.Equal(t, cfg.WorkerControl.LaunchKind, svc.WorkerControl.LaunchKind)

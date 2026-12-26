@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -518,6 +519,8 @@ func runWorkerGet(inv *cli.Invocation) (any, error) {
 type workerInfo struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
+	Icon    string    `json:"icon"`
+	Color   string    `json:"color"`
 	OS      string    `json:"os"`
 	Arch    string    `json:"arch"`
 	HomeDir string    `json:"home_dir"`
@@ -546,6 +549,8 @@ func runWorkerInfo(inv *cli.Invocation) (any, error) {
 	return workerInfo{
 		ID:      workerID,
 		Name:    resp.GetName(),
+		Icon:    resp.GetIcon(),
+		Color:   contracts.WorkerColorSlug[resp.GetColor()],
 		OS:      resp.GetOs(),
 		Arch:    resp.GetArch(),
 		HomeDir: resp.GetHomeDir(),

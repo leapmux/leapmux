@@ -1879,6 +1879,150 @@ ${rows}
 `
 }
 
+export function checkWorkerAppearance(c, colorEnumValues) {
+  const present = Object.keys(c.colors)
+  for (const name of colorEnumValues)
+    mustBe(c.colors[name] != null, 'worker-appearance.json', `proto enum value ${name} has no entry -- a new WorkerColor must land here in the same change`)
+  for (const name of present)
+    mustBe(colorEnumValues.includes(name), 'worker-appearance.json', `entry ${name} matches no WorkerColor enum value`)
+  mustBe(c.colors.WORKER_COLOR_UNSPECIFIED?.slug === '' && c.colors.WORKER_COLOR_UNSPECIFIED?.randomEligible === false, 'worker-appearance.json', 'WORKER_COLOR_UNSPECIFIED must map to an empty slug and randomEligible: false')
+  const seenSlugs = new Set()
+  let eligibleCount = 0
+  for (const [name, m] of Object.entries(c.colors)) {
+    if (name !== 'WORKER_COLOR_UNSPECIFIED') {
+      mustBe(m.slug !== '', 'worker-appearance.json', `${name} must carry a non-empty slug`)
+      mustBe(m.label !== '', 'worker-appearance.json', `${name} must carry a non-empty label`)
+      mustBe(!seenSlugs.has(m.slug), 'worker-appearance.json', `duplicate color slug ${JSON.stringify(m.slug)}`)
+      seenSlugs.add(m.slug)
+    }
+    if (m.randomEligible)
+      eligibleCount++
+  }
+  mustBe(eligibleCount > 0, 'worker-appearance.json', 'at least one color must be randomEligible')
+  const customSet = new Set(c.customIcons)
+  for (const key of ['linux', 'darwin', 'windows'])
+    mustBe(customSet.has(c.osIcons[key]), 'worker-appearance.json', `osIcons.${key} (${c.osIcons[key]}) must appear in customIcons`)
+  mustBe(c.osIcons.fallback.startsWith(c.prefixes.lucide), 'worker-appearance.json', `osIcons.fallback (${c.osIcons.fallback}) must start with prefixes.lucide`)
+  return {}
+}
+
+function WorkerColorKey(name) {
+  return `WorkerColor.${name.replace(/^WORKER_COLOR_/, '')}`
+}
+
+export function emitGoWorkerAppearance(c, colorEnumValues) {
+  const goEnum = name => `leapmuxv1.WorkerColor_${name}`
+  const entries = colorEnumValues.map(name => [name, c.colors[name]])
+  const slugRows = goMapBlock(entries.map(([name, m]) => ({
+    key: `${goEnum(name)}:`,
+    value: jsonString(m.slug),
+  })))
+  const parseRows = []
+  for (const [name, m] of entries) {
+    if (name === 'WORKER_COLOR_UNSPECIFIED')
+      continue
+    if (m.slug)
+      parseRows.push([m.slug.toLowerCase(), name])
+    parseRows.push([name.toLowerCase(), name])
+  }
+  const parse = goMapBlock(parseRows.sort(byFirstString).map(([token, name]) => ({
+    key: `${jsonString(token)}:`,
+    value: goEnum(name),
+  })))
+  const eligible = colorEnumValues.filter(name => c.colors[name].randomEligible)
+  const named = colorEnumValues.filter(name => name !== 'WORKER_COLOR_UNSPECIFIED')
+  const accepted = named.map(n => jsonString(c.colors[n].slug)).join(', ')
+  return `${GO_HEADER('worker-appearance.json')}package contracts
+
+import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+
+// Worker icon pack prefixes, OS defaults, and WorkerColor wire vocabulary,
+// generated from contracts/worker-appearance.json.
+const (
+\tWorkerIconPrefixOS     = ${jsonString(c.prefixes.os)}
+\tWorkerIconPrefixLucide = ${jsonString(c.prefixes.lucide)}
+
+\tWorkerOSIconLinux    = ${jsonString(c.osIcons.linux)}
+\tWorkerOSIconDarwin   = ${jsonString(c.osIcons.darwin)}
+\tWorkerOSIconWindows  = ${jsonString(c.osIcons.windows)}
+\tWorkerOSIconFallback = ${jsonString(c.osIcons.fallback)}
+
+\tWorkerIconMaxLength = ${c.maxIconLength}
+
+\tWorkerColorAcceptedTokens = ${jsonString(accepted)}
+)
+
+// WorkerCustomIcons lists the built-in OS icon IDs.
+var WorkerCustomIcons = []string{
+${c.customIcons.map(id => `\t${jsonString(id)},`).join('\n')}
+}
+
+// WorkerColorSlug maps each WorkerColor enum value to its lowercase slug.
+var WorkerColorSlug = map[leapmuxv1.WorkerColor]string{
+${slugRows}
+}
+
+// WorkerColorParseAliases maps lowercase slugs and proto enum names to WorkerColor.
+var WorkerColorParseAliases = map[string]leapmuxv1.WorkerColor{
+${parse}
+}
+
+// WorkerColorRandomEligible lists chromatic WorkerColor slots eligible for random assignment.
+var WorkerColorRandomEligible = []leapmuxv1.WorkerColor{
+${eligible.map(name => `\t${goEnum(name)},`).join('\n')}
+}
+`
+}
+
+export function emitTsWorkerAppearance(c, colorEnumValues) {
+  const slugRows = colorEnumValues
+    .map(name => `  [${WorkerColorKey(name)}]: ${jsonString(c.colors[name].slug)},`)
+    .join('\n')
+  const labelRows = colorEnumValues
+    .map(name => `  [${WorkerColorKey(name)}]: ${jsonString(c.colors[name].label)},`)
+    .join('\n')
+  const ordered = colorEnumValues.filter(name => name !== 'WORKER_COLOR_UNSPECIFIED')
+  const eligible = colorEnumValues.filter(name => c.colors[name].randomEligible)
+  const slugUnion = ordered.map(name => jsonString(c.colors[name].slug)).join(' | ')
+  return `${TS_HEADER('worker-appearance.json')}
+// Worker icon pack prefixes, OS defaults, and WorkerColor vocabulary,
+// generated from contracts/worker-appearance.json.
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+
+export type WorkerColorSlug = ${slugUnion}
+
+export const WORKER_ICON_PREFIX_OS = ${jsonString(c.prefixes.os)} as const
+export const WORKER_ICON_PREFIX_LUCIDE = ${jsonString(c.prefixes.lucide)} as const
+
+export const WORKER_OS_ICON_LINUX = ${jsonString(c.osIcons.linux)} as const
+export const WORKER_OS_ICON_DARWIN = ${jsonString(c.osIcons.darwin)} as const
+export const WORKER_OS_ICON_WINDOWS = ${jsonString(c.osIcons.windows)} as const
+export const WORKER_OS_ICON_FALLBACK = ${jsonString(c.osIcons.fallback)} as const
+
+export const WORKER_CUSTOM_ICONS = [
+${c.customIcons.map(id => `  ${jsonString(id)},`).join('\n')}
+] as const
+
+export const WORKER_ICON_MAX_LENGTH = ${c.maxIconLength} as const
+
+export const WORKER_COLOR_SLUG: Readonly<Record<WorkerColor, WorkerColorSlug | ''>> = {
+${slugRows}
+}
+
+export const WORKER_COLOR_LABEL: Readonly<Record<WorkerColor, string>> = {
+${labelRows}
+}
+
+export const WORKER_COLORS_ORDERED: readonly WorkerColor[] = [
+${ordered.map(name => `  ${WorkerColorKey(name)},`).join('\n')}
+]
+
+export const WORKER_COLORS_RANDOM_ELIGIBLE: readonly WorkerColor[] = [
+${eligible.map(name => `  ${WorkerColorKey(name)},`).join('\n')}
+]
+`
+}
+
 export function checkArtifactKinds(contract, kindEnumValues) {
   const present = Object.keys(contract.artifactKinds)
   for (const name of kindEnumValues)
@@ -7644,6 +7788,17 @@ const DOMAINS = [
       checkTabTypes(t, tabEnumValues)
       out['backend/generated/contracts/tab-types.go'] = emitGoTabTypes(t, tabEnumValues)
       out['frontend/src/generated/contracts/tab-types.ts'] = emitTsTabTypes(t, tabEnumValues)
+    },
+  },
+  {
+    name: 'worker-appearance',
+    requiresDescriptor: true,
+    emit(out, read, descriptorSet) {
+      const colorEnumValues = enumValues(descriptorSet, 'leapmux/v1/worker_system.proto', 'WorkerColor')
+      const c = read('worker-appearance')
+      checkWorkerAppearance(c, colorEnumValues)
+      out['backend/generated/contracts/worker-appearance.go'] = emitGoWorkerAppearance(c, colorEnumValues)
+      out['frontend/src/generated/contracts/worker-appearance.ts'] = emitTsWorkerAppearance(c, colorEnumValues)
     },
   },
   {

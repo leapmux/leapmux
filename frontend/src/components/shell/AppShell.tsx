@@ -3293,6 +3293,7 @@ export const AppShell: Component = () => {
     onRestartHermesGateway: workerId => restart.requestGatewayRestart(workerId),
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRenameWorker: workerSection.renameWorker,
+    onEditWorkerAppearance: workerSection.openEditAppearance,
     onOpenVersionMismatch: workerSection.openVersionMismatchDetails,
     onOpenUsageTab: (mode?: UsageViewMode) => {
       void tabOps.handleOpenUsageTab(undefined, mode)

@@ -29,6 +29,9 @@ function renderRows(overrides: RowsOverrides = {}) {
       {...(overrides.worker !== undefined
         ? { worker: overrides.worker }
         : {})}
+      {...(overrides.workerId !== undefined
+        ? { workerId: overrides.workerId }
+        : {})}
       {...(overrides.stats !== undefined
         ? { stats: overrides.stats }
         : {})}
@@ -275,6 +278,14 @@ describe('WorkingTreeRows (WorkingTreeRows)', () => {
 
     expect(screen.getByText('Worker')).toBeTruthy()
     expect(screen.getByTestId('working-tree-worker').textContent).toBe('build-box')
+  })
+
+  it('renders the worker icon alongside the worker label when workerId is supplied', () => {
+    renderRows({ homeDir: HOME, worker: 'build-box', workerId: 'worker-1' })
+
+    const value = screen.getByTestId('working-tree-worker')
+    expect(value.textContent).toBe('build-box')
+    expect(value.parentElement?.querySelector('[data-testid="worker-icon"]')).not.toBeNull()
   })
 
   it('drops the worker row where one worker owns everything on screen', () => {

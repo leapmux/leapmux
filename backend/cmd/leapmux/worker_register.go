@@ -7,11 +7,14 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/hub/httpsec"
@@ -52,6 +55,8 @@ type workerRegisterResult struct {
 	Status    string `json:"status"`
 	WorkerID  string `json:"worker_id"`
 	Name      string `json:"name,omitempty"`
+	Icon      string `json:"icon,omitempty"`
+	Color     string `json:"color,omitempty"`
 	HubURL    string `json:"hub_url"`
 	StatePath string `json:"state_path"`
 	// ApprovedBy is the username that approved this machine. A registration with a key
@@ -116,6 +121,15 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	)
 	suppliedKey := strings.TrimSpace(commandOptions.registrationKey)
 	needsApproval := suppliedKey == ""
+	effectiveName := commandOptions.name
+	effectiveIcon := commandOptions.icon
+	if effectiveIcon == "" {
+		effectiveIcon = workerdb.DefaultIconForOS(runtime.GOOS)
+	}
+	effectiveColor := commandOptions.color
+	if effectiveColor == leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED {
+		effectiveColor = workerdb.RandomWorkerColor()
+	}
 	res, err := hub.EnsureDurableRegistration(ctx, hub.DurableRegistrationOptions{
 		Config:                cfg,
 		Store:                 files,
@@ -171,13 +185,27 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			supersededKey = opts.RecoverOnly
 			return regRes, nil
 		},
-		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, _ hub.DurableRegistrationOutcome) error {
+		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, outcome hub.DurableRegistrationOutcome) error {
 			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(hookCtx), 10*time.Second)
 			defer cancelSave()
-			if commandOptions.name != "" {
-				return workerdb.SaveDisplayName(saveCtx, cfg.DBPath(), commandOptions.name)
+			if outcome == hub.DurableOutcomeFinishedCleanup {
+				name, appearance, ensureErr := workerdb.EnsureRegistrationSettings(
+					saveCtx,
+					cfg.DBPath(),
+					runtime.GOOS,
+					commandOptions.name,
+					commandOptions.icon,
+					commandOptions.color,
+				)
+				if ensureErr != nil {
+					return ensureErr
+				}
+				effectiveName = name
+				effectiveIcon = appearance.Icon
+				effectiveColor = appearance.Color
+				return nil
 			}
-			return workerdb.ClearDisplayName(saveCtx, cfg.DBPath())
+			return workerdb.SaveRegistrationSettings(saveCtx, cfg.DBPath(), effectiveName, effectiveIcon, effectiveColor)
 		},
 	})
 	if err != nil {
@@ -199,14 +227,16 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 		if supersededKey {
 			_, _ = fmt.Fprintln(out, "The Hub already held a registration from an earlier attempt of this machine. The command finished it and did not use the new registration key. The Worker belongs to the account that created the earlier key.")
 		}
-		printWorkerRegistration(out, cfg, commandOptions.name)
+		printWorkerRegistration(out, cfg, effectiveName, effectiveIcon, contracts.WorkerColorSlug[effectiveColor])
 		if res.Outcome != hub.DurableOutcomeFinishedCleanup {
 			printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
 		}
 		return &workerRegisterResult{
 			Status:    "registered",
 			WorkerID:  res.State.WorkerID,
-			Name:      commandOptions.name,
+			Name:      effectiveName,
+			Icon:      effectiveIcon,
+			Color:     contracts.WorkerColorSlug[effectiveColor],
 			HubURL:    res.State.HubURL,
 			StatePath: cfg.StatePath(), ApprovedBy: approvedBy,
 		}, nil
@@ -305,10 +335,16 @@ func approvalFailure(err error) error {
 	return err
 }
 
-func printWorkerRegistration(w io.Writer, cfg *config.Config, name string) {
+func printWorkerRegistration(w io.Writer, cfg *config.Config, name, icon, color string) {
 	_, _ = fmt.Fprintln(w, "Worker registered.")
 	if name != "" {
 		_, _ = fmt.Fprintf(w, "Worker name: %s\n", name)
+	}
+	if icon != "" {
+		_, _ = fmt.Fprintf(w, "Worker icon: %s\n", icon)
+	}
+	if color != "" {
+		_, _ = fmt.Fprintf(w, "Worker color: %s\n", color)
 	}
 	_, _ = fmt.Fprintf(w, "Credentials saved to %s\n", cfg.StatePath())
 }

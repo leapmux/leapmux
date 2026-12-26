@@ -151,6 +151,8 @@ export const KEY_TAB_MRU = 'tab-mru'
 export const KEY_TAB_TITLES = 'tab-titles'
 /** Per-Worker display name cache (`Record<workerId, string>`), single blob. See workerInfo.store. */
 export const KEY_WORKER_NAMES = 'worker-names'
+/** Per-Worker appearance cache (`Record<workerId, { icon: string, color: WorkerColor }>`), single blob. See workerInfo.store. */
+export const KEY_WORKER_APPEARANCES = 'worker-appearances'
 /** Queued Needs Attention acks awaiting Worker confirmation (`Record<workerId, Record<tabKey, number>>`). See tabAttentionAck.store. */
 export const KEY_PENDING_ATTENTION_ACKS = 'pending-attention-acks'
 /** Persisted local draft tabs snapshot per account. See draftTabs.persistence. */
@@ -482,6 +484,15 @@ export const LOCAL_KEY_SPECS = {
   // Per-Worker display name cache. Stored in IndexedDB (sync tier, account-scoped)
   // so Worker rows and pickers render names on frame 0 and while offline.
   [KEY_WORKER_NAMES]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Per-Worker icon and theme palette color cache. Stored in IndexedDB (sync
+  // tier, account-scoped) so frame 0 and offline Workers paint their icons and
+  // colors without waiting on async `PREFIX_WORKER_INFO` reads or E2EE channels.
+  [KEY_WORKER_APPEARANCES]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,

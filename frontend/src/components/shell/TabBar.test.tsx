@@ -1,5 +1,7 @@
 import type { Launcher } from './useLauncher'
 import type { MobileOverlay } from '~/components/shell/MobileLayout'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import * as solidDnd from '@thisbeyond/solid-dnd'
@@ -10,10 +12,12 @@ import { TabBar } from '~/components/shell/TabBar'
 import * as tabBarStyles from '~/components/shell/TabBar.css'
 import * as terminalStatusStyles from '~/components/shell/terminalStatus.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
@@ -22,6 +26,7 @@ import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { motion } from '~/styles/tokens'
 import { deferred, flush } from '~/test-support/async'
@@ -2512,4 +2517,41 @@ it('shares the trailing slot between NotificationDot and tab close button on des
   expect(within(markedRow!).queryByTestId('tab-close')).toBeNull()
   expect(within(markedRow!).getByTestId('tab-notification').closest(`.${tabBarStyles.tabTrailingSlot}`)).not.toBeNull()
   expect(quietRow!.querySelector(`.${tabBarStyles.tabTrailingSlot}`)).toBeNull()
+})
+
+it('renders [TabTypeIcon] [WorkerIcon] on multi-Worker tabs and omits WorkerIcon on Hub-wide Usage tabs', () => {
+  workerInfoStore.applyIdentity('w-tab-1', { icon: 'os:linux', color: WorkerColor.ORANGE })
+  workerInfoStore.applyIdentity('w-tab-2', { icon: 'os:macos', color: WorkerColor.TEAL })
+  const registry: WorkerRegistry = {
+    workers: () => ['w-tab-1', 'w-tab-2'].map(id => ({ id, online: true }) as unknown as Worker),
+    sshGatewayWorkers: () => [],
+    loaded: () => true,
+    error: () => null,
+    refetch: async () => {},
+    openRegisterWorker: () => {},
+    openConnectSsh: () => {},
+  }
+  const termTab = { ...makeTab(TabType.TERMINAL, 't-mw', 'zsh'), workerId: 'w-tab-1' } as Tab
+  const usageTab = makeTab(TabType.USAGE, 'u-mw', 'Usage')
+
+  render(() => (
+    <PreferencesProvider>
+      <WorkerRegistryProvider registry={registry}>
+        <TabBar
+          {...defaultProps}
+          tabs={[termTab, usageTab]}
+          activeTabKey={tabKey(termTab)}
+        />
+      </WorkerRegistryProvider>
+    </PreferencesProvider>
+  ))
+
+  const [termRow, usageRow] = screen.getAllByTestId('tab')
+  const termIconBox = termRow!.querySelector(`.${tabBarStyles.tabIcon}`)!
+  const termSvgs = termIconBox.querySelectorAll('svg')
+  expect(termSvgs).toHaveLength(2)
+  expect(termSvgs[1]!.getAttribute('data-testid')).toBe('worker-icon')
+  expect(termSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:linux')
+
+  expect(usageRow!.querySelector('[data-testid="worker-icon"]')).toBeNull()
 })

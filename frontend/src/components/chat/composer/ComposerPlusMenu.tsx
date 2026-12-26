@@ -13,10 +13,11 @@ import { PERMISSION_PRESET_SPECS, permissionPresetActive, permissionPresetAvaila
 import { hasOptions } from '~/components/chat/settingsGroups'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
+import { CheckoutRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
-import { WorkingTreeIcon, WorkingTreeTooltip } from '~/components/common/WorkingTree'
+import { WorkingTreeTooltip } from '~/components/common/WorkingTree'
 import { BranchContextMenu } from '~/components/workspace/BranchContextMenu'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { formatShortcut } from '~/lib/shortcuts/display'
@@ -418,7 +419,14 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
                 {...(props.branchDisabledReason === undefined
                   ? {}
                   : { disabledReason: props.branchDisabledReason })}
-                info={{ ...props.workingTree, isWorktree: branch().isWorktree, name: branch().name }}
+                info={{
+                  ...props.workingTree,
+                  isWorktree: branch().isWorktree,
+                  name: branch().name,
+                  ...(props.workingTree.workerId ?? props.branchWorkerId
+                    ? { workerId: props.workingTree.workerId ?? props.branchWorkerId }
+                    : {}),
+                }}
               >
                 <button
                   type="button"
@@ -428,7 +436,15 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
                   {...triggerProps}
                 >
                   <span class={menuSubTriggerLabel}>
-                    <WorkingTreeIcon isWorktree={branch().isWorktree} size="xs" />
+                    <CheckoutRefIcons
+                      kind={branch().isWorktree
+                        ? 'worktree'
+                        : 'branch'}
+                      {...(props.workingTree.workerId ?? props.branchWorkerId
+                        ? { workerId: props.workingTree.workerId ?? props.branchWorkerId }
+                        : {})}
+                      size="xs"
+                    />
                     {branch().name}
                   </span>
                   <Icon icon={ChevronRight} size="xs" />

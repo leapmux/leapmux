@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -343,6 +344,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	if err != nil {
 		return err
 	}
+	appearance, err := workerdb.EnsureAppearance(ctx, sqlDB, runtime.GOOS)
+	if err != nil {
+		return err
+	}
 
 	shutdownDeadline := cfg.ShutdownDeadline
 	if shutdownDeadline == nil {
@@ -372,6 +377,8 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		MaxMessageSize:       cfg.MaxMessageSize,
 		WorkerID:             cfg.WorkerID,
 		Name:                 workerName,
+		Icon:                 appearance.Icon,
+		Color:                appearance.Color,
 		HomeDir:              homeDir,
 		DataDir:              dataDir,
 		ControlCLI:           cfg.ControlCLI,

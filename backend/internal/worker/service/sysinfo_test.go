@@ -388,3 +388,175 @@ func TestRenameWorkerReturnsCanceledWhenContextCanceled(t *testing.T) {
 	}, w)
 	requireRejection(t, w, codes.Canceled)
 }
+
+func TestUpdateWorkerAppearance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("persists updates sysinfo and broadcasts with ack", func(t *testing.T) {
+		t.Parallel()
+
+		svc, d, _ := setupTestService(t)
+		owner := svc.RegisteredBy()
+
+		subCtx, cancelSub := context.WithCancel(t.Context())
+		defer cancelSub()
+		events := make(chan *leapmuxv1.WorkerPrivateEvent, 8)
+		subDone := make(chan error, 1)
+		go func() {
+			subDone <- svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, PrivateSubscribeOptions{ClientID: "client-a"}, nil, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				events <- evt
+				return nil
+			})
+		}()
+		bootEvt := testutil.Receive(t, events, "BootstrapComplete private event")
+		require.NotNil(t, bootEvt.GetStateUpdate().GetBootstrapComplete())
+
+		updateWriter := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, &leapmuxv1.UpdateWorkerAppearanceRequest{
+			Icon:      "lucide:rocket",
+			Color:     leapmuxv1.WorkerColor_WORKER_COLOR_TEAL,
+			ClientId:  "client-a",
+			ClientSeq: 7,
+		}, updateWriter)
+		require.Empty(t, updateWriter.errors)
+		require.Len(t, updateWriter.responses, 1)
+
+		var updateResp leapmuxv1.UpdateWorkerAppearanceResponse
+		require.NoError(t, proto.Unmarshal(updateWriter.responses[0].GetPayload(), &updateResp))
+		assert.Equal(t, "lucide:rocket", updateResp.GetIcon())
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, updateResp.GetColor())
+
+		row, err := svc.Queries.GetWorkerSettings(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "lucide:rocket", row.Icon)
+		require.NotNil(t, row.Color)
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, *row.Color)
+
+		infoWriter := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, infoWriter)
+		require.Empty(t, infoWriter.errors)
+		var infoResp leapmuxv1.GetWorkerSystemInfoResponse
+		require.NoError(t, proto.Unmarshal(infoWriter.responses[0].GetPayload(), &infoResp))
+		assert.Equal(t, "lucide:rocket", infoResp.GetIcon())
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, infoResp.GetColor())
+
+		evt := testutil.Receive(t, events, "WorkerIdentity private event")
+		assert.Equal(t, uint64(7), evt.GetAckedClientSeq())
+		idState := evt.GetStateUpdate().GetWorkerIdentity()
+		require.NotNil(t, idState)
+		assert.Equal(t, svc.DisplayName(), idState.GetName())
+		assert.Equal(t, "lucide:rocket", idState.GetIcon())
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, idState.GetColor())
+
+		// A subsequent RenameWorker must carry the updated icon and color too.
+		renameWriter := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+			Name:      "Rocket Box",
+			ClientId:  "client-a",
+			ClientSeq: 8,
+		}, renameWriter)
+		require.Empty(t, renameWriter.errors)
+		evt2 := testutil.Receive(t, events, "WorkerIdentity rename event")
+		assert.Equal(t, "Rocket Box", evt2.GetStateUpdate().GetWorkerIdentity().GetName())
+		assert.Equal(t, "lucide:rocket", evt2.GetStateUpdate().GetWorkerIdentity().GetIcon())
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, evt2.GetStateUpdate().GetWorkerIdentity().GetColor())
+
+		cancelSub()
+		require.NoError(t, testutil.Receive(t, subDone, "private event subscription exit"))
+	})
+
+	t.Run("accepts built-in OS icon", func(t *testing.T) {
+		t.Parallel()
+		_, d, w := setupTestService(t)
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, &leapmuxv1.UpdateWorkerAppearanceRequest{
+			Icon:  "os:macos",
+			Color: leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL,
+		}, w)
+		require.Empty(t, w.errors)
+		var resp leapmuxv1.UpdateWorkerAppearanceResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		assert.Equal(t, "os:macos", resp.GetIcon())
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL, resp.GetColor())
+	})
+
+	t.Run("rejects invalid icon and color without mutating state", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			label string
+			icon  string
+			color leapmuxv1.WorkerColor
+		}{
+			{"empty icon", "", leapmuxv1.WorkerColor_WORKER_COLOR_RED},
+			{"unprefixed icon", "rocket", leapmuxv1.WorkerColor_WORKER_COLOR_RED},
+			{"unknown OS icon", "os:plan9", leapmuxv1.WorkerColor_WORKER_COLOR_RED},
+			{"uppercase lucide", "lucide:Rocket", leapmuxv1.WorkerColor_WORKER_COLOR_RED},
+			{"unspecified color", "lucide:rocket", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED},
+			{"out of range color", "lucide:rocket", leapmuxv1.WorkerColor(99)},
+		} {
+			t.Run(tc.label, func(t *testing.T) {
+				t.Parallel()
+				svc, d, w := setupTestService(t)
+				dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, &leapmuxv1.UpdateWorkerAppearanceRequest{
+					Icon:  tc.icon,
+					Color: tc.color,
+				}, w)
+				requireRejection(t, w, codes.InvalidArgument)
+				_, icon, color := svc.Identity()
+				assert.Empty(t, icon)
+				assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, color)
+			})
+		}
+	})
+
+	t.Run("returns failed precondition without DB", func(t *testing.T) {
+		t.Parallel()
+		svc, d, w := setupTestService(t)
+		svc.Queries = nil
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, &leapmuxv1.UpdateWorkerAppearanceRequest{
+			Icon:  "os:linux",
+			Color: leapmuxv1.WorkerColor_WORKER_COLOR_RED,
+		}, w)
+		requireRejection(t, w, codes.FailedPrecondition)
+	})
+
+	t.Run("concurrent rename and appearance updates stay consistent", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		var wg sync.WaitGroup
+		colors := []leapmuxv1.WorkerColor{
+			leapmuxv1.WorkerColor_WORKER_COLOR_RED,
+			leapmuxv1.WorkerColor_WORKER_COLOR_BLUE,
+			leapmuxv1.WorkerColor_WORKER_COLOR_GREEN,
+			leapmuxv1.WorkerColor_WORKER_COLOR_ORANGE,
+		}
+		for i := range 8 {
+			wg.Add(2)
+			go func(idx int) {
+				defer wg.Done()
+				w := newTestWriter()
+				dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+					Name: fmt.Sprintf("Box %d", idx),
+				}, w)
+				assert.Empty(t, w.errors)
+			}(i)
+			go func(idx int) {
+				defer wg.Done()
+				w := newTestWriter()
+				dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, &leapmuxv1.UpdateWorkerAppearanceRequest{
+					Icon:  fmt.Sprintf("lucide:box-%d", idx),
+					Color: colors[idx%len(colors)],
+				}, w)
+				assert.Empty(t, w.errors)
+			}(i)
+		}
+		wg.Wait()
+
+		row, err := svc.Queries.GetWorkerSettings(t.Context())
+		require.NoError(t, err)
+		name, icon, color := svc.Identity()
+		assert.Equal(t, row.DisplayName, name)
+		assert.Equal(t, row.Icon, icon)
+		require.NotNil(t, row.Color)
+		assert.Equal(t, *row.Color, color)
+	})
+}

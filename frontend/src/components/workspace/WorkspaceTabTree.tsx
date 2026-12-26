@@ -5,10 +5,12 @@ import type {
   CheckoutDescriptor,
   CheckoutPlace,
   ChildContext,
+  DirectoryDescriptor,
   DirectoryPlace,
   PendingPlace,
   PendingReason,
   PlaceGroup,
+  ScratchPlace,
   TabNode,
   UnavailablePinPlace,
   ViewersPlace,
@@ -24,7 +26,6 @@ import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import Folder from 'lucide-solid/icons/folder'
 import Loader from 'lucide-solid/icons/loader'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import Pin from 'lucide-solid/icons/pin'
@@ -37,6 +38,8 @@ import { children, createEffect, createMemo, createSignal, Match, on, Show, Swit
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
+import { CheckoutRefIcons, shouldShowWorkerIcon, TabRefIcons, useIsMultiWorker, WorkerDisplayScope } from '~/components/common/EntityRef'
+import * as entityRefStyles from '~/components/common/EntityRef.css'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -44,10 +47,10 @@ import { NotificationDot } from '~/components/common/NotificationDot'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
-import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
-import { WorkingTreeIcon, workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
+import { workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
 import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { TabType as CommonTabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -147,6 +150,15 @@ function folderMenuActionsFor(
   }))
 }
 
+function directoryTooltipText(dir: DirectoryDescriptor, multiWorker: boolean): string {
+  const workerName = dir.workerLabel || (multiWorker && dir.workerId
+    ? workerInfoStore.getName(dir.workerId) || dir.workerId
+    : '')
+  return workerName
+    ? `${dir.dir} (${workerName})`
+    : dir.dir
+}
+
 const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: DiffStats | undefined }> = (props) => {
   const stats = () => props.stats ?? diffStatsFromRepo(props.checkout)
   const flavorProps = () => {
@@ -163,6 +175,7 @@ const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: Dif
       homeDir={props.checkout.homeDir}
       {...flavorProps()}
       worker={props.checkout.workerLabel}
+      workerId={props.checkout.workerId}
       stats={stats()}
     />
   )
@@ -366,8 +379,11 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
                   triggerProps?.onClick()
                 }}
               >
-                <WorkingTreeIcon
-                  isWorktree={checkout().isWorktree}
+                <CheckoutRefIcons
+                  kind={checkout().isWorktree
+                    ? 'worktree'
+                    : 'branch'}
+                  workerId={checkout().workerId}
                   size="xs"
                 />
                 <span class={css.childContextPillText}>{checkout().displayLabel}</span>
@@ -417,7 +433,7 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
               disabledReason={disabledReason()}
               actions={folderActions()}
               trigger={triggerProps => (
-                <Tooltip text={dir().dir}>
+                <Tooltip text={directoryTooltipText(dir(), useIsMultiWorker())}>
                   <button
                     type="button"
                     class={css.childContextPill}
@@ -428,7 +444,11 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
                       triggerProps.onClick()
                     }}
                   >
-                    <Folder size={10} />
+                    <CheckoutRefIcons
+                      kind="folder"
+                      workerId={dir().workerId}
+                      size="xs"
+                    />
                     <span class={css.childContextPillText}>{dir().displayLabel}</span>
                   </button>
                 </Tooltip>
@@ -586,7 +606,7 @@ const TabLeaf: Component<{
           {tabDisplayLabel(props.tab)}
         </span>
       </Show>
-      <TabTypeIcon tab={props.tab} working={props.isWorking} class={css.tabIcon} />
+      <TabRefIcons tab={props.tab} working={props.isWorking} typeIconClass={css.tabIcon} />
       <Show
         when={!props.isEditing}
         fallback={(
@@ -633,7 +653,14 @@ const TabLeaf: Component<{
         {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
       </Show>
       <Show when={props.childContext}>
-        {ctx => <ChildContextPill context={ctx()} />}
+        {ctx => (
+          <WorkerDisplayScope workerId={'workerId' in props.tab
+            ? props.tab.workerId
+            : undefined}
+          >
+            <ChildContextPill context={ctx()} />
+          </WorkerDisplayScope>
+        )}
       </Show>
       <Show when={props.tab.tabStatus}>
         {status => <TabStatusBadge status={status()} />}
@@ -844,7 +871,12 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
           <TabLeafSlot tab={tab()} depth={props.depth} childNodes={childrenByKey().get(key) ?? []} />
           <Show when={!sel.isCollapsed(`tab:${key}`) && childrenByKey().get(key)}>
             {children => (
-              <TabNodeList nodes={children()} depth={props.depth + 1} />
+              <WorkerDisplayScope workerId={'workerId' in tab()
+                ? tab().workerId
+                : undefined}
+              >
+                <TabNodeList nodes={children()} depth={props.depth + 1} />
+              </WorkerDisplayScope>
             )}
           </Show>
         </>
@@ -860,6 +892,7 @@ const PlaceRowShell: Component<{
   pinned?: boolean | undefined
   start?: (() => void) | undefined
   placeKey: string
+  scopeWorkerId?: string | undefined
   nodes: readonly TabNode[]
   testId: string
   onRowEl?: (el: HTMLElement) => void
@@ -1005,7 +1038,9 @@ const PlaceRowShell: Component<{
             : ''}`}
         >
           <div class={shared.childrenInner}>
-            <TabNodeList nodes={props.nodes} depth={1} />
+            <WorkerDisplayScope workerId={props.scopeWorkerId}>
+              <TabNodeList nodes={props.nodes} depth={1} />
+            </WorkerDisplayScope>
           </div>
         </div>
       </Show>
@@ -1031,6 +1066,7 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
   return (
     <PlaceRowShell
       placeKey={props.place().key}
+      scopeWorkerId={props.place().workerId}
       nodes={props.place().nodes}
       pinned={!!props.place().pinIds?.length}
       start={actions.startActions && !disabled()
@@ -1044,11 +1080,14 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
       testId="tab-tree-branch-group"
       onRowEl={setRowEl}
       icon={(
-        <WorkingTreeIcon
-          isWorktree={props.place().isWorktree}
+        <CheckoutRefIcons
+          kind={props.place().isWorktree
+            ? 'worktree'
+            : 'branch'}
+          workerId={props.place().workerId}
           size="sm"
-          class={css.groupIcon}
-          label={workingTreeKindLabel(props.place().isWorktree)}
+          typeIconClass={css.groupIcon}
+          iconLabel={workingTreeKindLabel(props.place().isWorktree)}
         />
       )}
       label={(
@@ -1105,6 +1144,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
   return (
     <PlaceRowShell
       placeKey={props.place().key}
+      scopeWorkerId={props.place().workerId}
       nodes={props.place().nodes}
       pinned={!!props.place().pinIds?.length}
       start={!menuDisabledReason()
@@ -1112,11 +1152,18 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
         : undefined}
       testId="tab-tree-directory-group"
       onRowEl={setRowEl}
-      icon={<Folder size={14} class={css.groupIcon} />}
+      icon={(
+        <CheckoutRefIcons
+          kind="folder"
+          workerId={props.place().workerId}
+          size="sm"
+          typeIconClass={css.groupIcon}
+        />
+      )}
       label={(
         <RowLabelWithStats
           label={props.place().displayLabel}
-          tooltipLabel={props.place().dir}
+          tooltipLabel={directoryTooltipText(props.place(), useIsMultiWorker())}
           showWhen="always"
           stats={undefined}
         />
@@ -1151,11 +1198,12 @@ const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins:
     <PlaceRowShell
       pinned
       placeKey={props.place().key}
+      scopeWorkerId={props.place().pin.workerId}
       nodes={props.place().nodes}
       testId="tab-tree-unavailable-pin"
       description={description()}
       onRowEl={setRowEl}
-      icon={<Folder size={14} />}
+      icon={<CheckoutRefIcons kind="folder" workerId={props.place().pin.workerId} size="sm" />}
       label={(
         <Tooltip
           content={(
@@ -1289,20 +1337,26 @@ const PendingPlaceRow: Component<{
   return (
     <PlaceRowShell
       placeKey={props.place().key}
+      scopeWorkerId={workerId() || undefined}
       nodes={props.place().nodes}
       testId="tab-tree-pending-group"
       icon={(
-        <Switch fallback={<Loader size={14} class={css.groupIconMuted} />}>
-          <Match when={hasBuildNotice() || reason() === 'stalled' || reason() === 'disconnected'}>
-            <TriangleExclamationPoint size={14} class={css.groupIconWarning} />
-          </Match>
-          <Match when={reason() === 'key_pin_rejected'}>
-            <ShieldAlert size={14} class={css.groupIconWarning} />
-          </Match>
-          <Match when={reason() === 'offline' || reason() === 'unavailable'}>
-            <WifiOff size={14} class={css.groupIconMuted} />
-          </Match>
-        </Switch>
+        <span class={entityRefStyles.iconPair}>
+          <Switch fallback={<Loader size={14} class={css.groupIconMuted} />}>
+            <Match when={hasBuildNotice() || reason() === 'stalled' || reason() === 'disconnected'}>
+              <TriangleExclamationPoint size={14} class={css.groupIconWarning} />
+            </Match>
+            <Match when={reason() === 'key_pin_rejected'}>
+              <ShieldAlert size={14} class={css.groupIconWarning} />
+            </Match>
+            <Match when={reason() === 'offline' || reason() === 'unavailable'}>
+              <WifiOff size={14} class={css.groupIconMuted} />
+            </Match>
+          </Switch>
+          <Show when={shouldShowWorkerIcon(workerId())}>
+            <WorkerIcon workerId={workerId()!} size="sm" />
+          </Show>
+        </span>
       )}
       label={<RowLabelWithStats label={props.place().displayLabel} stats={undefined} />}
       trailing={(
@@ -1664,7 +1718,14 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
                     <DirectoryPlaceRow place={place as Accessor<DirectoryPlace>} />
                   </Match>
                   <Match when={place().kind === 'scratch'}>
-                    <PlaceRowShell placeKey={place().key} nodes={place().nodes} testId="tab-tree-scratch-group" icon={<Folder size={14} />} label={<span class={css.tabLabel}>{place().displayLabel}</span>} />
+                    <PlaceRowShell
+                      placeKey={place().key}
+                      scopeWorkerId={(place() as ScratchPlace).workerId}
+                      nodes={place().nodes}
+                      testId="tab-tree-scratch-group"
+                      icon={<CheckoutRefIcons kind="folder" workerId={(place() as ScratchPlace).workerId} size="sm" />}
+                      label={<span class={css.tabLabel}>{place().displayLabel}</span>}
+                    />
                   </Match>
                   <Match when={place().kind === 'unavailable' && pins}>
                     {pinStore => <UnavailablePinRow place={place as Accessor<UnavailablePinPlace>} pins={pinStore()} />}

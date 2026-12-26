@@ -10,6 +10,7 @@ import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { Spinner } from '~/components/common/Spinner'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { createSshConnectController } from '~/components/workers/createSshConnectController'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import {
@@ -19,6 +20,7 @@ import {
 } from '~/components/workers/sshHostFormat'
 import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import {
@@ -224,6 +226,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       return {
         value: b.id,
         label,
+        leading: () => <WorkerIcon workerId={b.id} size="xs" />,
         ...(sshHost
           ? {
               detail: {
@@ -260,6 +263,22 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         value: encodeManagedSshHostMenuValue(gatewayWorkerId, hostId),
         label: hostLabel,
         group: 'Saved SSH Hosts',
+        leading: () => {
+          const liveHost = findManagedSshHost(gatewayWorkerId, hostId)?.host ?? entry.host
+          const linkedWorkerId = liveHost.workerId || undefined
+          const remoteOs = liveHost.status?.remoteOs || undefined
+          return (
+            <WorkerIcon
+              {...(linkedWorkerId
+                ? { workerId: linkedWorkerId }
+                : { color: WorkerColor.NEUTRAL })}
+              {...(remoteOs
+                ? { os: remoteOs }
+                : {})}
+              size="xs"
+            />
+          )
+        },
         detail: {
           text: () => (isBusy()
             ? 'Connecting…'
@@ -333,6 +352,13 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     ? 'Loading Workers…'
     : undefined)
 
+  const hasSelectedLeadingOption = createMemo(() => {
+    const id = props.state.workerId()
+    if (!id)
+      return false
+    return options().some(o => o.value === id && Boolean(o.leading))
+  })
+
   return (
     <>
       <Show
@@ -373,7 +399,9 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
               variant="chip"
               ariaLabel="Worker"
               headerTitle="Worker"
-              icon={Monitor}
+              {...(hasSelectedLeadingOption()
+                ? {}
+                : { icon: Monitor })}
               triggerLabel={chipLabel()}
               value={props.state.workerId()}
               options={options()}

@@ -38,6 +38,7 @@ export interface WorkerContextMenuWorker {
   onDeleteAllTunnels: () => void
   workerLifecycle?: WorkerLifecycleRow | undefined
   onRestartHermesGateway?: (() => void) | undefined
+  onEditAppearance?: (() => void) | undefined
   onDevtools?: () => void
   onDeregister: () => void
 }
@@ -221,17 +222,36 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   const hasComposer = useContext(ContextSelectionComposer) !== undefined
   const showsMention = () => Boolean(props.workerMention) && hasComposer
   const hasInfo = () => infoRows().length > 0
-  const hasBeforeRename = () => !showsMention() && hasInfo()
-  const hasBeforeDevtools = () => !props.onRename && hasBeforeRename()
-  const hasBeforeRetry = () => !props.worker?.onDevtools && !props.worker?.onRestartHermesGateway && hasBeforeDevtools()
-  const hasPrimaryItems = () =>
-    Boolean(clientAction() || props.worker?.onRestartHermesGateway || props.worker?.onDevtools || props.onRename || showsMention() || hasInfo())
+  const hasPrimaryActions = () => Boolean(
+    showsMention()
+    || props.onRename
+    || props.worker?.onEditAppearance
+    || props.worker?.onDevtools
+    || props.worker?.onRestartHermesGateway
+    || clientAction(),
+  )
   const hasTunnelItems = () =>
     Boolean(isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker)
   const lifecycle = () => props.worker?.workerLifecycle
-  const hasBeforeTransport = () => Boolean(lifecycle()) || hasPrimaryItems()
-  const hasBeforeTunnels = () => canManageSsh() || hasBeforeTransport()
-  const hasBeforeDeregister = () => hasBeforeTransport() || hasTunnelItems()
+  const hasLifecycle = () => Boolean(lifecycle())
+
+  type SectionKey = 'info' | 'primary' | 'lifecycle' | 'ssh' | 'tunnels' | 'destructive'
+  const sectionOrder: readonly [SectionKey, () => boolean][] = [
+    ['info', hasInfo],
+    ['primary', hasPrimaryActions],
+    ['lifecycle', hasLifecycle],
+    ['ssh', canManageSsh],
+    ['tunnels', hasTunnelItems],
+  ]
+  const hasBefore = (section: SectionKey): boolean => {
+    for (const [key, visible] of sectionOrder) {
+      if (key === section)
+        return false
+      if (visible())
+        return true
+    }
+    return false
+  }
 
   return (
     <DropdownMenu
@@ -246,84 +266,79 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         copyText={infoJson}
         toastMessage="Worker info copied to clipboard"
       />
+      <Show when={hasPrimaryActions() && hasBefore('primary')}>
+        <hr />
+      </Show>
       <Show when={props.workerMention}>
         {reference => (
           <MentionInChatMenuItem
             text={() => escapeMarkdownProse(reference())}
             testId="worker-mention-button"
-            separatorBefore={hasInfo()}
           />
         )}
       </Show>
       <Show when={props.onRename}>
         {onRename => (
-          <>
-            <Show when={hasBeforeRename()}>
-              <hr />
-            </Show>
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="worker-menu-rename"
-              onClick={() => onRename()()}
-            >
-              Rename
-            </button>
-          </>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="worker-menu-rename"
+            onClick={() => onRename()()}
+          >
+            Rename
+          </button>
+        )}
+      </Show>
+      <Show when={props.worker?.onEditAppearance && props.worker}>
+        {worker => (
+          <DisabledReasonMenuItem
+            reason={worker().online
+              ? undefined
+              : 'Reconnect the Worker to change its icon and color.'}
+            data-testid="worker-menu-appearance"
+            onClick={() => worker().onEditAppearance?.()}
+          >
+            Change Icon & Color…
+          </DisabledReasonMenuItem>
         )}
       </Show>
       <Show when={props.worker?.onDevtools && props.worker}>
         {worker => (
-          <>
-            <Show when={hasBeforeDevtools()}>
-              <hr />
-            </Show>
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="worker-menu-devtools"
-              onClick={() => worker().onDevtools?.()}
-            >
-              Developer Tools…
-            </button>
-          </>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="worker-menu-devtools"
+            onClick={() => worker().onDevtools?.()}
+          >
+            Developer Tools…
+          </button>
         )}
       </Show>
       <Show when={props.worker?.onRestartHermesGateway}>
         {restart => (
-          <>
-            <Show when={!props.worker?.onDevtools && hasBeforeDevtools()}>
-              <hr />
-            </Show>
-            <button type="button" role="menuitem" onClick={() => restart()()}>
-              Restart Hermes Gateway…
-            </button>
-          </>
+          <button type="button" role="menuitem" onClick={() => restart()()}>
+            Restart Hermes Gateway…
+          </button>
         )}
       </Show>
       <Show when={clientAction()}>
         {action => (
-          <>
-            <Show when={hasBeforeRetry()}>
-              <hr />
-            </Show>
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="worker-menu-retry"
-              disabled={action().busy}
-              onClick={() => void action().run()}
-            >
-              <Show when={action().busy}><Spinner size="xs" /></Show>
-              {action().menuLabel}
-            </button>
-          </>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="worker-menu-retry"
+            disabled={action().busy}
+            onClick={() => void action().run()}
+          >
+            <Show when={action().busy}><Spinner size="xs" /></Show>
+            {action().menuLabel}
+          </button>
         )}
       </Show>
       <Show when={lifecycle()}>
         {row => (
           <>
-            <Show when={hasPrimaryItems()}><hr /></Show>
+            <Show when={hasBefore('lifecycle')}><hr /></Show>
             <DisabledReasonMenuItem
               reason={row().availability().restart || undefined}
               data-testid="worker-menu-restart"
@@ -352,7 +367,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>
-            <Show when={hasBeforeTransport()}>
+            <Show when={hasBefore('ssh')}>
               <hr />
             </Show>
             <DisabledReasonMenuItem
@@ -396,7 +411,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={hasTunnelItems() && props.worker}>
         {worker => (
           <>
-            <Show when={hasBeforeTunnels()}>
+            <Show when={hasBefore('tunnels')}>
               <hr />
             </Show>
             <Show when={worker().online}>
@@ -416,7 +431,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         when={canManageSsh() && props.sshHost}
         fallback={(
           <Show when={props.worker && (!props.worker.autoRegistered || !props.worker.online)}>
-            <Show when={hasBeforeDeregister()}>
+            <Show when={hasBefore('destructive')}>
               <hr />
             </Show>
             <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>

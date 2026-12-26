@@ -1,5 +1,6 @@
 import type { SetStoreFunction } from 'solid-js/store'
-import type { SyncCommandEnvelope, SyncDispatchOutcome, SyncEngine } from '~/lib/sync/syncEngine'
+import type { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import type { CommitOutcome, SyncCommandEnvelope, SyncDispatchOutcome, SyncEngine } from '~/lib/sync/syncEngine'
 import { batch, createComputed, createRoot } from 'solid-js'
 import { createStore, unwrap } from 'solid-js/store'
 import * as workerRpc from '~/api/workerRpc'
@@ -8,23 +9,34 @@ import { classifySyncRpcError } from '~/lib/sync/errorClassification'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { registerTestResetHook } from './testResetHooks'
 
+export interface WorkerAppearanceValue {
+  readonly icon: string
+  readonly color: WorkerColor
+}
+
+export type WorkerMetaCommitValue = string | WorkerAppearanceValue
+
 export interface WorkerMetaState {
   readonly workerName: string | undefined
+  readonly workerAppearance: WorkerAppearanceValue | undefined
   readonly agentTitles: Readonly<Record<string, string>>
   readonly terminalTitles: Readonly<Record<string, string>>
-  /** Unsettled local optimistic renames (queued, in_flight, or committed_awaiting_ack). */
+  /** Unsettled local optimistic mutations (queued, in_flight, or committed_awaiting_ack). */
   readonly pendingWorkerName: string | undefined
+  readonly pendingWorkerAppearance: WorkerAppearanceValue | undefined
   readonly pendingAgentTitles: Readonly<Record<string, string>>
   readonly pendingTerminalTitles: Readonly<Record<string, string>>
 }
 
 export type WorkerMetaCmd
   = | { kind: 'renameWorker', name: string }
+    | { kind: 'updateWorkerAppearance', icon: string, color: WorkerColor }
     | { kind: 'renameAgent', agentId: string, title: string }
     | { kind: 'renameTerminal', terminalId: string, title: string }
 
 export interface WorkerMetaAuthoritativePatch {
   workerName?: string
+  workerAppearance?: WorkerAppearanceValue
   agentTitle?: { agentId: string, title: string }
   agentTitles?: ReadonlyMap<string, string>
   agentRemoved?: string
@@ -41,9 +53,42 @@ export type WorkerMetaSender = (
   workerId: string,
   entries: readonly SyncCommandEnvelope<WorkerMetaCmd>[],
   opts: { unload: boolean },
-) => Promise<readonly SyncDispatchOutcome<string>[]>
+) => Promise<readonly SyncDispatchOutcome<WorkerMetaCommitValue>[]>
 
 const EMPTY_TITLES: Readonly<Record<string, string>> = Object.freeze({})
+
+export function appearancesEqual(a: WorkerAppearanceValue | undefined, b: WorkerAppearanceValue | undefined): boolean {
+  return a?.icon === b?.icon && a?.color === b?.color
+}
+
+function narrowStringOutcome(outcome: CommitOutcome<WorkerMetaCommitValue>, fallback: string): CommitOutcome<string> {
+  if (outcome.kind !== 'committed')
+    return outcome
+  return {
+    kind: 'committed',
+    value: typeof outcome.value === 'string' && outcome.value
+      ? outcome.value
+      : fallback,
+  }
+}
+
+function narrowAppearanceOutcome(
+  outcome: CommitOutcome<WorkerMetaCommitValue>,
+  fallback: WorkerAppearanceValue,
+): CommitOutcome<WorkerAppearanceValue> {
+  if (outcome.kind !== 'committed')
+    return outcome
+  const val = outcome.value && typeof outcome.value === 'object'
+    ? outcome.value
+    : fallback
+  return {
+    kind: 'committed',
+    value: {
+      icon: val.icon || fallback.icon,
+      color: val.color || fallback.color,
+    },
+  }
+}
 
 function compositeKey(workerId: string, entityId: string): string {
   return `${workerId}\0${entityId}`
@@ -52,9 +97,11 @@ function compositeKey(workerId: string, entityId: string): string {
 function emptyWorkerMetaState(): WorkerMetaState {
   return {
     workerName: undefined,
+    workerAppearance: undefined,
     agentTitles: EMPTY_TITLES,
     terminalTitles: EMPTY_TITLES,
     pendingWorkerName: undefined,
+    pendingWorkerAppearance: undefined,
     pendingAgentTitles: EMPTY_TITLES,
     pendingTerminalTitles: EMPTY_TITLES,
   }
@@ -68,6 +115,14 @@ function reduceWorkerMetaState(state: WorkerMetaState, cmd: WorkerMetaCmd): Work
         workerName: cmd.name,
         pendingWorkerName: cmd.name,
       }
+    case 'updateWorkerAppearance': {
+      const appearance: WorkerAppearanceValue = { icon: cmd.icon, color: cmd.color }
+      return {
+        ...state,
+        workerAppearance: appearance,
+        pendingWorkerAppearance: appearance,
+      }
+    }
     case 'renameAgent':
       return {
         ...state,
@@ -176,8 +231,8 @@ function syncPendingRecord(
 async function defaultSendWorkerMeta(
   workerId: string,
   entries: readonly SyncCommandEnvelope<WorkerMetaCmd>[],
-): Promise<readonly SyncDispatchOutcome<string>[]> {
-  const outcomes: SyncDispatchOutcome<string>[] = []
+): Promise<readonly SyncDispatchOutcome<WorkerMetaCommitValue>[]> {
+  const outcomes: SyncDispatchOutcome<WorkerMetaCommitValue>[] = []
   for (const entry of entries) {
     const clientSeq = BigInt(entry.clientSeq)
     try {
@@ -189,6 +244,22 @@ async function defaultSendWorkerMeta(
             clientSeq,
           })
           outcomes.push({ kind: 'committed', value: resp.name || entry.cmd.name })
+          break
+        }
+        case 'updateWorkerAppearance': {
+          const resp = await workerRpc.workerSystem.updateWorkerAppearance(workerId, {
+            icon: entry.cmd.icon,
+            color: entry.cmd.color,
+            clientId: entry.clientId,
+            clientSeq,
+          })
+          outcomes.push({
+            kind: 'committed',
+            value: {
+              icon: resp.icon || entry.cmd.icon,
+              color: resp.color || entry.cmd.color,
+            },
+          })
           break
         }
         case 'renameAgent': {
@@ -226,7 +297,7 @@ async function defaultSendWorkerMeta(
 }
 
 interface WorkerMetaEngineEntry {
-  readonly engine: SyncEngine<WorkerMetaState, WorkerMetaCmd, string>
+  readonly engine: SyncEngine<WorkerMetaState, WorkerMetaCmd, WorkerMetaCommitValue>
   readonly disposeMirror: () => void
   readonly trackedAgentIds: Set<string>
   readonly trackedTerminalIds: Set<string>
@@ -259,6 +330,7 @@ export function createWorkerMetaSyncRegistry(opts?: {
   const sendFn = opts?.send ?? defaultSendWorkerMeta
   const entries = new Map<string, WorkerMetaEngineEntry>()
   const [pendingWorkers, setPendingWorkers] = createStore<Record<string, string | undefined>>({})
+  const [pendingAppearances, setPendingAppearances] = createStore<Record<string, WorkerAppearanceValue | undefined>>({})
   const [pendingAgents, setPendingAgents] = createStore<Record<string, string | undefined>>({})
   const [pendingTerminals, setPendingTerminals] = createStore<Record<string, string | undefined>>({})
   const accountScoped = opts?.accountScoped === true
@@ -267,6 +339,8 @@ export function createWorkerMetaSyncRegistry(opts?: {
     batch(() => {
       if (unwrap(pendingWorkers)[workerId] !== undefined)
         setPendingWorkers(workerId, undefined)
+      if (unwrap(pendingAppearances)[workerId] !== undefined)
+        setPendingAppearances(workerId, undefined)
       for (const agentId of entry.trackedAgentIds) {
         const key = compositeKey(workerId, agentId)
         if (unwrap(pendingAgents)[key] !== undefined)
@@ -301,7 +375,7 @@ export function createWorkerMetaSyncRegistry(opts?: {
   if (accountScoped)
     onStorageAccountChange(resetAll)
 
-  const engineFor = (workerId: string): SyncEngine<WorkerMetaState, WorkerMetaCmd, string> => {
+  const engineFor = (workerId: string): SyncEngine<WorkerMetaState, WorkerMetaCmd, WorkerMetaCommitValue> => {
     // Re-register on stable function reference so tests that call
     // `resetStorageAccountForTests()` (which clears account listeners) still
     // exercise account-switch cleanup when a new engine is created.
@@ -310,7 +384,7 @@ export function createWorkerMetaSyncRegistry(opts?: {
     const existing = entries.get(workerId)
     if (existing)
       return existing.engine
-    const engine = createSyncEngine<WorkerMetaState, WorkerMetaCmd, string>({
+    const engine = createSyncEngine<WorkerMetaState, WorkerMetaCmd, WorkerMetaCommitValue>({
       lane: 'worker-meta',
       seqScope: `worker-meta:${workerId}`,
       initialState: emptyWorkerMetaState(),
@@ -329,6 +403,8 @@ export function createWorkerMetaSyncRegistry(opts?: {
         batch(() => {
           if (unwrap(pendingWorkers)[workerId] !== spec.pendingWorkerName)
             setPendingWorkers(workerId, spec.pendingWorkerName)
+          if (!appearancesEqual(unwrap(pendingAppearances)[workerId], spec.pendingWorkerAppearance))
+            setPendingAppearances(workerId, spec.pendingWorkerAppearance)
           syncPendingRecord(workerId, spec.pendingAgentTitles, trackedAgentIds, pendingAgents, setPendingAgents)
           syncPendingRecord(workerId, spec.pendingTerminalTitles, trackedTerminalIds, pendingTerminals, setPendingTerminals)
         })
@@ -354,6 +430,9 @@ export function createWorkerMetaSyncRegistry(opts?: {
       const workerName = patch.workerName !== undefined
         ? patch.workerName
         : prev.workerName
+      const workerAppearance = patch.workerAppearance !== undefined
+        ? patch.workerAppearance
+        : prev.workerAppearance
       const agentTitles = applyTitleMapPatch(
         prev.agentTitles,
         patch.agentTitle
@@ -374,6 +453,7 @@ export function createWorkerMetaSyncRegistry(opts?: {
       )
       if (
         workerName === prev.workerName
+        && appearancesEqual(workerAppearance, prev.workerAppearance)
         && agentTitles === prev.agentTitles
         && terminalTitles === prev.terminalTitles
       ) {
@@ -381,9 +461,11 @@ export function createWorkerMetaSyncRegistry(opts?: {
       }
       return {
         workerName,
+        workerAppearance,
         agentTitles,
         terminalTitles,
         pendingWorkerName: undefined,
+        pendingWorkerAppearance: undefined,
         pendingAgentTitles: EMPTY_TITLES,
         pendingTerminalTitles: EMPTY_TITLES,
       }
@@ -412,18 +494,52 @@ export function createWorkerMetaSyncRegistry(opts?: {
   const pendingWorkerName = (workerId: string): string | undefined =>
     readPending(pendingWorkers, workerId)
 
+  const pendingWorkerAppearance = (workerId: string): WorkerAppearanceValue | undefined => {
+    const val = pendingAppearances[workerId]
+    return val && typeof val === 'object'
+      ? { icon: val.icon, color: val.color }
+      : undefined
+  }
+
   const pendingAgentTitle = (workerId: string, agentId: string): string | undefined =>
     readPending(pendingAgents, compositeKey(workerId, agentId))
 
   const pendingTerminalTitle = (workerId: string, terminalId: string): string | undefined =>
     readPending(pendingTerminals, compositeKey(workerId, terminalId))
 
+  const commitWorkerName = async (workerId: string, name: string): Promise<CommitOutcome<string>> =>
+    narrowStringOutcome(await engineFor(workerId).commit({ kind: 'renameWorker', name }), name)
+
+  const commitWorkerAppearance = async (
+    workerId: string,
+    appearance: WorkerAppearanceValue,
+  ): Promise<CommitOutcome<WorkerAppearanceValue>> =>
+    narrowAppearanceOutcome(
+      await engineFor(workerId).commit({
+        kind: 'updateWorkerAppearance',
+        icon: appearance.icon,
+        color: appearance.color,
+      }),
+      appearance,
+    )
+
+  const commitAgentTitle = async (workerId: string, agentId: string, title: string): Promise<CommitOutcome<string>> =>
+    narrowStringOutcome(await engineFor(workerId).commit({ kind: 'renameAgent', agentId, title }), title)
+
+  const commitTerminalTitle = async (workerId: string, terminalId: string, title: string): Promise<CommitOutcome<string>> =>
+    narrowStringOutcome(await engineFor(workerId).commit({ kind: 'renameTerminal', terminalId, title }), title)
+
   return {
     engineFor,
     getEngine: (workerId: string) => entries.get(workerId)?.engine,
     applyAuthoritative,
     advanceAck,
+    commitWorkerName,
+    commitWorkerAppearance,
+    commitAgentTitle,
+    commitTerminalTitle,
     pendingWorkerName,
+    pendingWorkerAppearance,
     pendingAgentTitle,
     pendingTerminalTitle,
     speculativeWorkerName: (workerId: string): string | undefined => {

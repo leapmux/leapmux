@@ -708,6 +708,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, func() proto.Message {
 			return &leapmuxv1.RenameWorkerRequest{Name: "GPU Box"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateWorkerAppearanceRequest{Icon: "lucide:rocket", Color: leapmuxv1.WorkerColor_WORKER_COLOR_BLUE}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, func() proto.Message {
 			return &leapmuxv1.OpenTunnelConnRequest{
 				ConnId: "conn-1", TargetAddr: "127.0.0.1", TargetPort: 9,
