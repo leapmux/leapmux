@@ -21,11 +21,19 @@ import (
 // of its end.
 func startWithRunDir(t *testing.T, dir, argument string) <-chan error {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", `sleep 0.3; mkdir -p "$1"; exec sleep 30`, "sh", dir, argument)
+	// Block in the shell builtin `read` instead of `exec sleep`, so the process
+	// keeps `argument` in its command line even if `sleep 0.3` finishes before
+	// releaseRunDir scans the process table.
+	cmd := exec.Command("/bin/sh", "-c", `sleep 0.3; mkdir -p "$1"; read line`, "sh", dir, argument)
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+	})
 	return ended
 }
 
