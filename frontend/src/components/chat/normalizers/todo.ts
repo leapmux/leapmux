@@ -5,7 +5,11 @@ import { todoRowKey } from '~/models/todo'
 export function normalizeTodoStatus(raw: unknown): TodoItem['status'] {
   if (raw === 'blocked')
     return 'blocked'
-  if (raw === 'completed')
+  if (raw === 'failed')
+    return 'failed'
+  if (raw === 'skipped')
+    return 'skipped'
+  if (raw === 'completed' || raw === 'done')
     return 'completed'
   if (raw === 'in_progress' || raw === 'inProgress')
     return 'in_progress'

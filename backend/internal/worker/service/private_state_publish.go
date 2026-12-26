@@ -1026,6 +1026,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 				end := min(start+privateSnapshotBatchSize, len(coldTodoIDs))
 				rows, todoErr := svc.Queries.ListTodoCountsByAgentIDs(ctx, db.ListTodoCountsByAgentIDsParams{
 					DeletedStatus:    leapmuxv1.TodoStatus_TODO_STATUS_DELETED,
+					SkippedStatus:    leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED,
 					CompletedStatus:  leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED,
 					InProgressStatus: leapmuxv1.TodoStatus_TODO_STATUS_IN_PROGRESS,
 					AgentIds:         coldTodoIDs[start:end],

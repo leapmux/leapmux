@@ -56,18 +56,20 @@ const (
 	StatusCompleted   = Status(leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED)
 	StatusDeleted     = Status(leapmuxv1.TodoStatus_TODO_STATUS_DELETED)
 	StatusBlocked     = Status(leapmuxv1.TodoStatus_TODO_STATUS_BLOCKED)
+	StatusFailed      = Status(leapmuxv1.TodoStatus_TODO_STATUS_FAILED)
+	StatusSkipped     = Status(leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED)
 )
 
 // String states the status with the proto enum's own generated name, for logs.
 func (s Status) String() string { return leapmuxv1.TodoStatus(s).String() }
 
 // IsFinished reports whether s is a final status — one that makes a
-// row eligible for cap-eviction (Completed | Deleted). Pending and
-// InProgress rows are never evicted. They leave the list only when a
-// KindUpdate patches them to a final status, or when a KindSnapshot
+// row eligible for cap-eviction (Completed | Deleted | Skipped). Pending,
+// InProgress, Blocked, and Failed rows are never evicted. They leave the list
+// only when a KindUpdate patches them to a final status, or when a KindSnapshot
 // replaces the whole list.
 func (s Status) IsFinished() bool {
-	return s == StatusCompleted || s == StatusDeleted
+	return s == StatusCompleted || s == StatusDeleted || s == StatusSkipped
 }
 
 // Patch carries the fields of a KindUpdate event. Each *string is nil
@@ -205,10 +207,14 @@ func StatusFromProviderWord(word string) Status {
 	switch word {
 	case "in_progress", "inProgress":
 		return StatusInProgress
-	case "completed":
+	case "completed", "done":
 		return StatusCompleted
 	case "blocked":
 		return StatusBlocked
+	case "failed":
+		return StatusFailed
+	case "skipped":
+		return StatusSkipped
 	case "deleted", "cancelled", "canceled":
 		// A provider that CANCELS a task reports the same end state that
 		// StatusDeleted tombstones: the row stays visible and stops being work.

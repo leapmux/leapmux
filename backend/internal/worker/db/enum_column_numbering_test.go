@@ -97,7 +97,7 @@ func integerEnumColumns() []integerEnumColumn {
 		// so the update writes both from one bound parameter (?1 appears twice).
 		// A range refusal then cannot hide behind a tie refusal.
 		{"control_response_payloads.follow_up_kind", "UPDATE control_response_payloads SET follow_up_kind = ?1, follow_up = CASE WHEN ?1 = 0 THEN '' ELSE 'answer' END", "SELECT typeof(follow_up_kind), follow_up_kind FROM control_response_payloads", 0, 7, []int64{0, 6, 7}, false},
-		{"agent_todos.status", "UPDATE agent_todos SET status = ?", "SELECT typeof(status), status FROM agent_todos", 1, 5, nil, false},
+		{"agent_todos.status", "UPDATE agent_todos SET status = ?", "SELECT typeof(status), status FROM agent_todos", 1, 7, nil, false},
 		{"agent_background_tasks.kind", "UPDATE agent_background_tasks SET kind = ?", "SELECT typeof(kind), kind FROM agent_background_tasks", 1, 3, nil, false},
 		{"agent_background_tasks.role", "UPDATE agent_background_tasks SET role = ?", "SELECT typeof(role), role FROM agent_background_tasks", 1, 3, nil, false},
 		{"agent_background_tasks.status", "UPDATE agent_background_tasks SET status = ?", "SELECT typeof(status), status FROM agent_background_tasks", 1, 8, nil, false},
@@ -528,8 +528,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "agent_todos.status",
-			check:        "CHECK (status BETWEEN 1 AND 5)",
-			lastAccepted: int32(leapmuxv1.TodoStatus_TODO_STATUS_BLOCKED),
+			check:        "CHECK (status BETWEEN 1 AND 7)",
+			lastAccepted: int32(leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TodoStatus_name),
 		},
 		{

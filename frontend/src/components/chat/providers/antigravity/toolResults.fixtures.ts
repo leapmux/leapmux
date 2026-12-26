@@ -207,6 +207,31 @@ const ANTIGRAVITY_FIXTURES = {
       outputString: '{"result":"No defect found."}',
     },
   }),
+  [ANTIGRAVITY_TOOL.UpdateSteps]: done(ANTIGRAVITY_TOOL.UpdateSteps, {
+    steps: [
+      { status: 'done', title: 'Inspect stack state' },
+      { status: 'in_progress', title: 'Rebase all branches' },
+      { status: 'pending', title: 'Run verification checks' },
+    ],
+  }, {
+    generic: {
+      args: {
+        steps: JSON.stringify([
+          { status: 'done', title: 'Inspect stack state' },
+          { status: 'in_progress', title: 'Rebase all branches' },
+          { status: 'pending', title: 'Run verification checks' },
+        ]),
+      },
+      result: {
+        result: 'OK',
+        stepRenderInfo: {
+          hidden: true,
+          markdown: '- [x] Inspect stack state\n- [>] Rebase all branches\n- [ ] Run verification checks\n',
+          title: 'Rebase all branches',
+        },
+      },
+    },
+  }),
 }
 
 function failed(kind: ToolKind, name: string, status: ToolFailureFixture['status'] = 'failed'): ToolFailureFixture {
@@ -253,6 +278,7 @@ export const ANTIGRAVITY_TOOL_RESULTS: ToolResultCheck = {
     failed('agent', ANTIGRAVITY_TOOL.Swarm),
     failed('message', ANTIGRAVITY_TOOL.PostMessage),
     failed('wait', ANTIGRAVITY_TOOL.SwarmWait),
+    failed('todo', ANTIGRAVITY_TOOL.UpdateSteps),
   ],
   noFailure: {},
   noResult: {},

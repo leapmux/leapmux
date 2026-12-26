@@ -495,3 +495,91 @@ describe('grok plan renders via the shared TodoListBody', () => {
     expect(text).toContain('To-do list cleared')
   })
 })
+
+describe('antigravity update_steps renders via the shared TodoListBody', () => {
+  const steps = [
+    { status: 'done', title: 'Inspect stack state' },
+    { status: 'in_progress', title: 'Rebase all branches' },
+    { status: 'pending', title: 'Verify rebased stack' },
+    { status: 'skipped', title: 'Skip optional check' },
+    { status: 'failed', title: 'Push updated stack' },
+  ]
+
+  function makeAntigravityUpdateSteps(status: string, extra: Record<string, unknown> = {}) {
+    return {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status,
+      metadata: {
+        toolCall: {
+          id: 'call_update_steps_1',
+          name: 'update_steps',
+          argumentsJson: JSON.stringify({ steps }),
+        },
+      },
+      ...extra,
+    }
+  }
+
+  it('renders the pluralized title on the request row and the checklist on the pending row', () => {
+    const open = makeAntigravityUpdateSteps('CORTEX_STEP_STATUS_PENDING', {
+      generic: { args: { steps: JSON.stringify(steps) } },
+    })
+    const request = render(() => renderMessageContent(open, undefined, { kind: 'tool_use' }, AgentProvider.ANTIGRAVITY_CLI))
+    expect(request.container.textContent ?? '').toContain('5 tasks')
+
+    const pending = render(() => renderPendingMessageContent(open, undefined, { kind: 'tool_use' }, AgentProvider.ANTIGRAVITY_CLI))
+    expect(pending.container.textContent ?? '').toContain('Rebase all branches')
+    expect(pending.container.querySelector('[data-task-checkbox="in_progress"]')).toBeTruthy()
+  })
+
+  it('renders all five step statuses on the completed result row instead of raw OK', () => {
+    const requestPayload = makeAntigravityUpdateSteps('CORTEX_STEP_STATUS_PENDING')
+    const resultPayload = makeAntigravityUpdateSteps('CORTEX_STEP_STATUS_DONE', {
+      generic: {
+        args: { steps: JSON.stringify(steps) },
+        result: {
+          result: 'OK',
+          stepRenderInfo: {
+            hidden: true,
+            title: 'Rebase all branches',
+            markdown: '- [x] Inspect stack state\n',
+          },
+        },
+      },
+    })
+    const resolved = resolveMessageForRendering({
+      rawText: '',
+      topLevel: resultPayload,
+      parentObject: resultPayload,
+      wrapper: null,
+    }, AgentProvider.ANTIGRAVITY_CLI)
+    const requestResolved = resolveMessageForRendering({
+      rawText: '',
+      topLevel: requestPayload,
+      parentObject: requestPayload,
+      wrapper: null,
+    }, AgentProvider.ANTIGRAVITY_CLI)
+    const context: MessageContentRenderContext = {
+      spanType: 'antigravity_step',
+      sources: testMessageSources({
+        current: () => resolved,
+        request: () => requestResolved,
+        role: () => 'result',
+        visibleRows: () => ({ request: true }),
+      }),
+    }
+    const { container } = render(() => renderMessageContent(resultPayload, context, { kind: 'tool_result' }, AgentProvider.ANTIGRAVITY_CLI))
+    const text = container.textContent ?? ''
+    expect(text).toContain('Inspect stack state')
+    expect(text).toContain('Rebase all branches')
+    expect(text).toContain('Verify rebased stack')
+    expect(text).toContain('Skip optional check')
+    expect(text).toContain('Push updated stack')
+    expect(text).not.toContain('OK')
+    expect(container.querySelector('[data-task-checkbox="completed"]')).toBeTruthy()
+    expect(container.querySelector('[data-task-checkbox="in_progress"]')).toBeTruthy()
+    expect(container.querySelector('[data-task-checkbox="pending"]')).toBeTruthy()
+    expect(container.querySelector('[data-task-checkbox="skipped"]')).toBeTruthy()
+    expect(container.querySelector('[data-task-checkbox="failed"]')).toBeTruthy()
+  })
+})

@@ -74,7 +74,8 @@
     "ReadResource": "read_resource",
     "Swarm": "swarm",
     "PostMessage": "post_message",
-    "SwarmWait": "swarm_wait"
+    "SwarmWait": "swarm_wait",
+    "UpdateSteps": "update_steps"
   },
   "swarmActions": {
     "Add": "add",

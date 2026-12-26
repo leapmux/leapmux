@@ -29,6 +29,10 @@ export const todoInProgress = style({
   color: 'var(--primary)',
 })
 
+export const todoFailed = style({
+  color: 'var(--danger-text)',
+})
+
 export const todoIcon = style({
   display: 'flex',
   alignItems: 'center',

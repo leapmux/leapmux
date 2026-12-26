@@ -28,7 +28,7 @@ export interface TodoItem {
    */
   rowKey: string
   content: string
-  status: 'pending' | 'in_progress' | 'completed' | 'deleted' | 'blocked'
+  status: 'pending' | 'in_progress' | 'completed' | 'deleted' | 'blocked' | 'failed' | 'skipped'
   activeForm: string
   /** Long-form description from Claude Task* tools; absent elsewhere. */
   description?: string
@@ -39,7 +39,7 @@ export interface TodoItem {
  * for strike-through styling in the UI.
  */
 export function isFinishedTodoStatus(status: TodoItem['status']): boolean {
-  return status === 'completed' || status === 'deleted'
+  return status === 'completed' || status === 'deleted' || status === 'skipped'
 }
 
 /**
@@ -53,15 +53,15 @@ export function todoRowKey(id: string | undefined, index: number, content: strin
 }
 
 /**
- * Count the non-deleted todos and the completed ones, returning `{done, total}`
- * for the rail badge / ThinkingIndicator todos chip. Deleted todos are excluded
- * from both counts (a deleted row is not work-done and must not inflate total).
+ * Count the active/counted todos and the completed ones, returning `{done, total}`
+ * for the rail badge / ThinkingIndicator todos chip. Deleted and skipped todos are
+ * excluded from both counts (neither is remaining work or work done).
  */
 export function todoProgress(todos: TodoItem[]): { done: number, total: number } {
   let done = 0
   let total = 0
   for (const t of todos) {
-    if (t.status === 'deleted')
+    if (t.status === 'deleted' || t.status === 'skipped')
       continue
     total++
     if (t.status === 'completed')

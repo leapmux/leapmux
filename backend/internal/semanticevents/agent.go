@@ -102,7 +102,7 @@ func SummarizeTodos(items []*leapmuxv1.TodoItem) *leapmuxv1.SemanticAgentTodos {
 	summary := &leapmuxv1.SemanticAgentTodos{}
 	for _, item := range items {
 		switch item.GetStatus() {
-		case leapmuxv1.TodoStatus_TODO_STATUS_DELETED:
+		case leapmuxv1.TodoStatus_TODO_STATUS_DELETED, leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED:
 			continue
 		case leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED:
 			summary.Completed++
@@ -111,7 +111,10 @@ func SummarizeTodos(items []*leapmuxv1.TodoItem) *leapmuxv1.SemanticAgentTodos {
 			if summary.Current == "" {
 				summary.Current = firstNonEmpty(item.GetActiveForm(), item.GetContent())
 			}
-		case leapmuxv1.TodoStatus_TODO_STATUS_UNSPECIFIED, leapmuxv1.TodoStatus_TODO_STATUS_PENDING, leapmuxv1.TodoStatus_TODO_STATUS_BLOCKED:
+		case leapmuxv1.TodoStatus_TODO_STATUS_UNSPECIFIED,
+			leapmuxv1.TodoStatus_TODO_STATUS_PENDING,
+			leapmuxv1.TodoStatus_TODO_STATUS_BLOCKED,
+			leapmuxv1.TodoStatus_TODO_STATUS_FAILED:
 		}
 		summary.Total++
 	}

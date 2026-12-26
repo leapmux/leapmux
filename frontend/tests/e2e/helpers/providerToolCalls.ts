@@ -136,10 +136,19 @@ export interface SubagentRequest {
  * A to-do status that the sidebar draws as a state of its own. Each native tool accepts its own subset, and each
  * builder refuses a status that its tool does not accept, so a test cannot send a word that the native tool refuses.
  */
-export type TodoStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled' | 'deleted' | 'abandoned' | 'blocked'
+export type TodoStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled' | 'deleted' | 'abandoned' | 'blocked' | 'failed' | 'skipped'
 
 /** The three statuses that every native to-do tool of this table accepts. */
 const BASE_TODO_STATUSES = ['pending', 'in_progress', 'completed'] as const satisfies readonly TodoStatus[]
+
+/** The statuses that Antigravity's native `update_steps` tool accepts. */
+const ANTIGRAVITY_TODO_STATUSES = [...BASE_TODO_STATUSES, 'skipped', 'failed'] as const satisfies readonly TodoStatus[]
+
+function antigravityStepStatus(status: (typeof ANTIGRAVITY_TODO_STATUSES)[number]): string {
+  return status === 'completed'
+    ? 'done'
+    : status
+}
 
 /** One step of a to-do list, in the shape every provider that keeps one shares. */
 export interface TodoStep {
@@ -1400,7 +1409,16 @@ const TOOL_VOCABULARY = {
       },
     }),
     spawnSubagentBatch: null,
-    updateTodos: null,
+    updateTodos: (id, steps) => ({
+      id,
+      name: ANTIGRAVITY_TOOL.UpdateSteps,
+      arguments: {
+        steps: steps.map(item => ({
+          title: item.step,
+          status: antigravityStepStatus(acceptedTodoStatus(ANTIGRAVITY_TOOL.UpdateSteps, ANTIGRAVITY_TODO_STATUSES, item.status)),
+        })),
+      },
+    }),
     createGoal: null,
     completeGoal: null,
     blockGoal: null,

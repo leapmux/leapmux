@@ -36,6 +36,23 @@ describe('TaskCheckbox', () => {
     expect(path?.getAttribute('d')).toBe('M6 6 L18 18 M18 6 L6 18')
   })
 
+  it('renders a distinct exclamation glyph with an accessible failed status', () => {
+    const { getByRole, container } = render(() => <TaskCheckbox status="failed" />)
+    expect(getByRole('img', { name: 'Failed' })).toBeVisible()
+    const box = container.querySelector('[data-task-checkbox="failed"]')
+    expect(box?.querySelector('rect')).not.toBeNull()
+    expect(box?.querySelector('path')?.getAttribute('d')).toBe('M12 6 V13')
+    expect(box?.querySelector('circle')).not.toBeNull()
+  })
+
+  it('renders a muted dash glyph with an accessible skipped status', () => {
+    const { getByRole, container } = render(() => <TaskCheckbox status="skipped" />)
+    expect(getByRole('img', { name: 'Skipped' })).toBeVisible()
+    const box = container.querySelector('[data-task-checkbox="skipped"]')
+    expect(box?.querySelector('rect')).not.toBeNull()
+    expect(box?.querySelector('path')?.getAttribute('d')).toBe('M6 12 H18')
+  })
+
   it('renders the marching-ants rect for in_progress that fills the box', () => {
     const { container } = render(() => <TaskCheckbox status="in_progress" />)
     const box = container.querySelector('[data-task-checkbox="in_progress"]')

@@ -4,14 +4,18 @@ function todoStatusRank(status: TodoItem['status']): number {
   switch (status) {
     case 'in_progress':
       return 0
-    case 'blocked':
+    case 'failed':
       return 1
-    case 'pending':
+    case 'blocked':
       return 2
-    case 'completed':
+    case 'pending':
       return 3
-    case 'deleted':
+    case 'completed':
       return 4
+    case 'skipped':
+      return 5
+    case 'deleted':
+      return 6
   }
 }
 

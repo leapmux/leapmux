@@ -1818,3 +1818,47 @@ func TestOutputTodosRestartRejection(t *testing.T) {
 		}
 	}
 }
+
+func TestOutputTodos_FailedAndSkippedCountsMatchBetweenCacheAndSQLite(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	const id = "agent-antigravity-todos"
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID:            id,
+		WorkingDir:    t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}))
+	_, mutated, err := svc.Output.applyTodoEvent(id, todoevents.Event{
+		Kind: todoevents.KindSnapshot,
+		Snapshot: []todoevents.Item{
+			{Content: "Done step", Status: todoevents.StatusCompleted},
+			{Content: "Active step", Status: todoevents.StatusInProgress},
+			{Content: "Failed step", Status: todoevents.StatusFailed},
+			{Content: "Skipped step", Status: todoevents.StatusSkipped},
+			{Content: "Deleted step", Status: todoevents.StatusDeleted},
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, mutated)
+
+	cached, ok := svc.Output.CachedTodoCounts(id)
+	require.True(t, ok)
+	assert.Equal(t, int32(3), cached.total)
+	assert.Equal(t, int32(1), cached.completed)
+	assert.Equal(t, int32(1), cached.inProgress)
+	assert.Equal(t, "Active step", cached.current)
+
+	rows, err := svc.Queries.ListTodoCountsByAgentIDs(t.Context(), db.ListTodoCountsByAgentIDsParams{
+		DeletedStatus:    leapmuxv1.TodoStatus_TODO_STATUS_DELETED,
+		SkippedStatus:    leapmuxv1.TodoStatus_TODO_STATUS_SKIPPED,
+		CompletedStatus:  leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED,
+		InProgressStatus: leapmuxv1.TodoStatus_TODO_STATUS_IN_PROGRESS,
+		AgentIds:         []string{id},
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, int64(3), rows[0].Total)
+	assert.Equal(t, int64(1), rows[0].Completed)
+	assert.Equal(t, int64(1), rows[0].InProgress)
+	assert.Equal(t, "Active step", rows[0].CurrentTodo)
+}

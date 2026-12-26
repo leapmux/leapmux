@@ -1363,7 +1363,8 @@ message AdvanceAgentReadPositionResponse {}
 
 // TodoItem is the provider-neutral to-do row used by the sidebar list and
 // inline TaskCreate/TaskUpdate/TaskList/TaskGet cards. Sources include
-// Claude TodoWrite/Task*, Codex turn/plan/updated, and ACP sessionUpdate=plan.
+// Claude TodoWrite/Task*, Codex turn/plan/updated, ACP sessionUpdate=plan,
+// and Antigravity update_steps.
 message TodoItem {
   string id = 1;          // Claude Task* taskId; empty for snapshot-only providers
   string content = 2;     // Imperative title (e.g. "Run tests")
@@ -1379,6 +1380,8 @@ enum TodoStatus {
   TODO_STATUS_COMPLETED = 3;
   TODO_STATUS_DELETED = 4;
   TODO_STATUS_BLOCKED = 5;
+  TODO_STATUS_FAILED = 6;
+  TODO_STATUS_SKIPPED = 7;
 }
 
 // AgentTodoSnapshot is an agent's whole to-do list. AgentEvent.todos_changed

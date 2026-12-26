@@ -105,6 +105,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/components/chat/providers/antigravity/extractors/report.test.ts',
   'src/components/chat/providers/antigravity/extractors/resultDivider.test.ts',
   'src/components/chat/providers/antigravity/extractors/swarm.test.ts',
+  'src/components/chat/providers/antigravity/extractors/todo.test.ts',
   'src/components/chat/providers/antigravity/extractors/webSearch.test.ts',
   'src/components/chat/providers/antigravity/extractors/workflow.test.ts',
   'src/components/chat/providers/antigravity/plugin.test.ts',

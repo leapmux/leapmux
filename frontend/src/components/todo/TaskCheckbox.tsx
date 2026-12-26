@@ -33,6 +33,8 @@ const STATUS_LABELS = {
   completed: 'Completed',
   deleted: 'Deleted',
   blocked: 'Blocked',
+  failed: 'Failed',
+  skipped: 'Skipped',
 } satisfies Record<TaskCheckboxStatus, string>
 
 export const TaskCheckbox: Component<TaskCheckboxProps> = (props) => {
@@ -60,6 +62,15 @@ export const TaskCheckbox: Component<TaskCheckboxProps> = (props) => {
         <Match when={props.status === 'deleted'}>
           <rect class={styles.boxDeleted} {...FULL_RECT} />
           <path class={`${styles.glyph} ${styles.glyphDeleted}`} d="M6 6 L18 18 M18 6 L6 18" />
+        </Match>
+        <Match when={props.status === 'failed'}>
+          <rect class={styles.boxDeleted} {...FULL_RECT} />
+          <path class={`${styles.glyph} ${styles.glyphDeleted}`} d="M12 6 V13" />
+          <circle class={styles.dotFailed} cx="12" cy="18" r="2" />
+        </Match>
+        <Match when={props.status === 'skipped'}>
+          <rect class={styles.boxSkipped} {...INSET_RECT} />
+          <path class={`${styles.glyph} ${styles.glyphBlocked}`} d="M6 12 H18" />
         </Match>
         <Match when={props.status === 'in_progress'}>
           <rect class={styles.antsRect} {...INSET_RECT} />

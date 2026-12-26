@@ -8,7 +8,7 @@ SELECT * FROM agent_todos WHERE agent_id = ? ORDER BY seq DESC LIMIT ?;
 -- name: ListTodoCountsByAgentIDs :many
 SELECT
     t1.agent_id,
-    CAST(COALESCE(SUM(CASE WHEN t1.status != sqlc.arg(deleted_status) THEN 1 ELSE 0 END), 0) AS INTEGER) AS total,
+    CAST(COALESCE(SUM(CASE WHEN t1.status NOT IN (sqlc.arg(deleted_status), sqlc.arg(skipped_status)) THEN 1 ELSE 0 END), 0) AS INTEGER) AS total,
     CAST(COALESCE(SUM(CASE WHEN t1.status = sqlc.arg(completed_status) THEN 1 ELSE 0 END), 0) AS INTEGER) AS completed,
     CAST(COALESCE(SUM(CASE WHEN t1.status = sqlc.arg(in_progress_status) THEN 1 ELSE 0 END), 0) AS INTEGER) AS in_progress,
     CAST(COALESCE((

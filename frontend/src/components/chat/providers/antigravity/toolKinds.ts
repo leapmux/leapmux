@@ -28,6 +28,7 @@ export const ANTIGRAVITY_TOOL_KINDS: ReadonlyMap<string, ToolKind> = new Map<str
   [ANTIGRAVITY_TOOL.ReadResource, 'mcp'],
   [ANTIGRAVITY_TOOL.DefineSubagent, 'agents'],
   [ANTIGRAVITY_TOOL.Finish, 'report'],
+  [ANTIGRAVITY_TOOL.UpdateSteps, 'todo'],
 ])
 
 export function antigravityToolKind(toolName: string): ToolKind {

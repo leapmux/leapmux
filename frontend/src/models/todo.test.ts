@@ -30,9 +30,12 @@ describe('TodoItem', () => {
       expect(normalizeTodoStatus('inProgress')).toBe('in_progress')
     })
 
-    it('passes completed and deleted through', () => {
+    it('passes completed, done, deleted, failed, and skipped through', () => {
       expect(normalizeTodoStatus('completed')).toBe('completed')
+      expect(normalizeTodoStatus('done')).toBe('completed')
       expect(normalizeTodoStatus('deleted')).toBe('deleted')
+      expect(normalizeTodoStatus('failed')).toBe('failed')
+      expect(normalizeTodoStatus('skipped')).toBe('skipped')
     })
 
     // A CANCELLED task reports the same end state the tombstone carries: the row
@@ -53,11 +56,14 @@ describe('TodoItem', () => {
   })
 
   describe('isFinishedTodoStatus', () => {
-    it('is true only for completed and deleted', () => {
+    it('is true only for completed, deleted, and skipped', () => {
       expect(isFinishedTodoStatus('completed')).toBe(true)
       expect(isFinishedTodoStatus('deleted')).toBe(true)
+      expect(isFinishedTodoStatus('skipped')).toBe(true)
       expect(isFinishedTodoStatus('pending')).toBe(false)
       expect(isFinishedTodoStatus('in_progress')).toBe(false)
+      expect(isFinishedTodoStatus('blocked')).toBe(false)
+      expect(isFinishedTodoStatus('failed')).toBe(false)
     })
   })
 
@@ -105,8 +111,10 @@ describe('TodoItem', () => {
   })
 
   describe('protoTodoToItem', () => {
-    it('preserves the blocked proto status during hydration', () => {
+    it('preserves the blocked, failed, and skipped proto statuses during hydration', () => {
       expect(protoTodoToItem(create(TodoItemSchema, { id: 'blocked', content: 'Request access', status: TodoStatus.BLOCKED }), 0).status).toBe('blocked')
+      expect(protoTodoToItem(create(TodoItemSchema, { id: 'failed', content: 'Verify build', status: TodoStatus.FAILED }), 1).status).toBe('failed')
+      expect(protoTodoToItem(create(TodoItemSchema, { id: 'skipped', content: 'Optional cleanup', status: TodoStatus.SKIPPED }), 2).status).toBe('skipped')
     })
 
     it('maps the proto enum to the canonical string union', () => {
@@ -265,7 +273,7 @@ describe('TodoItem', () => {
   })
 
   describe('todoProgress', () => {
-    it('counts completed vs total excluding deleted', () => {
+    it('counts completed vs total excluding deleted and skipped while keeping failed in total', () => {
       const todos = [
         {
           rowKey: '0:a',
@@ -291,8 +299,20 @@ describe('TodoItem', () => {
           status: 'deleted' as const,
           activeForm: '',
         },
+        {
+          rowKey: 'e',
+          content: 'e',
+          status: 'skipped' as const,
+          activeForm: '',
+        },
+        {
+          rowKey: 'f',
+          content: 'f',
+          status: 'failed' as const,
+          activeForm: '',
+        },
       ]
-      expect(todoProgress(todos)).toEqual({ done: 1, total: 3 })
+      expect(todoProgress(todos)).toEqual({ done: 1, total: 4 })
     })
 
     it('returns zero counts for an empty list', () => {
@@ -328,25 +348,31 @@ describe('sortTodos', () => {
       activeForm: '',
     })
 
-  it('keeps blocked work before pending and completed work without changing the input', () => {
+  it('orders in_progress, failed, blocked, pending, completed, skipped, then deleted without changing the input', () => {
     const input = [
       todo('completed', 'completed'),
+      todo('skipped', 'skipped'),
       todo('pending', 'pending'),
       todo('blocked', 'blocked'),
+      todo('failed', 'failed'),
       todo('active', 'in_progress'),
       todo('deleted', 'deleted'),
     ]
     expect(sortTodos(input).map(item => item.content)).toEqual([
       'active',
+      'failed',
       'blocked',
       'pending',
       'completed',
+      'skipped',
       'deleted',
     ])
     expect(input.map(item => item.content)).toEqual([
       'completed',
+      'skipped',
       'pending',
       'blocked',
+      'failed',
       'active',
       'deleted',
     ])
