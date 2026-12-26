@@ -45,10 +45,12 @@ test.describe('troubleshooting reset local storage', () => {
       async () => ((await readEntry(page, prefsKey))?.v as { theme?: { name?: string } } | undefined)?.theme?.name ?? null,
       'device-tier theme override must reach leapmux-kv before reset',
     ).toBe('nord')
+    // Compare the sentinel entry only. The app adds the pin of the local Worker when it first connects to it,
+    // which can happen before or after the write above.
     await expect.poll(
-      async () => (await readEntry(page, pinsKey))?.v ?? null,
+      async () => ((await readEntry(page, pinsKey))?.v as Record<string, unknown> | undefined)?.['sentinel-worker'] ?? null,
       'sentinel key pin must be stored in leapmux-trust before reset',
-    ).toEqual(sentinelPin)
+    ).toEqual(sentinelPin['sentinel-worker'])
 
     // 1. Default reset: preserves leapmux-trust, clears leapmux-kv, and reloads cleanly.
     await page.getByTestId('app-menu-trigger').click()
