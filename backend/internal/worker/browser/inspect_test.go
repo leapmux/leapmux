@@ -546,10 +546,13 @@ func TestSessionNetworkGetPropagatesContextCancellationOnBodies(t *testing.T) {
 			f := newSessionFixture(t, nil)
 			callCtx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// The browser answers only after the call returned. An earlier answer
+			// arrives together with the cancellation, and the call can take either.
+			returned := make(chan struct{})
 			f.server.hook("Network.getRequestPostData", func(json.RawMessage) (any, error) {
 				if failAt == "post" {
 					cancel()
-					<-callCtx.Done()
+					<-returned
 					return nil, callCtx.Err()
 				}
 				return map[string]any{"postData": "ok", "base64Encoded": false}, nil
@@ -557,7 +560,7 @@ func TestSessionNetworkGetPropagatesContextCancellationOnBodies(t *testing.T) {
 			f.server.hook("Network.getResponseBody", func(json.RawMessage) (any, error) {
 				if failAt == "response" {
 					cancel()
-					<-callCtx.Done()
+					<-returned
 					return nil, callCtx.Err()
 				}
 				return map[string]any{"body": "ok", "base64Encoded": false}, nil
@@ -576,6 +579,7 @@ func TestSessionNetworkGetPropagatesContextCancellationOnBodies(t *testing.T) {
 				RequestId:     "req-1",
 				IncludeBodies: true,
 			})
+			close(returned)
 			require.ErrorIs(t, err, context.Canceled)
 		})
 	}

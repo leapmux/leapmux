@@ -891,7 +891,15 @@ func TestConnReportsThePeerClosingItsCommandPipe(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	// The reader of commands ends while the response pipe stays open.
 	require.NoError(t, pipes.childReader.Close())
-	err = conn.Call(t.Context(), "", "Browser.getVersion", nil, nil)
+	// A process that a parallel test forks holds a copy of the closed end until
+	// its exec. A command in that time reaches the pipe, and no response arrives.
+	// Repeat the command until the copy is gone.
+	require.Eventually(t, func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		err = conn.Call(ctx, "", "Browser.getVersion", nil, nil)
+		return !errors.Is(err, context.DeadlineExceeded)
+	}, 30*time.Second, time.Millisecond)
 	require.ErrorIs(t, err, ErrClosed)
 	var writeError *os.PathError
 	require.ErrorAs(t, err, &writeError)
