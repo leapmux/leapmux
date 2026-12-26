@@ -2072,7 +2072,7 @@ describe('the focused terminal, by id', () => {
     instance.terminal.textarea!.focus()
     writeToFocusedTerminal('\x01')
 
-    expect(onInput).toHaveBeenCalledWith('t-1', new TextEncoder().encode('\x01'))
+    expect(onInput).toHaveBeenCalledWith('t-1', new TextEncoder().encode('\x01'), { fromUser: true })
   })
 
   // The same `sendInput` a keystroke takes, so a synthesized control sequence
@@ -2082,7 +2082,7 @@ describe('the focused terminal, by id', () => {
 
     writeToTerminalInstance('t-1', '\x01')
 
-    expect(onInput).toHaveBeenCalledWith('t-1', new TextEncoder().encode('\x01'))
+    expect(onInput).toHaveBeenCalledWith('t-1', new TextEncoder().encode('\x01'), { fromUser: true })
   })
 
   it('drops a write for a terminal that is not mounted', () => {
