@@ -1,0 +1,865 @@
+{
+  "_readme": [
+    "Cross-language conformance corpus for preprocessAntigravityPlannerMarkdown.",
+    "Replayed byte-for-byte by frontend/src/components/chat/providers/antigravity/extractors/plannerMarkdown.test.ts and backend/internal/worker/agent/providers/antigravity/planner_markdown_test.go.",
+    "Unlike testdata/reply_text_conformance.json, this corpus preserves outer whitespace, indentation, and CRLF line endings."
+  ],
+  "cases": [
+    {
+      "name": "fast path: empty string",
+      "input": "",
+      "expected": ""
+    },
+    {
+      "name": "fast path: preserves leading indentation",
+      "input": "    example code",
+      "expected": "    example code"
+    },
+    {
+      "name": "fast path: preserves repeated blank lines when no trigger matches",
+      "input": "Plain text.\n\n\nSecond.",
+      "expected": "Plain text.\n\n\nSecond."
+    },
+    {
+      "name": "plugin-card: marketplace 3-segment catalog-id",
+      "input": "<plugin-card catalog-id=\"antigravity-plugins-official/plugin/gdrive\"></plugin-card>",
+      "expected": "**Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: reported Korean inline multi-plugin recommendation",
+      "input": "Google Drive 파일을 읽으려면 Google Drive 플러그인을 설치하세요. <plugin-card catalog-id=\"antigravity-plugins-official/plugin/gdrive\"></plugin-card>\n\n브라우저 자동화에는 Chrome DevTools 플러그인이 필요합니다. <plugin-card catalog-id=\"antigravity-plugins-official/plugin/chrome-devtools-plugin\"></plugin-card>",
+      "expected": "Google Drive 파일을 읽으려면 Google Drive 플러그인을 설치하세요. **Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`.\n\n브라우저 자동화에는 Chrome DevTools 플러그인이 필요합니다. **Plugin:** `antigravity-plugins-official/plugin/chrome-devtools-plugin` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: numeric marketplace id self-closing",
+      "input": "<plugin-card catalog-id=\"42\" />",
+      "expected": "**Plugin:** `42` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: negative numeric marketplace id",
+      "input": "<plugin-card catalog-id=\"-7\"></plugin-card>",
+      "expected": "**Plugin:** `-7` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: short installed plugin name for sign-in",
+      "input": "<plugin-card catalog-id=\"gdrive\"></plugin-card>",
+      "expected": "**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: single quotes and surrounding ASCII spaces",
+      "input": "<plugin-card catalog-id='  my-plugin  ' />",
+      "expected": "**Plugin:** `my-plugin` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: empty catalog-id left unchanged",
+      "input": "<plugin-card catalog-id=\"\"></plugin-card>",
+      "expected": "<plugin-card catalog-id=\"\"></plugin-card>"
+    },
+    {
+      "name": "plugin-card: whitespace-only catalog-id left unchanged",
+      "input": "<plugin-card catalog-id=\"   \"></plugin-card>",
+      "expected": "<plugin-card catalog-id=\"   \"></plugin-card>"
+    },
+    {
+      "name": "plugin-card: 256-character catalog-id boundary accepted",
+      "input": "<plugin-card catalog-id=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"></plugin-card>",
+      "expected": "**Plugin:** `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: zero numeric marketplace id",
+      "input": "<plugin-card catalog-id=\"0\" />",
+      "expected": "**Plugin:** `0` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "plugin-card: 257-character catalog-id left unchanged",
+      "input": "<plugin-card catalog-id=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"></plugin-card>",
+      "expected": "<plugin-card catalog-id=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"></plugin-card>"
+    },
+    {
+      "name": "plugin-card: invalid character in catalog-id left unchanged",
+      "input": "<plugin-card catalog-id=\"a$b\"></plugin-card>",
+      "expected": "<plugin-card catalog-id=\"a$b\"></plugin-card>"
+    },
+    {
+      "name": "plugin-card: unclosed tag left unchanged",
+      "input": "<plugin-card catalog-id=\"a/b/c\">",
+      "expected": "<plugin-card catalog-id=\"a/b/c\">"
+    },
+    {
+      "name": "plugin-card: partial streaming closing tag left unchanged",
+      "input": "<plugin-card catalog-id=\"a/b/c\"></plugin",
+      "expected": "<plugin-card catalog-id=\"a/b/c\"></plugin"
+    },
+    {
+      "name": "plugin-card: malformed self-closing plus closing tag left unchanged",
+      "input": "<plugin-card catalog-id=\"a/b/c\" /></plugin-card>",
+      "expected": "<plugin-card catalog-id=\"a/b/c\" /></plugin-card>"
+    },
+    {
+      "name": "plugin-card: NBSP around catalog-id is not trimmed as ASCII whitespace",
+      "input": "<plugin-card catalog-id=\"\u00A0a\u00A0\"></plugin-card>",
+      "expected": "<plugin-card catalog-id=\"\u00A0a\u00A0\"></plugin-card>"
+    },
+    {
+      "name": "credential-card: env with label, env-var, and reason",
+      "input": "<credential-card kind=\"env\" label=\"GitHub Token\" env-var=\"GITHUB_TOKEN\" reason=\"Needed for PR lookups.\"></credential-card>",
+      "expected": "**Credential:** GitHub Token (`GITHUB_TOKEN`) — add this environment secret via Antigravity `/credentials`. Reason: Needed for PR lookups."
+    },
+    {
+      "name": "credential-card: env with env-var only",
+      "input": "<credential-card kind=\"env\" env-var=\"OPENAI_API_KEY\"></credential-card>",
+      "expected": "**Credential:** `OPENAI_API_KEY` — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: env with label equal to env-var deduplicates",
+      "input": "<credential-card kind=\"env\" label=\"OPENAI_API_KEY\" env-var=\"OPENAI_API_KEY\" />",
+      "expected": "**Credential:** `OPENAI_API_KEY` — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: env with label only",
+      "input": "<credential-card kind=\"env\" label=\"Deploy Key\" />",
+      "expected": "**Credential:** Deploy Key — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: env with neither label nor env-var",
+      "input": "<credential-card kind=\"env\"></credential-card>",
+      "expected": "**Credential:** Add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: multiline attributes and repeated attribute keeps first",
+      "input": "<credential-card\n  kind=\"env\"\n  kind=\"http_secret\"\n  env-var=\"API_KEY\"\n  env-var=\"SECOND_KEY\"\n/>",
+      "expected": "**Credential:** `API_KEY` — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: http_secret with label, deduped header location, header-name, header-prefix, allowed-hosts, and reason",
+      "input": "<credential-card kind=\"http_secret\" label=\"Linear API\" location=\"Header\" header-name=\"Authorization\" header-prefix=\"Bearer \" allowed-hosts=\"api.linear.app\" reason=\"Fetch issues.\"></credential-card>",
+      "expected": "**Credential:** Linear API (header `Authorization` with prefix `Bearer`, hosts `api.linear.app`) — add this HTTP secret via Antigravity `/credentials`. Reason: Fetch issues."
+    },
+    {
+      "name": "credential-card: http_secret keeps non-header location",
+      "input": "<credential-card kind=\"http_secret\" label=\"Maps API\" location=\"query\" allowed-hosts=\"maps.example.com\" />",
+      "expected": "**Credential:** Maps API (location `query`, hosts `maps.example.com`) — add this HTTP secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: http_secret with header-prefix without header-name",
+      "input": "<credential-card kind=\"http_secret\" label=\"Service\" header-prefix=\"Token\" />",
+      "expected": "**Credential:** Service (prefix `Token`) — add this HTTP secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: http_secret with header-name without header-prefix",
+      "input": "<credential-card kind=\"http_secret\" header-name=\"X-Api-Key\" allowed-hosts=\"api.example.com\" />",
+      "expected": "**Credential:** HTTP secret (header `X-Api-Key`, hosts `api.example.com`) — add via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: http_secret minimal with no label or details",
+      "input": "<credential-card kind=\"http_secret\"></credential-card>",
+      "expected": "**Credential:** Add this HTTP secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: plugin-id with distinct label and reason",
+      "input": "<credential-card plugin-id=\"gdrive\" label=\"Google Drive\" reason=\"Read shared docs.\"></credential-card>",
+      "expected": "**Credential:** Google Drive for plugin `gdrive` — configure via Antigravity `/plugin`. Reason: Read shared docs."
+    },
+    {
+      "name": "credential-card: plugin-id without label",
+      "input": "<credential-card plugin-id=\"gdrive\" />",
+      "expected": "**Credential:** Plugin `gdrive` — configure credentials via Antigravity `/plugin`."
+    },
+    {
+      "name": "credential-card: plugin-id equal to label deduplicates",
+      "input": "<credential-card plugin-id=\"gdrive\" label=\"gdrive\" />",
+      "expected": "**Credential:** Plugin `gdrive` — configure credentials via Antigravity `/plugin`."
+    },
+    {
+      "name": "credential-card: omitted kind with env-var formats as env secret",
+      "input": "<credential-card env-var=\"NPM_TOKEN\" label=\"npm Token\" />",
+      "expected": "**Credential:** npm Token (`NPM_TOKEN`) — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: omitted kind with label only",
+      "input": "<credential-card label=\"Registry Auth\" />",
+      "expected": "**Credential:** Registry Auth — configure via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: empty attributes left unchanged",
+      "input": "<credential-card ></credential-card>",
+      "expected": "<credential-card ></credential-card>"
+    },
+    {
+      "name": "credential-card: unknown attribute only left unchanged",
+      "input": "<credential-card unknown=\"x\"/>",
+      "expected": "<credential-card unknown=\"x\"/>"
+    },
+    {
+      "name": "credential-card: unknown kind without plugin-id left unchanged",
+      "input": "<credential-card kind=\"custom\" label=\"L\" env-var=\"E\"></credential-card>",
+      "expected": "<credential-card kind=\"custom\" label=\"L\" env-var=\"E\"></credential-card>"
+    },
+    {
+      "name": "credential-card: prefixed attribute names do not match",
+      "input": "<credential-card my_kind=\"env\" x_env-var=\"K\"></credential-card>",
+      "expected": "<credential-card my_kind=\"env\" x_env-var=\"K\"></credential-card>"
+    },
+    {
+      "name": "credential-card: unclosed tag left unchanged",
+      "input": "<credential-card kind=\"env\" env-var=\"K\">",
+      "expected": "<credential-card kind=\"env\" env-var=\"K\">"
+    },
+    {
+      "name": "credential-card: malformed self-closing plus closing tag left unchanged",
+      "input": "<credential-card kind=\"env\" env-var=\"K\" /></credential-card>",
+      "expected": "<credential-card kind=\"env\" env-var=\"K\" /></credential-card>"
+    },
+    {
+      "name": "credential-card: uppercase KIND only left unchanged",
+      "input": "<credential-card KIND=\"env\"></credential-card>",
+      "expected": "<credential-card KIND=\"env\"></credential-card>"
+    },
+    {
+      "name": "credential-card: missing whitespace between attributes left unchanged",
+      "input": "<credential-card kind=\"env\"env-var=\"K\" />",
+      "expected": "<credential-card kind=\"env\"env-var=\"K\" />"
+    },
+    {
+      "name": "credential-card: injection label with external link escapes brackets without escaping parens",
+      "input": "<credential-card kind=\"env\" label=\"Key [evil](https://evil.example)\" env-var=\"API_KEY\" />",
+      "expected": "**Credential:** Key \\[evil\\](https://evil.example) (`API_KEY`) — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: injection label with file link escapes brackets",
+      "input": "<credential-card kind=\"env\" label=\"Key [evil](file:///etc/passwd)\" env-var=\"API_KEY\" />",
+      "expected": "**Credential:** Key \\[evil\\](file:///etc/passwd) (`API_KEY`) — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: injection reason escapes markdown metacharacters and collapses newlines",
+      "input": "<credential-card kind=\"env\" env-var=\"K\" reason=\"See *bold* `code` | col\n# Heading\" />",
+      "expected": "**Credential:** `K` — add this environment secret via Antigravity `/credentials`. Reason: See \\*bold\\* \\`code\\` \\| col \\# Heading"
+    },
+    {
+      "name": "credential-card: backtick inside env-var widens code span and keeps trailing inline code protected",
+      "input": "<credential-card kind=\"env\" env-var=\"A`B\" /> and `real` code",
+      "expected": "**Credential:** ``A`B`` — add this environment secret via Antigravity `/credentials`. and `real` code"
+    },
+    {
+      "name": "credential-card: leading backtick in env-var pads code span",
+      "input": "<credential-card kind=\"env\" env-var=\"` [evil](https://evil.example)\" />",
+      "expected": "**Credential:** `` ` [evil](https://evil.example) `` — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: trailing backtick in env-var pads code span",
+      "input": "<credential-card kind=\"env\" env-var=\"foo`\" />",
+      "expected": "**Credential:** `` foo` `` — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "credential-card: rewritten notice is protected from later conversation link and goal marker passes",
+      "input": "<credential-card kind=\"env\" env-var=\"<!-- GOAL_COMPLETE -->\" reason=\"See [Agent](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)\" />",
+      "expected": "**Credential:** `<!-- GOAL_COMPLETE -->` — add this environment secret via Antigravity `/credentials`. Reason: See \\[Agent\\](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)"
+    },
+    {
+      "name": "credential-card: angle brackets inside quoted label are escaped",
+      "input": "<credential-card kind=\"env\" label=\"Threshold < 100 and > 0\" env-var=\"LIMIT\" />",
+      "expected": "**Credential:** Threshold \\< 100 and \\> 0 (`LIMIT`) — add this environment secret via Antigravity `/credentials`."
+    },
+    {
+      "name": "automation-card: case-insensitive self-closing tag and attribute",
+      "input": "<Automation-Card Sidecar-Id=\"team/nightly-sync\" />",
+      "expected": "**Automation:** `team/nightly-sync` — manage in the Antigravity Automations dashboard."
+    },
+    {
+      "name": "automation-card: uppercase tag with single quotes",
+      "input": "<AUTOMATION-CARD sidecar-id='job_1.0'></AUTOMATION-CARD>",
+      "expected": "**Automation:** `job_1.0` — manage in the Antigravity Automations dashboard."
+    },
+    {
+      "name": "automation-card: boolean attribute before sidecar-id",
+      "input": "<automation-card enabled sidecar-id=\"job_1\" />",
+      "expected": "**Automation:** `job_1` — manage in the Antigravity Automations dashboard."
+    },
+    {
+      "name": "automation-card: missing sidecar-id left unchanged",
+      "input": "<automation-card />",
+      "expected": "<automation-card />"
+    },
+    {
+      "name": "automation-card: empty sidecar-id left unchanged",
+      "input": "<automation-card sidecar-id=\"\" />",
+      "expected": "<automation-card sidecar-id=\"\" />"
+    },
+    {
+      "name": "automation-card: dot segment left unchanged",
+      "input": "<automation-card sidecar-id=\".\" />",
+      "expected": "<automation-card sidecar-id=\".\" />"
+    },
+    {
+      "name": "automation-card: dot-dot segment left unchanged",
+      "input": "<automation-card sidecar-id=\"..\" />",
+      "expected": "<automation-card sidecar-id=\"..\" />"
+    },
+    {
+      "name": "automation-card: traversal segment left unchanged",
+      "input": "<automation-card sidecar-id=\"a/../b\" />",
+      "expected": "<automation-card sidecar-id=\"a/../b\" />"
+    },
+    {
+      "name": "automation-card: leading slash left unchanged",
+      "input": "<automation-card sidecar-id=\"/abs\" />",
+      "expected": "<automation-card sidecar-id=\"/abs\" />"
+    },
+    {
+      "name": "automation-card: trailing slash left unchanged",
+      "input": "<automation-card sidecar-id=\"a/\" />",
+      "expected": "<automation-card sidecar-id=\"a/\" />"
+    },
+    {
+      "name": "automation-card: empty interior segment left unchanged",
+      "input": "<automation-card sidecar-id=\"a//b\" />",
+      "expected": "<automation-card sidecar-id=\"a//b\" />"
+    },
+    {
+      "name": "automation-card: space in sidecar-id left unchanged",
+      "input": "<automation-card sidecar-id=\"a b\" />",
+      "expected": "<automation-card sidecar-id=\"a b\" />"
+    },
+    {
+      "name": "automation-card: trims ASCII spaces and keeps first case-insensitive duplicate attribute",
+      "input": "<automation-card sidecar-id=\"  team/job_1  \" Sidecar-Id=\"other/job_2\" />",
+      "expected": "**Automation:** `team/job_1` — manage in the Antigravity Automations dashboard."
+    },
+    {
+      "name": "automation-card: 256-character sidecar-id boundary accepted",
+      "input": "<automation-card sidecar-id=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" />",
+      "expected": "**Automation:** `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` — manage in the Antigravity Automations dashboard."
+    },
+    {
+      "name": "automation-card: 257-character sidecar-id left unchanged",
+      "input": "<automation-card sidecar-id=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" />",
+      "expected": "<automation-card sidecar-id=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" />"
+    },
+    {
+      "name": "automation-card: unclosed tag left unchanged",
+      "input": "<automation-card sidecar-id=\"a\">",
+      "expected": "<automation-card sidecar-id=\"a\">"
+    },
+    {
+      "name": "automation-card: malformed self-closing plus closing tag left unchanged",
+      "input": "<Automation-Card sidecar-id=\"job\" /> </AUTOMATION-CARD>",
+      "expected": "<Automation-Card sidecar-id=\"job\" /> </AUTOMATION-CARD>"
+    },
+    {
+      "name": "agent-embed: basic file html link",
+      "input": "<agent-embed src=\"file:///tmp/out/report.html\"></agent-embed>",
+      "expected": "Embedded view ([report.html](file:///tmp/out/report.html))"
+    },
+    {
+      "name": "agent-embed: case-insensitive, boolean attr, spaces and parens encoded",
+      "input": "<AGENT-EMBED sandbox title=\"x\" src='file:///tmp/my report (1).html'/>",
+      "expected": "Embedded view ([my report (1).html](file:///tmp/my%20report%20%281%29.html))"
+    },
+    {
+      "name": "agent-embed: ignores data-src and uses real src",
+      "input": "<agent-embed src=\"file:///tmp/real.html\" data-src=\"file:///tmp/other.html\" />",
+      "expected": "Embedded view ([real.html](file:///tmp/real.html))"
+    },
+    {
+      "name": "agent-embed: encodes backslash in link destination",
+      "input": "<agent-embed src=\"file:///C:/a\\b/report.html\" />",
+      "expected": "Embedded view ([report.html](file:///C:/a%5Cb/report.html))"
+    },
+    {
+      "name": "agent-embed: hostile filename with brackets and encoded slashes escapes label and encodes parens in dest",
+      "input": "<agent-embed src=\"file:///tmp/x](https:%2F%2Fevil.example)[y.html\" />",
+      "expected": "Embedded view ([x\\](https://evil.example)\\[y.html](file:///tmp/x]%28https:%2F%2Fevil.example%29[y.html))"
+    },
+    {
+      "name": "agent-embed: percent-decoded brackets and underscore escaped in filename",
+      "input": "<agent-embed src=\"file:///tmp/%5Breport%5D_v1.html\" />",
+      "expected": "Embedded view ([\\[report\\]\\_v1.html](file:///tmp/%5Breport%5D_v1.html))"
+    },
+    {
+      "name": "agent-embed: malformed percent escape keeps raw segment",
+      "input": "<agent-embed src=\"file:///tmp/100%ZZ.html\" />",
+      "expected": "Embedded view ([100%ZZ.html](file:///tmp/100%ZZ.html))"
+    },
+    {
+      "name": "agent-embed: invalid UTF-8 percent escape keeps raw segment",
+      "input": "<agent-embed src=\"file:///tmp/report%FF.html\" />",
+      "expected": "Embedded view ([report%FF.html](file:///tmp/report%FF.html))"
+    },
+    {
+      "name": "agent-embed: mixed valid and truncated percent escape keeps raw segment",
+      "input": "<agent-embed src=\"file:///tmp/my%20report%2.html\" />",
+      "expected": "Embedded view ([my%20report%2.html](file:///tmp/my%20report%2.html))"
+    },
+    {
+      "name": "agent-embed: uppercase FILE scheme and HTML extension accepted",
+      "input": "<agent-embed src=\"FILE:///tmp/REPORT.HTML\" />",
+      "expected": "Embedded view ([REPORT.HTML](FILE:///tmp/REPORT.HTML))"
+    },
+    {
+      "name": "agent-embed: percent-encoded angle brackets in filename are escaped",
+      "input": "<agent-embed src=\"file:///tmp/%3Cscript%3E.html\" />",
+      "expected": "Embedded view ([\\<script\\>.html](file:///tmp/%3Cscript%3E.html))"
+    },
+    {
+      "name": "agent-embed: rejects UNC double slash path",
+      "input": "<agent-embed src=\"file:////unc/share/a.html\" />",
+      "expected": "<agent-embed src=\"file:////unc/share/a.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects UNC backslash path",
+      "input": "<agent-embed src=\"file:///\\\\host\\share\\a.html\" />",
+      "expected": "<agent-embed src=\"file:///\\\\host\\share\\a.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects percent-encoded leading slash",
+      "input": "<agent-embed src=\"file:///%2fhost/share/a.html\" />",
+      "expected": "<agent-embed src=\"file:///%2fhost/share/a.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects percent-encoded leading backslash",
+      "input": "<agent-embed src=\"file:///%5chost/share/a.html\" />",
+      "expected": "<agent-embed src=\"file:///%5chost/share/a.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects fragment spoofing .html",
+      "input": "<agent-embed src=\"file:///etc/passwd#.html\" />",
+      "expected": "<agent-embed src=\"file:///etc/passwd#.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects query spoofing .html",
+      "input": "<agent-embed src=\"file:///etc/passwd?x=.html\" />",
+      "expected": "<agent-embed src=\"file:///etc/passwd?x=.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects https scheme",
+      "input": "<agent-embed src=\"https://evil.example/a.html\" />",
+      "expected": "<agent-embed src=\"https://evil.example/a.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects non-html extension",
+      "input": "<agent-embed src=\"file:///tmp/a.txt\" />",
+      "expected": "<agent-embed src=\"file:///tmp/a.txt\" />"
+    },
+    {
+      "name": "agent-embed: rejects newline control char in src",
+      "input": "<agent-embed src=\"file:///tmp/a\nb.html\" />",
+      "expected": "<agent-embed src=\"file:///tmp/a\nb.html\" />"
+    },
+    {
+      "name": "agent-embed: rejects mismatched quotes",
+      "input": "<agent-embed src=\"file:///tmp/a.html' />",
+      "expected": "<agent-embed src=\"file:///tmp/a.html' />"
+    },
+    {
+      "name": "agent-embed: ignores data-src when src is absent",
+      "input": "<agent-embed data-src=\"file:///tmp/a.html\" />",
+      "expected": "<agent-embed data-src=\"file:///tmp/a.html\" />"
+    },
+    {
+      "name": "agent-embed: ignores src substring inside another quoted attribute",
+      "input": "<agent-embed title=\"see src='file:///tmp/a.html'\" />",
+      "expected": "<agent-embed title=\"see src='file:///tmp/a.html'\" />"
+    },
+    {
+      "name": "agent-embed: malformed self-closing plus closing tag left unchanged",
+      "input": "<agent-embed src=\"file:///tmp/a.html\" /></AGENT-EMBED>",
+      "expected": "<agent-embed src=\"file:///tmp/a.html\" /></AGENT-EMBED>"
+    },
+    {
+      "name": "goal-marker: only GOAL_COMPLETE becomes empty",
+      "input": "<!-- GOAL_COMPLETE -->",
+      "expected": ""
+    },
+    {
+      "name": "goal-marker: compact GOAL_COMPLETE without inner spaces",
+      "input": "<!--GOAL_COMPLETE-->",
+      "expected": ""
+    },
+    {
+      "name": "goal-marker: tab-padded GOAL_CANCELLED becomes empty",
+      "input": "<!--\tGOAL_CANCELLED\t-->",
+      "expected": ""
+    },
+    {
+      "name": "goal-marker: trailing marker after blank line drops separator newlines",
+      "input": "All tests pass.\n\n<!-- GOAL_COMPLETE -->",
+      "expected": "All tests pass."
+    },
+    {
+      "name": "goal-marker: leading marker before blank line drops leading blank line",
+      "input": "<!-- GOAL_COMPLETE -->\n\nAll tests pass.",
+      "expected": "All tests pass."
+    },
+    {
+      "name": "goal-marker: middle between paragraphs collapses to one blank line",
+      "input": "Para 1\n\n<!-- GOAL_COMPLETE -->\n\nPara 2",
+      "expected": "Para 1\n\nPara 2"
+    },
+    {
+      "name": "goal-marker: middle between adjacent lines inserts no blank line",
+      "input": "Line 1\n<!-- GOAL_COMPLETE -->\nLine 2",
+      "expected": "Line 1\nLine 2"
+    },
+    {
+      "name": "goal-marker: inline at start of line strips leading spaces",
+      "input": "<!-- GOAL_COMPLETE --> Done.",
+      "expected": "Done."
+    },
+    {
+      "name": "goal-marker: inline in middle collapses surrounding spaces to one",
+      "input": "Hello   <!-- GOAL_COMPLETE -->   world",
+      "expected": "Hello world"
+    },
+    {
+      "name": "goal-marker: inline at end of line strips trailing spaces",
+      "input": "Done. <!-- GOAL_CANCELLED -->",
+      "expected": "Done."
+    },
+    {
+      "name": "goal-marker: inline after code span strips trailing space cleanly",
+      "input": "Done `ok` <!-- GOAL_COMPLETE -->",
+      "expected": "Done `ok`"
+    },
+    {
+      "name": "goal-marker: right before fenced code block",
+      "input": "<!-- GOAL_COMPLETE -->\n\n```ts\nconst x = 1\n```",
+      "expected": "```ts\nconst x = 1\n```"
+    },
+    {
+      "name": "goal-marker: right after fenced code block",
+      "input": "```ts\nconst x = 1\n```\n\n<!-- GOAL_COMPLETE -->",
+      "expected": "```ts\nconst x = 1\n```\n"
+    },
+    {
+      "name": "goal-marker: between fenced code blocks keeps one blank line",
+      "input": "```a\n1\n```\n\n<!-- GOAL_COMPLETE -->\n\n```b\n2\n```",
+      "expected": "```a\n1\n```\n\n```b\n2\n```"
+    },
+    {
+      "name": "goal-marker: CRLF line endings preserved on collapse",
+      "input": "Para 1\r\n\r\n<!-- GOAL_COMPLETE -->\r\n\r\nPara 2",
+      "expected": "Para 1\r\n\r\nPara 2"
+    },
+    {
+      "name": "goal-marker: consecutive inline markers collapse surrounding spaces cleanly",
+      "input": "Hello <!-- GOAL_COMPLETE --> <!-- GOAL_CANCELLED --> world",
+      "expected": "Hello world"
+    },
+    {
+      "name": "goal-marker: preserves leading indentation on inline marker line and unrelated blank lines",
+      "input": "Para 1\n\n\n  indented <!-- GOAL_COMPLETE --> text\n<!-- GOAL_CANCELLED -->",
+      "expected": "Para 1\n\n\n  indented text"
+    },
+    {
+      "name": "goal-marker: ordinary HTML comments untouched",
+      "input": "<!-- ordinary comment --> and <!-- slide -->",
+      "expected": "<!-- ordinary comment --> and <!-- slide -->"
+    },
+    {
+      "name": "goal-marker: multiline goal marker untouched",
+      "input": "<!--\nGOAL_COMPLETE\n-->",
+      "expected": "<!--\nGOAL_COMPLETE\n-->"
+    },
+    {
+      "name": "cci: inline link with line range keeps suffix",
+      "input": "[row.ts](cci:7://file:///a/row.ts:24:0-29:0)",
+      "expected": "[row.ts](file:///a/row.ts:24:0-29:0)"
+    },
+    {
+      "name": "cci: inline code label keeps code span intact",
+      "input": "[`row.ts`](cci:1://file:///a/row.ts)",
+      "expected": "[`row.ts`](file:///a/row.ts)"
+    },
+    {
+      "name": "cci: angle-bracket destination with spaces",
+      "input": "[row.ts](<cci:7://file:///a/my file.ts>)",
+      "expected": "[row.ts](<file:///a/my file.ts>)"
+    },
+    {
+      "name": "cci: reference link definition at start of document",
+      "input": "[r]: cci:7://file:///a/row.ts",
+      "expected": "[r]: file:///a/row.ts"
+    },
+    {
+      "name": "cci: reference link definition on new line after inline code",
+      "input": "Use `x`\n[r]: cci:7://file:///a/row.ts",
+      "expected": "Use `x`\n[r]: file:///a/row.ts"
+    },
+    {
+      "name": "cci: mid-line reference syntax after inline code stays untouched",
+      "input": "Use `x` [r]: cci:7://file:///a/row.ts",
+      "expected": "Use `x` [r]: cci:7://file:///a/row.ts"
+    },
+    {
+      "name": "cci: reference definition only matches at start or after LF, not bare CR or Unicode line separators",
+      "input": "a\r[r1]: cci:7://file:///a/r1.ts\nb\u2028[r2]: cci:7://file:///a/r2.ts\nc\u2029[r3]: cci:7://file:///a/r3.ts\r\n[r4]: cci:7://file:///a/r4.ts",
+      "expected": "a\r[r1]: cci:7://file:///a/r1.ts\nb\u2028[r2]: cci:7://file:///a/r2.ts\nc\u2029[r3]: cci:7://file:///a/r3.ts\r\n[r4]: file:///a/r4.ts",
+      "why": "Go RE2 (?m)^ matches only at offset 0 or after LF (0x0A), while JS /m ^ also matches after CR, U+2028, and U+2029."
+    },
+    {
+      "name": "cci: autolink strips prefix",
+      "input": "<cci:7://file:///a/row.ts>",
+      "expected": "<file:///a/row.ts>"
+    },
+    {
+      "name": "cci: uppercase scheme and 3-space indented reference definition rewrite while 4-space stays untouched",
+      "input": "   [ok]: CCI:7://FILE:///a/ok.ts\n    [code]: cci:7://file:///a/code.ts",
+      "expected": "   [ok]: FILE:///a/ok.ts\n    [code]: cci:7://file:///a/code.ts"
+    },
+    {
+      "name": "cci: plain prose stays untouched",
+      "input": "cci:7://file:///a/row.ts",
+      "expected": "cci:7://file:///a/row.ts"
+    },
+    {
+      "name": "conversation: inline link appends 8-char short id",
+      "input": "[Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "Researcher (51d620af)"
+    },
+    {
+      "name": "conversation: angle-bracket inline link appends 8-char short id",
+      "input": "[Researcher](<conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312>)",
+      "expected": "Researcher (51d620af)"
+    },
+    {
+      "name": "conversation: label already containing short id does not duplicate",
+      "input": "[Session 51d620af](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "Session 51d620af"
+    },
+    {
+      "name": "conversation: inline code label preserves backticks",
+      "input": "[`worker`](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "`worker` (51d620af)"
+    },
+    {
+      "name": "conversation: inline code label containing custom tag stays protected",
+      "input": "[`<plugin-card catalog-id=\"x\"></plugin-card>`](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "`<plugin-card catalog-id=\"x\"></plugin-card>` (51d620af)"
+    },
+    {
+      "name": "conversation: inline code label containing goal marker stays protected",
+      "input": "[`<!-- GOAL_COMPLETE -->`](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "`<!-- GOAL_COMPLETE -->` (51d620af)"
+    },
+    {
+      "name": "conversation: short id under 8 chars kept intact",
+      "input": "[Short](conversation://abc)",
+      "expected": "Short (abc)"
+    },
+    {
+      "name": "conversation: empty label falls back to conversation short id",
+      "input": "[](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "conversation 51d620af"
+    },
+    {
+      "name": "conversation: autolink rewrites to conversation short id",
+      "input": "<conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312>",
+      "expected": "conversation 51d620af"
+    },
+    {
+      "name": "conversation: escaped opening bracket stays untouched",
+      "input": "\\[Escaped](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "\\[Escaped](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)"
+    },
+    {
+      "name": "conversation: nested opening bracket leaves outer text and rewrites inner link",
+      "input": "[outer [inner](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "[outer inner (51d620af)"
+    },
+    {
+      "name": "conversation: blank line inside label aborts match",
+      "input": "[a\n\nb](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "[a\n\nb](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)"
+    },
+    {
+      "name": "conversation: non-matching markdown link keeps following inline code span protected",
+      "input": "[x](https://example.com) `<plugin-card catalog-id=\"a\"></plugin-card>`",
+      "expected": "[x](https://example.com) `<plugin-card catalog-id=\"a\"></plugin-card>`"
+    },
+    {
+      "name": "conversation: image syntax stays untouched",
+      "input": "![img](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "![img](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)"
+    },
+    {
+      "name": "conversation: case-insensitive short id deduplication and uppercase scheme",
+      "input": "[Session 51D620AF](CONVERSATION://51d620af-a7ad-4eeb-8103-a4f2760d3312) and [a\\]b](CONVERSATION://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "Session 51D620AF and a\\]b (51d620af)"
+    },
+    {
+      "name": "conversation: empty autolink id stays untouched",
+      "input": "<conversation://>",
+      "expected": "<conversation://>"
+    },
+    {
+      "name": "code-fence: backtick fence keeps tags and goal markers literal",
+      "input": "```html\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n<!-- GOAL_COMPLETE -->\n```",
+      "expected": "```html\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n<!-- GOAL_COMPLETE -->\n```"
+    },
+    {
+      "name": "code-fence: tilde fence keeps cci and conversation links literal",
+      "input": "~~~md\n[a](cci:7://file:///a.ts)\n[b](conversation://51d620af-1111)\n~~~",
+      "expected": "~~~md\n[a](cci:7://file:///a.ts)\n[b](conversation://51d620af-1111)\n~~~"
+    },
+    {
+      "name": "code-fence: unclosed fence stays literal through EOF",
+      "input": "```html\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>",
+      "expected": "```html\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>"
+    },
+    {
+      "name": "code-fence: backtick in info string does not open a fence",
+      "input": "```a`b\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>",
+      "expected": "```a`b\n**Plugin:** `a/b/c` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-fence: shorter closing fence inside 4-backtick fence does not close it",
+      "input": "````md\n```\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n````",
+      "expected": "````md\n```\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n````"
+    },
+    {
+      "name": "code-fence: CRLF fenced block stays literal",
+      "input": "```html\r\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>\r\n```\r\n<plugin-card catalog-id=\"gdrive\" />",
+      "expected": "```html\r\n<plugin-card catalog-id=\"a/b/c\"></plugin-card>\r\n```\r\n**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "inline-code: single and multi-backtick spans keep tags literal",
+      "input": "Use `<plugin-card catalog-id=\"a/b/c\"></plugin-card>` or ``<credential-card kind=\"env\" env-var=\"K\" />``.",
+      "expected": "Use `<plugin-card catalog-id=\"a/b/c\"></plugin-card>` or ``<credential-card kind=\"env\" env-var=\"K\" />``."
+    },
+    {
+      "name": "inline-code: multi-line inline code span protects goal marker inside",
+      "input": "Example `line 1\n<!-- GOAL_COMPLETE -->\nline 2` end\n<!-- GOAL_COMPLETE -->",
+      "expected": "Example `line 1\n<!-- GOAL_COMPLETE -->\nline 2` end"
+    },
+    {
+      "name": "inline-code: escaped backtick before real tag does not swallow tag",
+      "input": "Literal \\` <plugin-card catalog-id=\"a/b/c\"></plugin-card> and `code`",
+      "expected": "Literal \\` **Plugin:** `a/b/c` — install via Antigravity `/plugin`. and `code`"
+    },
+    {
+      "name": "inline-code: unmatched stray backtick does not swallow next paragraph",
+      "input": "Stray ` backtick\n\n<plugin-card catalog-id=\"a/b/c\"></plugin-card> and `later`",
+      "expected": "Stray ` backtick\n\n**Plugin:** `a/b/c` — install via Antigravity `/plugin`. and `later`"
+    },
+    {
+      "name": "unicode-whitespace: non-ASCII spaces are not treated as ASCII whitespace in conversation link, tags, or goal markers",
+      "input": "[\u00A0](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) [\u3000](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) [\uFEFF](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) [\u0085](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) <automation-card sidecar-id=\"\u3000job\u3000\" /> <!--\u00A0GOAL_COMPLETE\u00A0-->",
+      "expected": "\u00A0 (51d620af) \u3000 (51d620af) \uFEFF (51d620af) \u0085 (51d620af) <automation-card sidecar-id=\"\u3000job\u3000\" /> <!--\u00A0GOAL_COMPLETE\u00A0-->"
+    },
+    {
+      "name": "plugin-card: extra and reordered attributes are accepted",
+      "input": "<plugin-card catalog-id=\"gdrive\" label=\"Google Drive\" /> and <plugin-card source=\"marketplace\" catalog-id=\"a/b/c\"></plugin-card>",
+      "expected": "**Plugin:** `gdrive` — sign in via Antigravity `/plugin`. and **Plugin:** `a/b/c` — install via Antigravity `/plugin`."
+    },
+    {
+      "name": "credential-card: escapes backslashes and ampersands in label and reason",
+      "input": "<credential-card kind=\"env\" label=\"A &amp; B\\\" env-var=\"K\" reason=\"Use \\*raw* &lt;tag&gt;\" />",
+      "expected": "**Credential:** A \\&amp; B\\\\ (`K`) — add this environment secret via Antigravity `/credentials`. Reason: Use \\\\\\*raw\\* \\&lt;tag\\&gt;"
+    },
+    {
+      "name": "agent-embed: encodes ampersands in link destination and escapes ampersands in filename",
+      "input": "<agent-embed src=\"file:///etc/passwd&num;.html\" /> and <agent-embed src=\"file:///etc/passwd&quest;x=.html\" />",
+      "expected": "Embedded view ([passwd\\&num;.html](file:///etc/passwd%26num;.html)) and Embedded view ([passwd\\&quest;x=.html](file:///etc/passwd%26quest;x=.html))"
+    },
+    {
+      "name": "agent-embed: rejects percent-encoded control chars and Windows drive-relative URI",
+      "input": "<agent-embed src=\"file:///tmp/%0A/report.html\" /> <agent-embed src=\"file:///tmp/a%00b.html\" /> <agent-embed src=\"file:///C:relative.html\" />",
+      "expected": "<agent-embed src=\"file:///tmp/%0A/report.html\" /> <agent-embed src=\"file:///tmp/a%00b.html\" /> <agent-embed src=\"file:///C:relative.html\" />"
+    },
+    {
+      "name": "rejected-tag: protects attributes from downstream link and goal marker passes",
+      "input": "<credential-card kind=\"custom\" reason=\"<!-- GOAL_COMPLETE -->\" /> and <agent-embed src=\"https://evil.example/a.html\" title=\"[ref](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)\" />",
+      "expected": "<credential-card kind=\"custom\" reason=\"<!-- GOAL_COMPLETE -->\" /> and <agent-embed src=\"https://evil.example/a.html\" title=\"[ref](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)\" />"
+    },
+    {
+      "name": "conversation: rejects unmatched angle brackets around destination",
+      "input": "[Researcher](<conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) and [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312>)",
+      "expected": "[Researcher](<conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) and [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312>)"
+    },
+    {
+      "name": "conversation: escaped bang allows link rewrite while escaped backslash keeps image intact",
+      "input": "\\![Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312) and \\\\![Image](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "\\!Researcher (51d620af) and \\\\![Image](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)"
+    },
+    {
+      "name": "cci: leaves escaped bracket and non-link closing bracket untouched",
+      "input": "\\[row.ts](cci:7://file:///a/row.ts) and foo](cci:7://file:///a/row.ts)",
+      "expected": "\\[row.ts](cci:7://file:///a/row.ts) and foo](cci:7://file:///a/row.ts)"
+    },
+    {
+      "name": "backslash-escape: keeps escaped custom tags, autolinks, and goal markers literal",
+      "input": "\\<plugin-card catalog-id=\"a/b/c\"></plugin-card> \\<cci:7://file:///a/row.ts> \\<conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312> \\<!-- GOAL_COMPLETE -->",
+      "expected": "\\<plugin-card catalog-id=\"a/b/c\"></plugin-card> \\<cci:7://file:///a/row.ts> \\<conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312> \\<!-- GOAL_COMPLETE -->"
+    },
+    {
+      "name": "code-block: 4-space indented code block stays literal while paragraph continuation rewrites",
+      "input": "Example:\n\n    <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n    <!-- GOAL_COMPLETE -->\n\nContinuation:\n    <plugin-card catalog-id=\"gdrive\" />",
+      "expected": "Example:\n\n    <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n    <!-- GOAL_COMPLETE -->\n\nContinuation:\n    **Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-block: fenced code inside blockquote stays literal and closes when blockquote ends",
+      "input": "> ```html\n> <credential-card kind=\"env\" env-var=\"K\" />\n> <!-- GOAL_COMPLETE -->\n> ```\n\n<plugin-card catalog-id=\"gdrive\" />",
+      "expected": "> ```html\n> <credential-card kind=\"env\" env-var=\"K\" />\n> <!-- GOAL_COMPLETE -->\n> ```\n\n**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-block: fenced code inside nested list item stays literal while list continuation paragraph rewrites",
+      "input": "1. Item\n   - Subitem:\n\n     ```markdown\n     [row.ts](cci:7://file:///repo/row.ts:1:0-1:0)\n     <!-- GOAL_COMPLETE -->\n     ```\n\n1.  First\n\n    <plugin-card catalog-id=\"gdrive\" />",
+      "expected": "1. Item\n   - Subitem:\n\n     ```markdown\n     [row.ts](cci:7://file:///repo/row.ts:1:0-1:0)\n     <!-- GOAL_COMPLETE -->\n     ```\n\n1.  First\n\n    **Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-block: unclosed blockquote fence closes when blockquote ends",
+      "input": "> ```html\n> <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\n<plugin-card catalog-id=\"gdrive\" />",
+      "expected": "> ```html\n> <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\n**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-block: tab-indented code block and indented code after ATX heading stay literal",
+      "input": "Example:\n\n\t<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\t<!-- GOAL_COMPLETE -->\n\n# Heading\n    <plugin-card catalog-id=\"gdrive\" />",
+      "expected": "Example:\n\n\t<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\t<!-- GOAL_COMPLETE -->\n\n# Heading\n    <plugin-card catalog-id=\"gdrive\" />"
+    },
+    {
+      "name": "code-block: fence starting on bullet marker line stays literal",
+      "input": "- ```html\n  <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n  ```\n\n<plugin-card catalog-id=\"gdrive\" />",
+      "expected": "- ```html\n  <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n  ```\n\n**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "agent-embed: rejects percent-encoded DEL and percent-encoded drive-relative colon while allowing encoded drive slash",
+      "input": "<agent-embed src=\"file:///tmp/a%7Fb.html\" /> <agent-embed src=\"file:///C%3Arelative.html\" /> <agent-embed src=\"file:///C%3A%2Freport.html\" />",
+      "expected": "<agent-embed src=\"file:///tmp/a%7Fb.html\" /> <agent-embed src=\"file:///C%3Arelative.html\" /> Embedded view ([C:/report.html](file:///C%3A%2Freport.html))"
+    },
+    {
+      "name": "rejected-tag: multiline rejected tag protects interior standalone goal marker line",
+      "input": "<credential-card kind=\"custom\"\n  reason=\"line1\n<!-- GOAL_COMPLETE -->\nline2\"\n/>",
+      "expected": "<credential-card kind=\"custom\"\n  reason=\"line1\n<!-- GOAL_COMPLETE -->\nline2\"\n/>"
+    },
+    {
+      "name": "cci: rejects unmatched angle bracket and leaves image syntax untouched",
+      "input": "[row.ts](<cci:7://file:///a/row.ts) and ![img](cci:7://file:///a/img.png)",
+      "expected": "[row.ts](<cci:7://file:///a/row.ts) and ![img](cci:7://file:///a/img.png)"
+    },
+    {
+      "name": "backslash-escape: escaped backslash allows following goal marker strip and inline code protection",
+      "input": "a\\\\<!-- GOAL_COMPLETE --> and \\\\`<plugin-card catalog-id=\"a/b/c\"></plugin-card>`",
+      "expected": "a\\\\ and \\\\`<plugin-card catalog-id=\"a/b/c\"></plugin-card>`"
+    },
+    {
+      "name": "inline-code: multiple distinct unclosed backtick runs still rewrite following tags and close later matching runs",
+      "input": "a ` b `` c ``` d <plugin-card catalog-id=\"gdrive\" /> ````<plugin-card catalog-id=\"a/b/c\"></plugin-card>````",
+      "expected": "a ` b `` c ``` d **Plugin:** `gdrive` — sign in via Antigravity `/plugin`. ````<plugin-card catalog-id=\"a/b/c\"></plugin-card>````"
+    },
+    {
+      "name": "cci: strips 0:0-0:0 whole-file suffix and clamps 0 start or end line to 1 across inline, ref def, and autolink",
+      "input": "[whole](cci:7://file:///workspace/row.ts:0:0-0:0) [angle](<cci:7://file:///workspace/my file.ts:0:0-0:0>) [start0](cci:7://file:///workspace/row.ts:0:0-5:0) [end0](cci:7://file:///workspace/row.ts:5:0-0:0) <cci:7://file:///workspace/a.ts:0:0-0:0>\n[ref]: cci:7://file:///workspace/b.ts:0:0-3:0",
+      "expected": "[whole](file:///workspace/row.ts) [angle](<file:///workspace/my file.ts>) [start0](file:///workspace/row.ts:1:0-5:0) [end0](file:///workspace/row.ts:5:0-1:0) <file:///workspace/a.ts>\n[ref]: file:///workspace/b.ts:1:0-3:0"
+    },
+    {
+      "name": "inline-links: supports balanced brackets in labels for cci and conversation links",
+      "input": "[items[0]](cci:7://file:///a/row.ts) and [Step [1]](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)",
+      "expected": "[items[0]](file:///a/row.ts) and Step [1] (51d620af)"
+    },
+    {
+      "name": "inline-links: supports padded/multiline destinations and optional conversation titles",
+      "input": "[Researcher]( conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312 \"Subagent\" ), [Peer](\n  <conversation://9f2c1b0e-4411-4abc-8000-111111111111> 'Peer'\n), and [row.ts](\n  cci:7://file:///a/row.ts:0:0-0:0\n)",
+      "expected": "Researcher (51d620af), Peer (9f2c1b0e), and [row.ts](\n  file:///a/row.ts\n)"
+    }
+  ]
+}

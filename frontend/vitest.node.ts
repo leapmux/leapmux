@@ -101,6 +101,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/components/chat/providers/antigravity/extractors/mcp.test.ts',
   'src/components/chat/providers/antigravity/extractors/notification.test.ts',
   'src/components/chat/providers/antigravity/extractors/outputFilePaths.test.ts',
+  'src/components/chat/providers/antigravity/extractors/plannerMarkdown.test.ts',
   'src/components/chat/providers/antigravity/extractors/read.test.ts',
   'src/components/chat/providers/antigravity/extractors/report.test.ts',
   'src/components/chat/providers/antigravity/extractors/resultDivider.test.ts',

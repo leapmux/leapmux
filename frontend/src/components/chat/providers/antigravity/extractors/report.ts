@@ -1,6 +1,8 @@
 import type { ProseResult } from '../../../model/toolCall'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { proseResult } from '../../../model/toolCall'
+import { preprocessAntigravityPlannerMarkdown } from './plannerMarkdown'
+import { isBlankPlannerText } from './toolCommon'
 
 /**
  * The report of a workflow agent as Markdown: the text that the agent returned through its `finish` call, which reads
@@ -15,9 +17,12 @@ export function antigravityReportMarkdown(value: unknown, json?: string): string
   if (value === undefined || value === null)
     return undefined
   if (typeof value === 'string') {
-    return value.trim() === ''
+    if (isBlankPlannerText(value))
+      return undefined
+    const processed = preprocessAntigravityPlannerMarkdown(value)
+    return isBlankPlannerText(processed)
       ? undefined
-      : value
+      : processed
   }
   return `\`\`\`json\n${prettifyJson(json ?? value).trimEnd()}\n\`\`\``
 }
