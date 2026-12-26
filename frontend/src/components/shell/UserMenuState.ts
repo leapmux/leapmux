@@ -117,6 +117,7 @@ export const PreferencesAddress: Component = () => {
 }
 
 const [showAboutDialog, setShowAboutDialog] = createSignal(false)
+const [showTroubleshootingDialog, setShowTroubleshootingDialog] = createSignal(false)
 const [devtoolsTarget, setDevtoolsTargetSignal] = createSignal<string | null>(null)
 let targetScopeCleanup: (() => void) | null = null
 
@@ -204,5 +205,7 @@ export function closePreferences(): void {
 
 export {
   setShowAboutDialog,
+  setShowTroubleshootingDialog,
   showAboutDialog,
+  showTroubleshootingDialog,
 }

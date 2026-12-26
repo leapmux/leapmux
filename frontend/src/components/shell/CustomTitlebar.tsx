@@ -15,7 +15,7 @@ import { isDesktopApp } from '~/lib/systemInfo'
 import * as styles from './CustomTitlebar.css'
 import { OpenInAppButton } from './OpenInAppButton'
 import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
-import { AppAboutMenuItem, UserMenuItems } from './UserMenuItems'
+import { AppAboutMenuItem, AppTroubleshootingMenuItem, UserMenuItems } from './UserMenuItems'
 import { WindowCloseIcon, WindowMaximizeIcon, WindowMinimizeIcon, WindowRestoreIcon } from './WindowControlIcons'
 
 const platform = getPlatform()
@@ -106,7 +106,15 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
         )}
         data-testid="app-menu"
       >
-        <Show when={props.variant !== 'minimal'} fallback={<AppAboutMenuItem />}>
+        <Show
+          when={props.variant !== 'minimal'}
+          fallback={(
+            <>
+              <AppAboutMenuItem />
+              <AppTroubleshootingMenuItem />
+            </>
+          )}
+        >
           <UserMenuItems />
         </Show>
         <Show when={desktop}>

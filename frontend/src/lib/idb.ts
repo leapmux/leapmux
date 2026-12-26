@@ -46,8 +46,15 @@
 import type { DBCoreCursor } from 'dexie'
 import Dexie from 'dexie'
 
+/** Key-value browser storage database. */
+export const IDB_KV_DATABASE_NAME = 'leapmux-kv'
+/** Persistent cache for rendered Markdown and syntax-highlight artifacts. */
+export const IDB_RENDER_CACHE_DATABASE_NAME = 'leapmux-render-cache'
 /** Authoritative Worker trust decisions. */
 export const IDB_TRUST_DATABASE_NAME = 'leapmux-trust'
+
+/** Prefix shared by every IndexedDB database LeapMux creates. */
+export const IDB_LEAPMUX_DATABASE_PREFIX = 'leapmux'
 
 /** Whether persistence can work here at all -- callers short-circuit synchronously on false. */
 export function isIndexedDbAvailable(): boolean {
@@ -119,6 +126,8 @@ export interface IdbConnection<T extends Dexie = Dexie> {
   open: () => Promise<T>
   /** Return the already-open, shape-verified connection synchronously, or null when not open. */
   peek: () => T | null
+  /** Close any open or in-flight handle and wait for it to close (bounded by `timeoutMs`). */
+  close: (timeoutMs?: number) => Promise<void>
   /** Visible for testing: forget the cached connection (e.g. after swapping the IDBFactory). */
   reset: () => void
 }
@@ -286,6 +295,134 @@ type OpenAttempt = { ok: true, db: Dexie } | { ok: false }
 
 function errorName(err: unknown): string {
   return (err as { name?: string } | null | undefined)?.name ?? ''
+}
+
+export type IdbDeleteOutcome = 'deleted' | 'blocked' | 'timed-out' | 'error'
+
+export interface IdbDeleteResult {
+  name: string
+  outcome: IdbDeleteOutcome
+  error?: string
+}
+
+export interface DeleteIdbDatabaseOptions {
+  /** Overall maximum wait for the delete request (milliseconds). */
+  timeoutMs?: number
+  /** Maximum wait after an `onblocked` event while peer connections close via `versionchange`. */
+  blockedGraceMs?: number
+}
+
+const DEFAULT_DELETE_TIMEOUT_MS = 10_000
+const DEFAULT_BLOCKED_GRACE_MS = 1_500
+const DEFAULT_LIST_TIMEOUT_MS = 3_000
+
+/**
+ * List IndexedDB database names on this origin that belong to LeapMux.
+ * Best-effort: returns an empty list when `indexedDB.databases()` is unavailable,
+ * fails, or times out.
+ */
+export async function listLeapMuxDatabases(timeoutMs = DEFAULT_LIST_TIMEOUT_MS): Promise<string[]> {
+  if (!isIndexedDbAvailable() || typeof indexedDB.databases !== 'function')
+    return []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const query = indexedDB.databases()
+    const databases = timeoutMs > 0
+      ? await Promise.race([
+          query,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('indexedDB.databases timed out')), timeoutMs)
+          }),
+        ])
+      : await query
+    const names = new Set<string>()
+    for (const entry of databases) {
+      if (typeof entry.name === 'string' && entry.name.startsWith(IDB_LEAPMUX_DATABASE_PREFIX))
+        names.add(entry.name)
+    }
+    return [...names].sort()
+  }
+  catch {
+    return []
+  }
+  finally {
+    if (timer !== undefined)
+      clearTimeout(timer)
+  }
+}
+
+/**
+ * Delete an IndexedDB database by name and report the exact outcome.
+ *
+ * Unlike `deleteDatabaseByName` (which abandons immediately on `blocked` so
+ * background schema repair never stalls), this waits a short grace period after
+ * `blocked` so peer tabs closing on `versionchange` can finish cleanly before
+ * reporting `{ outcome: 'blocked' }`.
+ */
+export function deleteIdbDatabase(
+  name: string,
+  { timeoutMs = DEFAULT_DELETE_TIMEOUT_MS, blockedGraceMs = DEFAULT_BLOCKED_GRACE_MS }: DeleteIdbDatabaseOptions = {},
+): Promise<IdbDeleteResult> {
+  if (!isIndexedDbAvailable())
+    return Promise.resolve({ name, outcome: 'deleted' })
+  return new Promise<IdbDeleteResult>((resolve) => {
+    let settled = false
+    let overallTimer: ReturnType<typeof setTimeout> | undefined
+    let blockedTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (result: IdbDeleteResult) => {
+      if (settled)
+        return
+      settled = true
+      if (overallTimer !== undefined) {
+        clearTimeout(overallTimer)
+        overallTimer = undefined
+      }
+      if (blockedTimer !== undefined) {
+        clearTimeout(blockedTimer)
+        blockedTimer = undefined
+      }
+      resolve(result)
+    }
+
+    if (timeoutMs > 0) {
+      overallTimer = setTimeout(() => {
+        finish({ name, outcome: 'timed-out' })
+      }, timeoutMs)
+    }
+
+    let request: IDBOpenDBRequest
+    try {
+      request = indexedDB.deleteDatabase(name)
+    }
+    catch (err) {
+      finish({
+        name,
+        outcome: 'error',
+        error: err instanceof Error
+          ? err.message
+          : String(err),
+      })
+      return
+    }
+
+    request.onsuccess = () => finish({ name, outcome: 'deleted' })
+    request.onerror = () => finish({
+      name,
+      outcome: 'error',
+      error: request.error?.message ?? 'IndexedDB delete failed',
+    })
+    request.onblocked = () => {
+      if (settled || blockedTimer !== undefined)
+        return
+      if (blockedGraceMs <= 0) {
+        finish({ name, outcome: 'blocked' })
+        return
+      }
+      blockedTimer = setTimeout(() => {
+        finish({ name, outcome: 'blocked' })
+      }, blockedGraceMs)
+    }
+  })
 }
 
 /**
@@ -590,6 +727,48 @@ export function createIdbConnection<T extends Dexie = Dexie>(
       : null
   }
 
+  function close(timeoutMs = 2_000): Promise<void> {
+    const current = dbPromise
+    const immediate = openDb
+    dbPromise = null
+    openDb = null
+    if (immediate !== null) {
+      try {
+        immediate.close({ disableAutoOpen: true })
+      }
+      catch { /* ignore close errors */ }
+      return Promise.resolve()
+    }
+    if (current === null)
+      return Promise.resolve()
+    const settle = current
+      .then((db) => {
+        try {
+          db.close({ disableAutoOpen: true })
+        }
+        catch { /* ignore close errors */ }
+      })
+      .catch(() => {})
+    if (timeoutMs <= 0)
+      return settle
+    return new Promise<void>((resolve) => {
+      let done = false
+      const timer = setTimeout(() => {
+        if (done)
+          return
+        done = true
+        resolve()
+      }, timeoutMs)
+      void settle.finally(() => {
+        if (done)
+          return
+        done = true
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+
   function reset(): void {
     // Nulled FIRST, so the `close` handler's identity check sees a mismatch and
     // does not clear a promise a concurrent open() may already have installed.
@@ -599,5 +778,5 @@ export function createIdbConnection<T extends Dexie = Dexie>(
     void current?.then(db => db.close({ disableAutoOpen: true })).catch(() => {})
   }
 
-  return { open, peek, reset }
+  return { open, peek, close, reset }
 }

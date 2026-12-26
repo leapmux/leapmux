@@ -30,13 +30,13 @@ import type { Table } from 'dexie'
 import type Dexie from 'dexie'
 import type { IdbConnection } from './idb'
 import { tryCreateBroadcastChannel } from './broadcastChannel'
-import { createIdbConnection, IDB_TRUST_DATABASE_NAME, isIndexedDbAvailable } from './idb'
+import { createIdbConnection, IDB_KV_DATABASE_NAME, IDB_TRUST_DATABASE_NAME, isIndexedDbAvailable } from './idb'
 import { randomUUID } from './idGenerator'
 import { createLogger } from './logger'
 
 const log = createLogger('browserStorageDb')
 
-const DB_NAME = 'leapmux-kv'
+const DB_NAME = IDB_KV_DATABASE_NAME
 const TABLE = 'entries'
 /** Dexie names an index by its key path, so this is both. */
 const EXPIRES_INDEX = 'e'
@@ -86,9 +86,13 @@ const trustConnection = createIdbConnection<KvDb>(IDB_TRUST_DATABASE_NAME, STORE
  * hundreds on the console for a run where nothing is wrong.
  */
 let loggedUnavailable = false
+let suspendedForReset = false
+let trustSuspendedForReset = false
 
 /** The database, or null when persistence cannot work here. Never rejects. */
 async function openKv(): Promise<KvDb | null> {
+  if (suspendedForReset)
+    return null
   try {
     return isIndexedDbAvailable()
       ? await connection.open()
@@ -230,11 +234,15 @@ export interface KvRowTransaction {
  * check rather than a hopeful one.
  */
 export async function updateKvTransaction<T>(body: (tx: KvRowTransaction) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (suspendedForReset)
+    throw new Error('Browser storage is resetting.')
   return updateTransaction(connection, body, signal)
 }
 
 /** Strict transaction in the authoritative Worker-trust database. */
 export async function updateTrustTransaction<T>(body: (tx: KvRowTransaction) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (trustSuspendedForReset)
+    throw new Error('Trusted Worker key storage is resetting.')
   return updateTransaction(trustConnection, body, signal)
 }
 
@@ -488,6 +496,8 @@ function enqueue(
   key: string,
   build: (settles: Array<(ok: boolean) => void>, superseded: PendingOp | undefined) => PendingOp,
 ): StorageWrite {
+  if (suspendedForReset)
+    return REFUSED_WRITE
   let settle!: (ok: boolean) => void
   const durable = new Promise<boolean>((resolve) => {
     settle = resolve
@@ -1002,6 +1012,8 @@ export async function sweepKv(
     expiryValidatorForKey?: (key: string) => ((row: KvRow) => boolean) | undefined
   },
 ): Promise<string[]> {
+  if (suspendedForReset)
+    return []
   return sweepConnection(connection, now, isRegistered, opts, false)
 }
 
@@ -1015,6 +1027,8 @@ export async function sweepTrustKv(
     expiryValidatorForKey?: (key: string) => ((row: KvRow) => boolean) | undefined
   },
 ): Promise<string[]> {
+  if (trustSuspendedForReset)
+    return []
   return sweepConnection(trustConnection, now, isRegistered, opts, true)
 }
 
@@ -1258,7 +1272,43 @@ function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<str
  * what makes abandoning safe -- the flush cannot settle a promise or publish a
  * change once its generation is stale.
  */
+/**
+ * Drop pending writes, reject new writes, and close open IndexedDB handles so
+ * `indexedDB.deleteDatabase` can proceed without self-blocking or reopening.
+ */
+export async function suspendKvForReset(opts: { includeTrust: boolean, closeTimeoutMs?: number }): Promise<void> {
+  suspendedForReset = true
+  if (opts.includeTrust)
+    trustSuspendedForReset = true
+  resetGeneration++
+  for (const op of pending.values())
+    settleOp(op, false)
+  for (const batch of inFlightBatches) {
+    for (const op of batch.values())
+      settleOp(op, false)
+  }
+  pending = new Map()
+  inFlightBatches.length = 0
+  inFlightPromises.clear()
+  settlementTail = Promise.resolve()
+  awaitingOpen = 0
+  flushScheduled = false
+  const closes = [connection.close(opts.closeTimeoutMs)]
+  if (opts.includeTrust)
+    closes.push(trustConnection.close(opts.closeTimeoutMs))
+  await Promise.all(closes)
+}
+
+/** Re-enable IndexedDB access after an aborted or failed storage reset. */
+export function resumeKvAfterReset(): void {
+  suspendedForReset = false
+  trustSuspendedForReset = false
+  loggedUnavailable = false
+}
+
 export function resetKvForTests(): void {
+  suspendedForReset = false
+  trustSuspendedForReset = false
   resetGeneration++
   // BOTH pending and all in-flight batches. `runFlush` swaps each batch out of
   // `pending` before its first await, so an abandoned flush's ops are reachable

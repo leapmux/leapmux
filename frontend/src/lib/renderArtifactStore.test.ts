@@ -8,7 +8,9 @@ import {
   getArtifact,
   isArtifactStoreAvailable,
   putArtifact,
+  resumeRenderArtifactStoreAfterReset,
   setArtifactOwner,
+  suspendRenderArtifactStoreForReset,
   sweepArtifacts,
 } from './renderArtifactStore'
 
@@ -295,5 +297,19 @@ describe('renderArtifactStore', () => {
     await expect(putArtifact(ns, 's', 'v')).resolves.toBeUndefined()
     await expect(getArtifact(ns, 's')).resolves.toBeUndefined()
     await expect(sweepArtifacts()).resolves.toBe(0)
+  })
+
+  it('suspends reads, writes, owner changes, and sweeps during storage reset and resumes afterwards', async () => {
+    await putArtifact(ns, 'existing', 'cached-value', 1000)
+
+    await suspendRenderArtifactStoreForReset()
+    await expect(setArtifactOwner(bob)).resolves.toBe(false)
+    await expect(getArtifact(ns, 'existing')).resolves.toBeUndefined()
+    await expect(putArtifact(ns, 'ignored', 'v')).resolves.toBeUndefined()
+    await expect(sweepArtifacts({ now: 100_000, ttlMs: 1 })).resolves.toBe(0)
+
+    resumeRenderArtifactStoreAfterReset()
+    await expect(getArtifact(ns, 'existing')).resolves.toBe('cached-value')
+    await expect(getArtifact(ns, 'ignored')).resolves.toBeUndefined()
   })
 })
