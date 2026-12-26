@@ -6,6 +6,7 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { motion } from '~/styles/tokens'
 import { inputOrEditableHosts, popoverHost } from '~/test-support/embeddedUi'
 import { pointerEvent } from '~/test-support/pointer'
+import { createMockXtermDom } from '~/test-support/xtermDom'
 import { attachDismissSoftKeyboardOnTap } from './dismissSoftKeyboardOnTap'
 import { setSoftKeyboardVisible } from './softKeyboard'
 
@@ -48,21 +49,11 @@ function attachTerminal(opts: { active?: boolean, readOnly?: boolean, disabled?:
   wrapper.dataset.active = opts.active === false
     ? 'false'
     : 'true'
-  const xterm = document.createElement('div')
-  xterm.className = 'xterm'
-  const screen = document.createElement('div')
-  screen.className = 'xterm-screen'
-  const helpers = document.createElement('div')
-  helpers.className = 'xterm-helpers'
-  const textarea = document.createElement('textarea')
-  textarea.className = 'xterm-helper-textarea'
+  const { element: xterm, screen, textarea } = createMockXtermDom()
   if (opts.readOnly)
     textarea.readOnly = true
   if (opts.disabled)
     textarea.disabled = true
-  helpers.appendChild(textarea)
-  screen.appendChild(helpers)
-  xterm.appendChild(screen)
   wrapper.appendChild(xterm)
   return { wrapper, screen, textarea }
 }

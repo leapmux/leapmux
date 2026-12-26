@@ -7,6 +7,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR, terminalKeyBarStore } from '~/lib/terminalKeyBar'
+import { createMockXtermDom } from '~/test-support/xtermDom'
 
 interface MockTerminalFixture {
   id: string
@@ -66,17 +67,7 @@ function mountTerminalFixture(
   wrapper.dataset.active = opts.active === false
     ? 'false'
     : 'true'
-  const element = document.createElement('div')
-  element.className = 'xterm'
-  const screen = document.createElement('div')
-  screen.className = 'xterm-screen'
-  const helpers = document.createElement('div')
-  helpers.className = 'xterm-helpers'
-  const textarea = document.createElement('textarea')
-  textarea.className = 'xterm-helper-textarea'
-  helpers.appendChild(textarea)
-  screen.appendChild(helpers)
-  element.appendChild(screen)
+  const { element, textarea } = createMockXtermDom()
   wrapper.appendChild(element)
   document.body.appendChild(wrapper)
 

@@ -16,7 +16,7 @@ import { expectRestartFits, expectRestartThemes, inspectRoot, observeRestartAtte
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { activeXterm } from './helpers/terminal'
+import { activeXterm, getTerminalInputLog } from './helpers/terminal'
 import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, openTerminalViaUI, queuePauseButton, sendMessage, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
@@ -107,13 +107,8 @@ async function openMobileTerminal(page: Page) {
   return { xterm, helper }
 }
 
-async function activeTerminalInputLog(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const read = (window as unknown as Record<string, unknown>).__getActiveTerminalInputLog
-    return typeof read === 'function'
-      ? (read as () => string)()
-      : ''
-  })
+async function expectTerminalInputDelta(page: Page, baseLog: string, expected: string): Promise<void> {
+  await expect.poll(async () => (await getTerminalInputLog(page)).slice(baseLog.length)).toBe(expected)
 }
 
 test.describe('mobile tab sheet (phone)', () => {
@@ -998,7 +993,7 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     await expect(keyBar).toBeVisible()
 
     // Send Esc, Tab, ^C, and one-shot Ctrl+l through the key bar without losing focus.
-    const baseLog = await activeTerminalInputLog(page)
+    const baseLog = await getTerminalInputLog(page)
     await page.getByTestId('terminal-key-esc').tap()
     await page.getByTestId('terminal-key-tab').tap()
     await page.getByTestId('terminal-key-ctrl-c').tap()
@@ -1008,7 +1003,7 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     await page.keyboard.type('l')
     await expect(ctrlBtn).toHaveAttribute('aria-pressed', 'false')
     await expect(helper).toBeFocused()
-    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('\x1B\t\x03\x0C')
+    await expectTerminalInputDelta(page, baseLog, '\x1B\t\x03\x0C')
 
     // Explicit Hide Keyboard dismisses focus and hides the key bar.
     await page.getByTestId('terminal-key-bar-hide').tap()
@@ -1104,10 +1099,10 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
 
     const tildeBtn = page.getByTestId('terminal-key-tilde')
     await expect(tildeBtn).toBeInViewport()
-    const baseLog = await activeTerminalInputLog(page)
+    const baseLog = await getTerminalInputLog(page)
     await tildeBtn.tap()
     await expect(helper).toBeFocused()
-    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('~')
+    await expectTerminalInputDelta(page, baseLog, '~')
   })
 
   test('keeps the terminal key bar hidden on a touch phone when no soft keyboard shrinks the viewport', async ({ page, authenticatedWorkspace }) => {
@@ -1121,10 +1116,10 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     const screen = xterm.locator('.xterm-screen')
     const screenBox = (await screen.boundingBox())!
     await touchTap(page, { x: screenBox.x + screenBox.width / 2, y: screenBox.y + screenBox.height / 2 })
-    const baseLog = await activeTerminalInputLog(page)
+    const baseLog = await getTerminalInputLog(page)
     await page.keyboard.type('a')
 
-    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('a')
+    await expectTerminalInputDelta(page, baseLog, 'a')
     await expect(helper).toBeFocused()
     await expect(keyBar).not.toBeVisible()
     await expect(bar).toBeVisible()
@@ -1145,10 +1140,10 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
     await expect(keyBar).toBeVisible()
 
-    const baseLog = await activeTerminalInputLog(page)
+    const baseLog = await getTerminalInputLog(page)
     await page.getByTestId('terminal-key-esc').tap()
     await expect(helper).toBeFocused()
-    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('\x1B')
+    await expectTerminalInputDelta(page, baseLog, '\x1B')
 
     await page.getByTestId('terminal-key-bar-hide').tap()
     await expect(helper).not.toBeFocused()
@@ -1285,10 +1280,10 @@ test.describe('tablet touch (desktop layout)', () => {
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
     await expect(keyBar).toBeVisible()
 
-    const baseLog = await activeTerminalInputLog(page)
+    const baseLog = await getTerminalInputLog(page)
     await page.getByTestId('terminal-key-esc').tap()
     await expect(helper).toBeFocused()
-    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('\x1B')
+    await expectTerminalInputDelta(page, baseLog, '\x1B')
 
     await page.setViewportSize(size)
   })

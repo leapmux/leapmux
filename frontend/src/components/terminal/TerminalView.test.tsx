@@ -20,6 +20,7 @@ import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { compositionPreview } from '~/test-support/compositionPreview'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
+import { createMockXtermDom } from '~/test-support/xtermDom'
 
 const mockCreateTerminalInstance = vi.fn()
 const mockCopyTextToClipboard = vi.fn(async () => true)
@@ -81,30 +82,12 @@ beforeAll(() => {
   stubMatchMedia()
 })
 
-/**
- * The DOM shape xterm builds inside `open()`, which the IME layer hooks:
- * `.xterm > .xterm-screen > .xterm-helpers > .xterm-helper-textarea`. The mock
- * terminal below has to provide it, because `attachTerminalIme` binds on
- * `terminal.element` and positions its preview against `terminal.textarea`.
- */
-function makeMockTerminalDom(): { element: HTMLElement, textarea: HTMLTextAreaElement } {
-  const element = document.createElement('div')
-  element.className = 'xterm'
-  const screen = document.createElement('div')
-  screen.className = 'xterm-screen'
-  const helpers = document.createElement('div')
-  helpers.className = 'xterm-helpers'
-  const textarea = document.createElement('textarea')
-  textarea.className = 'xterm-helper-textarea'
-  helpers.appendChild(textarea)
-  screen.appendChild(helpers)
-  element.appendChild(screen)
-  return { element, textarea }
-}
-
 function makeMockTerminalInstance(): TerminalInstance {
   let bellHandler: (() => void) | undefined
-  const { element, textarea } = makeMockTerminalDom()
+  // Provide xterm's `.xterm > .xterm-screen > .xterm-helpers > textarea` shape
+  // so `attachTerminalIme` binds on `terminal.element` and positions its preview
+  // against `terminal.textarea`.
+  const { element, textarea } = createMockXtermDom()
 
   const terminal = {
     // Undefined until open(), exactly as real xterm behaves — TerminalView

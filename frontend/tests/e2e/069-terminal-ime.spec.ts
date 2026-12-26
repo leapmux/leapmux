@@ -2,7 +2,7 @@ import type { CDPSession, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { composeText } from './helpers/ime'
-import { focusActiveTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { focusActiveTerminal, getTerminalInputLog, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { openTerminalViaUI } from './helpers/ui'
 
 /**
@@ -21,7 +21,7 @@ import { openTerminalViaUI } from './helpers/ui'
  */
 
 /**
- * The exact bytes the active terminal's input gate forwarded, in order.
+ * Assert the exact bytes the active terminal's input gate forwarded, in order.
  *
  * The terminal buffer cannot carry a doubling assertion: the buffer-text hook
  * joins rows with no separator, so the shell's own echo of `echo 안녕` next to
@@ -30,12 +30,8 @@ import { openTerminalViaUI } from './helpers/ui'
  * commits, programmatic writes) passes through it, so a doubled, lost, or
  * stray send is exact here whatever the shell redraws onto the screen.
  */
-async function getInputLog(page: Page): Promise<string> {
-  return page.evaluate(() => (window as any).__getActiveTerminalInputLog?.() ?? '')
-}
-
 async function expectInputLog(page: Page, expected: string): Promise<void> {
-  const log = await getInputLog(page)
+  const log = await getTerminalInputLog(page)
   expect(log, 'terminal input log').toBe(expected)
 }
 
@@ -168,7 +164,7 @@ test.describe('Terminal IME input', () => {
     await page.keyboard.type('printf \'\\033[>1u\'; printf \'KITTY_\'\'MODE_ACTIVE\\n\'', { delay: 30 })
     await page.keyboard.press('Enter')
     await waitForTerminalText(page, 'KITTY_MODE_ACTIVE')
-    const beforeModifiedInput = await getInputLog(page)
+    const beforeModifiedInput = await getTerminalInputLog(page)
 
     await page.keyboard.press('Shift+Enter')
     await expectInputLog(page, `${beforeModifiedInput}\x1B[13;2u`)
