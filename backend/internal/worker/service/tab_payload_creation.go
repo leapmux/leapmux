@@ -106,7 +106,7 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		return
 	}
 	if !callerReadsTabType(caller, kind) ||
-		kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+		tabcreation.IsArtifactViewerTabType(kind) && !canWriteArtifactViewer(caller) {
 		sendPermissionDenied(sender, "scope required for this tab kind")
 		return
 	}
@@ -230,9 +230,14 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
 func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload, stagedDoc *stagedBrowserDoc) error {
-	origin := proto.CloneOf(stored.GetArtifact())
+	// Authorize the source that the caller gave. The stored payload refers to the pin
+	// of the new tab instead, because the first source can close before the tab does.
+	origin, groupOrigin := proto.CloneOf(stored.GetArtifact()), proto.CloneOf(stored.GetArtifactGroup())
 	if viewer := stored.GetArtifact(); viewer != nil {
-		viewer.Source = &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: op.key().tabID}}
+		viewer.Source = artifactTabSource(op.key().tabID)
+	}
+	if viewer := stored.GetArtifactGroup(); viewer != nil {
+		viewer.Source = &leapmuxv1.ArtifactGroupSource{Reference: &leapmuxv1.ArtifactGroupSource_TabId{TabId: op.key().tabID}}
 	}
 	blob, err := proto.Marshal(stored)
 	if err != nil {
@@ -282,6 +287,11 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 				return err
 			}
 		}
+		if groupOrigin != nil {
+			if err := svc.authorizeArtifactGroupViewerCreation(ctx, q, op.caller, groupOrigin); err != nil {
+				return err
+			}
+		}
 		tabType := op.publication.GetTabType()
 		sqlWorkingDir := stored.WorkingDir
 		if !tabcreation.TabTypeParticipatesInGit(tabType) {
@@ -303,6 +313,11 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		if origin != nil {
 			return q.BindArtifactTab(ctx, db.BindArtifactTabParams{
 				UserID: op.key().owner, TabID: op.key().tabID, RevisionID: origin.GetRef().GetRevisionId(),
+			})
+		}
+		if groupOrigin != nil {
+			return q.BindArtifactGroupTab(ctx, db.BindArtifactGroupTabParams{
+				UserID: op.key().owner, TabID: op.key().tabID, GroupID: groupOrigin.GetRef().GetGroupId(),
 			})
 		}
 		if tabcreation.TabTypeParticipatesInGit(tabType) {

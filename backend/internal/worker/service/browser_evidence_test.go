@@ -292,13 +292,13 @@ func TestProvideBrowserFilesArtifactFiles(t *testing.T) {
 	seedUploadingAgent(t, svc, "arch-agent")
 	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = ?", "arch-agent")
 	require.NoError(t, err)
-	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET author_agent_id = ? WHERE id = ?", "arch-agent", a1.GetRevision().GetRef().GetArtifactId())
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET author_agent_id = ? WHERE id = ?", "arch-agent", a1.GetRevision().GetRef().GetRevisionId())
 	require.NoError(t, err)
 	w = callBrowser(t, d, direct, provideProc, &leapmuxv1.ProvideBrowserFilesRequest{
 		TabId: "b-art", ChooserId: "c1", ArtifactFiles: oneArt,
 	})
 	requireRejection(t, w, codes.PermissionDenied)
-	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET author_agent_id = '' WHERE id = ?", a1.GetRevision().GetRef().GetArtifactId())
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET author_agent_id = '' WHERE id = ?", a1.GetRevision().GetRef().GetRevisionId())
 	require.NoError(t, err)
 
 	// Negative: unsafe explicit file_name override -> InvalidArgument.

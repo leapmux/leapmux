@@ -5,7 +5,7 @@ import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ClosedTabReopener } from './useClosedTabReopen'
 import type { AutoWorkspaceCreationRequest, WorkspacePinIntent } from './useWorkspaceCreation'
-import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
+import type { AnyArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
@@ -16,7 +16,7 @@ import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/works
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
@@ -34,7 +34,7 @@ import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBrid
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
-import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
+import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuation, isArtifactGroupLink, isArtifactLinkHash, parseAnyArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -2404,25 +2404,29 @@ export const AppShell: Component = () => {
     const isCurrent = () => !controller.signal.aborted && !scope.signal.aborted
       && auth.workerTrustScope() === scope && hubUserId() === userId && location.hash === hash
       && artifactLinksReady()
-    const ownsDestination = (link: ArtifactLink) => isCurrent() && workspaceStore.state.error === null
+    const ownsDestination = (link: AnyArtifactLink) => isCurrent() && workspaceStore.state.error === null
       && sectionStore.state.error === null && workerSection.registry.error() === null
       && workspaceStore.state.workspaces.some(item => item.id === link.workspaceId && item.createdBy === userId)
       && workerSection.workers().some(item => item.id === link.workerId && item.registeredBy === userId)
-    const sourceTabFor = (link: ArtifactLink) => {
+    const sourceTabFor = (link: AnyArtifactLink) => {
       if (link.sourceKind !== 'tab')
         return undefined
-      const tab = tabView.getArtifactTab(link.sourceId)
+      const tab = isArtifactGroupLink(link)
+        ? tabView.getArtifactGroupTab(link.sourceId)
+        : tabView.getArtifactTab(link.sourceId)
       return tab?.workspaceId === link.workspaceId && tab.workerId === link.workerId
         ? tab
         : undefined
     }
     let authorizedSourceTabId: string | undefined
-    const existingViewerFor = (link: ArtifactLink) =>
-      tabOps.findArtifactTab(link.artifactId, link.workerId, link.workspaceId, undefined, link.revisionId)
+    const existingViewerFor = (link: AnyArtifactLink) =>
+      (isArtifactGroupLink(link)
+        ? tabOps.findArtifactGroupTab(link.groupId, link.workerId, link.workspaceId)
+        : tabOps.findArtifactTab(link.artifactId, link.workerId, link.workspaceId, undefined, link.revisionId))
       ?? (link.sourceId === authorizedSourceTabId
         ? sourceTabFor(link)
         : undefined)
-    const placementFor = (link: ArtifactLink) => {
+    const placementFor = (link: AnyArtifactLink) => {
       if (!ownsDestination(link))
         return undefined
       const existing = existingViewerFor(link)
@@ -2435,8 +2439,7 @@ export const AppShell: Component = () => {
         ? { tileId }
         : undefined
     }
-    const authorize = async (link: ArtifactLink) => {
-      const address = artifactLinkAddress(link)
+    const authorize = async (link: AnyArtifactLink) => {
       if (!untrack(() => ownsDestination(link)))
         return false
       // A tab-sourced link may reach an archived workspace before its private
@@ -2446,25 +2449,46 @@ export const AppShell: Component = () => {
         ? sourceTabFor(link)
         : undefined)
       if (source) {
-        const { payload, artifactDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
-        const pin = tabPayloadView(payload, artifactDetails)
-        if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId)
+        const { payload, artifactDetails, artifactGroupDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
+        const pin = tabPayloadView(payload, artifactDetails, artifactGroupDetails)
+        const matches = isArtifactGroupLink(link)
+          ? pin?.kind === 'artifactGroup' && pin.address.ref?.groupId === link.groupId
+          : pin?.kind === 'artifact' && pin.address.ref?.artifactId === link.artifactId
+        if (!pin || !matches)
           return false
         tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
         authorizedSourceTabId = source.id
       }
       if (!placementFor(link))
         return false
-      await workerArtifact.listArtifactRevisions(link.workerId, { address, limit: 1 }, { signal: controller.signal })
+      if (isArtifactGroupLink(link))
+        await workerArtifact.getArtifactGroupTree(link.workerId, { address: artifactGroupLinkAddress(link), maxDepth: 1 }, { signal: controller.signal })
+      else
+        await workerArtifact.listArtifactRevisions(link.workerId, { address: artifactLinkAddress(link), limit: 1 }, { signal: controller.signal })
       return isCurrent()
     }
-    const open = async (link: ArtifactLink) => {
-      const address = artifactLinkAddress(link)
+    const open = async (link: AnyArtifactLink) => {
       const destination = placementFor(link)
       if (!destination)
         return false
+      const tile = 'tileId' in destination
+        ? { tileId: destination.tileId }
+        : {}
+      if (isArtifactGroupLink(link)) {
+        if ('existing' in destination && destination.existing) {
+          revealTab(destination.existing)
+          return true
+        }
+        handleSelectWorkspace(link.workspaceId)
+        return tabOps.handleArtifactGroupOpen(artifactGroupLinkAddress(link), {
+          workerId: link.workerId,
+          workspaceId: link.workspaceId,
+          ...tile,
+        })
+      }
+      const address = artifactLinkAddress(link)
       if ('existing' in destination && destination.existing) {
-        if (destination.existing.artifactAddress?.ref?.revisionId === link.revisionId) {
+        if (destination.existing.type === TabType.ARTIFACT && destination.existing.artifactAddress?.ref?.revisionId === link.revisionId) {
           revealTab(destination.existing)
           return true
         }
@@ -2480,18 +2504,16 @@ export const AppShell: Component = () => {
       return tabOps.handleArtifactOpen(address, {
         workerId: link.workerId,
         workspaceId: link.workspaceId,
-        ...('tileId' in destination
-          ? { tileId: destination.tileId }
-          : {}),
+        ...tile,
       })
     }
 
     void (async () => {
       try {
-        let link: ArtifactLink | undefined
+        let link: AnyArtifactLink | undefined
         if (fromHash) {
           clearArtifactContinuation()
-          link = parseArtifactLinkHash(hash)
+          link = parseAnyArtifactLinkHash(hash)
           if (!link || !await authorize(link) || !await open(link))
             throw new Error('The artifact link is unavailable.')
         }
@@ -2501,7 +2523,7 @@ export const AppShell: Component = () => {
         if (!isCurrent() || !link)
           return
         setArtifactLinkFailure(false)
-        if (link.sourceKind === 'tab' && !hasLiveTabRecord(link.sourceId))
+        if (!isArtifactGroupLink(link) && link.sourceKind === 'tab' && !hasLiveTabRecord(link.sourceId))
           originalViewers.remember(link, userId)
         if (fromHash)
           navigate(location.pathname + location.search, { replace: true })
@@ -2615,9 +2637,28 @@ export const AppShell: Component = () => {
     if (!at.workspaceId || !at.workerId || !at.tileId || !isWorkspaceMutatableById(at.workspaceId))
       return
     openChildArtifactDialog.open({
+      kind: 'artifact',
       address,
       title,
       mode,
+      workspaceId: at.workspaceId,
+      workerId: at.workerId,
+      tileId: at.tileId,
+      focusedTabId: activeTab()?.id,
+    })
+  }
+
+  const chooseArtifactGroupParent = (
+    address: ArtifactGroupAddress,
+    at: { workerId: string, workspaceId: string, tileId: string },
+    title?: string,
+  ) => {
+    if (!at.workspaceId || !at.workerId || !at.tileId || !isWorkspaceMutatableById(at.workspaceId))
+      return
+    openChildArtifactDialog.open({
+      kind: 'artifactGroup',
+      address,
+      title,
       workspaceId: at.workspaceId,
       workerId: at.workerId,
       tileId: at.tileId,
@@ -3090,6 +3131,8 @@ export const AppShell: Component = () => {
     onOpenChatImage: tabOps.handleChatImageOpen,
     onOpenArtifact: tabOps.handleArtifactOpen,
     onOpenArtifactAsChild: chooseArtifactParent,
+    onOpenArtifactGroup: (address, at, initialSelection) => { void tabOps.handleArtifactGroupOpen(address, at, initialSelection) },
+    onOpenArtifactGroupAsChild: chooseArtifactGroupParent,
     onOpenBrowserTab: tabOps.handleBrowserOpen,
     originalViewerCloseFor: originalViewers.closeFor,
     onRevealArtifactOrigin: revealTab,
@@ -3251,6 +3294,28 @@ export const AppShell: Component = () => {
     if (!target)
       return
     chooseArtifactParent(address, target, title)
+  }
+
+  const handleSidebarOpenArtifactGroup = (workerId: string, address: ArtifactGroupAddress, title?: string) => {
+    const target = resolveSidebarArtifactTarget(workerId, false)
+    if (!target)
+      return
+    void tabOps.handleArtifactGroupOpen(address, {
+      workerId: target.workerId,
+      workspaceId: target.workspaceId,
+      ...(target.tileId
+        ? { tileId: target.tileId }
+        : {}),
+      ...(title
+        ? { title }
+        : {}),
+    })
+  }
+
+  const handleSidebarOpenArtifactGroupAsChild = (workerId: string, address: ArtifactGroupAddress, title?: string) => {
+    const target = resolveSidebarArtifactTarget(workerId, true)
+    if (target)
+      chooseArtifactGroupParent(address, target, title)
   }
 
   const handleSidebarOpenArtifactsLibrary = (workerId: string, workingDir: string) => {
@@ -3447,6 +3512,8 @@ export const AppShell: Component = () => {
     get workspaceArchived() { return isActiveWorkspaceArchived() },
     onOpenArtifact: handleSidebarOpenArtifact,
     onOpenArtifactAsChild: handleSidebarOpenArtifactAsChild,
+    onOpenArtifactGroup: handleSidebarOpenArtifactGroup,
+    onOpenArtifactGroupAsChild: handleSidebarOpenArtifactGroupAsChild,
     onOpenArtifactsLibrary: handleSidebarOpenArtifactsLibrary,
     onRevealArtifactOrigin: handleSidebarRevealArtifactOrigin,
   })

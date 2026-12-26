@@ -28,15 +28,16 @@ import (
 // type given" rather than as an error.
 func TestTabTypeName_AllValues(t *testing.T) {
 	cases := map[leapmuxv1.TabType]string{
-		leapmuxv1.TabType_TAB_TYPE_AGENT:       "agent",
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL:    "terminal",
-		leapmuxv1.TabType_TAB_TYPE_FILE:        "file",
-		leapmuxv1.TabType_TAB_TYPE_IMAGE:       "image",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT:    "artifact",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:   "artifacts",
-		leapmuxv1.TabType_TAB_TYPE_BROWSER:     "browser",
-		leapmuxv1.TabType_TAB_TYPE_USAGE:       "usage",
-		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED: "",
+		leapmuxv1.TabType_TAB_TYPE_AGENT:          "agent",
+		leapmuxv1.TabType_TAB_TYPE_TERMINAL:       "terminal",
+		leapmuxv1.TabType_TAB_TYPE_FILE:           "file",
+		leapmuxv1.TabType_TAB_TYPE_IMAGE:          "image",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT:       "artifact",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:      "artifacts",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP: "artifact-group",
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:        "browser",
+		leapmuxv1.TabType_TAB_TYPE_USAGE:          "usage",
+		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:    "",
 	}
 	for in, want := range cases {
 		assert.Equal(t, want, resolve.TabTypeWireName(in), "resolve.TabTypeWireName(%v)", in)

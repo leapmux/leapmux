@@ -101,6 +101,15 @@ function makeAllVariantItems(workspaceId: string): ClosedTabItem[] {
       tileId: 'tile-1',
     },
     {
+      kind: 'artifactGroup',
+      originalTabId: 'group-1',
+      label: 'Checkout',
+      workerId: 'w-1',
+      groupId: 'group-id',
+      parentTabId: 'p-1',
+      tileId: 'tile-1',
+    },
+    {
       kind: 'artifact',
       originalTabId: 'art-1',
       label: 'Plan',
@@ -134,7 +143,7 @@ describe('closedTabs.persistence', () => {
     await storage.resetBrowserStorageForTests()
   })
 
-  it('round-trips all nine ClosedTabItem variants across multiple workspaces', () => {
+  it('round-trips all ten ClosedTabItem variants across multiple workspaces', () => {
     const store = createClosedTabStore()
     const ws1Items = makeAllVariantItems('ws-1')
     store.push({
@@ -168,7 +177,7 @@ describe('closedTabs.persistence', () => {
 
     expect(Object.keys(restored).sort()).toEqual(['ws-1', 'ws-2'])
     expect(restored['ws-1']).toHaveLength(1)
-    expect(restored['ws-1']![0]!.items).toHaveLength(9)
+    expect(restored['ws-1']![0]!.items).toHaveLength(10)
     const restoredDraft = restored['ws-1']![0]!.items[0]!
     expect(restoredDraft.kind).toBe('draft')
     if (restoredDraft.kind === 'draft')

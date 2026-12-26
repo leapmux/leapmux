@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { KEY_ARTIFACT_CONTINUATION, sessionStorageClearForTests, sessionStorageHas } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
-import { artifactLinkAddress, artifactLinkHash, clearArtifactContinuation, parseArtifactLinkHash, saveArtifactContinuation, takeArtifactContinuation } from './artifactLinks'
+import { artifactAddressLink, artifactGroupLinkAddress, artifactGroupLinkHash, artifactLinkAddress, artifactLinkHash, clearArtifactContinuation, isArtifactLinkHash, parseAnyArtifactLinkHash, parseArtifactGroupLinkHash, parseArtifactLinkHash, saveArtifactContinuation, takeArtifactContinuation } from './artifactLinks'
 
 const link = {
   workspaceId: 'workspace-a',
@@ -15,8 +15,8 @@ const link = {
 const origin = 'https://hub.example'
 const allow = async () => true
 
-function rawHash(json: string): string {
-  return `#artifact=${arrayBufferToBase64(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')}`
+function rawHash(json: string, prefix = '#artifact='): string {
+  return `${prefix}${arrayBufferToBase64(json).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')}`
 }
 
 afterEach(() => {
@@ -52,6 +52,74 @@ describe('artifactLinkHash', () => {
     expect(parseArtifactLinkHash(rawHash('[1,"ws","w","a","r","tab","agent:2"]'))).toBeUndefined()
     expect(parseArtifactLinkHash(rawHash('[1,"ws","w","a","r","file","f"]'))).toBeUndefined()
     expect(parseArtifactLinkHash(rawHash('[1,"ws","w","a","r","message","m","injected"]'))).toBeUndefined()
+  })
+})
+
+describe('artifactAddressLink', () => {
+  it.each([
+    ['library', { case: 'library', value: true }],
+    ['message', { case: 'messageId', value: 'agent:7' }],
+    ['tab', { case: 'tabId', value: 'tab-1' }],
+    ['groupTab', { case: 'groupTabId', value: 'tab-1' }],
+    ['groupMessage', { case: 'groupMessageId', value: 'agent:7' }],
+  ] as const)('round-trips an address with the source %s', (sourceKind, reference) => {
+    const made = artifactAddressLink('ws', 'w', artifactLinkAddress({
+      workspaceId: 'ws',
+      workerId: 'w',
+      artifactId: 'a',
+      revisionId: 'r',
+      ...(sourceKind === 'library'
+        ? { sourceKind, sourceId: '' }
+        : { sourceKind, sourceId: String(reference.value) }),
+    }))
+    expect(made?.sourceKind).toBe(sourceKind)
+    const parsed = parseArtifactLinkHash(artifactLinkHash(made!))
+    expect(parsed).toEqual(made)
+    expect(artifactLinkAddress(parsed!).source?.reference).toEqual(reference)
+  })
+})
+
+describe('artifactGroupLinkHash', () => {
+  const groupLinks = [
+    { workspaceId: 'ws', workerId: 'w', groupId: 'g', sourceKind: 'library', sourceId: '' },
+    { workspaceId: 'ws', workerId: 'w', groupId: 'g', sourceKind: 'message', sourceId: 'agent:7' },
+    { workspaceId: 'ws', workerId: 'w', groupId: 'g', sourceKind: 'tab', sourceId: 'tab-1' },
+  ] as const
+
+  it.each(groupLinks)('round-trips a group with the source $sourceKind', (groupLink) => {
+    const hash = artifactGroupLinkHash(groupLink)
+    expect(hash).toMatch(/^#artifact-group=[\w-]+$/u)
+    expect(isArtifactLinkHash(hash)).toBe(true)
+    expect(parseArtifactGroupLinkHash(hash)).toEqual(groupLink)
+    expect(parseAnyArtifactLinkHash(hash)).toEqual(groupLink)
+    expect(artifactGroupLinkAddress(groupLink)).toMatchObject({ ref: { groupId: 'g' } })
+  })
+
+  it('keeps the two link formats apart', () => {
+    expect(parseArtifactLinkHash(artifactGroupLinkHash(groupLinks[0]))).toBeUndefined()
+    expect(parseArtifactGroupLinkHash(artifactLinkHash(link))).toBeUndefined()
+    expect(parseAnyArtifactLinkHash(artifactLinkHash(link))).toEqual(link)
+  })
+
+  it.each([
+    '[1,"ws","w","g","library","unexpected"]',
+    '[1,"ws","w","g","tab","agent:2"]',
+    '[1,"ws","w","g","groupTab","t"]',
+    '[1,"ws","w","../g","library",""]',
+    '[2,"ws","w","g","library",""]',
+    '[1,"ws","w","g","library"]',
+    '[1,"ws","w","a","r","library",""]',
+    '{}',
+  ])('refuses the fields %s', (json) => {
+    expect(parseArtifactGroupLinkHash(rawHash(json, '#artifact-group='))).toBeUndefined()
+  })
+
+  it('survives a sign-in as an artifact link does', async () => {
+    saveArtifactContinuation(artifactGroupLinkHash(groupLinks[1]), origin)
+    const open = vi.fn(allow)
+    await expect(takeArtifactContinuation(origin, allow, open)).resolves.toEqual(groupLinks[1])
+    expect(open).toHaveBeenCalledExactlyOnceWith(groupLinks[1])
+    expect(sessionStorageHas(KEY_ARTIFACT_CONTINUATION)).toBe(false)
   })
 })
 

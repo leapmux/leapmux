@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -11,6 +13,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -251,4 +254,58 @@ func TestUpdateArtifactTabRevisionValidationAndGuards(t *testing.T) {
 		Address: testArtifactAddress(&famA2),
 	}, nil)
 	requireRejection(t, w, codes.PermissionDenied)
+}
+
+func TestUpdateArtifactTabRevisionAcquiresTabPayloadPublishLock(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	owner := artifactTestCaller(t, svc)
+	publish := func(requestID string, base *leapmuxv1.ArtifactAddress) *leapmuxv1.ArtifactRevisionView {
+		var view leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, dispatcher, publisher, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+			&leapmuxv1.PublishArtifactRequest{
+				RequestId: requestID, Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+				Title: requestID, Base: base, Source: []byte(requestID),
+			}, &view)
+		return &view
+	}
+	v1 := publish("rev-1", nil)
+	v2 := publish("rev-2", testArtifactAddress(v1))
+	const tabID = "locked-viewer"
+	pinArtifactForTest(t, svc, dispatcher, owner, tabID, testArtifactAddress(v1))
+
+	events := make(chan *leapmuxv1.TabPayloadRegistered, 8)
+	subCtx, cancelSub := context.WithCancel(t.Context())
+	done := subscribeReady(t, subCtx, svc.PrivateEvents, owner.UserID.String(), PrivateSubscribeOptions{}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+		if registered := evt.GetStateUpdate().GetTabPayloadRegistered(); registered != nil {
+			events <- registered
+		}
+		return nil
+	})
+	t.Cleanup(func() { cancelSub(); <-done })
+
+	unlock := sync.OnceFunc(svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, tabID))
+	defer unlock()
+	result := make(chan error, 1)
+	go func() {
+		_, err := svc.updateArtifactTabRevision(t.Context(), owner, &leapmuxv1.UpdateArtifactTabRevisionRequest{
+			TabId: tabID, Address: testArtifactAddress(v2),
+		}, nil)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		t.Fatalf("the update finished while another publisher held the lock: %v", err)
+	case <-events:
+		t.Fatal("the update published while another publisher held the lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	stored, err := svc.TabPayloads.Get(t.Context(), owner.UserID.String(), tabID)
+	require.NoError(t, err)
+	assert.Equal(t, v1.GetRevision().GetRef().GetRevisionId(), stored.GetArtifact().GetRef().GetRevisionId(),
+		"the row must not change before the publish lock is free")
+	unlock()
+	require.NoError(t, testutil.Receive(t, result, "the update after the lock is free"))
+	registered := testutil.Receive(t, events, "the event of the update")
+	assert.Equal(t, v2.GetRevision().GetRef().GetRevisionId(), registered.GetPayload().GetArtifact().GetRef().GetRevisionId())
 }

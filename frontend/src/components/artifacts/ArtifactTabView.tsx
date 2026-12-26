@@ -1,20 +1,26 @@
 import type { LucideIcon } from 'lucide-solid'
+import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
+import type { RevealMessage } from './createBackToMessage'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { Code, ConnectError } from '@connectrpc/connect'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Copy from 'lucide-solid/icons/copy'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import ExternalLink from 'lucide-solid/icons/external-link'
 import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkWorkingDir } from '~/components/chat/markdownLocalLinks'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -39,7 +45,7 @@ import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArti
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { previewRegion } from './artifactHtmlPreview.css'
-import { copyArtifactRevisionLink } from './artifactLinks'
+import { artifactAddressLink, copyArtifactRevisionLink } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { artifactCompareCandidates, ArtifactRasterCompare } from './ArtifactRasterCompare'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
@@ -58,9 +64,11 @@ import {
   artifactReaderStage,
   artifactScroll,
   artifactSource,
+  artifactStepping,
 } from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
 import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
+import { createBackToMessage } from './createBackToMessage'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
 
@@ -68,9 +76,30 @@ export interface ArtifactRevisionMeta {
   title: string
   originAgentId: string
   ordinal: bigint
+  /** The directory that the version came from, or an empty string. */
+  workingDir: string
 }
 
-interface ArtifactTabViewProps {
+/** The actions of an artifact viewer that need its surroundings. Each one is absent where they do not support it. */
+export interface ArtifactViewerHandlers {
+  selectionDestination?: ((agentId?: string) => SelectionDestination | undefined) | undefined
+  backToMessage?: RevealMessage | undefined
+  onOpenProvenanceInBrowser?: ((provenance: ArtifactBrowserProvenance) => void) | undefined
+  onOpenInOfflineBrowserTab?: ((info: { address: ArtifactAddress, title: string }) => void) | undefined
+}
+
+/** The place of an artifact in the list that the user steps through. */
+export interface ArtifactStepping {
+  /** The zero-based place in the list. */
+  index: number
+  total: number
+  hasPrev: boolean
+  hasNext: boolean
+  onPrev: () => void
+  onNext: () => void
+}
+
+interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   workerId: string
   workspaceId: string
   workspaceArchived?: boolean | undefined
@@ -80,11 +109,16 @@ interface ArtifactTabViewProps {
   onViewModeChange?: (mode: ArtifactViewMode) => void
   onRevision: (address: ArtifactAddress) => void
   onRevisionMeta?: (meta: ArtifactRevisionMeta) => void
-  selectionDestination?: (agentId?: string) => SelectionDestination | undefined
   closeOriginalViewer?: (() => Promise<boolean>) | undefined
-  backToMessage?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal: AbortSignal) => Promise<boolean>) | undefined
-  onOpenProvenanceInBrowser?: ((provenance: ArtifactBrowserProvenance) => void) | undefined
-  onOpenInOfflineBrowserTab?: ((info?: { address: ArtifactAddress, title: string }) => void) | undefined
+  /**
+   * The path of the artifact in the group tab that holds this viewer. It takes the place
+   * of the title, so that the two share one header. A mobile layout has no room for it,
+   * and there the group tab shows the path itself.
+   */
+  embeddedBreadcrumb?: (() => JSX.Element) | undefined
+  embeddedStepping?: ArtifactStepping | undefined
+  /** Open the artifact in a tab of its own. */
+  onOpenStandaloneTab?: ((address: ArtifactAddress, title: string) => void) | undefined
 }
 
 export function ArtifactTabView(props: ArtifactTabViewProps) {
@@ -111,6 +145,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const [choosingRevision, setChoosingRevision] = createSignal(false)
   const [promoted, setPromoted] = createSignal<ArtifactAddress>()
   const compact = useIsMobileLayout()
+  const embedded = () => props.embeddedBreadcrumb !== undefined
   const currentKnown = () => {
     const entry = known()
     if (!entry)
@@ -160,6 +195,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         title: loaded.revision.title,
         originAgentId: loaded.origin?.agentId ?? '',
         ordinal: loaded.revision.ordinal,
+        workingDir: loaded.revision.workingDir,
       })
     },
     {
@@ -344,35 +380,18 @@ function ArtifactReader(props: ArtifactTabViewProps) {
 
   async function copyLink() {
     const targetOrigin = linkOrigin()
-    const ref = props.address.ref
-    const source = props.address.source?.reference
-    if (!targetOrigin || !ref || source?.case === undefined)
+    const link = artifactAddressLink(props.workspaceId, props.workerId, props.address)
+    if (!targetOrigin || !link)
       return
-    const copied = await copyArtifactRevisionLink(
-      source.case === 'library'
-        ? {
-            workspaceId: props.workspaceId,
-            workerId: props.workerId,
-            artifactId: ref.artifactId,
-            revisionId: ref.revisionId,
-            sourceKind: 'library',
-            sourceId: '',
-          }
-        : {
-            workspaceId: props.workspaceId,
-            workerId: props.workerId,
-            artifactId: ref.artifactId,
-            revisionId: ref.revisionId,
-            sourceKind: source.case === 'messageId'
-              ? 'message'
-              : 'tab',
-            sourceId: source.value,
-          },
-      targetOrigin,
-      { toast: false },
-    )
+    const copied = await copyArtifactRevisionLink(link, targetOrigin, { toast: false })
     setNotice(copied ? 'Version link copied.' : 'Could not copy the version link.')
   }
+
+  // The relative links of a version belong to the checkout that it came from.
+  const documentLocalLinks = withMarkdownLocalLinkWorkingDir(
+    useMarkdownLocalLinks(),
+    () => displayedBody()?.revision.workingDir ?? '',
+  )
 
   const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
 
@@ -426,41 +445,13 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     setNotice('')
   })
 
-  let sourceSeek: AbortController | undefined
-  createEffect(() => {
-    if (props.visible && props.address)
-      onCleanup(() => sourceSeek?.abort())
+  const backToMessage = createBackToMessage({
+    workerId: () => props.workerId,
+    origin,
+    reveal: () => props.backToMessage,
+    subject: () => props.visible && props.address,
+    onUnavailable: () => setNotice('The source message is unavailable. The saved version is still here.'),
   })
-
-  async function backToMessage() {
-    const back = props.backToMessage
-    if (!back)
-      return
-    sourceSeek?.abort()
-    const controller = new AbortController()
-    sourceSeek = controller
-    const destination = origin()
-    try {
-      if (destination?.agentId && await back(
-        props.workerId,
-        destination.agentId,
-        destination.messageSeq,
-        destination.messageId,
-        controller.signal,
-      )) {
-        return
-      }
-    }
-    catch {
-      // A failed history request leaves the viewer selected.
-    }
-    finally {
-      if (sourceSeek === controller)
-        sourceSeek = undefined
-    }
-    if (!controller.signal.aborted)
-      setNotice('The source message is unavailable. The saved version is still here.')
-  }
 
   async function closeOriginalViewer() {
     const close = props.closeOriginalViewer
@@ -492,7 +483,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   let moreTrigger: HTMLButtonElement | undefined
   const closePicker = () => {
     setChoosingRevision(false)
-    const trigger = compact()
+    const trigger = compact() || embedded()
       ? moreTrigger
       : pickerTrigger
     trigger?.focus()
@@ -526,12 +517,22 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     icon: LucideIcon
     testId?: string
     visible: () => boolean
+    /** Stays in the header of an embedded viewer, which has less room and puts the other actions into the menu. */
+    primary?: boolean
     disabled?: () => boolean
     ref?: (el: HTMLButtonElement) => void
     onClick: () => void
   }
 
   const readerActions: readonly ReaderAction[] = [
+    {
+      key: 'open-tab',
+      label: () => 'Open in Tab',
+      icon: ExternalLink,
+      visible: () => Boolean(props.onOpenStandaloneTab),
+      primary: true,
+      onClick: () => props.onOpenStandaloneTab?.(props.address, revision()?.title ?? ''),
+    },
     {
       key: 'open-offline-browser',
       label: () => 'Open in Offline Browser Tab',
@@ -580,13 +581,23 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       label: () => downloadLabel(),
       icon: Download,
       visible: () => true,
+      primary: true,
       disabled: () => !loadedRevision() || saving(),
       onClick: () => void download(),
     },
   ]
 
-  const renderReaderActions = (inMenu: boolean) => (
-    <For each={readerActions}>
+  const headerActions = () => {
+    if (compact())
+      return []
+    return embedded()
+      ? readerActions.filter(action => action.primary)
+      : readerActions
+  }
+  const menuActions = () => readerActions.filter(action => !headerActions().includes(action))
+
+  const renderReaderActions = (actions: readonly ReaderAction[], inMenu: boolean) => (
+    <For each={actions}>
       {action => (
         <Show when={action.visible()}>
           {inMenu
@@ -618,6 +629,23 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       )}
     </For>
   )
+  const versionMenu = () => (
+    <Show when={revision()}>
+      {metadata => (
+        <ArtifactVersionMenu
+          versions={revisions.versions()}
+          current={metadata().ordinal}
+          currentTitle={metadata().title}
+          earlier={revisions.earlier()}
+          loading={revisions.loading()}
+          failed={revisions.failed()}
+          onOpen={props.onRevision}
+          onLoadMore={revisions.loadMore}
+          onRetry={revisions.retry}
+        />
+      )}
+    </Show>
+  )
   return (
     <SelectionQuotePopover
       class={artifactReader}
@@ -639,26 +667,28 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       >
         <header class={artifactReaderHeader} data-testid="artifact-tab-header">
           <div class={artifactHeaderLeading}>
-            <h2 class={artifactHeaderTitle}>
-              <ClippedText text={title()} focusWhenClipped />
-            </h2>
-            <Show when={revision()}>
-              {metadata => (
-                <ArtifactVersionMenu
-                  versions={revisions.versions()}
-                  current={metadata().ordinal}
-                  currentTitle={metadata().title}
-                  earlier={revisions.earlier()}
-                  loading={revisions.loading()}
-                  failed={revisions.failed()}
-                  onOpen={props.onRevision}
-                  onLoadMore={revisions.loadMore}
-                  onRetry={revisions.retry}
-                />
-              )}
-            </Show>
+            <Switch fallback={versionMenu()}>
+              <Match when={!embedded()}>
+                <h2 class={artifactHeaderTitle}>
+                  <ClippedText text={title()} focusWhenClipped />
+                </h2>
+                {versionMenu()}
+              </Match>
+              <Match when={!compact()}>{props.embeddedBreadcrumb?.()}</Match>
+            </Switch>
           </div>
           <div class={artifactHeaderControls}>
+            <Show when={embedded() && !compact()}>
+              <Show when={props.embeddedStepping}>
+                {stepping => (
+                  <>
+                    <ArtifactSteppingControls stepping={stepping()} />
+                    <span class={artifactHeaderDivider} aria-hidden="true" />
+                  </>
+                )}
+              </Show>
+              {versionMenu()}
+            </Show>
             <Show when={hasViewToggle()}>
               <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
             </Show>
@@ -701,7 +731,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                 onClick={() => void backToMessage()}
               />
             </Show>
-            <Show when={compact()} fallback={renderReaderActions(false)}>
+            {renderReaderActions(headerActions(), false)}
+            <Show when={menuActions().some(action => action.visible())}>
               <DropdownMenu trigger={trigger => (
                 <IconButton
                   {...trigger}
@@ -715,7 +746,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                 />
               )}
               >
-                {renderReaderActions(true)}
+                {renderReaderActions(menuActions(), true)}
               </DropdownMenu>
             </Show>
           </div>
@@ -768,19 +799,21 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               <Match when={displayedBody()}>
                 {(loaded) => {
                   const renderDocument = () => (
-                    <ArtifactDocument
-                      body={loaded()}
-                      document={document()}
-                      workerId={props.workerId}
-                      visible={scrollVisible()}
-                      dataOnly={view() === 'data'}
-                      readiness={contentReadiness}
-                      onStaticMount={setStaticRegion}
-                      onFragmentNavigation={position.cancelRestore}
-                      onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
-                        ? openInOfflineBrowserTab
-                        : undefined}
-                    />
+                    <MarkdownLocalLinkProvider value={documentLocalLinks}>
+                      <ArtifactDocument
+                        body={loaded()}
+                        document={document()}
+                        workerId={props.workerId}
+                        visible={scrollVisible()}
+                        dataOnly={view() === 'data'}
+                        readiness={contentReadiness}
+                        onStaticMount={setStaticRegion}
+                        onFragmentNavigation={position.cancelRestore}
+                        onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
+                          ? openInOfflineBrowserTab
+                          : undefined}
+                      />
+                    </MarkdownLocalLinkProvider>
                   )
                   return (
                     <Switch
@@ -829,6 +862,33 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         </div>
       </section>
     </SelectionQuotePopover>
+  )
+}
+
+/** The buttons that step through the artifacts of a group, with the place between them. */
+export function ArtifactSteppingControls(props: { stepping: ArtifactStepping }) {
+  return (
+    <span class={artifactStepping}>
+      <IconButton
+        icon={ChevronLeft}
+        size="lg"
+        title="Previous Item"
+        state={props.stepping.hasPrev
+          ? IconButtonState.Enabled
+          : IconButtonState.Disabled}
+        onClick={() => props.stepping.onPrev()}
+      />
+      <span>{`${props.stepping.index + 1} / ${props.stepping.total}`}</span>
+      <IconButton
+        icon={ChevronRight}
+        size="lg"
+        title="Next Item"
+        state={props.stepping.hasNext
+          ? IconButtonState.Enabled
+          : IconButtonState.Disabled}
+        onClick={() => props.stepping.onNext()}
+      />
+    </span>
   )
 }
 

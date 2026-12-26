@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -83,6 +85,58 @@ type preparedArtifactPublication struct {
 	callerScope string
 	provenance  *leapmuxv1.ArtifactProvenance
 	write       messageWrite
+	fork        bool
+	// parentGroupID and groupRelativePath place a new artifact into a group. Both
+	// stay empty for a standalone artifact and for a revision in place.
+	parentGroupID     string
+	groupRelativePath string
+	suppressCard      bool
+}
+
+// publishedArtifact is the result of one publication. rootGroupID specifies the
+// tree that holds the artifact and is empty for a standalone artifact. committed
+// is false when the request repeats an earlier one.
+type publishedArtifact struct {
+	view        *leapmuxv1.ArtifactRevisionView
+	rootGroupID string
+	committed   bool
+}
+
+// shouldForkRevision decides between a new family and the next revision of the
+// family of base. The prepared chat card and the committed rows both ask it, so
+// that they always specify the same artifact.
+func shouldForkRevision(base *leapmuxv1.ArtifactAddress, fork bool) bool {
+	return base == nil || fork
+}
+
+// validatePublicationPlacement refuses contradictory options before the Worker
+// reads a source or drives a browser.
+func validatePublicationPlacement(req *leapmuxv1.PublishArtifactRequest) error {
+	switch {
+	case req.GetFork() && req.GetBase() == nil:
+		return artifactInvalid("a fork requires a base artifact revision")
+	case req.GetParentGroupId() != "" && !shouldForkRevision(req.GetBase(), req.GetFork()):
+		return artifactInvalid("a revision in place stays in its group; fork the artifact to publish it into another group")
+	case req.GetGroupRelativePath() != "" && req.GetParentGroupId() == "":
+		return artifactInvalid("a group path requires a parent artifact group")
+	case req.GetGroupRelativePath() != "":
+		return artifact.ValidateGroupSegment(req.GetGroupRelativePath())
+	default:
+		return nil
+	}
+}
+
+// writePublicationPlacementDigest covers the options that decide where a
+// publication goes, for a plain source and for a browser capture.
+func writePublicationPlacementDigest(h hash.Hash, req *leapmuxv1.PublishArtifactRequest) {
+	for _, part := range [][]byte{
+		strconv.AppendBool(nil, req.GetFork()),
+		[]byte(req.GetParentGroupId()),
+		[]byte(req.GetGroupRelativePath()),
+		strconv.AppendBool(nil, req.GetSuppressCard()),
+	} {
+		writeArtifactDigestPart(h, part)
+	}
 }
 
 func artifactPublicationDigest(
@@ -96,6 +150,7 @@ func artifactPublicationDigest(
 		return nil, err
 	}
 	h := sha256.New()
+	writePublicationPlacementDigest(h, req)
 	for _, part := range [][]byte{
 		binary.BigEndian.AppendUint32(nil, uint32(kind)), []byte(req.GetMediaType()),
 		[]byte(fileName), []byte(req.GetTitle()), []byte(req.GetSummary()),
@@ -183,13 +238,12 @@ type artifactPublicationPrincipal struct {
 	preflight     func(caller channel.Caller) error
 	readyForWrite func() error
 	prepare       func(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, in artifactPublicationInput) (preparedArtifactPublication, error)
-	commit        func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, bool, error)
-	afterCommit   func(caller channel.Caller, result *leapmuxv1.ArtifactRevisionView)
+	commit        func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (publishedArtifact, error)
+	afterCommit   func(caller channel.Caller)
 }
 
 type artifactPersistMode struct {
 	launch            artifactLaunch
-	direct            bool
 	authorAgentID     string
 	authorTerminalID  string
 	retainedInLibrary int64
@@ -202,6 +256,9 @@ func (svc *Service) publishArtifactRevision(ctx context.Context, caller channel.
 	}
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) {
 		return nil, errArtifactAccess
+	}
+	if err := validatePublicationPlacement(req); err != nil {
+		return nil, err
 	}
 	if isDirectArtifactCaller(caller) {
 		return svc.runArtifactPublication(ctx, caller, req, svc.directArtifactPrincipal())
@@ -231,7 +288,7 @@ func (svc *Service) runArtifactPublication(
 			return nil, err
 		}
 	}
-	receipt, err := loadArtifactPublication(ctx, svc.Queries, caller.UserID, in.callerScope, req.GetRequestId(), in.digest)
+	receipt, err := loadArtifactPublication(ctx, svc.Queries, caller.UserID, isDirectArtifactCaller(caller), in.callerScope, req.GetRequestId(), in.digest)
 	if err != nil || receipt != nil {
 		return receipt, err
 	}
@@ -250,29 +307,17 @@ func (svc *Service) runArtifactPublication(
 	if err != nil {
 		return nil, err
 	}
-	result, committed, err := principal.commit(ctx, caller, prepared)
-	if committed {
-		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, result.GetRevision().GetRef().GetArtifactId())
+	result, err := principal.commit(ctx, caller, prepared)
+	if result.committed {
+		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, result.rootGroupID, result.view.GetRevision().GetRef().GetArtifactId())
 		if principal.afterCommit != nil {
-			principal.afterCommit(caller, result)
+			principal.afterCommit(caller)
 		}
 	}
-	return result, err
+	return result.view, err
 }
 
-func (svc *Service) canonicalizePublicationPaths(rawSourcePath, rawWorkingDir string) (string, string, error) {
-	canonicalSourcePath, err := svc.canonicalizeOptionalArtifactPath(rawSourcePath)
-	if err != nil {
-		return "", "", err
-	}
-	canonicalWorkingDir, err := svc.canonicalizeOptionalArtifactPath(rawWorkingDir)
-	if err != nil {
-		return "", "", err
-	}
-	return canonicalSourcePath, canonicalWorkingDir, nil
-}
-
-func (svc *Service) readInlinePublicationInput(caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, callerScope string) (artifactPublicationInput, error) {
+func (svc *Service) readInlinePublicationInput(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, callerScope string) (artifactPublicationInput, error) {
 	if req.GetBrowserCapture() != nil {
 		return svc.readBrowserCapturePublicationInput(caller, req, callerScope)
 	}
@@ -283,31 +328,11 @@ func (svc *Service) readInlinePublicationInput(caller channel.Caller, req *leapm
 	if len(req.GetSource()) == 0 || len(req.GetSource()) > contracts.MaxArtifactSourceBytes {
 		return artifactPublicationInput{}, artifactInvalid("publication requires a request ID of at most 80 characters and source within the artifact size limit")
 	}
-	canonicalSourcePath, canonicalWorkingDir, err := svc.canonicalizePublicationPaths(req.GetSourcePath(), req.GetWorkingDir())
+	canonicalSourcePath, err := svc.canonicalizeOptionalArtifactPath(req.GetSourcePath())
 	if err != nil {
 		return artifactPublicationInput{}, err
 	}
-	provenance, err := svc.parseOptionalBrowserProvenance(caller, req)
-	if err != nil {
-		return artifactPublicationInput{}, err
-	}
-	digest, err := artifactPublicationDigest(req, req.GetKind(), req.GetFileName(), canonicalSourcePath, canonicalWorkingDir, req.GetSource())
-	if err != nil {
-		return artifactPublicationInput{}, err
-	}
-	return artifactPublicationInput{
-		source:              req.GetSource(),
-		kind:                req.GetKind(),
-		mediaType:           req.GetMediaType(),
-		fileName:            req.GetFileName(),
-		title:               req.GetTitle(),
-		summary:             req.GetSummary(),
-		canonicalSourcePath: canonicalSourcePath,
-		canonicalWorkingDir: canonicalWorkingDir,
-		callerScope:         callerScope,
-		digest:              digest,
-		provenance:          provenance,
-	}, nil
+	return svc.buildPublicationInput(ctx, caller, req, callerScope, req.GetSource(), canonicalSourcePath)
 }
 
 func (svc *Service) readDirectPublicationInput(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (artifactPublicationInput, error) {
@@ -320,8 +345,6 @@ func (svc *Service) readDirectPublicationInput(ctx context.Context, caller chann
 	}
 	source := req.GetSource()
 	canonicalSourcePath := ""
-	fileName := req.GetFileName()
-	kind := req.GetKind()
 	var err error
 	if len(source) == 0 && req.GetSourcePath() != "" {
 		// Enforce SCOPE_FILE_READ before any path validation or disk touch.
@@ -341,6 +364,22 @@ func (svc *Service) readDirectPublicationInput(ctx context.Context, caller chann
 			return artifactPublicationInput{}, err
 		}
 	}
+	return svc.buildPublicationInput(ctx, caller, req, callerScope, source, canonicalSourcePath)
+}
+
+// buildPublicationInput resolves the omitted kind and file name before it
+// computes the digest, for every class of caller. A retry then replays when it
+// omits a value that the first request stated, and also in the other direction.
+func (svc *Service) buildPublicationInput(
+	ctx context.Context,
+	caller channel.Caller,
+	req *leapmuxv1.PublishArtifactRequest,
+	callerScope string,
+	source []byte,
+	canonicalSourcePath string,
+) (artifactPublicationInput, error) {
+	fileName := req.GetFileName()
+	kind := req.GetKind()
 	if fileName == "" && canonicalSourcePath != "" {
 		fileName = filepath.Base(canonicalSourcePath)
 	}
@@ -348,7 +387,7 @@ func (svc *Service) readDirectPublicationInput(ctx context.Context, caller chann
 	if err != nil {
 		return artifactPublicationInput{}, err
 	}
-	provenance, err := svc.parseOptionalBrowserProvenance(caller, req)
+	provenance, err := svc.parseOptionalBrowserProvenance(caller, req.GetBrowserProvenance())
 	if err != nil {
 		return artifactPublicationInput{}, err
 	}
@@ -387,8 +426,7 @@ func (svc *Service) readDirectPublicationInput(ctx context.Context, caller chann
 	}, nil
 }
 
-func (svc *Service) parseOptionalBrowserProvenance(caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (*leapmuxv1.ArtifactProvenance, error) {
-	prov := req.GetBrowserProvenance()
+func (svc *Service) parseOptionalBrowserProvenance(caller channel.Caller, prov *leapmuxv1.ArtifactBrowserProvenance) (*leapmuxv1.ArtifactProvenance, error) {
 	if prov == nil {
 		return nil, nil
 	}
@@ -537,6 +575,7 @@ func artifactBrowserCaptureDigest(req *leapmuxv1.PublishArtifactRequest, canonic
 		return nil, err
 	}
 	h := sha256.New()
+	writePublicationPlacementDigest(h, req)
 	for _, part := range [][]byte{
 		[]byte("browser_capture:v1"),
 		binary.BigEndian.AppendUint32(nil, uint32(req.GetKind())),
@@ -995,21 +1034,12 @@ func (svc *Service) validateBaseHead(
 	return row, nil
 }
 
-func (svc *Service) loadVerifiedBaseHeadForCommit(
-	ctx context.Context,
-	q *db.Queries,
-	caller channel.Caller,
-	launch artifactLaunch,
-	prepared preparedArtifactPublication,
-) (db.GetArtifactRevisionMetadataRow, error) {
-	return svc.validateBaseHead(ctx, q, caller, prepared.kind, prepared.base, launch)
-}
-
 func writeArtifactSnapshotAndRevision(
 	ctx context.Context,
 	q *db.Queries,
 	prepared preparedArtifactPublication,
 	artifactID string,
+	mode artifactPersistMode,
 	now sqltime.SQLiteTime,
 ) (db.ArtifactRevision, error) {
 	snapshotID := id.Generate()
@@ -1036,7 +1066,9 @@ func writeArtifactSnapshotAndRevision(
 	}
 	return q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
 		ID: prepared.envelope.RevisionID, ArtifactID: artifactID, SnapshotID: snapshotID,
-		Title: prepared.envelope.Title, Summary: prepared.envelope.Summary, CreatedAt: now,
+		Title: prepared.envelope.Title, Summary: prepared.envelope.Summary,
+		AuthorAgentID: mode.authorAgentID, AuthorTerminalID: mode.authorTerminalID,
+		WorkingDir: prepared.workingDir, SourcePath: prepared.sourcePath, CreatedAt: now,
 	})
 }
 
@@ -1071,43 +1103,40 @@ func (svc *Service) commitArtifactPublicationTx(
 	prepared preparedArtifactPublication,
 	verifyInTx func(ctx context.Context, q *db.Queries) error,
 	mode artifactPersistMode,
-) (*leapmuxv1.ArtifactRevisionView, bool, error) {
+) (publishedArtifact, error) {
 	tx, err := svc.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, false, err
+		return publishedArtifact{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
-	receipt, err := loadArtifactPublication(ctx, q, caller.UserID, prepared.callerScope, prepared.requestID, prepared.digest)
+	receipt, err := loadArtifactPublication(ctx, q, caller.UserID, isDirectArtifactCaller(caller), prepared.callerScope, prepared.requestID, prepared.digest)
 	if err != nil || receipt != nil {
-		return receipt, false, err
+		return publishedArtifact{view: receipt}, err
 	}
 	if verifyInTx != nil {
 		if err := verifyInTx(ctx, q); err != nil {
-			return nil, false, err
+			return publishedArtifact{}, err
 		}
 	}
-	view, err := svc.persistArtifactPublication(ctx, q, caller, prepared, mode)
+	result, err := svc.persistArtifactPublication(ctx, q, caller, prepared, mode)
 	if err != nil {
-		return nil, false, err
+		return publishedArtifact{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, false, err
+		return publishedArtifact{}, err
 	}
-	return view, true, nil
+	result.committed = true
+	return result, nil
 }
 
 func (svc *Service) directArtifactPrincipal() artifactPublicationPrincipal {
 	return artifactPublicationPrincipal{
 		readInput: svc.readDirectPublicationInput,
 		prepare: func(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, in artifactPublicationInput) (preparedArtifactPublication, error) {
-			kind := in.kind
-			if req.GetBase() != nil {
-				var err error
-				kind, err = svc.resolvePublicationKind(ctx, caller, kind, req.GetBase(), artifactLaunch{}, in.canonicalSourcePath)
-				if err != nil {
-					return preparedArtifactPublication{}, err
-				}
+			kind, err := svc.resolvePublicationKind(ctx, caller, in.kind, req.GetBase(), artifactLaunch{})
+			if err != nil {
+				return preparedArtifactPublication{}, err
 			}
 			workingDir := in.canonicalWorkingDir
 			if workingDir == "" {
@@ -1115,12 +1144,11 @@ func (svc *Service) directArtifactPrincipal() artifactPublicationPrincipal {
 			}
 			return buildArtifactPublicationPayload(in, kind, workingDir, req)
 		},
-		commit: func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, bool, error) {
+		commit: func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (publishedArtifact, error) {
 			if !isDirectArtifactCaller(caller) || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
-				return nil, false, errArtifactAccess
+				return publishedArtifact{}, errArtifactAccess
 			}
 			return svc.commitArtifactPublicationTx(ctx, caller, prepared, nil, artifactPersistMode{
-				direct:            true,
 				retainedInLibrary: 1,
 			})
 		},
@@ -1130,8 +1158,8 @@ func (svc *Service) directArtifactPrincipal() artifactPublicationPrincipal {
 func (svc *Service) terminalArtifactPrincipal(launch artifactLaunch) artifactPublicationPrincipal {
 	callerScope := "terminal:" + launch.terminalID
 	return artifactPublicationPrincipal{
-		readInput: func(_ context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (artifactPublicationInput, error) {
-			return svc.readInlinePublicationInput(caller, req, callerScope)
+		readInput: func(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (artifactPublicationInput, error) {
+			return svc.readInlinePublicationInput(ctx, caller, req, callerScope)
 		},
 		preflight: func(caller channel.Caller) error {
 			if svc.artifactLaunch(caller).terminalID == "" {
@@ -1151,43 +1179,41 @@ func (svc *Service) terminalArtifactPrincipal(launch artifactLaunch) artifactPub
 			if workingDir == "" {
 				workingDir = in.browserWorkingDir
 			}
-			kind, err := svc.resolvePublicationKind(ctx, caller, in.kind, req.GetBase(), launch, "")
+			kind, err := svc.resolvePublicationKind(ctx, caller, in.kind, req.GetBase(), launch)
 			if err != nil {
 				return preparedArtifactPublication{}, err
 			}
 			return buildArtifactPublicationPayload(in, kind, workingDir, req)
 		},
-		commit: func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, bool, error) {
-			unlock := svc.terminalCleanups.lockTab(launch.terminalID)
-			defer unlock()
-			svc.terminalCleanups.mu.Lock()
-			currentLaunch := svc.terminalCleanups.artifactLaunchLocked(caller)
-			svc.terminalCleanups.mu.Unlock()
-			if currentLaunch.terminalID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
-				return nil, false, errArtifactAccess
-			}
-			return svc.commitArtifactPublicationTx(
-				ctx, caller, prepared,
-				func(ctx context.Context, q *db.Queries) error {
-					_, err := openArtifactTerminal(ctx, q, currentLaunch.terminalID)
-					return err
-				},
-				artifactPersistMode{
-					launch:            currentLaunch,
-					authorTerminalID:  currentLaunch.terminalID,
-					retainedInLibrary: 1,
-				},
-			)
+		commit: func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (publishedArtifact, error) {
+			var result publishedArtifact
+			err := svc.runTerminalPublication(caller, launch.terminalID, func(currentLaunch artifactLaunch) error {
+				var err error
+				result, err = svc.commitArtifactPublicationTx(
+					ctx, caller, prepared,
+					func(ctx context.Context, q *db.Queries) error {
+						_, err := openArtifactTerminal(ctx, q, currentLaunch.terminalID)
+						return err
+					},
+					terminalArtifactPersistMode(currentLaunch),
+				)
+				return err
+			})
+			return result, err
 		},
 	}
+}
+
+func terminalArtifactPersistMode(launch artifactLaunch) artifactPersistMode {
+	return artifactPersistMode{launch: launch, authorTerminalID: launch.terminalID, retainedInLibrary: 1}
 }
 
 func (svc *Service) agentArtifactPrincipal(launch artifactLaunch) artifactPublicationPrincipal {
 	callerScope := "agent:" + launch.agentID
 	var turn *providerTurnAdmission
 	return artifactPublicationPrincipal{
-		readInput: func(_ context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (artifactPublicationInput, error) {
-			return svc.readInlinePublicationInput(caller, req, callerScope)
+		readInput: func(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest) (artifactPublicationInput, error) {
+			return svc.readInlinePublicationInput(ctx, caller, req, callerScope)
 		},
 		preflight: func(caller channel.Caller) error {
 			turn = svc.Output.captureArtifactTurn(caller.SourceTabID)
@@ -1205,34 +1231,29 @@ func (svc *Service) agentArtifactPrincipal(launch artifactLaunch) artifactPublic
 		prepare: func(ctx context.Context, caller channel.Caller, req *leapmuxv1.PublishArtifactRequest, in artifactPublicationInput) (preparedArtifactPublication, error) {
 			return svc.prepareAgentArtifactPublication(ctx, caller, req, in, turn)
 		},
-		commit: func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, bool, error) {
+		commit: func(ctx context.Context, caller channel.Caller, prepared preparedArtifactPublication) (publishedArtifact, error) {
 			return svc.commitAgentArtifactPublication(ctx, caller, turn, prepared)
 		},
-		afterCommit: func(caller channel.Caller, _ *leapmuxv1.ArtifactRevisionView) {
+		afterCommit: func(caller channel.Caller) {
 			svc.Watchers.DrainAgentEvents(caller.SourceTabID)
 		},
 	}
 }
 
+// resolvePublicationKind authorizes the base and takes its kind. Without a base,
+// buildPublicationInput or the browser capture already resolved the kind.
 func (svc *Service) resolvePublicationKind(
 	ctx context.Context,
 	caller channel.Caller,
 	kind leapmuxv1.ArtifactKind,
 	base *leapmuxv1.ArtifactAddress,
 	launch artifactLaunch,
-	canonicalSourcePath string,
 ) (leapmuxv1.ArtifactKind, error) {
-	if base != nil {
-		_, resolvedKind, err := svc.loadAuthorizedBaseRevision(ctx, svc.Queries, caller, kind, base, launch)
-		return resolvedKind, err
+	if base == nil {
+		return kind, nil
 	}
-	if kind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED && canonicalSourcePath != "" {
-		if inferred, ok := artifact.InferKindFromPath(canonicalSourcePath); ok {
-			return inferred, nil
-		}
-		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, nil
-	}
-	return kind, nil
+	_, resolvedKind, err := svc.loadAuthorizedBaseRevision(ctx, svc.Queries, caller, kind, base, launch)
+	return resolvedKind, err
 }
 
 func buildArtifactPublicationPayload(
@@ -1281,7 +1302,8 @@ func buildArtifactPublicationPayload(
 		envelope: envelope, document: doc, snapshot: snapshot, kind: kind,
 		requestID: req.GetRequestId(), digest: in.digest, base: req.GetBase(),
 		sourcePath: in.canonicalSourcePath, workingDir: canonicalWorkingDir, callerScope: in.callerScope,
-		provenance: in.provenance,
+		provenance: in.provenance, fork: req.GetFork(), parentGroupID: req.GetParentGroupId(),
+		groupRelativePath: req.GetGroupRelativePath(), suppressCard: req.GetSuppressCard(),
 	}, nil
 }
 
@@ -1336,7 +1358,7 @@ func (svc *Service) prepareAgentArtifactPublication(
 			return preparedArtifactPublication{}, err
 		}
 		kind = resolvedKind
-		if row.ArtifactFamily.AuthorAgentID == agentRow.ID {
+		if !shouldForkRevision(base, req.GetFork()) {
 			artifactID = row.ArtifactFamily.ID
 			ordinal = row.ArtifactRevision.Ordinal + 1
 		}
@@ -1347,6 +1369,9 @@ func (svc *Service) prepareAgentArtifactPublication(
 	}
 	prepared.envelope.ArtifactID = artifactID
 	prepared.envelope.Ordinal = ordinal
+	if prepared.suppressCard {
+		return prepared, nil
+	}
 	content, err := json.Marshal(artifactPublicationEnvelope{Publication: prepared.envelope})
 	if err != nil {
 		return preparedArtifactPublication{}, err
@@ -1374,14 +1399,14 @@ func openArtifactTerminal(ctx context.Context, q *db.Queries, terminalID string)
 	return row, err
 }
 
-// commitAgentArtifactPublication prevents a turn change and IPC retirement from
-// slipping between admission and commit. Event delivery starts after commit,
-// with the root mutation lease still holding transcript order.
-func (svc *Service) commitAgentArtifactPublication(ctx context.Context, caller channel.Caller, turn *providerTurnAdmission, prepared preparedArtifactPublication) (*leapmuxv1.ArtifactRevisionView, bool, error) {
+// runAgentPublication prevents a turn change and IPC retirement from slipping
+// between admission and commit. publish starts after the commit, with the root
+// mutation lease still holding transcript order.
+func (svc *Service) runAgentPublication(caller channel.Caller, turn *providerTurnAdmission, commit func(artifactLaunch) error, publish func()) error {
 	mutation := svc.Output.transcriptMutationMutex(caller.SourceTabID)
 	mutation.RLock()
 	defer mutation.RUnlock()
-	result, committed, err := func() (*leapmuxv1.ArtifactRevisionView, bool, error) {
+	err := func() error {
 		turn.activity.mu.Lock()
 		defer turn.activity.mu.Unlock()
 		unlock := svc.agentCleanups.lockTab(caller.SourceTabID)
@@ -1390,28 +1415,66 @@ func (svc *Service) commitAgentArtifactPublication(ctx context.Context, caller c
 		launch := svc.agentCleanups.artifactLaunchLocked(caller)
 		svc.agentCleanups.mu.Unlock()
 		if launch.agentID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
-			return nil, false, errArtifactAccess
+			return errArtifactAccess
 		}
-		return svc.commitArtifactPublicationTx(
-			ctx, caller, prepared,
-			func(ctx context.Context, q *db.Queries) error {
-				if !turn.currentLocked(true) {
-					return artifactTurnEnded()
-				}
-				_, err := openArtifactAgent(ctx, q, caller.SourceTabID)
-				return err
-			},
-			artifactPersistMode{
-				launch:           launch,
-				authorAgentID:    caller.SourceTabID,
-				emitAgentMessage: true,
-			},
-		)
+		return commit(launch)
 	}()
-	if committed {
-		svc.Output.publishMessageWrite(prepared.write, result.GetOrigin().GetMessageSeq())
+	if err != nil {
+		return err
 	}
-	return result, committed, err
+	publish()
+	return nil
+}
+
+// verifyAgentPublication checks inside the transaction that the captured turn still
+// runs and that its agent accepts a publication.
+func verifyAgentPublication(ctx context.Context, q *db.Queries, caller channel.Caller, turn *providerTurnAdmission) error {
+	if !turn.currentLocked(true) {
+		return artifactTurnEnded()
+	}
+	_, err := openArtifactAgent(ctx, q, caller.SourceTabID)
+	return err
+}
+
+// runTerminalPublication keeps the launch of a terminal fixed during the commit.
+func (svc *Service) runTerminalPublication(caller channel.Caller, terminalID string, commit func(artifactLaunch) error) error {
+	unlock := svc.terminalCleanups.lockTab(terminalID)
+	defer unlock()
+	svc.terminalCleanups.mu.Lock()
+	launch := svc.terminalCleanups.artifactLaunchLocked(caller)
+	svc.terminalCleanups.mu.Unlock()
+	if launch.terminalID == "" || !caller.UserID.MatchesUser(svc.RegisteredBy()) {
+		return errArtifactAccess
+	}
+	return commit(launch)
+}
+
+func (svc *Service) commitAgentArtifactPublication(ctx context.Context, caller channel.Caller, turn *providerTurnAdmission, prepared preparedArtifactPublication) (publishedArtifact, error) {
+	var result publishedArtifact
+	err := svc.runAgentPublication(caller, turn, func(launch artifactLaunch) error {
+		var err error
+		result, err = svc.commitArtifactPublicationTx(
+			ctx, caller, prepared,
+			func(ctx context.Context, q *db.Queries) error { return verifyAgentPublication(ctx, q, caller, turn) },
+			agentArtifactPersistMode(launch, prepared.suppressCard),
+		)
+		return err
+	}, func() {
+		if result.committed && !prepared.suppressCard {
+			svc.Output.publishMessageWrite(prepared.write, result.view.GetOrigin().GetMessageSeq())
+		}
+	})
+	return result, err
+}
+
+// agentArtifactPersistMode keeps an artifact without a chat card in the library,
+// because no message refers to it and the retention sweep would delete it.
+func agentArtifactPersistMode(launch artifactLaunch, suppressCard bool) artifactPersistMode {
+	mode := artifactPersistMode{launch: launch, authorAgentID: launch.agentID, emitAgentMessage: !suppressCard}
+	if suppressCard {
+		mode.retainedInLibrary = 1
+	}
+	return mode
 }
 
 func (svc *Service) persistArtifactPublication(
@@ -1420,41 +1483,57 @@ func (svc *Service) persistArtifactPublication(
 	caller channel.Caller,
 	prepared preparedArtifactPublication,
 	mode artifactPersistMode,
-) (*leapmuxv1.ArtifactRevisionView, error) {
+) (publishedArtifact, error) {
 	envelope := prepared.envelope
 	now := sqltime.NewSQLiteTime(svc.Clock.Now())
 	ownerID, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
-		return nil, errArtifactAccess
+		return publishedArtifact{}, errArtifactAccess
 	}
 	derivedFrom := ""
 	appendExisting := false
+	var placement artifactGroupPlacement
 	if base := prepared.base; base != nil {
-		row, err := svc.loadVerifiedBaseHeadForCommit(ctx, q, caller, mode.launch, prepared)
+		row, err := svc.validateBaseHead(ctx, q, caller, prepared.kind, base, mode.launch)
 		if err != nil {
-			return nil, err
+			return publishedArtifact{}, err
 		}
-		switch {
-		case mode.emitAgentMessage:
-			appendExisting = row.ArtifactFamily.ID == envelope.ArtifactID
-		case mode.direct, mode.authorTerminalID != "" && row.ArtifactFamily.AuthorTerminalID == mode.authorTerminalID:
-			// Direct owners can revise any owned family in place; terminal callers
-			// revise in place only on families they authored and otherwise derive.
-			envelope.ArtifactID = row.ArtifactFamily.ID
-			appendExisting = true
-		}
-		if !appendExisting {
+		if shouldForkRevision(base, prepared.fork) {
 			derivedFrom = row.ArtifactRevision.ID
+		} else {
+			appendExisting = true
+			envelope.ArtifactID = row.ArtifactFamily.ID
+			placement.rootGroupID = row.ArtifactFamily.RootGroupID
+			if row.ArtifactFamily.ParentGroupID.Valid {
+				if err := prepareGroupedRevision(ctx, q, caller.UserID, row.ArtifactFamily,
+					row.UncompressedSize, int64(prepared.snapshot.UncompressedSize)); err != nil {
+					return publishedArtifact{}, err
+				}
+			}
 		}
 	}
 	if !appendExisting {
+		if prepared.parentGroupID != "" {
+			var err error
+			placement, err = svc.placeArtifactInGroup(ctx, q, caller, prepared)
+			if err != nil {
+				return publishedArtifact{}, err
+			}
+		}
+		retained := mode.retainedInLibrary
+		if placement.rootGroupID != "" {
+			// The root group owns the retention of the whole tree.
+			retained = 0
+		}
 		if err := q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
 			ID: envelope.ArtifactID, OwnerUserID: ownerID,
 			AuthorAgentID: mode.authorAgentID, AuthorTerminalID: mode.authorTerminalID,
 			SourcePath: prepared.sourcePath, WorkingDir: prepared.workingDir,
-			RetainedInLibrary: mode.retainedInLibrary, DerivedFromRevisionID: derivedFrom, CreatedAt: now,
+			RetainedInLibrary: retained, DerivedFromRevisionID: derivedFrom, CreatedAt: now,
+			ParentGroupID: placement.parentGroupID, RootGroupID: placement.rootGroupID,
+			GroupRelativePath: placement.relativePath, GroupSortOrder: placement.sortOrder,
 		}); err != nil {
-			return nil, err
+			return publishedArtifact{}, err
 		}
 	} else {
 		if mode.retainedInLibrary == 1 {
@@ -1462,54 +1541,66 @@ func (svc *Service) persistArtifactPublication(
 				OwnerUserID: ownerID, ID: envelope.ArtifactID,
 				SourcePath: prepared.sourcePath, WorkingDir: prepared.workingDir,
 			}); err != nil {
-				return nil, err
+				return publishedArtifact{}, err
 			}
 		}
 		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
 			OwnerUserID: ownerID, ID: envelope.ArtifactID,
 		}); err != nil {
-			return nil, err
+			return publishedArtifact{}, err
 		}
 	}
-	revision, err := writeArtifactSnapshotAndRevision(ctx, q, prepared, envelope.ArtifactID, now)
-	if err != nil {
-		return nil, err
+	if placement.rootGroupID != "" && mode.retainedInLibrary == 1 {
+		if err := q.MarkArtifactGroupRetainedInLibrary(ctx, db.MarkArtifactGroupRetainedInLibraryParams{
+			OwnerUserID: ownerID, RootGroupID: placement.rootGroupID,
+		}); err != nil {
+			return publishedArtifact{}, err
+		}
 	}
+	revision, err := writeArtifactSnapshotAndRevision(ctx, q, prepared, envelope.ArtifactID, mode, now)
+	if err != nil {
+		return publishedArtifact{}, err
+	}
+	// A receipt of an agent goes with the agent, also when the turn shows no card.
+	receiptAgent := sql.NullString{String: mode.authorAgentID, Valid: mode.authorAgentID != ""}
 	if mode.emitAgentMessage {
-		if revision.Ordinal != envelope.Ordinal {
-			return nil, errors.New("publication became inconsistent with the artifact revision ordinal")
+		if revision.Ordinal != envelope.Ordinal || envelope.ArtifactID != prepared.envelope.ArtifactID {
+			return publishedArtifact{}, errors.New("publication became inconsistent with the artifact revision")
 		}
 		seq, err := createMessageRow(ctx, q, prepared.write.params)
 		if err != nil {
-			return nil, err
+			return publishedArtifact{}, err
 		}
 		messageID := prepared.write.params.ID
 		if err := q.BindArtifactMessage(ctx, db.BindArtifactMessageParams{
 			MessageID: messageID, BlockLocator: "published", RevisionID: revision.ID,
 		}); err != nil {
-			return nil, err
+			return publishedArtifact{}, err
 		}
 		row, err := recordArtifactPublicationReceiptAndLoad(
 			ctx, q, caller.UserID, prepared, revision.ID,
-			sql.NullString{String: caller.SourceTabID, Valid: true},
-			sql.NullString{String: messageID, Valid: true},
+			receiptAgent, sql.NullString{String: messageID, Valid: true},
 		)
 		if err != nil {
-			return nil, err
+			return publishedArtifact{}, err
 		}
-		return artifactMessageView(row, caller.SourceTabID, messageID, seq), nil
+		return publishedArtifact{
+			view:        artifactMessageView(row, isDirectArtifactCaller(caller), caller.SourceTabID, messageID, seq),
+			rootGroupID: placement.rootGroupID,
+		}, nil
 	}
 	row, err := recordArtifactPublicationReceiptAndLoad(
-		ctx, q, caller.UserID, prepared, revision.ID,
-		sql.NullString{}, sql.NullString{},
+		ctx, q, caller.UserID, prepared, revision.ID, receiptAgent, sql.NullString{},
 	)
 	if err != nil {
-		return nil, err
+		return publishedArtifact{}, err
 	}
-	return artifactLibraryView(row), nil
+	return publishedArtifact{view: artifactLibraryView(row, isDirectArtifactCaller(caller)), rootGroupID: placement.rootGroupID}, nil
 }
 
-func loadArtifactPublication(ctx context.Context, q *db.Queries, owner userid.UserID, callerScope, requestID string, digest []byte) (*leapmuxv1.ArtifactRevisionView, error) {
+// loadArtifactPublication returns the result of an earlier publication with the same
+// request ID, or nil when there is none. direct tells that the caller is the owner.
+func loadArtifactPublication(ctx context.Context, q *db.Queries, owner userid.UserID, direct bool, callerScope, requestID string, digest []byte) (*leapmuxv1.ArtifactRevisionView, error) {
 	ownerID, ok := userid.OwnerFilter(owner)
 	if !ok {
 		return nil, errArtifactAccess
@@ -1535,7 +1626,7 @@ func loadArtifactPublication(ctx context.Context, q *db.Queries, owner userid.Us
 		if err != nil {
 			return nil, err
 		}
-		return artifactMessageView(row, message.AgentID, message.ID, message.Seq), nil
+		return artifactMessageView(row, direct, message.AgentID, message.ID, message.Seq), nil
 	}
-	return artifactLibraryView(row), nil
+	return artifactLibraryView(row, direct), nil
 }

@@ -79,6 +79,7 @@ const STATIC_PASSTHROUGHS = new Set([
   'onSelectAttentionItem',
   'onDismissAttentionItem',
   'onOpenArtifact',
+  'onOpenArtifactGroup',
   'onOpenArtifactsLibrary',
   'onRevealArtifactOrigin',
 ])
@@ -232,6 +233,8 @@ function trackedOpts() {
     },
     onOpenArtifact: noop,
     onOpenArtifactAsChild: noop,
+    onOpenArtifactGroup: noop,
+    onOpenArtifactGroupAsChild: noop,
     onOpenArtifactsLibrary: noop,
     onRevealArtifactOrigin: noop,
   } as unknown as SidebarElementsOpts
@@ -281,6 +284,16 @@ describe('buildCommonSidebarProps', () => {
 
     expect(props.isCollapsed).toBe(true)
     expect(props.workerId).toBe('w-1')
+  })
+
+  it('offers no child tab for an artifact group in an archived workspace', () => {
+    const { opts } = trackedOpts()
+    const props = buildCommonSidebarProps(opts)
+    expect(props.onOpenArtifactGroupAsChild).toBe(opts.onOpenArtifactGroupAsChild)
+
+    const archived = buildCommonSidebarProps({ ...opts, isActiveWorkspaceArchived: true } as SidebarElementsOpts)
+    expect(archived.onOpenArtifactGroupAsChild).toBeUndefined()
+    expect(archived.onOpenArtifactGroup).toBe(opts.onOpenArtifactGroup)
   })
 
   it('touches no property outside the static allowlist while building', () => {

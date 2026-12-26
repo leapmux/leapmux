@@ -272,8 +272,8 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 		}
 		return closeNativeTranscript(s, lc, target)
 	}
-	if target.Type == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-		result, err := closeArtifactTabInLayout(lc, target.ID, topology)
+	if tabcreation.IsArtifactViewerTabType(target.Type) {
+		result, err := closeArtifactTabInLayout(lc, target, topology)
 		if err != nil {
 			return nil, err
 		}
@@ -389,12 +389,11 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	return nil
 }
 
-func closeArtifactTabInLayout(lc *layoutCall, tabID string, topology tabCloseTopology) (*tabCloseResult, error) {
-	kind := leapmuxv1.TabType_TAB_TYPE_ARTIFACT
+func closeArtifactTabInLayout(lc *layoutCall, target tabTarget, topology tabCloseTopology) (*tabCloseResult, error) {
 	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		return nil, err
 	}
-	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
+	return &tabCloseResult{ID: target.ID, Type: resolve.TabTypeWireName(target.Type), Status: "closed", Tombstoned: true}, nil
 }
 
 // checkCloseBeforePush refuses a close that the Hub would reject after the push,
@@ -978,7 +977,7 @@ var errCloseOutcomeMissing = cli.Newf(cli.CodeUnavailable, "the Worker did not r
 // backoff. An outcome of another close_id belongs to another close, such as an
 // earlier close of the same tab, and is ignored.
 func dispatchWorkerClose(ctx context.Context, call workerCaller, watch closeOutcomeWatch, workerID, tabID string, tt leapmuxv1.TabType, action leapmuxv1.WorktreeAction) (*leapmuxv1.TabCloseOutcome, error) {
-	if workerID == "" || tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+	if workerID == "" || tabcreation.IsArtifactViewerTabType(tt) {
 		return nil, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)

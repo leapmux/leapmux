@@ -28,11 +28,12 @@ const (
 // closed or deleted for longer than the retention period, expired unreferenced
 // artifacts, and the rows of the queued inputs that someone removed longer than
 // inputqueue.RemovedInputRetention ago. A random jitter of up to
-// cleanupJitter is added before each run. The returned channel closes after
-// the loop stops.
-func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock) <-chan struct{} {
+// cleanupJitter is added before each run. onSnapshotsDeleted runs after a pass
+// that deleted the content of an artifact, and can be nil. The returned channel
+// closes after the loop stops.
+func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted func()) <-chan struct{} {
 	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
-		runCleanup(ctx, database, inputs, clock.Now())
+		runCleanup(ctx, database, inputs, clock.Now(), onSnapshotsDeleted)
 	})
 }
 
@@ -84,7 +85,7 @@ func (svc *Service) SweepOrphanedAgentState() {
 	}
 }
 
-func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time) {
+func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
 	// Bound as a SQLiteNullTime: the sweeps compare closed_at/deleted_at as raw
 	// strings, so the cutoff must be byte-exact against the stored bytes.
 	// SQLiteNullTime.Value() emits the canonical strftime layout; a raw time.Time
@@ -95,7 +96,12 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 
 	cleanupStep(ctx, "agents", func() (sql.Result, error) { return deleteClosedAgentsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "artifact families", func() (sql.Result, error) {
-		return removeExpiredArtifacts(ctx, database, queries, sqltime.NewSQLiteTime(cutoff.Time))
+		return removeExpiredArtifacts(ctx, database, queries, sqltime.NewSQLiteTime(cutoff.Time), onSnapshotsDeleted)
+	})
+	// A step of its own, so that a pass without an expired standalone artifact
+	// still collects the groups.
+	cleanupStep(ctx, "artifact groups", func() (sql.Result, error) {
+		return removeExpiredArtifactGroups(ctx, database, queries, cutoff, onSnapshotsDeleted)
 	})
 	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return deleteClosedTerminalsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
@@ -104,24 +110,40 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 	cleanupStep(ctx, "removed agent inputs", func() (sql.Result, error) { return inputs.PurgeRemoved(ctx) })
 }
 
-func removeExpiredArtifacts(ctx context.Context, database *sql.DB, queries *db.Queries, cutoff sqltime.SQLiteTime) (sql.Result, error) {
+func removeExpiredArtifacts(ctx context.Context, database *sql.DB, queries *db.Queries, cutoff sqltime.SQLiteTime, onSnapshotsDeleted func()) (sql.Result, error) {
+	return sweepArtifacts(ctx, database, queries, onSnapshotsDeleted, func(q *db.Queries) (sql.Result, error) {
+		return q.DeleteExpiredArtifactFamilies(ctx, db.DeleteExpiredArtifactFamiliesParams{Cutoff: cutoff, BatchSize: contracts.MaxArtifactBatch})
+	})
+}
+
+func removeExpiredArtifactGroups(ctx context.Context, database *sql.DB, queries *db.Queries, cutoff sqltime.SQLiteNullTime, onSnapshotsDeleted func()) (sql.Result, error) {
+	return sweepArtifacts(ctx, database, queries, onSnapshotsDeleted, func(q *db.Queries) (sql.Result, error) {
+		return q.DeleteExpiredArtifactGroups(ctx, db.DeleteExpiredArtifactGroupsParams{Cutoff: cutoff, BatchSize: contracts.MaxArtifactBatch})
+	})
+}
+
+// sweepArtifacts deletes expired rows and the content that no revision uses after
+// that, in one transaction.
+func sweepArtifacts(ctx context.Context, database *sql.DB, queries *db.Queries, onSnapshotsDeleted func(), sweep func(*db.Queries) (sql.Result, error)) (sql.Result, error) {
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := queries.WithTx(tx)
-	result, err := q.DeleteExpiredArtifactFamilies(ctx, db.DeleteExpiredArtifactFamiliesParams{
-		Cutoff: cutoff, BatchSize: contracts.MaxArtifactBatch,
-	})
+	result, err := sweep(q)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := q.DeleteUnreferencedArtifactSnapshots(ctx); err != nil {
+	deletedSnapshots, err := q.DeleteUnreferencedArtifactSnapshots(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if deletedSnapshots > 0 && onSnapshotsDeleted != nil {
+		onSnapshotsDeleted()
 	}
 	return result, nil
 }
@@ -137,6 +159,7 @@ func deleteClosedTerminalsBefore(ctx context.Context, queries *db.Queries, cutof
 		Cutoff: cutoff, TabType: int64(leapmuxv1.TabType_TAB_TYPE_TERMINAL), CancelRequestedState: creationCancelRequested,
 	})
 }
+
 func cleanupStep(ctx context.Context, name string, fn func() (sql.Result, error)) {
 	var total int64
 

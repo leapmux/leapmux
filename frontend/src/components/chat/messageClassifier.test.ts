@@ -66,6 +66,7 @@ describe('turn-end rows without a native frame', () => {
  */
 const ALL_MESSAGE_KINDS = Object.keys({
   artifact_publication: true,
+  artifact_group_publication: true,
   assistant_text: true,
   assistant_thinking: true,
   assistant_plan: true,

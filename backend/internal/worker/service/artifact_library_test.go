@@ -221,11 +221,12 @@ func TestArtifactLibraryDirectAndTerminalIdempotencyAndRevisions(t *testing.T) {
 	assert.Equal(t, first.GetRevision().GetRef().GetArtifactId(), second.GetRevision().GetRef().GetArtifactId())
 	assert.EqualValues(t, 2, second.GetRevision().GetOrdinal())
 
-	// Cross-terminal revise creates a derived family (ordinal 1, derived_from_revision_id = v2).
+	// An explicit fork creates a derived family (ordinal 1, derived_from_revision_id = v2).
 	var derived leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, term2, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{
 			RequestId: "term2-derive-1",
+			Fork:      true,
 			Base:      testArtifactAddress(&second),
 			Title:     "Topology fork",
 			Source:    []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30"/>`),
@@ -288,6 +289,19 @@ func TestArtifactLibraryDirectAndTerminalIdempotencyAndRevisions(t *testing.T) {
 			Source:    []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"/>`),
 		}, &directRetry)
 	assert.True(t, proto.Equal(&third, &directRetry))
+
+	// Without a fork, another terminal continues the same family.
+	var fourth leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, term2, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+		&leapmuxv1.PublishArtifactRequest{
+			RequestId: "term2-v4",
+			Base:      testArtifactAddress(&third),
+			Title:     "Topology v4",
+			Source:    []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50"/>`),
+		}, &fourth)
+	assert.Equal(t, third.GetRevision().GetRef().GetArtifactId(), fourth.GetRevision().GetRef().GetArtifactId())
+	assert.EqualValues(t, 4, fourth.GetRevision().GetOrdinal())
+	assert.Equal(t, "term-2", fourth.GetRevision().GetAuthorTerminalId())
 }
 
 func TestArtifactLibraryMultiAgentTerminalScopeAndArchiveBoundaries(t *testing.T) {
@@ -353,20 +367,20 @@ func TestArtifactLibraryMultiAgentTerminalScopeAndArchiveBoundaries(t *testing.T
 	require.Len(t, falseLib.errors, 1)
 	assert.EqualValues(t, codes.PermissionDenied, falseLib.errors[0].code)
 
-	// Cross-agent revise from agent2 creates a derived family.
-	var a2Derived leapmuxv1.ArtifactRevisionView
+	// Agent 2 revises the artifact of agent 1 in place.
+	var a2Revised leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 		&leapmuxv1.PublishArtifactRequest{
-			RequestId: "a2-derive",
+			RequestId: "a2-revise",
 			Base: &leapmuxv1.ArtifactAddress{
 				Ref:    a1View.GetRevision().GetRef(),
 				Source: artifactLibrarySource(),
 			},
-			Title:  "Agent 2 Fork",
+			Title:  "Agent 2 Update",
 			Source: []byte("# Spec\n\nv2"),
-		}, &a2Derived)
-	assert.NotEqual(t, a1View.GetRevision().GetRef().GetArtifactId(), a2Derived.GetRevision().GetRef().GetArtifactId())
-	assert.Equal(t, a1View.GetRevision().GetRef().GetRevisionId(), a2Derived.GetRevision().GetDerivedFromRevisionId())
+		}, &a2Revised)
+	assert.Equal(t, a1View.GetRevision().GetRef().GetArtifactId(), a2Revised.GetRevision().GetRef().GetArtifactId())
+	assert.EqualValues(t, 2, a2Revised.GetRevision().GetOrdinal())
 
 	// Delete the closed terminal row (simulating 7-day closed-tab purge): retained terminal artifact stays readable!
 	_, err := svc.DB.ExecContext(t.Context(), "DELETE FROM terminals WHERE id = 'term-1'")
@@ -379,7 +393,8 @@ func TestArtifactLibraryMultiAgentTerminalScopeAndArchiveBoundaries(t *testing.T
 		}, &afterPurge)
 	assert.Equal(t, "# Term\n\nv1", string(afterPurge.GetChunk()))
 
-	// Archiving author agent1 denies local-control agent2 access to agent1's artifact, while direct owner can still read it.
+	// Archiving agent1 denies local-control agent2 the revision that agent1 wrote,
+	// although agent2 still contributes to the family. The owner can still read it.
 	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = ?", agent1.SourceTabID)
 	require.NoError(t, err)
 	a1LibAddr := &leapmuxv1.ArtifactAddress{
@@ -488,7 +503,14 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if changed := evt.GetCommand().GetArtifactRevisionsChanged(); changed != nil {
-					eventCh <- changed.GetArtifactId()
+					// A command without an ID must fail the next expectation, because a
+					// client reads it as a change of every artifact.
+					if len(changed.GetArtifactIds()) == 0 {
+						eventCh <- ""
+					}
+					for _, artifactID := range changed.GetArtifactIds() {
+						eventCh <- artifactID
+					}
 				}
 				return nil
 			})
@@ -606,6 +628,12 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	require.NotNil(t, candView)
 	candID := candView.GetRevision().GetRef().GetArtifactId()
 	expectEventID(candID)
+	// The same request creates nothing the second time and emits nothing. The event of
+	// the link below is therefore the next one.
+	var repeated leapmuxv1.DiscoverArtifactsResponse
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
+		discoverArtifactRequest(msgRow, testDiscoveryCSV("md:v1:0:0:20", "a,b\n3,4\n")), &repeated)
+	assert.Equal(t, candID, repeated.GetBlocks()[0].GetView().GetRevision().GetRef().GetArtifactId())
 	candFam, err := svc.Queries.GetArtifactFamilyOwner(t.Context(), db.GetArtifactFamilyOwnerParams{
 		OwnerUserID: direct.UserID.String(), ID: candID,
 	})
@@ -621,6 +649,7 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 			CandidateMessageId: msgRow.ID,
 		}, &linked)
 	assert.Equal(t, libID, linked.GetRevision().GetRef().GetArtifactId(), "linking onto a direct/library family must append in place without forking")
+	expectEventID(libID)
 	assert.EqualValues(t, 2, linked.GetRevision().GetOrdinal())
 	famAfterLink, err := svc.Queries.GetArtifactFamilyOwner(t.Context(), db.GetArtifactFamilyOwnerParams{
 		OwnerUserID: direct.UserID.String(), ID: libID,
@@ -742,7 +771,7 @@ func TestArtifactLibraryInlineSourcePathFileNameAndClosedTabReplay(t *testing.T)
 		}, &v2)
 	require.EqualValues(t, 2, v2.GetRevision().GetOrdinal())
 
-	require.NoError(t, svc.revokeArtifactViewerLocked(t.Context(), direct.UserID, "viewer-tab-replay"))
+	require.NoError(t, svc.revokeArtifactViewerLocked(t.Context(), direct.UserID, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "viewer-tab-replay"))
 
 	var v2Retry leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
@@ -1110,6 +1139,48 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 	_, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), viewerTabID)
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
 
+	// Each group RPC needs a dedicated artifact scope too.
+	var group leapmuxv1.PublishArtifactGroupResponse
+	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure,
+		&leapmuxv1.PublishArtifactGroupRequest{Input: &leapmuxv1.PublishArtifactGroupRequest_Batch{
+			Batch: &leapmuxv1.ArtifactGroupBatch{RequestId: "dedicated-scope-group", Title: "Scope group", AllowEmpty: true},
+		}}, &group)
+	groupID := group.GetGroup().GetGroupId()
+	require.NotEmpty(t, groupID)
+	groupAddress := &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: groupID}, Source: artifactGroupLibrarySource()}
+	for _, rpc := range []struct {
+		procedure string
+		request   proto.Message
+		write     bool
+	}{
+		{leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure, &leapmuxv1.StageArtifactGroupUploadRequest{
+			Action: &leapmuxv1.StageArtifactGroupUploadRequest_Start{Start: &leapmuxv1.StartArtifactGroupUpload{Size: 1, Sha256: make([]byte, 32)}},
+		}, true},
+		{leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure, &leapmuxv1.PublishArtifactGroupRequest{
+			Input: &leapmuxv1.PublishArtifactGroupRequest_Batch{Batch: &leapmuxv1.ArtifactGroupBatch{RequestId: "scope-check", Title: "Group", AllowEmpty: true}},
+		}, true},
+		{leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, &leapmuxv1.UpdateArtifactGroupRequest{GroupId: groupID, Title: "Renamed"}, true},
+		{leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, &leapmuxv1.HideArtifactGroupRequest{GroupId: groupID}, true},
+		{leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure, &leapmuxv1.UnhideArtifactGroupRequest{GroupId: groupID}, true},
+		{leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, &leapmuxv1.GetArtifactGroupTreeRequest{Address: groupAddress}, false},
+		{leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupArchiveProcedure, &leapmuxv1.GetArtifactGroupArchiveRequest{Address: groupAddress}, false},
+	} {
+		refused := []channel.Caller{agentWriteOnly}
+		allowed := artifactReadOnly
+		if rpc.write {
+			refused = append(refused, artifactReadOnly)
+			allowed = artifactWrite
+		}
+		for _, caller := range refused {
+			denied := callArtifactRPC(t, dispatcher, caller, rpc.procedure, rpc.request, nil)
+			if assert.Len(t, denied.errors, 1, rpc.procedure) {
+				assert.EqualValues(t, codes.PermissionDenied, denied.errors[0].code, rpc.procedure)
+			}
+		}
+		admitted := callArtifactRPC(t, dispatcher, allowed, rpc.procedure, rpc.request, nil)
+		assert.Empty(t, admitted.rejections(), rpc.procedure)
+	}
+
 	// Exceeding MaxArtifactBatch artifact_ids in ListArtifacts is rejected cleanly.
 	tooMany := make([]string, contracts.MaxArtifactBatch+1)
 	for i := range tooMany {
@@ -1122,4 +1193,8 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 		}, nil)
 	require.Len(t, tooManyResp.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, tooManyResp.errors[0].code)
+	tooManyGroups := callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{IncludeGroups: true, GroupIds: tooMany}, nil)
+	require.Len(t, tooManyGroups.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, tooManyGroups.errors[0].code)
 }

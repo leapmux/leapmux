@@ -794,7 +794,10 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 	} {
 		assert.True(t, topLevel[wantTop], "expected top-level command %q in binary tree", wantTop)
 	}
-	for _, path := range []string{"publish", "revise", "get", "list", "hide", "close-view"} {
+	for _, path := range []string{
+		"publish", "revise", "get", "list", "hide", "close-view", "group",
+		"group publish", "group revise", "group create", "group get", "group list", "group hide",
+	} {
 		assert.True(t, seen["artifact "+path], "expected artifact command %q in binary tree", path)
 	}
 	// Verify relative depth filtering on commands [prefix...] --depth.
@@ -985,7 +988,7 @@ const controlSharedFlagsRules = `- A command whose section states "Does not supp
 
 A command that contacts a Hub also takes ` + "`--hub`, `--ssh`, and `--via-worker`" + `, with these exceptions:
 
-- ` + "`browser`" + ` commands inside a tab in LeapMux refuse ` + "`--hub`" + `. ` + "`artifact publish` and `artifact revise`" + ` refuse all three. They act as the tab that runs them.
+- ` + "`browser`" + ` commands inside a tab in LeapMux refuse ` + "`--hub`" + `. ` + "`artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise`, and `artifact group create`" + ` refuse all three. They act as the tab that runs them.
 - The ` + "`ssh`" + ` commands take the host as an argument, so they refuse ` + "`--ssh`" + `.
 - ` + "`setup`" + ` selects a Worker with ` + "`--worker`" + `, so it refuses ` + "`--ssh`" + ` and ` + "`--via-worker`" + `.
 - ` + "`context use` and `ssh bridge`" + ` refuse ` + "`--via-worker`" + `.

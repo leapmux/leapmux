@@ -55,6 +55,25 @@ describe('createRevealed', () => {
     }
   })
 
+  it('waits for the viewport without a fallback when the caller asks for it', () => {
+    vi.useFakeTimers()
+    installControllableIntersectionObserver()
+    try {
+      createRoot((dispose) => {
+        const reveal = createRevealed({ waitForViewport: true })
+        reveal.observe(document.createElement('div'))
+        vi.advanceTimersByTime(60_000)
+        expect(reveal.revealed()).toBe(false)
+        revealObservedElements()
+        expect(reveal.revealed()).toBe(true)
+        dispose()
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   // The fallback must not outlive the answer it backs up, or a revealed
   // component keeps a timer for nothing.
   it('drops the fallback once the observer answers', () => {

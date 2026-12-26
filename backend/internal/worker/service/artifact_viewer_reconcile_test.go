@@ -4,11 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
@@ -64,11 +66,11 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 	}
 	stale := svc.owner.Load()
 	svc.ApplyWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: owner.UserID.String(), RegisteredByUsername: "updated"})
-	require.Error(t, svc.applyArtifactViewerProofs(t.Context(), stale, proof, []string{"artifact-viewer"}))
+	require.Error(t, svc.applyArtifactViewerProofs(t.Context(), stale, proof, map[string]leapmuxv1.TabType{"artifact-viewer": leapmuxv1.TabType_TAB_TYPE_ARTIFACT}))
 	_, err = svc.getArtifact(t.Context(), owner, req, nil)
 	require.NoError(t, err)
 
-	require.NoError(t, svc.applyArtifactViewerProofs(t.Context(), svc.owner.Load(), proof, []string{"artifact-viewer"}))
+	require.NoError(t, svc.applyArtifactViewerProofs(t.Context(), svc.owner.Load(), proof, map[string]leapmuxv1.TabType{"artifact-viewer": leapmuxv1.TabType_TAB_TYPE_ARTIFACT}))
 	_, err = svc.getArtifact(t.Context(), owner, req, nil)
 	require.ErrorIs(t, err, errArtifactNotFound)
 	// The periodic cleaner owns bytes. Removing the viewer does not collect
@@ -78,6 +80,62 @@ func TestArtifactViewerPinRequiresActualKindAndCurrentProof(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, []byte{0, 255}, remaining.GetChunk())
+}
+
+// The Hub confirms tab IDs only, and the status of a tab uses the tab type as a key.
+// The Worker must therefore close each viewer as the type that it stored, or the
+// status of a group viewer stays in memory after the tab is gone.
+func TestArtifactViewerReconcileClosesEachViewerAsItsStoredType(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{Title: "Report", Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("a.md", "# A")}})
+	library := libraryGroup(published.GetGroup().GetGroupId())
+	for _, tabID := range []string{"group-closed", "group-open"} {
+		callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+			openGroupViewer(tabID, library), &leapmuxv1.RegisterTabPayloadResponse{})
+	}
+	pinArtifactForTest(t, f.svc, f.dispatcher, f.direct, "leaf-closed", &leapmuxv1.ArtifactAddress{
+		Ref: published.GetItems()[0].GetRevision().GetRef(), Source: artifactLibrarySource(),
+	})
+	statusKeys := map[string]ownedTabKey{}
+	for tabID, kind := range map[string]leapmuxv1.TabType{
+		"group-closed": leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, "group-open": leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
+		"leaf-closed": leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+	} {
+		key := newOwnedTabKey(kind, tabID, f.direct.UserID.String())
+		_, err := f.svc.TabStatuses.set(key, f.direct.UserID, defaultTabStatusKey, &leapmuxv1.TabStatus{Text: "Reviewing"}, f.svc.TabStatuses.currentCloseEpoch())
+		require.NoError(t, err)
+		require.NotNil(t, f.svc.TabStatuses.get(key), tabID)
+		statusKeys[tabID] = key
+	}
+	events := subscribeTestPrivateEvents(t, f.svc.PrivateEvents, f.direct.UserID, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
+
+	require.NoError(t, f.svc.reconcileArtifactViewers(t.Context(), func(_ context.Context, asked []string, apply func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error {
+		assert.ElementsMatch(t, []string{"group-closed", "group-open", "leaf-closed"}, asked)
+		return apply(&leapmuxv1.CheckArtifactViewerRevocationsResponse{
+			WorkerId: f.svc.WorkerID, OwnerUserId: f.direct.UserID.String(), ConfirmedTabIds: []string{"group-closed", "leaf-closed"},
+		})
+	}))
+
+	revoked := map[string]leapmuxv1.TabType{}
+	for range 2 {
+		event := testutil.Receive(t, events, "the event of a closed viewer").GetStateUpdate().GetTabPayloadRevoked()
+		revoked[event.GetTabId()] = event.GetTabType()
+	}
+	assert.Equal(t, map[string]leapmuxv1.TabType{
+		"group-closed": leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, "leaf-closed": leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+	}, revoked)
+	owner := f.direct.UserID.String()
+	for _, closed := range []string{"group-closed", "leaf-closed"} {
+		_, err := f.svc.TabPayloads.TabTypeOf(t.Context(), owner, closed)
+		require.ErrorIs(t, err, ErrTabPayloadNotFound, closed)
+		assert.Nil(t, f.svc.TabStatuses.get(statusKeys[closed]), "the status of %s", closed)
+	}
+	assert.NotNil(t, f.svc.TabStatuses.get(statusKeys["group-open"]))
+	kind, err := f.svc.TabPayloads.TabTypeOf(t.Context(), owner, "group-open")
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, kind)
+	assertArtifactTableCounts(t, f.svc, map[string]int{"artifact_group_tab_refs": 1, "artifact_tab_refs": 0})
 }
 
 // Reconciliation reads the viewers of the Worker owner. Before the Hub

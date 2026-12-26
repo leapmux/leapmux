@@ -14,11 +14,11 @@ import { createWorkspaceArtifactsPresence } from '~/components/artifacts/artifac
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { active } from '~/components/common/IconButton.css'
-import { ListArtifactsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { ChannelError } from '~/lib/channelError'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { settle } from '~/test-support/async'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 import { CollapsibleSidebar } from './CollapsibleSidebar'
@@ -483,6 +483,8 @@ describe('artifacts section', () => {
     const locateArtifact = vi.fn()
     const onOpenArtifact = vi.fn()
     const onOpenArtifactAsChild = vi.fn()
+    const onOpenArtifactGroup = vi.fn()
+    const onOpenArtifactGroupAsChild = vi.fn()
     const onRevealArtifactOrigin = vi.fn()
     const workers = [
       {
@@ -505,6 +507,8 @@ describe('artifacts section', () => {
       setArtifactsCount: vi.fn(),
       onOpenArtifact,
       onOpenArtifactAsChild,
+      onOpenArtifactGroup,
+      onOpenArtifactGroupAsChild,
       onOpenArtifactsLibrary,
       onRevealArtifactOrigin,
     })
@@ -532,6 +536,8 @@ describe('artifacts section', () => {
     expect(captured.artifactsProps?.workspaceId).toBe('ws-1')
     expect(captured.artifactsProps?.onOpenArtifact).toBe(onOpenArtifact)
     expect(captured.artifactsProps?.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
+    expect(captured.artifactsProps?.onOpenArtifactGroup).toBe(onOpenArtifactGroup)
+    expect(captured.artifactsProps?.onOpenArtifactGroupAsChild).toBe(onOpenArtifactGroupAsChild)
     expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
   })
 
@@ -540,7 +546,7 @@ describe('artifacts section', () => {
     const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id) => {
       if (id === 'A' && deny)
         throw new ChannelError('rpc', 'denied', { code: Code.PermissionDenied })
-      return create(ListArtifactsResponseSchema, {
+      return artifactListPage({
         artifacts: id === 'A'
           ? [
               {

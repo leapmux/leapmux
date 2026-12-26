@@ -15,5 +15,15 @@
   "maxArtifactProvenancePageIdChars": 64,
   "maxArtifactProvenanceUrlChars": 2048,
   "maxArtifactProvenancePageTitleChars": 256,
-  "maxArtifactProvenanceElementLabelChars": 256
+  "maxArtifactProvenanceElementLabelChars": 256,
+  "maxArtifactGroupDepth": 8,
+  "maxArtifactGroupItems": 200,
+  "maxArtifactGroupSubgroups": 64,
+  "maxArtifactGroupTotalBytes": 104857600,
+  "maxArtifactGroupBatchBytes": 52428800,
+  "maxArtifactGroupPreviewItems": 8,
+  "maxArtifactGroupPathChars": 512,
+  "maxArtifactThumbnailDimension": 480,
+  "maxArtifactThumbnailBytes": 524288,
+  "maxArtifactGroupThumbnailStrip": 5
 }

@@ -66,7 +66,7 @@ const rpc = vi.hoisted(() => ({
   enqueueAgentInput: vi.fn(),
   steerQueuedAgentInput: vi.fn(),
   publishArtifact: vi.fn(),
-  listArtifacts: vi.fn(async () => ({ artifacts: [], nextCursor: '' })),
+  listArtifacts: vi.fn(async () => ({ artifacts: [], entries: [], nextCursor: '' })),
 }))
 
 vi.mock('~/api/workerRpc', () => ({

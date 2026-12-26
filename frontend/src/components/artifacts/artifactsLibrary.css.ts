@@ -113,11 +113,91 @@ export const libraryTime = style({
 
 export const libraryRow = style({
   selectors: {
+    '&:focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
     '&:hover': {
       backgroundColor: 'var(--faint)',
     },
   },
 })
+
+/** The children of a group sit on a tint, so that the group reads as one block. */
+export const libraryChildRow = style({
+  backgroundColor: 'color-mix(in srgb, var(--faint) 50%, var(--background))',
+})
+
+export const libraryTitleCell = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const libraryEntryIcon = style({
+  color: 'var(--muted-foreground)',
+})
+
+export const libraryNote = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  color: 'var(--muted-foreground)',
+})
+
+export const libraryMobileCardTitle = style({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const libraryMobileChildren = style({
+  margin: 'var(--space-1) calc(-1 * var(--space-2)) calc(-1 * var(--space-2))',
+  padding: 'var(--space-1) var(--space-2)',
+  listStyle: 'none',
+  borderTop: '1px solid var(--border)',
+  borderRadius: '0 0 var(--radius-large) var(--radius-large)',
+  backgroundColor: 'var(--background)',
+})
+
+export const libraryMobileChild = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  margin: 0,
+  minHeight: '36px',
+  selectors: {
+    '& + &': {
+      borderTop: '1px solid var(--border)',
+    },
+  },
+})
+
+export const libraryMobileChildMain = style([
+  controlReset,
+  {
+    'display': 'flex',
+    'flex': '1 1 auto',
+    'alignItems': 'center',
+    'gap': 'var(--space-2)',
+    'minWidth': 0,
+    'minHeight': '36px',
+    'fontSize': 'var(--text-7)',
+    'color': 'var(--foreground)',
+    'textAlign': 'left',
+    'overflowWrap': 'anywhere',
+    'cursor': 'pointer',
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+      borderRadius: 'var(--radius-small)',
+    },
+  },
+])
 
 export const libraryMobileList = style({
   display: 'flex',
@@ -232,6 +312,14 @@ export const libraryRowActions = style({
   gap: '2px',
 })
 
+/** The actions of a group card, whose labeled buttons can need a second line. */
+export const libraryCardActions = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+})
+
 export const libraryEmptyState = style({
   padding: 'var(--space-6) var(--space-4)',
   textAlign: 'center',
@@ -327,12 +415,24 @@ export const sectionRow = style({
   },
 })
 
+export const sectionRowIcon = style({
+  color: 'var(--sidebar-meta)',
+})
+
+export const sectionRowText = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1px',
+  flex: 1,
+  minWidth: 0,
+})
+
 export const sectionRowMain = style([
   controlReset,
   {
     'display': 'flex',
-    'flexDirection': 'column',
-    'gap': '1px',
+    'alignItems': 'center',
+    'gap': 'var(--space-2)',
     'flex': 1,
     'minWidth': 0,
     'textAlign': 'left',

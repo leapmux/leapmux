@@ -1,5 +1,5 @@
 // The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE,
-// ARTIFACT, ARTIFACTS, BROWSER, or USAGE tab displays. The Worker sends it over the private E2EE channel.
+// ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, BROWSER, or USAGE tab displays. The Worker sends it over the private E2EE channel.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated
@@ -7,8 +7,8 @@
 // directions, so a new tab kind is one file to edit rather than a search.
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ArtifactTabDetails, BrowserArtifactDocumentSchema, TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactGroupTabDetails, ArtifactTabDetails, BrowserArtifactDocumentSchema, TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
 
@@ -33,6 +33,13 @@ export type TabPayloadView
       address: ArtifactAddress
       /** What the Worker says about the revision. A payload that this client creates has none. */
       details?: ArtifactTabDetails
+    }
+    | {
+      kind: 'artifactGroup'
+      workingDir: ''
+      address: ArtifactGroupAddress
+      /** What the Worker says about the group. A payload that this client creates has none. */
+      details?: ArtifactGroupTabDetails
     }
     | { kind: 'artifactLibrary', workingDir: string }
     | { kind: 'usage', workingDir: string }
@@ -68,6 +75,8 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
       return TabType.IMAGE
     case 'artifact':
       return TabType.ARTIFACT
+    case 'artifactGroup':
+      return TabType.ARTIFACT_GROUP
     case 'artifactLibrary':
       return TabType.ARTIFACTS
     case 'usage':
@@ -84,9 +93,14 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
  * oneof case this client does not know — a tab kind added by a newer peer, which
  * must render as "not supported" rather than as a broken FILE tab.
  *
- * `details` is the description that the Worker sends beside an ARTIFACT payload.
+ * `details` and `groupDetails` are the descriptions that the Worker sends beside an
+ * ARTIFACT payload and beside an ARTIFACT_GROUP payload.
  */
-export function tabPayloadView(payload: TabPayload | undefined, details?: ArtifactTabDetails): TabPayloadView | null {
+export function tabPayloadView(
+  payload: TabPayload | undefined,
+  details?: ArtifactTabDetails,
+  groupDetails?: ArtifactGroupTabDetails,
+): TabPayloadView | null {
   const kind = payload?.kind
   if (!kind)
     return null
@@ -120,6 +134,19 @@ export function tabPayloadView(payload: TabPayload | undefined, details?: Artifa
       }
     }
   }
+  if (kind.case === 'artifactGroup') {
+    const sourceRef = kind.value.source?.reference
+    if (kind.value.ref?.groupId && sourceRef?.value) {
+      return {
+        kind: 'artifactGroup',
+        workingDir: '',
+        address: kind.value,
+        ...(groupDetails
+          ? { details: groupDetails }
+          : {}),
+      }
+    }
+  }
   if (kind.case === 'artifactLibrary')
     return { kind: 'artifactLibrary', workingDir }
   if (kind.case === 'usage')
@@ -147,6 +174,12 @@ export function tabPayloadView(payload: TabPayload | undefined, details?: Artifa
 export function artifactTabPayload(address: ArtifactAddress): MessageInitShape<typeof TabPayloadSchema> {
   return {
     kind: { case: 'artifact', value: address },
+  }
+}
+
+export function artifactGroupTabPayload(address: ArtifactGroupAddress): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    kind: { case: 'artifactGroup', value: address },
   }
 }
 

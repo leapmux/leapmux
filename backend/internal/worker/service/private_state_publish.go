@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -833,8 +834,8 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return callerReadsTabType(caller, tabType)
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
 		tabType := v.TabPayloadRevoked.GetTabType()
-		if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-			return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+		if tabcreation.IsArtifactViewerTabType(tabType) {
+			return callerReadsTabType(caller, tabType)
 		}
 		if tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 			return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)

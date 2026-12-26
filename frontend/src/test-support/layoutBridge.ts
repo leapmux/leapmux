@@ -1,10 +1,11 @@
+import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutTabPlacement } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { HubUserId } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
-import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SplitDirection } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   LayoutCommandCommittedSchema,
   NodeKind,
@@ -18,6 +19,7 @@ import {
   setLayoutBridge,
   tabWorkspaces,
 } from '~/lib/layout'
+import { isArtifactViewerTabType } from '~/stores/tab.types'
 import { TEST_ACCOUNT, TEST_HUB, TEST_USER_ID } from './testAccount'
 
 export { TEST_ACCOUNT, TEST_HUB, TEST_USER_ID }
@@ -110,7 +112,7 @@ function collectClosedArtifactPlacements(
   const placements: Record<string, LayoutTabPlacement> = {}
   const recordIfArtifact = (tabId: string) => {
     const tab = before.tabs[tabId]
-    if (tab && tab.tabType === TabType.ARTIFACT) {
+    if (tab && isArtifactViewerTabType(tab.tabType)) {
       placements[tabId] = create(LayoutTabPlacementSchema, {
         workspaceId: tab.workspaceId,
         workerId: tab.workerId,

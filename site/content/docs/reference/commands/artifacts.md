@@ -23,32 +23,51 @@ Run this command in an agent tab during a turn, or in a terminal tab. The Quake 
 
 Give the source as [file] or with `--input`. "-" as the path of `--input` reads from a pipe. The file extension selects the kind. For a pipe or an unknown extension, pass `--kind`.
 
+`--group` puts the new artifact into an existing artifact group. To publish several related files at once, run `leapmux artifact group publish`.
+
 _Mutates state._
 
 ```text
 leapmux artifact publish [file] [flags]
 ```
 
+**Input**
+
 | Flag | Description |
 |---|---|
 | `--kind string` | source format (default: the file extension decides for publish, and the base revision for revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
 | `--input string` | path of the source, or "-" to read from standard input |
-| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
+| `--media-type string` | media type of the source bytes |
+
+**Publication**
+
+| Flag | Description |
+|---|---|
 | `--title string` | title of the artifact (default: the "# " heading that a Markdown document starts with, or else the file name) |
 | `--summary string` | short description of the artifact |
 | `--file-name string` | file name that a download of the artifact suggests |
-| `--media-type string` | media type of the source bytes |
+| `--no-card` | publish without a card in the chat |
+
+**Group**
+
+| Flag | Description |
+|---|---|
+| `--group string` | full ID of the artifact group that receives the new artifact |
+| `--group-path string` | name of the new artifact inside `--group` (default: the file name) |
+
+_Common: `--request-id` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux artifact publish plan.md --json
 leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 --json
+leapmux artifact publish --group g1 --group-path checkout.png screenshot.png
 ```
 
 ### `leapmux artifact revise`
 
 Publish a new revision of an artifact. Run this command where `leapmux artifact publish` runs, and give the source in the same way.
 
-A revision joins an artifact only when the same agent or the same terminal published that artifact. For another artifact, the command creates a new artifact with its own ID, which the result states.
+The new revision becomes the next version of the same artifact, also when another tab published it. `--fork` creates a new artifact at version 1 instead, and the result states its ID. A revision from a tab in an archived workspace cannot be the base, with or without `--fork`. Run `leapmux artifact publish` in that case.
 
 The new revision keeps the kind of the base revision, but not its title and its summary. Without `--base-revision`, the base is the newest revision. With it, the command fails when a newer revision exists. The command finds the artifact in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
 
@@ -70,10 +89,10 @@ leapmux artifact revise <artifact> [file] [flags]
 
 | Flag | Description |
 |---|---|
-| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
 | `--title string` | title of the artifact (default: the "# " heading that a Markdown document starts with, or else the file name) |
 | `--summary string` | short description of the artifact |
 | `--file-name string` | file name that a download of the artifact suggests |
+| `--fork` | publish a new artifact that starts from this one, instead of its next version |
 
 **Source**
 
@@ -83,9 +102,14 @@ leapmux artifact revise <artifact> [file] [flags]
 | `--source-message string` | find the artifact in the chat message with this full ID |
 | `--source-tab string` | find the artifact in the artifact tab with this full ID |
 
+_Common: `--request-id` (see [common arguments and flags](#common-arguments-and-flags))._
+
 ```sh
 leapmux artifact revise a1 updated-plan.md --json
 leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.html --request-id run-2 --json
+
+# Keep the original artifact, and publish the changed file as a new one.
+leapmux artifact revise a1 --fork alternative-plan.md
 ```
 
 ### `leapmux artifact get`
@@ -116,7 +140,7 @@ leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.htm
 
 ### `leapmux artifact list`
 
-List the artifacts in the Artifacts Library of a Worker.
+List the artifacts in the Artifacts Library of a Worker. An artifact group takes one row, whose KIND states the number of artifacts in it. `leapmux artifact group get` shows its content. `--flat` lists every artifact instead, and no group.
 
 ```text
 leapmux artifact list [flags]
@@ -129,6 +153,7 @@ leapmux artifact list [flags]
 | `--limit int` | maximum number of artifacts to return (1-100) (default: 50) |
 | `--cursor string` | pagination cursor from a previous list call |
 | `--all` | also list the artifacts that `leapmux artifact hide` removed from the library |
+| `--flat` | list each artifact of a group in a row of its own, and no groups |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -177,10 +202,191 @@ leapmux artifact close-view [flags]
 leapmux artifact close-view --worker-id w1 --tab-id t1
 ```
 
+### `leapmux artifact group`
+
+Publish and manage groups of related artifacts.
+
+#### `leapmux artifact group publish`
+
+Publish files as one artifact group. The chat shows one card for the whole group.
+
+Run this command where `leapmux artifact publish` runs. It refuses `--hub`, `--ssh`, and `--via-worker`.
+
+The content of a single directory goes directly into the group. Each directory inside it becomes a subgroup. With several paths, each file goes into the group under its own name, and each directory becomes a subgroup.
+
+The command skips ".git" and every entry that `--exclude` matches. It refuses a symbolic link that leaves the directory. The file extension selects the kind of each artifact, and a file of an unknown kind stays a plain file.
+
+`--manifest` reads a JSON file instead of paths. It lists "items" and nested "subgroups". An item has a "file", which is relative to the manifest, or an "existingArtifactId", which moves an artifact of the library into the group. The optional fields of an item are "path", "kind", "title", "summary", "mediaType", and "fileName".
+
+_Mutates state._
+
+```text
+leapmux artifact group publish [path...] [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `[path]...` | A directory or a file to publish. |
+
+| Flag | Description |
+|---|---|
+| `--manifest string` | path of a JSON manifest that lists the artifacts, or "-" for standard input |
+| `--exclude string` | skip each file and directory that matches this pattern, such as "*.log" (repeatable or comma-separated) (repeatable) |
+| `--parent string` | full ID of the group that contains the new group |
+| `--path string` | name of the new group inside `--parent` (default: the title) |
+| `--title string` | title of the group (default: the name of the only directory) |
+| `--summary string` | short description of the group |
+| `--no-card` | publish without a card in the chat |
+
+_Common: `--request-id` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact group publish --title "Checkout verification" ./results
+leapmux artifact group publish --title "Release notes" notes.md screenshots --exclude "*.tmp" --json
+leapmux artifact group publish --manifest group.json --request-id checkout-1 --json
+```
+
+#### `leapmux artifact group revise`
+
+Compare files with an artifact group, and publish what changed. Give the files as `leapmux artifact group publish` takes them.
+
+The command matches each file with the artifact at the same path in the group. A file with new content becomes the next version of that artifact. A file at a new path becomes a new artifact. An unchanged file publishes nothing.
+
+An artifact that the input does not list stays in the group. With `--prune`, the command removes it from the group. An open tab and a chat card can still show a removed artifact.
+
+Without paths and without `--manifest`, the command changes only the title or the summary of the group.
+
+_Mutates state._
+
+```text
+leapmux artifact group revise <group> [path...] [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `[path]...` | A directory or a file to publish. |
+
+| Flag | Description |
+|---|---|
+| `--manifest string` | path of a JSON manifest that lists the artifacts, or "-" for standard input |
+| `--exclude string` | skip each file and directory that matches this pattern, such as "*.log" (repeatable or comma-separated) (repeatable) |
+| `--prune` | remove the artifacts and the subgroups that the input does not list |
+| `--title string` | new title of the group |
+| `--summary string` | short description of the group |
+| `--no-card` | publish without a card in the chat |
+
+_Common: `<group>`, `--request-id` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact group revise g1 ./results
+leapmux artifact group revise g1 ./results --prune --request-id run-2 --json
+leapmux artifact group revise g1 --title "Final results"
+```
+
+#### `leapmux artifact group create`
+
+Create an empty artifact group. Add artifacts to it later with the `--group` flag of `leapmux artifact publish`, or with `leapmux artifact group revise`.
+
+With `--parent`, the new group is a subgroup of an existing group. Run this command where `leapmux artifact publish` runs. It refuses `--hub`, `--ssh`, and `--via-worker`.
+
+_Mutates state._
+
+```text
+leapmux artifact group create [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--parent string` | full ID of the group that contains the new group |
+| `--path string` | name of the new group inside `--parent` (default: the title) |
+| `--title string` | title of the group (required) |
+| `--summary string` | short description of the group |
+| `--no-card` | publish without a card in the chat |
+
+_Common: `--request-id` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact group create --title "Nightly results"
+leapmux artifact group create --title "Mobile" --parent g1 --path mobile --json
+```
+
+#### `leapmux artifact group get`
+
+Show the artifacts and the subgroups of an artifact group.
+
+With `--output`, the command downloads the group as a ZIP file instead. The file holds the newest version of each artifact in the folders of the group. "-" writes the ZIP file to standard output, also with `--json`. The command writes nothing until the download is complete.
+
+The command finds the group in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
+
+```text
+leapmux artifact group get <group> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--output string` | ZIP file to write, or "-" for standard output |
+| `--source-message string` | find the group in the chat message with this full ID |
+| `--source-tab string` | find the group in the artifact group tab with this full ID |
+
+_Common: `<group>`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact group get g1
+leapmux artifact group get g1 --output results.zip
+```
+
+#### `leapmux artifact group list`
+
+List the artifact groups in the Artifacts Library of a Worker. To see standalone artifacts too, run `leapmux artifact list`.
+
+With `--parent`, the command lists what is directly inside one group: its artifacts and its subgroups.
+
+```text
+leapmux artifact group list [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--parent string` | full ID of the group whose content to list |
+| `--query string` | keep only the groups that hold this text in the title, the summary, or the name of an entry, in any letter case |
+| `--limit int` | maximum number of groups to return (1-100) (default: 50) |
+| `--cursor string` | pagination cursor from a previous list call |
+| `--all` | also list what `leapmux artifact group hide` removed from the library |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact group list
+leapmux artifact group list --parent g1 --json
+```
+
+#### `leapmux artifact group hide`
+
+Take an artifact group, with everything in it, out of the Artifacts Library. The cards in chats still open it. `--undo` puts it back into the library.
+
+_Mutates state._
+
+```text
+leapmux artifact group hide <group> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--undo` | restore a hidden group to the Artifacts Library |
+
+_Common: `<group>`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact group hide g1
+leapmux artifact group hide g1 --undo
+```
+
 ## Common arguments and flags
 
 Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
 
 | Argument or flag | Description |
 |---|---|
+| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
 | `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `<group>` | The full ID of an artifact group, as `leapmux artifact group list` prints it. |

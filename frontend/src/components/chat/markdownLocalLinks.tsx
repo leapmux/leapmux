@@ -27,7 +27,8 @@ export interface MarkdownLocalLinkActivationSource extends LocalLinkResolveOptio
  */
 export interface MarkdownLocalLinkContextValue extends Readonly<LocalLinkResolveOptions> {
   readonly workerId: string
-  readonly onActivate: (rawHref: string, placement?: 'child') => void
+  /** With `workingDir`, resolve the link against that directory and not against the ones of this context. */
+  readonly onActivate: (rawHref: string, placement?: 'child', workingDir?: string) => void
   readonly canOpenChild?: boolean
 }
 
@@ -67,7 +68,7 @@ export function createMarkdownLocalLinkContext(
     get homeDir() { return homeDir() },
     get flavor() { return flavor() },
     get canOpenChild() { return spec.canOpenChild?.() ?? false },
-    onActivate: (rawHref: string, placement?: 'child') => {
+    onActivate: (rawHref: string, placement?: 'child', workingDir?: string) => {
       const handler = spec.getOnActivate()
       if (!handler)
         return
@@ -75,8 +76,8 @@ export function createMarkdownLocalLinkContext(
       const currentFlavor = flavorFromOs(spec.workerOs(currentWorkerId))
       handler(rawHref, {
         workerId: currentWorkerId,
-        baseDir: spec.baseDir(currentFlavor),
-        workingDir: spec.workingDir(),
+        baseDir: workingDir || spec.baseDir(currentFlavor),
+        workingDir: workingDir || spec.workingDir(),
         homeDir: spec.homeDir(),
         flavor: currentFlavor,
         ...(placement && { placement }),
@@ -106,13 +107,39 @@ export function withMarkdownLocalLinkBeforeActivate(
     get homeDir() { return parent.homeDir },
     get flavor() { return parent.flavor },
     get canOpenChild() { return parent.canOpenChild ?? false },
-    onActivate: (rawHref: string, placement?: 'child') => {
+    onActivate: (rawHref: string, placement?: 'child', workingDir?: string) => {
       beforeActivate()
-      if (placement)
+      if (workingDir)
+        parent.onActivate(rawHref, placement, workingDir)
+      else if (placement)
         parent.onActivate(rawHref, placement)
       else
         parent.onActivate(rawHref)
     },
+  }
+}
+
+/**
+ * Wrap a parent local-link context so that the relative links of one document resolve
+ * against `getWorkingDir()`. An artifact version records the directory that it came
+ * from, which can differ from the directory of the tab. While the getter returns an
+ * empty string, the directories of `parent` apply.
+ */
+export function withMarkdownLocalLinkWorkingDir(
+  parent: MarkdownLocalLinkContextValue | undefined,
+  getWorkingDir: () => string,
+): MarkdownLocalLinkContextValue | undefined {
+  if (!parent)
+    return undefined
+  return {
+    get workerId() { return parent.workerId },
+    get baseDir() { return getWorkingDir() || parent.baseDir },
+    get workingDir() { return getWorkingDir() || parent.workingDir },
+    get homeDir() { return parent.homeDir },
+    get flavor() { return parent.flavor },
+    get canOpenChild() { return parent.canOpenChild ?? false },
+    onActivate: (rawHref: string, placement?: 'child', workingDir?: string) =>
+      parent.onActivate(rawHref, placement, workingDir || getWorkingDir()),
   }
 }
 

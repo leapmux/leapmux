@@ -27,6 +27,18 @@ export interface Revealed {
   observe: (el: Element) => void
 }
 
+export interface RevealedOptions {
+  /**
+   * Reveal the element only when it comes near the viewport, however long that takes.
+   *
+   * Set this for decoration that repeats many times, such as the thumbnails of a
+   * gallery. There the fallback would load every element after one second. The caller
+   * must show something useful before the reveal, because a silent observer then
+   * withholds the element.
+   */
+  waitForViewport?: boolean
+}
+
 /**
  * A one-way latch: false until the user scrolls an element into view, true
  * after.
@@ -53,7 +65,7 @@ export interface Revealed {
  * behind it are settings editors, so the cost of getting that wrong is a
  * control the user cannot reach at all.
  */
-export function createRevealed(): Revealed {
+export function createRevealed(options: RevealedOptions = {}): Revealed {
   const [revealed, setRevealed] = createSignal(false)
   let observer: IntersectionObserver | undefined
   let fallback: ReturnType<typeof setTimeout> | undefined
@@ -83,6 +95,8 @@ export function createRevealed(): Revealed {
       stop()
     }, { rootMargin: `${REVEAL_MARGIN_PX}px` })
     observer.observe(el)
+    if (options.waitForViewport)
+      return
     fallback = setTimeout(() => {
       setRevealed(true)
       stop()

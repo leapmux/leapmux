@@ -1,3 +1,4 @@
+import type { ArtifactGroupPublicationRow } from './model/artifactGroupPublication'
 import type { ArtifactPublicationRow } from './model/artifactPublication'
 import type { NotificationEntry } from './model/notification'
 import type { PersistedControlResponse } from './persistedControlResponse'
@@ -11,6 +12,7 @@ import { parseMessageContent } from '~/lib/messageParser'
 import { isWorkerWrittenNotification } from '~/lib/notificationTypes'
 import { refreshSettingsLabelRead } from '~/lib/settingsLabelCache'
 import { parseAssembledMessage } from './assembledMessage'
+import { readArtifactGroupPublication } from './model/artifactGroupPublication'
 import { readArtifactPublication } from './model/artifactPublication'
 import { classifyNotifications } from './notificationClassification'
 import { parsePersistedControlResponse } from './persistedControlResponse'
@@ -21,6 +23,7 @@ export type MessageCategory
   = | { kind: 'hidden' }
     | { kind: 'notification', entries: NotificationEntry[] }
     | { kind: 'artifact_publication', artifact: ArtifactPublicationRow }
+    | { kind: 'artifact_group_publication', group: ArtifactGroupPublicationRow }
     | { kind: 'tool_use' }
     | { kind: 'tool_result' }
     | { kind: 'assistant_text' }
@@ -60,9 +63,13 @@ function isLeapMuxUserPayload(input: ClassificationInput): boolean {
 
 export function classifyMessage(input: ClassificationInput, context?: ClassificationContext): MessageCategory {
   if (input.source === MessageSource.LEAPMUX && !input.wrapper) {
-    const artifact = readArtifactPublication(input.parentObject ?? input.topLevel)
+    const payload = input.parentObject ?? input.topLevel
+    const artifact = readArtifactPublication(payload)
     if (artifact !== undefined)
       return { kind: 'artifact_publication', artifact }
+    const group = readArtifactGroupPublication(payload)
+    if (group !== undefined)
+      return { kind: 'artifact_group_publication', group }
   }
   switch (input.assembledKind) {
     case AssembledMessageKind.REASONING:

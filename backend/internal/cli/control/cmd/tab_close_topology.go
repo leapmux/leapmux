@@ -13,6 +13,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 )
@@ -535,7 +536,7 @@ func finishPlannedTabClose(ctx context.Context, lc *layoutCall, topology tabClos
 	results := make(map[string]*tabCloseResult, len(refs))
 	workerTabs := make([]layoutTabRef, 0, len(topology.ordinary))
 	for _, tab := range topology.ordinary {
-		if tab.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if tabcreation.IsArtifactViewerTabType(tab.TabType) {
 			results[tab.TabID] = &tabCloseResult{ID: tab.TabID, Type: resolve.TabTypeWireName(tab.TabType), Status: "closed", Tombstoned: true}
 			continue
 		}

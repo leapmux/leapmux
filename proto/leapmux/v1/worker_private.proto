@@ -520,6 +520,7 @@ message TabPayload {
     ArtifactLibraryTabPayload artifact_library = 5;
     BrowserTabPayload         browser          = 6;
     UsageTabPayload           usage            = 7;
+    ArtifactGroupAddress      artifact_group   = 8;
   }
 }
 
@@ -632,15 +633,36 @@ message ArtifactTabDetails {
   string origin_agent_id = 3;
 }
 
+// ArtifactGroupTabDetails is the metadata of the group that an ARTIFACT_GROUP
+// tab shows, so that a client can label the tab before it loads the group tree.
+// The Worker reads it for each event and reply, and never stores it with the
+// payload.
+message ArtifactGroupTabDetails {
+  string title = 1;
+  uint32 item_count = 2;
+  uint32 subgroup_count = 3;
+  // The agent whose transcript shows the group. Empty when no saved message
+  // shows it.
+  string origin_agent_id = 4;
+}
+
 message TabPayloadRegistered {
   string tab_id = 1;
   TabPayload payload = 2;
   // Set for an ARTIFACT payload only.
   ArtifactTabDetails artifact_details = 3;
+  // Set for an ARTIFACT_GROUP payload only.
+  ArtifactGroupTabDetails artifact_group_details = 4;
 }
 
 message ArtifactRevisionsChanged {
-  string artifact_id = 1;
+  // Revised artifact IDs (one ID for single-artifact mutations, or the batch
+  // of IDs for group/discovery mutations so one live command never overflows
+  // the 256-slot critical ring).
+  repeated string artifact_ids = 1;
+  // The root group of the revised artifacts or of the changed group. Empty
+  // when the change touches no group.
+  string group_id = 2;
 }
 
 message ArtifactRevisionSubscriptionReady {}
@@ -673,6 +695,8 @@ message GetTabPayloadResponse {
   TabPayload payload = 1;
   // Set for an ARTIFACT payload only.
   ArtifactTabDetails artifact_details = 2;
+  // Set for an ARTIFACT_GROUP payload only.
+  ArtifactGroupTabDetails artifact_group_details = 3;
 }
 
 message SetQuakePanelRequest {

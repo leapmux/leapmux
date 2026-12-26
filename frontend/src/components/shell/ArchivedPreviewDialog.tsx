@@ -1,7 +1,8 @@
 import type { Component } from 'solid-js'
 import type { LocalLinkActivationSource } from './localLinkActivation'
+import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileTab } from '~/stores/tab.types'
@@ -45,6 +46,14 @@ export type ArchivedPreviewState
     address: ArtifactAddress
     mode?: ArtifactViewMode | undefined
     title?: string | undefined
+  }
+  | {
+    kind: 'artifactGroup'
+    workerId: string
+    workspaceId: string
+    address: ArtifactGroupAddress
+    title?: string | undefined
+    initialSelection?: ArtifactGroupLeafSelection | undefined
   }
 
 export interface ArchivedPreviewDialogProps {
@@ -136,8 +145,8 @@ const ArchivedFilePreviewDialog: Component<{
 }
 
 /**
- * Client-local read-only preview modal for unopened files, chat images, and
- * artifacts in an archived workspace. Zero CRDT mutations or tab registrations.
+ * Client-local read-only preview modal for unopened files, chat images,
+ * artifacts, and artifact groups in an archived workspace. Zero CRDT mutations or tab registrations.
  */
 export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (props) => {
   return (
@@ -152,9 +161,26 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
           <ArtifactPreviewDialog
             workerId={item.workerId}
             workspaceId={item.workspaceId}
-            address={item.address}
+            target={{ kind: 'artifact', address: item.address, viewMode: item.mode }}
             initialTitle={item.title}
-            initialViewMode={item.mode}
+            onClose={props.onClose}
+            onRevealOrigin={props.onRevealOrigin}
+            onActivateLocalLink={props.onActivateLocalLink}
+          />
+        )}
+      </Match>
+      <Match
+        when={props.preview.kind === 'artifactGroup'
+          ? props.preview
+          : undefined}
+        keyed
+      >
+        {item => (
+          <ArtifactPreviewDialog
+            workerId={item.workerId}
+            workspaceId={item.workspaceId}
+            target={{ kind: 'group', address: item.address, initialSelection: item.initialSelection }}
+            initialTitle={item.title}
             onClose={props.onClose}
             onRevealOrigin={props.onRevealOrigin}
             onActivateLocalLink={props.onActivateLocalLink}

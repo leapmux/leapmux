@@ -38,11 +38,70 @@ leapmux browser picks --publish-crop <id>
 
 These publish an image, a report with the screen sizes that you give, a report with the console and the network, a file that the page downloaded, and the image of an element that the user picked.
 
+## Artifact groups and batch publishing
+
+An artifact group is a folder of artifacts. Each artifact in it keeps its own versions. One command publishes the whole group, and the chat shows one card for it:
+
+```sh
+leapmux artifact group publish ./results --title 'Checkout verification' --json
+leapmux artifact group publish notes.md screenshots --title 'Release notes' --exclude '*.tmp' --json
+```
+
+- **One directory:** its content goes directly into the group, and each directory inside it becomes a subgroup.
+- **Several paths:** each file goes into the group under its own name, and each directory becomes a subgroup.
+- **Skipped entries:** `.git`, and every entry that `--exclude` matches.
+- **Refused entries:** an empty file, a symbolic link that leaves the directory, and a symbolic link to a directory.
+
+Use a manifest to give each file its own title, or to move an artifact that exists into the group:
+
+```sh
+leapmux artifact group publish --manifest group.json --json
+```
+
+```json
+{
+  "title": "Checkout verification",
+  "items": [
+    { "file": "summary.md", "title": "Summary" },
+    { "existingArtifactId": "<artifact>", "path": "timings.csv" }
+  ],
+  "subgroups": [
+    { "path": "desktop", "title": "Desktop", "items": [{ "file": "shots/cart.png" }] }
+  ]
+}
+```
+
+A `file` is relative to the directory of the manifest. The optional fields of an item are `path`, `kind`, `title`, `summary`, `mediaType`, and `fileName`.
+
+To add one artifact to a group that exists, give the ID of the group. `--group-path` sets its path in the group:
+
+```sh
+leapmux artifact publish "$LEAPMUX_DIR/tmp/cart.png" --group "$GROUP_ID" --group-path desktop/cart.png --json
+```
+
+`--no-card` publishes without a card in the chat. Use it when you publish several files one by one and one card is enough. `leapmux artifact group create --title 'Nightly results'` creates an empty group for that.
+
+`leapmux artifact group revise "$GROUP_ID" ./results --json` publishes what changed:
+
+- A file with new content becomes the next version of the artifact at the same path.
+- A file at a new path becomes a new artifact.
+- An unchanged file publishes nothing.
+- An artifact without a file stays, unless you pass `--prune`.
+
+`leapmux artifact group get "$GROUP_ID" --output results.zip` downloads the newest version of each artifact as a ZIP file.
+
+| What | Limit |
+|---|---|
+| Artifacts in one group, with its subgroups | 200 |
+| Subgroups in one group | 64, at most 8 levels deep |
+| Content of one group | 100 MiB |
+| Content of one `publish` or `revise` command | 50 MiB. Publish a part first, and add the rest with `group revise`. |
+
 ## Links and images inside a document
 
 A Markdown artifact, and an `<a href="...">` of an HTML artifact, take the links of a reply: `[src/auth.ts:42](src/auth.ts#L42)` opens the file at that line in the file viewer of LeapMux. Two rules differ:
 
-- A relative path starts at the working directory of the agent that published the artifact. In an archived workspace, it starts at the home directory of the Worker's user. Write absolute paths in a document that must keep its links.
+- A relative path starts at the working directory of the tab that published the version, so two versions of one artifact can start at two checkouts. For a version without a known directory in an archived workspace, it starts at the home directory of the Worker's user. Write absolute paths in a document that must keep its links.
 - `![Login screen](out/login.png)` shows an image only while the file exists on the Worker. Publish an image that must stay as an artifact of its own.
 
 ## UI mockups
@@ -224,7 +283,9 @@ leapmux artifact publish "$LEAPMUX_DIR/tmp/queue.html" --title 'Queue controls' 
 
 ## Revise with an exact base
 
-`leapmux artifact revise "$ARTIFACT_ID" <file> --json` appends to the newest version. When two writers work on one artifact, give the version that you started from. The command then fails when somebody published a newer one:
+`leapmux artifact revise "$ARTIFACT_ID" <file> --json` appends to the newest version of the artifact, also when another agent or terminal published it. `--fork` creates a new artifact at version 1 instead, and leaves the original as it is.
+
+When two writers work on one artifact, give the version that you started from. The command then fails when somebody published a newer one:
 
 ```sh
 leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/ci-report-v2.html" \

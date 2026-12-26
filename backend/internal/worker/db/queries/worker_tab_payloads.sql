@@ -5,7 +5,7 @@ SELECT CAST(sqlc.arg(user_id) AS TEXT), CAST(sqlc.arg(tab_id) AS TEXT),
 WHERE NOT EXISTS (
     SELECT 1 FROM worker_tab_payloads AS existing
     WHERE existing.user_id = sqlc.arg(user_id) AND existing.tab_id = sqlc.arg(tab_id)
-      AND existing.tab_type = sqlc.arg(artifact_tab_type)
+      AND existing.tab_type IN (sqlc.arg(artifact_tab_type), sqlc.arg(artifact_group_tab_type))
 )
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     tab_type = excluded.tab_type,
@@ -19,7 +19,10 @@ SELECT * FROM worker_tab_payloads WHERE user_id = ? AND tab_id = ?;
 SELECT * FROM worker_tab_payloads ORDER BY user_id, tab_id;
 
 -- name: ListArtifactViewerTabIDs :many
-SELECT tab_id FROM worker_tab_payloads WHERE user_id = ? AND tab_type = ? ORDER BY tab_id;
+SELECT tab_id, tab_type FROM worker_tab_payloads
+WHERE user_id = sqlc.arg(user_id)
+    AND tab_type IN (sqlc.arg(artifact_tab_type), sqlc.arg(artifact_group_tab_type))
+ORDER BY tab_id;
 
 -- name: ListWorkerTabPayloadsByUser :many
 -- Owner-scoped read backing the private-events bootstrap replay. The stream is
@@ -38,8 +41,8 @@ DELETE FROM worker_tab_payloads WHERE user_id = ? AND tab_id = ?;
 -- name: DeleteWorkerTabPayloadForClose :one
 DELETE FROM worker_tab_payloads
 WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id)
-  AND ((tab_type = sqlc.arg(artifact_tab_type) AND CAST(sqlc.arg(allow_artifact) AS INTEGER) = 1)
-       OR (tab_type <> sqlc.arg(artifact_tab_type) AND CAST(sqlc.arg(allow_artifact) AS INTEGER) = 0))
+  AND ((tab_type IN (sqlc.arg(artifact_tab_type), sqlc.arg(artifact_group_tab_type)) AND CAST(sqlc.arg(allow_artifact) AS INTEGER) = 1)
+       OR (tab_type NOT IN (sqlc.arg(artifact_tab_type), sqlc.arg(artifact_group_tab_type)) AND CAST(sqlc.arg(allow_artifact) AS INTEGER) = 0))
 RETURNING tab_type;
 
 -- name: SetPayloadTabWorkspaceArchived :execrows

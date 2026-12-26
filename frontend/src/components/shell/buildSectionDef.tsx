@@ -521,6 +521,8 @@ export function buildSectionDef(
             openArtifacts={ctx.openArtifacts}
             onOpenArtifact={ctx.onOpenArtifact}
             onOpenArtifactAsChild={ctx.onOpenArtifactAsChild}
+            onOpenArtifactGroup={ctx.onOpenArtifactGroup}
+            onOpenArtifactGroupAsChild={ctx.onOpenArtifactGroupAsChild}
             onRevealOrigin={ctx.onRevealArtifactOrigin}
             onCountChange={ctx.setArtifactsCount}
             ref={ctx.setArtifactsSectionHandle}

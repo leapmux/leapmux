@@ -209,6 +209,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     setArtifactsCount,
     get onOpenArtifact() { return props.onOpenArtifact },
     get onOpenArtifactAsChild() { return props.onOpenArtifactAsChild },
+    get onOpenArtifactGroup() { return props.onOpenArtifactGroup },
+    get onOpenArtifactGroupAsChild() { return props.onOpenArtifactGroupAsChild },
     get onOpenArtifactsLibrary() { return props.onOpenArtifactsLibrary },
     get onRevealArtifactOrigin() { return props.onRevealArtifactOrigin },
     get showGoalsAndTodos() { return props.showGoalsAndTodos },

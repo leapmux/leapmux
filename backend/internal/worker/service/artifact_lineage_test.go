@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 func observeCSV(t *testing.T, svc *Service, caller channel.Caller, agent, message, source string) *leapmuxv1.ArtifactRevisionView {
@@ -87,11 +88,17 @@ func TestArtifactLinkRefusesArchivedCandidate(t *testing.T) {
 	require.ErrorIs(t, err, errArtifactAccess)
 	_, err = svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{ID: "fork", WorkspaceArchived: false})
 	require.NoError(t, err)
+	// The candidate comes from another agent, and it still becomes the next
+	// revision of the base, with its own origin.
 	linked, err := svc.linkArtifactRevision(t.Context(), caller, request, nil)
 	require.NoError(t, err)
-	assert.NotEqual(t, base.GetRevision().GetRef().ArtifactId, linked.GetRevision().GetRef().ArtifactId)
-	assert.Equal(t, base.GetRevision().GetRef().RevisionId, linked.GetRevision().GetDerivedFromRevisionId())
-	assert.EqualValues(t, 1, linked.GetRevision().GetOrdinal())
+	assert.Equal(t, base.GetRevision().GetRef().ArtifactId, linked.GetRevision().GetRef().ArtifactId)
+	assert.Empty(t, linked.GetRevision().GetDerivedFromRevisionId())
+	assert.EqualValues(t, 2, linked.GetRevision().GetOrdinal())
+	assert.Equal(t, "fork", linked.GetRevision().GetAuthorAgentId())
+	forkAgent, err := svc.Queries.GetAgentByID(t.Context(), "fork")
+	require.NoError(t, err)
+	assert.Equal(t, pathutil.CanonicalizeAbsent(forkAgent.WorkingDir), linked.GetRevision().GetWorkingDir())
 }
 
 func TestArtifactLinkReplaysTheExactRetainedOccurrenceAfterCorrection(t *testing.T) {

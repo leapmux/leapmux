@@ -1,4 +1,5 @@
-import type { ArtifactAddress, DiscoveredArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactGroupLeafSelection } from './artifactGroupData'
+import type { ArtifactAddress, ArtifactGroupAddress, DiscoveredArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 
 export interface ArtifactInlineContext {
@@ -15,6 +16,9 @@ export interface ArtifactInlineContext {
   retry: () => void
   open?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
   openAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
+  /** Open a group in a tab. With `initialSelection`, the tab shows that artifact first. */
+  openGroup?: ((address: ArtifactGroupAddress, initialSelection?: ArtifactGroupLeafSelection) => void) | undefined
+  openGroupAsChild?: ((address: ArtifactGroupAddress, title?: string) => void) | undefined
   /** Whether the row is currently intersecting the viewport (governs playback and viewport-scoped discovery). */
   visible: () => boolean
   /**

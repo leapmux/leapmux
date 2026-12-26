@@ -119,6 +119,8 @@ product_terms:
       ja: ["成果物"]
       zh-cn: ["工件", "制品"]
       zh-tw: ["工件", "成品"]
+  - term: artifact group
+    means: "A folder of related artifacts in LeapMux, which shows as one card in the chat. Use the form of \"artifact\" for the first word. It is no group of users."
 
 terms:
   - en: agent

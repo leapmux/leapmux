@@ -2,11 +2,12 @@ import type { ArtifactAddress, GetArtifactResponse } from '~/generated/proto/lea
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
 import { loadChartRuntime } from '~/components/charts/chartRuntime'
+import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import * as toast from '~/components/common/Toast'
 import {
@@ -18,6 +19,7 @@ import {
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import { parseArtifactHtml, toPreviewTreePayload } from '~/lib/artifactHtmlParser'
 import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
@@ -25,6 +27,7 @@ import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
+import { fakeArtifactGroupWorker } from '~/test-support/artifactGroupTree'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -812,6 +815,7 @@ describe('ArtifactTabView', () => {
           mediaType: 'text/html',
           fileName: 'report.html',
           ordinal: 1n,
+          workingDir: '/repo',
           sourceSize: BigInt(bytes.length),
         },
         source: address.source,
@@ -842,7 +846,162 @@ describe('ArtifactTabView', () => {
       title: 'Report',
       originAgentId: 'agent-origin-7',
       ordinal: 1n,
+      workingDir: '/repo',
     }))
+  })
+
+  it.each([
+    ['Markdown', ArtifactKind.MARKDOWN, 'See [the source](src/app.ts).'],
+    ['HTML', ArtifactKind.HTML, '<p>See <a href="src/app.ts">the source</a>.</p>'],
+  ])('resolves the relative links of a %s version against the directory of that version', async (_, kind, text) => {
+    const directories: Record<string, string> = { v1: '/repo', v2: '/repo-wt', v3: '' }
+    const addressOf = (revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: `links-${kind}`, revisionId },
+      source: { reference: { case: 'library', value: true } },
+    })
+    const bytes = new TextEncoder().encode(text)
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation((_worker, request) => {
+      const { ref, source } = request.address!
+      return Promise.resolve(create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: ref!,
+            title: 'Notes',
+            kind,
+            mediaType: kind === ArtifactKind.HTML
+              ? 'text/html'
+              : 'text/markdown',
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+            workingDir: directories[ref!.revisionId!]!,
+          },
+          source: source!,
+        },
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+        chunk: bytes,
+      }))
+    })
+    vi.spyOn(artifactHtmlWorker, 'createArtifactHtmlWorkerClient').mockImplementation((_, _generation, markup, _reducedMotion, callbacks) => {
+      queueMicrotask(() => {
+        callbacks.onTree(toPreviewTreePayload(parseArtifactHtml(markup)))
+        callbacks.onReady()
+      })
+      return { start: vi.fn(), input: vi.fn(), motion: vi.fn(), dispose: vi.fn() }
+    })
+    const onActivate = vi.fn()
+    const links = createRoot(dispose => ({
+      dispose,
+      value: createMarkdownLocalLinkContext({
+        workerId: () => 'worker',
+        baseDir: () => '/fallback',
+        workingDir: () => '/fallback',
+        homeDir: () => '/home/alice',
+        workerOs: () => 'linux',
+        getOnActivate: () => onActivate,
+      }),
+    }))
+    const [address, setAddress] = createSignal(addressOf('v1'))
+    render(() => (
+      <MarkdownLocalLinkProvider value={links.value}>
+        <ArtifactTabView workerId="worker" workspaceId="workspace" address={address()} visible onRevision={vi.fn()} />
+      </MarkdownLocalLinkProvider>
+    ))
+    try {
+      for (const [revisionId, workingDir] of [['v1', '/repo'], ['v2', '/repo-wt'], ['v3', '/fallback']] as const) {
+        setAddress(addressOf(revisionId))
+        await waitFor(() => {
+          onActivate.mockClear()
+          fireEvent.click(kind === ArtifactKind.HTML
+            ? screen.getByRole('region', { name: 'HTML preview' }).shadowRoot!.querySelector('a')!
+            : screen.getByText('the source'))
+          expect(onActivate).toHaveBeenCalledWith('src/app.ts', expect.objectContaining({ workingDir, baseDir: workingDir }))
+        })
+      }
+    }
+    finally {
+      links.dispose()
+    }
+  })
+
+  describe('inside a group tab', () => {
+    function renderEmbedded(compact: boolean) {
+      vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => compact)
+      fakeArtifactGroupWorker({ files: { 'notes.md': { kind: ArtifactKind.MARKDOWN, title: 'Notes', ordinal: 2 } } })
+      const address = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'notes-md', revisionId: 'notes-md-v2' },
+        source: { reference: { case: 'groupTabId', value: 'group-tab' } },
+      })
+      const stepping = { index: 1, total: 3, hasPrev: true, hasNext: false, onPrev: vi.fn(), onNext: vi.fn() }
+      const onOpenStandaloneTab = vi.fn()
+      render(() => (
+        <ArtifactTabView
+          workerId="worker"
+          workspaceId="workspace"
+          address={address}
+          visible
+          onRevision={vi.fn()}
+          embeddedBreadcrumb={() => <nav aria-label="Path">Gallery › notes.md</nav>}
+          embeddedStepping={stepping}
+          onOpenStandaloneTab={onOpenStandaloneTab}
+        />
+      ))
+      return { address, stepping, onOpenStandaloneTab }
+    }
+
+    it('shares one header with the group, and keeps two actions beside the menu', async () => {
+      const { address, stepping, onOpenStandaloneTab } = renderEmbedded(false)
+      expect(await screen.findByTestId('artifact-version-trigger')).toBeInTheDocument()
+      const header = screen.getByTestId('artifact-tab-header')
+      expect(header.querySelector('h2')).toBeNull()
+      expect(screen.getByRole('navigation', { name: 'Path' })).toBeInTheDocument()
+      expect(header).toHaveTextContent('2 / 3')
+      expect(screen.getByRole('button', { name: 'Next Item' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Previous Item' }))
+      expect(stepping.onPrev).toHaveBeenCalledOnce()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open in Tab' }))
+      expect(onOpenStandaloneTab).toHaveBeenCalledWith(address, 'Notes')
+      expect(screen.getByRole('button', { name: 'Download Original' })).toBeInTheDocument()
+      const menu = screen.getAllByRole('menuitem', { hidden: true }).map(item => item.textContent)
+      expect(menu).toContain('Save as Version…')
+      expect(menu).not.toContain('Open in Tab')
+      expect(screen.queryByRole('button', { name: 'Save as Version…' })).not.toBeInTheDocument()
+    })
+
+    it('leaves the path and the steps to the group on a narrow screen', async () => {
+      renderEmbedded(true)
+      expect(await screen.findByTestId('artifact-version-trigger')).toBeInTheDocument()
+      expect(screen.queryByRole('navigation', { name: 'Path' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Next Item' })).not.toBeInTheDocument()
+      expect(screen.getAllByRole('menuitem', { hidden: true }).map(item => item.textContent)).toContain('Open in Tab')
+    })
+  })
+
+  it.each([
+    ['groupTabId', 'groupTab', 'tab-1'],
+    ['groupMessageId', 'groupMessage', 'agent:7'],
+  ] as const)('copies a link for an artifact that opened through %s', async (sourceCase, sourceKind, sourceId) => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'grouped', revisionId: 'rev-1' },
+      source: { reference: { case: sourceCase, value: sourceId } },
+    })
+    const bytes = new TextEncoder().encode('# Grouped')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: { ref: address.ref!, title: 'Grouped', kind: ArtifactKind.MARKDOWN, mediaType: 'text/markdown', ordinal: 1n, sourceSize: BigInt(bytes.length) },
+        source: address.source!,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example')
+    const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={address} visible onRevision={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy Version Link' }))
+    await waitFor(() => expect(copy).toHaveBeenCalledOnce())
+    expect(parseArtifactLinkHash(new URL(copy.mock.calls[0]![0]).hash)).toMatchObject({ artifactId: 'grouped', sourceKind, sourceId })
   })
 
   it('keeps the pinned revision mounted and downloadable when history changes and the Worker becomes ready', async () => {

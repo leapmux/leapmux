@@ -196,13 +196,13 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/service.(*Service).authorizeArtifactCallerIdentity": "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).publishArtifactRevision":         "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).directArtifactPrincipal":         "TestArtifactGatesRefuseZeroAndForeignIdentities",
-	"internal/worker/service.(*Service).terminalArtifactPrincipal":       "TestArtifactGatesRefuseZeroAndForeignIdentities",
-	"internal/worker/service.(*Service).commitAgentArtifactPublication":  "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).runTerminalPublication":          "TestArtifactGatesRefuseZeroAndForeignIdentities",
+	"internal/worker/service.(*Service).runAgentPublication":             "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).discoverArtifacts":               "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).listMessageArtifacts":            "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	"internal/worker/service.(*Service).stageArtifactDiscovery":          "TestArtifactGatesRefuseZeroAndForeignIdentities",
 	// A staged discovery transfer belongs to the caller that started it.
-	"internal/worker/service.(*artifactDiscoveryTransfers).authorizedStageLocked": "TestArtifactDiscoveryStageRefusesZeroAndForeignOwners",
+	"internal/worker/service.(*stagedUploadManager).authorizedUploadLocked": "TestArtifactDiscoveryStageRefusesZeroAndForeignOwners",
 	// A viewer revocation proof must name this Worker's current owner.
 	"internal/worker/service.(*Service).applyArtifactViewerProofs": "TestArtifactViewerProofRefusesZeroAndForeignOwners",
 

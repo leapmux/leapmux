@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,8 +57,8 @@ func parseArtifactKindToken(kindText string) (leapmuxv1.ArtifactKind, error) {
 func newArtifactCommand() *cobra.Command {
 	group := cli.Group("artifact", "Publish, download, and manage saved artifacts",
 		newArtifactPublishCommand(), newArtifactReviseCommand(), newArtifactGetCommand(),
-		newArtifactListCommand(), newArtifactHideCommand(), newArtifactCloseViewCommand())
-	group.Long = "Publish artifacts from an agent tab or a terminal tab, list, download, and hide them."
+		newArtifactListCommand(), newArtifactHideCommand(), newArtifactCloseViewCommand(), newArtifactGroupCommand())
+	group.Long = "Publish artifacts from an agent tab or a terminal tab, list, download, and hide them. Related artifacts can share an artifact group."
 	return group
 }
 
@@ -72,13 +73,20 @@ terminal cannot publish. The command acts as the tab that runs it, so it refuses
 
 Give the source as [file] or with --input. "-" as the path of --input reads from
 a pipe. The file extension selects the kind. For a pipe or an unknown extension,
-pass --kind.`,
+pass --kind.
+
+--group puts the new artifact into an existing artifact group. To publish several
+related files at once, run "leapmux artifact group publish".`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact publish plan.md --json"},
 			{Command: "leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 --json"},
+			{Command: "leapmux artifact publish --group g1 --group-path checkout.png screenshot.png"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addArtifactPublicationFlags(fs)
+			addSuppressCardFlag(fs, "publish without a card in the chat")
+			cli.SetFlagGroup(fs, noCardFlag, "Publication")
+			addArtifactGroupTargetFlags(fs, "", "Group")
 		},
 		Run: func(inv *cli.Invocation) (any, error) { return publishArtifact(inv, false) },
 	})
@@ -90,9 +98,10 @@ func newArtifactReviseCommand() *cobra.Command {
 		Long: `Publish a new revision of an artifact. Run this command where "leapmux artifact
 publish" runs, and give the source in the same way.
 
-A revision joins an artifact only when the same agent or the same terminal
-published that artifact. For another artifact, the command creates a new
-artifact with its own ID, which the result states.
+The new revision becomes the next version of the same artifact, also when another
+tab published it. --fork creates a new artifact at version 1 instead, and the
+result states its ID. A revision from a tab in an archived workspace cannot be the
+base, with or without --fork. Run "leapmux artifact publish" in that case.
 
 The new revision keeps the kind of the base revision, but not its title and its
 summary. Without --base-revision, the base is the newest revision. With it, the
@@ -102,9 +111,12 @@ place.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact revise a1 updated-plan.md --json"},
 			{Command: "leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.html --request-id run-2 --json"},
+			{Comment: "Keep the original artifact, and publish the changed file as a new one.", Command: "leapmux artifact revise a1 --fork alternative-plan.md"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addArtifactPublicationFlags(fs)
+			fs.Bool(forkFlag, false, "publish a new artifact that starts from this one, instead of its next version")
+			cli.SetFlagGroup(fs, forkFlag, "Publication")
 			fs.String("base-revision", "", "ID of the revision that the new one replaces (default: the newest revision)")
 			cli.SetFlagGroup(fs, "base-revision", "Source")
 			addArtifactSourceFlags(fs)
@@ -128,6 +140,42 @@ func addArtifactPublicationFlags(fs *pflag.FlagSet) {
 	for _, flag := range []string{"request-id", "title", "summary", "file-name"} {
 		cli.SetFlagGroup(fs, flag, "Publication")
 	}
+}
+
+const (
+	forkFlag      = "fork"
+	noCardFlag    = "no-card"
+	groupFlag     = "group"
+	groupPathFlag = "group-path"
+)
+
+func addSuppressCardFlag(fs *pflag.FlagSet, usage string) {
+	fs.Bool(noCardFlag, false, usage)
+}
+
+// addArtifactGroupTargetFlags adds the flags that put a new artifact into a group.
+// condition limits when a command accepts them, and is empty when it always does.
+func addArtifactGroupTargetFlags(fs *pflag.FlagSet, condition, flagGroup string) {
+	fs.String(groupFlag, "", "full ID of the artifact group that receives the new artifact"+condition)
+	fs.String(groupPathFlag, "", "name of the new artifact inside --group (default: the file name)")
+	cli.SetFlagGroup(fs, groupFlag, flagGroup)
+	cli.SetFlagGroup(fs, groupPathFlag, flagGroup)
+}
+
+func artifactGroupTarget(inv *cli.Invocation) (groupID, groupPath string, err error) {
+	groupID, groupPath = strings.TrimSpace(stringFlag(inv, groupFlag)), stringFlag(inv, groupPathFlag)
+	if inv.Changed(groupFlag) && groupID == "" {
+		return "", "", cli.Usagef("--%s must not be empty", groupFlag)
+	}
+	if inv.Changed(groupPathFlag) {
+		if groupID == "" {
+			return "", "", cli.Usagef("--%s requires --%s", groupPathFlag, groupFlag)
+		}
+		if err := artifact.ValidateGroupSegment(groupPath); err != nil {
+			return "", "", cli.Usagef("--%s: %v", groupPathFlag, err)
+		}
+	}
+	return groupID, groupPath, nil
 }
 
 func addArtifactSourceFlags(fs *pflag.FlagSet) {
@@ -280,10 +328,17 @@ func addBrowserArtifactMetadataFlags(fs *pflag.FlagSet, condition string, leadFl
 	fs.String("title", "", "title for the published artifact ("+condition+")")
 	fs.String("summary", "", "short description for the published artifact ("+condition+")")
 	fs.String(requestIDFlag, "", "publication request ID for idempotent retries ("+condition+")")
-	for _, name := range append(leadFlags, "title", "summary", requestIDFlag) {
+	fs.Bool(forkFlag, false, "with --revise, publish a new artifact that starts from that one, instead of its next version")
+	addSuppressCardFlag(fs, "publish without a card in the chat ("+condition+")")
+	addArtifactGroupTargetFlags(fs, " ("+condition+")", browserArtifactFlagGroup)
+	for _, name := range append(leadFlags, "title", "summary", requestIDFlag, forkFlag, noCardFlag) {
 		cli.SetFlagGroup(fs, name, browserArtifactFlagGroup)
 	}
 }
+
+// browserArtifactMetadataFlags lists the flags of addBrowserArtifactMetadataFlags,
+// which have an effect only when the command publishes.
+var browserArtifactMetadataFlags = []string{"title", "summary", requestIDFlag, forkFlag, noCardFlag, groupFlag, groupPathFlag}
 
 func addBrowserArtifactPublishFlags(fs *pflag.FlagSet) {
 	fs.Bool("publish", false, "publish the capture as an artifact instead of writing a scratch file")
@@ -303,6 +358,10 @@ type browserArtifactPublishOpts struct {
 	title     string
 	summary   string
 	requestID string
+	fork      bool
+	noCard    bool
+	groupID   string
+	groupPath string
 }
 
 func finalizeBrowserPublishOpts(inv *cli.Invocation, reviseID, scope string) (browserArtifactPublishOpts, error) {
@@ -313,12 +372,27 @@ func finalizeBrowserPublishOpts(inv *cli.Invocation, reviseID, scope string) (br
 	if reqID == "" {
 		reqID = requestScopedID("", scope)
 	}
+	groupID, groupPath, err := artifactGroupTarget(inv)
+	if err != nil {
+		return browserArtifactPublishOpts{}, err
+	}
+	fork := boolFlag(inv, forkFlag)
+	if fork && reviseID == "" {
+		return browserArtifactPublishOpts{}, cli.Usagef("--%s requires --revise", forkFlag)
+	}
+	if groupID != "" && reviseID != "" && !fork {
+		return browserArtifactPublishOpts{}, cli.Usagef("--%s cannot be combined with --revise, because a revision stays where the artifact is; add --%s", groupFlag, forkFlag)
+	}
 	return browserArtifactPublishOpts{
 		enabled:   true,
 		reviseID:  reviseID,
 		title:     stringFlag(inv, "title"),
 		summary:   stringFlag(inv, "summary"),
 		requestID: reqID,
+		fork:      fork,
+		noCard:    boolFlag(inv, noCardFlag),
+		groupID:   groupID,
+		groupPath: groupPath,
 	}, nil
 }
 
@@ -333,7 +407,7 @@ func parseBrowserArtifactPublishOpts(inv *cli.Invocation, scope string) (browser
 		return browserArtifactPublishOpts{}, cli.Usagef("specify either --publish or --revise, not both")
 	}
 	enabled := publish || reviseID != ""
-	for _, name := range []string{"title", "summary", requestIDFlag} {
+	for _, name := range browserArtifactMetadataFlags {
 		if inv.Changed(name) && !enabled {
 			return browserArtifactPublishOpts{}, cli.Usagef("--%s requires --publish or --revise", name)
 		}
@@ -355,7 +429,7 @@ func parseBrowserPickPublishOpts(inv *cli.Invocation) (string, browserArtifactPu
 		return "", browserArtifactPublishOpts{}, cli.Usagef("--revise must not be empty")
 	}
 	enabled := pickID != ""
-	for _, name := range []string{"revise", "title", "summary", requestIDFlag} {
+	for _, name := range append([]string{"revise"}, browserArtifactMetadataFlags...) {
 		if inv.Changed(name) && !enabled {
 			return "", browserArtifactPublishOpts{}, cli.Usagef("--%s requires --publish-crop", name)
 		}
@@ -488,10 +562,14 @@ func publishBrowserCaptureOrInline(
 
 	var (
 		pubReq = &leapmuxv1.PublishArtifactRequest{
-			RequestId: opts.requestID,
-			Title:     title,
-			Summary:   opts.summary,
-			Base:      base,
+			RequestId:         opts.requestID,
+			Title:             title,
+			Summary:           opts.summary,
+			Base:              base,
+			Fork:              opts.fork,
+			SuppressCard:      opts.noCard,
+			ParentGroupId:     opts.groupID,
+			GroupRelativePath: opts.groupPath,
 		}
 		remoteData       []byte
 		remoteTarget     *leapmuxv1.BrowserTargetInfo
@@ -636,6 +714,13 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 			return nil, err
 		}
 	}
+	var groupID, groupPath string
+	if !isRevise {
+		groupID, groupPath, err = artifactGroupTarget(inv)
+		if err != nil {
+			return nil, err
+		}
+	}
 	kindText := stringFlag(inv, "kind")
 	kind := leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED
 	if kindText != "" {
@@ -697,7 +782,8 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	if err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, &leapmuxv1.PublishArtifactRequest{
 		Kind: kind, Source: data, RequestId: requestID, Base: base, FileName: fileName,
 		MediaType: stringFlag(inv, "media-type"), Title: stringFlag(inv, "title"), Summary: stringFlag(inv, "summary"),
-		SourcePath: sourcePath,
+		SourcePath: sourcePath, Fork: isRevise && boolFlag(inv, forkFlag), SuppressCard: !isRevise && boolFlag(inv, noCardFlag),
+		ParentGroupId: groupID, GroupRelativePath: groupPath,
 	}, &result); err != nil {
 		return nil, artifactHintError(inv, err)
 	}
@@ -857,7 +943,9 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 func newArtifactListCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "list", Short: "List artifacts in the Worker's Artifacts Library",
-		Long: "List the artifacts in the Artifacts Library of a Worker.",
+		Long: `List the artifacts in the Artifacts Library of a Worker. An artifact group takes one
+row, whose KIND states the number of artifacts in it. "leapmux artifact group get"
+shows its content. --flat lists every artifact instead, and no group.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact list"},
 			{Command: "leapmux artifact list --kind markdown,svg --query design --json"},
@@ -869,17 +957,23 @@ func newArtifactListCommand() *cobra.Command {
 			fs.Uint32("limit", 50, "maximum number of artifacts to return (1-100)")
 			fs.String("cursor", "", "pagination cursor from a previous list call")
 			fs.Bool("all", false, "also list the artifacts that \"leapmux artifact hide\" removed from the library")
+			fs.Bool("flat", false, "list each artifact of a group in a row of its own, and no groups")
 			addWorkerFlag(fs)
 		},
 		Run: runArtifactList,
 	}), commandSshPolicy{ambientWorker: true})
 }
 
+// artifactCLIListEntry is one row of the library: an artifact, or a group, which has
+// a GroupID instead of an artifact and a revision.
 type artifactCLIListEntry struct {
-	ArtifactID    string `json:"artifactId"`
-	RevisionID    string `json:"revisionId"`
-	Revision      uint64 `json:"revision"`
-	RevisionCount uint64 `json:"revisionCount"`
+	ArtifactID    string `json:"artifactId,omitempty"`
+	RevisionID    string `json:"revisionId,omitempty"`
+	Revision      uint64 `json:"revision,omitempty"`
+	RevisionCount uint64 `json:"revisionCount,omitempty"`
+	GroupID       string `json:"groupId,omitempty"`
+	ItemCount     uint32 `json:"itemCount,omitempty"`
+	SubgroupCount uint32 `json:"subgroupCount,omitempty"`
 	Kind          string `json:"kind"`
 	Title         string `json:"title"`
 	Summary       string `json:"summary,omitempty"`
@@ -889,14 +983,54 @@ type artifactCLIListEntry struct {
 	Hidden        bool   `json:"hidden,omitempty"`
 }
 
+func listEntryOfArtifact(item *leapmuxv1.ArtifactSummary) artifactCLIListEntry {
+	rev := item.GetLatest().GetRevision()
+	return artifactCLIListEntry{
+		ArtifactID:    rev.GetRef().GetArtifactId(),
+		RevisionID:    rev.GetRef().GetRevisionId(),
+		Revision:      rev.GetOrdinal(),
+		RevisionCount: item.GetRevisionCount(),
+		Kind:          artifact.KindToken(rev.GetKind()),
+		Title:         rev.GetTitle(),
+		Summary:       rev.GetSummary(),
+		SourceSize:    rev.GetSourceSize(),
+		UpdatedAt:     rev.GetCreatedAt(),
+		SourcePath:    item.GetSourcePath(),
+		Hidden:        item.GetHidden(),
+	}
+}
+
+func listEntryOfGroup(group *leapmuxv1.ArtifactGroupSummary) artifactCLIListEntry {
+	return artifactCLIListEntry{
+		GroupID:       group.GetGroupId(),
+		ItemCount:     group.GetItemCount(),
+		SubgroupCount: group.GetSubgroupCount(),
+		Kind:          groupKindToken,
+		Title:         group.GetTitle(),
+		Summary:       group.GetSummary(),
+		SourceSize:    group.GetTotalSize(),
+		UpdatedAt:     group.GetUpdatedAt(),
+		Hidden:        group.GetHidden(),
+	}
+}
+
+func (e artifactCLIListEntry) id() string {
+	if e.GroupID != "" {
+		return e.GroupID
+	}
+	return e.ArtifactID
+}
+
 type artifactCLIListResult struct {
 	Artifacts  []artifactCLIListEntry `json:"artifacts"`
 	NextCursor string                 `json:"nextCursor,omitempty"`
+	// empty is the text for a list without rows. The default speaks of artifacts.
+	empty string
 }
 
 func (r artifactCLIListResult) RenderText(w io.Writer) error {
 	if len(r.Artifacts) == 0 {
-		_, err := fmt.Fprintln(w, "No artifacts found.")
+		_, err := fmt.Fprintln(w, cmp.Or(r.empty, "No artifacts found."))
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
@@ -908,7 +1042,11 @@ func (r artifactCLIListResult) RenderText(w io.Writer) error {
 		if item.Hidden {
 			title += " [hidden]"
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\tv%d\t%d B\t%s\n", item.ArtifactID, item.Kind, item.Revision, item.SourceSize, title); err != nil {
+		kind, version := item.Kind, fmt.Sprintf("v%d", item.Revision)
+		if item.GroupID != "" {
+			kind, version = fmt.Sprintf("%s (%d)", item.Kind, item.ItemCount), "—"
+		}
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%d B\t%s\n", item.id(), kind, version, item.SourceSize, title); err != nil {
 			return err
 		}
 	}
@@ -925,7 +1063,7 @@ func (r artifactCLIListResult) RenderText(w io.Writer) error {
 func (r artifactCLIListResult) QuietLines() []string {
 	lines := make([]string, 0, len(r.Artifacts))
 	for _, item := range r.Artifacts {
-		lines = append(lines, item.ArtifactID)
+		lines = append(lines, item.id())
 	}
 	return lines
 }
@@ -951,6 +1089,7 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 		Limit:         limit,
 		Cursor:        stringFlag(inv, "cursor"),
 		IncludeHidden: includeHidden,
+		IncludeGroups: !boolFlag(inv, "flat"),
 	}
 	var resp leapmuxv1.ListArtifactsResponse
 	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
@@ -959,24 +1098,19 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	out := artifactCLIListResult{
-		Artifacts:  make([]artifactCLIListEntry, 0, len(resp.GetArtifacts())),
+		Artifacts:  make([]artifactCLIListEntry, 0, len(resp.GetArtifacts())+len(resp.GetEntries())),
 		NextCursor: resp.GetNextCursor(),
 	}
+	// The Worker fills one of the two lists, as include_groups selects.
 	for _, item := range resp.GetArtifacts() {
-		rev := item.GetLatest().GetRevision()
-		out.Artifacts = append(out.Artifacts, artifactCLIListEntry{
-			ArtifactID:    rev.GetRef().GetArtifactId(),
-			RevisionID:    rev.GetRef().GetRevisionId(),
-			Revision:      rev.GetOrdinal(),
-			RevisionCount: item.GetRevisionCount(),
-			Kind:          artifact.KindToken(rev.GetKind()),
-			Title:         rev.GetTitle(),
-			Summary:       rev.GetSummary(),
-			SourceSize:    rev.GetSourceSize(),
-			UpdatedAt:     rev.GetCreatedAt(),
-			SourcePath:    item.GetSourcePath(),
-			Hidden:        item.GetHidden(),
-		})
+		out.Artifacts = append(out.Artifacts, listEntryOfArtifact(item))
+	}
+	for _, entry := range resp.GetEntries() {
+		if group := entry.GetGroup(); group != nil {
+			out.Artifacts = append(out.Artifacts, listEntryOfGroup(group))
+			continue
+		}
+		out.Artifacts = append(out.Artifacts, listEntryOfArtifact(entry.GetArtifact()))
 	}
 	return out, nil
 }
@@ -1003,11 +1137,15 @@ type artifactCLIHideResult struct {
 }
 
 func (r artifactCLIHideResult) RenderText(w io.Writer) error {
-	if r.Hidden {
-		_, err := fmt.Fprintf(w, "Hidden %s from the Artifacts Library.\n", r.ArtifactID)
-		return err
+	return renderLibraryVisibility(w, r.ArtifactID, r.Hidden)
+}
+
+func renderLibraryVisibility(w io.Writer, id string, hidden bool) error {
+	format := "Restored %s to the Artifacts Library.\n"
+	if hidden {
+		format = "Hidden %s from the Artifacts Library.\n"
 	}
-	_, err := fmt.Fprintf(w, "Restored %s to the Artifacts Library.\n", r.ArtifactID)
+	_, err := fmt.Fprintf(w, format, id)
 	return err
 }
 

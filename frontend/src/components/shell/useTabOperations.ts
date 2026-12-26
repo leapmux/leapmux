@@ -21,7 +21,7 @@ import type { ClosedTabItem } from '~/stores/closedTabs.store'
 import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { Tab } from '~/stores/tab.types'
+import type { ArtifactGroupTab, ArtifactTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -47,7 +47,7 @@ import { browserTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { closedTabItemFromTab } from '~/stores/closedTabs.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { isPayloadBackedTabType } from '~/stores/tab.types'
+import { isArtifactViewerTab, isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, emitSetTabPinned, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
 import { closeState, commitTabTopology, refreshCloseState, refusePinnedClose, tabParticipatesInCheckoutClose } from './tabCloseTopology'
@@ -492,7 +492,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     await layoutClient.closeArtifactViewer({ workerId, tabId })
   }
 
-  const closeArtifactTab = async (tab: Tab, layoutCommitted = false): Promise<void> => {
+  const closeArtifactTab = async (tab: ArtifactTab | ArtifactGroupTab, layoutCommitted = false): Promise<void> => {
     if (layoutCommitted && tab.tileId) {
       try {
         if (tab.workspaceId === getActiveWorkspaceId())
@@ -506,7 +506,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     if (!tab.workerId)
       throw new Error('The artifact viewer has no hosting Worker.')
     const committed = !layoutCommitted && hasLiveTabRecord(tab.id)
-      ? await removeArtifactTabConfirmed(tab.id)
+      ? await removeArtifactTabConfirmed(tab.type, tab.id)
       : undefined
     if (!committed) {
       // A sibling client or a parent close batch can tombstone the viewer before
@@ -544,7 +544,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
    * (idempotent close).
    */
   const closeTabWithAction = (tab: Tab, worktree: WorktreeCloseChoice, layoutCommitted = false): Promise<TabCloseOutcome | undefined> => {
-    if (tab.type === TabType.ARTIFACT)
+    if (isArtifactViewerTab(tab))
       return closeArtifactTab(tab, layoutCommitted).then(() => undefined)
     // A tab in a workspace that is not the one on screen (DeleteBranchDialog
     // opened on another workspace's branch row) closes through the SAME ladder
@@ -678,7 +678,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     const key = tabKey(tab)
     if (closingTabKeys().has(key))
       return false
-    if (tab.type === TabType.ARTIFACT) {
+    if (isArtifactViewerTab(tab)) {
       addClosingTabKey(key)
       try {
         await closeArtifactTab(tab)
@@ -1058,6 +1058,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     handleFileOpen: payloadOpen.handleFileOpen,
     findArtifactTab: payloadOpen.findArtifactTab,
     handleArtifactOpen: payloadOpen.handleArtifactOpen,
+    handleArtifactGroupOpen: payloadOpen.handleArtifactGroupOpen,
+    findArtifactGroupTab: payloadOpen.findArtifactGroupTab,
     handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
     handleOpenUsageTab: payloadOpen.handleOpenUsageTab,
     closeArtifactViewerById,

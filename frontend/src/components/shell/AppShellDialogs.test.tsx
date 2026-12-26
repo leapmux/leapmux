@@ -150,6 +150,8 @@ function renderDialogs(
     hasUnresolvedFileOpen: () => false,
     retryArtifactOpen: vi.fn(async () => true),
     hasUnresolvedArtifactOpen: () => false,
+    retryArtifactGroupOpen: vi.fn(async () => true),
+    hasUnresolvedArtifactGroupOpen: () => false,
     registerPayload: vi.fn(async () => true),
     retireDraft: vi.fn(),
     retireWorkspace: vi.fn(),

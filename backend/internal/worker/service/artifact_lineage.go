@@ -76,9 +76,9 @@ func (svc *Service) linkArtifactRevision(ctx context.Context, caller channel.Cal
 		return nil, err
 	}
 	if !replayed {
-		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, row.ArtifactFamily.ID)
+		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, row.ArtifactFamily.RootGroupID, row.ArtifactFamily.ID)
 	}
-	return artifactMessageView(row, occurrence.AgentID, occurrence.ID, occurrence.Seq), nil
+	return artifactMessageView(row, isDirectArtifactCaller(caller), occurrence.AgentID, occurrence.ID, occurrence.Seq), nil
 }
 
 func loadLinkCandidateOccurrence(ctx context.Context, q *db.Queries, owner userid.UserID, req *leapmuxv1.LinkArtifactRevisionRequest) (db.GetArtifactRevisionMetadataRow, db.GetArtifactMessageAccessRow, error) {
@@ -123,6 +123,9 @@ func checkLinkCandidateEligibility(ctx context.Context, q *db.Queries, occurrenc
 	return err
 }
 
+// appendLinkedArtifactRevision appends the candidate to the family of the base,
+// also when another agent published the candidate. The new revision records the
+// agent of the candidate as its own origin.
 func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Queries, base, candidate db.GetArtifactRevisionMetadataRow, occurrence db.GetArtifactMessageAccessRow) (db.ArtifactRevisionLink, error) {
 	family := base.ArtifactFamily
 	// The base row came from an owner-filtered read, so its owner is stored
@@ -138,29 +141,29 @@ func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Quer
 	if head.ID != base.ArtifactRevision.ID {
 		return db.ArtifactRevisionLink{}, artifactLinkConflict()
 	}
-	now := sqltime.NewSQLiteTime(svc.Clock.Now())
-	if family.AuthorAgentID != "" && occurrence.AgentID != family.AuthorAgentID {
-		workingDir := ""
-		if agentRow, err := q.GetAgentByID(ctx, occurrence.AgentID); err == nil && agentRow.WorkingDir != "" {
-			workingDir = pathutil.CanonicalizeAbsent(agentRow.WorkingDir)
-		}
-		family.ID = id.Generate()
-		if err := q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
-			ID: family.ID, OwnerUserID: owner.String(), AuthorAgentID: occurrence.AgentID,
-			WorkingDir: workingDir, DerivedFromRevisionID: head.ID, CreatedAt: now,
-		}); err != nil {
-			return db.ArtifactRevisionLink{}, err
-		}
-	} else {
-		if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
-			OwnerUserID: owner.String(), ID: family.ID,
-		}); err != nil {
+	agentRow, err := q.GetAgentByID(ctx, occurrence.AgentID)
+	if err != nil {
+		return db.ArtifactRevisionLink{}, err
+	}
+	workingDir := ""
+	if agentRow.WorkingDir != "" {
+		workingDir = pathutil.CanonicalizeAbsent(agentRow.WorkingDir)
+	}
+	if _, err := q.UnhideArtifactFamily(ctx, db.UnhideArtifactFamilyParams{
+		OwnerUserID: owner.String(), ID: family.ID,
+	}); err != nil {
+		return db.ArtifactRevisionLink{}, err
+	}
+	if family.ParentGroupID.Valid {
+		if err := prepareGroupedRevision(ctx, q, owner, family, base.UncompressedSize, candidate.UncompressedSize); err != nil {
 			return db.ArtifactRevisionLink{}, err
 		}
 	}
 	revision, err := q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
 		ID: id.Generate(), ArtifactID: family.ID, SnapshotID: candidate.ArtifactRevision.SnapshotID,
-		Title: candidate.ArtifactRevision.Title, Summary: candidate.ArtifactRevision.Summary, CreatedAt: now,
+		Title: candidate.ArtifactRevision.Title, Summary: candidate.ArtifactRevision.Summary,
+		AuthorAgentID: occurrence.AgentID, WorkingDir: workingDir, SourcePath: candidate.ArtifactRevision.SourcePath,
+		CreatedAt: sqltime.NewSQLiteTime(svc.Clock.Now()),
 	})
 	if err != nil {
 		return db.ArtifactRevisionLink{}, err

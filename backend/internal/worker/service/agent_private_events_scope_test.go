@@ -287,7 +287,7 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 			TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: "t1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		}},
 		"artifact_revisions_changed": {Command: &leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged{
-			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: "artifact-1"},
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactIds: []string{"artifact-1"}},
 		}},
 		"agent_turn_end": {Command: &leapmuxv1.WorkerLiveCommand_AgentTurnEnd{
 			AgentTurnEnd: &leapmuxv1.AgentTurnEndEvent{AgentId: "a1"},
@@ -453,8 +453,8 @@ func TestArtifactPrivateEventsFilterBeforeOverflow(t *testing.T) {
 	}
 	authorized, readFiles, relayed := start(direct), start(fileOnly), start(delegated)
 	bus.PublishTabPayloadRevoked(owner, "file-tab", leapmuxv1.TabType_TAB_TYPE_FILE)
-	bus.PublishArtifactRevisionsChanged(owner, "private-family-1")
-	bus.PublishArtifactRevisionsChanged(owner, "private-family-2")
+	bus.PublishArtifactRevisionsChanged(owner, "", "private-family-1")
+	bus.PublishArtifactRevisionsChanged(owner, "", "private-family-2")
 	close(releaseSnapshot)
 	select {
 	case err := <-authorized.done:
@@ -518,8 +518,8 @@ func TestArtifactPrivateStreamSendsReadyAfterRegistrationAndRetriesOverflow(t *t
 		t.Fatal("the direct owner did not receive the readiness event")
 	}
 	require.True(t, svc.PrivateEvents.HasSubscribers(owner.UserID))
-	svc.PrivateEvents.PublishArtifactRevisionsChanged(owner.UserID, address.GetRef().GetArtifactId())
-	svc.PrivateEvents.PublishArtifactRevisionsChanged(owner.UserID, address.GetRef().GetArtifactId()+"-2")
+	svc.PrivateEvents.PublishArtifactRevisionsChanged(owner.UserID, "", address.GetRef().GetArtifactId())
+	svc.PrivateEvents.PublishArtifactRevisionsChanged(owner.UserID, "", address.GetRef().GetArtifactId()+"-2")
 	close(release)
 	select {
 	case <-done:

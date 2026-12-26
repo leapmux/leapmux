@@ -239,7 +239,7 @@ func TestArtifactLibraryQueriesAndRetention(t *testing.T) {
 		ID: "fam-archived", OwnerUserID: "user", AuthorAgentID: "agent-archived", WorkingDir: "/work/c", CreatedAt: t3,
 	}))
 	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
-		ID: "fam-archived-v1", ArtifactID: "fam-archived", SnapshotID: "snap-pdf", Title: "Archived Report", CreatedAt: t3,
+		ID: "fam-archived-v1", ArtifactID: "fam-archived", SnapshotID: "snap-pdf", Title: "Archived Report", AuthorAgentID: "agent-archived", CreatedAt: t3,
 	})
 	require.NoError(t, err)
 
@@ -431,6 +431,7 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 	for _, arg := range []string{
 		"owner_user_id", "include_hidden", "source_path", "filter_kinds", "kinds_json",
 		"query_lower", "enforce_scope", "filter_agents", "filter_working_dirs", "filter_artifact_ids",
+		"filter_group_ids", "top_level_only",
 		"agent_ids_json", "working_dirs_json", "artifact_ids_json", "exclude_archived",
 		"has_cursor", "cursor_created_at", "cursor_artifact_id", "page_size",
 	} {
@@ -448,6 +449,8 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 		sql.Named("filter_agents", 0),
 		sql.Named("filter_working_dirs", 0),
 		sql.Named("filter_artifact_ids", 0),
+		sql.Named("filter_group_ids", 0),
+		sql.Named("top_level_only", 1),
 		sql.Named("agent_ids_json", "[]"),
 		sql.Named("working_dirs_json", "[]"),
 		sql.Named("artifact_ids_json", "[]"),
@@ -472,7 +475,8 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 	assert.Contains(t, plan, "idx_artifact_families_owner_", "ListArtifactFamilies must scan the denormalized owner/latest index: %s", plan)
 	assert.Contains(t, plan, "SEARCH r USING INDEX sqlite_autoindex_artifact_revisions_1 (id=?)", "ListArtifactFamilies must join the head revision by primary key: %s", plan)
 	assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY", "ListArtifactFamilies must not sort via a temp B-tree: %s", plan)
-	assert.NotContains(t, plan, "idx_artifact_revisions_family", "ListArtifactFamilies must not run correlated scans over artifact_revisions: %s", plan)
+	assert.NotContains(t, plan, "SCAN v", "a contributor lookup must seek the revisions of one family: %s", plan)
+	assert.Contains(t, plan, "SEARCH v USING INDEX sqlite_autoindex_artifact_revisions_2 (artifact_id=?)", "a contributor lookup must seek the revisions of one family: %s", plan)
 }
 
 func TestArtifactSnapshotProvenanceCascadeAndChecks(t *testing.T) {

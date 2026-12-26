@@ -336,6 +336,43 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:   "ListRootArtifactGroupsVisible",
+			index:  "idx_artifact_groups_owner_root_hidden",
+			seek:   "SEARCH visible USING INDEX idx_artifact_groups_owner_root_hidden (owner_user_id=? AND hidden_from_library_at=?",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run:    func(t *testing.T) { listNoRootArtifactGroups(t, q, 0) },
+		},
+		{
+			name:   "ListRootArtifactGroupsWithHidden",
+			index:  "idx_artifact_groups_owner_root_updated",
+			seek:   "SEARCH every USING INDEX idx_artifact_groups_owner_root_updated (owner_user_id=?",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run:    func(t *testing.T) { listNoRootArtifactGroups(t, q, 1) },
+		},
+		{
+			name:  "GetArtifactFamilyByRootGroupPath",
+			index: "idx_artifact_families_root_group_path",
+			seek:  "SEARCH artifact_families USING INDEX idx_artifact_families_root_group_path (root_group_id=? AND group_relative_path=?)",
+			run: func(t *testing.T) {
+				_, err := q.GetArtifactFamilyByRootGroupPath(t.Context(), queries.GetArtifactFamilyByRootGroupPathParams{
+					OwnerUserID: "user-1", RootGroupID: "root", RelativePath: "desktop/step-1.png",
+				})
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
+		{
+			name:  "DeleteUnpinnedEmptySubgroup",
+			index: "idx_artifact_families_parent_group",
+			seek:  "SEARCH f USING COVERING INDEX idx_artifact_families_parent_group (parent_group_id=?)",
+			run: func(t *testing.T) {
+				deleted, err := q.DeleteUnpinnedEmptySubgroup(t.Context(), queries.DeleteUnpinnedEmptySubgroupParams{
+					OwnerUserID: "user-1", ID: "group",
+				})
+				require.NoError(t, err)
+				assert.Zero(t, deleted)
+			},
+		},
+		{
 			name:   "ListUnackedTabAttention",
 			index:  "idx_tab_attention_unacked",
 			seek:   "SCAN tab_attention USING INDEX idx_tab_attention_unacked",
@@ -410,6 +447,16 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 		t.Errorf("partial index %s has no case here: add one that asserts a query seeks it, "+
 			"or state in `unpinned` why no query rides it", index)
 	}
+}
+
+func listNoRootArtifactGroups(t *testing.T, q *queries.Queries, includeHidden int64) {
+	t.Helper()
+	rows, err := q.ListRootArtifactGroups(t.Context(), queries.ListRootArtifactGroupsParams{
+		OwnerUserID: "user-1", IncludeHidden: includeHidden, ExcludeArchived: 1,
+		AgentIdsJson: "[]", WorkingDirsJson: "[]", GroupIdsJson: "[]", ArtifactIdsJson: "[]", PageSize: 51,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, rows)
 }
 
 // partialIndexes reports every partial index the live schema declares, which is

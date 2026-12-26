@@ -345,10 +345,10 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		response, publishErr := svc.PublishTab(attempt, op.publication)
 		cancel()
 		var hosted *leapmuxv1.ResolveTabPublicationResponse
-		// Exclude TAB_TYPE_ARTIFACT because artifact viewer tabs use atomic
+		// Exclude the artifact viewer tabs, because they use atomic
 		// pin retirement without a ResolveTabPublication confirmation step.
 		payloadTab := isPayloadTabType(op.publication.GetTabType()) &&
-			op.publication.GetTabType() != leapmuxv1.TabType_TAB_TYPE_ARTIFACT
+			!tabcreation.IsArtifactViewerTabType(op.publication.GetTabType())
 		if payloadTab && publishErr == nil && response.GetPublished() != nil {
 			attempt, cancel := context.WithTimeout(c.ctx, timeout)
 			hosted, publishErr = svc.ResolveTabPublication(attempt, op.publication)
@@ -447,7 +447,7 @@ func (svc *Service) rejectTabCreation(ctx context.Context, row db.TabCreation, m
 		return 0, errCreationOwnerMissing
 	}
 	kind := leapmuxv1.TabType(row.TabType)
-	if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+	if !tabcreation.IsArtifactViewerTabType(kind) {
 		return svc.Queries.SaveTabCreationRejection(ctx, db.SaveTabCreationRejectionParams{
 			State: creationRejected, FailureMessage: message, PublicationResult: payload,
 			UserID: owner.String(), WorkerID: row.WorkerID, TabID: row.TabID, State_2: creationPending,
@@ -584,7 +584,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendCreationError(sender, &creationAbortedError{message: "the created payload was closed"})

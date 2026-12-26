@@ -1,5 +1,5 @@
 import type { AgentActivityState, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -320,6 +320,12 @@ export interface ArtifactTab extends BaseTab {
   artifactViewMode?: ArtifactViewMode | undefined
 }
 
+export interface ArtifactGroupTab extends BaseTab {
+  type: TabType.ARTIFACT_GROUP
+  artifactGroupAddress?: ArtifactGroupAddress | undefined
+  artifactOriginAgentId?: string | undefined
+}
+
 /** Whether `tab` is an ordinary live tab that may own child tabs (AGENT or TERMINAL only). */
 export function canParentTab(tab: Tab): boolean {
   return tab.parentTabId !== undefined && (tab.type === TabType.AGENT || tab.type === TabType.TERMINAL)
@@ -361,7 +367,7 @@ export interface BrowserTab extends BaseTab {
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactsTab | BrowserTab | UsageTab
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactGroupTab | ArtifactsTab | BrowserTab | UsageTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -390,6 +396,17 @@ export function isBrowserTab(t: Tab): t is BrowserTab {
 export function isUsageTab(t: Tab): t is UsageTab {
   return t.type === TabType.USAGE
 }
+/** The tab kinds that show saved artifacts. The Hub confirms their close before the Worker releases what they show. */
+export type ArtifactViewerTabType = TabType.ARTIFACT | TabType.ARTIFACT_GROUP
+
+export function isArtifactViewerTabType(type: TabType): type is ArtifactViewerTabType {
+  return type === TabType.ARTIFACT || type === TabType.ARTIFACT_GROUP
+}
+
+export function isArtifactViewerTab(t: Tab): t is ArtifactTab | ArtifactGroupTab {
+  return isArtifactViewerTabType(t.type)
+}
+
 /**
  * True for the tab kinds whose contents live in a worker-side `TabPayload`
  * rather than in the Hub's layout state.
@@ -397,7 +414,7 @@ export function isUsageTab(t: Tab): t is UsageTab {
  * AGENT and TERMINAL metadata comes from their dedicated Worker RPCs,
  * ListAgents and ListTerminals. Ordinary creation supplies its identity in the
  * creation descriptor. The Hub must never receive a private payload in plaintext.
- * FILE, IMAGE, ARTIFACT and BROWSER resolve their private payloads through shared
+ * FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP and BROWSER resolve their private payloads through shared
  * registration, replay, read, and revocation behavior. Consumers use this
  * predicate to select that behavior.
  *
@@ -414,7 +431,7 @@ export function isUsageTab(t: Tab): t is UsageTab {
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS || type === TabType.BROWSER || type === TabType.USAGE
+  return type === TabType.FILE || type === TabType.IMAGE || isArtifactViewerTabType(type) || type === TabType.ARTIFACTS || type === TabType.BROWSER || type === TabType.USAGE
 }
 
 export interface AgentRestartAction {

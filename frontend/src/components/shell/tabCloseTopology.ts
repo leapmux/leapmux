@@ -28,6 +28,7 @@ import {
 } from '~/lib/layout'
 import { closedTabItemFromTab, orderClosedTabsForRestore } from '~/stores/closedTabs.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { isArtifactViewerTabType } from '~/stores/tab.types'
 import { deletedBranchCommit, warnKeptBranch } from './closeResultToast'
 import { KEEP_WORKTREE } from './closeTabOnWorker'
 import { showDeletionToast } from './deletionToast'
@@ -213,10 +214,10 @@ export function buildWorktreeTabReview(
 /**
  * Whether a tab type participates in Git worktree/checkout inspection and
  * live-process busy confirmation on close. Viewer-only tabs (`ARTIFACT`,
- * `ARTIFACTS`, `IMAGE`, `USAGE`) never own a worktree or running process.
+ * `ARTIFACT_GROUP`, `ARTIFACTS`, `IMAGE`, `USAGE`) never own a worktree or running process.
  */
 export function tabParticipatesInCheckoutClose(type: TabType): boolean {
-  return type !== TabType.ARTIFACT
+  return !isArtifactViewerTabType(type)
     && type !== TabType.ARTIFACTS
     && type !== TabType.IMAGE
     && type !== TabType.USAGE

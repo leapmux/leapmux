@@ -9,6 +9,8 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -134,16 +136,16 @@ func TestArtifactPublicationRejectsTurnChangeAndRollsBackFailedReceipt(t *testin
 		Title: "Report", Source: []byte("<h1>Report</h1>"),
 	}
 	callerScope := "agent:" + caller.SourceTabID
-	in, err := svc.readInlinePublicationInput(caller, request, callerScope)
+	in, err := svc.readInlinePublicationInput(t.Context(), caller, request, callerScope)
 	require.NoError(t, err)
 	turn := svc.Output.captureArtifactTurn(caller.SourceTabID)
 	require.NotNil(t, turn)
 	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, in, turn)
 	require.NoError(t, err)
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
-	_, committed, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
+	result, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
 	require.ErrorContains(t, err, "same active agent turn")
-	assert.False(t, committed)
+	assert.Zero(t, result)
 
 	_, err = svc.DB.ExecContext(t.Context(), `
 		CREATE TRIGGER refuse_artifact_receipt BEFORE INSERT ON artifact_publication_receipts
@@ -202,15 +204,34 @@ func TestArtifactPublicationRevisesAnOwnOccurrenceThroughItsSavedTab(t *testing.
 	seedArtifactAgent(t, svc, "other-agent")
 	other := observeCSV(t, svc, reader, "other-agent", "other-table", "seconds\n05")
 	otherTab := pinArtifactForTest(t, svc, dispatcher, reader, "other-viewer", testArtifactAddress(other))
-	// Under Worker-wide non-archived same-owner scope, revising another agent's
-	// artifact creates a derived family (ordinal 1, derived_from_revision_id = base).
+	callerRow, err := svc.Queries.GetAgentByID(t.Context(), caller.SourceTabID)
+	require.NoError(t, err)
+	callerDir := pathutil.CanonicalizeAbsent(callerRow.WorkingDir)
+	// A tab revises the artifact of another agent in place, and the new revision
+	// records the tab that wrote it.
+	var crossTab leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "cross-agent-revise", Base: otherTab, Title: "Other timings", Source: []byte("seconds\n06"),
+	}, &crossTab)
+	assert.Equal(t, otherTab.GetRef().GetArtifactId(), crossTab.GetRevision().GetRef().GetArtifactId())
+	assert.EqualValues(t, 2, crossTab.GetRevision().GetOrdinal())
+	assert.Empty(t, crossTab.GetRevision().GetDerivedFromRevisionId())
+	assert.Equal(t, caller.SourceTabID, crossTab.GetRevision().GetAuthorAgentId())
+	assert.Equal(t, callerDir, crossTab.GetRevision().GetWorkingDir())
+
+	// An explicit fork starts a separate artifact at version 1.
+	forkBase := &leapmuxv1.ArtifactAddress{Ref: crossTab.GetRevision().GetRef(), Source: artifactLibrarySource()}
 	var derived leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
-		RequestId: "cross-agent-derive", Base: otherTab, Title: "Other timings", Source: []byte("seconds\n06"),
+		RequestId: "cross-agent-fork", Base: forkBase, Fork: true, Title: "Other timings", Source: []byte("seconds\n07"),
 	}, &derived)
 	assert.NotEqual(t, otherTab.GetRef().GetArtifactId(), derived.GetRevision().GetRef().GetArtifactId())
 	assert.EqualValues(t, 1, derived.GetRevision().GetOrdinal())
-	assert.Equal(t, otherTab.GetRef().GetRevisionId(), derived.GetRevision().GetDerivedFromRevisionId())
+	assert.Equal(t, forkBase.GetRef().GetRevisionId(), derived.GetRevision().GetDerivedFromRevisionId())
+	content := messageJSONForTest(t, svc, caller.SourceTabID, derived.GetOrigin().GetMessageId())
+	assert.Equal(t, derived.GetRevision().GetRef().GetArtifactId(), content.Publication.ArtifactID,
+		"the chat card must specify the forked artifact")
+	assert.EqualValues(t, 1, content.Publication.Ordinal)
 
 	var revised leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, caller, procedure, &leapmuxv1.PublishArtifactRequest{
@@ -219,6 +240,132 @@ func TestArtifactPublicationRevisesAnOwnOccurrenceThroughItsSavedTab(t *testing.
 	assert.EqualValues(t, 2, revised.GetRevision().GetOrdinal())
 	assert.Equal(t, base.GetRef().GetArtifactId(), revised.GetRevision().GetRef().GetArtifactId())
 	assert.Equal(t, []byte("seconds\n01"), readArtifactTestSource(t, dispatcher, caller, base).GetChunk())
+}
+
+func messageJSONForTest(t *testing.T, svc *Service, agentID, messageID string) artifactPublicationEnvelope {
+	t.Helper()
+	row, err := svc.Queries.GetMessageByAgentAndID(t.Context(), db.GetMessageByAgentAndIDParams{AgentID: agentID, ID: messageID})
+	require.NoError(t, err)
+	raw, err := msgcodec.Decompress(row.Content, row.ContentCompression)
+	require.NoError(t, err)
+	var content artifactPublicationEnvelope
+	require.NoError(t, json.Unmarshal(raw, &content))
+	return content
+}
+
+func TestArtifactPublicationForkRejectsUnsetBase(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
+	direct := artifactTestCaller(t, svc)
+	base := &leapmuxv1.ArtifactAddress{
+		Ref: &leapmuxv1.ArtifactRef{ArtifactId: "artifact", RevisionId: "revision"}, Source: artifactLibrarySource(),
+	}
+	for name, request := range map[string]*leapmuxv1.PublishArtifactRequest{
+		"a fork without a base":                {Fork: true},
+		"a revision in place into a group":     {Base: base, ParentGroupId: "group"},
+		"a group path without a group":         {GroupRelativePath: "step-1.md"},
+		"a nested path for one artifact":       {ParentGroupId: "group", GroupRelativePath: "desktop/step-1.md"},
+		"a path that leaves the group":         {ParentGroupId: "group", GroupRelativePath: ".."},
+		"a path that starts with a drive":      {ParentGroupId: "group", GroupRelativePath: "C:notes.md"},
+		"a path that uses a Windows divider":   {ParentGroupId: "group", GroupRelativePath: `desktop\step-1.md`},
+		"a path that is longer than the limit": {ParentGroupId: "group", GroupRelativePath: strings.Repeat("a", contracts.MaxArtifactGroupPathChars+1)},
+	} {
+		request.RequestId, request.Kind = "invalid", leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN
+		request.Title, request.Source = "Notes", []byte("# Notes")
+		for _, caller := range []channel.Caller{direct, publisher} {
+			writer := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, nil)
+			if assert.Len(t, writer.errors, 1, name) {
+				assert.EqualValues(t, codes.InvalidArgument, writer.errors[0].code, name)
+			}
+		}
+	}
+	assertArtifactTableCounts(t, svc, map[string]int{"artifact_families": 0, "artifact_revisions": 0, "messages": 0})
+}
+
+func TestArtifactPublicationPreservesPerRevisionWorkingDirAndDigestParity(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _, _ := artifactPublicationFixture(t)
+	direct := artifactTestCaller(t, svc)
+	procedure := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+	dirA, dirB := pathutil.CanonicalizeAbsent(t.TempDir()), pathutil.CanonicalizeAbsent(t.TempDir())
+	seedArtifactTerminal(t, svc, "tab-a", dirA)
+	seedArtifactTerminal(t, svc, "tab-b", dirB)
+	tabA := terminalArtifactCaller(t, svc, "tab-a", "launch-a")
+	tabB := terminalArtifactCaller(t, svc, "tab-b", "launch-b")
+
+	var v1, v2 leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, tabA, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "v1", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Notes",
+		Source: []byte("# v1"), SourcePath: filepath.Join(dirA, "notes.md"),
+	}, &v1)
+	callArtifactRPC(t, dispatcher, tabB, procedure, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "v2", Base: testArtifactAddress(&v1), Title: "Notes",
+		Source: []byte("# v2"), SourcePath: filepath.Join(dirB, "notes.md"),
+	}, &v2)
+	require.Equal(t, v1.GetRevision().GetRef().GetArtifactId(), v2.GetRevision().GetRef().GetArtifactId())
+	first := readArtifactTestSource(t, dispatcher, direct, testArtifactAddress(&v1)).GetView().GetRevision()
+	second := readArtifactTestSource(t, dispatcher, direct, testArtifactAddress(&v2)).GetView().GetRevision()
+	assert.Equal(t, dirA, first.GetWorkingDir(), "a later revision must not change the directory of an earlier one")
+	assert.Equal(t, "tab-a", first.GetAuthorTerminalId())
+	assert.Equal(t, dirB, second.GetWorkingDir())
+	assert.Equal(t, "tab-b", second.GetAuthorTerminalId())
+
+	// A retry states or omits a value that the Worker can resolve. Both forms
+	// identify one publication, for an inline caller and for a direct one.
+	for name, caller := range map[string]channel.Caller{"inline": tabA, "direct": direct} {
+		explicit := &leapmuxv1.PublishArtifactRequest{
+			RequestId: "parity-new", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Parity",
+			Source: []byte("# Parity"), SourcePath: filepath.Join(dirA, "parity.md"), FileName: "parity.md",
+		}
+		omitted := proto.CloneOf(explicit)
+		omitted.Kind, omitted.FileName = leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, ""
+		var published, replayed leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, dispatcher, caller, procedure, explicit, &published)
+		callArtifactRPC(t, dispatcher, caller, procedure, omitted, &replayed)
+		assert.True(t, proto.Equal(&published, &replayed), name)
+		assert.Equal(t, "parity.md", replayed.GetRevision().GetFileName(), name)
+
+		revise := &leapmuxv1.PublishArtifactRequest{
+			RequestId: "parity-revise", Base: testArtifactAddress(&published), Title: "Parity", Source: []byte("# Parity 2"),
+		}
+		stated := proto.CloneOf(revise)
+		stated.Kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN
+		var revised, revisedReplay leapmuxv1.ArtifactRevisionView
+		callArtifactRPC(t, dispatcher, caller, procedure, revise, &revised)
+		callArtifactRPC(t, dispatcher, caller, procedure, stated, &revisedReplay)
+		assert.True(t, proto.Equal(&revised, &revisedReplay), name)
+
+		// The placement options belong to the identity of the request.
+		changed := proto.CloneOf(revise)
+		changed.Fork = true
+		conflict := callArtifactRPC(t, dispatcher, caller, procedure, changed, nil)
+		if assert.Len(t, conflict.errors, 1, name) {
+			assert.EqualValues(t, codes.AlreadyExists, conflict.errors[0].code, name)
+		}
+	}
+}
+
+func TestArtifactBrowserCaptureDigestCoversPlacement(t *testing.T) {
+	t.Parallel()
+	request := &leapmuxv1.PublishArtifactRequest{
+		RequestId: "capture", BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick"},
+		},
+	}
+	original, err := artifactBrowserCaptureDigest(request, "/work")
+	require.NoError(t, err)
+	for name, change := range map[string]func(*leapmuxv1.PublishArtifactRequest){
+		"fork":  func(r *leapmuxv1.PublishArtifactRequest) { r.Fork = true },
+		"group": func(r *leapmuxv1.PublishArtifactRequest) { r.ParentGroupId = "group" },
+		"path":  func(r *leapmuxv1.PublishArtifactRequest) { r.GroupRelativePath = "pick.png" },
+		"card":  func(r *leapmuxv1.PublishArtifactRequest) { r.SuppressCard = true },
+	} {
+		changed := proto.CloneOf(request)
+		change(changed)
+		digest, err := artifactBrowserCaptureDigest(changed, "/work")
+		require.NoError(t, err)
+		assert.NotEqual(t, original, digest, name)
+	}
 }
 
 func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
@@ -230,7 +377,7 @@ func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
 		RequestId: "archived", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>"),
 	}
-	in, err := svc.readInlinePublicationInput(caller, request, "agent:"+caller.SourceTabID)
+	in, err := svc.readInlinePublicationInput(t.Context(), caller, request, "agent:"+caller.SourceTabID)
 	require.NoError(t, err)
 	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, in, turn)
 	require.NoError(t, err)
@@ -238,13 +385,12 @@ func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
 		ID: caller.SourceTabID, WorkspaceArchived: true,
 	})
 	require.NoError(t, err)
-	result, committed, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
+	result, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
 	require.Error(t, err)
 	var status *rpcStatusError
 	require.ErrorAs(t, err, &status)
 	assert.Equal(t, codes.FailedPrecondition, status.code)
-	assert.False(t, committed)
-	assert.Nil(t, result)
+	assert.Zero(t, result)
 }
 
 func TestArtifactPublicationLogsMetadataForAnAuthorizedParserRefusal(t *testing.T) {
@@ -360,7 +506,7 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	require.Equal(t, old.SourceTabID, svc.artifactLaunch(old).agentID)
 	request := &leapmuxv1.PublishArtifactRequest{RequestId: "retired-publication", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>")}
-	in, err := svc.readInlinePublicationInput(old, request, "agent:"+agentID)
+	in, err := svc.readInlinePublicationInput(t.Context(), old, request, "agent:"+agentID)
 	require.NoError(t, err)
 	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), old, request, in, turn)
 	require.NoError(t, err)
@@ -382,10 +528,9 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	require.Equal(t, replacement.SourceTabID, svc.artifactLaunch(replacement).agentID)
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
 
-	result, committed, err := svc.commitAgentArtifactPublication(t.Context(), old, turn, prepared)
+	result, err := svc.commitAgentArtifactPublication(t.Context(), old, turn, prepared)
 	require.ErrorIs(t, err, errArtifactAccess)
-	assert.False(t, committed)
-	assert.Nil(t, result)
+	assert.Zero(t, result)
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 0, "artifact_publication_receipts": 0})
 	var success leapmuxv1.ArtifactRevisionView
 	callArtifactRPC(t, dispatcher, replacement, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, request, &success)

@@ -57,6 +57,8 @@ function activity(row: AffectedTab) {
   }
   if (row.type === TabType.BROWSER)
     return row.live ? 'Browser · Open' : 'Browser · Saved'
+  if (row.type === TabType.ARTIFACT_GROUP)
+    return 'Artifact group · Saved'
   const kind = TabType[row.type]!.toLowerCase()
   return `${kind.slice(0, 1).toUpperCase()}${kind.slice(1)} · Saved`
 }

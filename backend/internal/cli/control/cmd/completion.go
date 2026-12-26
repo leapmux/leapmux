@@ -167,7 +167,8 @@ func agentOptionFlagCompletions() map[string]cobra.CompletionFunc {
 
 func registerScopeCompletions(cmd *cobra.Command) {
 	for _, entry := range scopeTargetFlags {
-		if !entry.hasKind || cmd.Flags().Lookup(entry.name) == nil {
+		flag := cmd.Flags().Lookup(entry.name)
+		if !entry.hasKind || flag == nil || flag.Annotations[noTargetCompletion] != nil {
 			continue
 		}
 		k := entry.kind

@@ -758,7 +758,7 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 8),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 9),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a payload kind is a proto
@@ -795,6 +795,42 @@ CREATE TABLE worker_tab_payloads (
     PRIMARY KEY (user_id, tab_id)
 );
 
+-- A strict single-parent tree. A root group has depth 0, an empty relative_path,
+-- and its own ID in root_group_id. Only a root group owns the library retention
+-- of its tree, so a grouped row always stores retained_in_library = 0.
+CREATE TABLE artifact_groups (
+    id TEXT PRIMARY KEY CHECK (id <> ''),
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    parent_group_id TEXT REFERENCES artifact_groups(id) ON DELETE CASCADE,
+    root_group_id TEXT NOT NULL CHECK (root_group_id <> ''),
+    depth INTEGER NOT NULL DEFAULT 0 CHECK (typeof(depth) = 'integer') CHECK (depth BETWEEN 0 AND 8),
+    relative_path TEXT NOT NULL DEFAULT '' CHECK (length(relative_path) <= 512),
+    sort_order INTEGER NOT NULL DEFAULT 0 CHECK (typeof(sort_order) = 'integer') CHECK (sort_order >= 0),
+    author_agent_id TEXT NOT NULL DEFAULT '',
+    author_terminal_id TEXT NOT NULL DEFAULT '',
+    working_dir TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+    summary TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 2000),
+    retained_in_library INTEGER NOT NULL DEFAULT 0 CHECK (typeof(retained_in_library) = 'integer') CHECK (retained_in_library IN (0, 1)),
+    hidden_from_library_at DATETIME,
+    updated_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL,
+    CHECK ((parent_group_id IS NULL AND depth = 0 AND root_group_id = id AND relative_path = '')
+        OR (parent_group_id IS NOT NULL AND depth >= 1 AND root_group_id <> id AND relative_path <> '')),
+    CHECK (parent_group_id IS NULL OR retained_in_library = 0),
+    UNIQUE (root_group_id, relative_path)
+);
+CREATE INDEX idx_artifact_groups_owner_root_hidden
+    ON artifact_groups(owner_user_id, hidden_from_library_at, updated_at DESC, id DESC)
+    WHERE parent_group_id IS NULL;
+CREATE INDEX idx_artifact_groups_owner_root_updated
+    ON artifact_groups(owner_user_id, updated_at DESC, id DESC)
+    WHERE parent_group_id IS NULL;
+CREATE INDEX idx_artifact_groups_parent
+    ON artifact_groups(parent_group_id, sort_order, title, id);
+CREATE INDEX idx_artifact_groups_root
+    ON artifact_groups(root_group_id, depth, sort_order, id);
+
 CREATE TABLE artifact_families (
     id TEXT PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
@@ -808,8 +844,21 @@ CREATE TABLE artifact_families (
     latest_revision_id TEXT NOT NULL DEFAULT '',
     latest_revision_created_at DATETIME NOT NULL,
     revision_count INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision_count) = 'integer') CHECK (revision_count >= 0),
-    created_at DATETIME NOT NULL
+    parent_group_id TEXT REFERENCES artifact_groups(id) ON DELETE CASCADE,
+    root_group_id TEXT NOT NULL DEFAULT '',
+    group_relative_path TEXT NOT NULL DEFAULT '' CHECK (length(group_relative_path) <= 512),
+    group_sort_order INTEGER NOT NULL DEFAULT 0 CHECK (typeof(group_sort_order) = 'integer') CHECK (group_sort_order >= 0),
+    created_at DATETIME NOT NULL,
+    CHECK ((parent_group_id IS NULL AND root_group_id = '' AND group_relative_path = '')
+        OR (parent_group_id IS NOT NULL AND root_group_id <> '' AND group_relative_path <> '')),
+    CHECK (parent_group_id IS NULL OR retained_in_library = 0)
 );
+CREATE INDEX idx_artifact_families_parent_group
+    ON artifact_families(parent_group_id, group_sort_order, id)
+    WHERE parent_group_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_artifact_families_root_group_path
+    ON artifact_families(root_group_id, group_relative_path)
+    WHERE parent_group_id IS NOT NULL;
 CREATE INDEX idx_artifact_families_owner_hidden
     ON artifact_families(owner_user_id, hidden_from_library_at, latest_revision_created_at DESC, id DESC);
 CREATE INDEX idx_artifact_families_owner_latest
@@ -863,6 +912,13 @@ CREATE TABLE artifact_revisions (
     snapshot_id TEXT NOT NULL REFERENCES artifact_snapshots(id),
     title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
     summary TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 2000),
+    -- The origin of this revision. Any tab of the owner can revise an artifact,
+    -- so the origin can differ from the one of artifact_families. Two empty
+    -- author columns mean that the owner wrote the revision directly.
+    author_agent_id TEXT NOT NULL DEFAULT '',
+    author_terminal_id TEXT NOT NULL DEFAULT '',
+    working_dir TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL,
     UNIQUE (artifact_id, ordinal)
 );
@@ -870,6 +926,7 @@ CREATE INDEX idx_artifact_revision_snapshot ON artifact_revisions(snapshot_id);
 
 -- Keep artifact_families' denormalized head summary synchronized with revisions
 -- so ListArtifactFamilies uses index-backed keyset pagination with no temp sort.
+-- A new revision also moves updated_at of every group that contains the artifact.
 -- +goose StatementBegin
 CREATE TRIGGER trg_artifact_revisions_after_insert
 AFTER INSERT ON artifact_revisions
@@ -889,6 +946,23 @@ BEGIN
         END,
         revision_count = revision_count + 1
     WHERE id = NEW.artifact_id;
+
+    UPDATE artifact_groups
+    SET updated_at = CASE
+            WHEN NEW.created_at > updated_at THEN NEW.created_at
+            ELSE updated_at
+        END
+    WHERE EXISTS (
+        SELECT 1 FROM artifact_families AS f
+        WHERE f.id = NEW.artifact_id
+          AND f.parent_group_id IS NOT NULL
+          AND artifact_groups.root_group_id = f.root_group_id
+          AND (
+              artifact_groups.relative_path = ''
+              OR artifact_groups.id = f.parent_group_id
+              OR substr(f.group_relative_path, 1, length(artifact_groups.relative_path) + 1) = artifact_groups.relative_path || '/'
+          )
+    );
 END;
 -- +goose StatementEnd
 
@@ -946,6 +1020,34 @@ CREATE TABLE artifact_publication_receipts (
     message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
     PRIMARY KEY (caller_scope, request_id)
 );
+CREATE TABLE artifact_group_message_refs (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    block_locator TEXT NOT NULL CHECK (length(block_locator) BETWEEN 1 AND 180),
+    group_id TEXT NOT NULL REFERENCES artifact_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (message_id, block_locator)
+);
+CREATE INDEX idx_artifact_group_message_group ON artifact_group_message_refs(group_id, message_id);
+
+CREATE TABLE artifact_group_tab_refs (
+    user_id TEXT NOT NULL,
+    tab_id TEXT NOT NULL,
+    group_id TEXT NOT NULL REFERENCES artifact_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, tab_id),
+    FOREIGN KEY (user_id, tab_id) REFERENCES worker_tab_payloads(user_id, tab_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_artifact_group_tab_group ON artifact_group_tab_refs(group_id);
+
+CREATE TABLE artifact_group_publication_receipts (
+    caller_scope TEXT NOT NULL CHECK (caller_scope <> ''),
+    request_id TEXT NOT NULL CHECK (length(request_id) BETWEEN 1 AND 80),
+    agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
+    request_sha256 BLOB NOT NULL CHECK (length(request_sha256) = 32),
+    group_id TEXT NOT NULL REFERENCES artifact_groups(id) ON DELETE CASCADE,
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    response_proto BLOB NOT NULL CHECK (length(response_proto) > 0),
+    PRIMARY KEY (caller_scope, request_id)
+);
+
 -- The quake reference count reads every payload tab of a set of directories,
 -- through the tab_locations view. Same shape as the agents and terminals
 -- lookups it is unioned with there.
@@ -1076,7 +1178,8 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- HARD DELETED on close, so its presence IS its openness.
 --
 -- The projection covers Git-participating payload-backed kinds only (FILE = 3
--- and BROWSER = 7); IMAGE (4), ARTIFACT (5), and ARTIFACTS (6) never
+-- and BROWSER = 7); IMAGE (4), ARTIFACT (5), ARTIFACTS (6),
+-- USAGE (8), and ARTIFACT_GROUP (9) never
 -- participate in worktrees or quake reference counts.
 -- TestTabLocationsPayloadFilterMatchesProtoOrdinals pins the literals below.
 --
@@ -1100,7 +1203,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 8),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 9),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,
@@ -1516,6 +1619,9 @@ DROP TABLE IF EXISTS usage_settings;
 DROP TABLE IF EXISTS tab_attention;
 DROP TABLE IF EXISTS worker_settings;
 DROP TABLE IF EXISTS provider_option_catalogs;
+DROP TABLE IF EXISTS artifact_group_publication_receipts;
+DROP TABLE IF EXISTS artifact_group_tab_refs;
+DROP TABLE IF EXISTS artifact_group_message_refs;
 DROP TABLE IF EXISTS artifact_publication_receipts;
 DROP TABLE IF EXISTS artifact_tab_refs;
 DROP TABLE IF EXISTS artifact_discovery_identities;
@@ -1527,6 +1633,7 @@ DROP TABLE IF EXISTS artifact_revisions;
 DROP TABLE IF EXISTS artifact_snapshot_provenance;
 DROP TABLE IF EXISTS artifact_snapshots;
 DROP TABLE IF EXISTS artifact_families;
+DROP TABLE IF EXISTS artifact_groups;
 DROP TABLE IF EXISTS ssh_hosts;
 DROP TRIGGER IF EXISTS semantic_event_agent_closed;
 DROP TRIGGER IF EXISTS semantic_event_terminal_closed;

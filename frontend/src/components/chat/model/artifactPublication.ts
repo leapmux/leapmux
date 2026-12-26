@@ -17,6 +17,18 @@ for (const [name, kind] of Object.entries(ArtifactKind)) {
     kinds.set(name.toLowerCase(), kind)
 }
 
+/** The kind that a token of a Worker envelope states, such as "image". */
+export function artifactKindFromToken(token: unknown): ArtifactKind | undefined {
+  return typeof token === 'string'
+    ? kinds.get(token)
+    : undefined
+}
+
+/** Tell whether a value has the form of the ID of an artifact, a version, or a group. */
+export function isArtifactIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w-]{1,80}$/.test(value)
+}
+
 export type ArtifactBrowserCaptureKindToken = Lowercase<Exclude<keyof typeof ArtifactBrowserCaptureKind, 'UNSPECIFIED'>>
 
 const BROWSER_CAPTURE_KINDS = new Set<ArtifactBrowserCaptureKindToken>()
@@ -125,13 +137,10 @@ export function readArtifactPublication(value: unknown): ArtifactPublicationRow 
   if (!isObject(value) || !isObject(value.artifactPublication))
     return undefined
   const { artifactId, revisionId, ordinal, kind, title, summary, inline, mediaType, fileName, sourceSize, provenance } = value.artifactPublication
-  const artifactKind = typeof kind === 'string'
-    ? kinds.get(kind)
-    : undefined
+  const artifactKind = artifactKindFromToken(kind)
   if (artifactKind === undefined)
     return undefined
-  if (typeof artifactId !== 'string' || !/^[\w-]{1,80}$/.test(artifactId)
-    || typeof revisionId !== 'string' || !/^[\w-]{1,80}$/.test(revisionId)
+  if (!isArtifactIdentifier(artifactId) || !isArtifactIdentifier(revisionId)
     || typeof ordinal !== 'number' || ordinal < 1 || !Number.isSafeInteger(ordinal)
     || typeof title !== 'string' || title.trim() === '' || Array.from(title).length > MAX_ARTIFACT_TITLE_CHARS
     || typeof summary !== 'string' || Array.from(summary).length > MAX_ARTIFACT_SUMMARY_CHARS

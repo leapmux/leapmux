@@ -221,6 +221,8 @@ export const OpenChildFileDialog: Component<{
 }
 
 export const OpenChildArtifactDialog: Component<{
+  /** The dialog opens an artifact group and not one artifact. */
+  group?: boolean | undefined
   title?: string | undefined
   tabs: () => readonly Tab[]
   defaultParentId?: string | undefined
@@ -236,14 +238,20 @@ export const OpenChildArtifactDialog: Component<{
     defaultParentId: () => props.defaultParentId,
     unresolved: isUnresolved,
     setError,
-    fallbackError: 'Cannot open the artifact.',
+    fallbackError: untrack(() => props.group)
+      ? 'Cannot open the artifact group.'
+      : 'Cannot open the artifact.',
     onRetry: observer => props.onRetry?.(observer),
     onOpen: (draft, observer) => props.onOpen(draft.parentTabId() ?? '', observer),
   })
   return (
     <ChildOpenDialogShell
-      title="Open Artifact as Child Tab"
-      submitLabel="Open Artifact"
+      title={props.group
+        ? 'Open Artifact Group as Child Tab'
+        : 'Open Artifact as Child Tab'}
+      submitLabel={props.group
+        ? 'Open Group'
+        : 'Open Artifact'}
       pending={dialog.pending()}
       unresolved={isUnresolved()}
       canSubmit={dialog.canSubmit()}

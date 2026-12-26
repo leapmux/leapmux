@@ -793,6 +793,12 @@ func TestRunTabClose_DeduplicatesNonAgentTargets(t *testing.T) {
 }
 
 func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP} {
+		t.Run(resolve.TabTypeWireName(kind), func(t *testing.T) { testArtifactViewerCloseSkipsWorkerChannels(t, kind) })
+	}
+}
+
+func testArtifactViewerCloseSkipsWorkerChannels(t *testing.T, kind leapmuxv1.TabType) {
 	first := fullTestID("viewer-first")
 	second := fullTestID("viewer-second")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m")
@@ -800,11 +806,11 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 	hub.workers = workerRows("worker-A", "worker-B")
 	for i, tabID := range []string{first, second} {
 		tab := &leapmuxv1.WorkspaceTab{
-			Tab:    &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: tabID},
+			Tab:    &leapmuxv1.TabIdent{TabType: kind, TabId: tabID},
 			TileId: "root-1", WorkerId: hub.workers[i].GetId(), WorkspaceId: "ws-1",
 		}
 		hub.tabs = append(hub.tabs, tab)
-		state.tab(tabID, "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+		state.tab(tabID, "root-1", kind)
 	}
 	hub.layout = state.st
 	var submitted []*leapmuxv1.LayoutCommand
@@ -821,7 +827,7 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 		item, ok := closed[i].(map[string]any)
 		require.True(t, ok, "%v", closed[i])
 		require.Equal(t, tabID, item["id"])
-		require.Equal(t, "artifact", item["type"])
+		require.Equal(t, resolve.TabTypeWireName(kind), item["type"])
 		require.Equal(t, true, item["tombstoned"])
 	}
 	submits := slices.DeleteFunc(hub.called(), func(procedure string) bool {
@@ -834,6 +840,14 @@ func TestRunTabClose_ArtifactOnlySkipsWorkerChannels(t *testing.T) {
 		closedIDs = append(closedIDs, ident.GetTabId())
 	}
 	assert.ElementsMatch(t, []string{first, second}, closedIDs)
+	// One viewer closes on a path of its own, with the same single command to the Hub.
+	alone := runControl(t, "tab", "close", "viewer-first", "--hub", harness.url).Data(t)
+	require.Equal(t, first, alone["id"])
+	require.Equal(t, resolve.TabTypeWireName(kind), alone["type"])
+	require.Equal(t, true, alone["tombstoned"])
+	require.Len(t, submitted, 2)
+	require.Len(t, submitted[1].GetCloseTabs().GetTabs(), 1)
+	assert.Equal(t, kind, submitted[1].GetCloseTabs().GetTabs()[0].GetTabType())
 	require.Zero(t, harness.channelOpens())
 }
 
@@ -841,6 +855,7 @@ func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing
 	libA := fullTestID("artifacts-lib-a")
 	libB := fullTestID("artifacts-lib-b")
 	viewerID := fullTestID("artifact-viewer")
+	groupViewerID := fullTestID("artifact-group-viewer")
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m")
 	hub := tabCloseHub()
 	hub.workers = workerRows("worker-A")
@@ -863,18 +878,25 @@ func TestRunTabClose_ArtifactsLibrarySkipsGitInspectAndRefusesDiscard(t *testing
 			WorkerId:    hub.workers[0].GetId(),
 			WorkspaceId: "ws-1",
 		},
+		{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, TabId: groupViewerID},
+			TileId:      "root-1",
+			WorkerId:    hub.workers[0].GetId(),
+			WorkspaceId: "ws-1",
+		},
 	}
 	state.
 		tabOnWorker(libA, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
 		tabOnWorker(libB, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).
-		tabOnWorker(viewerID, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+		tabOnWorker(viewerID, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
+		tabOnWorker(groupViewerID, "root-1", hub.workers[0].GetId(), leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP)
 	hub.layout = state.st
 
 	worker := &childCloseWorker{}
 	harness := startHubChannelHarness(t, hub, worker)
 
 	// --worktree=discard must be refused upfront for both ARTIFACTS and ARTIFACT tabs.
-	for _, target := range []string{"artifacts-lib-a", "artifact-viewer"} {
+	for _, target := range []string{"artifacts-lib-a", "artifact-viewer", "artifact-group-viewer"} {
 		res := runControl(t, "tab", "close", target, "--worktree", "discard", "--hub", harness.url)
 		res.requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, res.Stdout+res.Stderr, "cannot discard")

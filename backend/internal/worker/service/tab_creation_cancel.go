@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/proto"
@@ -41,7 +42,7 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 	if scope == leapmuxv1.Scope_SCOPE_UNSPECIFIED || scope == leapmuxv1.Scope_SCOPE_NEVER {
 		return false
 	}
-	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+	if tabcreation.IsArtifactViewerTabType(kind) && !canWriteArtifactViewer(caller) {
 		unlock()
 		sendPermissionDenied(sender, "artifact viewer cancellation requires direct owner access")
 		return true
@@ -57,8 +58,8 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		sendInternalError(sender, err.Error())
 		return true
 	}
-	if row.TabType == int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT) &&
-		(kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT || !canWriteArtifactViewer(caller)) {
+	if storedKind := leapmuxv1.TabType(row.TabType); tabcreation.IsArtifactViewerTabType(storedKind) &&
+		(kind != storedKind || !canWriteArtifactViewer(caller)) {
 		unlock()
 		sendPermissionDenied(sender, "artifact viewer cancellation requires its exact tab kind and direct owner access")
 		return true
@@ -73,7 +74,7 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 	}
 	if request.GetWorktreeAction() == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
 		switch kind {
-		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
 			unlock()
 			sendInvalidArgument(sender, "artifact viewer cancellation does not remove a worktree")
 			return true

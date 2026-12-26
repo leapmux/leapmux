@@ -2,11 +2,13 @@
 INSERT INTO artifact_families (
     id, owner_user_id, author_agent_id, author_terminal_id,
     source_path, working_dir, retained_in_library, derived_from_revision_id,
+    parent_group_id, root_group_id, group_relative_path, group_sort_order,
     created_at, latest_revision_created_at
 )
 VALUES (
     sqlc.arg(id), sqlc.arg(owner_user_id), sqlc.arg(author_agent_id), sqlc.arg(author_terminal_id),
     sqlc.arg(source_path), sqlc.arg(working_dir), sqlc.arg(retained_in_library), sqlc.arg(derived_from_revision_id),
+    sqlc.narg(parent_group_id), sqlc.arg(root_group_id), sqlc.arg(group_relative_path), sqlc.arg(group_sort_order),
     sqlc.arg(created_at), sqlc.arg(created_at)
 );
 
@@ -23,11 +25,14 @@ UPDATE artifact_families
 SET hidden_from_library_at = NULL
 WHERE owner_user_id = ? AND id = ?;
 
+-- MarkArtifactFamilyRetainedInLibrary keeps a family in the library. The root
+-- group owns the retention of a grouped family, so a grouped row stays at 0. The
+-- first known working directory stays, because each revision stores its own.
 -- name: MarkArtifactFamilyRetainedInLibrary :exec
 UPDATE artifact_families
-SET retained_in_library = 1,
+SET retained_in_library = CASE WHEN parent_group_id IS NULL THEN 1 ELSE 0 END,
     source_path = CASE WHEN CAST(sqlc.arg(source_path) AS TEXT) <> '' THEN CAST(sqlc.arg(source_path) AS TEXT) ELSE source_path END,
-    working_dir = CASE WHEN CAST(sqlc.arg(working_dir) AS TEXT) <> '' THEN CAST(sqlc.arg(working_dir) AS TEXT) ELSE working_dir END
+    working_dir = CASE WHEN working_dir = '' THEN CAST(sqlc.arg(working_dir) AS TEXT) ELSE working_dir END
 WHERE owner_user_id = sqlc.arg(owner_user_id) AND id = sqlc.arg(id);
 
 -- name: FindArtifactFamilyBySourcePath :one
@@ -39,18 +44,46 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
 ORDER BY f.created_at DESC, f.id DESC
 LIMIT 1;
 
+-- ListArtifactFamilies joins the head revision of each family. A caller that must
+-- not see archived work (exclude_archived = 1) gets the newest revision whose own
+-- origin is not archived, and each filter then reads that revision.
 -- name: ListArtifactFamilies :many
 SELECT sqlc.embed(f), sqlc.embed(r),
     s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
     p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_families AS f
-JOIN artifact_revisions AS r ON r.id = f.latest_revision_id
+JOIN artifact_revisions AS r ON r.id = CASE
+    WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.latest_revision_id
+    ELSE (
+        SELECT v.id FROM artifact_revisions AS v
+        WHERE v.artifact_id = f.id
+            AND NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+            AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1)
+        ORDER BY v.ordinal DESC LIMIT 1
+    )
+END
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
-    AND (CAST(sqlc.arg(include_hidden) AS INTEGER) = 1 OR f.hidden_from_library_at IS NULL)
-    AND (CAST(sqlc.arg(source_path) AS TEXT) = '' OR (f.source_path <> '' AND f.source_path = CAST(sqlc.arg(source_path) AS TEXT)))
+    AND (CAST(sqlc.arg(top_level_only) AS INTEGER) = 0 OR f.parent_group_id IS NULL)
+    AND (
+        CAST(sqlc.arg(include_hidden) AS INTEGER) = 1
+        OR (
+            f.hidden_from_library_at IS NULL
+            AND (f.parent_group_id IS NULL OR NOT EXISTS (
+                SELECT 1 FROM artifact_groups AS h
+                WHERE h.root_group_id = f.root_group_id AND h.hidden_from_library_at IS NOT NULL
+                    AND (h.relative_path = ''
+                        OR substr(f.group_relative_path, 1, length(h.relative_path) + 1) = h.relative_path || '/')
+            ))
+        )
+    )
+    AND (
+        CAST(sqlc.arg(source_path) AS TEXT) = ''
+        OR (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 AND f.source_path <> '' AND f.source_path = CAST(sqlc.arg(source_path) AS TEXT))
+        OR (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 1 AND r.source_path = CAST(sqlc.arg(source_path) AS TEXT))
+    )
     AND (
         CAST(sqlc.arg(filter_kinds) AS INTEGER) = 0
         OR s.kind IN (SELECT CAST(je.value AS INTEGER) FROM json_each(CAST(sqlc.arg(kinds_json) AS TEXT)) AS je)
@@ -60,30 +93,46 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
         OR instr(LOWER(r.title), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
         OR instr(LOWER(r.summary), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
         OR instr(LOWER(s.file_name), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
-        OR instr(LOWER(f.source_path), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
+        OR instr(LOWER(CASE WHEN CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 THEN f.source_path ELSE r.source_path END), CAST(sqlc.arg(query_lower) AS TEXT)) > 0
     )
     AND (
-        (CAST(sqlc.arg(enforce_scope) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_agents) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_artifact_ids) AS INTEGER) = 0)
+        (CAST(sqlc.arg(enforce_scope) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_agents) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 0
+            AND CAST(sqlc.arg(filter_artifact_ids) AS INTEGER) = 0 AND CAST(sqlc.arg(filter_group_ids) AS INTEGER) = 0)
         OR (
             CAST(sqlc.arg(filter_agents) AS INTEGER) = 1
-            AND f.author_agent_id <> ''
-            AND f.author_agent_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(agent_ids_json) AS TEXT)) AS je)
+            AND (
+                (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 AND f.author_agent_id <> ''
+                    AND f.author_agent_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(agent_ids_json) AS TEXT)) AS je))
+                OR EXISTS (
+                    SELECT 1 FROM artifact_revisions AS v
+                    WHERE v.artifact_id = f.id AND v.author_agent_id <> ''
+                        AND v.author_agent_id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(agent_ids_json) AS TEXT)) AS je)
+                        AND (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 OR (
+                            NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+                            AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1)
+                        ))
+                )
+            )
         )
         OR (
             CAST(sqlc.arg(filter_working_dirs) AS INTEGER) = 1
-            AND f.working_dir <> ''
-            AND f.working_dir IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(working_dirs_json) AS TEXT)) AS je)
+            AND (
+                (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 AND f.working_dir <> ''
+                    AND f.working_dir IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(working_dirs_json) AS TEXT)) AS je))
+                OR EXISTS (
+                    SELECT 1 FROM artifact_revisions AS v
+                    WHERE v.artifact_id = f.id AND v.working_dir <> ''
+                        AND v.working_dir IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(working_dirs_json) AS TEXT)) AS je)
+                        AND (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 OR (
+                            NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+                            AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1)
+                        ))
+                )
+            )
         )
         OR (
             CAST(sqlc.arg(filter_artifact_ids) AS INTEGER) = 1
             AND f.id IN (SELECT CAST(je.value AS TEXT) FROM json_each(CAST(sqlc.arg(artifact_ids_json) AS TEXT)) AS je)
-        )
-    )
-    AND (
-        CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0
-        OR (
-            NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = f.author_agent_id AND a.workspace_archived = 1)
-            AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = f.author_terminal_id AND t.workspace_archived = 1)
         )
     )
     AND (
@@ -93,6 +142,16 @@ WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     )
 ORDER BY f.latest_revision_created_at DESC, f.id DESC
 LIMIT sqlc.arg(page_size);
+
+-- CountActiveArtifactContributors counts the revisions of a family whose own
+-- origin is not archived. A revision without an author came from the owner
+-- directly, so it always counts.
+-- name: CountActiveArtifactContributors :one
+SELECT COUNT(*) FROM artifact_revisions AS v
+JOIN artifact_families AS f ON f.id = v.artifact_id
+WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
+    AND NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = v.author_agent_id AND a.workspace_archived = 1)
+    AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = v.author_terminal_id AND t.workspace_archived = 1);
 
 -- name: CreateArtifactSnapshot :exec
 INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, file_name, source,
@@ -108,10 +167,13 @@ INSERT INTO artifact_snapshot_provenance (
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: AppendArtifactRevision :one
-INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, summary, created_at)
+INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, summary,
+    author_agent_id, author_terminal_id, working_dir, source_path, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(artifact_id),
     COALESCE((SELECT MAX(ordinal) FROM artifact_revisions WHERE artifact_id = sqlc.arg(artifact_id)), 0) + 1,
-    sqlc.arg(snapshot_id), sqlc.arg(title), sqlc.arg(summary), sqlc.arg(created_at))
+    sqlc.arg(snapshot_id), sqlc.arg(title), sqlc.arg(summary),
+    sqlc.arg(author_agent_id), sqlc.arg(author_terminal_id), sqlc.arg(working_dir), sqlc.arg(source_path),
+    sqlc.arg(created_at))
 RETURNING *;
 
 -- name: GetArtifactRevision :one
@@ -177,7 +239,7 @@ WHERE artifact_tab_refs.user_id = sqlc.arg(user_id) AND f.owner_user_id = sqlc.a
 -- name: ListAccessibleArtifactRevisions :many
 SELECT sqlc.embed(artifact_revisions), artifact_snapshots.kind, artifact_snapshots.schema_version,
     artifact_snapshots.media_type, artifact_snapshots.file_name, artifact_snapshots.uncompressed_size,
-    f.derived_from_revision_id,
+    f.derived_from_revision_id, f.working_dir AS family_working_dir,
     p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
     p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_revisions
@@ -187,6 +249,10 @@ LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshot
 WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
     AND (artifact_revisions.ordinal < sqlc.arg(before_ordinal) OR sqlc.arg(before_ordinal) = 0)
     AND (artifact_revisions.id = sqlc.arg(revision_id) OR sqlc.arg(revision_id) = '')
+    AND (CAST(sqlc.arg(exclude_archived) AS INTEGER) = 0 OR (
+        NOT EXISTS (SELECT 1 FROM agents AS a WHERE a.id = artifact_revisions.author_agent_id AND a.workspace_archived = 1)
+        AND NOT EXISTS (SELECT 1 FROM terminals AS t WHERE t.id = artifact_revisions.author_terminal_id AND t.workspace_archived = 1)
+    ))
 ORDER BY artifact_revisions.ordinal DESC LIMIT sqlc.arg(page_size);
 
 -- name: BindArtifactMessage :exec
@@ -235,11 +301,13 @@ JOIN messages AS source ON source.id = ref.message_id
 JOIN messages AS target ON target.agent_id = sqlc.arg(target_agent_id) AND target.seq = source.seq
 WHERE source.agent_id = sqlc.arg(source_agent_id);
 
+-- DeleteExpiredArtifactGroups collects a grouped family with its whole tree.
 -- name: DeleteExpiredArtifactFamilies :execresult
 DELETE FROM artifact_families
 WHERE id IN (
     SELECT f.id FROM artifact_families AS f
-    WHERE EXISTS (SELECT 1 FROM artifact_revisions AS r WHERE r.artifact_id = f.id)
+    WHERE f.parent_group_id IS NULL
+        AND EXISTS (SELECT 1 FROM artifact_revisions AS r WHERE r.artifact_id = f.id)
         AND NOT EXISTS (
             SELECT 1 FROM artifact_revisions AS r
             WHERE r.artifact_id = f.id AND (
@@ -262,16 +330,6 @@ WHERE NOT EXISTS (SELECT 1 FROM artifact_revisions AS r WHERE r.snapshot_id = ar
 -- name: GetArtifactDiscoveryMessage :one
 SELECT * FROM messages WHERE id = ?;
 
--- name: FindArtifactRevisionOrigin :one
-SELECT m.id, m.agent_id, m.seq
-FROM artifact_message_refs AS ref
-JOIN messages AS m ON m.id = ref.message_id
-JOIN artifact_revisions AS r ON r.id = ref.revision_id
-JOIN artifact_families AS f ON f.id = r.artifact_id
-WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND r.id = sqlc.arg(revision_id)
-ORDER BY m.created_at ASC, CASE WHEN m.artifact_original_message_id = '' THEN 0 ELSE 1 END ASC, m.id ASC
-LIMIT 1;
-
 -- name: ListArtifactRevisionOrigins :many
 SELECT r.id AS revision_id, m.id AS message_id, m.agent_id, m.seq
 FROM artifact_message_refs AS ref
@@ -281,18 +339,6 @@ JOIN artifact_families AS f ON f.id = r.artifact_id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND r.id IN (sqlc.slice('revision_ids'))
 ORDER BY r.id ASC, m.created_at ASC, CASE WHEN m.artifact_original_message_id = '' THEN 0 ELSE 1 END ASC, m.id ASC;
-
--- name: FindOwnArtifactRevisionOrigin :one
-SELECT m.id, m.agent_id, m.seq
-FROM artifact_message_refs AS ref
-JOIN messages AS m ON m.id = ref.message_id
-JOIN artifact_revisions AS r ON r.id = ref.revision_id
-JOIN artifact_families AS f ON f.id = r.artifact_id
-WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
-    AND r.id = sqlc.arg(revision_id) AND m.agent_id = sqlc.arg(agent_id)
-    AND (m.id = sqlc.arg(message_id) OR sqlc.arg(message_id) = '')
-ORDER BY m.created_at ASC, m.id ASC
-LIMIT 1;
 
 -- name: ListSavedMessageArtifacts :many
 SELECT ref.message_id, ref.block_locator, ref.observed_message_sha256,

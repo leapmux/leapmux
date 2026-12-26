@@ -102,7 +102,7 @@ A command uses the first of these that exists:
 
 | Order | Source | Notes |
 |---|---|---|
-| 1 | `--hub <url>` | Also in a tab. `browser`, `artifact publish`, and `artifact revise` refuse it there, and `admin` does not run in a tab. |
+| 1 | `--hub <url>` | Also in a tab. `browser`, `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise`, and `artifact group create` refuse it there, and `admin` does not run in a tab. |
 | 2 | The tab | `LEAPMUX_CONTROL_SOCK` connects a command in a tab to its Worker. |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | The saved Hub | You save it with `leapmux context use --hub <url>` or `leapmux auth use <url>`. |

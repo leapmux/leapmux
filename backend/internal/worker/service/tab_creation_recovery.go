@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -175,7 +176,7 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 			return errors.New("pending browser creation has no creation grant")
 		}
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE) {
@@ -209,7 +210,7 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 				return err
 			}
 		}
-		if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if !tabcreation.IsArtifactViewerTabType(kind) {
 			// The inner function, not the RPC entry: the stored request already
 			// holds the owner that the entry stamped.
 			svc.registerTabPayloadCreation(ctx, caller, request, kind, private)

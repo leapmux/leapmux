@@ -269,9 +269,7 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	for _, familyID := range createdFamilyIDs {
-		svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, familyID)
-	}
+	svc.PrivateEvents.PublishArtifactRevisionsChanged(caller.UserID, "", createdFamilyIDs...)
 	return response, nil
 }
 
@@ -355,7 +353,7 @@ func persistArtifactObservation(
 			return nil, false, err
 		}
 	}
-	return artifactMessageView(row, message.AgentID, message.ID, message.Seq), created, nil
+	return artifactMessageView(row, isDirectArtifactCaller(caller), message.AgentID, message.ID, message.Seq), created, nil
 }
 
 func createArtifactObservation(
@@ -378,7 +376,8 @@ func createArtifactObservation(
 		return db.GetArtifactRevisionMetadataRow{}, err
 	}
 	if _, err := q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
-		ID: revisionID, ArtifactID: familyID, SnapshotID: snapshotID, Title: candidate.input.GetTitle(), CreatedAt: now,
+		ID: revisionID, ArtifactID: familyID, SnapshotID: snapshotID, Title: candidate.input.GetTitle(),
+		AuthorAgentID: originalAgentID, WorkingDir: workingDir, CreatedAt: now,
 	}); err != nil {
 		return db.GetArtifactRevisionMetadataRow{}, err
 	}
@@ -473,7 +472,7 @@ func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Cal
 		entry := &leapmuxv1.MessageArtifactEntry{
 			MessageId:    row.MessageID,
 			BlockLocator: rawLocator,
-			View:         artifactMessageView(meta, row.Message.AgentID, row.Message.ID, row.Message.Seq),
+			View:         artifactMessageView(meta, isDirectArtifactCaller(caller), row.Message.AgentID, row.Message.ID, row.Message.Seq),
 		}
 		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(entry)))
 		// Reserve 2 bytes for the `truncated = true` bool field when budget is hit.

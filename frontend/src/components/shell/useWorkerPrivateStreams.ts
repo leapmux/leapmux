@@ -1107,9 +1107,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               break
           }
         },
-        onArtifactHistoryChanged: (artifactId) => {
+        onArtifactHistoryChanged: (target) => {
           if (isCurrent())
-            invalidateArtifactHistory(workerId, artifactId)
+            invalidateArtifactHistory(workerId, target)
         },
         onTabPayloadRegistered: (evt) => {
           if (!acceptsWorkerTabState(evt.tabId, tabPayloadTypeForView(evt.payload)))

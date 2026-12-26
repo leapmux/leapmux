@@ -494,7 +494,7 @@ leapmux browser screenshot [ref] [flags]
 | `--out string` | file to write (default: a new file in .leapmux/tmp/browser/) |
 | `--viewports string` | comma-separated WxH viewports to capture as a responsive matrix report (with `--publish` or `--revise`; e.g. 1440x900,390x844) |
 
-_Common: `--publish`, `--revise`, `--title`, `--summary`, `--request-id`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--publish`, `--revise`, `--title`, `--summary`, `--request-id`, `--fork`, `--no-card`, `--group`, `--group-path`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser screenshot
@@ -522,7 +522,7 @@ leapmux browser report [flags]
 | `--failed-only` | include only failed network requests (status &gt;= 400 or network error) |
 | `--min-console-level string` | minimum console level to include (one of: debug, info, warning, error) |
 
-_Common: `--publish`, `--revise`, `--title`, `--summary`, `--request-id`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--publish`, `--revise`, `--title`, `--summary`, `--request-id`, `--fork`, `--no-card`, `--group`, `--group-path`, `--tab`, `--page`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser report --publish
@@ -637,8 +637,10 @@ leapmux browser picks [flags]
 | `--title string` | title for the published artifact (with `--publish-crop`) |
 | `--summary string` | short description for the published artifact (with `--publish-crop`) |
 | `--request-id string` | publication request ID for idempotent retries (with `--publish-crop`) |
+| `--no-card` | publish without a card in the chat (with `--publish-crop`) |
+| `--group string` | full ID of the artifact group that receives the new artifact (with `--publish-crop`) |
 
-_Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--fork`, `--group-path`, `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser picks
@@ -685,7 +687,7 @@ leapmux browser downloads [flags]
 | `--save string` | save the download with this id to a file, and print its path |
 | `--out string` | file to write with `--save` (default: a new file in .leapmux/tmp/browser/) |
 
-_Common: `--publish`, `--revise`, `--title`, `--summary`, `--request-id`, `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--publish`, `--revise`, `--title`, `--summary`, `--request-id`, `--fork`, `--no-card`, `--group`, `--group-path`, `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux browser downloads
@@ -1282,3 +1284,7 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--title string` | title for the published artifact (with `--publish` or `--revise`) |
 | `--summary string` | short description for the published artifact (with `--publish` or `--revise`) |
 | `--request-id string` | publication request ID for idempotent retries (with `--publish` or `--revise`) |
+| `--fork` | with `--revise`, publish a new artifact that starts from that one, instead of its next version |
+| `--no-card` | publish without a card in the chat (with `--publish` or `--revise`) |
+| `--group string` | full ID of the artifact group that receives the new artifact (with `--publish` or `--revise`) |
+| `--group-path string` | name of the new artifact inside `--group` (default: the file name) |

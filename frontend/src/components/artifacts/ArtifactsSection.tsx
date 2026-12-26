@@ -2,39 +2,41 @@ import type { JSX } from 'solid-js'
 import type {
   ArtifactCatalogEntry,
   ArtifactCatalogWorkerTarget,
+  CatalogOpenHandlers,
   OpenArtifactTabInfo,
 } from './artifactCatalog'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { batch, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
-import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { createOwnedTimers } from '~/lib/ownedTimers'
+import { pluralize } from '~/lib/plural'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import {
   artifactEntryKey,
-  artifactKindLabel,
-  catalogEntryHideItem,
+  canOpenCatalogEntryAsChild,
   catalogEntryInfo,
   catalogEntryOpenVerb,
+  catalogItemId,
   copyCatalogEntryLink,
   createArtifactCatalogController,
-  downloadCatalogArtifact,
+  downloadCatalogEntry,
   formatArtifactAge,
-  hideCatalogArtifacts,
+  hideCatalogEntries,
   openCatalogEntry,
   openCatalogEntryAsChild,
   revealCatalogEntryOrigin,
 } from './artifactCatalog'
 import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
+import { artifactGroupFolderIcon } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 
 export interface ArtifactsSectionHandle {
@@ -43,14 +45,12 @@ export interface ArtifactsSectionHandle {
   locateArtifact: (workerId: string, artifactId: string) => void
 }
 
-export interface ArtifactsSectionProps {
+export interface ArtifactsSectionProps extends CatalogOpenHandlers {
   workers: readonly ArtifactCatalogWorkerTarget[]
   workspaceId: string
   workspaceArchived?: boolean | undefined
   visible?: boolean | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
-  onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
-  onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined
   onCountChange?: ((count: number) => void) | undefined
   ref?: ((handle: ArtifactsSectionHandle | undefined) => void) | undefined
@@ -120,8 +120,8 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     const pinned = pinnedEntry()
     if (!pinned || !catalog.canLocateWorker(pinned.workerId) || !eligible(pinned.workerId))
       return list
-    const pinnedId = pinned.summary.latest?.revision?.ref?.artifactId ?? ''
-    if (!pinnedId || list.some(e => e.workerId === pinned.workerId && e.summary.latest?.revision?.ref?.artifactId === pinnedId))
+    const pinnedId = catalogItemId(pinned)
+    if (!pinnedId || list.some(e => e.workerId === pinned.workerId && catalogItemId(e) === pinnedId))
       return list
     return [pinned, ...list]
   })
@@ -155,7 +155,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     const present = batch(() => {
       cancelLocate()
       const found = displayedEntries().some(e =>
-        e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
+        e.workerId === workerId && catalogItemId(e) === artifactId)
       if (!found)
         catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId })
       locateFilters = filters()
@@ -184,7 +184,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     const valid = () => generation === locateGeneration && visible() && eligible(workerId)
       && locateFilters === filters() && catalog.canLocateWorker(workerId)
     const found = displayedEntries().some(e =>
-      e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
+      e.workerId === workerId && catalogItemId(e) === artifactId)
     if (found && valid()) {
       locateFetchController?.abort()
       locateFetchController = undefined
@@ -212,10 +212,10 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
 
   function refreshPin(workerId: string) {
     const pin = pinnedEntry()
-    const id = pin?.summary.latest?.revision?.ref?.artifactId
+    const id = pin && catalogItemId(pin)
     if (!pin || pin.workerId !== workerId || !id)
       return
-    const listed = catalog.entries().find(entry => entry.workerId === workerId && entry.summary.latest?.revision?.ref?.artifactId === id)
+    const listed = catalog.entries().find(entry => entry.workerId === workerId && catalogItemId(entry) === id)
     if (listed) {
       locateFetchController?.abort()
       setPinnedEntry(listed)
@@ -234,7 +234,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       if (controller.signal.aborted || !catalog.canLocateWorker(workerId))
         return
       if (summary)
-        setPinnedEntry({ workerId, workerName: props.workers.find(w => w.workerId === workerId)?.workerName, summary })
+        setPinnedEntry({ kind: 'artifact', workerId, workerName: props.workers.find(w => w.workerId === workerId)?.workerName, summary })
       else
         cancelLocate()
     }
@@ -258,14 +258,11 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   })
 
   async function hideOne(entry: ArtifactCatalogEntry) {
-    const item = catalogEntryHideItem(entry)
-    if (!item)
-      return
     try {
-      await hideCatalogArtifacts(entry.workerId, [item])
+      await hideCatalogEntries(entry.workerId, [entry])
     }
     catch (err: unknown) {
-      showWarnToast('Could not hide artifact.', err)
+      showWarnToast(entry.kind === 'group' ? 'Could not hide group.' : 'Could not hide artifact.', err)
     }
   }
 
@@ -320,10 +317,12 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
         <For each={displayedEntries()}>
           {(entry) => {
             const info = () => catalogEntryInfo(entry, props.openArtifacts)
-            const age = () => formatArtifactAge(info().rev?.createdAt ?? '')
+            const age = () => formatArtifactAge(info().updatedAt)
             const meta = () => [
-              artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED),
-              `v${info().rev?.ordinal ?? 1n}`,
+              info().kindLabel,
+              entry.kind === 'group'
+                ? pluralize(entry.group.itemCount, 'item')
+                : `v${info().ordinal}`,
               ...(age()
                 ? [
                     age(),
@@ -344,7 +343,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                     ? styles.sectionRowLocated
                     : '',
                 ].filter(Boolean).join(' ')}
-                data-artifact-sidebar-row={info().artifactId}
+                data-artifact-sidebar-row={info().id}
                 data-artifact-worker={entry.workerId}
                 data-active={info().isActive
                   ? 'true'
@@ -353,20 +352,30 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                 <button
                   type="button"
                   class={styles.sectionRowMain}
-                  onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
+                  onClick={() => openCatalogEntry(entry, props)}
                 >
-                  <span class={styles.sectionRowTitleRow}>
-                    <ClippedText class={styles.sectionRowTitle} text={info().title} />
-                    <Show when={info().openBadge}>
-                      {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
-                    </Show>
-                    <Show when={multiWorker()}>
-                      <span class={`badge compact ${styles.sectionRowWorkerBadge}`} data-variant="secondary">
-                        <ClippedText text={entry.workerName || entry.workerId} />
-                      </span>
-                    </Show>
+                  <Icon
+                    icon={info().icon}
+                    size="sm"
+                    aria-hidden="true"
+                    class={entry.kind === 'group'
+                      ? artifactGroupFolderIcon
+                      : styles.sectionRowIcon}
+                  />
+                  <span class={styles.sectionRowText}>
+                    <span class={styles.sectionRowTitleRow}>
+                      <ClippedText class={styles.sectionRowTitle} text={info().title} />
+                      <Show when={info().openBadge}>
+                        {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
+                      </Show>
+                      <Show when={multiWorker()}>
+                        <span class={`badge compact ${styles.sectionRowWorkerBadge}`} data-variant="secondary">
+                          <ClippedText text={entry.workerName || entry.workerId} />
+                        </span>
+                      </Show>
+                    </span>
+                    <ClippedText class={styles.sectionRowMeta} text={meta()} />
                   </span>
-                  <ClippedText class={styles.sectionRowMeta} text={meta()} />
                 </button>
                 <div class={sidebarActionsTop}>
                   <DropdownMenu
@@ -379,15 +388,15 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
+                      onClick={() => openCatalogEntry(entry, props)}
                     >
                       {primaryActionLabel()}
                     </button>
-                    <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
+                    <Show when={!props.workspaceArchived && canOpenCatalogEntryAsChild(entry, props)}>
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
+                        onClick={() => openCatalogEntryAsChild(entry, props)}
                       >
                         Open as Child Tab…
                       </button>
@@ -403,15 +412,19 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                     </Show>
                     <Show when={linkOrigin()}>
                       <button type="button" role="menuitem" onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}>
-                        Copy Version Link
+                        {entry.kind === 'group'
+                          ? 'Copy Group Link'
+                          : 'Copy Version Link'}
                       </button>
                     </Show>
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
+                      onClick={() => void downloadCatalogEntry(entry)}
                     >
-                      Download
+                      {entry.kind === 'group'
+                        ? 'Download Archive'
+                        : 'Download'}
                     </button>
                     <Show when={!props.workspaceArchived}>
                       <button type="button" role="menuitem" onClick={() => void hideOne(entry)}>

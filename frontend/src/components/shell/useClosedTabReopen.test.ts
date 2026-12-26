@@ -1,7 +1,7 @@
 import type { ClosedTabReopenLauncher, UseClosedTabReopenOpts } from './useClosedTabReopen'
 import type { AgentTabCreation, PayloadTabCreation, TerminalTabCreation } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
-import type { ArtifactTab, FileTab, ImageTab, Tab } from '~/stores/tab.types'
+import type { ArtifactGroupTab, ArtifactTab, FileTab, ImageTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
@@ -9,7 +9,7 @@ import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAttachments, draftAttachmentKey, getAttachments } from '~/components/chat/attachments'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { PublishedTabSchema, TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -401,7 +401,7 @@ describe('useClosedTabReopen', () => {
     h.dispose()
   })
 
-  it('reopens subagent, browser, file, image, artifact, and artifacts tabs and deduplicates open viewers', async () => {
+  it('reopens subagent, browser, file, image, artifact, artifact group, and artifacts tabs and deduplicates open viewers', async () => {
     const existingFile: FileTab = {
       type: TabType.FILE,
       id: 'file-open',
@@ -423,6 +423,17 @@ describe('useClosedTabReopen', () => {
         },
       }),
     }
+    const existingGroup: ArtifactGroupTab = {
+      type: TabType.ARTIFACT_GROUP,
+      id: 'group-open',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      tileId: 'tile-1',
+      artifactGroupAddress: create(ArtifactGroupAddressSchema, {
+        ref: { groupId: 'gid-open' },
+        source: { reference: { case: 'tabId', value: 'group-open' } },
+      }),
+    }
     const rootAgent: Tab = {
       type: TabType.AGENT,
       id: 'root-1',
@@ -431,7 +442,7 @@ describe('useClosedTabReopen', () => {
       parentTabId: '',
     }
     const h = createHarness({
-      initialTabs: [existingFile, existingArtifact, rootAgent],
+      initialTabs: [existingFile, existingArtifact, existingGroup, rootAgent],
     })
     mockOpenSubagentTab.mockResolvedValue('opened')
     h.registerPayload.mockResolvedValue(true)
@@ -634,6 +645,31 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(true)
     expect(h.registerPayload.mock.calls.at(-1)![0].presentation?.artifactViewMode).toBe(TabArtifactViewMode.DATA)
     expect(h.metadata.get('art-new-2')?.artifactAddress?.source?.reference).toEqual({ case: 'tabId', value: 'custom-source' })
+
+    // A group opens from the library, then the open tab answers a second reopen.
+    const closedGroup = {
+      kind: 'artifactGroup',
+      originalTabId: 'group-old',
+      label: 'Checkout',
+      workerId: 'w-1',
+      groupId: 'gid-1',
+    } as const
+    h.registerPayload.mockImplementationOnce(async (input) => {
+      input.onCommitted?.(create(PublishedTabSchema, { tab: { tabId: 'group-new' } }), () => true)
+      return true
+    })
+    h.reopener.recordClosedItems('ws-1', [closedGroup], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload.mock.calls.at(-1)![0].request.payload).toMatchObject({
+      kind: { case: 'artifactGroup', value: { ref: { groupId: 'gid-1' }, source: { reference: { case: 'library', value: true } } } },
+    })
+    expect(h.metadata.get('group-new')?.artifactGroupAddress?.source?.reference).toEqual({ case: 'tabId', value: 'group-new' })
+
+    const registrations = h.registerPayload.mock.calls.length
+    h.reopener.recordClosedItems('ws-1', [{ ...closedGroup, groupId: 'gid-open' }], { showUndoToast: false })
+    expect(await h.reopener.reopenLast()).toBe(true)
+    expect(h.registerPayload).toHaveBeenCalledTimes(registrations)
+    expect(h.setActive).toHaveBeenCalledWith(existingGroup)
 
     // Artifacts Library opens then deduplicates.
     h.reopener.recordClosedItems('ws-1', [

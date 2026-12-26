@@ -116,6 +116,15 @@ export type ClosedTabItem
     tileId?: string | undefined
   }
   | {
+    kind: 'artifactGroup'
+    originalTabId: string
+    label: string
+    workerId: string
+    groupId: string
+    parentTabId?: string | undefined
+    tileId?: string | undefined
+  }
+  | {
     kind: 'artifacts'
     originalTabId: string
     label: string
@@ -379,6 +388,24 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         ...(artifactViewMode
           ? { artifactViewMode }
           : {}),
+        ...(parentTabId
+          ? { parentTabId }
+          : {}),
+        ...(tileId
+          ? { tileId }
+          : {}),
+      }
+    }
+    case TabType.ARTIFACT_GROUP: {
+      const groupId = tab.artifactGroupAddress?.ref?.groupId
+      if (!tab.workerId || !groupId)
+        return undefined
+      return {
+        kind: 'artifactGroup',
+        originalTabId: tab.id,
+        label,
+        workerId: tab.workerId,
+        groupId,
         ...(parentTabId
           ? { parentTabId }
           : {}),

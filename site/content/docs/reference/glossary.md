@@ -37,6 +37,10 @@ The message above the composer in which an agent asks whether it may do somethin
 
 A document that an agent or a script saves in LeapMux, such as a report, a diagram, a table, an image, or a web page. Each change makes a new version. See [Artifacts](/docs/workspace/artifacts/).
 
+### Artifact group
+
+A folder of related [artifacts](#artifact), such as the screenshots and the report of one test run. It can hold subgroups, and each artifact in it keeps its own versions. See [Artifact Groups](/docs/workspace/artifact-groups/).
+
 ## B
 
 ### Browser tab
@@ -255,7 +259,7 @@ A helper that an agent starts by itself for a part of its work. It runs inside t
 
 ### Tab
 
-One item in a tile, with one of eight types: Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library, or Usage. See [Tabs](/docs/workspace/tabs/).
+One item in a tile, with one of nine types: Agent, Terminal, Browser, File, Image, Artifact, Artifact Group, Artifacts Library, or Usage. See [Tabs](/docs/workspace/tabs/).
 
 ### Tile
 

@@ -2,17 +2,21 @@ import type { JSX } from 'solid-js'
 import type {
   ArtifactCatalogEntry,
   ArtifactCatalogWorkerTarget,
+  CatalogGroupEntry,
+  CatalogOpenHandlers,
   OpenArtifactTabInfo,
 } from './artifactCatalog'
+import type { LibraryRow } from './libraryGroups'
 import type { LibraryFocus } from './libraryPosition'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Check from 'lucide-solid/icons/check'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import { createMemo, createSelector, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
@@ -22,51 +26,58 @@ import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { showWarnToast } from '~/components/common/Toast'
-import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { chevron, chevronExpanded, chevronPlaceholder } from '~/components/tree/sharedTree.css'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { formatBytes } from '~/lib/formatBytes'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { extractUrlHost } from '~/lib/url'
+import { srOnly } from '~/styles/shared.css'
 import {
-  artifactEntryKey,
-  artifactKindLabel,
-  catalogEntryHideItem,
+  canOpenCatalogEntryAsChild,
   catalogEntryInfo,
+  catalogEntryKey,
   catalogEntryOpenVerb,
+  catalogItemDetails,
   compareIsoTimestamps,
   copyCatalogEntryLink,
   createArtifactCatalogController,
-  downloadCatalogArtifact,
-  hideCatalogArtifacts,
+  downloadCatalogEntry,
+  hideCatalogEntries,
   openCatalogEntry,
   openCatalogEntryAsChild,
   revealCatalogEntryOrigin,
-  unhideCatalogArtifacts,
+  unhideCatalogEntries,
 } from './artifactCatalog'
 import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { artifactActionOutline, artifactTableSortButton } from './artifacts.css'
+import { artifactActionGhost, artifactActionOutline, artifactGroupFolderIcon, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
+import { createLibraryGroups } from './libraryGroups'
 import { createLibraryPosition } from './libraryPosition'
 
 type SortColumn = 'title' | 'kind' | 'version' | 'source' | 'worker' | 'updated' | 'size'
 
 const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
 
-export interface ArtifactsLibraryTabViewProps {
+const INDENT_PX = 16
+
+export interface ArtifactsLibraryTabViewProps extends CatalogOpenHandlers {
   workers: readonly ArtifactCatalogWorkerTarget[]
   workspaceId: string
   workspaceArchived?: boolean | undefined
   visible: boolean
   takeFocus?: () => LibraryFocus | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
-  onOpenArtifact: (workerId: string, address: ArtifactAddress, title?: string) => void
-  onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined
 }
 
 function sourceLabel(entry: ArtifactCatalogEntry): string {
+  if (entry.kind === 'group') {
+    return entry.group.origin?.messageSeq
+      ? `Chat #${entry.group.origin.messageSeq}`
+      : 'Library'
+  }
   const summary = entry.summary
   const provenance = summary.latest?.revision?.provenance?.source
   if (provenance?.case === 'browser') {
@@ -81,6 +92,28 @@ function sourceLabel(entry: ArtifactCatalogEntry): string {
     return summary.sourcePath.split(/[/\\]/u).pop() || summary.sourcePath
   return 'Library'
 }
+
+/** The kind column. A group also states how many artifacts it holds. */
+function kindText(entry: ArtifactCatalogEntry): string {
+  const { kindLabel } = catalogItemDetails(entry)
+  return entry.kind === 'group'
+    ? `${kindLabel} (${entry.group.itemCount})`
+    : kindLabel
+}
+
+function versionText(entry: ArtifactCatalogEntry): string {
+  const { ordinal } = catalogItemDetails(entry)
+  return ordinal === undefined
+    ? '—'
+    : `v${ordinal}`
+}
+
+const NOTE_TEXT = {
+  loading: 'Loading…',
+  failed: 'Could not load this group.',
+  incomplete: 'This group has more entries. Open it in a tab, or search for an entry.',
+  empty: 'This group is empty.',
+} as const satisfies Record<Extract<LibraryRow, { kind: 'note' }>['note'], string>
 
 export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JSX.Element {
   const [sortColumn, setSortColumn] = createSignal<SortColumn>('updated')
@@ -115,8 +148,11 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   const isMobile = useIsMobileLayout()
   const multiWorker = createMemo(() => props.workers.length > 1)
 
-  const entryKey = (entry: ArtifactCatalogEntry) =>
-    artifactEntryKey(entry.workerId, entry.summary.latest?.revision?.ref?.artifactId ?? '')
+  const groups = createLibraryGroups({
+    includeHidden: catalog.showHidden,
+    visible,
+    workerIds: () => props.workers.filter(worker => !worker.offline).map(worker => worker.workerId),
+  })
 
   const sortedEntries = createMemo(() => {
     const raw = catalog.entries()
@@ -136,34 +172,49 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       return labeled.map(item => item.entry)
     }
     return raw.toSorted((a, b) => {
-      const revA = a.summary.latest?.revision
-      const revB = b.summary.latest?.revision
+      const left = catalogItemDetails(a)
+      const right = catalogItemDetails(b)
       switch (col) {
         case 'title':
-          return dir * labelCollator.compare(revA?.title ?? '', revB?.title ?? '')
+          return dir * labelCollator.compare(left.title, right.title)
         case 'kind':
-          return dir * labelCollator.compare(
-            artifactKindLabel(revA?.kind ?? ArtifactKind.UNSPECIFIED),
-            artifactKindLabel(revB?.kind ?? ArtifactKind.UNSPECIFIED),
-          )
+          return dir * labelCollator.compare(left.kindLabel, right.kindLabel)
         case 'version':
-          return dir * Number((revA?.ordinal ?? 0n) - (revB?.ordinal ?? 0n))
+          return dir * Number((left.ordinal ?? 0n) - (right.ordinal ?? 0n))
         case 'worker':
           return dir * labelCollator.compare(a.workerName || a.workerId, b.workerName || b.workerId)
         case 'size':
-          return dir * Number((revA?.sourceSize ?? 0n) - (revB?.sourceSize ?? 0n))
+          return dir * Number(left.size - right.size)
         case 'updated':
         default:
-          return dir * compareIsoTimestamps(revA?.createdAt ?? '', revB?.createdAt ?? '')
+          return dir * compareIsoTimestamps(left.updatedAt, right.updatedAt)
       }
     })
+  })
+
+  const rows = createMemo<LibraryRow[]>(previous => groups.rows(sortedEntries(), previous), [])
+  const topLevelRows = createMemo(() => rows().filter(row => row.kind === 'entry' && row.depth === 0) as Extract<LibraryRow, { kind: 'entry' }>[])
+  /** The rows below each top-level group, which its card shows on a narrow screen. */
+  const rowsBelow = createMemo(() => {
+    const below = new Map<string, LibraryRow[]>()
+    let current: LibraryRow[] = []
+    for (const row of rows()) {
+      if (row.depth === 0) {
+        current = []
+        below.set(row.key, current)
+      }
+      else {
+        current.push(row)
+      }
+    }
+    return below
   })
 
   let body: HTMLDivElement | undefined
   const position = createLibraryPosition({
     body: () => body,
     takeFocus: () => props.takeFocus?.(),
-    order: () => sortedEntries().map(entryKey),
+    order: () => rows().map(row => row.key),
     awaitingRows: catalog.awaitingRows,
     mobile: isMobile,
     visible,
@@ -171,13 +222,14 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
 
   function resetPage() {
     position.reset()
+    groups.reset()
     clearSelection()
   }
 
   function beforeEntriesChange() {
     position.capture()
     return () => {
-      const keys = new Set(catalog.entries().map(entryKey))
+      const keys = new Set(catalog.entries().map(catalogEntryKey))
       setSelectedKeys(previous => new Set([...previous].filter(key => keys.has(key))))
       setLastClickedKey(key => key && keys.has(key)
         ? key
@@ -203,7 +255,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
 
   function handleRowSelect(key: string, event: MouseEvent) {
     const ordered = sortedEntries()
-      .map(entryKey)
+      .map(catalogEntryKey)
       .filter(Boolean)
     const next = new Set(selectedKeys())
     if (event.shiftKey && lastClickedKey()) {
@@ -251,7 +303,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
 
   const selectedEntries = createMemo(() => {
     const keys = selectedKeys()
-    return sortedEntries().filter(e => keys.has(entryKey(e)))
+    return sortedEntries().filter(e => keys.has(catalogEntryKey(e)))
   })
 
   async function runMutation(work: () => Promise<void>, failureMessage: string) {
@@ -269,24 +321,18 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     }
   }
 
-  async function mutateSelectedByWorker<T>(
-    extract: (entry: ArtifactCatalogEntry) => T | undefined,
-    apply: (workerId: string, items: T[]) => Promise<void>,
+  async function changeSelected(
+    accepts: (entry: ArtifactCatalogEntry) => boolean,
+    apply: (workerId: string, entries: ArtifactCatalogEntry[]) => Promise<void>,
     failureMessage: string,
   ) {
-    const byWorker = new Map<string, T[]>()
-    for (const entry of selectedEntries()) {
-      const item = extract(entry)
-      if (item === undefined)
-        continue
-      const list = byWorker.get(entry.workerId) ?? []
-      list.push(item)
-      byWorker.set(entry.workerId, list)
-    }
+    const byWorker = new Map<string, ArtifactCatalogEntry[]>()
+    for (const entry of selectedEntries().filter(accepts))
+      byWorker.set(entry.workerId, [...(byWorker.get(entry.workerId) ?? []), entry])
     if (byWorker.size === 0)
       return
     await runMutation(async () => {
-      const results = await Promise.allSettled([...byWorker].map(([id, items]) => apply(id, items)))
+      const results = await Promise.allSettled([...byWorker].map(([id, entries]) => apply(id, entries)))
       const failure = results.find(result => result.status === 'rejected')
       if (failure)
         throw failure.reason
@@ -294,44 +340,16 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     }, failureMessage)
   }
 
-  const hideSelected = () => mutateSelectedByWorker(
-    entry => entry.summary.hidden
-      ? undefined
-      : catalogEntryHideItem(entry),
-    hideCatalogArtifacts,
-    'Could not hide selected artifacts.',
-  )
-
-  const restoreSelected = () => mutateSelectedByWorker(
-    (entry) => {
-      if (!entry.summary.hidden)
-        return undefined
-      const artifactId = entry.summary.latest?.revision?.ref?.artifactId ?? ''
-      return artifactId || undefined
-    },
-    unhideCatalogArtifacts,
-    'Could not restore selected artifacts.',
-  )
-
-  const hideOne = (entry: ArtifactCatalogEntry) => {
-    const item = catalogEntryHideItem(entry)
-    if (!item)
-      return Promise.resolve()
-    return runMutation(
-      () => hideCatalogArtifacts(entry.workerId, [item]),
-      'Could not hide artifact.',
-    )
-  }
-
-  const unhideOne = (entry: ArtifactCatalogEntry) => {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (!id)
-      return Promise.resolve()
-    return runMutation(
-      () => unhideCatalogArtifacts(entry.workerId, [id]),
-      'Could not restore artifact.',
-    )
-  }
+  const isHidden = (entry: ArtifactCatalogEntry) => catalogItemDetails(entry).hidden
+  const hideSelected = () => changeSelected(entry => !isHidden(entry), hideCatalogEntries, 'Could not hide the selected entries.')
+  const restoreSelected = () => changeSelected(isHidden, unhideCatalogEntries, 'Could not restore the selected entries.')
+  const entryNoun = (entry: ArtifactCatalogEntry) => entry.kind === 'group'
+    ? 'group'
+    : 'artifact'
+  const hideOne = (entry: ArtifactCatalogEntry) =>
+    runMutation(() => hideCatalogEntries(entry.workerId, [entry]), `Could not hide ${entryNoun(entry)}.`)
+  const unhideOne = (entry: ArtifactCatalogEntry) =>
+    runMutation(() => unhideCatalogEntries(entry.workerId, [entry]), `Could not restore ${entryNoun(entry)}.`)
 
   const columns = createMemo<readonly { key: SortColumn, label: string }[]>(() => [
     { key: 'title', label: 'Title' },
@@ -347,31 +365,58 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     { key: 'size', label: 'Size' },
   ])
 
-  const renderRowActions = (entry: ArtifactCatalogEntry, status?: JSX.Element) => {
+  /** The actions of a table row, or of a card on a narrow screen. `status` is the last part of a card. */
+  const renderRowActions = (entry: ArtifactCatalogEntry, card?: { status: JSX.Element }) => {
     const info = () => catalogEntryInfo(entry, props.openArtifacts)
-    const openTitle = () => {
-      const label = info().title
-      const verb = catalogEntryOpenVerb(info(), props.workspaceArchived)
-      return verb === 'Focus Open Tab'
-        ? `Focus Open Tab for ${label}`
-        : `${verb} ${label}`
-    }
+    const verb = () => catalogEntryOpenVerb(info(), props.workspaceArchived)
+    const openTitle = () => verb() === 'Focus Open Tab'
+      ? `Focus Open Tab for ${info().title}`
+      : `${verb()} ${info().title}`
+    // A touch screen cannot hover over an icon, so the card of a group shows the names of its two main actions.
+    const labeled = card !== undefined && entry.kind === 'group'
     return (
-      <div class={styles.libraryRowActions}>
-        <IconButton
-          icon={ExternalLink}
-          data-artifact-row-action="open"
-          size="sm"
-          title={openTitle()}
-          onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
-        />
-        <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
+      <div class={labeled
+        ? styles.libraryCardActions
+        : styles.libraryRowActions}
+      >
+        <Show
+          when={labeled}
+          fallback={(
+            <IconButton
+              icon={ExternalLink}
+              data-artifact-row-action="open"
+              size="sm"
+              title={openTitle()}
+              onClick={() => openCatalogEntry(entry, props)}
+            />
+          )}
+        >
+          <button
+            type="button"
+            class={artifactActionOutline}
+            data-artifact-row-action="open"
+            onClick={() => openCatalogEntry(entry, props)}
+          >
+            {verb() === 'Open'
+              ? 'Open in Tab'
+              : verb()}
+          </button>
+          <button
+            type="button"
+            class={artifactActionOutline}
+            data-artifact-row-action="download"
+            onClick={() => void downloadCatalogEntry(entry)}
+          >
+            Download Archive
+          </button>
+        </Show>
+        <Show when={!props.workspaceArchived && canOpenCatalogEntryAsChild(entry, props)}>
           <IconButton
             icon={CornerDownRight}
             data-artifact-row-action="open-child"
             size="sm"
             title="Open as Child Tab…"
-            onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
+            onClick={() => openCatalogEntryAsChild(entry, props)}
           />
         </Show>
         <Show when={info().origin?.agentId && props.onRevealOrigin}>
@@ -388,20 +433,26 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             icon={LinkHorizontal}
             data-artifact-row-action="copy-link"
             size="sm"
-            title="Copy Version Link"
+            title={entry.kind === 'group'
+              ? 'Copy Group Link'
+              : 'Copy Version Link'}
             onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}
           />
         </Show>
-        <IconButton
-          icon={Download}
-          data-artifact-row-action="download"
-          size="sm"
-          title={`Download ${info().title}`}
-          onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
-        />
+        <Show when={!labeled}>
+          <IconButton
+            icon={Download}
+            data-artifact-row-action="download"
+            size="sm"
+            title={entry.kind === 'group'
+              ? `Download Archive of ${info().title}`
+              : `Download ${info().title}`}
+            onClick={() => void downloadCatalogEntry(entry)}
+          />
+        </Show>
         <Show when={!props.workspaceArchived}>
           <Show
-            when={!entry.summary.hidden}
+            when={!info().hidden}
             fallback={(
               <IconButton
                 icon={Eye}
@@ -421,7 +472,350 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             />
           </Show>
         </Show>
-        {status}
+        {card?.status}
+      </div>
+    )
+  }
+
+  /** The row that the Tab key reaches. The arrow keys move it, and never change the selection. */
+  const [focusRowKey, setFocusRowKey] = createSignal<string>()
+  const entryRows = createMemo(() => rows().filter(row => row.kind === 'entry'))
+  const tabStop = createMemo(() => {
+    const key = focusRowKey()
+    return entryRows().some(row => row.key === key)
+      ? key
+      : entryRows()[0]?.key
+  })
+  const focusRow = (row: Extract<LibraryRow, { kind: 'entry' }> | undefined) => {
+    if (!row)
+      return
+    const { id } = catalogEntryInfo(row.entry, undefined)
+    setFocusRowKey(row.key)
+    body?.querySelector<HTMLElement>(
+      `[data-artifact-row="${CSS.escape(id)}"][data-artifact-worker="${CSS.escape(row.entry.workerId)}"]`,
+    )?.focus()
+  }
+
+  function handleRowKeyDown(row: Extract<LibraryRow, { kind: 'entry' }>, event: KeyboardEvent) {
+    // A key on a button or on the checkbox inside the row belongs to that control.
+    if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey)
+      return
+    const list = entryRows()
+    const index = list.indexOf(row)
+    const group = row.entry.kind === 'group'
+      ? row.entry
+      : undefined
+    switch (event.key) {
+      case 'ArrowDown':
+        focusRow(list[index + 1])
+        break
+      case 'ArrowUp':
+        focusRow(list[index - 1])
+        break
+      case 'Home':
+        focusRow(list[0])
+        break
+      case 'End':
+        focusRow(list.at(-1))
+        break
+      case 'ArrowRight':
+        if (group && !groups.isExpanded(group))
+          groups.toggle(group)
+        else if (group && (list[index + 1]?.depth ?? 0) > row.depth)
+          focusRow(list[index + 1])
+        break
+      case 'ArrowLeft':
+        if (group && groups.isExpanded(group))
+          groups.toggle(group)
+        else
+          focusRow(list.find(candidate => candidate.key === row.parentKey))
+        break
+      case 'Enter':
+        openCatalogEntry(row.entry, props)
+        break
+      case ' ':
+        if (row.depth > 0)
+          return
+        toggleCheckbox(row.key, !isSelectedKey(row.key))
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+  }
+
+  const renderBadges = (entry: ArtifactCatalogEntry) => {
+    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+    return (
+      <>
+        <Show when={info().openBadge}>
+          {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
+        </Show>
+        <Show when={info().hidden}>
+          <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
+        </Show>
+      </>
+    )
+  }
+
+  const renderEntryIcon = (entry: ArtifactCatalogEntry) => (
+    <Icon
+      icon={entry.kind === 'group' && groups.isExpanded(entry)
+        ? FolderOpen
+        : catalogItemDetails(entry).icon}
+      size="sm"
+      aria-hidden="true"
+      class={entry.kind === 'group'
+        ? artifactGroupFolderIcon
+        : styles.libraryEntryIcon}
+    />
+  )
+
+  const renderNote = (row: Extract<LibraryRow, { kind: 'note' }>) => (
+    <span class={styles.libraryNote}>
+      {NOTE_TEXT[row.note]}
+      <Show when={row.note === 'failed'}>
+        <button type="button" class={artifactActionGhost} onClick={() => groups.retry(row.group)}>Retry</button>
+      </Show>
+    </span>
+  )
+
+  const renderNoteRow = (row: Extract<LibraryRow, { kind: 'note' }>) => (
+    <tr class={styles.libraryRow} aria-level={row.depth + 1}>
+      <td class={styles.libraryTd} />
+      <td class={styles.libraryTd} colSpan={columns().length + 1} style={{ 'padding-left': `calc(${row.depth * INDENT_PX + 28}px + var(--space-2))` }}>
+        {renderNote(row)}
+      </td>
+    </tr>
+  )
+
+  const renderEntryRow = (row: Extract<LibraryRow, { kind: 'entry' }>) => {
+    const { entry, depth } = row
+    const group = entry.kind === 'group'
+      ? entry
+      : undefined
+    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+    const isSelected = () => depth === 0 && isSelectedKey(row.key)
+    return (
+      <tr
+        class={[
+          styles.libraryRow,
+          depth > 0
+            ? styles.libraryChildRow
+            : '',
+          isSelected()
+            ? styles.libraryRowSelected
+            : '',
+          info().isActive
+            ? styles.libraryRowActive
+            : '',
+        ].filter(Boolean).join(' ')}
+        aria-level={depth + 1}
+        aria-expanded={group
+          ? groups.isExpanded(group)
+          : undefined}
+        tabIndex={tabStop() === row.key
+          ? 0
+          : -1}
+        data-artifact-row={info().id}
+        data-artifact-worker={entry.workerId}
+        data-artifact-row-action="row"
+        data-active={info().isActive
+          ? 'true'
+          : undefined}
+        onFocus={() => setFocusRowKey(row.key)}
+        onKeyDown={e => handleRowKeyDown(row, e)}
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input'))
+            return
+          if (depth === 0)
+            handleRowSelect(row.key, e)
+          else if (group)
+            groups.toggle(group)
+        }}
+      >
+        <td class={styles.libraryTd}>
+          <Show when={depth === 0}>
+            <input
+              type="checkbox"
+              aria-label={`Select ${info().title}`}
+              data-artifact-row-action="select"
+              checked={isSelected()}
+              onChange={e => toggleCheckbox(row.key, e.currentTarget.checked)}
+            />
+          </Show>
+        </td>
+        <td class={styles.libraryTd}>
+          <div class={styles.libraryTitleCell} style={{ 'padding-left': `${depth * INDENT_PX}px` }}>
+            <Show when={group} fallback={<span class={chevronPlaceholder} />}>
+              {current => (
+                <IconButton
+                  icon={ChevronRight}
+                  size="sm"
+                  class={groups.isExpanded(current())
+                    ? `${chevron} ${chevronExpanded}`
+                    : chevron}
+                  data-artifact-row-action="toggle"
+                  title={groups.isExpanded(current())
+                    ? 'Collapse Group'
+                    : 'Expand Group'}
+                  onClick={() => groups.toggle(current())}
+                />
+              )}
+            </Show>
+            {renderEntryIcon(entry)}
+            <button
+              type="button"
+              class={styles.libraryTitleButton}
+              data-artifact-row-action="open-title"
+              onClick={() => openCatalogEntry(entry, props)}
+            >
+              <span>{info().title}</span>
+            </button>
+            {renderBadges(entry)}
+          </div>
+        </td>
+        <td class={styles.libraryTd}>{kindText(entry)}</td>
+        <td class={styles.libraryTd}>{versionText(entry)}</td>
+        <td class={styles.libraryTd}>{sourceLabel(entry)}</td>
+        <Show when={multiWorker()}>
+          <td class={styles.libraryWorkerCell}>
+            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">
+              <ClippedText text={entry.workerName || entry.workerId} focusWhenClipped class={styles.libraryWorkerLabel} />
+            </span>
+          </td>
+        </Show>
+        <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>
+          <RelativeTime timestamp={info().updatedAt} fallback="—" class={styles.libraryTime} />
+        </td>
+        <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>{formatBytes(info().size)}</td>
+        <td class={styles.libraryTd}>{renderRowActions(entry)}</td>
+      </tr>
+    )
+  }
+
+  /** One line inside the card of an open group. */
+  const renderMobileChild = (row: LibraryRow) => {
+    const indent = { 'padding-left': `calc(${(row.depth - 1) * INDENT_PX}px + var(--space-1))` }
+    if (row.kind === 'note')
+      return <li class={styles.libraryMobileChild} style={indent}>{renderNote(row)}</li>
+    const { entry } = row
+    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+    return (
+      <li class={styles.libraryMobileChild} style={indent}>
+        <button
+          type="button"
+          class={styles.libraryMobileChildMain}
+          aria-expanded={entry.kind === 'group'
+            ? groups.isExpanded(entry)
+            : undefined}
+          onClick={() => {
+            if (entry.kind === 'group')
+              groups.toggle(entry)
+            else
+              openCatalogEntry(entry, props)
+          }}
+        >
+          {renderEntryIcon(entry)}
+          <span>
+            {entry.kind === 'group'
+              ? `${info().title} (${entry.group.itemCount})`
+              : info().title}
+          </span>
+        </button>
+        <Show
+          when={entry.kind === 'group'}
+          fallback={<span class="badge compact" data-variant="secondary">{versionText(entry)}</span>}
+        >
+          <button
+            type="button"
+            class={artifactActionGhost}
+            aria-label={`Open ${info().title}`}
+            onClick={() => openCatalogEntry(entry, props)}
+          >
+            Open
+          </button>
+        </Show>
+      </li>
+    )
+  }
+
+  const renderMobileCard = (entry: ArtifactCatalogEntry) => {
+    const info = () => catalogEntryInfo(entry, props.openArtifacts)
+    const key = catalogEntryKey(entry)
+    const group: CatalogGroupEntry | undefined = entry.kind === 'group'
+      ? entry
+      : undefined
+    const isSelected = () => isSelectedKey(key)
+    const selectionId = createUniqueId()
+    const selectionStatus = (
+      <Show when={isSelected()}>
+        <span id={selectionId} class={styles.librarySelection}>
+          <Icon icon={Check} size="xs" aria-hidden="true" />
+          Selected
+        </span>
+      </Show>
+    )
+    return (
+      <div
+        class={styles.libraryMobileCard}
+        classList={{
+          [styles.libraryRowSelected]: isSelected(),
+          [styles.libraryRowActive]: !isSelected() && info().isActive,
+        }}
+        data-artifact-mobile-row={info().id}
+        data-artifact-worker={entry.workerId}
+      >
+        <div class={styles.libraryMobileCardHeader}>
+          <span class={styles.libraryMobileCardTitle}>
+            {renderEntryIcon(entry)}
+            <button
+              type="button"
+              class={styles.libraryTitleButton}
+              data-artifact-row-action="open-title"
+              aria-describedby={isSelected()
+                ? selectionId
+                : undefined}
+              onClick={() => openCatalogEntry(entry, props)}
+            >
+              <span>{info().title}</span>
+            </button>
+            {renderBadges(entry)}
+          </span>
+          <Show when={group}>
+            {current => (
+              <button
+                type="button"
+                class={artifactActionOutline}
+                data-artifact-row-action="toggle"
+                aria-expanded={groups.isExpanded(current())}
+                onClick={() => groups.toggle(current())}
+              >
+                {groups.isExpanded(current())
+                  ? 'Collapse'
+                  : 'Expand'}
+              </button>
+            )}
+          </Show>
+        </div>
+        <div class={styles.libraryMobileCardMeta}>
+          <span>{kindText(entry)}</span>
+          <Show when={!group}><span>{versionText(entry)}</span></Show>
+          <span>{sourceLabel(entry)}</span>
+          <Show when={multiWorker()}>
+            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">{entry.workerName || entry.workerId}</span>
+          </Show>
+          <span class={styles.libraryNumeric}>
+            <RelativeTime timestamp={info().updatedAt} fallback="—" class={styles.libraryTime} />
+          </span>
+          <span class={styles.libraryNumeric}>{formatBytes(info().size)}</span>
+        </div>
+        {renderRowActions(entry, { status: selectionStatus })}
+        <Show when={rowsBelow().get(key)?.length}>
+          <ul class={styles.libraryMobileChildren} aria-label={`Contents of ${info().title}`}>
+            <For each={rowsBelow().get(key)}>{renderMobileChild}</For>
+          </ul>
+        </Show>
       </div>
     )
   }
@@ -479,12 +873,12 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       <Show when={selectedEntries().length > 0}>
         <div class={styles.libraryBatchBar} role="region" aria-label="Selection actions">
           <span>{`${selectedEntries().length} selected`}</span>
-          <Show when={!props.workspaceArchived && selectedEntries().some(e => !e.summary.hidden)}>
+          <Show when={!props.workspaceArchived && selectedEntries().some(e => !isHidden(e))}>
             <button type="button" class={artifactActionOutline} disabled={mutating()} onClick={() => void hideSelected()}>
               Hide Selected
             </button>
           </Show>
-          <Show when={!props.workspaceArchived && selectedEntries().some(e => e.summary.hidden)}>
+          <Show when={!props.workspaceArchived && selectedEntries().some(isHidden)}>
             <button type="button" class={artifactActionOutline} disabled={mutating()} onClick={() => void restoreSelected()}>
               Restore Selected
             </button>
@@ -495,6 +889,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </div>
       </Show>
 
+      <div class={srOnly} role="status" aria-live="polite">{groups.announcement()}</div>
       <div ref={body} class={styles.libraryBody}>
         <ArtifactCatalogStatus
           catalog={catalog}
@@ -510,69 +905,13 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             when={!isMobile()}
             fallback={(
               <div class={styles.libraryMobileList} data-testid="artifacts-library-mobile-list">
-                <For each={sortedEntries()}>
-                  {(entry) => {
-                    const info = () => catalogEntryInfo(entry, props.openArtifacts)
-                    const isSelected = () => isSelectedKey(info().key)
-                    const selectionId = createUniqueId()
-                    const selectionStatus = (
-                      <Show when={isSelected()}>
-                        <span id={selectionId} class={styles.librarySelection}>
-                          <Icon icon={Check} size="xs" aria-hidden="true" />
-                          Selected
-                        </span>
-                      </Show>
-                    )
-                    return (
-                      <div
-                        class={styles.libraryMobileCard}
-                        classList={{
-                          [styles.libraryRowSelected]: isSelected(),
-                          [styles.libraryRowActive]: !isSelected() && info().isActive,
-                        }}
-                        data-artifact-mobile-row={info().artifactId}
-                        data-artifact-worker={entry.workerId}
-                      >
-                        <div class={styles.libraryMobileCardHeader}>
-                          <button
-                            type="button"
-                            class={styles.libraryTitleButton}
-                            data-artifact-row-action="open-title"
-                            aria-describedby={isSelected()
-                              ? selectionId
-                              : undefined}
-                            onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
-                          >
-                            <span>{info().title}</span>
-                          </button>
-                          <Show when={info().openBadge}>
-                            {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
-                          </Show>
-                        </div>
-                        <div class={styles.libraryMobileCardMeta}>
-                          <span>{artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED)}</span>
-                          <span>{`v${info().rev?.ordinal ?? 1n}`}</span>
-                          <span>{sourceLabel(entry)}</span>
-                          <Show when={multiWorker()}>
-                            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">{entry.workerName || entry.workerId}</span>
-                          </Show>
-                          <span class={styles.libraryNumeric}>
-                            <RelativeTime timestamp={info().rev?.createdAt ?? ''} fallback="—" class={styles.libraryTime} />
-                          </span>
-                          <span class={styles.libraryNumeric}>{formatBytes(info().rev?.sourceSize ?? 0n)}</span>
-                          <Show when={entry.summary.hidden}>
-                            <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
-                          </Show>
-                        </div>
-                        {renderRowActions(entry, selectionStatus)}
-                      </div>
-                    )
-                  }}
+                <For each={topLevelRows()}>
+                  {({ entry }) => renderMobileCard(entry)}
                 </For>
               </div>
             )}
           >
-            <table class={styles.libraryTable} aria-label="Artifacts">
+            <table class={styles.libraryTable} role="treegrid" aria-label="Artifacts">
               <thead>
                 <tr>
                   <th class={styles.libraryTh} scope="col" aria-label="Select" />
@@ -599,75 +938,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 </tr>
               </thead>
               <tbody>
-                <For each={sortedEntries()}>
-                  {(entry) => {
-                    const info = () => catalogEntryInfo(entry, props.openArtifacts)
-                    const isSelected = () => isSelectedKey(info().key)
-                    return (
-                      <tr
-                        class={[
-                          styles.libraryRow,
-                          isSelected()
-                            ? styles.libraryRowSelected
-                            : '',
-                          info().isActive
-                            ? styles.libraryRowActive
-                            : '',
-                        ].filter(Boolean).join(' ')}
-                        data-artifact-row={info().artifactId}
-                        data-artifact-worker={entry.workerId}
-                        data-active={info().isActive
-                          ? 'true'
-                          : undefined}
-                        onClick={(e) => {
-                          if ((e.target as HTMLElement).closest('button, input'))
-                            return
-                          handleRowSelect(info().key, e)
-                        }}
-                      >
-                        <td class={styles.libraryTd}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${info().title}`}
-                            data-artifact-row-action="select"
-                            checked={isSelected()}
-                            onChange={e => toggleCheckbox(info().key, e.currentTarget.checked)}
-                          />
-                        </td>
-                        <td class={styles.libraryTd}>
-                          <button
-                            type="button"
-                            class={styles.libraryTitleButton}
-                            data-artifact-row-action="open-title"
-                            onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
-                          >
-                            <span>{info().title}</span>
-                          </button>
-                          <Show when={info().openBadge}>
-                            {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
-                          </Show>
-                          <Show when={entry.summary.hidden}>
-                            <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
-                          </Show>
-                        </td>
-                        <td class={styles.libraryTd}>{artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED)}</td>
-                        <td class={styles.libraryTd}>{`v${info().rev?.ordinal ?? 1n}`}</td>
-                        <td class={styles.libraryTd}>{sourceLabel(entry)}</td>
-                        <Show when={multiWorker()}>
-                          <td class={styles.libraryWorkerCell}>
-                            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">
-                              <ClippedText text={entry.workerName || entry.workerId} focusWhenClipped class={styles.libraryWorkerLabel} />
-                            </span>
-                          </td>
-                        </Show>
-                        <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>
-                          <RelativeTime timestamp={info().rev?.createdAt ?? ''} fallback="—" class={styles.libraryTime} />
-                        </td>
-                        <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>{formatBytes(info().rev?.sourceSize ?? 0n)}</td>
-                        <td class={styles.libraryTd}>{renderRowActions(entry)}</td>
-                      </tr>
-                    )
-                  }}
+                <For each={rows()}>
+                  {row => row.kind === 'note'
+                    ? renderNoteRow(row)
+                    : renderEntryRow(row)}
                 </For>
               </tbody>
             </table>

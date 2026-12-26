@@ -329,7 +329,7 @@ func classifyWorkerLiveCommand(c *leapmuxv1.WorkerLiveCommand) (leapmuxv1.Worker
 			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, true
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, true
-		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
 			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS, true
 		default:
 			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, true
@@ -369,6 +369,7 @@ func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, termin
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		leapmuxv1.TabType_TAB_TYPE_USAGE:
@@ -745,18 +746,20 @@ func gitRepoStateUpdate(toplevel string, status *leapmuxv1.GitRepoStatus) *leapm
 }
 
 // PublishTabPayloadRegistered publishes the payload of a tab. details describes
-// the revision of an ARTIFACT payload and is nil for every other payload.
-func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails) {
-	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload, details))
+// the revision of an ARTIFACT payload, and groupDetails the group of an
+// ARTIFACT_GROUP payload. Each one is nil for every other payload.
+func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails, groupDetails *leapmuxv1.ArtifactGroupTabDetails) {
+	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload, details, groupDetails))
 }
 
-func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails) *leapmuxv1.WorkerStateUpdate {
+func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails, groupDetails *leapmuxv1.ArtifactGroupTabDetails) *leapmuxv1.WorkerStateUpdate {
 	return &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
-				TabId:           tabID,
-				Payload:         payload,
-				ArtifactDetails: details,
+				TabId:                tabID,
+				Payload:              payload,
+				ArtifactDetails:      details,
+				ArtifactGroupDetails: groupDetails,
 			},
 		},
 	}
@@ -838,10 +841,19 @@ func (b *PrivateEventsBus) PublishUserNotificationCleared(owner userid.UserID, c
 
 // --- Typed Live Command Publishers ---
 
-func (b *PrivateEventsBus) PublishArtifactRevisionsChanged(owner userid.UserID, artifactID string) {
+// PublishArtifactRevisionsChanged reports one mutation as one command, however
+// many artifacts it changed, so that a large batch takes one slot of the ring.
+// groupID specifies the root group of the change and is empty outside a group. A
+// call that specifies no group and no artifact publishes nothing, because a
+// client reads an empty command as a change of every artifact.
+func (b *PrivateEventsBus) PublishArtifactRevisionsChanged(owner userid.UserID, groupID string, artifactIDs ...string) {
+	changed := deduplicateNonEmpty(artifactIDs)
+	if groupID == "" && len(changed) == 0 {
+		return
+	}
 	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
 		Command: &leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged{
-			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: artifactID},
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactIds: changed, GroupId: groupID},
 		},
 	})
 }

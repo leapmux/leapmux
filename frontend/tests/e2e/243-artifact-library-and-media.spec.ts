@@ -281,7 +281,8 @@ test.describe('Library metadata', () => {
   }
 
   async function expectDesktopWorker(page: Page, row: Locator, name: string, clipped: boolean) {
-    const cell = row.getByRole('cell', { name, exact: true })
+    // The table is a treegrid, and a cell of a treegrid has the role gridcell.
+    const cell = row.getByRole('gridcell', { name, exact: true })
     const label = cell.getByText(name, { exact: true })
     await expect(label).toBeVisible()
     const measurements = await label.evaluate((el) => {
@@ -566,7 +567,7 @@ test('manages artifacts via Right Sidebar, Expand to Tab, soft-hide, Undo restor
   await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
   const libraryTab = visibleOnly(page.getByTestId('artifacts-library-tab'))
   await expect(libraryTab).toBeVisible()
-  const table = libraryTab.getByRole('table', { name: 'Artifacts', exact: true })
+  const table = libraryTab.getByRole('treegrid', { name: 'Artifacts', exact: true })
   await expect(table.getByRole('button', { name: 'Sidebar Diagram', exact: true })).toBeVisible()
   await expect(table.getByRole('columnheader', { name: 'Worker', exact: true })).toHaveCount(0)
   const viewersPlace = visibleOnly(page.getByTestId('tab-tree-viewers-group')).first()
@@ -1152,7 +1153,7 @@ for (const mobile of [false, true]) {
           const localRows = rows.and(page.locator(`[data-artifact-worker="${local}"]`))
           const body = (mobile
             ? library.getByTestId('artifacts-library-mobile-list')
-            : library.getByRole('table')).locator('..')
+            : library.getByRole('treegrid')).locator('..')
           const more = library.getByRole('button', { name: 'Load More' })
           await expect(localRows).toHaveCount(50)
           await more.click()

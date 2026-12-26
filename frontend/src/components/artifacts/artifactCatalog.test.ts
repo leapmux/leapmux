@@ -1,4 +1,5 @@
-import type { ArtifactTab, Tab } from '~/stores/tab.types'
+import type { ArtifactCatalogEntry } from './artifactCatalog'
+import type { ArtifactGroupTab, ArtifactTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { batch, createRenderEffect, createRoot, createSignal } from 'solid-js'
@@ -7,29 +8,35 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactAddressSchema,
+  ArtifactGroupAddressSchema,
+  ArtifactGroupSummarySchema,
   ArtifactKind,
   ArtifactListScope,
   ArtifactSummarySchema,
+  HideArtifactGroupResponseSchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
+  UnhideArtifactGroupResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { tabKey } from '~/stores/tab.helpers'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, inRoot, settle } from '~/test-support/async'
 import {
   artifactEntryKey,
+  catalogItemDetails,
   compareIsoTimestamps,
   createArtifactCatalogController,
   createOpenArtifactTabsIndex,
   createWorkspaceArtifactsPresence,
   createWorkspaceArtifactWorkers,
   fetchArtifactCatalogPage,
-  hideCatalogArtifacts,
+  hideCatalogEntries,
   openArtifactBadgeLabel,
-  unhideCatalogArtifacts,
+  unhideCatalogEntries,
 } from './artifactCatalog'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from './artifactHistory'
 
@@ -60,7 +67,7 @@ describe('artifactCatalog', () => {
     { workerId: 'A' },
     { workerId: 'B' },
   ]
-  const page = (ids: string[], nextCursor = '') => create(ListArtifactsResponseSchema, {
+  const page = (ids: string[], nextCursor = '') => artifactListPage({
     artifacts: ids.map(id => makeSummary(id, id)),
     nextCursor,
   })
@@ -76,7 +83,7 @@ describe('artifactCatalog', () => {
         throw new Error('Cursor belongs to an earlier revision of the catalog.')
       const start = Number(req.cursor?.split(':')[1] ?? '0')
       const end = start + Math.min(req.limit!, 2)
-      return create(ListArtifactsResponseSchema, {
+      return artifactListPage({
         artifacts: rows.slice(start, end),
         nextCursor: end < rows.length
           ? `${cursorGeneration}:${end}`
@@ -88,12 +95,12 @@ describe('artifactCatalog', () => {
       workers: () => members,
       loadErrorMessage: 'failed',
     })
-    const titles = () => ctrl.entries().map(item => item.summary.latest?.revision?.title)
+    const titles = () => ctrl.entries().map(item => catalogItemDetails(item).title)
     await settle()
     await ctrl.loadMore()
     expect(titles()).toEqual(['h', 'g', 'f', 'e', 'h'])
     const oldB = ctrl.entries().find(item => item.workerId === 'B')
-    const oldA = ctrl.entries().find(item => item.workerId === 'A' && item.summary.latest?.revision?.title === 'g')
+    const oldA = ctrl.entries().find(item => item.workerId === 'A' && catalogItemDetails(item).title === 'g')
     const moved = makeSummary('b', 'b revision 2', '2026-01-01T00:00:11Z')
     moved.latest!.revision!.ref!.revisionId = 'b-r2'
     list.mockClear()
@@ -160,7 +167,7 @@ describe('artifactCatalog', () => {
       workers: () => [members[0]!],
       loadErrorMessage: 'failed',
     })
-    const titles = () => ctrl.entries().map(entry => entry.summary.latest?.revision?.title)
+    const titles = () => ctrl.entries().map(entry => catalogItemDetails(entry).title)
     await settle()
     await ctrl.loadMore()
     expect(titles()).toEqual(['d', 'c'])
@@ -304,7 +311,7 @@ describe('artifactCatalog', () => {
     expect(list).not.toHaveBeenCalled()
     disconnect(false)
     await settle()
-    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new-query'])
+    expect(ctrl.entries().map(entry => catalogItemDetails(entry).title)).toEqual(['new-query'])
     expect(ctrl.hasMore()).toBe(true)
     expect(list).toHaveBeenCalledExactlyOnceWith('A', expect.objectContaining({
       cursor: '',
@@ -340,11 +347,11 @@ describe('artifactCatalog', () => {
     expect(ctrl.hasMore()).toBe(false)
     expect(ctrl.loadingMore()).toBe(false)
     await settle()
-    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new'])
+    expect(ctrl.entries().map(entry => catalogItemDetails(entry).title)).toEqual(['new'])
     expect(list.mock.calls[2]?.[1].cursor).toBe('')
     otherAccount.resolve(page(['stale'], 'ignore'))
     await append
-    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new'])
+    expect(ctrl.entries().map(entry => catalogItemDetails(entry).title)).toEqual(['new'])
     expect(ctrl.hasMore()).toBe(false)
   }))
 
@@ -353,7 +360,7 @@ describe('artifactCatalog', () => {
       .mockResolvedValueOnce(page(['c'], 'append'))
       .mockResolvedValueOnce(page(['b'], 'older'))
       .mockResolvedValueOnce(page(['d'], 'next'))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           {
             latest: {
@@ -377,7 +384,7 @@ describe('artifactCatalog', () => {
     expect(ctrl.entries()).toEqual(before)
     expect(ctrl.partialError()).toContain('A')
     await ctrl.loadMore()
-    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['c', 'b', 'a'])
+    expect(ctrl.entries().map(entry => catalogItemDetails(entry).title)).toEqual(['c', 'b', 'a'])
   }))
 
   it('retains successful pages on transport loss but clears denied access before siblings settle', () => inRoot(async () => {
@@ -615,7 +622,7 @@ describe('artifactCatalog', () => {
     expect(list.mock.calls.filter(([id]) => id === 'B').map(([, req]) => req.cursor)).toEqual(operation === 'added'
       ? ['']
       : ['', 'older-B'])
-    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(operation === 'added'
+    expect(ctrl.entries().map(entry => catalogItemDetails(entry).title)).toEqual(operation === 'added'
       ? ['z', 'b', 'a']
       : ['z', 'a'])
     expect(list.mock.calls.filter(([id]) => id === 'A').map(([, req]) => req.cursor)).toEqual(['', 'older-A'])
@@ -695,11 +702,11 @@ describe('artifactCatalog', () => {
     const page1Summary = makeSummary('a1', 'Account A Spec')
     const page2Summary = makeSummary('a2', 'Account A Page 2')
     vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [page1Summary],
         nextCursor: 'cursor-a',
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [page2Summary],
         nextCursor: '',
       }))
@@ -715,7 +722,7 @@ describe('artifactCatalog', () => {
 
     // Controller drops cached items and cursors immediately on storage account change,
     // and an in-flight RPC started before account change is aborted and ignored.
-    let resolveInFlight!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    let resolveInFlight!: (v: ReturnType<typeof artifactListPage>) => void
     vi.spyOn(workerArtifact, 'listArtifacts').mockImplementationOnce(() => new Promise((resolve) => {
       resolveInFlight = resolve
     }))
@@ -738,7 +745,7 @@ describe('artifactCatalog', () => {
     })
     try {
       setStorageAccountForTests('account-b')
-      resolveInFlight(create(ListArtifactsResponseSchema, {
+      resolveInFlight(artifactListPage({
         artifacts: [
           makeSummary('a-stale', 'Stale Spec'),
         ],
@@ -764,10 +771,11 @@ describe('artifactCatalog', () => {
     const wildcardRefresh = vi.fn()
     const unsubscribe = onArtifactHistoryChange('worker-1', undefined, wildcardRefresh)
 
-    await expect(hideCatalogArtifacts('worker-1', [
-      { artifactId: 'a1', title: 'Architecture' },
-      { artifactId: 'a2', title: 'Broken' },
-    ])).rejects.toThrow('network error')
+    const rows = [
+      { kind: 'artifact', summary: makeSummary('a1', 'Architecture') },
+      { kind: 'artifact', summary: makeSummary('a2', 'Broken') },
+    ] as const
+    await expect(hideCatalogEntries('worker-1', rows)).rejects.toThrow('network error')
 
     // Both RPCs were dispatched concurrently; the succeeded item still invalidated history & offered Undo.
     expect(hideSpy).toHaveBeenCalledTimes(2)
@@ -779,18 +787,18 @@ describe('artifactCatalog', () => {
     expect(toastArg.destination?.label).toBe('Undo')
     toastArg.destination!.run()
 
-    await vi.waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
+    await vi.waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }))
     await vi.waitFor(() => expect(wildcardRefresh).toHaveBeenCalledTimes(2))
     expect(infoSpy).toHaveBeenCalledWith('Restored artifact to the Artifacts Library.')
 
-    await unhideCatalogArtifacts('worker-1', ['a1', 'a2'], { announce: true })
+    await unhideCatalogEntries('worker-1', rows)
     expect(infoSpy).toHaveBeenCalledWith('Restored 2 artifacts to the Artifacts Library.')
 
     unsubscribe()
   })
 
   it('forwards explicit ArtifactListScope values and defaults omitted scope to UNSPECIFIED', async () => {
-    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [],
       nextCursor: '',
     }))
@@ -820,7 +828,7 @@ describe('artifactCatalog', () => {
   it('fans out across online workspace workers, merges chronologically, and survives partial failure', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (workerId) => {
       if (workerId === 'w-a') {
-        return create(ListArtifactsResponseSchema, {
+        return artifactListPage({
           artifacts: [
             makeSummary('art-old', 'Older on A', '2026-01-01T00:00:00Z'),
           ],
@@ -828,7 +836,7 @@ describe('artifactCatalog', () => {
         })
       }
       if (workerId === 'w-b') {
-        return create(ListArtifactsResponseSchema, {
+        return artifactListPage({
           artifacts: [
             makeSummary('art-new', 'Newer on B', '2026-01-02T00:00:00Z'),
           ],
@@ -864,7 +872,7 @@ describe('artifactCatalog', () => {
     try {
       await vi.waitFor(() => expect(ctrl.entries()).toHaveLength(2))
       expect(ctrl.error()).toBe('')
-      expect(ctrl.entries().map(e => `${e.workerId}:${e.summary.latest?.revision?.title}`)).toEqual([
+      expect(ctrl.entries().map(e => `${e.workerId}:${catalogItemDetails(e).title}`)).toEqual([
         'w-b:Newer on B',
         'w-a:Older on A',
       ])
@@ -947,6 +955,7 @@ describe('artifactCatalog', () => {
           workerName: 'Local',
           agentIds: ['ag-1'],
           workingDirs: ['/repo'],
+          openGroupIds: [],
           openArtifactIds: ['a1'],
         },
         {
@@ -954,6 +963,7 @@ describe('artifactCatalog', () => {
           workerName: 'Remote',
           agentIds: [],
           workingDirs: [],
+          openGroupIds: [],
           openArtifactIds: ['a2'],
         },
         {
@@ -962,6 +972,7 @@ describe('artifactCatalog', () => {
           offline: true,
           agentIds: ['ag-off'],
           workingDirs: ['/off'],
+          openGroupIds: [],
           openArtifactIds: [],
         },
       ])
@@ -985,7 +996,7 @@ describe('artifactCatalog', () => {
     const a1 = makeSummary('a1', 'One', '2026-01-02T00:00:00Z')
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       // Page 1: w-1 succeeds with cursor, w-2 fails -> partialError set and a1 rendered.
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [a1],
         nextCursor: 'c2',
       }))
@@ -1109,15 +1120,163 @@ describe('artifactCatalog', () => {
   })
 })
 
+describe('artifact groups in the catalog', () => {
+  const group = (id: string, updatedAt = '2026-01-03T00:00:00Z', title = id) => ({
+    item: {
+      case: 'group' as const,
+      value: create(ArtifactGroupSummarySchema, { groupId: id, rootGroupId: id, title, itemCount: 3, totalSize: 900n, updatedAt }),
+    },
+  })
+  const artifact = (id: string, createdAt = '2026-01-03T00:00:00Z') => ({
+    item: { case: 'artifact' as const, value: makeSummary(id, id, createdAt) },
+  })
+  const groupTab = (id: string, groupId: string, workerId = 'w-1') => ({
+    id,
+    type: TabType.ARTIFACT_GROUP,
+    workspaceId: 'ws',
+    workerId,
+    artifactGroupAddress: create(ArtifactGroupAddressSchema, { ref: { groupId }, source: { reference: { case: 'tabId', value: id } } }),
+  } as ArtifactGroupTab)
+  const titles = (entries: readonly ArtifactCatalogEntry[]) => entries.map(entry => catalogItemDetails(entry).title)
+
+  it('keeps the flat listing and the listing with groups apart', async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      entries: [group('g1'), artifact('a1'), {}],
+    }))
+    const page = await fetchArtifactCatalogPage('w-1', { includeGroups: true, groupIds: ['g1'] })
+    expect(page.items).toEqual([])
+    expect(page.entries.map(entry => entry.kind)).toEqual(['group', 'artifact'])
+    expect(list.mock.calls[0]![1]).toMatchObject({ includeGroups: true, groupIds: ['g1'] })
+    await fetchArtifactCatalogPage('w-1', {})
+    expect(list.mock.lastCall![1]).toMatchObject({ includeGroups: false, groupIds: [] })
+  })
+
+  it('merges the rows of several Workers in the order of the Worker', async () => {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async worker => create(ListArtifactsResponseSchema, {
+      entries: worker === 'w-1'
+        ? [artifact('b'), artifact('a'), group('z'), group('old', '2026-01-01T00:00:00Z')]
+        : [group('new', '2026-01-04T00:00:00Z'), artifact('c')],
+    }))
+    const { ctrl, dispose } = createRoot(dispose => ({
+      dispose,
+      ctrl: createArtifactCatalogController({
+        workspaceId: () => 'ws',
+        workers: () => [{ workerId: 'w-1', openGroupIds: ['g-open'] }, { workerId: 'w-2' }],
+        loadErrorMessage: 'failed',
+      }),
+    }))
+    try {
+      await vi.waitFor(() => expect(ctrl.entries()).toHaveLength(6))
+      // The newest first. At one instant, artifacts come before groups, and a high ID before a low one.
+      expect(titles(ctrl.entries())).toEqual(['new', 'c', 'b', 'a', 'z', 'old'])
+      expect(vi.mocked(workerArtifact.listArtifacts).mock.calls[0]![1]).toMatchObject({ includeGroups: true, groupIds: ['g-open'] })
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('collects the open group tabs, and compares them between two scopes', () => {
+    const [tabs, setTabs] = createSignal<Tab[]>([groupTab('t1', 'g1')])
+    createRoot((dispose) => {
+      const workers = createWorkspaceArtifactWorkers({ tabs })
+      const before = workers()
+      expect(before[0]?.openGroupIds).toEqual(['g1'])
+      setTabs([groupTab('t1', 'g1'), groupTab('t1b', 'g1')])
+      expect(workers()).toBe(before)
+      setTabs([groupTab('t1', 'g1'), groupTab('t2', 'g2')])
+      expect(workers()[0]?.openGroupIds).toEqual(['g1', 'g2'])
+
+      const index = createOpenArtifactTabsIndex(tabs, () => tabKey(groupTab('t2', 'g2')))
+      expect(index().get(artifactEntryKey('w-1', 'g2'))?.activeTab?.id).toBe('t2')
+      expect(openArtifactBadgeLabel(index().get(artifactEntryKey('w-1', 'g1')), '')).toBe('Open')
+      setTabs([groupTab('t1', 'g1'), groupTab('t2', 'g1')])
+      expect(openArtifactBadgeLabel(index().get(artifactEntryKey('w-1', 'g1')), '')).toBe('2 open')
+      dispose()
+    })
+  })
+
+  it('drops the rows that only a closed group tab kept in the scope', async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(create(ListArtifactsResponseSchema, { entries: [group('g1')] }))
+    const [openGroupIds, setOpenGroupIds] = createSignal(['g1'])
+    const { ctrl, dispose } = createRoot(dispose => ({
+      dispose,
+      ctrl: createArtifactCatalogController({
+        workspaceId: () => 'ws',
+        workers: () => [{ workerId: 'w-1', workingDirs: ['/repo'], openGroupIds: openGroupIds() }],
+        loadErrorMessage: 'failed',
+      }),
+    }))
+    try {
+      await vi.waitFor(() => expect(titles(ctrl.entries())).toEqual(['g1']))
+      list.mockReturnValue(new Promise(() => {}))
+      setOpenGroupIds(['g1', 'g2'])
+      expect(titles(ctrl.entries())).toEqual(['g1'])
+      setOpenGroupIds([])
+      expect(ctrl.entries()).toEqual([])
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('keeps the section of a workspace that holds only a group', async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, { entries: [group('g1')] }))
+    const { visible, dispose } = createRoot(dispose => ({
+      dispose,
+      visible: createWorkspaceArtifactsPresence({
+        workspaceId: () => 'ws',
+        workers: () => [{ workerId: 'w-1', openGroupIds: ['g1'] }],
+        openArtifacts: () => new Map(),
+      }),
+    }))
+    try {
+      await vi.waitFor(() => expect(visible()).toBe(true))
+      expect(list.mock.calls[0]![1]).toMatchObject({ includeGroups: true, groupIds: ['g1'], scope: ArtifactListScope.SCOPED })
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('hides and restores a mixture of artifacts and groups with one notice', async () => {
+    const hideArtifact = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
+    const hideGroup = vi.spyOn(workerArtifact, 'hideArtifactGroup').mockResolvedValue(create(HideArtifactGroupResponseSchema))
+    const unhideArtifact = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema))
+    const unhideGroup = vi.spyOn(workerArtifact, 'unhideArtifactGroup').mockResolvedValue(create(UnhideArtifactGroupResponseSchema))
+    const notice = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    const info = vi.spyOn(toast, 'showInfoToast').mockImplementation(() => () => {})
+    const groupChanged = vi.fn()
+    const stop = onArtifactHistoryChange('w-1', { groupId: 'g1' }, groupChanged)
+    const rows = [
+      { kind: 'artifact' as const, summary: makeSummary('a1', 'Plan') },
+      { kind: 'group' as const, group: group('g1').item.value, matchingNodes: [], matchingNodesTruncated: false },
+    ]
+    await hideCatalogEntries('w-1', rows)
+    expect(hideArtifact).toHaveBeenCalledExactlyOnceWith('w-1', { artifactId: 'a1' })
+    expect(hideGroup).toHaveBeenCalledExactlyOnceWith('w-1', { groupId: 'g1' })
+    expect(notice.mock.calls[0]![0].title).toBe('Hidden 2 Items')
+    await vi.waitFor(() => expect(groupChanged).toHaveBeenCalledOnce())
+
+    notice.mock.calls[0]![0].destination!.run()
+    await vi.waitFor(() => expect(info).toHaveBeenCalledWith('Restored 2 items to the Artifacts Library.'))
+    expect(unhideArtifact).toHaveBeenCalledOnce()
+    expect(unhideGroup).toHaveBeenCalledExactlyOnceWith('w-1', { groupId: 'g1' })
+    await hideCatalogEntries('w-1', [rows[1]!])
+    expect(notice.mock.lastCall![0].title).toBe('Hidden "g1"')
+    stop()
+  })
+})
+
 describe('createWorkspaceArtifactsPresence', () => {
   it('skips probing when no workspace or scope exists, and flips reactively on artifact history changes', async () => {
     const a1 = makeSummary('a1', 'Plan', '2026-01-02T00:00:00Z')
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [] }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({ artifacts: [] }))
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [a1],
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [] }))
+      .mockResolvedValueOnce(artifactListPage({ artifacts: [] }))
 
     const [workspaceId, setWorkspaceId] = createSignal<string | null>('ws-1')
     const [workers, setWorkers] = createSignal<readonly {
@@ -1194,16 +1353,16 @@ describe('createWorkspaceArtifactsPresence', () => {
   it('stays visible on intra-workspace target updates, resets immediately on workspace switch, and honors open artifact tabs', async () => {
     setStorageAccountForTests('acct-a')
     const a1 = makeSummary('a1', 'Report', '2026-01-02T00:00:00Z')
-    let resolveSecond!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
-    let resolveWs2!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    let resolveSecond!: (v: ReturnType<typeof artifactListPage>) => void
+    let resolveWs2!: (v: ReturnType<typeof artifactListPage>) => void
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [a1],
       }))
       .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
       .mockRejectedValueOnce(new Error('transient worker glitch'))
       .mockImplementationOnce(() => new Promise((resolve) => { resolveWs2 = resolve }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [a1],
       }))
 
@@ -1242,7 +1401,7 @@ describe('createWorkspaceArtifactsPresence', () => {
       await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2))
       expect(visible()).toBe(true)
 
-      resolveSecond(create(ListArtifactsResponseSchema, {
+      resolveSecond(artifactListPage({
         artifacts: [a1],
       }))
       await Promise.resolve()
@@ -1268,7 +1427,7 @@ describe('createWorkspaceArtifactsPresence', () => {
       await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(4))
       expect(visible()).toBe(false)
 
-      resolveWs2(create(ListArtifactsResponseSchema, { artifacts: [] }))
+      resolveWs2(artifactListPage({ artifacts: [] }))
       await Promise.resolve()
       expect(visible()).toBe(false)
 
@@ -1301,11 +1460,11 @@ describe('createWorkspaceArtifactsPresence', () => {
 
   it('fans out across multiple workers with partial failures and ignores stale probe responses after workspace switch', async () => {
     const a1 = makeSummary('a1', 'Remote Plan', '2026-01-02T00:00:00Z')
-    let resolveStale!: (v: ReturnType<typeof create<typeof ListArtifactsResponseSchema>>) => void
+    let resolveStale!: (v: ReturnType<typeof artifactListPage>) => void
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       // Multi-worker fan-out in ws-1: w-1 fails, w-2 returns an artifact -> visible.
       .mockRejectedValueOnce(new Error('w1 offline'))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [a1],
       }))
       // Switch to ws-2: slow probe that will be superseded before it resolves.
@@ -1313,7 +1472,7 @@ describe('createWorkspaceArtifactsPresence', () => {
         resolveStale = resolve
       }))
       // Switch to ws-3: empty workspace.
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [] }))
+      .mockResolvedValueOnce(artifactListPage({ artifacts: [] }))
 
     const [workspaceId, setWorkspaceId] = createSignal<string | null>('ws-1')
     const [workers, setWorkers] = createSignal<readonly {
@@ -1368,7 +1527,7 @@ describe('createWorkspaceArtifactsPresence', () => {
       await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(4))
 
       // Late resolution from the aborted ws-2 probe must NOT flip ws-3 visible.
-      resolveStale(create(ListArtifactsResponseSchema, {
+      resolveStale(artifactListPage({
         artifacts: [a1],
       }))
       await Promise.resolve()

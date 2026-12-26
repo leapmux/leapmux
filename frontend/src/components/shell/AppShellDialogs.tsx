@@ -10,7 +10,7 @@ import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
 import type { useWorkspaceCreation } from './useWorkspaceCreation'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
@@ -146,15 +146,17 @@ export interface OpenChildFileState {
   exactWorker?: boolean | undefined
 }
 
-export interface OpenChildArtifactState {
-  address: ArtifactAddress
+/** The artifact or the group that the user opens as a child tab. */
+export type OpenChildArtifactState = {
   title?: string | undefined
-  mode?: ArtifactViewMode | undefined
   workspaceId: string
   workerId: string
   tileId: string
   focusedTabId?: string | undefined
-}
+} & (
+  | { kind: 'artifact', address: ArtifactAddress, mode?: ArtifactViewMode | undefined }
+  | { kind: 'artifactGroup', address: ArtifactGroupAddress }
+)
 
 /**
  * All app-shell dialog handles, bundled at the AppShell boundary so adding
@@ -550,34 +552,47 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         {(draft) => {
           const dialog = props.dialogs.openChildArtifact!
           const viewIdentity = createDialogViewIdentity(dialog.value)
+          const isGroup = draft.kind === 'artifactGroup'
           return (
             <OpenChildArtifactDialog
+              group={isGroup}
               title={draft.title}
               tabs={() => props.tabView?.forWorkspace(draft.workspaceId) ?? []}
               defaultParentId={draft.focusedTabId}
-              unresolved={() => props.creation.hasUnresolvedArtifactOpen(viewIdentity())}
+              unresolved={() => isGroup
+                ? props.creation.hasUnresolvedArtifactGroupOpen(viewIdentity())
+                : props.creation.hasUnresolvedArtifactOpen(viewIdentity())}
               onCancel={() => {
                 if (dialog.value() === draft)
                   dialog.close()
               }}
-              onRetry={observer => props.creation.retryArtifactOpen({
-                ...observer,
-                viewIdentity,
-                onObserved: () => dialog.close(),
-              })}
+              onRetry={(observer) => {
+                const input = {
+                  ...observer,
+                  viewIdentity,
+                  onObserved: () => dialog.close(),
+                }
+                return isGroup
+                  ? props.creation.retryArtifactGroupOpen(input)
+                  : props.creation.retryArtifactOpen(input)
+              }}
               onOpen={(parentTabId, observer) => {
                 if (dialog.value() !== draft)
                   return Promise.resolve(false)
-                return props.tabOps.handleArtifactOpen(draft.address, {
+                const at = {
                   workerId: draft.workerId,
                   workspaceId: draft.workspaceId,
                   tileId: draft.tileId,
                   parentTabId,
-                }, draft.mode, {
+                }
+                const watch = {
                   ...observer,
                   viewIdentity,
                   onObserved: () => dialog.close(),
-                })
+                }
+                return draft.kind === 'artifactGroup'
+                  ? props.tabOps.handleArtifactGroupOpen(draft.address, at, undefined, watch)
+                  : props.tabOps.handleArtifactOpen(draft.address, at, draft.mode, watch)
               }}
             />
           )

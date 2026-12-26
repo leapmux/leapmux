@@ -873,6 +873,32 @@ func TestEventStream_ArtifactVersionSwitchRenamesTheTab(t *testing.T) {
 	h.requireQuiet()
 }
 
+// The title of a group tab comes from the details of the group.
+func TestEventStream_ArtifactGroupRevisionRenamesTheTab(t *testing.T) {
+	h := startStreamHarness(t, streamHarnessOptions{})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1"}, tabRecordOn(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, "group-1", "ws-1", "worker-F")))
+	f := h.worker("worker-F")
+	receive(t, h.ctx, f.priv.opened)
+	titled := func(title string) *leapmuxv1.WorkerStateUpdate {
+		return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
+			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
+				TabId:                "group-1",
+				Payload:              &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_ArtifactGroup{ArtifactGroup: &leapmuxv1.ArtifactGroupAddress{}}},
+				ArtifactGroupDetails: &leapmuxv1.ArtifactGroupTabDetails{Title: title},
+			},
+		}}
+	}
+	h.bringLive(f, titled("Draft results"))
+	h.requireReady()
+
+	f.priv.push(privateStateEvent(titled("Final results")))
+	renamed := h.next()
+	assert.Equal(t, kindTabRenamed, renamed.Kind)
+	assert.Equal(t, "Final results", renamed.Title)
+	h.requireQuiet()
+}
+
 func TestEventStream_LayoutOnlyDeltaSkipsTabEmission(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()
