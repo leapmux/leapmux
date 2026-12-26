@@ -116,6 +116,8 @@ LeapMux cuts a line after 1,000 characters. A button at the cut shows the rest o
 
 {{< screenshot src="file-viewer-markdown" alt="A README file in the side-by-side view, with the rendered text on the left and the Markdown source on the right. Three icons at the top right switch the view." caption="Three icons switch a Markdown or SVG file between the rendered view, both views, and the source." >}}
 
+In **Rendered View** and **Side-by-Side View**, a long Markdown file with two or more headings shows a floating **Contents** panel at the top right. It highlights your current section as you scroll, and a click jumps directly to that heading. On a wide pane the panel opens expanded, and **Minimize Table of Contents** collapses it to a **Show Table of Contents** icon button and remembers your choice for other files. On a narrow pane it starts minimized.
+
 To zoom an image, hold `⌘` or `Ctrl` and turn the scroll wheel, or pinch. Drag to move it.
 
 ### HTML files

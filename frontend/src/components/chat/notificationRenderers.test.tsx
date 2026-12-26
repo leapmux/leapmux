@@ -9,6 +9,7 @@ import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/a
 import { clearSettingsLabelCache, updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { elementText, renderDivider, renderThreadElement, renderThreadGlyph, renderThreadHasIcon, renderThreadText } from '~/test-support/messageRenderProbes'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { renderNotificationBlocks } from './notificationRenderers'
 
 describe('renderNotificationBlocks loading state', () => {
@@ -1068,6 +1069,35 @@ describe('the notification thread: subagent_report', () => {
       },
     ]))
       .toContain('Reviewer report withheld')
+  })
+
+  it('renders a minimized ToC for tall subagent-report Markdown bodies and suppresses it in premeasureMode', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const reportMd = '# Audit Summary\n\nIntro\n\n## Defects Found\n\nDetails'
+    try {
+      const live = render(() => renderNotificationBlocks([
+        { kind: 'subagent-report', label: 'Reviewer', text: reportMd, status: 'normal' },
+      ]))
+      await settleWorkerReplies()
+      const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
+      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(host)
+
+      expect(live.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      live.unmount()
+
+      const premeasure = render(() => renderNotificationBlocks([
+        { kind: 'subagent-report', label: 'Reviewer', text: reportMd, status: 'normal' },
+      ], { premeasureMode: true }))
+      await settleWorkerReplies()
+      expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
+      premeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
   })
 })
 

@@ -20,6 +20,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { spinner } from '~/styles/animations.css'
 import { commandInputNeedsExpansion } from './chatHeightShared'
 import { MarkdownText } from './MarkdownText'
+import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import { getToolResultExpanded } from './messageRenderers'
 import { autoReview, autoReviewActions, autoReviewHeader, autoReviewHeaderDenied, commandNotification, commandNotificationHeader, commandNotificationIcon, controlResponseMessage, resultDivider, subagentReport, subagentReportHeader } from './messageStyles.css'
 import { commandExit, commandIsError } from './model/commandResult'
@@ -259,7 +260,16 @@ function renderNotificationBlockElements(
             />
             {`${block.label || 'Subagent'} ${verb}`}
           </div>
-          <MarkdownText text={block.text} context={withBlockKeyScope(context, `notif:${i}:`)} />
+          <MarkdownTocHost
+            disabled={context?.premeasureMode === true}
+            initialTopPx={0}
+            stickyTopPx={8}
+            rightOffset="0px"
+            anchorScrollClearancePx={context?.anchorScrollClearancePx}
+            onAnchorJump={context?.onAnchorJump}
+          >
+            <MarkdownText text={block.text} context={withBlockKeyScope(context, `notif:${i}:`)} />
+          </MarkdownTocHost>
         </div>,
       )
       continue

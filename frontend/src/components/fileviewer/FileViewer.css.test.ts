@@ -42,4 +42,21 @@ describe('FileViewer.css', () => {
     expect(labelBlock).toContain(`display: 'none'`)
     expect(source).toMatch(/globalStyle\(`\$\{hasFloatingToolbar\} \$\{htmlControls\}`/u)
   })
+
+  it('pins toggleViewContainer and splitPaneStage with hidden overflow and constrains splitPane height', () => {
+    const toggleBlock = extractStyleCallBlock(source, 'toggleViewContainer')
+    expect(toggleBlock).toContain(`position: 'relative'`)
+    expect(toggleBlock).toContain(`overflow: 'hidden'`)
+
+    const stageBlock = extractStyleCallBlock(source, 'splitPaneStage')
+    expect(stageBlock).toContain(`position: 'relative'`)
+    expect(stageBlock).toContain(`display: 'flex'`)
+    expect(stageBlock).toContain(`flexDirection: 'column'`)
+    expect(stageBlock).toContain('minHeight: 0')
+    expect(stageBlock).toContain(`overflow: 'hidden'`)
+
+    const paneBlock = extractStyleCallBlock(source, 'splitPane')
+    expect(paneBlock).toContain('minHeight: 0')
+    expect(paneBlock).toContain(`overflow: 'auto'`)
+  })
 })

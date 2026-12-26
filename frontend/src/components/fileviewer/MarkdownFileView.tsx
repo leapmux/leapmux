@@ -10,6 +10,7 @@ import type { FileDisplayMode } from '~/stores/tab.types'
 import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show } from 'solid-js'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { MarkdownText } from '~/components/chat/MarkdownText'
+import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
@@ -49,6 +50,7 @@ export function MarkdownFileView(props: {
   mode: FileDisplayMode
   visible?: boolean | undefined
   isTruncated?: boolean | undefined
+  topClearancePx?: number | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
@@ -70,6 +72,7 @@ export function MarkdownFileView(props: {
   const text = createMemo(() => new TextDecoder().decode(props.content))
   const lines = createMemo((): NumberedFileLine[] => splitNumberedLines(text()))
   const modeValue = createMemo(() => props.mode)
+  const topClearancePx = () => props.topClearancePx ?? floatingToolbarClearancePx
 
   const activeTarget = (): ActiveNavigationTarget | undefined => {
     // Always read both reactive sources before returning so downstream effects
@@ -93,6 +96,8 @@ export function MarkdownFileView(props: {
 
   // Proportional scroll sync for side-by-side view with cancellable programmatic guard.
   let renderedContainerRef: HTMLDivElement | undefined
+  const [renderedScrollEl, setRenderedScrollEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [renderedContentEl, setRenderedContentEl] = createSignal<HTMLDivElement | undefined>(undefined)
   let rightRef: HTMLDivElement | undefined
   let ignoreScroll = false
   let ignoreScrollFrame: number | undefined
@@ -105,8 +110,11 @@ export function MarkdownFileView(props: {
   ], ([nextMode]) => {
     setRenderedRevision(0)
     appliedLineHighlight = null
-    if (nextMode === 'source')
+    if (nextMode === 'source') {
       renderedContainerRef = undefined
+      setRenderedScrollEl(undefined)
+      setRenderedContentEl(undefined)
+    }
     if (nextMode === 'render')
       rightRef = undefined
     // Clear stale scrollToLine when switching away from a view unless an unconsumed
@@ -181,7 +189,7 @@ export function MarkdownFileView(props: {
     get readiness() { return props.viewerReadiness },
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
-    anchorScrollClearancePx: floatingToolbarClearancePx,
+    get anchorScrollClearancePx() { return topClearancePx() },
     getBlockUiState: key => blockUiState().get(key),
     setBlockUiState: (key, value) => {
       setBlockUiState((prev) => {
@@ -319,7 +327,7 @@ export function MarkdownFileView(props: {
           anchorEl.setAttribute(MARKDOWN_ANCHOR_TARGET_ATTRIBUTE, '')
           if (mode === 'split')
             pauseScrollSync()
-          scrollElementIntoViewWithClearance(anchorEl, floatingToolbarClearancePx)
+          scrollElementIntoViewWithClearance(anchorEl, topClearancePx())
           if (mode === 'split') {
             const rawStart = Number(anchorEl.getAttribute(MARKDOWN_LINE_START_ATTRIBUTE))
             const anchorLine = Number.isSafeInteger(rawStart) && rawStart >= 1
@@ -391,7 +399,7 @@ export function MarkdownFileView(props: {
           applyLineSelectionBlocks(root, blocks, clampedRange, currentRevision)
           setSelectionOrigin('navigation')
           setSelectedLines(clampedRange)
-          scrollElementIntoViewWithClearance(blocks[0]!, floatingToolbarClearancePx)
+          scrollElementIntoViewWithClearance(blocks[0]!, topClearancePx())
           finish()
           return
         }
@@ -416,7 +424,7 @@ export function MarkdownFileView(props: {
         setSelectedLines(clampedRange)
         setScrollToLine({ line: clampedRange.startLine, nonce: nextScrollNonce++ })
         if (blocks.length > 0)
-          scrollElementIntoViewWithClearance(blocks[0]!, floatingToolbarClearancePx)
+          scrollElementIntoViewWithClearance(blocks[0]!, topClearancePx())
         finish()
         return
       }
@@ -485,28 +493,26 @@ export function MarkdownFileView(props: {
           class={styles.markdownContainer}
           ref={(el) => {
             renderedContainerRef = el
+            setRenderedScrollEl(el)
             props.position?.registerPane('rendered', { element: el, beforeRestore: pauseScrollSync })
+            onCleanup(() => {
+              if (renderedContainerRef === el)
+                renderedContainerRef = undefined
+              setRenderedScrollEl(prev => (prev === el
+                ? undefined
+                : prev))
+            })
           }}
         >
-          <SelectionQuotePopover
-            active={props.visible !== false}
-            destination={props.selectionDestination}
-            sourceFilePath={props.filePath}
-            onSelectionActiveChange={setRenderedSelectionActive}
-          >
-            <MarkdownText text={text()} context={renderedContext} />
-          </SelectionQuotePopover>
-        </div>
-      </Show>
-      <Show when={props.mode === 'split'}>
-        <div class={styles.splitContainer}>
           <div
-            class={styles.splitPane}
             ref={(el) => {
-              renderedContainerRef = el
-              props.position?.registerPane('rendered', { element: el, beforeRestore: pauseScrollSync })
+              setRenderedContentEl(el)
+              onCleanup(() => {
+                setRenderedContentEl(prev => (prev === el
+                  ? undefined
+                  : prev))
+              })
             }}
-            onScroll={() => syncScroll(renderedContainerRef, rightRef)}
           >
             <SelectionQuotePopover
               active={props.visible !== false}
@@ -514,8 +520,74 @@ export function MarkdownFileView(props: {
               sourceFilePath={props.filePath}
               onSelectionActiveChange={setRenderedSelectionActive}
             >
-              <MarkdownText text={text()} class={`${styles.splitPaneMarkdown} ${markdownContent}`} context={renderedContext} />
+              <MarkdownText text={text()} context={renderedContext} />
             </SelectionQuotePopover>
+          </div>
+        </div>
+        <MarkdownToc
+          placement="pinned"
+          surface="viewer"
+          contentEl={renderedContentEl}
+          scrollEl={renderedScrollEl}
+          viewportEl={renderedScrollEl}
+          stickyTopPx={topClearancePx()}
+          bottomClearancePx={40}
+          rightOffset="calc(var(--space-3) + 8px)"
+          anchorScrollClearancePx={topClearancePx()}
+          onAnchorJump={renderedContext.onAnchorJump}
+        />
+      </Show>
+      <Show when={props.mode === 'split'}>
+        <div class={styles.splitContainer}>
+          <div class={styles.splitPaneStage}>
+            <div
+              class={styles.splitPane}
+              ref={(el) => {
+                renderedContainerRef = el
+                setRenderedScrollEl(el)
+                props.position?.registerPane('rendered', { element: el, beforeRestore: pauseScrollSync })
+                onCleanup(() => {
+                  if (renderedContainerRef === el)
+                    renderedContainerRef = undefined
+                  setRenderedScrollEl(prev => (prev === el
+                    ? undefined
+                    : prev))
+                })
+              }}
+              onScroll={() => syncScroll(renderedContainerRef, rightRef)}
+            >
+              <div
+                ref={(el) => {
+                  setRenderedContentEl(el)
+                  onCleanup(() => {
+                    setRenderedContentEl(prev => (prev === el
+                      ? undefined
+                      : prev))
+                  })
+                }}
+              >
+                <SelectionQuotePopover
+                  active={props.visible !== false}
+                  destination={props.selectionDestination}
+                  sourceFilePath={props.filePath}
+                  onSelectionActiveChange={setRenderedSelectionActive}
+                >
+                  <MarkdownText text={text()} class={`${styles.splitPaneMarkdown} ${markdownContent}`} context={renderedContext} />
+                </SelectionQuotePopover>
+              </div>
+            </div>
+            <MarkdownToc
+              placement="pinned"
+              surface="viewer"
+              contentEl={renderedContentEl}
+              scrollEl={renderedScrollEl}
+              viewportEl={renderedScrollEl}
+              stickyTopPx={topClearancePx()}
+              bottomClearancePx={12}
+              rightOffset="calc(var(--space-3) + 8px)"
+              anchorScrollClearancePx={topClearancePx()}
+              onAnchorJump={renderedContext.onAnchorJump}
+            />
           </div>
           <div class={styles.splitDivider} />
           {renderSourceView(true)}

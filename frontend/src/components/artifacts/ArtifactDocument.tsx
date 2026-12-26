@@ -185,6 +185,9 @@ export function ArtifactDocument(props: {
               readiness: props.readiness,
               sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
               keepPreviousWhileRendering: props.inline !== true,
+              onAnchorJump: props.onFragmentNavigation
+                ? () => props.onFragmentNavigation?.()
+                : undefined,
             }}
           />
         </Match>

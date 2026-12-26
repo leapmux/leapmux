@@ -18,6 +18,8 @@ import { prettifyJson } from '~/lib/jsonFormat'
 import { inlineFlex } from '~/styles/shared.css'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
+import { CHAT_ROW_TOC_RIGHT_OFFSET, FLUSH_BUBBLE_TOC_RIGHT_OFFSET } from './markdownToc/MarkdownToc.css'
+import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
 import { MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { parseUserBrowserPickSegments } from './model/browserPickBlock'
@@ -82,6 +84,8 @@ type ThinkingBubbleProps = {
   label: string
   stateKey: MessageUiKey
   context?: ExpandableMarkdownRenderContext
+  enableToc?: boolean
+  tocRightOffset?: string
 } & (
   | { text: string, renderBody?: never }
   | { text?: never, renderBody: () => JSX.Element }
@@ -100,11 +104,22 @@ export function ThinkingBubble(props: ThinkingBubbleProps): JSX.Element {
     // The props union pairs `text` with an absent `renderBody`, so the body has
     // its text whenever this line runs.
     const text = props.text
-    return text !== undefined
-      ? (
-          <MarkdownText text={text} context={props.context} />
-        )
-      : null
+    if (text === undefined)
+      return null
+    if (!props.enableToc)
+      return <MarkdownText text={text} context={props.context} />
+    return (
+      <MarkdownTocHost
+        disabled={props.context?.premeasureMode === true}
+        initialTopPx={0}
+        stickyTopPx={8}
+        rightOffset={props.tocRightOffset ?? CHAT_ROW_TOC_RIGHT_OFFSET}
+        anchorScrollClearancePx={props.context?.anchorScrollClearancePx}
+        onAnchorJump={props.context?.onAnchorJump}
+      >
+        <MarkdownText text={text} context={props.context} />
+      </MarkdownTocHost>
+    )
   }
 
   return (
@@ -147,6 +162,7 @@ export function ThinkingMessage(props: { text: string, context?: ExpandableMarkd
       icon={Brain}
       label="Thinking"
       stateKey={props.context?.expandUiKey ?? MESSAGE_UI_KEY.THINKING}
+      enableToc
       {...(props.context !== undefined
         ? { context: props.context }
         : {})}
@@ -161,6 +177,8 @@ export function PlanExecutionMessage(props: { text: string, context?: Expandable
       icon={PlaneTakeoff}
       label="Execute plan"
       stateKey={props.context?.expandUiKey ?? MESSAGE_UI_KEY.PLAN_EXECUTION}
+      enableToc
+      tocRightOffset={FLUSH_BUBBLE_TOC_RIGHT_OFFSET}
       {...(props.context !== undefined
         ? { context: props.context }
         : {})}
@@ -236,32 +254,41 @@ export function UserContentMessage(props: {
         </div>
       </Show>
       <Show when={hasText()}>
-        <Show
-          when={pickSegments()}
-          fallback={<MarkdownText text={props.text} context={props.context} />}
+        <MarkdownTocHost
+          disabled={props.context?.premeasureMode === true}
+          initialTopPx={0}
+          stickyTopPx={8}
+          rightOffset={FLUSH_BUBBLE_TOC_RIGHT_OFFSET}
+          anchorScrollClearancePx={props.context?.anchorScrollClearancePx}
+          onAnchorJump={props.context?.onAnchorJump}
         >
-          {segments => (
-            <For each={segments()}>
-              {(seg, index) => (
-                seg.kind === 'pick'
-                  ? (
-                      <BrowserPickCard
-                        pick={seg.pick}
-                        premeasureMode={props.context?.premeasureMode === true}
-                        onFocusBrowserTab={props.context?.onFocusBrowserTab}
-                        onSavePickCrop={props.context?.onSavePickCrop}
-                      />
-                    )
-                  : (
-                      <MarkdownText
-                        text={seg.text}
-                        context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
-                      />
-                    )
-              )}
-            </For>
-          )}
-        </Show>
+          <Show
+            when={pickSegments()}
+            fallback={<MarkdownText text={props.text} context={props.context} />}
+          >
+            {segments => (
+              <For each={segments()}>
+                {(seg, index) => (
+                  seg.kind === 'pick'
+                    ? (
+                        <BrowserPickCard
+                          pick={seg.pick}
+                          premeasureMode={props.context?.premeasureMode === true}
+                          onFocusBrowserTab={props.context?.onFocusBrowserTab}
+                          onSavePickCrop={props.context?.onSavePickCrop}
+                        />
+                      )
+                    : (
+                        <MarkdownText
+                          text={seg.text}
+                          context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
+                        />
+                      )
+                )}
+              </For>
+            )}
+          </Show>
+        </MarkdownTocHost>
       </Show>
     </Show>
   )

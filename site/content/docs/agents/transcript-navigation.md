@@ -45,6 +45,10 @@ A compaction of the context appears under **All**, below the prompt that it foll
 
 On a phone and in a narrow tile, the outline opens over the full width of the chat. Tap outside it to close it.
 
+### Jump between headings in a message
+
+A long Markdown message, plan, report, or inline Markdown artifact with two or more headings shows a floating **Show Table of Contents** button at its top right. Click it to open the **Contents** panel, track the active heading as you scroll through that message, and jump directly to any section. Click **Minimize Table of Contents** or press `Escape` to collapse it again.
+
 ## Jump with the scroll rail
 
 {{< tip-of-the-day >}}

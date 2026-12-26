@@ -10,6 +10,7 @@ import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtif
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { chars, pngBytes, u32be } from '~/test-support/imageBytes'
 import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
 import { stubBoundingRect } from '~/test-support/pointer'
@@ -825,6 +826,142 @@ describe('ArtifactInline', () => {
 
         rendered.unmount()
       }
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
+})
+
+describe('ArtifactInline floating table of contents', () => {
+  afterEach(() => {
+    clearArtifactBodyCache()
+    vi.restoreAllMocks()
+  })
+
+  it('shows a minimized ToC only for tall live inline Markdown artifacts and suppresses non-Markdown, compact, and premeasure renders', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const mdBytes = new TextEncoder().encode('# Overview\n\nIntro\n\n## Details\n\nMore text\n\n## Summary\n\nEnd')
+    const mermaidBytes = new TextEncoder().encode('graph LR\n  A --> B\n')
+
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const revId = req.address?.ref?.revisionId ?? 'rev-md'
+      const isMermaid = revId === 'rev-mermaid'
+      const bytes = isMermaid ? mermaidBytes : mdBytes
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: req.address?.ref,
+            title: isMermaid ? 'Flow' : 'Design Notes',
+            kind: isMermaid ? ArtifactKind.MERMAID : ArtifactKind.MARKDOWN,
+            mediaType: isMermaid ? 'text/plain' : 'text/markdown',
+            ordinal: 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: { reference: { case: 'messageId', value: 'msg-toc' } },
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    })
+
+    const ctx = {
+      workerId: 'worker-toc',
+      workspaceId: 'workspace-toc',
+      messageId: 'msg-toc',
+      messageSeq: 1n,
+      lookup: () => undefined,
+      failed: () => false,
+      retry: vi.fn(),
+      visible: () => true,
+    }
+
+    try {
+      // 1. Tall live inline Markdown artifact shows minimized ToC.
+      const liveMd = render(() => (
+        <ArtifactInline
+          publication={{
+            ...publication,
+            artifactId: 'art-md',
+            revisionId: 'rev-md',
+            artifactKind: ArtifactKind.MARKDOWN,
+            title: 'Design Notes',
+            mediaType: 'text/markdown',
+            inline: true,
+          }}
+          context={ctx}
+        />
+      ))
+      await waitFor(() => {
+        expect(liveMd.container.querySelector('[data-markdown-document]')).not.toBeNull()
+      })
+      await settleWorkerReplies()
+      const tocHost = liveMd.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(tocHost, 'offsetHeight', { value: 900, configurable: true })
+      tocHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(tocHost)
+      expect(liveMd.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      liveMd.unmount()
+
+      // 2. Premeasure render suppresses ToC completely even when body is cached.
+      const measureMd = render(() => (
+        <ArtifactInline
+          publication={{
+            ...publication,
+            artifactId: 'art-md',
+            revisionId: 'rev-md',
+            artifactKind: ArtifactKind.MARKDOWN,
+            title: 'Design Notes',
+            mediaType: 'text/markdown',
+            inline: true,
+          }}
+          context={ctx}
+          measure
+        />
+      ))
+      await settleWorkerReplies()
+      expect(measureMd.queryByTestId('markdown-toc')).toBeNull()
+      measureMd.unmount()
+
+      // 3. Compact card (`inline: false`) suppresses ToC.
+      const compactMd = render(() => (
+        <ArtifactInline
+          publication={{
+            ...publication,
+            artifactId: 'art-md-compact',
+            revisionId: 'rev-md',
+            artifactKind: ArtifactKind.MARKDOWN,
+            title: 'Design Notes',
+            mediaType: 'text/markdown',
+            inline: false,
+          }}
+          context={ctx}
+        />
+      ))
+      await settleWorkerReplies()
+      expect(compactMd.queryByTestId('markdown-toc')).toBeNull()
+      compactMd.unmount()
+
+      // 4. Non-Markdown inline artifact (`MERMAID`) suppresses ToC.
+      const mermaid = render(() => (
+        <ArtifactInline
+          publication={{
+            ...publication,
+            artifactId: 'art-mermaid',
+            revisionId: 'rev-mermaid',
+            artifactKind: ArtifactKind.MERMAID,
+            title: 'Flow',
+            mediaType: 'text/plain',
+            inline: true,
+          }}
+          context={ctx}
+        />
+      ))
+      await settleWorkerReplies()
+      expect(mermaid.queryByTestId('markdown-toc')).toBeNull()
+      mermaid.unmount()
     }
     finally {
       globalThis.ResizeObserver = originalObserver

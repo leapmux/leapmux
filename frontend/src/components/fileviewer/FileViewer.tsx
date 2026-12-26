@@ -821,10 +821,46 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     handleNavigationConsumed(target.nonce)
   })
 
+  const [topBarEl, setTopBarEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [topBarClearancePx, setTopBarClearancePx] = createSignal<number>(floatingToolbarClearancePx)
+  createEffect(() => {
+    const el = topBarEl()
+    if (!el) {
+      setTopBarClearancePx(floatingToolbarClearancePx)
+      return
+    }
+    const measureTopBar = () => {
+      const height = el.offsetHeight > 0
+        ? el.offsetHeight
+        : el.getBoundingClientRect().height
+      const next = height > 0
+        ? Math.max(floatingToolbarClearancePx, Math.ceil(height + 16))
+        : floatingToolbarClearancePx
+      setTopBarClearancePx(next)
+    }
+    measureTopBar()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measureTopBar)
+      ro.observe(el)
+      onCleanup(() => ro.disconnect())
+    }
+  })
+
   return (
     <div class={styles.container}>
       <Show when={hasTopChrome()}>
-        <div class={styles.floatingTopBar} data-testid="file-viewer-top-bar">
+        <div
+          class={styles.floatingTopBar}
+          data-testid="file-viewer-top-bar"
+          ref={(el) => {
+            setTopBarEl(el)
+            onCleanup(() => {
+              setTopBarEl(prev => (prev === el
+                ? undefined
+                : prev))
+            })
+          }}
+        >
           <Show when={showToolbar()}>
             <DiffModeToolbar
               mode={fileViewModeValue()!}
@@ -1095,6 +1131,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                       mode={displayMode()}
                       visible={props.visible !== false}
                       isTruncated={isTruncated()}
+                      topClearancePx={topBarClearancePx()}
                       navigationTarget={pendingNavigationTarget()}
                       onRequestDisplayMode={props.onDisplayModeChange}
                       onNavigationConsumed={handleNavigationConsumed}

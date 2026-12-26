@@ -11,9 +11,10 @@ import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
-import { ThinkingMessage, UnrecognizedMessage, UserContentMessage } from './messageRenderers'
+import { PlanExecutionMessage, ThinkingMessage, UnrecognizedMessage, UserContentMessage } from './messageRenderers'
 import { MESSAGE_UI_KEY } from './messageUiKeys'
 import { resolveMessageForRendering } from './providers/registry'
 import './providers'
@@ -388,6 +389,57 @@ describe('ThinkingMessage', () => {
 
     expect(getCachedMarkdownDocument('collapsed thought')).toBeUndefined()
   })
+
+  it('mounts minimized ToC for expanded ThinkingMessage and PlanExecutionMessage and suppresses when collapsed or premeasuring', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const longMd = '# Phase One\n\nDetail\n\n## Phase Two\n\nMore detail'
+    try {
+      // Collapsed ThinkingMessage has no ToC.
+      const collapsed = render(() => <ThinkingMessage text={longMd} context={{ expandAgentThoughts: false }} />)
+      await settleWorkerReplies()
+      expect(collapsed.queryByTestId('markdown-toc')).toBeNull()
+      collapsed.unmount()
+
+      // Expanded ThinkingMessage shows minimized ToC when tall.
+      const expanded = render(() => <ThinkingMessage text={longMd} context={{ expandAgentThoughts: true }} />)
+      await settleWorkerReplies()
+      const host = expanded.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
+      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(host)
+      expect(expanded.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      expanded.unmount()
+
+      // Expanded PlanExecutionMessage shows minimized ToC when live and suppresses in premeasureMode.
+      const planLive = render(() => (
+        <PlanExecutionMessage
+          text={longMd}
+          context={{ getMessageUiState: () => true }}
+        />
+      ))
+      await settleWorkerReplies()
+      const planHost = planLive.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(planHost, 'offsetHeight', { value: 900, configurable: true })
+      planHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(planHost)
+      expect(planLive.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      planLive.unmount()
+
+      const planPremeasure = render(() => (
+        <PlanExecutionMessage
+          text={longMd}
+          context={{ getMessageUiState: () => true, premeasureMode: true }}
+        />
+      ))
+      await settleWorkerReplies()
+      expect(planPremeasure.queryByTestId('markdown-toc')).toBeNull()
+      planPremeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
 })
 
 describe('thinking renderer honors context.expandUiKey', () => {
@@ -607,5 +659,37 @@ describe('UserContentMessage browser pick cards', () => {
     fireEvent.click(saveBtn)
     expect(onFocusBrowserTab).not.toHaveBeenCalled()
     expect(onSavePickCrop).not.toHaveBeenCalled()
+  })
+
+  it('wraps single and multi-segment browser-pick UserContentMessage in one MarkdownTocHost and suppresses in premeasureMode', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const multiSegmentText = `# Before Pick\n\nIntro\n\n${pickMessage}\n\n## After Pick\n\nDetails`
+    try {
+      const live = render(() => (
+        <UserContentMessage text={multiSegmentText} attachments={[]} />
+      ))
+      await settleWorkerReplies()
+      const host = live.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
+      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(host)
+
+      expect(live.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      fireEvent.click(live.getByTestId('markdown-toc-restore'))
+      const labels = live.getAllByTestId('markdown-toc-item').map(el => el.textContent)
+      expect(labels).toEqual(['Before Pick', 'After Pick'])
+      live.unmount()
+
+      const premeasure = render(() => (
+        <UserContentMessage text={multiSegmentText} attachments={[]} context={{ premeasureMode: true }} />
+      ))
+      await settleWorkerReplies()
+      expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
+      premeasure.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
   })
 })

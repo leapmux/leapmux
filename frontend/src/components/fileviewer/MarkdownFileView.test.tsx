@@ -17,8 +17,9 @@ import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
-import { splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
+import { markdownContainer, splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -607,5 +608,102 @@ describe('MarkdownFileView', () => {
       expect(negativeExternal.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Details')
     })
     negativeExternal.unmount()
+  })
+})
+
+describe('MarkdownFileView floating table of contents', () => {
+  it('shows pinned ToC when tall, suppresses when short, survives render-split-render toggles, preserves anchor highlight on Escape, syncs split source line, and hides in source mode', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const encoder = new TextEncoder()
+    const docText = [
+      '# Overview',
+      '',
+      'Intro paragraph.',
+      '',
+      '## Architecture',
+      '',
+      'Details paragraph.',
+      '',
+      '## Verification',
+      '',
+      'Checks paragraph.',
+    ].join('\n')
+    const content = encoder.encode(docText)
+    const [mode, setMode] = createSignal<FileDisplayMode>('render')
+
+    const stubPaneGeometry = (container: HTMLElement, contentHeight: number, paneWidth = 900) => {
+      const scrollPane = container.querySelector<HTMLElement>(`.${markdownContainer}`)
+        ?? container.querySelector(`.${splitPaneMarkdown}`)?.closest<HTMLElement>(`.${splitPane}`)
+      expect(scrollPane).not.toBeNull()
+      const contentWrapper = scrollPane!.firstElementChild as HTMLElement
+      Object.defineProperty(scrollPane!, 'clientWidth', { value: paneWidth, configurable: true })
+      Object.defineProperty(scrollPane!, 'clientHeight', { value: 600, configurable: true })
+      Object.defineProperty(scrollPane!, 'scrollHeight', { value: contentHeight, configurable: true })
+      scrollPane!.getBoundingClientRect = () => new DOMRect(0, 0, paneWidth, 600)
+      Object.defineProperty(contentWrapper, 'offsetHeight', { value: contentHeight, configurable: true })
+      contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, paneWidth, contentHeight)
+      triggerResizeObserverForSync(contentWrapper)
+      triggerResizeObserverForSync(scrollPane!)
+    }
+
+    try {
+      const view = render(() => (
+        <MarkdownFileView
+          content={content}
+          filePath="GUIDE.md"
+          totalSize={content.length}
+          mode={mode()}
+        />
+      ))
+      await settleWorkerReplies()
+
+      // Short document suppresses ToC completely.
+      stubPaneGeometry(view.container, 80)
+      expect(view.queryByTestId('markdown-toc')).toBeNull()
+
+      // Tall document on wide pane shows expanded pinned ToC.
+      stubPaneGeometry(view.container, 1200, 900)
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+      expect(view.getAllByTestId('markdown-toc-item')).toHaveLength(3)
+
+      // Click second heading to set anchor target; Escape inside expanded ToC minimizes without clearing highlight.
+      fireEvent.click(view.getAllByTestId('markdown-toc-item')[1]!)
+      expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Architecture')
+      const panel = view.getByTestId('markdown-toc-panel')
+      panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Architecture')
+
+      // Re-expand and switch render -> split -> verify split heading click syncs Shadow DOM source line without line-selected on left pane.
+      fireEvent.click(view.getByTestId('markdown-toc-restore'))
+      setMode('split')
+      await settleWorkerReplies()
+      stubPaneGeometry(view.container, 1200, 900)
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+
+      fireEvent.click(view.getAllByTestId('markdown-toc-item')[2]!)
+      await waitFor(() => {
+        expect(view.container.querySelector(`h2[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)?.textContent).toBe('Verification')
+        expect(view.container.querySelectorAll(`[${MARKDOWN_LINE_SELECTED_ATTRIBUTE}]`)).toHaveLength(0)
+        expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('9')
+      })
+
+      // Switching split -> render preserves ToC visibility (identity-guarded cleanup does not clobber incoming refs).
+      setMode('render')
+      await settleWorkerReplies()
+      stubPaneGeometry(view.container, 1200, 900)
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+
+      // Source mode hides ToC completely.
+      setMode('source')
+      await settleWorkerReplies()
+      expect(view.queryByTestId('markdown-toc')).toBeNull()
+
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })

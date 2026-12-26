@@ -7,6 +7,8 @@ import { ArtifactInline } from '~/components/artifacts/ArtifactInline'
 import { assertNever } from '~/lib/assertNever'
 import { completionMarker } from './assembledMessage'
 import { MarkdownText } from './MarkdownText'
+import { CHAT_ROW_TOC_RIGHT_OFFSET } from './markdownToc/MarkdownToc.css'
+import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
 import {
   PlanExecutionMessage,
   renderControlResponseRow,
@@ -76,10 +78,19 @@ export function renderRowContent(
           })
         : undefined
       return (
-        <MarkdownText
-          text={row.text}
-          context={markdownContext}
-        />
+        <MarkdownTocHost
+          disabled={context?.premeasureMode === true}
+          initialTopPx={28}
+          stickyTopPx={8}
+          rightOffset={CHAT_ROW_TOC_RIGHT_OFFSET}
+          anchorScrollClearancePx={context?.anchorScrollClearancePx}
+          onAnchorJump={context?.onAnchorJump}
+        >
+          <MarkdownText
+            text={row.text}
+            context={markdownContext}
+          />
+        </MarkdownTocHost>
       )
     }
     case 'assistant-thinking':

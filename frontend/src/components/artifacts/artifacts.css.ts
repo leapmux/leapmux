@@ -8,7 +8,7 @@ export const artifactCard = style({
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
   background: 'var(--card)',
-  overflow: 'hidden',
+  overflow: 'clip',
   marginBlock: 'var(--space-2)',
 })
 
@@ -503,6 +503,20 @@ export const artifactVersionUpdateButton = style([
     },
   },
 ])
+
+export const artifactReaderStage = style({
+  position: 'relative',
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+})
+
+export const artifactDocumentContent = style({
+  minWidth: 0,
+})
 
 export const artifactReaderBody = style({
   flex: 1,

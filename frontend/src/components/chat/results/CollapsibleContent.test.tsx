@@ -10,6 +10,7 @@ import { toolResultContentAnsi, toolResultContentPre } from '~/components/chat/t
 import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest, highlightsStatus } from '~/lib/highlightsEngine'
 import { plainRenderedMarkdown } from '~/lib/markdownSegments'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 
 describe('CollapsibleContent', () => {
   afterEach(() => {
@@ -268,13 +269,51 @@ describe('CollapsibleContent', () => {
     setStreamed('plain chunk first\n\x1B[32mgreen later\x1B[0m')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('suppresses ToC while collapsed and enables minimized ToC when expanded for markdown-tool-result', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const [collapsed, setCollapsed] = createSignal(true)
+    const mdText = '# Report Summary\n\nIntro\n\n## Findings\n\nBody\n\n## Next Steps\n\nDone'
+    try {
+      const view = render(() => (
+        <CollapsibleContent
+          kind="markdown-tool-result"
+          text={mdText}
+          isCollapsed={collapsed()}
+          outputPreview
+        />
+      ))
+      await settleWorkerReplies()
+      const host = view.container.firstElementChild as HTMLElement
+      Object.defineProperty(host, 'offsetHeight', { value: 900, configurable: true })
+      host.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(host)
+
+      expect(view.queryByTestId('markdown-toc')).toBeNull()
+
+      setCollapsed(false)
+      triggerResizeObserverForSync(host)
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      const outputs = view.container.querySelectorAll('[data-tool-output-preview]')
+      expect(outputs).toHaveLength(1)
+      expect(outputs[0]?.hasAttribute('data-markdown-document')).toBe(true)
+      expect(outputs[0]?.closest('[data-testid="markdown-toc"]')).toBeNull()
+
+      setCollapsed(true)
+      expect(view.queryByTestId('markdown-toc')).toBeNull()
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
+    }
+  })
 })
 
 describe('CollapsibleContent output ownership', () => {
   it.each([
     'pre',
     'ansi-or-pre',
-    'markdown-tool-result',
     'json',
   ] as const)('marks the existing output element for kind %s without adding a wrapper', async (kind) => {
     const text = kind === 'json'
@@ -287,6 +326,19 @@ describe('CollapsibleContent output ownership', () => {
     expect(container.textContent).toContain(kind === 'json'
       ? '"count"'
       : 'native output')
+  })
+
+  it('marks the rendered Markdown root inside tocHost for kind markdown-tool-result', async () => {
+    const { container } = render(() => (
+      <CollapsibleContent outputPreview kind="markdown-tool-result" text="native output" display="native output" isCollapsed={false} />
+    ))
+    await settleWorkerReplies()
+    const outputs = container.querySelectorAll('[data-tool-output-preview]')
+    expect(outputs).toHaveLength(1)
+    expect(container.firstElementChild?.getAttribute('data-tool-output-preview')).toBeNull()
+    expect(outputs[0]?.hasAttribute('data-markdown-document')).toBe(true)
+    expect(outputs[0]?.closest('[data-testid="markdown-toc"]')).toBeNull()
+    expect(container.textContent).toContain('native output')
   })
 
   it.each([false, true])('keeps output ownership on styled text when collapsed is %s', (isCollapsed) => {

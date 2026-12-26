@@ -205,7 +205,7 @@ globalStyle(`${hasFloatingToolbar} > ${textViewContainer} ${codeViewContainer}`,
 export const toggleViewContainer = style({
   position: 'relative',
   height: '100%',
-  overflow: 'auto',
+  overflow: 'hidden',
 })
 
 // Single coordinated floating chrome bar at the top of the file viewer.
@@ -352,10 +352,22 @@ export const splitContainer = style({
   height: '100%',
 })
 
+export const splitPaneStage = style({
+  flex: 1,
+  minWidth: 0,
+  minHeight: 0,
+  height: '100%',
+  position: 'relative',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+})
+
 export const splitPane = style({
   flex: 1,
   overflow: 'auto',
   minWidth: 0,
+  minHeight: 0,
 })
 
 export const splitDivider = style({

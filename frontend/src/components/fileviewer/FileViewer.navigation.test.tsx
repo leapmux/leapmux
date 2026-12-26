@@ -20,9 +20,11 @@ import { deferred } from '~/test-support/async'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
 import { pngBytes } from '~/test-support/imageBytes'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { previewResp, statResp } from '~/test-support/workerRpcMocks'
+import { markdownContainer } from './FileViewer.css'
 
 const statFileImpl = vi.fn()
 const readFileImpl = vi.fn()
@@ -313,6 +315,67 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
     })
     expect(untrack(mermaidMode)).toBe('render')
     mermaidView.unmount()
+  })
+
+  it('propagates wrapped floatingTopBar height to MarkdownFileView ToC stickyTopPx and fragment jump clearance', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const doc = [
+      '# Top',
+      '',
+      'Jump to [Details](#details).',
+      '',
+      '## Details',
+      '',
+      'Body text.',
+    ].join('\n')
+    readFileImpl.mockResolvedValueOnce(textResp(doc))
+    try {
+      const view = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/wrapped.md"
+        />
+      ))
+      await settleWorkerReplies()
+
+      const topBar = view.getByTestId('file-viewer-top-bar')
+      const scrollPane = view.container.querySelector<HTMLElement>(`.${markdownContainer}`)!
+      const contentWrapper = scrollPane.firstElementChild as HTMLElement
+
+      Object.defineProperty(topBar, 'offsetHeight', { value: 88, configurable: true })
+      topBar.getBoundingClientRect = () => new DOMRect(0, 8, 400, 88)
+      Object.defineProperty(scrollPane, 'clientWidth', { value: 900, configurable: true })
+      Object.defineProperty(scrollPane, 'clientHeight', { value: 600, configurable: true })
+      Object.defineProperty(scrollPane, 'scrollHeight', { value: 1400, configurable: true })
+      scrollPane.style.overflowY = 'auto'
+      scrollPane.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
+      Object.defineProperty(contentWrapper, 'offsetHeight', { value: 1400, configurable: true })
+      contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
+
+      vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === scrollPane ? 'auto' : 'visible',
+      }) as CSSStyleDeclaration)
+
+      triggerResizeObserverForSync(topBar)
+      triggerResizeObserverForSync(contentWrapper)
+      triggerResizeObserverForSync(scrollPane)
+
+      // 88 + 16 = 104px clearance updates both pinned ToC top offset and fragment jump clearance.
+      const toc = view.getByTestId('markdown-toc')
+      expect(toc.style.top).toBe('104px')
+
+      const detailsHeading = scrollPane.querySelector<HTMLElement>('h2[data-md-anchor="details"]')!
+      detailsHeading.getBoundingClientRect = () => new DOMRect(0, 504, 400, 28)
+      const fragmentLink = scrollPane.querySelector<HTMLElement>('[data-fragment-link="#details"]')!
+      fireEvent.click(fragmentLink)
+      expect(scrollPane.scrollTop).toBe(400)
+
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })
 
