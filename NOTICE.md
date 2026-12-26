@@ -19,7 +19,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/cenkalti/backoff/v4 v4.3.0](#githubcomcenkaltibackoffv4-v430)
 - [github.com/cenkalti/backoff/v7 v7.0.3](#githubcomcenkaltibackoffv7-v703)
 - [github.com/cespare/xxhash/v2 v2.3.0](#githubcomcesparexxhashv2-v230)
-- [github.com/chromedp/cdproto v0.161.6](#githubcomchromedpcdproto-v01616)
+- [github.com/chromedp/cdproto v0.162.1](#githubcomchromedpcdproto-v01621)
 - [github.com/cloudflare/circl v1.6.5](#githubcomcloudflarecircl-v165)
 - [github.com/coder/quartz v0.3.1](#githubcomcoderquartz-v031)
 - [github.com/coder/websocket v1.8.16](#githubcomcoderwebsocket-v1816)
@@ -61,7 +61,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761](#githubcomjackcpgservicefile-v000-20240606120523-5a60cdf6a761)
 - [github.com/jackc/pgx/v5 v5.13.0](#githubcomjackcpgxv5-v5130)
 - [github.com/jackc/puddle/v2 v2.2.3](#githubcomjackcpuddlev2-v223)
-- [github.com/klauspost/compress v1.20.5](#githubcomklauspostcompress-v1205)
+- [github.com/klauspost/compress v1.21.0](#githubcomklauspostcompress-v1210)
 - [github.com/knadh/koanf/maps v0.1.3](#githubcomknadhkoanfmaps-v013)
 - [github.com/knadh/koanf/parsers/yaml v1.1.1](#githubcomknadhkoanfparsersyaml-v111)
 - [github.com/knadh/koanf/providers/confmap v1.0.1](#githubcomknadhkoanfprovidersconfmap-v101)
@@ -108,7 +108,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/tklauser/numcpus v0.12.0](#githubcomtklausernumcpus-v0120)
 - [github.com/u-root/u-root v0.16.0](#githubcomu-rootu-root-v0160)
 - [github.com/x448/float16 v0.8.4](#githubcomx448float16-v084)
-- [github.com/yuin/goldmark v1.8.7](#githubcomyuingoldmark-v187)
+- [github.com/yuin/goldmark v1.8.8](#githubcomyuingoldmark-v188)
 - [github.com/yusufpapurcu/wmi v1.2.4](#githubcomyusufpapurcuwmi-v124)
 - [go.opentelemetry.io/auto/sdk v1.2.1](#goopentelemetryioautosdk-v121)
 - [go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0](#goopentelemetryiocontribinstrumentationnethttpotelhttp-v0720)
@@ -120,7 +120,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [go.yaml.in/yaml/v3 v3.0.6](#goyamlinyamlv3-v306)
 - [go.yaml.in/yaml/v4 v4.0.0](#goyamlinyamlv4-v400)
 - [go4.org/netipx v0.0.0-20260823151212-3075585bcbeb](#go4orgnetipx-v000-20260823151212-3075585bcbeb)
-- [golang.org/x/crypto v0.61.0](#golangorgxcrypto-v0610)
+- [golang.org/x/crypto v0.62.0](#golangorgxcrypto-v0620)
 - [golang.org/x/image v0.49.0](#golangorgximage-v0490)
 - [golang.org/x/mod v0.44.0](#golangorgxmod-v0440)
 - [golang.org/x/net v0.65.0](#golangorgxnet-v0650)
@@ -130,7 +130,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [golang.org/x/term v0.49.0](#golangorgxterm-v0490)
 - [golang.org/x/text v0.45.0](#golangorgxtext-v0450)
 - [golang.org/x/tools v0.54.0](#golangorgxtools-v0540)
-- [google.golang.org/grpc v1.85.1](#googlegolangorggrpc-v1851)
+- [google.golang.org/grpc v1.86.0](#googlegolangorggrpc-v1860)
 - [google.golang.org/protobuf v1.36.12](#googlegolangorgprotobuf-v13612)
 - [modernc.org/libc v1.80.2](#moderncorglibc-v1802)
 - [modernc.org/mathutil v1.7.1](#moderncorgmathutil-v171)
@@ -1208,7 +1208,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/chromedp/cdproto v0.161.6
+### github.com/chromedp/cdproto v0.162.1
 
 ```
 The MIT License (MIT)
@@ -5182,7 +5182,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/klauspost/compress v1.20.5
+### github.com/klauspost/compress v1.21.0
 
 ```
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -9150,7 +9150,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/yuin/goldmark v1.8.7
+### github.com/yuin/goldmark v1.8.8
 
 ```
 MIT License
@@ -10903,7 +10903,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/crypto v0.61.0
+### golang.org/x/crypto v0.62.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -11223,7 +11223,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### google.golang.org/grpc v1.85.1
+### google.golang.org/grpc v1.86.0
 
 ```
                                  Apache License

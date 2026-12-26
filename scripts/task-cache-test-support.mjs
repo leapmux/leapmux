@@ -206,6 +206,7 @@ export function createTaskCacheFixtures() {
         'desktop/rust/src/generated/contracts.rs',
       ],
       'fetch-spinners': ['spinner-cache/spinners/default.json'],
+      'generate-lucide-catalog': ['frontend/src/generated/lucide-catalog/index.ts'],
       'generate-spinners': ['frontend/src/spinners/default.json'],
       'fetch-model-catalog': [
         ...CATALOG_SOURCES.map(({ file }) => file),
