@@ -5,6 +5,7 @@ import { extractChatRow } from '~/components/chat/rowExtraction'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerRow, providerToolCall } from '~/test-support/toolCallFixture'
 import { classifyAntigravityMessage } from '../classification'
+import { antigravityPlannerContent, antigravityPlannerThinking } from './toolCommon'
 import '~/components/chat/providers'
 
 const PROVIDER = AgentProvider.ANTIGRAVITY_CLI
@@ -74,6 +75,26 @@ describe('antigravityExtractRow', () => {
       completion: null,
       row: { kind: 'hidden' },
     })
+  })
+
+  it('memoizes antigravityPlannerContent by parent object reference and extracts thinking independently', () => {
+    const parent = {
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        modifiedResponse: '<plugin-card catalog-id="gdrive" />',
+        thinking: 'Check credentials first.',
+      },
+    }
+    const first = antigravityPlannerContent(parent)
+    const second = antigravityPlannerContent(parent)
+    expect(second).toBe(first)
+    expect(first.text).toBe('**Plugin:** `gdrive` — sign in via Antigravity `/plugin`.')
+    expect(antigravityPlannerThinking(parent)).toBe('Check credentials first.')
+    expect(antigravityPlannerThinking({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: { thinking: ' \uFEFF\n ' },
+    })).toBe('')
+    expect(antigravityPlannerThinking(undefined)).toBe('')
   })
 
   it.each(['CORTEX_STEP_STATUS_RUNNING', 'CORTEX_STEP_STATUS_CANCELED'])('keeps partial stdout on an interrupted command with status %s', (status) => {

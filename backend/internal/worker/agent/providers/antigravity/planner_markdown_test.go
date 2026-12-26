@@ -3,6 +3,7 @@ package antigravity
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -33,4 +34,24 @@ func TestAntigravityPlannerMarkdownConformance(t *testing.T) {
 			assert.Equal(t, tc.Expected, preprocessAntigravityPlannerMarkdown(tc.Input))
 		})
 	}
+}
+
+func TestAntigravityPlannerMarkdownScaleUnclosedBackticksAndManyConversationLinks(t *testing.T) {
+	t.Parallel()
+	var backticks strings.Builder
+	for i := 1; i <= 80; i++ {
+		backticks.WriteString(strings.Repeat("`", i))
+		backticks.WriteByte(' ')
+	}
+	backticks.WriteString(`<plugin-card catalog-id="gdrive" />`)
+	gotBackticks := preprocessAntigravityPlannerMarkdown(backticks.String())
+	assert.True(t, strings.HasSuffix(gotBackticks, "**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."))
+
+	var links strings.Builder
+	var wantLinks strings.Builder
+	for range 120 {
+		links.WriteString("See [Peer](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312). ")
+		wantLinks.WriteString("See Peer (51d620af). ")
+	}
+	assert.Equal(t, wantLinks.String(), preprocessAntigravityPlannerMarkdown(links.String()))
 }
