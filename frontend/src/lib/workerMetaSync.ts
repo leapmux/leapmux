@@ -1,6 +1,6 @@
 import type { SetStoreFunction } from 'solid-js/store'
 import type { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
-import type { SyncCommandEnvelope, SyncDispatchOutcome, SyncEngine } from '~/lib/sync/syncEngine'
+import type { CommitOutcome, SyncCommandEnvelope, SyncDispatchOutcome, SyncEngine } from '~/lib/sync/syncEngine'
 import { batch, createComputed, createRoot } from 'solid-js'
 import { createStore, unwrap } from 'solid-js/store'
 import * as workerRpc from '~/api/workerRpc'
@@ -57,8 +57,37 @@ export type WorkerMetaSender = (
 
 const EMPTY_TITLES: Readonly<Record<string, string>> = Object.freeze({})
 
-function appearancesEqual(a: WorkerAppearanceValue | undefined, b: WorkerAppearanceValue | undefined): boolean {
+export function appearancesEqual(a: WorkerAppearanceValue | undefined, b: WorkerAppearanceValue | undefined): boolean {
   return a?.icon === b?.icon && a?.color === b?.color
+}
+
+function narrowStringOutcome(outcome: CommitOutcome<WorkerMetaCommitValue>, fallback: string): CommitOutcome<string> {
+  if (outcome.kind !== 'committed')
+    return outcome
+  return {
+    kind: 'committed',
+    value: typeof outcome.value === 'string' && outcome.value
+      ? outcome.value
+      : fallback,
+  }
+}
+
+function narrowAppearanceOutcome(
+  outcome: CommitOutcome<WorkerMetaCommitValue>,
+  fallback: WorkerAppearanceValue,
+): CommitOutcome<WorkerAppearanceValue> {
+  if (outcome.kind !== 'committed')
+    return outcome
+  const val = outcome.value && typeof outcome.value === 'object'
+    ? outcome.value
+    : fallback
+  return {
+    kind: 'committed',
+    value: {
+      icon: val.icon || fallback.icon,
+      color: val.color || fallback.color,
+    },
+  }
 }
 
 function compositeKey(workerId: string, entityId: string): string {
@@ -478,11 +507,37 @@ export function createWorkerMetaSyncRegistry(opts?: {
   const pendingTerminalTitle = (workerId: string, terminalId: string): string | undefined =>
     readPending(pendingTerminals, compositeKey(workerId, terminalId))
 
+  const commitWorkerName = async (workerId: string, name: string): Promise<CommitOutcome<string>> =>
+    narrowStringOutcome(await engineFor(workerId).commit({ kind: 'renameWorker', name }), name)
+
+  const commitWorkerAppearance = async (
+    workerId: string,
+    appearance: WorkerAppearanceValue,
+  ): Promise<CommitOutcome<WorkerAppearanceValue>> =>
+    narrowAppearanceOutcome(
+      await engineFor(workerId).commit({
+        kind: 'updateWorkerAppearance',
+        icon: appearance.icon,
+        color: appearance.color,
+      }),
+      appearance,
+    )
+
+  const commitAgentTitle = async (workerId: string, agentId: string, title: string): Promise<CommitOutcome<string>> =>
+    narrowStringOutcome(await engineFor(workerId).commit({ kind: 'renameAgent', agentId, title }), title)
+
+  const commitTerminalTitle = async (workerId: string, terminalId: string, title: string): Promise<CommitOutcome<string>> =>
+    narrowStringOutcome(await engineFor(workerId).commit({ kind: 'renameTerminal', terminalId, title }), title)
+
   return {
     engineFor,
     getEngine: (workerId: string) => entries.get(workerId)?.engine,
     applyAuthoritative,
     advanceAck,
+    commitWorkerName,
+    commitWorkerAppearance,
+    commitAgentTitle,
+    commitTerminalTitle,
     pendingWorkerName,
     pendingWorkerAppearance,
     pendingAgentTitle,
@@ -492,12 +547,6 @@ export function createWorkerMetaSyncRegistry(opts?: {
       if (pending !== undefined)
         return pending
       return entries.get(workerId)?.engine.speculative().workerName
-    },
-    speculativeWorkerAppearance: (workerId: string): WorkerAppearanceValue | undefined => {
-      const pending = pendingWorkerAppearance(workerId)
-      if (pending !== undefined)
-        return pending
-      return entries.get(workerId)?.engine.speculative().workerAppearance
     },
     speculativeAgentTitle: (workerId: string, agentId: string): string | undefined => {
       const pending = pendingAgentTitle(workerId, agentId)

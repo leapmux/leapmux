@@ -7,13 +7,14 @@ import { Show, useContext } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
-import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { WorkingTreeIcon } from '~/components/common/WorkingTree'
-import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
+import { useIsMultiWorker } from '~/context/WorkerRegistryContext'
 import { createStableContext } from '~/lib/createStableContext'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './EntityRef.css'
+
+export { useIsMultiWorker }
 
 /**
  * Tracks the Worker ID already visually indicated by an enclosing container
@@ -35,15 +36,8 @@ export const WorkerDisplayScope: ParentComponent<{ workerId: string | undefined 
   )
 }
 
-/** Returns the Worker ID of the nearest enclosing `<WorkerDisplayScope>`, if any. */
-export function useEnclosingWorkerId(): string | undefined {
+function useEnclosingWorkerId(): string | undefined {
   return useContext(WorkerDisplayScopeContext)?.()
-}
-
-/** True when the user has more than one registered Worker in the live registry. */
-export function useIsMultiWorker(): boolean {
-  const registry = useWorkerRegistry()
-  return (registry?.workers().length ?? 0) > 1
 }
 
 /**
@@ -62,6 +56,58 @@ export function shouldShowWorkerIcon(workerId: string | undefined, explicitShow?
   return workerId !== useEnclosingWorkerId()
 }
 
+interface EntityRefRowProps {
+  'icon': JSX.Element
+  'text': string
+  'clipLabel'?: boolean | undefined
+  'class'?: string | undefined
+  'labelClass'?: string | undefined
+  'labelTestId'?: string | undefined
+  'data-testid'?: string | undefined
+  'children'?: JSX.Element
+}
+
+const EntityRefRow: Component<EntityRefRowProps> = props => (
+  <span
+    class={props.class
+      ? `${styles.refRow} ${props.class}`
+      : styles.refRow}
+    {...(props['data-testid'] !== undefined
+      ? { 'data-testid': props['data-testid'] }
+      : {})}
+  >
+    {props.icon}
+    <Show
+      when={props.children}
+      fallback={(
+        <Show
+          when={props.clipLabel}
+          fallback={(
+            <span
+              class={props.labelClass
+                ? `${styles.label} ${props.labelClass}`
+                : styles.label}
+              {...(props.labelTestId !== undefined
+                ? { 'data-testid': props.labelTestId }
+                : {})}
+            >
+              {props.text}
+            </span>
+          )}
+        >
+          <ClippedText
+            text={props.text}
+            class={props.labelClass}
+            testId={props.labelTestId}
+          />
+        </Show>
+      )}
+    >
+      {props.children}
+    </Show>
+  </span>
+)
+
 export interface WorkerRefProps {
   'workerId'?: string
   'label'?: string
@@ -69,13 +115,9 @@ export interface WorkerRefProps {
   'color'?: WorkerColor
   'os'?: string
   'size'?: IconSizeName
-  'hideIcon'?: boolean
   'clipLabel'?: boolean
   'class'?: string
   'labelClass'?: string
-  'iconTooltip'?: string
-  'iconButtonLabel'?: string
-  'onIconClick'?: (e: MouseEvent) => void
   'data-testid'?: string
   'children'?: JSX.Element
 }
@@ -86,81 +128,33 @@ export const WorkerRef: Component<WorkerRefProps> = (props) => {
     ? workerInfoStore.getName(props.workerId) || props.workerId
     : '')
 
-  const iconEl = () => (
-    <WorkerIcon
-      {...(props.workerId !== undefined
-        ? { workerId: props.workerId }
-        : {})}
-      {...(props.icon !== undefined
-        ? { icon: props.icon }
-        : {})}
-      {...(props.color !== undefined
-        ? { color: props.color }
-        : {})}
-      {...(props.os !== undefined
-        ? { os: props.os }
-        : {})}
-      size={size()}
-    />
-  )
-
   return (
-    <span
-      class={props.class
-        ? `${styles.refRow} ${props.class}`
-        : styles.refRow}
-      {...(props['data-testid'] !== undefined
-        ? { 'data-testid': props['data-testid'] }
-        : {})}
+    <EntityRefRow
+      icon={(
+        <WorkerIcon
+          {...(props.workerId !== undefined
+            ? { workerId: props.workerId }
+            : {})}
+          {...(props.icon !== undefined
+            ? { icon: props.icon }
+            : {})}
+          {...(props.color !== undefined
+            ? { color: props.color }
+            : {})}
+          {...(props.os !== undefined
+            ? { os: props.os }
+            : {})}
+          size={size()}
+        />
+      )}
+      text={text()}
+      clipLabel={props.clipLabel}
+      class={props.class}
+      labelClass={props.labelClass}
+      data-testid={props['data-testid']}
     >
-      <Show when={!props.hideIcon}>
-        <Show
-          when={props.onIconClick}
-          fallback={iconEl()}
-        >
-          {onClick => (
-            <Tooltip text={props.iconTooltip ?? 'Change Icon & Color'} showWhen="always">
-              <button
-                type="button"
-                class={styles.iconButton}
-                aria-label={props.iconButtonLabel ?? props.iconTooltip ?? 'Change Icon & Color'}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClick()(e)
-                }}
-              >
-                {iconEl()}
-              </button>
-            </Tooltip>
-          )}
-        </Show>
-      </Show>
-      <Show
-        when={props.children}
-        fallback={(
-          <Show
-            when={props.clipLabel}
-            fallback={(
-              <span class={props.labelClass
-                ? `${styles.label} ${props.labelClass}`
-                : styles.label}
-              >
-                {text()}
-              </span>
-            )}
-          >
-            <ClippedText
-              text={text()}
-              class={props.labelClass
-                ? `${styles.label} ${props.labelClass}`
-                : styles.label}
-            />
-          </Show>
-        )}
-      >
-        {props.children}
-      </Show>
-    </span>
+      {props.children}
+    </EntityRefRow>
   )
 }
 
@@ -198,7 +192,7 @@ export const CheckoutRefIcons: Component<CheckoutRefIconsProps> = (props) => {
             {...(props.typeIconClass !== undefined
               ? { class: props.typeIconClass }
               : {})}
-            {...(props.iconLabel !== undefined
+            {...(props.iconLabel
               ? { label: props.iconLabel }
               : {})}
           />
@@ -210,7 +204,7 @@ export const CheckoutRefIcons: Component<CheckoutRefIconsProps> = (props) => {
           {...(props.typeIconClass !== undefined
             ? { class: props.typeIconClass }
             : {})}
-          {...(props.iconLabel !== undefined
+          {...(props.iconLabel
             ? { 'role': 'img', 'aria-label': props.iconLabel }
             : {})}
         />
@@ -247,74 +241,45 @@ export interface CheckoutRefProps extends CheckoutRefIconsProps {
  * Reusable Checkout or Folder reference: `[WorkingTreeIcon|Folder] [WorkerIcon?] Label`.
  */
 export const CheckoutRef: Component<CheckoutRefProps> = props => (
-  <span
-    class={props.class
-      ? `${styles.refRow} ${props.class}`
-      : styles.refRow}
-    {...(props['data-testid'] !== undefined
-      ? { 'data-testid': props['data-testid'] }
-      : {})}
+  <EntityRefRow
+    icon={(
+      <CheckoutRefIcons
+        kind={props.kind}
+        {...(props.workerId !== undefined
+          ? { workerId: props.workerId }
+          : {})}
+        {...(props.size !== undefined
+          ? { size: props.size }
+          : {})}
+        {...(props.workerIconSize !== undefined
+          ? { workerIconSize: props.workerIconSize }
+          : {})}
+        {...(props.showWorker !== undefined
+          ? { showWorker: props.showWorker }
+          : {})}
+        {...(props.iconLabel !== undefined
+          ? { iconLabel: props.iconLabel }
+          : {})}
+        {...(props.workerIconOverride !== undefined
+          ? { workerIconOverride: props.workerIconOverride }
+          : {})}
+        {...(props.workerColorOverride !== undefined
+          ? { workerColorOverride: props.workerColorOverride }
+          : {})}
+        {...(props.typeIconClass !== undefined
+          ? { typeIconClass: props.typeIconClass }
+          : {})}
+      />
+    )}
+    text={props.label ?? ''}
+    clipLabel={props.clipLabel}
+    class={props.class}
+    labelClass={props.labelClass}
+    labelTestId={props.labelTestId}
+    data-testid={props['data-testid']}
   >
-    <CheckoutRefIcons
-      kind={props.kind}
-      {...(props.workerId !== undefined
-        ? { workerId: props.workerId }
-        : {})}
-      {...(props.size !== undefined
-        ? { size: props.size }
-        : {})}
-      {...(props.workerIconSize !== undefined
-        ? { workerIconSize: props.workerIconSize }
-        : {})}
-      {...(props.showWorker !== undefined
-        ? { showWorker: props.showWorker }
-        : {})}
-      {...(props.iconLabel !== undefined
-        ? { iconLabel: props.iconLabel }
-        : {})}
-      {...(props.workerIconOverride !== undefined
-        ? { workerIconOverride: props.workerIconOverride }
-        : {})}
-      {...(props.workerColorOverride !== undefined
-        ? { workerColorOverride: props.workerColorOverride }
-        : {})}
-      {...(props.typeIconClass !== undefined
-        ? { typeIconClass: props.typeIconClass }
-        : {})}
-    />
-    <Show
-      when={props.children}
-      fallback={(
-        <Show
-          when={props.clipLabel}
-          fallback={(
-            <span
-              class={props.labelClass
-                ? `${styles.label} ${props.labelClass}`
-                : styles.label}
-              {...(props.labelTestId !== undefined
-                ? { 'data-testid': props.labelTestId }
-                : {})}
-            >
-              {props.label ?? ''}
-            </span>
-          )}
-        >
-          <ClippedText
-            text={props.label ?? ''}
-            class={props.labelClass
-              ? `${styles.label} ${props.labelClass}`
-              : styles.label}
-            {...(props.labelTestId !== undefined
-              ? { 'data-testid': props.labelTestId }
-              : {})}
-          />
-        </Show>
-      )}
-    >
-      {props.children}
-    </Show>
-  </span>
+    {props.children}
+  </EntityRefRow>
 )
 
 export interface TabRefIconsProps {
@@ -373,59 +338,36 @@ export interface TabRefProps extends TabRefIconsProps {
  * Reusable Tab reference: `[TabTypeIcon] [WorkerIcon?] Label`.
  */
 export const TabRef: Component<TabRefProps> = props => (
-  <span
-    class={props.class
-      ? `${styles.refRow} ${props.class}`
-      : styles.refRow}
-    {...(props['data-testid'] !== undefined
-      ? { 'data-testid': props['data-testid'] }
-      : {})}
+  <EntityRefRow
+    icon={(
+      <TabRefIcons
+        tab={props.tab}
+        {...(props.workerId !== undefined
+          ? { workerId: props.workerId }
+          : {})}
+        {...(props.working !== undefined
+          ? { working: props.working }
+          : {})}
+        {...(props.size !== undefined
+          ? { size: props.size }
+          : {})}
+        {...(props.workerIconSize !== undefined
+          ? { workerIconSize: props.workerIconSize }
+          : {})}
+        {...(props.showWorker !== undefined
+          ? { showWorker: props.showWorker }
+          : {})}
+        {...(props.typeIconClass !== undefined
+          ? { typeIconClass: props.typeIconClass }
+          : {})}
+      />
+    )}
+    text={props.label ?? ''}
+    clipLabel={props.clipLabel}
+    class={props.class}
+    labelClass={props.labelClass}
+    data-testid={props['data-testid']}
   >
-    <TabRefIcons
-      tab={props.tab}
-      {...(props.workerId !== undefined
-        ? { workerId: props.workerId }
-        : {})}
-      {...(props.working !== undefined
-        ? { working: props.working }
-        : {})}
-      {...(props.size !== undefined
-        ? { size: props.size }
-        : {})}
-      {...(props.workerIconSize !== undefined
-        ? { workerIconSize: props.workerIconSize }
-        : {})}
-      {...(props.showWorker !== undefined
-        ? { showWorker: props.showWorker }
-        : {})}
-      {...(props.typeIconClass !== undefined
-        ? { typeIconClass: props.typeIconClass }
-        : {})}
-    />
-    <Show
-      when={props.children}
-      fallback={(
-        <Show
-          when={props.clipLabel}
-          fallback={(
-            <span class={props.labelClass
-              ? `${styles.label} ${props.labelClass}`
-              : styles.label}
-            >
-              {props.label ?? ''}
-            </span>
-          )}
-        >
-          <ClippedText
-            text={props.label ?? ''}
-            class={props.labelClass
-              ? `${styles.label} ${props.labelClass}`
-              : styles.label}
-          />
-        </Show>
-      )}
-    >
-      {props.children}
-    </Show>
-  </span>
+    {props.children}
+  </EntityRefRow>
 )

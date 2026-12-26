@@ -1,7 +1,7 @@
-import type { ParentComponent } from 'solid-js'
+import type { Accessor, ParentComponent } from 'solid-js'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
-import { useContext } from 'solid-js'
+import { createMemo, useContext } from 'solid-js'
 import { createStableContext } from '~/lib/createStableContext'
 
 export interface OpenRegisterWorkerOptions {
@@ -29,13 +29,19 @@ export interface WorkerRegistry {
 }
 
 const WorkerRegistryContext = createStableContext<WorkerRegistry>('context/WorkerRegistryContext')
+const MultiWorkerContext = createStableContext<Accessor<boolean>>('context/MultiWorkerContext')
 
 export const WorkerRegistryProvider: ParentComponent<{ registry: WorkerRegistry }> = (props) => {
   // oxlint-disable-next-line solid/reactivity -- registry is a stable handle object, not a reactive primitive
   const registry = props.registry
+  // Memoized once at the provider boundary so every entity-reference consumer
+  // subscribes to a boolean rather than the raw `workers()` array signal.
+  const isMultiWorker = createMemo(() => registry.workers().length > 1)
   return (
     <WorkerRegistryContext.Provider value={registry}>
-      {props.children}
+      <MultiWorkerContext.Provider value={isMultiWorker}>
+        {props.children}
+      </MultiWorkerContext.Provider>
     </WorkerRegistryContext.Provider>
   )
 }
@@ -46,4 +52,13 @@ export const WorkerRegistryProvider: ParentComponent<{ registry: WorkerRegistry 
  */
 export function useWorkerRegistry(): WorkerRegistry | undefined {
   return useContext(WorkerRegistryContext)
+}
+
+/** True when the user has more than one registered Worker in the live registry. */
+export function useIsMultiWorker(): boolean {
+  const memo = useContext(MultiWorkerContext)
+  if (memo)
+    return memo()
+  const registry = useWorkerRegistry()
+  return (registry?.workers().length ?? 0) > 1
 }

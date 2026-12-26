@@ -511,22 +511,27 @@ describe('NeedsAttentionPanel', () => {
       tab: { ...baseItem.tab, workerId: 'w-1' } as Tab,
     }
 
-    const single = render(() => (
-      <WorkerRegistryProvider registry={makeRegistry(['w-1'])}>
-        <NeedsAttentionSection items={[itemWithWorker]} onSelect={() => {}} onDismiss={() => {}} />
-      </WorkerRegistryProvider>
-    ))
-    expect(single.container.querySelector('[data-testid="worker-icon"]')).toBeNull()
-    single.unmount()
+    try {
+      const single = render(() => (
+        <WorkerRegistryProvider registry={makeRegistry(['w-1'])}>
+          <NeedsAttentionSection items={[itemWithWorker]} onSelect={() => {}} onDismiss={() => {}} />
+        </WorkerRegistryProvider>
+      ))
+      expect(single.container.querySelector('[data-testid="worker-icon"]')).toBeNull()
+      single.unmount()
 
-    const multi = render(() => (
-      <WorkerRegistryProvider registry={makeRegistry(['w-1', 'w-2'])}>
-        <NeedsAttentionSection items={[itemWithWorker]} onSelect={() => {}} onDismiss={() => {}} />
-      </WorkerRegistryProvider>
-    ))
-    const icon = multi.container.querySelector('[data-testid="worker-icon"]')
-    expect(icon).toBeTruthy()
-    expect(icon!.getAttribute('data-worker-icon')).toBe('os:linux')
-    multi.unmount()
+      const multi = render(() => (
+        <WorkerRegistryProvider registry={makeRegistry(['w-1', 'w-2'])}>
+          <NeedsAttentionSection items={[itemWithWorker]} onSelect={() => {}} onDismiss={() => {}} />
+        </WorkerRegistryProvider>
+      ))
+      const icon = multi.container.querySelector('[data-testid="worker-icon"]')
+      expect(icon).toBeTruthy()
+      expect(icon!.getAttribute('data-worker-icon')).toBe('os:linux')
+      multi.unmount()
+    }
+    finally {
+      workerInfoStore.removeName('w-1')
+    }
   })
 })

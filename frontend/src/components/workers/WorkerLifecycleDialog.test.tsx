@@ -143,7 +143,7 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
 describe('WorkerLifecycleDialog', () => {
   it.each(['review', 'unconfirmed'] as const)('keeps the route between the name and the full ID during %s', (phase) => {
     mount(Kind.FOREGROUND, 'restart', phase)
-    const name = screen.getByText('A'.repeat(100))
+    const name = screen.getByText('A'.repeat(100)).closest('strong')!
     const route = screen.getByText('Foreground')
     const id = screen.getByText('target', { exact: true })
     expect(name.nextElementSibling).toBe(route)
@@ -153,7 +153,7 @@ describe('WorkerLifecycleDialog', () => {
 
   it('places the full ID directly below the name when target metadata is absent', () => {
     mount(Kind.FOREGROUND, 'restart', 'checking', undefined, false)
-    const name = screen.getByText('A'.repeat(100))
+    const name = screen.getByText('A'.repeat(100)).closest('strong')!
     const id = screen.getByText('target', { exact: true })
     expect(name.nextElementSibling).toBe(id)
     expect(screen.queryByText('Foreground')).toBeNull()

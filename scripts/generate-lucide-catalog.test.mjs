@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'bun:test'
-import { buildLucideCatalog, emitLucideCatalogTs, extractAliasesFromIndex, parseIconModule } from './generate-lucide-catalog.mjs'
+import { buildLucideCatalog, emitLucideCatalogTs, extractAliasesFromIndex, parseIconModule, WORKER_SYNONYMS } from './generate-lucide-catalog.mjs'
 
 describe('generate-lucide-catalog', () => {
   it('extracts Lucide alias words and strips Lucide/Icon wrappers', () => {
@@ -37,7 +37,11 @@ describe('generate-lucide-catalog', () => {
     assert.deepEqual(first, second)
 
     for (let i = 1; i < first.length; i++)
-      assert.ok(first[i - 1].name.localeCompare(first[i].name) < 0, 'entries must be strictly sorted')
+      assert.ok(first[i - 1].name < first[i].name, 'entries must be strictly sorted by code point')
+
+    const byName = new Map(first.map(e => [e.name, e]))
+    for (const key of Object.keys(WORKER_SYNONYMS))
+      assert.ok(byName.has(key), `WORKER_SYNONYMS key ${key} must exist in lucide-solid catalog`)
 
     for (const entry of first) {
       assert.match(entry.name, /^[a-z][a-z0-9-]{0,63}$/)

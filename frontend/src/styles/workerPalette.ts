@@ -1,6 +1,7 @@
 import type { ThemeVariant } from './themes'
+import type { WorkerColorSlug } from '~/generated/contracts/worker-appearance'
+import type { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { WORKER_COLOR_SLUG } from '~/generated/contracts/worker-appearance'
-import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { mixOklab, paletteColorToHex } from './colorMath'
 import { ensureContrast } from './contrastPalette'
 
@@ -34,6 +35,13 @@ export function workerPaletteVarsForVariant({ palette, terminal, polarity }: The
   const magentaBase = paletteColorToHex(terminal.magenta)
   const icon = (base: string) => ensureContrast(base, target, surfaces, WORKER_COLOR_MIN_CONTRAST)
 
+  // Every swatch is darkened toward black on light themes and lightened toward
+  // white on dark themes to clear >= 3.5:1 against every surface, so the
+  // opposite extreme guarantees >= 3.5:1 checkmark contrast on every swatch.
+  const swatchCheck = polarity === 'light'
+    ? '#ffffff'
+    : '#000000'
+
   return {
     '--worker-color-red': icon(redBase),
     '--worker-color-orange': icon(mixOklab(redBase, yellowBase, 50)),
@@ -44,31 +52,12 @@ export function workerPaletteVarsForVariant({ palette, terminal, polarity }: The
     '--worker-color-indigo': icon(mixOklab(blueBase, magentaBase, 45)),
     '--worker-color-magenta': icon(magentaBase),
     '--worker-color-neutral': icon(paletteColorToHex(palette['--muted-foreground']!)),
+    '--worker-swatch-check': swatchCheck,
   }
 }
 
-const WORKER_COLOR_VARS: Readonly<Record<WorkerColor, string>> = {
-  [WorkerColor.UNSPECIFIED]: 'var(--worker-color-neutral)',
-  [WorkerColor.RED]: 'var(--worker-color-red)',
-  [WorkerColor.ORANGE]: 'var(--worker-color-orange)',
-  [WorkerColor.AMBER]: 'var(--worker-color-amber)',
-  [WorkerColor.GREEN]: 'var(--worker-color-green)',
-  [WorkerColor.TEAL]: 'var(--worker-color-teal)',
-  [WorkerColor.BLUE]: 'var(--worker-color-blue)',
-  [WorkerColor.INDIGO]: 'var(--worker-color-indigo)',
-  [WorkerColor.MAGENTA]: 'var(--worker-color-magenta)',
-  [WorkerColor.NEUTRAL]: 'var(--worker-color-neutral)',
-}
-
-/** Return the CSS custom property reference for `color`, defaulting to neutral. */
-export function workerColorVar(color: WorkerColor | undefined): string {
-  if (color === undefined)
-    return WORKER_COLOR_VARS[WorkerColor.NEUTRAL]
-  return WORKER_COLOR_VARS[color] ?? WORKER_COLOR_VARS[WorkerColor.NEUTRAL]
-}
-
 /** Return the lowercase slug (`red`, `blue`, ..., `neutral`) for `color`. */
-export function workerColorSlug(color: WorkerColor | undefined): string {
+export function workerColorSlug(color: WorkerColor | undefined): WorkerColorSlug {
   if (color === undefined)
     return 'neutral'
   return WORKER_COLOR_SLUG[color] || 'neutral'

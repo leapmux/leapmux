@@ -1,14 +1,16 @@
 import type { Component } from 'solid-js'
+import type { LucideCatalogEntry } from '~/generated/lucide-catalog'
 import Check from 'lucide-solid/icons/check'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Search from 'lucide-solid/icons/search'
 import Shuffle from 'lucide-solid/icons/shuffle'
 import X from 'lucide-solid/icons/x'
-import { createMemo, createSignal, For, onMount, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { CheckoutRef, WorkerRef } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Tooltip } from '~/components/common/Tooltip'
 import { defaultIconForOs, getLoadedLucideCatalog, loadLucideCatalog, WorkerIcon } from '~/components/common/WorkerIcon'
@@ -62,8 +64,8 @@ const SUGGESTED_LUCIDE_NAMES = [
   'database',
   'hard-drive',
   'globe',
-  'home',
-  'building-2',
+  'house',
+  'building-complex',
   'shield',
   'wrench',
   'flask-conical',
@@ -128,8 +130,8 @@ const SERVER_CLOUD_LUCIDE_NAMES = [
   'activity',
   'gauge',
   'building',
-  'building-2',
-  'home',
+  'building-complex',
+  'house',
   'warehouse',
   'factory',
   'wrench',
@@ -155,6 +157,50 @@ function formatLucideLabel(name: string): string {
     .join(' ')
 }
 
+interface IndexedLucideCatalog {
+  readonly byName: ReadonlyMap<string, PickerIconItem>
+  readonly allItems: readonly PickerIconItem[]
+}
+
+const indexedCatalogCache = new WeakMap<readonly LucideCatalogEntry[], IndexedLucideCatalog>()
+
+function getIndexedLucideCatalog(entries: readonly LucideCatalogEntry[] | null): IndexedLucideCatalog | null {
+  if (!entries)
+    return null
+  const cached = indexedCatalogCache.get(entries)
+  if (cached)
+    return cached
+  const byName = new Map<string, PickerIconItem>()
+  const lucideItems: PickerIconItem[] = []
+  for (const entry of entries) {
+    const item: PickerIconItem = {
+      id: entry.id,
+      label: formatLucideLabel(entry.name),
+      searchText: `${entry.name} ${entry.name.replaceAll('-', ' ')} ${entry.aliases}`,
+    }
+    byName.set(entry.name, item)
+    lucideItems.push(item)
+  }
+  const built: IndexedLucideCatalog = {
+    byName,
+    allItems: [...OS_ITEMS, ...lucideItems],
+  }
+  indexedCatalogCache.set(entries, built)
+  return built
+}
+
+function measureGridColumns(gridEl: HTMLElement | undefined): number {
+  if (!gridEl || typeof getComputedStyle !== 'function')
+    return GRID_COLUMNS
+  const cols = getComputedStyle(gridEl).gridTemplateColumns.trim()
+  if (!cols || cols === 'none')
+    return GRID_COLUMNS
+  const count = cols.split(/\s+/).filter(Boolean).length
+  return count > 0
+    ? count
+    : GRID_COLUMNS
+}
+
 export interface WorkerAppearanceDialogProps {
   workerId: string
   workerName: string
@@ -175,55 +221,36 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
   )
   const [category, setCategory] = createSignal<IconCategory>('suggested')
   const [query, setQuery] = createSignal('')
-  const [catalogLoaded, setCatalogLoaded] = createSignal(getLoadedLucideCatalog() !== null)
+  const [catalogError, setCatalogError] = createSignal(false)
 
   let searchInputRef: HTMLInputElement | undefined
+  let iconGridRef: HTMLDivElement | undefined
   const swatchRefs = new Map<WorkerColor, HTMLButtonElement>()
   const tileRefs = new Map<string, HTMLButtonElement>()
 
   const submit = useDialogSubmit({ fallback: 'Failed to update Worker appearance' })
 
+  const requestCatalog = () => {
+    setCatalogError(false)
+    void loadLucideCatalog().catch(() => {
+      setCatalogError(true)
+    })
+  }
+
   onMount(() => {
-    if (!catalogLoaded()) {
-      void loadLucideCatalog().then(() => {
-        setCatalogLoaded(true)
-      })
-    }
+    if (getLoadedLucideCatalog() === null)
+      requestCatalog()
   })
 
-  const lucideItemMap = createMemo(() => {
-    const entries = getLoadedLucideCatalog()
-    const map = new Map<string, PickerIconItem>()
-    if (!entries)
-      return map
-    for (const entry of entries) {
-      map.set(entry.name, {
-        id: entry.id,
-        label: formatLucideLabel(entry.name),
-        searchText: `${entry.name} ${entry.name.replaceAll('-', ' ')} ${entry.aliases}`,
-      })
-    }
-    return map
-  })
-
-  const allItems = createMemo<readonly PickerIconItem[]>(() => {
-    const entries = getLoadedLucideCatalog()
-    if (!entries)
-      return OS_ITEMS
-    const lucideItems: PickerIconItem[] = []
-    for (const entry of entries) {
-      lucideItems.push({
-        id: entry.id,
-        label: formatLucideLabel(entry.name),
-        searchText: `${entry.name} ${entry.name.replaceAll('-', ' ')} ${entry.aliases}`,
-      })
-    }
-    return [...OS_ITEMS, ...lucideItems]
-  })
+  const catalogLoaded = () => getLoadedLucideCatalog() !== null
+  const indexedCatalog = createMemo(() => getIndexedLucideCatalog(getLoadedLucideCatalog()))
+  const allItems = (): readonly PickerIconItem[] => indexedCatalog()?.allItems ?? OS_ITEMS
 
   const categoryItems = createMemo<readonly PickerIconItem[]>(() => {
-    const map = lucideItemMap()
+    const map = indexedCatalog()?.byName
     const pick = (names: readonly string[]): PickerIconItem[] => {
+      if (!map)
+        return []
       const out: PickerIconItem[] = []
       for (const name of names) {
         const item = map.get(name)
@@ -281,6 +308,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
     const items = visibleItems()
     if (items.length === 0)
       return
+    const columns = measureGridColumns(iconGridRef)
     let nextIndex: number
     switch (event.key) {
       case 'ArrowRight':
@@ -290,10 +318,10 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
         nextIndex = Math.max(0, index - 1)
         break
       case 'ArrowDown':
-        nextIndex = Math.min(items.length - 1, index + GRID_COLUMNS)
+        nextIndex = Math.min(items.length - 1, index + columns)
         break
       case 'ArrowUp':
-        nextIndex = Math.max(0, index - GRID_COLUMNS)
+        nextIndex = Math.max(0, index - columns)
         break
       case 'Home':
         nextIndex = 0
@@ -393,13 +421,19 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
           >
             <For each={WORKER_COLORS_ORDERED}>
               {(color) => {
-                const slug = workerColorSlug(color) as keyof typeof styles.swatchBg
+                const slug = workerColorSlug(color)
                 const label = WORKER_COLOR_LABEL[color]
                 const isSelected = () => selectedColor() === color
                 return (
                   <Tooltip text={label} showWhen="always">
                     <button
-                      ref={(el) => { swatchRefs.set(color, el) }}
+                      ref={(el) => {
+                        swatchRefs.set(color, el)
+                        onCleanup(() => {
+                          if (swatchRefs.get(color) === el)
+                            swatchRefs.delete(color)
+                        })
+                      }}
                       type="button"
                       role="radio"
                       aria-checked={isSelected()}
@@ -454,17 +488,20 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                 onInput={e => setQuery(e.currentTarget.value)}
               />
               <Show when={query().length > 0}>
-                <button
-                  type="button"
+                <IconButton
+                  icon={X}
+                  iconSize="xs"
+                  size="md"
                   class={styles.clearButton}
-                  aria-label="Clear Search"
+                  title="Clear Search"
+                  state={submit.pending()
+                    ? IconButtonState.Disabled
+                    : IconButtonState.Enabled}
                   onClick={() => {
                     setQuery('')
                     searchInputRef?.focus()
                   }}
-                >
-                  <Icon icon={X} size="xs" />
-                </button>
+                />
               </Show>
             </div>
 
@@ -473,13 +510,28 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                 when={visibleItems().length > 0}
                 fallback={(
                   <div class={styles.emptyState} data-testid="worker-icon-empty">
-                    {catalogLoaded()
-                      ? 'No icons match your search.'
-                      : 'Loading icons…'}
+                    <Show
+                      when={catalogError()}
+                      fallback={catalogLoaded()
+                        ? 'No icons match your search.'
+                        : 'Loading icons…'}
+                    >
+                      <span>Failed to load icon catalog.</span>
+                      {' '}
+                      <button
+                        type="button"
+                        class="outline small"
+                        onClick={requestCatalog}
+                        data-testid="worker-icon-retry"
+                      >
+                        Retry
+                      </button>
+                    </Show>
                   </div>
                 )}
               >
                 <div
+                  ref={(el) => { iconGridRef = el }}
                   class={styles.iconGrid}
                   role="radiogroup"
                   aria-label="Worker icon"
@@ -490,7 +542,13 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                       return (
                         <Tooltip text={item.label} showWhen="always">
                           <button
-                            ref={(el) => { tileRefs.set(item.id, el) }}
+                            ref={(el) => {
+                              tileRefs.set(item.id, el)
+                              onCleanup(() => {
+                                if (tileRefs.get(item.id) === el)
+                                  tileRefs.delete(item.id)
+                              })
+                            }}
                             type="button"
                             role="radio"
                             aria-checked={isSelected()}

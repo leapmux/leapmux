@@ -223,8 +223,9 @@ export const tabLabel = style({
 
 export const tabIcon = style({
   display: 'flex',
+  alignItems: 'center',
   flexShrink: 0,
-  width: '16px',
+  minWidth: '16px',
   height: '16px',
   marginTop: '2px',
 })

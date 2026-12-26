@@ -59,9 +59,8 @@ test.describe('Worker visual identity and customization', () => {
         // Sidebar checkout/directory group rows show Worker icons, while same-Worker child tabs omit them.
         const workspaceTree = page.locator('[data-testid="workspace-tab-tree"]:visible')
         const placeGroups = workspaceTree.locator('[data-testid="tab-tree-branch-group"]:visible, [data-testid="tab-tree-directory-group"]:visible, [data-testid="tab-tree-scratch-group"]:visible')
-        await expect(placeGroups.first()).toBeVisible()
+        await expect.poll(() => placeGroups.count()).toBeGreaterThanOrEqual(2)
         const groupCount = await placeGroups.count()
-        expect(groupCount).toBeGreaterThanOrEqual(2)
         for (let i = 0; i < groupCount; i++)
           await expect(placeGroups.nth(i).locator('[data-testid="worker-icon"]')).toBeVisible()
 

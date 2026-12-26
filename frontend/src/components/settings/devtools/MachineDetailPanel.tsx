@@ -295,7 +295,16 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
         <div class={styles.detailHeaderMain}>
           <h3 class={styles.detailTitle}>
             <Show when={props.machine.workerId} fallback={props.machine.label}>
-              {id => <WorkerRef workerId={id()} label={props.machine.label} size="sm" />}
+              {id => (
+                <WorkerRef
+                  workerId={id()}
+                  label={props.machine.label}
+                  {...(props.machine.os
+                    ? { os: props.machine.os }
+                    : {})}
+                  size="sm"
+                />
+              )}
             </Show>
           </h3>
           <Show when={props.machine.os}>

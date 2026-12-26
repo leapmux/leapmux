@@ -1919,9 +1919,11 @@ export function emitGoWorkerAppearance(c, colorEnumValues) {
   })))
   const parseRows = []
   for (const [name, m] of entries) {
+    if (name === 'WORKER_COLOR_UNSPECIFIED')
+      continue
     if (m.slug)
-      parseRows.push([m.slug, name])
-    parseRows.push([name, name])
+      parseRows.push([m.slug.toLowerCase(), name])
+    parseRows.push([name.toLowerCase(), name])
   }
   const parse = goMapBlock(parseRows.sort(byFirstString).map(([token, name]) => ({
     key: `${jsonString(token)}:`,
@@ -1981,10 +1983,13 @@ export function emitTsWorkerAppearance(c, colorEnumValues) {
     .join('\n')
   const ordered = colorEnumValues.filter(name => name !== 'WORKER_COLOR_UNSPECIFIED')
   const eligible = colorEnumValues.filter(name => c.colors[name].randomEligible)
+  const slugUnion = ordered.map(name => jsonString(c.colors[name].slug)).join(' | ')
   return `${TS_HEADER('worker-appearance.json')}
 // Worker icon pack prefixes, OS defaults, and WorkerColor vocabulary,
 // generated from contracts/worker-appearance.json.
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+
+export type WorkerColorSlug = ${slugUnion}
 
 export const WORKER_ICON_PREFIX_OS = ${jsonString(c.prefixes.os)} as const
 export const WORKER_ICON_PREFIX_LUCIDE = ${jsonString(c.prefixes.lucide)} as const
@@ -2000,7 +2005,7 @@ ${c.customIcons.map(id => `  ${jsonString(id)},`).join('\n')}
 
 export const WORKER_ICON_MAX_LENGTH = ${c.maxIconLength} as const
 
-export const WORKER_COLOR_SLUG: Readonly<Record<WorkerColor, string>> = {
+export const WORKER_COLOR_SLUG: Readonly<Record<WorkerColor, WorkerColorSlug | ''>> = {
 ${slugRows}
 }
 

@@ -666,7 +666,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           const workerAppearance = evt.icon && evt.color
             ? { icon: evt.icon, color: evt.color }
             : undefined
-          metaSync.applyAuthoritative(
+          const spec = metaSync.applyAuthoritative(
             workerId,
             {
               ...(evt.name ? { workerName: evt.name } : {}),
@@ -674,10 +674,19 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             },
             meta.ackedClientSeq,
           )
-          if (evt.name || workerAppearance) {
+          // Only persist fields that are not masked by an unsettled local
+          // mutation in `metaSync`, so a pre-ack frame carrying the prior
+          // identity cannot overwrite a newly committed local edit.
+          const effectiveName = evt.name && spec.pendingWorkerName === undefined
+            ? (spec.workerName || evt.name)
+            : undefined
+          const effectiveAppearance = workerAppearance && spec.pendingWorkerAppearance === undefined
+            ? (spec.workerAppearance ?? workerAppearance)
+            : undefined
+          if (effectiveName || effectiveAppearance) {
             workerInfoStore.applyIdentity(workerId, {
-              ...(evt.name ? { name: evt.name } : {}),
-              ...workerAppearance,
+              ...(effectiveName ? { name: effectiveName } : {}),
+              ...effectiveAppearance,
             })
           }
         },

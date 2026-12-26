@@ -263,15 +263,22 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         value: encodeManagedSshHostMenuValue(gatewayWorkerId, hostId),
         label: hostLabel,
         group: 'Saved SSH Hosts',
-        leading: () => (
-          <WorkerIcon
-            {...(entry.host.status?.remoteOs
-              ? { os: entry.host.status.remoteOs }
-              : {})}
-            color={WorkerColor.NEUTRAL}
-            size="xs"
-          />
-        ),
+        leading: () => {
+          const liveHost = findManagedSshHost(gatewayWorkerId, hostId)?.host ?? entry.host
+          const linkedWorkerId = liveHost.workerId || undefined
+          const remoteOs = liveHost.status?.remoteOs || undefined
+          return (
+            <WorkerIcon
+              {...(linkedWorkerId
+                ? { workerId: linkedWorkerId }
+                : { color: WorkerColor.NEUTRAL })}
+              {...(remoteOs
+                ? { os: remoteOs }
+                : {})}
+              size="xs"
+            />
+          )
+        },
         detail: {
           text: () => (isBusy()
             ? 'Connecting…'
@@ -345,6 +352,13 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     ? 'Loading Workers…'
     : undefined)
 
+  const hasSelectedLeadingOption = createMemo(() => {
+    const id = props.state.workerId()
+    if (!id)
+      return false
+    return options().some(o => o.value === id && Boolean(o.leading))
+  })
+
   return (
     <>
       <Show
@@ -385,7 +399,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
               variant="chip"
               ariaLabel="Worker"
               headerTitle="Worker"
-              {...(props.state.workerId()
+              {...(hasSelectedLeadingOption()
                 ? {}
                 : { icon: Monitor })}
               triggerLabel={chipLabel()}

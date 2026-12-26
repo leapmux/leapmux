@@ -1190,10 +1190,12 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     data-testid="ssh-host-chevron-spacer"
                   />
                   <WorkerIcon
+                    {...(entry().host.workerId
+                      ? { workerId: entry().host.workerId }
+                      : { color: WorkerColor.NEUTRAL })}
                     {...(entry().host.status?.remoteOs
                       ? { os: entry().host.status!.remoteOs }
                       : {})}
-                    color={WorkerColor.NEUTRAL}
                     size="sm"
                   />
                   {renderTitleOrRename(renameRowKey, label, 'ssh-host-name', commitSshRename)}

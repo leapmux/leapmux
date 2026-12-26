@@ -31,8 +31,9 @@ import {
 import { createInflightCache } from '~/lib/inflightCache'
 import { isSafeRecordKey, loadStringRecord, ownString, persistStringRecord, reactiveString } from '~/lib/persistedStringMap'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 import { clearWorkerInfo, getWorkerInfo, setWorkerInfo } from '~/lib/workerInfoCache'
-import { workerMetaSync } from '~/lib/workerMetaSync'
+import { appearancesEqual, workerMetaSync } from '~/lib/workerMetaSync'
 
 export type WorkerAppearance = WorkerAppearanceValue
 
@@ -46,8 +47,20 @@ function isValidColor(color: unknown): color is WorkerColor {
   return typeof color === 'number' && color !== WorkerColor.UNSPECIFIED && Boolean(WORKER_COLOR_SLUG[color as WorkerColor])
 }
 
-function appearancesEqual(a: WorkerAppearance | undefined, b: WorkerAppearance | undefined): boolean {
-  return a?.icon === b?.icon && a?.color === b?.color
+function mergeIdentityPatch(
+  base: WorkerInfo,
+  name: string | undefined,
+  appearance: WorkerAppearance | undefined,
+): WorkerInfo {
+  const nameChanged = Boolean(name && base.name !== name)
+  const appChanged = Boolean(appearance && (base.icon !== appearance.icon || base.color !== appearance.color))
+  if (!nameChanged && !appChanged)
+    return base
+  return {
+    ...base,
+    ...(nameChanged && name ? { name } : {}),
+    ...(appChanged && appearance ? { icon: appearance.icon, color: appearance.color } : {}),
+  }
 }
 
 function isAppearanceRecord(value: unknown): value is Record<string, WorkerAppearance> {
@@ -134,11 +147,13 @@ const processSession = {
   prefetched: new Set<string>(),
 }
 
-onStorageAccountChange(() => {
+function resetProcessSession(): void {
   processSession.accountGeneration++
   processSession.pending.clear()
   processSession.prefetched.clear()
-})
+}
+
+onStorageAccountChange(resetProcessSession)
 
 /** Clears the prefetch guard so the next prefetch fan re-issues RPCs. */
 export function resetOnlinePrefetch(): void {
@@ -198,9 +213,20 @@ export interface WorkerInfoStore {
  * Build a fresh store instance with its own reactive `infoMap`. Use for
  * test isolation; production code reads {@link workerInfoStore} instead.
  */
-export function createWorkerInfoStore(opts?: {
+interface WorkerInfoStoreInternal {
+  readonly store: WorkerInfoStore
+  readonly resetForTest: () => void
+}
+
+interface StartEpochs {
+  readonly removedBase: number
+  readonly nameEpoch: number
+  readonly appearanceEpoch: number
+}
+
+function createWorkerInfoStoreInternal(opts?: {
   metaSync?: WorkerMetaSyncRegistry
-}): WorkerInfoStore {
+}): WorkerInfoStoreInternal {
   const metaSync = opts?.metaSync ?? workerMetaSync
   /**
    * Everything this store knows about a worker, keyed by id.
@@ -227,11 +253,13 @@ export function createWorkerInfoStore(opts?: {
   // (`KEY_WORKER_APPEARANCES`), so frame 0 and offline Workers paint icons and
   // colors without waiting on async `PREFIX_WORKER_INFO` reads or E2EE channels.
   const [appearancesByWorker, setAppearancesByWorker] = createStore<Record<string, WorkerAppearance>>(loadAppearanceRecord())
-  // Monotonic per-worker mutation epoch bumped on rename, cross-tab name sync,
-  // and removal so in-flight `PREFIX_WORKER_INFO` reads, `GetWorkerSystemInfo`
-  // RPCs, and overlapping cold-cache renames cannot clobber newer mutations.
+  // Monotonic per-worker, per-field mutation epochs bumped on rename, appearance
+  // edits, cross-tab sync, and removal so in-flight `PREFIX_WORKER_INFO` reads,
+  // `GetWorkerSystemInfo` RPCs, and overlapping cold-cache writes cannot clobber
+  // newer mutations on one field while keeping fresh remote updates on another.
   let nextMutationEpoch = 1
-  const mutationEpochByWorker = new Map<string, number>()
+  const nameMutationEpochByWorker = new Map<string, number>()
+  const appearanceMutationEpochByWorker = new Map<string, number>()
   const removedEpochByWorker = new Map<string, number>()
   // Latest confirmed fetch timestamp per worker, stored outside Solid's reactive
   // proxy so equal TTL refetches refresh freshness without notifying readers.
@@ -240,10 +268,31 @@ export function createWorkerInfoStore(opts?: {
   // id in one render issues ONE read rather than one each.
   const reading = new Set<string>()
 
-  function bumpMutationEpoch(workerId: string): number {
+  function bumpNameEpoch(workerId: string): number {
     const epoch = nextMutationEpoch++
-    mutationEpochByWorker.set(workerId, epoch)
+    nameMutationEpochByWorker.set(workerId, epoch)
     return epoch
+  }
+
+  function bumpAppearanceEpoch(workerId: string): number {
+    const epoch = nextMutationEpoch++
+    appearanceMutationEpochByWorker.set(workerId, epoch)
+    return epoch
+  }
+
+  function bumpAllEpochs(workerId: string): number {
+    const epoch = nextMutationEpoch++
+    nameMutationEpochByWorker.set(workerId, epoch)
+    appearanceMutationEpochByWorker.set(workerId, epoch)
+    return epoch
+  }
+
+  function captureStartEpochs(workerId: string): StartEpochs {
+    return {
+      removedBase: nextMutationEpoch - 1,
+      nameEpoch: nameMutationEpochByWorker.get(workerId) ?? 0,
+      appearanceEpoch: appearanceMutationEpochByWorker.get(workerId) ?? 0,
+    }
   }
 
   function recordCachedName(workerId: string, name: string): void {
@@ -270,30 +319,49 @@ export function createWorkerInfoStore(opts?: {
   }
 
   function syncNamesFromStorage(): void {
+    const prevNames = unwrap(namesByWorker)
     const nextNames = loadStringRecord(KEY_WORKER_NAMES)
     const rawInfo = unwrap(infoByWorker)
+    const allIds = new Set<string>([
+      ...Object.keys(prevNames),
+      ...Object.keys(nextNames),
+      ...Object.keys(rawInfo),
+    ])
     batch(() => {
       setNamesByWorker(reconcile(nextNames))
-      for (const workerId of Object.keys(rawInfo)) {
+      for (const workerId of allIds) {
         const syncedName = ownString(nextNames, workerId)
-        if (syncedName && rawInfo[workerId]?.name !== syncedName) {
-          bumpMutationEpoch(workerId)
+        const prevName = ownString(prevNames, workerId)
+        const infoDiffers = Boolean(syncedName && Object.hasOwn(rawInfo, workerId) && rawInfo[workerId]?.name !== syncedName)
+        if (prevName !== syncedName || infoDiffers)
+          bumpNameEpoch(workerId)
+        if (infoDiffers && syncedName)
           setInfoByWorker(workerId, 'name', syncedName)
-        }
       }
     })
   }
 
   function syncAppearancesFromStorage(): void {
+    const prevAppearances = unwrap(appearancesByWorker)
     const nextAppearances = loadAppearanceRecord()
     const rawInfo = unwrap(infoByWorker)
+    const allIds = new Set<string>([
+      ...Object.keys(prevAppearances),
+      ...Object.keys(nextAppearances),
+      ...Object.keys(rawInfo),
+    ])
     batch(() => {
       setAppearancesByWorker(reconcile(nextAppearances))
-      for (const workerId of Object.keys(rawInfo)) {
+      for (const workerId of allIds) {
         const synced = ownAppearance(nextAppearances, workerId)
-        const cur = rawInfo[workerId]
-        if (synced && cur && (cur.icon !== synced.icon || cur.color !== synced.color)) {
-          bumpMutationEpoch(workerId)
+        const prev = ownAppearance(prevAppearances, workerId)
+        const cur = Object.hasOwn(rawInfo, workerId)
+          ? rawInfo[workerId]
+          : undefined
+        const infoDiffers = Boolean(synced && cur && (cur.icon !== synced.icon || cur.color !== synced.color))
+        if (!appearancesEqual(prev, synced) || infoDiffers)
+          bumpAppearanceEpoch(workerId)
+        if (infoDiffers && synced) {
           setInfoByWorker(workerId, 'icon', synced.icon)
           setInfoByWorker(workerId, 'color', synced.color)
         }
@@ -301,16 +369,10 @@ export function createWorkerInfoStore(opts?: {
     })
   }
 
-  // `worker-info:`, `worker-names`, and `worker-appearances` are account-scoped
-  // families, so this cache belongs to the account it was read for -- the rule
-  // `~/lib/browserStorage` states for any module that mirrors one in memory. An
-  // in-tab account switch needs no reload, so without this the next account reads
-  // the previous one's rows. `reconcile` drops every key and notifies the readers
-  // of each, which is what makes a still-mounted consumer re-ask rather than sit
-  // on a stale row.
-  const unsubscribe = onStorageAccountChange(() => {
+  const handleAccountChange = (): void => {
     freshnessByWorker.clear()
-    mutationEpochByWorker.clear()
+    nameMutationEpochByWorker.clear()
+    appearanceMutationEpochByWorker.clear()
     removedEpochByWorker.clear()
     reading.clear()
     batch(() => {
@@ -318,8 +380,9 @@ export function createWorkerInfoStore(opts?: {
       setNamesByWorker(reconcile(loadStringRecord(KEY_WORKER_NAMES)))
       setAppearancesByWorker(reconcile(loadAppearanceRecord()))
     })
-  })
-  const unsubscribeChanges = onStorageChanged((keys) => {
+  }
+
+  const handleStorageChanged = (keys: ReadonlySet<string> | null): void => {
     if (storageAccountId() === null)
       return
     if (keys === null) {
@@ -333,12 +396,30 @@ export function createWorkerInfoStore(opts?: {
     const storedAppearancesKey = storedKeyFor(KEY_WORKER_APPEARANCES)
     if (storedAppearancesKey !== null && keys.has(storedAppearancesKey))
       syncAppearancesFromStorage()
-  })
+  }
+
+  // `worker-info:`, `worker-names`, and `worker-appearances` are account-scoped
+  // families, so this cache belongs to the account it was read for -- the rule
+  // `~/lib/browserStorage` states for any module that mirrors one in memory. An
+  // in-tab account switch needs no reload, so without this the next account reads
+  // the previous one's rows. `reconcile` drops every key and notifies the readers
+  // of each, which is what makes a still-mounted consumer re-ask rather than sit
+  // on a stale row.
+  let unsubscribe = onStorageAccountChange(handleAccountChange)
+  let unsubscribeChanges = onStorageChanged(handleStorageChanged)
   if (getOwner()) {
     onCleanup(() => {
       unsubscribe()
       unsubscribeChanges()
     })
+  }
+
+  function resetForTest(): void {
+    unsubscribe()
+    unsubscribeChanges()
+    handleAccountChange()
+    unsubscribe = onStorageAccountChange(handleAccountChange)
+    unsubscribeChanges = onStorageChanged(handleStorageChanged)
   }
 
   /**
@@ -369,25 +450,23 @@ export function createWorkerInfoStore(opts?: {
     return info
   }
 
-  function acceptStoredInfo(workerId: string, stored: WorkerInfo | null, allowStale: boolean, startEpoch: number): WorkerInfo | null {
-    if ((removedEpochByWorker.get(workerId) ?? 0) > startEpoch)
-      return null
-    const current = latestSnapshot(workerId)
-    const mutatedAfterStart = (mutationEpochByWorker.get(workerId) ?? 0) > startEpoch
-    const newerName = mutatedAfterStart
+  function reconcileMutatedIdentity(workerId: string, base: WorkerInfo, startEpochs: StartEpochs): WorkerInfo {
+    const newerName = (nameMutationEpochByWorker.get(workerId) ?? 0) > startEpochs.nameEpoch
       ? ownString(unwrap(namesByWorker), workerId)
       : undefined
-    const newerAppearance = mutatedAfterStart
+    const newerAppearance = (appearanceMutationEpochByWorker.get(workerId) ?? 0) > startEpochs.appearanceEpoch
       ? ownAppearance(unwrap(appearancesByWorker), workerId)
       : undefined
-    let effectiveStored = stored
-    if (effectiveStored && (newerName || newerAppearance)) {
-      effectiveStored = {
-        ...effectiveStored,
-        ...(newerName ? { name: newerName } : {}),
-        ...(newerAppearance ? { icon: newerAppearance.icon, color: newerAppearance.color } : {}),
-      }
-    }
+    return mergeIdentityPatch(base, newerName, newerAppearance)
+  }
+
+  function acceptStoredInfo(workerId: string, stored: WorkerInfo | null, allowStale: boolean, startEpochs: StartEpochs): WorkerInfo | null {
+    if ((removedEpochByWorker.get(workerId) ?? 0) > startEpochs.removedBase)
+      return null
+    const current = latestSnapshot(workerId)
+    const effectiveStored = stored
+      ? reconcileMutatedIdentity(workerId, stored, startEpochs)
+      : null
     const next = effectiveStored && (!current || effectiveStored.updatedAt > current.updatedAt)
       ? effectiveStored
       : current
@@ -421,12 +500,12 @@ export function createWorkerInfoStore(opts?: {
     reading.add(workerId)
     const accountGeneration = processSession.accountGeneration
     const account = storageAccountId()
-    const startEpoch = mutationEpochByWorker.get(workerId) ?? 0
+    const startEpochs = captureStartEpochs(workerId)
     const accountIsCurrent = () => accountGeneration === processSession.accountGeneration && account === storageAccountId()
     void getWorkerInfo(workerId)
       .then((fromStorage) => {
         if (accountIsCurrent())
-          acceptStoredInfo(workerId, fromStorage, true, startEpoch)
+          acceptStoredInfo(workerId, fromStorage, true, startEpochs)
       })
       // A failed read is a MISS, which this store already has an answer for.
       // `localStorageLoad` resolves the account key synchronously and throws for
@@ -496,11 +575,11 @@ export function createWorkerInfoStore(opts?: {
       // on: it is already an async function, and its answer decides whether to
       // spend a worker round trip.
       if (!inMem) {
-        const readEpoch = mutationEpochByWorker.get(workerId) ?? 0
+        const readEpochs = captureStartEpochs(workerId)
         const stored = await getWorkerInfo(workerId)
         if (!accountIsCurrent())
           return null
-        const cached = acceptStoredInfo(workerId, stored, false, readEpoch)
+        const cached = acceptStoredInfo(workerId, stored, false, readEpochs)
         if (cached)
           return cached
       }
@@ -514,7 +593,7 @@ export function createWorkerInfoStore(opts?: {
     }
     if (!accountIsCurrent())
       return null
-    const fetchStartEpoch = mutationEpochByWorker.get(workerId) ?? 0
+    const fetchStartEpochs = captureStartEpochs(workerId)
     // `pending.run` lives at module scope; the body runs once even when
     // multiple stores call in parallel. The persisted write happens outside the
     // body after reconciling against any rename or removal that landed while
@@ -551,25 +630,12 @@ export function createWorkerInfoStore(opts?: {
       return null
     if (!info)
       return null
-    if ((removedEpochByWorker.get(workerId) ?? 0) > fetchStartEpoch)
+    if ((removedEpochByWorker.get(workerId) ?? 0) > fetchStartEpochs.removedBase)
       return null
     // If a live rename or appearance edit landed while `GetWorkerSystemInfo`
-    // was in flight, keep the fresher identity fields while applying the fresh
-    // non-identity fields.
-    const mutatedAfterStart = (mutationEpochByWorker.get(workerId) ?? 0) > fetchStartEpoch
-    const newerName = mutatedAfterStart
-      ? ownString(unwrap(namesByWorker), workerId)
-      : undefined
-    const newerAppearance = mutatedAfterStart
-      ? ownAppearance(unwrap(appearancesByWorker), workerId)
-      : undefined
-    const effective: WorkerInfo = newerName || newerAppearance
-      ? {
-          ...info,
-          ...(newerName ? { name: newerName } : {}),
-          ...(newerAppearance ? { icon: newerAppearance.icon, color: newerAppearance.color } : {}),
-        }
-      : info
+    // was in flight, keep each mutated field while applying fresh remote values
+    // for every unmutated field.
+    const effective = reconcileMutatedIdentity(workerId, info, fetchStartEpochs)
     setWorkerInfo(workerId, effective)
     freshnessByWorker.set(workerId, effective.updatedAt)
     // `updatedAt` alone is not a change worth notifying about: a re-fetch that
@@ -598,23 +664,30 @@ export function createWorkerInfoStore(opts?: {
     const validColor = isValidColor(patch.color)
       ? patch.color
       : undefined
-    const hasAppearance = Boolean(trimmedIcon && validColor !== undefined)
-    if (!trimmedName && !hasAppearance)
+    const patchAppearance: WorkerAppearance | undefined = trimmedIcon && validColor !== undefined
+      ? { icon: trimmedIcon, color: validColor }
+      : undefined
+    if (!trimmedName && !patchAppearance)
       return
-    // Always advance the mutation epoch and clear any prior removal mark so an
-    // earlier in-flight `GetWorkerSystemInfo` RPC cannot overwrite an
+    // Always advance the mutated field's epoch and clear any prior removal mark
+    // so an earlier in-flight `GetWorkerSystemInfo` RPC cannot overwrite an
     // authoritative `WorkerIdentityState` even when cached fields already match.
-    const myEpoch = bumpMutationEpoch(workerId)
+    const myNameEpoch = trimmedName
+      ? bumpNameEpoch(workerId)
+      : undefined
+    const myAppearanceEpoch = patchAppearance
+      ? bumpAppearanceEpoch(workerId)
+      : undefined
+    const myApplyBase = nextMutationEpoch - 1
     removedEpochByWorker.delete(workerId)
     const existing = untrack(() => snapshot(workerId))
     const currentCachedName = ownString(unwrap(namesByWorker), workerId)
     const currentCachedApp = ownAppearance(unwrap(appearancesByWorker), workerId)
     const nameMatches = !trimmedName || (existing?.name === trimmedName && currentCachedName === trimmedName)
-    const appMatches = !hasAppearance || (
-      existing?.icon === trimmedIcon
-      && existing?.color === validColor
-      && currentCachedApp?.icon === trimmedIcon
-      && currentCachedApp?.color === validColor
+    const appMatches = !patchAppearance || (
+      existing?.icon === patchAppearance.icon
+      && existing?.color === patchAppearance.color
+      && appearancesEqual(currentCachedApp, patchAppearance)
     )
     if (existing && nameMatches && appMatches)
       return
@@ -622,16 +695,12 @@ export function createWorkerInfoStore(opts?: {
       // Preserve `existing.updatedAt` and `freshnessByWorker` so identity updates
       // do not mask stale non-identity fields (`version`, `os`, `sshHostsEnabled`)
       // from refreshing on the normal TTL cadence.
-      const updated: WorkerInfo = {
-        ...existing,
-        ...(trimmedName ? { name: trimmedName } : {}),
-        ...(trimmedIcon && validColor !== undefined ? { icon: trimmedIcon, color: validColor } : {}),
-      }
+      const updated = mergeIdentityPatch(existing, trimmedName, patchAppearance)
       batch(() => {
         if (trimmedName)
           recordCachedName(workerId, trimmedName)
-        if (hasAppearance)
-          recordCachedAppearance(workerId, trimmedIcon, validColor)
+        if (patchAppearance)
+          recordCachedAppearance(workerId, patchAppearance.icon, patchAppearance.color)
         setInfoByWorker(workerId, reconcile({ ...updated }))
       })
       setWorkerInfo(workerId, updated)
@@ -640,8 +709,8 @@ export function createWorkerInfoStore(opts?: {
     batch(() => {
       if (trimmedName)
         recordCachedName(workerId, trimmedName)
-      if (hasAppearance)
-        recordCachedAppearance(workerId, trimmedIcon, validColor)
+      if (patchAppearance)
+        recordCachedAppearance(workerId, patchAppearance.icon, patchAppearance.color)
     })
     const accountGeneration = processSession.accountGeneration
     const account = storageAccountId()
@@ -652,17 +721,25 @@ export function createWorkerInfoStore(opts?: {
       .then((stored) => {
         if (!stored || !accountIsCurrent())
           return
-        if (mutationEpochByWorker.get(workerId) !== myEpoch)
+        if ((removedEpochByWorker.get(workerId) ?? 0) > myApplyBase)
           return
-        const storedNameMatches = !trimmedName || stored.name === trimmedName
-        const storedAppMatches = !hasAppearance || (stored.icon === trimmedIcon && stored.color === validColor)
-        if (storedNameMatches && storedAppMatches)
+        const nameSuperseded = myNameEpoch !== undefined && nameMutationEpochByWorker.get(workerId) !== myNameEpoch
+        const appSuperseded = myAppearanceEpoch !== undefined && appearanceMutationEpochByWorker.get(workerId) !== myAppearanceEpoch
+        if (
+          (myNameEpoch !== undefined && nameSuperseded && myAppearanceEpoch === undefined)
+          || (myAppearanceEpoch !== undefined && appSuperseded && myNameEpoch === undefined)
+          || (nameSuperseded && appSuperseded)
+        ) {
           return
-        const updated: WorkerInfo = {
-          ...stored,
-          ...(trimmedName ? { name: trimmedName } : {}),
-          ...(trimmedIcon && validColor !== undefined ? { icon: trimmedIcon, color: validColor } : {}),
         }
+        // Overlay the latest synchronous mirrors so back-to-back partial
+        // updates (e.g., name then appearance) combine onto `stored` instead of
+        // the second write reverting the first.
+        const latestName = ownString(unwrap(namesByWorker), workerId)
+        const latestAppearance = ownAppearance(unwrap(appearancesByWorker), workerId)
+        const updated = mergeIdentityPatch(stored, latestName, latestAppearance)
+        if (updated === stored)
+          return
         setWorkerInfo(workerId, updated)
         if (!untrack(() => snapshot(workerId))) {
           freshnessByWorker.set(workerId, updated.updatedAt)
@@ -675,7 +752,7 @@ export function createWorkerInfoStore(opts?: {
   function removeName(workerId: string): void {
     if (!workerId)
       return
-    const epoch = bumpMutationEpoch(workerId)
+    const epoch = bumpAllEpochs(workerId)
     removedEpochByWorker.set(workerId, epoch)
     freshnessByWorker.delete(workerId)
     clearWorkerInfo(workerId)
@@ -722,7 +799,7 @@ export function createWorkerInfoStore(opts?: {
       ...staleInfoIds,
     ])
     for (const id of allStale) {
-      const epoch = bumpMutationEpoch(id)
+      const epoch = bumpAllEpochs(id)
       removedEpochByWorker.set(id, epoch)
       freshnessByWorker.delete(id)
       clearWorkerInfo(id)
@@ -777,7 +854,13 @@ export function createWorkerInfoStore(opts?: {
       return store.workerInfo(workerId)?.homeDir ?? ''
     },
     getOs(workerId: string): string | undefined {
-      return store.workerInfo(workerId)?.os
+      if (!isSafeRecordKey(workerId))
+        return undefined
+      const row = infoByWorker[workerId]
+      if (row && typeof row === 'object')
+        return row.os
+      startPersistedRead(workerId)
+      return undefined
     },
     getAppearance(workerId: string): WorkerAppearance | null {
       if (!isSafeRecordKey(workerId))
@@ -801,12 +884,30 @@ export function createWorkerInfoStore(opts?: {
     pruneNames,
   }
 
-  return store
+  return { store, resetForTest }
 }
+
+/**
+ * Build a fresh store instance with its own reactive `infoMap`. Use for
+ * test isolation; production code reads {@link workerInfoStore} instead.
+ */
+export function createWorkerInfoStore(opts?: {
+  metaSync?: WorkerMetaSyncRegistry
+}): WorkerInfoStore {
+  return createWorkerInfoStoreInternal(opts).store
+}
+
+const singletonStore = createWorkerInfoStoreInternal()
 
 /**
  * Process-wide singleton: every production consumer (AppShell, dialog
  * contexts, tile renderer) reads through this instance so a fetch
  * initiated by one consumer warms the cache for every other.
  */
-export const workerInfoStore: WorkerInfoStore = createWorkerInfoStore()
+export const workerInfoStore: WorkerInfoStore = singletonStore.store
+
+registerTestResetHook(() => {
+  resetProcessSession()
+  onStorageAccountChange(resetProcessSession)
+  singletonStore.resetForTest()
+}, 'afterStorageAccount')

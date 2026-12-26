@@ -65,15 +65,11 @@ export function renameTab(deps: RenameTabDeps, tab: Tab, typed: string): void {
     const workerId = deps.view.getAgentTab(tab.id)?.workerId ?? ''
     if (!workerId)
       return
-    const engine = metaSync.engineFor(workerId)
-    void engine.commit({ kind: 'renameAgent', agentId: tab.id, title }).then((outcome) => {
+    void metaSync.commitAgentTitle(workerId, tab.id, title).then((outcome) => {
       if (storageAccountId() !== account)
         return
       if (outcome.kind === 'committed') {
-        const finalTitle = typeof outcome.value === 'string' && outcome.value
-          ? outcome.value
-          : title
-        deps.metadata.patch(tab.id, { title: finalTitle })
+        deps.metadata.patch(tab.id, { title: outcome.value })
         return
       }
       showWarnToast('Failed to rename agent', outcome.reason)
@@ -85,17 +81,13 @@ export function renameTab(deps: RenameTabDeps, tab: Tab, typed: string): void {
     const workerId = deps.view.getTerminalTab(tab.id)?.workerId ?? ''
     if (!workerId)
       return
-    const engine = metaSync.engineFor(workerId)
-    void engine.commit({ kind: 'renameTerminal', terminalId: tab.id, title }).then((outcome) => {
+    void metaSync.commitTerminalTitle(workerId, tab.id, title).then((outcome) => {
       if (storageAccountId() !== account)
         return
       if (outcome.kind === 'committed') {
-        const finalTitle = typeof outcome.value === 'string' && outcome.value
-          ? outcome.value
-          : title
         // Clearing ptyTitle lets a manual rename stick: TitleChanged only
         // patches ptyTitle, and tabDisplayLabel prefers title.
-        deps.metadata.patch(tab.id, { title: finalTitle, ptyTitle: '' })
+        deps.metadata.patch(tab.id, { title: outcome.value, ptyTitle: '' })
         return
       }
       showWarnToast('Failed to rename terminal', outcome.reason)

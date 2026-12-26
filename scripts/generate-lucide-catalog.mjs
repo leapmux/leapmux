@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Generates a compact, lazy-loadable catalog of all installed lucide-solid icons
 // (SVG child element tuples + alias/synonym search keywords) into
-// `frontend/src/generated/lucide-catalog.ts`.
+// `frontend/src/generated/lucide-catalog/index.ts`.
 //
 // Reads directly from `frontend/node_modules/lucide-solid/dist/esm/` so no extra
 // npm dependency is needed and every icon matches the installed lucide-solid version.
@@ -20,7 +20,7 @@ const DEFAULT_OUT_FILE = path.join(REPO_ROOT, 'frontend/src/generated/lucide-cat
  * Curated Worker/infrastructure synonyms merged into search aliases so users
  * can find icons using familiar machine and developer terms.
  */
-const WORKER_SYNONYMS = {
+export const WORKER_SYNONYMS = {
   'server': ['host', 'machine', 'node', 'backend', 'vps', 'rack', 'daemon'],
   'laptop': ['macbook', 'notebook', 'workstation', 'portable'],
   'monitor': ['desktop', 'display', 'screen', 'imac', 'workstation'],
@@ -36,9 +36,9 @@ const WORKER_SYNONYMS = {
   'database': ['db', 'postgres', 'sqlite', 'mysql', 'storage', 'data'],
   'hard-drive': ['disk', 'ssd', 'nvme', 'nas', 'storage', 'backup'],
   'globe': ['web', 'remote', 'region', 'edge', 'eu', 'us', 'asia'],
-  'home': ['local', 'homelab', 'personal', 'lan'],
+  'house': ['home', 'local', 'homelab', 'personal', 'lan'],
   'building': ['office', 'work', 'corp', 'datacenter'],
-  'building-2': ['office', 'work', 'corp', 'datacenter'],
+  'building-complex': ['office', 'work', 'corp', 'datacenter'],
   'shield': ['secure', 'bastion', 'prod', 'vault'],
   'lock': ['private', 'secure', 'bastion', 'vpn'],
   'wrench': ['dev', 'build', 'ci', 'runner', 'tools'],
@@ -102,11 +102,17 @@ export function extractAliasesFromIndex(indexSource) {
   return aliasesByIcon
 }
 
+const SHARED_VM_CONTEXT = vm.createContext(Object.create(null))
+
+function compareCodePoint(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 /**
  * Parse `const __iconData = { name, size, node: [...] };` from one lucide-solid ESM icon file.
  * Strips Lucide's internal `key` attribute from every SVG element tuple.
  */
-export function parseIconModule(source, fileLabel) {
+export function parseIconModule(source, fileLabel, vmContext = SHARED_VM_CONTEXT) {
   const start = source.indexOf('const __iconData = ')
   if (start === -1)
     throw new Error(`${fileLabel}: missing __iconData declaration`)
@@ -114,7 +120,7 @@ export function parseIconModule(source, fileLabel) {
   if (end === -1)
     throw new Error(`${fileLabel}: unterminated __iconData object`)
   const objectLiteral = source.slice(start + 'const __iconData = '.length, end + 1)
-  const parsed = vm.runInNewContext(`(${objectLiteral})`, Object.create(null))
+  const parsed = vm.runInContext(`(${objectLiteral})`, vmContext)
   if (!parsed || typeof parsed.name !== 'string' || !Array.isArray(parsed.node))
     throw new Error(`${fileLabel}: malformed __iconData`)
   const nodes = []
@@ -166,7 +172,7 @@ export function buildLucideCatalog(lucideEsmDir = DEFAULT_LUCIDE_ESM_DIR) {
     const aliases = [...aliasSet].sort().join(' ')
     entries.push({ name, aliases, nodes })
   }
-  entries.sort((a, b) => a.name.localeCompare(b.name))
+  entries.sort((a, b) => compareCodePoint(a.name, b.name))
   return entries
 }
 

@@ -3,10 +3,10 @@ import { WORKER_COLORS_ORDERED } from '~/generated/contracts/worker-appearance'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { contrast, mixOklab, paletteColorToHex, parseColor } from './colorMath'
 import { ALL_VARIANTS } from './themes'
-import { WORKER_COLOR_MIN_CONTRAST, workerColorSlug, workerColorVar, workerPaletteVarsForVariant } from './workerPalette'
+import { WORKER_COLOR_MIN_CONTRAST, workerColorSlug, workerPaletteVarsForVariant } from './workerPalette'
 
 describe('workerPaletteVarsForVariant', () => {
-  it('emits valid hex tokens meeting >= 3.5:1 contrast across all 31 theme variants', () => {
+  it('emits valid hex tokens meeting >= 3.5:1 contrast across all 31 theme variants and >= 3.5:1 swatch checkmark contrast', () => {
     expect(ALL_VARIANTS.length).toBeGreaterThanOrEqual(31)
     for (const variant of ALL_VARIANTS) {
       const vars = workerPaletteVarsForVariant(variant)
@@ -23,9 +23,12 @@ describe('workerPaletteVarsForVariant', () => {
         secondary,
       ]
 
-      const entries = Object.entries(vars)
-      expect(entries, `${variant.id} should emit 9 worker color vars`).toHaveLength(9)
-      for (const [token, hex] of entries) {
+      const swatchCheck = vars['--worker-swatch-check']
+      expect(parseColor(swatchCheck), `${variant.id} --worker-swatch-check=${swatchCheck} must parse`).toBeDefined()
+
+      const colorEntries = Object.entries(vars).filter(([token]) => token.startsWith('--worker-color-'))
+      expect(colorEntries, `${variant.id} should emit 9 worker color vars`).toHaveLength(9)
+      for (const [token, hex] of colorEntries) {
         expect(parseColor(hex), `${variant.id} ${token}=${hex} must parse`).toBeDefined()
         for (const surface of surfaces) {
           expect(
@@ -33,6 +36,10 @@ describe('workerPaletteVarsForVariant', () => {
             `${variant.id} ${token} (${hex}) vs ${surface}`,
           ).toBeGreaterThanOrEqual(WORKER_COLOR_MIN_CONTRAST)
         }
+        expect(
+          contrast(swatchCheck, hex),
+          `${variant.id} --worker-swatch-check (${swatchCheck}) vs ${token} (${hex})`,
+        ).toBeGreaterThanOrEqual(WORKER_COLOR_MIN_CONTRAST)
       }
 
       // All 8 chromatic slots must produce distinct colors.
@@ -53,14 +60,12 @@ describe('workerPaletteVarsForVariant', () => {
     }
   })
 
-  it('maps every WorkerColor enum value to a valid CSS var and slug', () => {
+  it('maps every WorkerColor enum value to a valid slug', () => {
     for (const color of WORKER_COLORS_ORDERED) {
       const slug = workerColorSlug(color)
       expect(slug).not.toBe('')
-      expect(workerColorVar(color)).toBe(`var(--worker-color-${slug})`)
     }
-    expect(workerColorVar(undefined)).toBe('var(--worker-color-neutral)')
-    expect(workerColorVar(WorkerColor.UNSPECIFIED)).toBe('var(--worker-color-neutral)')
     expect(workerColorSlug(undefined)).toBe('neutral')
+    expect(workerColorSlug(WorkerColor.UNSPECIFIED)).toBe('neutral')
   })
 })

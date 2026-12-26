@@ -102,8 +102,8 @@ type Service struct {
 	semanticEvents      semanticEventCapture
 	artifactTransfers   artifactDiscoveryTransfers
 	skillsMu            sync.Mutex
-	renameMu            sync.Mutex
-	nameMu              sync.RWMutex
+	identityWriteMu     sync.Mutex
+	identityMu          sync.RWMutex
 	displayName         string
 	icon                string
 	color               leapmuxv1.WorkerColor
@@ -2003,9 +2003,9 @@ type workerOwner struct {
 
 // DisplayName returns the Worker's current display name.
 func (svc *Service) DisplayName() string {
-	svc.nameMu.RLock()
+	svc.identityMu.RLock()
 	name := svc.displayName
-	svc.nameMu.RUnlock()
+	svc.identityMu.RUnlock()
 	if name != "" {
 		return name
 	}
@@ -2015,11 +2015,11 @@ func (svc *Service) DisplayName() string {
 // Identity returns a consistent snapshot of the Worker's current display name,
 // icon identifier, and theme palette color.
 func (svc *Service) Identity() (name, icon string, color leapmuxv1.WorkerColor) {
-	svc.nameMu.RLock()
+	svc.identityMu.RLock()
 	name = svc.displayName
 	icon = svc.icon
 	color = svc.color
-	svc.nameMu.RUnlock()
+	svc.identityMu.RUnlock()
 	if name == "" {
 		name = svc.Name
 	}
@@ -2027,20 +2027,20 @@ func (svc *Service) Identity() (name, icon string, color leapmuxv1.WorkerColor) 
 }
 
 // setDisplayName updates the Worker's in-memory display name. Callers must hold
-// svc.renameMu and persist the name to worker_settings before calling this.
+// svc.identityWriteMu and persist the name to worker_settings before calling this.
 func (svc *Service) setDisplayName(name string) {
-	svc.nameMu.Lock()
+	svc.identityMu.Lock()
 	svc.displayName = name
-	svc.nameMu.Unlock()
+	svc.identityMu.Unlock()
 }
 
 // setAppearance updates the Worker's in-memory icon and color. Callers must hold
-// svc.renameMu and persist the appearance to worker_settings before calling this.
+// svc.identityWriteMu and persist the appearance to worker_settings before calling this.
 func (svc *Service) setAppearance(icon string, color leapmuxv1.WorkerColor) {
-	svc.nameMu.Lock()
+	svc.identityMu.Lock()
 	svc.icon = icon
 	svc.color = color
-	svc.nameMu.Unlock()
+	svc.identityMu.Unlock()
 }
 
 // SetRegisteredBy seeds the worker's owner before the Hub has delivered one.

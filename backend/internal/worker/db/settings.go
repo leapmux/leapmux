@@ -64,7 +64,7 @@ func ValidateWorkerIcon(icon string) error {
 		return fmt.Errorf("unsupported OS worker icon %q", icon)
 	}
 	if name, ok := strings.CutPrefix(icon, contracts.WorkerIconPrefixLucide); ok {
-		if len(name) == 0 || len(name) > 64 {
+		if len(name) == 0 {
 			return fmt.Errorf("invalid lucide icon name in %q", icon)
 		}
 		if name[0] < 'a' || name[0] > 'z' {
@@ -95,124 +95,140 @@ func ParseWorkerColor(raw string) (leapmuxv1.WorkerColor, error) {
 	if trimmed == "" {
 		return leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, fmt.Errorf("worker color cannot be empty; expected one of %s", contracts.WorkerColorAcceptedTokens)
 	}
-	if color, ok := contracts.WorkerColorParseAliases[strings.ToLower(trimmed)]; ok && color != leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED {
-		return color, nil
-	}
-	if color, ok := contracts.WorkerColorParseAliases[trimmed]; ok && color != leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED {
+	if color, ok := contracts.WorkerColorParseAliases[strings.ToLower(trimmed)]; ok {
 		return color, nil
 	}
 	return leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, fmt.Errorf("unknown worker color %q; expected one of %s", raw, contracts.WorkerColorAcceptedTokens)
 }
 
-// SaveDisplayName opens and migrates the Worker SQLite database at dbPath and
-// persists name in worker_settings.display_name without disturbing icon or color.
-func SaveDisplayName(ctx context.Context, dbPath, name string) (result error) {
+func withMigratedSettingsDB(ctx context.Context, dbPath, op string, fn func(*workerdbqueries.Queries) error) (result error) {
 	sqlDB, err := Open(dbPath, sqlitedb.Config{})
 	if err != nil {
-		return fmt.Errorf("open worker db to save name: %w", err)
+		return fmt.Errorf("open worker db to %s: %w", op, err)
 	}
 	defer func() {
 		if closeErr := sqlDB.Close(); closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("close worker db after saving name: %w", closeErr))
+			result = errors.Join(result, fmt.Errorf("close worker db after %s: %w", op, closeErr))
 		}
 	}()
 	if err := Migrate(ctx, sqlDB); err != nil {
-		return fmt.Errorf("migrate worker db to save name: %w", err)
+		return fmt.Errorf("migrate worker db to %s: %w", op, err)
 	}
-	if err := workerdbqueries.New(sqlDB).SetWorkerDisplayName(ctx, name); err != nil {
-		return fmt.Errorf("save worker display name: %w", err)
-	}
-	return nil
+	return fn(workerdbqueries.New(sqlDB))
+}
+
+// SaveDisplayName opens and migrates the Worker SQLite database at dbPath and
+// persists name in worker_settings.display_name without disturbing icon or color.
+func SaveDisplayName(ctx context.Context, dbPath, name string) error {
+	return withMigratedSettingsDB(ctx, dbPath, "save name", func(q *workerdbqueries.Queries) error {
+		if err := q.SetWorkerDisplayName(ctx, name); err != nil {
+			return fmt.Errorf("save worker display name: %w", err)
+		}
+		return nil
+	})
 }
 
 // ClearDisplayName clears worker_settings.display_name in an existing Worker
 // SQLite database at dbPath while preserving persisted icon and color settings.
 // When dbPath does not exist, it returns nil without creating a database file.
-func ClearDisplayName(ctx context.Context, dbPath string) (result error) {
+func ClearDisplayName(ctx context.Context, dbPath string) error {
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("stat worker db before clearing name: %w", err)
 	}
-	sqlDB, err := Open(dbPath, sqlitedb.Config{})
-	if err != nil {
-		return fmt.Errorf("open worker db to clear name: %w", err)
-	}
-	defer func() {
-		if closeErr := sqlDB.Close(); closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("close worker db after clearing name: %w", closeErr))
+	return withMigratedSettingsDB(ctx, dbPath, "clear name", func(q *workerdbqueries.Queries) error {
+		if err := q.ClearWorkerDisplayName(ctx); err != nil {
+			return fmt.Errorf("clear worker display name: %w", err)
 		}
-	}()
-	if err := Migrate(ctx, sqlDB); err != nil {
-		return fmt.Errorf("migrate worker db to clear name: %w", err)
-	}
-	if err := workerdbqueries.New(sqlDB).ClearWorkerDisplayName(ctx); err != nil {
-		return fmt.Errorf("clear worker display name: %w", err)
-	}
-	return nil
-}
-
-// SaveAppearance opens and migrates the Worker SQLite database at dbPath and
-// persists icon and color in worker_settings.
-func SaveAppearance(ctx context.Context, dbPath, icon string, color leapmuxv1.WorkerColor) (result error) {
-	if err := ValidateWorkerIcon(icon); err != nil {
-		return err
-	}
-	if err := ValidateWorkerColor(color); err != nil {
-		return err
-	}
-	sqlDB, err := Open(dbPath, sqlitedb.Config{})
-	if err != nil {
-		return fmt.Errorf("open worker db to save appearance: %w", err)
-	}
-	defer func() {
-		if closeErr := sqlDB.Close(); closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("close worker db after saving appearance: %w", closeErr))
-		}
-	}()
-	if err := Migrate(ctx, sqlDB); err != nil {
-		return fmt.Errorf("migrate worker db to save appearance: %w", err)
-	}
-	c := color
-	if err := workerdbqueries.New(sqlDB).SetWorkerAppearance(ctx, workerdbqueries.SetWorkerAppearanceParams{
-		Icon:  icon,
-		Color: &c,
-	}); err != nil {
-		return fmt.Errorf("save worker appearance: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // SaveRegistrationSettings opens and migrates the Worker SQLite database at dbPath
 // and atomically persists displayName (may be empty), icon, and color.
-func SaveRegistrationSettings(ctx context.Context, dbPath, displayName, icon string, color leapmuxv1.WorkerColor) (result error) {
+func SaveRegistrationSettings(ctx context.Context, dbPath, displayName, icon string, color leapmuxv1.WorkerColor) error {
 	if err := ValidateWorkerIcon(icon); err != nil {
 		return err
 	}
 	if err := ValidateWorkerColor(color); err != nil {
 		return err
 	}
-	sqlDB, err := Open(dbPath, sqlitedb.Config{})
-	if err != nil {
-		return fmt.Errorf("open worker db to save registration settings: %w", err)
-	}
-	defer func() {
-		if closeErr := sqlDB.Close(); closeErr != nil {
-			result = errors.Join(result, fmt.Errorf("close worker db after saving registration settings: %w", closeErr))
+	return withMigratedSettingsDB(ctx, dbPath, "save registration settings", func(q *workerdbqueries.Queries) error {
+		c := color
+		if err := q.SetWorkerRegistrationSettings(ctx, workerdbqueries.SetWorkerRegistrationSettingsParams{
+			DisplayName: displayName,
+			Icon:        icon,
+			Color:       &c,
+		}); err != nil {
+			return fmt.Errorf("save worker registration settings: %w", err)
 		}
-	}()
-	if err := Migrate(ctx, sqlDB); err != nil {
-		return fmt.Errorf("migrate worker db to save registration settings: %w", err)
+		return nil
+	})
+}
+
+// EnsureRegistrationSettings preserves already-persisted worker_settings on a
+// registration cleanup rerun, applying only explicitly provided overrides and
+// seeding OS/random defaults for any still-missing fields. It returns the
+// effective persisted display name, icon, and color.
+func EnsureRegistrationSettings(ctx context.Context, dbPath, goos, explicitName, explicitIcon string, explicitColor leapmuxv1.WorkerColor) (name string, appearance WorkerAppearance, err error) {
+	if explicitIcon != "" {
+		if err := ValidateWorkerIcon(explicitIcon); err != nil {
+			return "", WorkerAppearance{}, err
+		}
 	}
-	c := color
-	if err := workerdbqueries.New(sqlDB).SetWorkerRegistrationSettings(ctx, workerdbqueries.SetWorkerRegistrationSettingsParams{
-		DisplayName: displayName,
-		Icon:        icon,
-		Color:       &c,
-	}); err != nil {
-		return fmt.Errorf("save worker registration settings: %w", err)
+	if explicitColor != leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED {
+		if err := ValidateWorkerColor(explicitColor); err != nil {
+			return "", WorkerAppearance{}, err
+		}
 	}
-	return nil
+	err = withMigratedSettingsDB(ctx, dbPath, "ensure registration settings", func(q *workerdbqueries.Queries) error {
+		row, getErr := q.GetWorkerSettings(ctx)
+		if getErr != nil && !errors.Is(getErr, sql.ErrNoRows) {
+			return fmt.Errorf("read worker registration settings: %w", getErr)
+		}
+		needsSave := errors.Is(getErr, sql.ErrNoRows)
+		if getErr == nil {
+			name = row.DisplayName
+			appearance.Icon = row.Icon
+			if row.Color != nil {
+				appearance.Color = *row.Color
+			}
+		}
+		if explicitName != "" && explicitName != name {
+			name = explicitName
+			needsSave = true
+		}
+		if explicitIcon != "" && explicitIcon != appearance.Icon {
+			appearance.Icon = explicitIcon
+			needsSave = true
+		}
+		if explicitColor != leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED && explicitColor != appearance.Color {
+			appearance.Color = explicitColor
+			needsSave = true
+		}
+		if ValidateWorkerIcon(appearance.Icon) != nil {
+			appearance.Icon = DefaultIconForOS(goos)
+			needsSave = true
+		}
+		if ValidateWorkerColor(appearance.Color) != nil {
+			appearance.Color = RandomWorkerColor()
+			needsSave = true
+		}
+		if !needsSave {
+			return nil
+		}
+		c := appearance.Color
+		if err := q.SetWorkerRegistrationSettings(ctx, workerdbqueries.SetWorkerRegistrationSettingsParams{
+			DisplayName: name,
+			Icon:        appearance.Icon,
+			Color:       &c,
+		}); err != nil {
+			return fmt.Errorf("save worker registration settings: %w", err)
+		}
+		return nil
+	})
+	return name, appearance, err
 }
 
 // EnsureAppearance reads the persisted Worker icon and color from sqlDB. When

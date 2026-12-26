@@ -121,13 +121,14 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	)
 	suppliedKey := strings.TrimSpace(commandOptions.registrationKey)
 	needsApproval := suppliedKey == ""
-	chosenIcon := commandOptions.icon
-	if chosenIcon == "" {
-		chosenIcon = workerdb.DefaultIconForOS(runtime.GOOS)
+	effectiveName := commandOptions.name
+	effectiveIcon := commandOptions.icon
+	if effectiveIcon == "" {
+		effectiveIcon = workerdb.DefaultIconForOS(runtime.GOOS)
 	}
-	chosenColor := commandOptions.color
-	if chosenColor == leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED {
-		chosenColor = workerdb.RandomWorkerColor()
+	effectiveColor := commandOptions.color
+	if effectiveColor == leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED {
+		effectiveColor = workerdb.RandomWorkerColor()
 	}
 	res, err := hub.EnsureDurableRegistration(ctx, hub.DurableRegistrationOptions{
 		Config:                cfg,
@@ -184,10 +185,27 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			supersededKey = opts.RecoverOnly
 			return regRes, nil
 		},
-		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, _ hub.DurableRegistrationOutcome) error {
+		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, outcome hub.DurableRegistrationOutcome) error {
 			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(hookCtx), 10*time.Second)
 			defer cancelSave()
-			return workerdb.SaveRegistrationSettings(saveCtx, cfg.DBPath(), commandOptions.name, chosenIcon, chosenColor)
+			if outcome == hub.DurableOutcomeFinishedCleanup {
+				name, appearance, ensureErr := workerdb.EnsureRegistrationSettings(
+					saveCtx,
+					cfg.DBPath(),
+					runtime.GOOS,
+					commandOptions.name,
+					commandOptions.icon,
+					commandOptions.color,
+				)
+				if ensureErr != nil {
+					return ensureErr
+				}
+				effectiveName = name
+				effectiveIcon = appearance.Icon
+				effectiveColor = appearance.Color
+				return nil
+			}
+			return workerdb.SaveRegistrationSettings(saveCtx, cfg.DBPath(), effectiveName, effectiveIcon, effectiveColor)
 		},
 	})
 	if err != nil {
@@ -209,16 +227,16 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 		if supersededKey {
 			_, _ = fmt.Fprintln(out, "The Hub already held a registration from an earlier attempt of this machine. The command finished it and did not use the new registration key. The Worker belongs to the account that created the earlier key.")
 		}
-		printWorkerRegistration(out, cfg, commandOptions.name, chosenIcon, contracts.WorkerColorSlug[chosenColor])
+		printWorkerRegistration(out, cfg, effectiveName, effectiveIcon, contracts.WorkerColorSlug[effectiveColor])
 		if res.Outcome != hub.DurableOutcomeFinishedCleanup {
 			printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
 		}
 		return &workerRegisterResult{
 			Status:    "registered",
 			WorkerID:  res.State.WorkerID,
-			Name:      commandOptions.name,
-			Icon:      chosenIcon,
-			Color:     contracts.WorkerColorSlug[chosenColor],
+			Name:      effectiveName,
+			Icon:      effectiveIcon,
+			Color:     contracts.WorkerColorSlug[effectiveColor],
 			HubURL:    res.State.HubURL,
 			StatePath: cfg.StatePath(), ApprovedBy: approvedBy,
 		}, nil

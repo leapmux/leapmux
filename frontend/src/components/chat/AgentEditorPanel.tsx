@@ -747,12 +747,16 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
    */
   const workingTree = createMemo<WorkingTreeInfo>(() => {
     const git = branchGitView()
-    const os = workerInfoStore.getOs(props.agent?.workerId ?? '')
+    const workerId = props.agent?.workerId
+    const os = workerInfoStore.getOs(workerId ?? '')
     return {
       isWorktree: git?.isWorktree ?? false,
       name: git?.branchLabel ?? '',
       directory: git?.toplevel ?? '',
       homeDir: workerHomeDir(),
+      ...(workerId
+        ? { workerId }
+        : {}),
       // Omitted rather than `flavor: flavorFromOs(undefined)`, which answers 'posix'
       // and would stop a Windows path compressing while the OS is unknown.
       ...(os

@@ -11,7 +11,7 @@ import { SvgIconFrame } from '~/components/common/SvgIconFrame'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
-import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
+import { useIsMultiWorker } from '~/context/WorkerRegistryContext'
 import { tildify } from '~/lib/paths'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './WorkingTree.css'
@@ -246,8 +246,7 @@ export interface WorkingTreeRowsProps extends WorkingTreeInfo {
  * which keeps its three-column grid for exactly that reason.
  */
 export const WorkingTreeRows: Component<WorkingTreeRowsProps> = (props) => {
-  const registry = useWorkerRegistry()
-  const multiWorker = () => (registry?.workers().length ?? 0) > 1
+  const multiWorker = useIsMultiWorker
   const workerName = () => props.worker || (multiWorker() && props.workerId
     ? workerInfoStore.getName(props.workerId) || props.workerId
     : '')

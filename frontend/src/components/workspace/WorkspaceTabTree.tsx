@@ -5,6 +5,7 @@ import type {
   CheckoutDescriptor,
   CheckoutPlace,
   ChildContext,
+  DirectoryDescriptor,
   DirectoryPlace,
   PendingPlace,
   PendingReason,
@@ -37,7 +38,8 @@ import { children, createEffect, createMemo, createSignal, Match, on, Show, Swit
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
-import { CheckoutRefIcons, TabRefIcons, useIsMultiWorker, WorkerDisplayScope } from '~/components/common/EntityRef'
+import { CheckoutRefIcons, shouldShowWorkerIcon, TabRefIcons, useIsMultiWorker, WorkerDisplayScope } from '~/components/common/EntityRef'
+import * as entityRefStyles from '~/components/common/EntityRef.css'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -146,6 +148,15 @@ function folderMenuActionsFor(
     checkoutPinId,
     workingDir: dir,
   }))
+}
+
+function directoryTooltipText(dir: DirectoryDescriptor, multiWorker: boolean): string {
+  const workerName = dir.workerLabel || (multiWorker && dir.workerId
+    ? workerInfoStore.getName(dir.workerId) || dir.workerId
+    : '')
+  return workerName
+    ? `${dir.dir} (${workerName})`
+    : dir.dir
 }
 
 const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: DiffStats | undefined }> = (props) => {
@@ -422,7 +433,7 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
               disabledReason={disabledReason()}
               actions={folderActions()}
               trigger={triggerProps => (
-                <Tooltip text={dir().dir}>
+                <Tooltip text={directoryTooltipText(dir(), useIsMultiWorker())}>
                   <button
                     type="button"
                     class={css.childContextPill}
@@ -642,7 +653,14 @@ const TabLeaf: Component<{
         {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
       </Show>
       <Show when={props.childContext}>
-        {ctx => <ChildContextPill context={ctx()} />}
+        {ctx => (
+          <WorkerDisplayScope workerId={'workerId' in props.tab
+            ? props.tab.workerId
+            : undefined}
+          >
+            <ChildContextPill context={ctx()} />
+          </WorkerDisplayScope>
+        )}
       </Show>
       <Show when={props.tab.tabStatus}>
         {status => <TabStatusBadge status={status()} />}
@@ -853,7 +871,12 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
           <TabLeafSlot tab={tab()} depth={props.depth} childNodes={childrenByKey().get(key) ?? []} />
           <Show when={!sel.isCollapsed(`tab:${key}`) && childrenByKey().get(key)}>
             {children => (
-              <TabNodeList nodes={children()} depth={props.depth + 1} />
+              <WorkerDisplayScope workerId={'workerId' in tab()
+                ? tab().workerId
+                : undefined}
+              >
+                <TabNodeList nodes={children()} depth={props.depth + 1} />
+              </WorkerDisplayScope>
             )}
           </Show>
         </>
@@ -1140,7 +1163,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
       label={(
         <RowLabelWithStats
           label={props.place().displayLabel}
-          tooltipLabel={props.place().dir}
+          tooltipLabel={directoryTooltipText(props.place(), useIsMultiWorker())}
           showWhen="always"
           stats={undefined}
         />
@@ -1311,7 +1334,6 @@ const PendingPlaceRow: Component<{
     return undefined
   })
 
-  const multiWorker = useIsMultiWorker
   return (
     <PlaceRowShell
       placeKey={props.place().key}
@@ -1319,7 +1341,7 @@ const PendingPlaceRow: Component<{
       nodes={props.place().nodes}
       testId="tab-tree-pending-group"
       icon={(
-        <span style={{ 'display': 'inline-flex', 'align-items': 'center', 'gap': '3px', 'flex-shrink': '0' }}>
+        <span class={entityRefStyles.iconPair}>
           <Switch fallback={<Loader size={14} class={css.groupIconMuted} />}>
             <Match when={hasBuildNotice() || reason() === 'stalled' || reason() === 'disconnected'}>
               <TriangleExclamationPoint size={14} class={css.groupIconWarning} />
@@ -1331,8 +1353,8 @@ const PendingPlaceRow: Component<{
               <WifiOff size={14} class={css.groupIconMuted} />
             </Match>
           </Switch>
-          <Show when={multiWorker() && workerId()}>
-            {id => <WorkerIcon workerId={id()} size="sm" />}
+          <Show when={shouldShowWorkerIcon(workerId())}>
+            <WorkerIcon workerId={workerId()!} size="sm" />
           </Show>
         </span>
       )}

@@ -33,23 +33,14 @@ export async function syncRemoteWorkerAppearance(opts: SyncRemoteWorkerAppearanc
   const stillSameAccount = () => storageAccountId() === account
 
   const metaSync = opts.metaSync ?? workerMetaSync
-  const engine = metaSync.engineFor(opts.workerId)
-  const outcome = await engine.commit({
-    kind: 'updateWorkerAppearance',
+  const outcome = await metaSync.commitWorkerAppearance(opts.workerId, {
     icon,
     color: opts.color,
   })
   if (outcome.kind === 'committed') {
-    const val = outcome.value && typeof outcome.value === 'object'
-      ? outcome.value
-      : { icon, color: opts.color }
-    const finalAppearance: WorkerAppearanceValue = {
-      icon: val.icon || icon,
-      color: val.color || opts.color,
-    }
     if (stillSameAccount())
-      workerInfoStore.applyIdentity(opts.workerId, finalAppearance)
-    return finalAppearance
+      workerInfoStore.applyIdentity(opts.workerId, outcome.value)
+    return outcome.value
   }
 
   throw outcome.reason ?? new Error('Failed to update Worker icon and color')

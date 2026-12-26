@@ -1,5 +1,5 @@
 import { style, styleVariants } from '@vanilla-extract/css'
-import { iconButtonHover } from '~/styles/tokens'
+import { overlineProperties } from '~/styles/shared.css'
 
 export const form = style({
   display: 'flex',
@@ -54,13 +54,7 @@ export const sectionHeader = style({
   flexWrap: 'wrap',
 })
 
-export const sectionLabel = style({
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-semibold)',
-  color: 'var(--muted-foreground)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-})
+export const sectionLabel = style(overlineProperties)
 
 export const swatchRow = style({
   display: 'flex',
@@ -80,7 +74,7 @@ export const swatch = style({
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  color: 'var(--primary-foreground)',
+  color: 'var(--worker-swatch-check)',
   transition: 'transform var(--transition-fast), box-shadow var(--transition-fast)',
   selectors: {
     '&:hover': {
@@ -131,20 +125,6 @@ export const searchInput = style({
 export const clearButton = style({
   position: 'absolute',
   right: 'var(--space-1)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '24px',
-  height: '24px',
-  padding: 0,
-  border: 'none',
-  borderRadius: 'var(--radius-small)',
-  background: 'transparent',
-  color: 'var(--muted-foreground)',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover:not(:disabled)': iconButtonHover,
-  },
 })
 
 export const iconBrowser = style({

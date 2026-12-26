@@ -36,15 +36,11 @@ export async function syncRemoteWorkerName(opts: SyncRemoteWorkerNameOptions): P
   }
 
   const metaSync = opts.metaSync ?? workerMetaSync
-  const engine = metaSync.engineFor(opts.workerId)
-  const outcome = await engine.commit({ kind: 'renameWorker', name: cleaned })
+  const outcome = await metaSync.commitWorkerName(opts.workerId, cleaned)
   if (outcome.kind === 'committed') {
-    const finalName = typeof outcome.value === 'string' && outcome.value
-      ? outcome.value
-      : cleaned
     if (stillSameAccount())
-      workerInfoStore.applyIdentity(opts.workerId, finalName)
-    return finalName
+      workerInfoStore.applyIdentity(opts.workerId, outcome.value)
+    return outcome.value
   }
 
   throw outcome.reason ?? new Error('Failed to rename the Worker')

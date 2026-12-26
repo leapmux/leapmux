@@ -51,9 +51,9 @@ export const sshSubtitle = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
-  // Match the name row's inset, left padding, chevron and gap.
+  // Match the name row's inset, left padding, chevron, gap, Worker icon, and gap.
   marginLeft: 'var(--overlay-inset)',
-  paddingLeft: `calc(var(--space-1) + ${iconSize.sm}px + var(--space-1))`,
+  paddingLeft: `calc(var(--space-1) + ${iconSize.sm}px + var(--space-1) + ${iconSize.sm}px + var(--space-1))`,
   paddingRight: 'var(--space-2)',
   paddingBottom: 'var(--space-1)',
   fontSize: 'var(--text-8)',

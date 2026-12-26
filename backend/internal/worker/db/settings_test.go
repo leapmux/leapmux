@@ -127,6 +127,10 @@ func TestWorkerAppearanceSettings(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL, got)
 
+		got, err = ParseWorkerColor("worker_color_teal")
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, got)
+
 		_, err = ParseWorkerColor("")
 		assert.Error(t, err)
 		_, err = ParseWorkerColor("WORKER_COLOR_UNSPECIFIED")
@@ -174,19 +178,24 @@ func TestWorkerAppearanceSettings(t *testing.T) {
 		assert.Equal(t, got.Color, *row.Color)
 	})
 
-	t.Run("SaveAppearance validates and updates", func(t *testing.T) {
+	t.Run("SaveRegistrationSettings and EnsureRegistrationSettings validate and preserve persisted appearance", func(t *testing.T) {
 		dbPath := filepath.Join(t.TempDir(), "worker.db")
-		assert.Error(t, SaveAppearance(t.Context(), dbPath, "invalid", leapmuxv1.WorkerColor_WORKER_COLOR_RED))
-		assert.Error(t, SaveAppearance(t.Context(), dbPath, "lucide:rocket", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED))
+		assert.Error(t, SaveRegistrationSettings(t.Context(), dbPath, "Box", "invalid", leapmuxv1.WorkerColor_WORKER_COLOR_RED))
+		assert.Error(t, SaveRegistrationSettings(t.Context(), dbPath, "Box", "lucide:rocket", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED))
 		assert.NoFileExists(t, dbPath)
 
-		require.NoError(t, SaveAppearance(t.Context(), dbPath, "lucide:rocket", leapmuxv1.WorkerColor_WORKER_COLOR_TEAL))
-		sqlDB, err := Open(dbPath, sqlitedb.Config{})
-		require.NoError(t, err)
-		defer func() { _ = sqlDB.Close() }()
+		require.NoError(t, SaveRegistrationSettings(t.Context(), dbPath, "Box", "lucide:rocket", leapmuxv1.WorkerColor_WORKER_COLOR_TEAL))
 
-		got, err := EnsureAppearance(t.Context(), sqlDB, "linux")
+		// Cleanup rerun without explicit flags must preserve the previously persisted settings.
+		name, appearance, err := EnsureRegistrationSettings(t.Context(), dbPath, "linux", "", "", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED)
 		require.NoError(t, err)
-		assert.Equal(t, WorkerAppearance{Icon: "lucide:rocket", Color: leapmuxv1.WorkerColor_WORKER_COLOR_TEAL}, got)
+		assert.Equal(t, "Box", name)
+		assert.Equal(t, WorkerAppearance{Icon: "lucide:rocket", Color: leapmuxv1.WorkerColor_WORKER_COLOR_TEAL}, appearance)
+
+		// Explicit overrides replace only the specified fields.
+		name, appearance, err = EnsureRegistrationSettings(t.Context(), dbPath, "linux", "", "lucide:cpu", leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED)
+		require.NoError(t, err)
+		assert.Equal(t, "Box", name)
+		assert.Equal(t, WorkerAppearance{Icon: "lucide:cpu", Color: leapmuxv1.WorkerColor_WORKER_COLOR_TEAL}, appearance)
 	})
 }

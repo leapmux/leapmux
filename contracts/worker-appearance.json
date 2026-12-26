@@ -15,7 +15,7 @@
     "os:macos",
     "os:windows"
   ],
-  "maxIconLength": 72,
+  "maxIconLength": 71,
   "colors": {
     "WORKER_COLOR_UNSPECIFIED": {
       "slug": "",
