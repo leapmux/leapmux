@@ -13,9 +13,10 @@ import { CustomTitlebar } from './CustomTitlebar'
 
 // Hoisted so the vi.mock factories below can close over them — vi.mock
 // runs above any top-level `const` in the file.
-const { initialMode, setShowAboutDialog, runtimeLocalSolo, runtimeLocalWorkerId, detectedApps } = vi.hoisted(() => ({
+const { initialMode, setShowAboutDialog, setShowTroubleshootingDialog, runtimeLocalSolo, runtimeLocalWorkerId, detectedApps } = vi.hoisted(() => ({
   initialMode: { value: 'normal' as WindowMode },
   setShowAboutDialog: vi.fn(),
+  setShowTroubleshootingDialog: vi.fn(),
   runtimeLocalSolo: { value: false },
   runtimeLocalWorkerId: { value: '' },
   detectedApps: { value: [] as ExternalApp[] },
@@ -78,6 +79,9 @@ vi.mock('~/components/shell/UserMenuItems', () => ({
   AppAboutMenuItem: () => (
     <button role="menuitem" onClick={() => setShowAboutDialog(true)}>About LeapMux Desktop…</button>
   ),
+  AppTroubleshootingMenuItem: () => (
+    <button role="menuitem" onClick={() => setShowTroubleshootingDialog(true)}>Troubleshooting…</button>
+  ),
   UserMenuItems: () => (
     <>
       <button role="menuitem">Profile...</button>
@@ -90,6 +94,7 @@ vi.mock('~/components/shell/UserMenuItems', () => ({
 }))
 vi.mock('~/components/shell/UserMenuState', () => ({
   setShowAboutDialog,
+  setShowTroubleshootingDialog,
 }))
 
 // Stub native Popover API (jsdom doesn't implement it).
@@ -251,6 +256,7 @@ describe('CustomTitlebar minimal variant', () => {
     expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
     expect(getMenuItemLabels(container)).toEqual([
       'About LeapMux Desktop…',
+      'Troubleshooting…',
       'Minimize',
       'Maximize',
       'Open Web Inspector',
@@ -273,6 +279,11 @@ describe('CustomTitlebar minimal variant', () => {
   it('about sets the about-dialog signal', () => {
     clickMenuItem('About LeapMux Desktop', renderMinimalTitlebar)
     expect(setShowAboutDialog).toHaveBeenCalledWith(true)
+  })
+
+  it('troubleshooting sets the troubleshooting-dialog signal', () => {
+    clickMenuItem('Troubleshooting', renderMinimalTitlebar)
+    expect(setShowTroubleshootingDialog).toHaveBeenCalledWith(true)
   })
 
   it('window menu actions invoke desktop APIs', () => {

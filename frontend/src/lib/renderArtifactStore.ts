@@ -1,7 +1,7 @@
 import type { Table } from 'dexie'
 import type Dexie from 'dexie'
 import type { StorageAccount } from './browserStorage'
-import { createIdbConnection, isIndexedDbAvailable, selectSweepVictims } from './idb'
+import { createIdbConnection, IDB_RENDER_CACHE_DATABASE_NAME, isIndexedDbAvailable, selectSweepVictims } from './idb'
 import { fnv1a32Hex } from './stringDigest'
 
 // ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ export const ARTIFACT_TOUCH_INTERVAL_MS = 60 * 60 * 1000
 /** Global entry cap across all namespaces, enforced oldest-first by the sweep. */
 export const ARTIFACT_MAX_ENTRIES = 2000
 
-const DB_NAME = 'leapmux-render-cache'
+const DB_NAME = IDB_RENDER_CACHE_DATABASE_NAME
 const STORE_NAME = 'artifacts'
 const OWNER_STORE_NAME = 'owner'
 // Dexie names an index by its key path, so this constant is the index name and
@@ -164,7 +164,20 @@ const OPEN_TIMEOUT_MS = 5_000
 
 const connection = createIdbConnection<ArtifactDb>(DB_NAME, STORES, { openTimeoutMs: OPEN_TIMEOUT_MS })
 
+let suspendedForReset = false
+
 const openDb = connection.open
+
+/** Close the render-cache handle and suppress new reads/writes while resetting IndexedDB. */
+export async function suspendRenderArtifactStoreForReset(closeTimeoutMs?: number): Promise<void> {
+  suspendedForReset = true
+  await connection.close(closeTimeoutMs)
+}
+
+/** Re-enable the render-cache store after a failed or cancelled storage reset. */
+export function resumeRenderArtifactStoreAfterReset(): void {
+  suspendedForReset = false
+}
 
 /** Whether the store belongs to `account`. Call it in the transaction that reads or writes the artifacts. */
 async function isOwner(db: ArtifactDb, account: StorageAccount): Promise<boolean> {
@@ -182,6 +195,8 @@ async function isOwner(db: ArtifactDb, account: StorageAccount): Promise<boolean
  * only sign of it.
  */
 export async function setArtifactOwner(account: StorageAccount | null): Promise<boolean> {
+  if (suspendedForReset)
+    return false
   if (!isArtifactStoreAvailable())
     return true
   try {
@@ -207,6 +222,7 @@ export async function setArtifactOwner(account: StorageAccount | null): Promise<
 
 /** Visible for testing: forget the cached connection (e.g. after swapping the IDBFactory). */
 export function _resetArtifactStoreForTest(): void {
+  suspendedForReset = false
   connection.reset()
 }
 
@@ -223,7 +239,7 @@ export async function getArtifact<V>(
   now = Date.now(),
   touchIntervalMs = ARTIFACT_TOUCH_INTERVAL_MS,
 ): Promise<V | undefined> {
-  if (!isArtifactStoreAvailable())
+  if (suspendedForReset || !isArtifactStoreAvailable())
     return undefined
   try {
     const db = await openDb()
@@ -265,7 +281,7 @@ export async function getArtifact<V>(
  * nothing. Best-effort; failures drop silently.
  */
 export async function putArtifact(ns: ArtifactNamespace, source: string, value: unknown, now = Date.now()): Promise<void> {
-  if (!isArtifactStoreAvailable())
+  if (suspendedForReset || !isArtifactStoreAvailable())
     return
   try {
     const db = await openDb()
@@ -291,7 +307,7 @@ export async function putArtifact(ns: ArtifactNamespace, source: string, value: 
  * scheduleRenderPipelineWarmup). Resolves the number of deleted entries.
  */
 export async function sweepArtifacts(opts: { ttlMs?: number, maxEntries?: number, now?: number } = {}): Promise<number> {
-  if (!isArtifactStoreAvailable())
+  if (suspendedForReset || !isArtifactStoreAvailable())
     return 0
   const ttlMs = opts.ttlMs ?? ARTIFACT_TTL_MS
   const maxEntries = opts.maxEntries ?? ARTIFACT_MAX_ENTRIES

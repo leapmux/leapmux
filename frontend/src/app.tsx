@@ -14,11 +14,25 @@ import { SshAuthDialogHost } from '~/components/desktop/SshAuthDialogHost'
 import { AboutDialog } from '~/components/shell/AboutDialog'
 import { DesktopMinimalChrome, DesktopRouteChrome } from '~/components/shell/DesktopChrome'
 import { LogOutDialogHost } from '~/components/shell/LogOutDialogHost'
+import { TroubleshootingDialog } from '~/components/shell/TroubleshootingDialog'
 import { UserMenuDialogs } from '~/components/shell/UserMenu'
-import { openDevtoolsFromNativeMenu, openPreferences, PreferencesAddress, setShowAboutDialog, showAboutDialog } from '~/components/shell/UserMenuState'
+import {
+  openDevtoolsFromNativeMenu,
+  openPreferences,
+  PreferencesAddress,
+  setShowAboutDialog,
+  setShowTroubleshootingDialog,
+  showAboutDialog,
+  showTroubleshootingDialog,
+} from '~/components/shell/UserMenuState'
 import { AuthProvider } from '~/context/AuthContext'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
-import { TAURI_EVENT_MENU_SHOW_ABOUT, TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, TAURI_EVENT_MENU_SHOW_PREFERENCES } from '~/generated/contracts/desktop'
+import {
+  TAURI_EVENT_MENU_SHOW_ABOUT,
+  TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS,
+  TAURI_EVENT_MENU_SHOW_PREFERENCES,
+  TAURI_EVENT_MENU_SHOW_TROUBLESHOOTING,
+} from '~/generated/contracts/desktop'
 import { useCoreShortcutOverrides, useCoreShortcuts } from '~/hooks/useCoreShortcuts'
 import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
@@ -26,6 +40,7 @@ import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
 import { initStorageCleanup, installStorageFlushListeners } from '~/lib/browserStorage'
 import { resolveUiFontStack, setDiagramFonts } from '~/lib/diagramFontStore'
 import { createLogger } from '~/lib/logger'
+import { installStorageResetListener } from '~/lib/resetLocalStorage'
 import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { disableTextSubstitutions } from '~/lib/textInputBehavior'
 // Importing this module is what starts the live theme: it builds its store in a
@@ -176,6 +191,7 @@ export default function App() {
   // `IDBTransaction` synchronously whenever the database is already open.
   onMount(() => {
     onCleanup(installStorageFlushListeners())
+    onCleanup(installStorageResetListener())
   })
 
   useCoreShortcuts()
@@ -225,6 +241,7 @@ export default function App() {
       registerListener(TAURI_EVENT_MENU_SHOW_ABOUT, () => setShowAboutDialog(true))
       registerListener(TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, openDevtoolsFromNativeMenu)
       registerListener(TAURI_EVENT_MENU_SHOW_PREFERENCES, () => openPreferences())
+      registerListener(TAURI_EVENT_MENU_SHOW_TROUBLESHOOTING, () => setShowTroubleshootingDialog(true))
 
       getRuntimeState()
         .then((state) => {
@@ -321,6 +338,9 @@ export default function App() {
         </Switch>
         <Show when={showAboutDialog()}>
           <AboutDialog onClose={() => setShowAboutDialog(false)} />
+        </Show>
+        <Show when={showTroubleshootingDialog()}>
+          <TroubleshootingDialog onClose={() => setShowTroubleshootingDialog(false)} />
         </Show>
         <LocalStopConfirmHost />
         <SshAuthDialogHost />

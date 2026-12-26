@@ -41,10 +41,12 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 
 vi.mock('~/components/shell/UserMenuItems', () => ({
   AppAboutMenuItem: () => <button role="menuitem">About LeapMux Desktop…</button>,
+  AppTroubleshootingMenuItem: () => <button role="menuitem">Troubleshooting…</button>,
   UserMenuItems: () => <button role="menuitem">Profile...</button>,
 }))
 vi.mock('~/components/shell/UserMenuState', () => ({
   setShowAboutDialog: vi.fn(),
+  setShowTroubleshootingDialog: vi.fn(),
 }))
 
 // Stub the native Popover API (jsdom doesn't implement it) so DropdownMenu renders.

@@ -94,7 +94,9 @@ import {
   readKvRowStrict,
   REFUSED_WRITE,
   resetKvForTests,
+  resumeKvAfterReset,
   setKvWriteFence,
+  suspendKvForReset,
   sweepKv,
   sweepTrustKv,
   updateKvTransaction,
@@ -205,6 +207,12 @@ export const KEY_BROWSER_TAB_ID = 'browser-tab-id'
 export const KEY_LAYOUT_RELOAD = 'layout-reload'
 /** A private revision link waiting for the current browser tab to sign in. */
 export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
+/**
+ * One-shot Desktop relay sequence floors saved across a troubleshooting
+ * IndexedDB reset so the reloaded webview starts strictly above the Rust shell
+ * and Go sidecar's in-memory owner fences.
+ */
+export const KEY_RELAY_SEQ_FLOORS = 'relay-seq-floors'
 
 /**
  * The address a user typed into the account email field but has not sent yet.
@@ -739,6 +747,12 @@ export const SESSION_KEY_SPECS = {
     match: 'exact',
     scope: 'device',
     ttlMs: 10 * MINUTE_MS,
+    fixedExpiration: true,
+  },
+  [KEY_RELAY_SEQ_FLOORS]: {
+    match: 'exact',
+    scope: 'device',
+    ttlMs: 5 * MINUTE_MS,
     fixedExpiration: true,
   },
   // An unsent email address, kept only long enough to survive the OAuth
@@ -2676,8 +2690,26 @@ export function flushStorageWrites(): Promise<void> {
  */
 const beforeFlushHooks = new Set<() => void>()
 let flushListenerRefCount = 0
+let storageResetInProgress = false
+
+/**
+ * Freeze queued browser-storage writes, suppress unload flushes, and close
+ * IndexedDB handles so a troubleshooting reset can delete databases cleanly.
+ */
+export async function suspendBrowserStorageForReset(opts: { includeTrust: boolean, closeTimeoutMs?: number }): Promise<void> {
+  storageResetInProgress = true
+  await suspendKvForReset(opts)
+}
+
+/** Re-enable browser-storage writes and unload flushes after an aborted reset. */
+export function resumeBrowserStorageAfterReset(): void {
+  storageResetInProgress = false
+  resumeKvAfterReset()
+}
 
 function runUnloadFlush(): void {
+  if (storageResetInProgress)
+    return
   // Run hooks in reverse registration (LIFO) order so inner/child writers
   // (such as MarkdownEditor) flush into outer stores before outer stores
   // serialize into IndexedDB, then commit once.
@@ -2787,6 +2819,7 @@ export function resetBrowserStorageForTests(): void {
     flushListenerRefCount = 0
   }
   beforeFlushHooks.clear()
+  storageResetInProgress = false
   resetKvForTests()
   preferenceReadToken = undefined
   preferenceHydration = undefined

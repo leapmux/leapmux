@@ -811,6 +811,7 @@ describe('emitters', () => {
     expect(ts).toContain('TAURI_EVENT_SIDECAR_LOG = "sidecar:log"')
     expect(ts).toContain('TAURI_EVENT_MENU_SHOW_PREFERENCES = "menu:show-preferences"')
     expect(ts).toContain('TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS = "menu:show-developer-tools"')
+    expect(ts).toContain('TAURI_EVENT_MENU_SHOW_TROUBLESHOOTING = "menu:show-troubleshooting"')
     expect(ts).toContain('TAURI_IPC_HEADER_REQUEST_ID = "request-id"')
   })
 
@@ -823,6 +824,7 @@ describe('emitters', () => {
     expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_ABOUT: &str = "menu:show-about"')
     expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_PREFERENCES: &str = "menu:show-preferences"')
     expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_DEVELOPER_TOOLS: &str = "menu:show-developer-tools"')
+    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_TROUBLESHOOTING: &str = "menu:show-troubleshooting"')
     expect(rs).not.toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_BROWSER_AUTH_RESULT')
   })
 
@@ -4193,6 +4195,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     menuShowAbout: 'm:a',
     menuShowPreferences: 'm:p',
     menuShowDeveloperTools: 'm:d',
+    menuShowTroubleshooting: 'm:t',
     tunnelsChanged: 't:c',
     localWorkerStatusChanged: 'l:w',
     appConfirmQuit: 'a:q',

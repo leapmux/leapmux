@@ -44,7 +44,17 @@
 // therefore its own id space.
 
 import type { SyncLocalKey } from './browserStorage'
-import { localStorageGet, localStorageRemove, localStorageSet } from './browserStorage'
+import {
+  KEY_CHANNEL_RELAY_SEQ,
+  KEY_RELAY_SEQ_FLOORS,
+  KEY_USER_EVENTS_RELAY_SEQ,
+  localStorageGet,
+  localStorageRemove,
+  localStorageSet,
+  sessionStorageGet,
+  sessionStorageRemove,
+  sessionStorageSet,
+} from './browserStorage'
 import { createLogger } from './logger'
 
 const log = createLogger('persistedSeq')
@@ -64,6 +74,55 @@ const TAB_MASK = (1 << TAB_BITS) - 1
 // future bump of TAB_BITS cannot silently shrink the mark headroom. Division, not
 // >>, because the operands exceed 32 bits and JS bitwise ops truncate to Int32.
 const MARK_LIMIT = Math.floor(Number.MAX_SAFE_INTEGER / (TAB_MASK + 1))
+
+function relayIdToMarkFloor(relayId: unknown): number {
+  if (typeof relayId !== 'number' || !Number.isSafeInteger(relayId) || relayId <= 0)
+    return 0
+  const floor = Math.floor(relayId / (TAB_MASK + 1))
+  return floor < MARK_LIMIT
+    ? floor
+    : 0
+}
+
+/**
+ * Persist one-shot relay sequence mark floors in `sessionStorage` so a webview
+ * reloading right after clearing IndexedDB still allocates strictly above the
+ * Desktop shell and sidecar's live owner fences.
+ */
+export function saveRelaySeqFloorsForReload(floors: { channel: number, userEvents: number }): void {
+  const map: Record<string, number> = {}
+  const channelFloor = relayIdToMarkFloor(floors.channel)
+  const userEventsFloor = relayIdToMarkFloor(floors.userEvents)
+  if (channelFloor > 0)
+    map[KEY_CHANNEL_RELAY_SEQ] = channelFloor
+  if (userEventsFloor > 0)
+    map[KEY_USER_EVENTS_RELAY_SEQ] = userEventsFloor
+  if (Object.keys(map).length === 0)
+    sessionStorageRemove(KEY_RELAY_SEQ_FLOORS)
+  else
+    sessionStorageSet(KEY_RELAY_SEQ_FLOORS, map)
+}
+
+function consumeRelaySeqFloor(key: SyncLocalKey): number {
+  const stored = sessionStorageGet<Record<string, unknown>>(KEY_RELAY_SEQ_FLOORS)
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored))
+    return 0
+  if (!Object.hasOwn(stored, key))
+    return 0
+  const raw = stored[key]
+  const remaining: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(stored)) {
+    if (k !== key)
+      remaining[k] = v
+  }
+  if (Object.keys(remaining).length === 0)
+    sessionStorageRemove(KEY_RELAY_SEQ_FLOORS)
+  else
+    sessionStorageSet(KEY_RELAY_SEQ_FLOORS, remaining)
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 && raw < MARK_LIMIT
+    ? raw
+    : 0
+}
 
 // randomLowBits returns a uniformly random integer in [0, 2^TAB_BITS), sourced
 // from the platform CSPRNG when available. window.crypto.getRandomValues is
@@ -96,6 +155,7 @@ export function createPersistedSeq(key: SyncLocalKey): () => number {
   return () => {
     if (mark === null) {
       const persisted = localStorageGet<number>(key)
+      const floor = consumeRelaySeqFloor(key)
       // The seed must be (a) a real integer, not NaN/Infinity/a non-number, and
       // (b) within the composition range so the id `mark * stride + processBits`
       // stays an exact integer under MAX_SAFE_INTEGER. Values are
@@ -116,10 +176,10 @@ export function createPersistedSeq(key: SyncLocalKey): () => number {
         && persisted >= 0
         && persisted <= MARK_LIMIT
       if (usable) {
-        mark = persisted
+        mark = Math.max(persisted, floor)
       }
       else {
-        mark = 0
+        mark = floor
         // DROP THE POISONED ROW, and do it before the write below.
         //
         // The key merges as a high-water mark. A corrupt value above the reset

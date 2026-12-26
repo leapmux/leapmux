@@ -425,6 +425,17 @@ impl RelayChannelSlot {
         recover(&self.receivers).accepted == Some(relay_id)
     }
 
+    /// Highest relay ID observed by this slot across closed, accepted, and
+    /// in-flight owners. A reloaded webview must allocate strictly above this
+    /// value after clearing its persisted sequence store.
+    pub(crate) fn high_water_mark(&self) -> u64 {
+        let receivers = recover(&self.receivers);
+        receivers
+            .closed_through
+            .max(receivers.accepted.unwrap_or(0))
+            .max(receivers.owners.keys().copied().max().unwrap_or(0))
+    }
+
     fn register(&self, relay_id: u64) -> bool {
         let mut receivers = recover(&self.receivers);
         if relay_id == 0
@@ -1495,5 +1506,26 @@ mod tests {
         assert!(slot.close_if_owner(2));
         slot.send_raw(2, "ch", vec![21]);
         assert!(!slot.has_receiver(2));
+    }
+
+    #[test]
+    fn high_water_mark_tracks_pending_accepted_and_closed_owners() {
+        let slot = RelayChannelSlot::new(RelayOverflow::ShedChannel);
+        assert_eq!(slot.high_water_mark(), 0);
+
+        assert!(slot.register(10));
+        assert_eq!(slot.high_water_mark(), 10);
+
+        assert!(slot.accept(10));
+        assert_eq!(slot.high_water_mark(), 10);
+
+        assert!(slot.register(25));
+        assert_eq!(slot.high_water_mark(), 25);
+
+        assert!(slot.close_if_owner(25));
+        assert_eq!(slot.high_water_mark(), 25);
+
+        assert!(slot.close_if_owner(10));
+        assert_eq!(slot.high_water_mark(), 25);
     }
 }

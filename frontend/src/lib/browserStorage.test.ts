@@ -539,14 +539,15 @@ describe('browserStorage', () => {
       }
     })
 
-    // The continuation must survive sign-in in the same browser tab, and the tab identity belongs to the browser tab.
-    it('uses device scope only for the two relay marks, the artifact continuation, and the browser tab identity', () => {
+    // The continuation must survive sign-in in the same browser tab, the tab identity belongs to
+    // the browser tab, and Desktop relay floors survive an IndexedDB reset reload on the origin.
+    it('uses device scope only for the two relay marks, the artifact continuation, the browser tab identity, and the relay floors', () => {
       const deviceKeys = (table: typeof LOCAL_KEY_SPECS | typeof SESSION_KEY_SPECS) => Object.entries(table)
         .filter(([, spec]) => spec.scope === 'device')
         .map(([name]) => name)
         .sort()
       expect(deviceKeys(LOCAL_KEY_SPECS)).toEqual(['channel-relay-seq', 'user-events-relay-seq'])
-      expect(deviceKeys(SESSION_KEY_SPECS)).toEqual(['artifact-continuation', 'browser-tab-id'])
+      expect(deviceKeys(SESSION_KEY_SPECS)).toEqual(['artifact-continuation', 'browser-tab-id', 'relay-seq-floors'])
     })
   })
 

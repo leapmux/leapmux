@@ -11,13 +11,19 @@ import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { isAutoAuthenticated, isDesktopApp } from '~/lib/systemInfo'
 import { checkDevtoolsAttention, devtoolsAttention } from '~/stores/devtoolsAttention'
 import { dangerMenuItem } from '~/styles/shared.css'
-import { openPreferences, setShowAboutDialog } from './UserMenuState'
+import { openPreferences, setShowAboutDialog, setShowTroubleshootingDialog } from './UserMenuState'
 
 export const AppAboutMenuItem: Component = () => (
   <button type="button" role="menuitem" onClick={() => setShowAboutDialog(true)}>
     {isDesktopApp()
       ? 'About LeapMux Desktop…'
       : 'About…'}
+  </button>
+)
+
+export const AppTroubleshootingMenuItem: Component = () => (
+  <button type="button" role="menuitem" onClick={() => setShowTroubleshootingDialog(true)}>
+    Troubleshooting…
   </button>
 )
 
@@ -61,6 +67,7 @@ export const UserMenuItems: Component = () => {
           {...optionalProp('detail', getShortcutHintsText('app.openPreferences'))}
         />
       </button>
+      <AppTroubleshootingMenuItem />
 
       {/*
         * isAutoAuthenticated, not isSoloMode. Log out ends a SESSION, and a
