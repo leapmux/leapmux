@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
+source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
 ---
 
 Localize em uma das tabelas o que você vê na tela e faça a verificação indicada ao lado. Em seguida, clique no sintoma para abrir a solução. Nenhuma verificação altera a sua instalação.
@@ -132,6 +132,7 @@ A página [Resolver problemas de login e dados](/docs/troubleshooting/auth-and-d
 | [Um aplicativo informa `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Qualquer computador em que você fez login |
 | [Seus workspaces desapareceram após uma reinicialização](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status` ou, para ver os volumes, `docker inspect <container>` | O servidor |
 | [O Hub não inicia depois que você restaura um backup](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | O servidor |
+| [O armazenamento local do navegador ou do aplicativo está corrompido](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | Abra **Menu → Troubleshooting…** e redefina o armazenamento local. | O aplicativo |
 
 ## Serviços e contêineres {#services-and-containers}
 

@@ -15,6 +15,7 @@
     "menuShowAbout": "menu:show-about",
     "menuShowPreferences": "menu:show-preferences",
     "menuShowDeveloperTools": "menu:show-developer-tools",
+    "menuShowTroubleshooting": "menu:show-troubleshooting",
     "tunnelsChanged": "tunnel:changed",
     "localWorkerStatusChanged": "local-worker:status-changed",
     "appConfirmQuit": "app:confirm-quit",

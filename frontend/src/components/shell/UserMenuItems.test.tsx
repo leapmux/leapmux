@@ -18,6 +18,7 @@ const {
   prompter,
   resolveSwitchModeConfirmation,
   setShowAboutDialog,
+  setShowTroubleshootingDialog,
   openPreferences,
   isDesktopApp,
   isAutoAuthenticated,
@@ -39,6 +40,7 @@ const {
   prompter: vi.fn<(intent: LocalStopPromptIntent, busy: LocalBusyWork) => Promise<boolean>>(),
   resolveSwitchModeConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<number | null>>(),
   setShowAboutDialog: vi.fn(),
+  setShowTroubleshootingDialog: vi.fn(),
   openPreferences: vi.fn(),
   isDesktopApp: { value: false },
   isAutoAuthenticated: { value: false },
@@ -76,6 +78,7 @@ vi.mock('@solidjs/router', () => ({
 
 vi.mock('~/components/shell/UserMenuState', () => ({
   setShowAboutDialog,
+  setShowTroubleshootingDialog,
   openPreferences,
 }))
 
@@ -136,6 +139,7 @@ beforeEach(() => {
   prompter.mockResolvedValue(true)
   setLocalStopPrompter(prompter)
   setShowAboutDialog.mockClear()
+  setShowTroubleshootingDialog.mockClear()
   openPreferences.mockClear()
   switchMode.mockReset()
   switchMode.mockResolvedValue(undefined)
@@ -172,10 +176,12 @@ describe('UserMenuItems', () => {
     expect(openPreferences).toHaveBeenCalledWith('devtools')
   })
 
-  it('always offers About and Preferences', () => {
+  it('always offers About, Preferences, and Troubleshooting', () => {
     render(() => <UserMenuItems />)
     expect(screen.getByRole('menuitem', { name: /About/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /Preferences/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Troubleshooting…' }))
+    expect(setShowTroubleshootingDialog).toHaveBeenCalledWith(true)
   })
 
   // Log out ends a SESSION, so the question is whether this connection holds

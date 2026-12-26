@@ -177,6 +177,18 @@ For the first two messages, restore the correct key file. The Hub did not change
 
 **If no copy of the key exists,** nobody can read the encrypted data in this database, and the Hub does not start with it. Move the old database away, and start the Hub with an empty one. Create the accounts again. For each Worker, stop it, delete `credentials.json` in its data directory, and [register it again](/docs/machines/outbound-worker/). The old workspaces and tabs do not come back.
 
+## Local browser or app storage is corrupted
+
+When local IndexedDB storage is corrupted, preferences on this device, drafts, or cached content can stop loading. Your Hub workspaces, running agents, and terminals stay intact.
+
+This deletes local-only data for every account in this browser or LeapMux Desktop, including unsent message drafts, draft tabs, closed-tab history, this-device preference overrides, sidebar layout, and cross-Worker usage links.
+
+1. Open the **Menu** button (☰) and choose **Troubleshooting…** (on macOS in LeapMux Desktop, you can also open **LeapMux Desktop → Troubleshooting…**).
+2. Leave **Also delete trusted Worker keys** unchecked unless trusted Worker key storage itself is damaged. Checking it erases trusted Worker keys so LeapMux trusts each Worker again on first contact.
+3. Click **Reset Local Storage**, and click again to confirm.
+
+LeapMux deletes its local IndexedDB databases and reloads the window. If another tab or window blocks the deletion, close the other LeapMux tabs and try again.
+
 ## Related
 
 - [Account and Connected Apps](/docs/preferences/account/) shows the normal way for each of these tasks.

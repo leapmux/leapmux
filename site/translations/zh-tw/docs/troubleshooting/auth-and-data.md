@@ -3,7 +3,7 @@ title: "解決登入與資料問題"
 description: "解決密碼遭拒、密碼金鑰無法使用、使用提供者登入失敗、應用程式失去存取權、工作空間消失，以及 Hub 無法啟動等問題。"
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 66f66e360c1cddb39a15c85e34ab7f1cbcb684a7
 ---
 
 如果您無法登入、應用程式失去存取權，或資料消失，請參閱本頁。部分解決方法需要由 Hub 的管理員執行。管理員可以在任何電腦上執行 `leapmux admin` 命令，操作方式請參閱[管理執行中的 Hub](/docs/self-hosting/admin-cli/)。
@@ -177,6 +177,18 @@ Hub 的記錄檔會顯示原因：
 3. 啟動 Hub。
 
 **如果金鑰沒有任何副本，**\ 任何人都無法讀取此資料庫中的加密資料，而且 Hub 無法以此資料庫啟動。請將舊的資料庫移至其他位置，並以空的資料庫啟動 Hub。接著重新建立帳號。對於每個 Worker，請停止該 Worker、刪除其資料目錄中的 `credentials.json`，然後[重新註冊](/docs/machines/outbound-worker/)。舊的工作空間與分頁不會恢復。
+
+## 瀏覽器或應用程式的本機儲存空間已損毀 {#local-browser-or-app-storage-is-corrupted}
+
+當本機 IndexedDB 儲存空間損毀時，這部裝置上的偏好設定、草稿或快取內容可能無法載入。Hub 上的工作空間、執行中的代理程式與終端機不受影響。
+
+此操作會刪除這個瀏覽器或 LeapMux Desktop 中所有帳號的僅限本機資料，包括尚未傳送的訊息草稿、草稿分頁、已關閉分頁記錄、這部裝置的偏好設定覆寫項目、側邊欄版面配置，以及跨 Worker 的用量連結。
+
+1. 按一下 **Menu** 按鈕（☰）並選取 **Troubleshooting…**（在 macOS 上的 LeapMux Desktop 中，也可以開啟 **LeapMux Desktop → Troubleshooting…**）。
+2. 除非受信任的 Worker 金鑰儲存空間本身已損毀，否則請保持 **Also delete trusted Worker keys** 為未勾選狀態。勾選後會清除受信任的 Worker 金鑰，LeapMux 會在首次連線時重新信任每個 Worker。
+3. 按一下 **Reset Local Storage**，然後再按一下以確認。
+
+LeapMux 會刪除本機 IndexedDB 資料庫並重新載入視窗。如果其他分頁或視窗阻擋刪除作業，請關閉其他 LeapMux 分頁後再試一次。
 
 ## 相關頁面 {#related}
 

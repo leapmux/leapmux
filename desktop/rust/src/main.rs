@@ -260,6 +260,8 @@ const SHOW_PREFERENCES_MENU_ID: &str = "show-preferences";
 #[cfg(target_os = "macos")]
 const SHOW_DEVELOPER_TOOLS_MENU_ID: &str = "show-developer-tools";
 #[cfg(target_os = "macos")]
+const SHOW_TROUBLESHOOTING_MENU_ID: &str = "show-troubleshooting";
+#[cfg(target_os = "macos")]
 const QUIT_APP_MENU_ID: &str = "quit-app";
 #[cfg(target_os = "macos")]
 const OPEN_WEB_INSPECTOR_MENU_ID: &str = "open-web-inspector";
@@ -1868,6 +1870,21 @@ async fn open_notice_window(window: WebviewWindow) -> Result<(), String> {
 // --- Relay frame delivery ---
 // The per-owner acknowledged delivery queue lives in `relay_queue`.
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RelaySeqFloors {
+    channel: u64,
+    user_events: u64,
+}
+
+#[tauri::command]
+fn get_relay_seq_floors(slots: State<'_, RelaySlots>) -> RelaySeqFloors {
+    RelaySeqFloors {
+        channel: slots.channel.high_water_mark(),
+        user_events: slots.user_events.high_water_mark(),
+    }
+}
+
 // The sidecar uses relay_id to ignore a close after a newer open takes
 // ownership. See the comment on OpenChannelRelayRequest.
 #[tauri::command]
@@ -3155,6 +3172,14 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
 
+    let show_troubleshooting = MenuItem::with_id(
+        app,
+        SHOW_TROUBLESHOOTING_MENU_ID,
+        "Troubleshooting…",
+        true,
+        None::<&str>,
+    )?;
+
     let open_web_inspector = MenuItem::with_id(
         app,
         OPEN_WEB_INSPECTOR_MENU_ID,
@@ -3180,6 +3205,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &show_about,
             &show_preferences,
             &show_developer_tools,
+            &show_troubleshooting,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -3308,6 +3334,8 @@ fn main() {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS, ());
             } else if event.id() == SHOW_PREFERENCES_MENU_ID {
                 let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_PREFERENCES, ());
+            } else if event.id() == SHOW_TROUBLESHOOTING_MENU_ID {
+                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_TROUBLESHOOTING, ());
             } else if event.id() == QUIT_APP_MENU_ID {
                 request_app_exit(app);
             } else if event.id() == OPEN_WEB_INSPECTOR_MENU_ID {
@@ -3574,6 +3602,7 @@ fn main() {
             open_userevents_relay,
             read_userevents_relay,
             close_userevents_relay,
+            get_relay_seq_floors,
             create_tunnel,
             delete_tunnel,
             reset_tunnels,

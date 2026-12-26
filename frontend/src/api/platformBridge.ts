@@ -231,6 +231,12 @@ export interface DesktopRuntimeState {
   capabilities: PlatformCapabilities
 }
 
+/** Current relay ID high-water marks held by the Desktop Rust shell. */
+export interface RelaySeqFloors {
+  channel: number
+  userEvents: number
+}
+
 /** The ceremony that the system browser runs for the desktop's session. */
 export type BrowserAuthKind = 'sign-in' | 'step-up'
 
@@ -2359,6 +2365,22 @@ export const platformBridge = {
   /** Opens the folder of the log files in the file manager. */
   async openDesktopLogFolder(): Promise<void> {
     await tauriInvoke('open_desktop_log_folder')
+  },
+  /** Highest relay IDs currently held by the Desktop shell's relay fences, or null outside Desktop. */
+  async getRelaySeqFloors(): Promise<RelaySeqFloors | null> {
+    if (!isTauriApp())
+      return null
+    const raw = await tauriInvoke<unknown>('get_relay_seq_floors')
+    const record = asRecord(raw)
+    if (!record)
+      return null
+    const channel = typeof record.channel === 'number' && Number.isSafeInteger(record.channel) && record.channel >= 0
+      ? record.channel
+      : 0
+    const userEvents = typeof record.userEvents === 'number' && Number.isSafeInteger(record.userEvents) && record.userEvents >= 0
+      ? record.userEvents
+      : 0
+    return { channel, userEvents }
   },
   async openFullDiskAccessSettings(): Promise<void> {
     await tauriInvoke('open_full_disk_access_settings')

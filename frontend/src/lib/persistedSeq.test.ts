@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { flushStorageWrites, KEY_CHANNEL_RELAY_SEQ, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from './browserStorage'
 import { readKvRow } from './browserStorageDb'
-import { createPersistedSeq } from './persistedSeq'
+import { createPersistedSeq, saveRelaySeqFloorsForReload } from './persistedSeq'
 
 // The seeding/clock-regression behavior is pinned through both consumers
 // (relayClaim.test.ts and useUserEvents.test.ts drive it via vi.resetModules);
@@ -338,5 +338,59 @@ describe('createPersistedSeq', () => {
     finally {
       dateSpy.mockRestore()
     }
+  })
+
+  describe('saveRelaySeqFloorsForReload', () => {
+    it('seeds each relay sequence strictly above the saved Desktop floor and consumes it once', () => {
+      installCryptoMock()
+      // Simulate a Desktop shell whose channel relay fence is at 5 * 4096 + 4095
+      // and user-events relay fence is at 12 * 4096 + 3.
+      const channelFloorId = 5 * 4096 + 4095
+      const userEventsFloorId = 12 * 4096 + 3
+      saveRelaySeqFloorsForReload({ channel: channelFloorId, userEvents: userEventsFloorId })
+
+      const channelNext = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+      const userEventsNext = createPersistedSeq(KEY_USER_EVENTS_RELAY_SEQ)
+
+      const firstChannel = channelNext()
+      const firstUserEvents = userEventsNext()
+      expect(firstChannel).toBeGreaterThan(channelFloorId)
+      expect(firstUserEvents).toBeGreaterThan(userEventsFloorId)
+
+      // The floor was consumed once; clearing local storage leaves no stale floor.
+      resetBrowserStorageForTests()
+      setStorageAccountForTests(TEST_USER_ID)
+      const freshChannel = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+      expect(freshChannel()).toBeLessThan(channelFloorId)
+    })
+
+    it('keeps a higher persisted mark when it already exceeds the saved floor', () => {
+      installCryptoMock()
+      localStorageSet(KEY_CHANNEL_RELAY_SEQ, 50)
+      saveRelaySeqFloorsForReload({ channel: 3 * 4096 + 100, userEvents: 0 })
+
+      const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+      expect(next()).toBeGreaterThanOrEqual(51 * 4096)
+    })
+
+    it('ignores zero, negative, and out-of-range floors', () => {
+      installCryptoMock()
+      saveRelaySeqFloorsForReload({ channel: -1, userEvents: Number.MAX_SAFE_INTEGER })
+
+      const channelNext = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+      const userEventsNext = createPersistedSeq(KEY_USER_EVENTS_RELAY_SEQ)
+      expect(channelNext()).toBeLessThan(2 * 4096)
+      expect(userEventsNext()).toBeLessThan(2 * 4096)
+    })
+
+    it('falls back to the saved Desktop floor when the persisted mark is corrupt', () => {
+      installCryptoMock()
+      localStorageSet(KEY_CHANNEL_RELAY_SEQ, Number.NaN)
+      const floorId = 7 * 4096 + 10
+      saveRelaySeqFloorsForReload({ channel: floorId, userEvents: 0 })
+
+      const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+      expect(next()).toBeGreaterThan(floorId)
+    })
   })
 })

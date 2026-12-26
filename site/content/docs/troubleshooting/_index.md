@@ -131,6 +131,7 @@ When you added the machine over SSH, run `leapmux ssh list` on a signed-in compu
 | [An app reports `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Any signed-in computer |
 | [Your workspaces are gone after a restart](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`, or `docker inspect <container>` for the volumes | The server |
 | [The Hub does not start after you restored a backup](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | The server |
+| [Local browser or app storage is corrupted](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | Open **Menu → Troubleshooting…** and reset local storage. | The app |
 
 ## Services and containers
 

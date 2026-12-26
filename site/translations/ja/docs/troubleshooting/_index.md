@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
+source_blob: 4a317fad0aa19db18c8896a0ec578f22e352d60f
 ---
 
 表の中から該当する症状を探し、その横に書かれた確認を行ってください。次に、症状のリンクをクリックして対処方法を開いてください。どの確認を行っても、構成が変わることはありません。
@@ -132,6 +132,7 @@ SSHで追加したマシンの場合は、2番目と3番目の確認の代わり
 | [アプリで`invalid_grant`が表示される](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | サインイン済みの任意のコンピューター |
 | [再起動後にワークスペースがなくなった](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`、またはボリュームを確認する場合は`docker inspect <container>` | サーバー |
 | [バックアップを復元した後、Hubが起動しない](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | サーバー |
+| [ブラウザーまたはアプリのローカルストレージが破損している](/docs/troubleshooting/auth-and-data/#local-browser-or-app-storage-is-corrupted) | **Menu → Troubleshooting…**\ を開き、ローカルストレージをリセットしてください。 | アプリ |
 
 ## サービスとコンテナー {#services-and-containers}
 

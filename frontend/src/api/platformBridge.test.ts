@@ -4378,3 +4378,48 @@ describe('platformBridge showNotification', () => {
     }
   })
 })
+
+describe('platformBridge getRelaySeqFloors', () => {
+  afterEach(() => {
+    clearMocks()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('returns null outside the Tauri app', async () => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    await expect(platformBridge.getRelaySeqFloors()).resolves.toBeNull()
+  })
+
+  it('returns validated non-negative floors from get_relay_seq_floors in Tauri', async () => {
+    mockWindows('main')
+    mockIPC((cmd) => {
+      if (cmd === 'get_relay_seq_floors')
+        return { channel: 40960, userEvents: 12288 }
+      return null
+    })
+    await expect(platformBridge.getRelaySeqFloors()).resolves.toEqual({
+      channel: 40960,
+      userEvents: 12288,
+    })
+  })
+
+  it('normalizes invalid floor fields to 0 and returns null for non-object payloads', async () => {
+    mockWindows('main')
+    mockIPC((cmd) => {
+      if (cmd === 'get_relay_seq_floors')
+        return { channel: -5, userEvents: 'bad' }
+      return null
+    })
+    await expect(platformBridge.getRelaySeqFloors()).resolves.toEqual({
+      channel: 0,
+      userEvents: 0,
+    })
+
+    mockIPC((cmd) => {
+      if (cmd === 'get_relay_seq_floors')
+        return 'unexpected'
+      return null
+    })
+    await expect(platformBridge.getRelaySeqFloors()).resolves.toBeNull()
+  })
+})

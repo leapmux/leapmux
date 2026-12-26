@@ -4,8 +4,10 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createIdbConnection,
+  deleteIdbDatabase,
   IDB_NATIVE_SCHEMA_VERSION,
   isIndexedDbAvailable,
+  listLeapMuxDatabases,
   selectSweepVictims,
   stopWalk,
 } from './idb'
@@ -806,5 +808,186 @@ describe('isIndexedDbAvailable', () => {
     // available: this answer reads `indexedDB` alone.
     vi.stubGlobal('indexedDB', undefined)
     expect(isIndexedDbAvailable()).toBe(false)
+  })
+})
+
+describe('createIdbConnection close', () => {
+  it('closes an open connection so deleteDatabase succeeds immediately', async () => {
+    const conn = connect('close-open')
+    const db = await conn.open()
+    expect(db.isOpen()).toBe(true)
+
+    await conn.close()
+    expect(db.isOpen()).toBe(false)
+    expect(conn.peek()).toBeNull()
+
+    const result = await deleteIdbDatabase('close-open', { blockedGraceMs: 20 })
+    expect(result).toEqual({ name: 'close-open', outcome: 'deleted' })
+  })
+
+  it('resolves immediately when the connection was never opened and supports timeoutMs 0', async () => {
+    const conn = connect('close-never-opened')
+    await expect(conn.close()).resolves.toBeUndefined()
+    await expect(conn.close(0)).resolves.toBeUndefined()
+  })
+
+  it('awaits an in-flight open and closes its handle when close(0) runs', async () => {
+    const conn = connect('close-in-flight')
+    const opening = conn.open()
+    await conn.close(0)
+    const db = await opening
+    expect(db.isOpen()).toBe(false)
+    expect(conn.peek()).toBeNull()
+  })
+
+  it('bounds waiting when an open hangs silently', async () => {
+    const hanging = {
+      open: () => Object.assign(new EventTarget(), {
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+        onupgradeneeded: null,
+      }) as unknown as IDBOpenDBRequest,
+      deleteDatabase: () => Object.assign(new EventTarget(), {
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      }) as unknown as IDBOpenDBRequest,
+    }
+    vi.stubGlobal('indexedDB', hanging)
+
+    const conn = createIdbConnection('close-hanging', STORES, { openTimeoutMs: 5_000 })
+    const opening = conn.open()
+    await conn.close(20)
+    expect(conn.peek()).toBeNull()
+    void opening.catch(() => {})
+  })
+})
+
+describe('listLeapMuxDatabases', () => {
+  it('returns only leapmux-prefixed database names sorted', async () => {
+    const connA = connect('leapmux-kv')
+    const connB = connect('leapmux-extra')
+    const connOther = connect('unrelated-app')
+    await Promise.all([connA.open(), connB.open(), connOther.open()])
+    await Promise.all([connA.close(), connB.close(), connOther.close()])
+
+    expect(await listLeapMuxDatabases()).toEqual(['leapmux-extra', 'leapmux-kv'])
+  })
+
+  it('returns an empty list when indexedDB.databases is absent or hangs', async () => {
+    vi.stubGlobal('indexedDB', undefined)
+    expect(await listLeapMuxDatabases()).toEqual([])
+
+    vi.stubGlobal('indexedDB', {
+      databases: () => new Promise<IDBDatabaseInfo[]>(() => {}),
+    })
+    expect(await listLeapMuxDatabases(15)).toEqual([])
+
+    vi.stubGlobal('indexedDB', {
+      databases: () => Promise.reject(new Error('permission denied')),
+    })
+    expect(await listLeapMuxDatabases()).toEqual([])
+  })
+})
+
+describe('deleteIdbDatabase', () => {
+  it('reports deleted when a database is removed or does not exist', async () => {
+    const conn = connect('delete-me')
+    await putRow(conn, 'k1', 1)
+    await conn.close()
+
+    expect(await deleteIdbDatabase('delete-me')).toEqual({ name: 'delete-me', outcome: 'deleted' })
+    expect(await deleteIdbDatabase('never-existed')).toEqual({ name: 'never-existed', outcome: 'deleted' })
+
+    vi.stubGlobal('indexedDB', undefined)
+    expect(await deleteIdbDatabase('no-idb')).toEqual({ name: 'no-idb', outcome: 'deleted' })
+  })
+
+  it('waits out a transient blocked event and reports deleted when onsuccess arrives', async () => {
+    const req = Object.assign(new EventTarget(), {
+      onsuccess: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onblocked: null as (() => void) | null,
+      error: null as DOMException | null,
+    })
+    vi.stubGlobal('indexedDB', {
+      deleteDatabase: () => {
+        queueMicrotask(() => {
+          req.onblocked?.()
+          setTimeout(() => req.onsuccess?.(), 10)
+        })
+        return req as unknown as IDBOpenDBRequest
+      },
+    })
+
+    const result = await deleteIdbDatabase('transient-block', { blockedGraceMs: 200, timeoutMs: 1_000 })
+    expect(result).toEqual({ name: 'transient-block', outcome: 'deleted' })
+  })
+
+  it('reports blocked when onblocked does not resolve within the grace period', async () => {
+    const req = Object.assign(new EventTarget(), {
+      onsuccess: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onblocked: null as (() => void) | null,
+      error: null as DOMException | null,
+    })
+    vi.stubGlobal('indexedDB', {
+      deleteDatabase: () => {
+        queueMicrotask(() => req.onblocked?.())
+        return req as unknown as IDBOpenDBRequest
+      },
+    })
+
+    const result = await deleteIdbDatabase('stuck-block', { blockedGraceMs: 15, timeoutMs: 1_000 })
+    expect(result).toEqual({ name: 'stuck-block', outcome: 'blocked' })
+
+    const immediate = await deleteIdbDatabase('stuck-block-zero', { blockedGraceMs: 0, timeoutMs: 1_000 })
+    expect(immediate).toEqual({ name: 'stuck-block-zero', outcome: 'blocked' })
+  })
+
+  it('reports timed-out when deleteDatabase never fires any event', async () => {
+    vi.stubGlobal('indexedDB', {
+      deleteDatabase: () => Object.assign(new EventTarget(), {
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      }) as unknown as IDBOpenDBRequest,
+    })
+
+    const result = await deleteIdbDatabase('silent-hang', { timeoutMs: 15, blockedGraceMs: 10 })
+    expect(result).toEqual({ name: 'silent-hang', outcome: 'timed-out' })
+  })
+
+  it('reports error when deleteDatabase fires onerror or throws', async () => {
+    const req = Object.assign(new EventTarget(), {
+      onsuccess: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onblocked: null as (() => void) | null,
+      error: new DOMException('disk I/O failure', 'UnknownError'),
+    })
+    vi.stubGlobal('indexedDB', {
+      deleteDatabase: () => {
+        queueMicrotask(() => req.onerror?.())
+        return req as unknown as IDBOpenDBRequest
+      },
+    })
+
+    expect(await deleteIdbDatabase('disk-err')).toEqual({
+      name: 'disk-err',
+      outcome: 'error',
+      error: 'disk I/O failure',
+    })
+
+    vi.stubGlobal('indexedDB', {
+      deleteDatabase: () => {
+        throw new Error('security denied')
+      },
+    })
+    expect(await deleteIdbDatabase('throw-err')).toEqual({
+      name: 'throw-err',
+      outcome: 'error',
+      error: 'security denied',
+    })
   })
 })
