@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -330,6 +331,9 @@ func (svc *Service) verifyPreparedPushTransport(ctx context.Context, path string
 	probe.Env = append(probe.Env, credentials...)
 	out, _, err := gitutil.CaptureReviewed(probe)
 	if err != nil {
+		// The caller sees only a general reason. Log the errors, but never the
+		// output of Git, because it can hold credentials.
+		slog.WarnContext(ctx, "reviewed push verification failed", "credential_error", credentialErr, "error", err)
 		if credentialErr != nil {
 			return nil, false, errors.New("the Worker could not authenticate to the reviewed HTTPS destination")
 		}
@@ -416,7 +420,7 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 	lookup.Stdin = strings.NewReader(fmt.Sprintf("protocol=https\nhost=%s\npath=%s\n\n", remote.Host, strings.TrimPrefix(remote.Path, "/")))
 	credentials, _, err := gitutil.CaptureReviewed(lookup)
 	if err != nil {
-		return nil, errors.New("the local credential helper could not provide HTTPS credentials")
+		return nil, fmt.Errorf("the local credential helper could not provide HTTPS credentials: %w", err)
 	}
 	username, password, err := parseReviewedCredentialOutput(credentials)
 	if err != nil {
@@ -425,7 +429,7 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 	// Only the isolated Git process and its AskPass program receive these values.
 	askpass, err := writeReviewedAskPassProgram(path)
 	if err != nil {
-		return nil, errors.New("the Worker could not prepare the private AskPass program")
+		return nil, fmt.Errorf("the Worker could not prepare the private AskPass program: %w", err)
 	}
 	return []string{"GIT_ASKPASS=" + askpass, "LEAPMUX_REVIEWED_GIT_USER=" + username, "LEAPMUX_REVIEWED_GIT_PASSWORD=" + password}, nil
 }
