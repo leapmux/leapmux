@@ -41,7 +41,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/fxamacker/cbor/v2 v2.10.0](#githubcomfxamackercborv2-v2100)
 - [github.com/gitpod-io/xterm-go v0.0.0-20260907130418-dae5128cb6b3](#githubcomgitpod-ioxterm-go-v000-20260907130418-dae5128cb6b3)
 - [github.com/go-jose/go-jose/v4 v4.1.9](#githubcomgo-josego-josev4-v419)
-- [github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875](#githubcomgo-json-experimentjson-v000-20260213210345-44df1a37e875)
+- [github.com/go-json-experiment/json v1.27.2](#githubcomgo-json-experimentjson-v1272)
 - [github.com/go-logr/logr v1.4.4](#githubcomgo-logrlogr-v144)
 - [github.com/go-logr/stdr v1.2.2](#githubcomgo-logrstdr-v122)
 - [github.com/go-ole/go-ole v1.3.0](#githubcomgo-olego-ole-v130)
@@ -100,7 +100,6 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/spf13/cobra v1.10.2](#githubcomspf13cobra-v1102)
 - [github.com/spf13/pflag v1.1.0](#githubcomspf13pflag-v110)
 - [github.com/stretchr/testify v1.12.1](#githubcomstretchrtestify-v1121)
-- [github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3](#githubcomtats-ugoldmark-cjk-friendlyv2-v203)
 - [github.com/testcontainers/testcontainers-go v0.45.0](#githubcomtestcontainerstestcontainers-go-v0450)
 - [github.com/things-go/go-socks5 v0.1.4](#githubcomthings-gogo-socks5-v014)
 - [github.com/tinylib/msgp v1.6.5](#githubcomtinylibmsgp-v165)
@@ -108,7 +107,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/tklauser/numcpus v0.12.0](#githubcomtklausernumcpus-v0120)
 - [github.com/u-root/u-root v0.16.0](#githubcomu-rootu-root-v0160)
 - [github.com/x448/float16 v0.8.4](#githubcomx448float16-v084)
-- [github.com/yuin/goldmark v1.8.8](#githubcomyuingoldmark-v188)
+- [github.com/yuin/goldmark/v2 v2.2.0](#githubcomyuingoldmarkv2-v220)
 - [github.com/yusufpapurcu/wmi v1.2.4](#githubcomyusufpapurcuwmi-v124)
 - [go.opentelemetry.io/auto/sdk v1.2.1](#goopentelemetryioautosdk-v121)
 - [go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0](#goopentelemetryiocontribinstrumentationnethttpotelhttp-v0720)
@@ -709,6 +708,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [Dimidium (terminal palette) (Zlib)](#dimidium-terminal-palette-zlib)
 - [Everforest (theme palette) (MIT)](#everforest-theme-palette-mit)
 - [genai-prices (MIT)](#genai-prices-mit)
+- [goldmark-cjk-friendly 2.0.3 (MIT)](#goldmark-cjk-friendly-203-mit)
 - [gruvbox (theme palette) (MIT)](#gruvbox-theme-palette-mit)
 - [Hack 3.3.0 (MIT AND Bitstream-Vera)](#hack-330-mit-and-bitstream-vera)
 - [Inter 4.1 (OFL-1.1)](#inter-41-ofl-11)
@@ -3543,7 +3543,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875
+### github.com/go-json-experiment/json v1.27.2
 
 ```
 Copyright (c) 2020 The Go Authors. All rights reserved.
@@ -8754,38 +8754,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
-
-```
-MIT License
-
-Copyright (c) 2025 Tatsunori Uchino
-
-This project reuses the source code of goldmark, which is released under the same license:
-
-MIT License
-
-Copyright (c) 2019 Yusuke Inuzuka
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### github.com/testcontainers/testcontainers-go v0.45.0
 
 ```
@@ -9150,7 +9118,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/yuin/goldmark v1.8.8
+### github.com/yuin/goldmark/v2 v2.2.0
 
 ```
 MIT License
@@ -95727,6 +95695,42 @@ The `generate-model-catalog` task merges the MIT-licensed model data of genai-pr
 The MIT License (MIT)
 
 Copyright (c) Pydantic Services Inc. 2025 to present
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### goldmark-cjk-friendly 2.0.3 (MIT)
+
+Source: <https://github.com/tats-u/goldmark-cjk-friendly>
+
+The delimiter rules and the character ranges in `backend/internal/cli/control/cmd/markdown_cjk_delimiter.go` are adapted from this library.
+
+```
+MIT License
+
+Copyright (c) 2025 Tatsunori Uchino
+
+This project reuses the source code of goldmark, which is released under the same license:
+
+MIT License
+
+Copyright (c) 2019 Yusuke Inuzuka
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

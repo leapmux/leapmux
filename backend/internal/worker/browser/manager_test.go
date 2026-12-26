@@ -1151,7 +1151,10 @@ func TestManagerResetsProgressAfterLocateFailure(t *testing.T) {
 	pin.SHA256 = strings.Repeat("0", 64)
 	m := NewManager(ManagerConfig{
 		Locate: LocateConfig{
-			DataDir:       t.TempDir(),
+			DataDir: t.TempDir(),
+			// Without its own cache, Locate finds a Chrome of this version that
+			// the account already installed, and does not fail.
+			CacheDir:      t.TempDir(),
 			AllowDownload: true,
 			HTTPClient:    server.Client(),
 			pin:           pin,
