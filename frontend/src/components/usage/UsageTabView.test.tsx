@@ -3,6 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
   GetUsageConfigResponseSchema,
@@ -71,7 +72,8 @@ useTestStorage()
 
 const FIXED_NOW = new Date('2026-12-21T12:00:00.000Z')
 
-beforeAll(() => {
+beforeAll(async () => {
+  await preloadChartRuntimeForTest()
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
       this.setAttribute('open', '')
