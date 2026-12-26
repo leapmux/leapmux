@@ -1,11 +1,12 @@
 import type { JSX } from 'solid-js'
 import type { ChartResult } from '../model/chartResult'
+import type { RenderReadiness } from '../renderReadiness'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { claimChartEntrance } from '~/components/charts/chartAnimationPolicy'
 import { useChartRuntime } from '~/components/charts/chartRuntime'
 import { chartStagePlaceholder } from '~/components/charts/chartSurface.css'
-import { chartSeriesColor } from '~/styles/chartPalette'
-import { chartHasData, chartSeriesId, chartSeriesName, seriesValues } from '../model/chartResult'
+import { chartHasData, chartSeriesId, chartSeriesName } from '../model/chartResult'
+import { useRenderReadiness } from '../renderReadiness'
 import {
   chartBody,
   chartDescription,
@@ -18,12 +19,14 @@ import {
   chartTable,
 } from './chartResult.css'
 import {
+  chartCanPlotSvg,
+  chartLegendEntries,
   chartPointBlock,
   chartPointRows,
+  chartPolarMultiSeriesNotice,
   chartTruncationNotice,
   chartValueBlock,
   chartValueColumns,
-  SLICE_CHART_SHAPES,
 } from './chartTableData'
 
 export function chartCopyableText(source: ChartResult): string {
@@ -38,74 +41,26 @@ export function chartCopyableText(source: ChartResult): string {
     .join('\n\n')
 }
 
-/**
- * Legend for slice-colored charts (`pie`, `doughnut`, `polarArea`).
- *
- * Each positive wedge takes its color by slice index and displays its matching
- * category label (or `#N` when `source.labels` omits an entry).
- */
-function SliceLegend(props: { source: ChartResult }): JSX.Element {
-  const values = () => {
-    const first = props.source.series[0]
-    return first
-      ? seriesValues(first)
-      : []
-  }
-  const hasPositiveSlice = () => values().some(value => value > 0)
-  return (
-    <Show when={hasPositiveSlice()}>
-      <div class={chartLegend}>
-        <For each={values()}>
-          {(value, index) => (
-            // A zero or negative value draws no wedge, so it earns no swatch.
-            <Show when={value > 0}>
-              {(() => {
-                const label = () => props.source.labels[index()] ?? `#${index() + 1}`
-                return (
-                  <span
-                    class={chartLegendEntry}
-                    data-artifact-element={label()}
-                    data-artifact-element-id={`slice-${index() + 1}`}
-                  >
-                    <span
-                      class={chartLegendSwatch}
-                      style={{
-                        'background-color': chartSeriesColor(index()),
-                      }}
-                    />
-                    {label()}
-                  </span>
-                )
-              })()}
-            </Show>
-          )}
-        </For>
-      </div>
-    </Show>
-  )
-}
-
 function ChartLegend(props: { source: ChartResult }): JSX.Element {
+  const entries = createMemo(() => chartLegendEntries(props.source))
   return (
-    <Show when={props.source.series.length > 1 || props.source.series.some(series => series.label)}>
+    <Show when={entries().length > 0}>
       <div class={chartLegend}>
-        <For each={props.source.series}>
-          {(series, index) => (
-            <Show when={series.label}>
+        <For each={entries()}>
+          {entry => (
+            <span
+              class={chartLegendEntry}
+              data-artifact-element={entry.label}
+              data-artifact-element-id={entry.id}
+            >
               <span
-                class={chartLegendEntry}
-                data-artifact-element={series.label}
-                data-artifact-element-id={chartSeriesId(series, index())}
-              >
-                <span
-                  class={chartLegendSwatch}
-                  style={{
-                    'background-color': chartSeriesColor(index()),
-                  }}
-                />
-                {series.label}
-              </span>
-            </Show>
+                class={chartLegendSwatch}
+                style={{
+                  'background-color': entry.color,
+                }}
+              />
+              {entry.label}
+            </span>
           )}
         </For>
       </div>
@@ -178,72 +133,75 @@ function ChartDataTables(props: { source: ChartResult }): JSX.Element {
 function ChartResultStage(props: {
   source: ChartResult
   animationKey?: string | undefined
-  premeasureMode?: boolean | undefined
   visible?: boolean | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
-  const { runtime, failed } = useChartRuntime()
-  const [activated, setActivated] = createSignal(false)
-  const [animateInitial, setAnimateInitial] = createSignal(false)
+  const { runtime, failed, retry } = useChartRuntime()
+  // Single latch: `undefined` before first visible activation with loaded runtime,
+  // then `true` or `false` locking in whether mount entrance motion should run.
+  const [entranceAnimate, setEntranceAnimate] = createSignal<boolean | undefined>(undefined)
+
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => runtime() === undefined && !failed())
 
   // Latch once on first visible appearance after the lazy chunk resolves so
-  // off-screen overscan rows, inactive tabs, hidden premeasurement, and rows
-  // scrolled away during load never consume `animationKey`, and once mounted
-  // the chart stays mounted across `visible: true -> false -> true` transitions.
+  // off-screen overscan rows, inactive tabs, and rows scrolled away during load
+  // never consume `animationKey`, and once mounted the chart stays mounted
+  // across `visible: true -> false -> true` transitions.
   createEffect(() => {
-    if (activated())
+    if (entranceAnimate() !== undefined)
       return
-    if (runtime() !== undefined && props.visible !== false && !props.premeasureMode) {
-      setAnimateInitial(claimChartEntrance(props.animationKey, { premeasureMode: false }))
-      setActivated(true)
-    }
+    if (runtime() !== undefined && props.visible !== false)
+      setEntranceAnimate(claimChartEntrance(props.animationKey))
   })
 
-  const definition = createMemo(() => {
-    const rt = runtime()
-    if (!rt)
-      return undefined
-    return rt.buildChartResultDefinition(props.source, {
-      interactive: true,
-      tooltip: rt.createWarmPrecisionTooltipOptions(),
-    })
-  })
+  const polarNotice = () => chartPolarMultiSeriesNotice(props.source)
 
   return (
     <Show
       when={!failed()}
       fallback={(
         <>
-          <div class={chartNotice.plain}>Could not load the chart renderer. Showing the chart data instead.</div>
+          <div class={chartNotice.plain} role="status">
+            <span>Could not load the chart renderer. Showing the chart data instead.</span>
+            {' '}
+            <button type="button" class="outline small" onClick={retry}>
+              Retry
+            </button>
+          </div>
           <ChartDataTables source={props.source} />
         </>
       )}
     >
+      <Show when={polarNotice()}>
+        {notice => <div class={chartNotice.plain}>{notice()}</div>}
+      </Show>
       <div class={chartStage}>
         <Show
-          when={activated() && !props.premeasureMode && runtime()}
+          when={entranceAnimate() !== undefined && runtime()}
           fallback={<div class={chartStagePlaceholder} aria-hidden="true" />}
         >
           {(rt) => {
             const Surface = rt().ChartSurface
+            const definition = createMemo(() => {
+              const mod = rt()
+              return mod.buildChartResultDefinition(props.source, {
+                interactive: true,
+                tooltip: mod.createWarmPrecisionTooltipOptions(),
+              })
+            })
             return (
-              <Show when={definition()}>
-                {def => (
-                  <Surface
-                    definition={def()}
-                    height="100%"
-                    ariaLabel={props.source.title || 'Chart'}
-                    animate={true}
-                    animateInitial={animateInitial()}
-                  />
-                )}
-              </Show>
+              <Surface
+                definition={definition()}
+                height="100%"
+                ariaLabel={props.source.title || 'Chart'}
+                animate={true}
+                animateInitial={entranceAnimate() ?? false}
+              />
             )
           }}
         </Show>
       </div>
-      <Show when={SLICE_CHART_SHAPES.has(props.source.shape)} fallback={<ChartLegend source={props.source} />}>
-        <SliceLegend source={props.source} />
-      </Show>
+      <ChartLegend source={props.source} />
     </Show>
   )
 }
@@ -260,7 +218,10 @@ export function ChartResultBody(props: {
   animationKey?: string | undefined
   premeasureMode?: boolean | undefined
   visible?: boolean | undefined
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
+  const showTablesOnly = () => Boolean(props.dataOnly) || !chartCanPlotSvg(props.source)
+
   return (
     <div class={chartBody}>
       <Show when={props.source.title !== props.sectionTitle && props.source.title}>
@@ -283,13 +244,25 @@ export function ChartResultBody(props: {
           when={chartHasData(props.source)}
           fallback={<div class={chartNotice.plain}>The chart carries no data.</div>}
         >
-          <Show when={!props.dataOnly} fallback={<ChartDataTables source={props.source} />}>
-            <ChartResultStage
-              source={props.source}
-              animationKey={props.animationKey}
-              premeasureMode={props.premeasureMode}
-              visible={props.visible}
-            />
+          <Show when={!showTablesOnly()} fallback={<ChartDataTables source={props.source} />}>
+            <Show
+              when={!props.premeasureMode}
+              fallback={(
+                <>
+                  <div class={chartStage}>
+                    <div class={chartStagePlaceholder} aria-hidden="true" />
+                  </div>
+                  <ChartLegend source={props.source} />
+                </>
+              )}
+            >
+              <ChartResultStage
+                source={props.source}
+                animationKey={props.animationKey}
+                visible={props.visible}
+                readiness={props.readiness}
+              />
+            </Show>
           </Show>
         </Show>
       </Show>

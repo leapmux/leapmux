@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { style, styleVariants } from '@vanilla-extract/css'
 import { floatingCardSurface } from '~/styles/popover.css'
 import { controlReset, overlineProperties } from '~/styles/shared.css'
 
@@ -675,9 +675,11 @@ export const chartStage = style({
   marginTop: 'var(--space-2)',
 })
 
+export const USAGE_CHART_HEIGHT_PX = 220
+
 export const usageChartHost = style({
   width: '100%',
-  height: '220px',
+  height: `${USAGE_CHART_HEIGHT_PX}px`,
 })
 
 export const usageChartError = style({
@@ -685,7 +687,7 @@ export const usageChartError = style({
   alignItems: 'center',
   justifyContent: 'center',
   gap: 'var(--space-2)',
-  height: '220px',
+  height: `${USAGE_CHART_HEIGHT_PX}px`,
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
 })
@@ -1013,7 +1015,7 @@ export const heatmapCell = style([
     'borderRadius': 'var(--radius-small)',
     'boxSizing': 'border-box',
     'cursor': 'pointer',
-    'transition': 'background-color var(--transition-fast), opacity var(--transition-fast)',
+    'transition': 'background-color var(--transition-fast)',
     '@media': {
       '(prefers-reduced-motion: reduce)': {
         transition: 'none',
@@ -1028,23 +1030,31 @@ export const heatmapCell = style([
   },
 ])
 
-export const heatmapCellActive = style({
-  backgroundColor: 'var(--primary)',
+export const heatmapCellByState = styleVariants({
+  'active': [heatmapCell, { backgroundColor: 'var(--primary)' }],
+  'zero': [heatmapCell, { backgroundColor: 'var(--secondary)' }],
+  'no-data': [
+    heatmapCell,
+    {
+      backgroundColor: 'transparent',
+      border: '1px solid var(--border)',
+      backgroundImage: 'linear-gradient(135deg, transparent 45%, var(--muted-foreground) 45%, var(--muted-foreground) 55%, transparent 55%)',
+    },
+  ],
+  'future': [
+    heatmapCell,
+    {
+      backgroundColor: 'transparent',
+      border: '1px dashed var(--border)',
+    },
+  ],
 })
 
-export const heatmapCellZero = style({
-  backgroundColor: 'var(--secondary)',
-})
-
-export const heatmapCellNoData = style({
-  backgroundColor: 'transparent',
-  border: '1px solid var(--border)',
-  backgroundImage: 'linear-gradient(135deg, transparent 45%, var(--muted-foreground) 45%, var(--muted-foreground) 55%, transparent 55%)',
-})
-
-export const heatmapCellFuture = style({
-  backgroundColor: 'transparent',
-  border: '1px dashed var(--border)',
+export const heatmapActiveTier = styleVariants({
+  1: { backgroundColor: 'color-mix(in srgb, var(--primary) 30%, transparent)' },
+  2: { backgroundColor: 'color-mix(in srgb, var(--primary) 55%, transparent)' },
+  3: { backgroundColor: 'color-mix(in srgb, var(--primary) 78%, transparent)' },
+  4: { backgroundColor: 'var(--primary)' },
 })
 
 export const heatmapStats = style({

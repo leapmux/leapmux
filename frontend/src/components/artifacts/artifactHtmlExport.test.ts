@@ -226,7 +226,7 @@ describe('buildPortableArtifactHtml', () => {
     expect(svgHtml).not.toContain('evil()')
   })
 
-  it('renders truncation and angular-axis notices with legend for exported charts', async () => {
+  it('exports truncation notices, native radar and polarArea SVGs, fallback slice legends, empty or failed chart handling, and abort cancellation', async () => {
     const truncatedJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
       title: 'Large Series',
       shape: ArtifactChartShape.BAR,
@@ -307,7 +307,9 @@ describe('buildPortableArtifactHtml', () => {
     const polarHtml = await buildPortableArtifactHtml({
       body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(polarJson), { title: 'Regions' }),
     })
+    expect(polarHtml).toContain('.export-diagram svg.export-chart-svg {')
     expect(polarHtml).toContain('<svg class="ts-chart export-chart-svg"')
+    expect(polarHtml).toContain('tabindex="-1"')
     expect(polarHtml).toContain('var(--chart-series-1)')
     expect(polarHtml).not.toContain('<script')
     expect(polarHtml).toContain('class="export-chart-legend"')
@@ -332,11 +334,35 @@ describe('buildPortableArtifactHtml', () => {
     const unlabeledPieHtml = await buildPortableArtifactHtml({
       body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(unlabeledPieJson), { title: 'Unlabeled' }),
     })
-    expect(unlabeledPieHtml).toContain('class="export-chart-legend"')
-    expect(unlabeledPieHtml).toContain('#1')
-    expect(unlabeledPieHtml).toContain('#2')
+    const legendMatch = unlabeledPieHtml.match(/<div class="export-chart-legend">[\s\S]*?<\/div>/)
+    expect(legendMatch).not.toBeNull()
+    expect(legendMatch![0]).toContain('#1')
+    expect(legendMatch![0]).toContain('#2')
 
-    // Empty and errored charts skip SVG serialization cleanly
+    // Non-finite slice values (Infinity) draw no wedge and emit no legend swatch
+    const infiniteSliceJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Infinite Slice',
+      shape: ArtifactChartShape.PIE,
+      labels: ['Finite', 'Infinite'],
+      series: [
+        {
+          id: 's1',
+          data: {
+            case: 'values',
+            value: { values: [10, Number.POSITIVE_INFINITY] },
+          },
+        },
+      ],
+    }))
+    const infiniteSliceHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(infiniteSliceJson), { title: 'Infinite Slice' }),
+    })
+    const infiniteLegend = infiniteSliceHtml.match(/<div class="export-chart-legend">[\s\S]*?<\/div>/)
+    expect(infiniteLegend).not.toBeNull()
+    expect(infiniteLegend![0]).toContain('Finite')
+    expect(infiniteLegend![0]).not.toContain('Infinite')
+
+    // Empty and failed charts skip SVG serialization cleanly
     const emptyChartJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
       title: 'Empty',
       shape: ArtifactChartShape.BAR,
@@ -349,18 +375,18 @@ describe('buildPortableArtifactHtml', () => {
     expect(emptyChartHtml).toContain('The chart carries no data.')
     expect(emptyChartHtml).not.toContain('<svg')
 
-    const erroredChartJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+    const failedChartJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
       title: 'Broken',
       shape: ArtifactChartShape.BAR,
       error: 'Invalid spec',
       labels: [],
       series: [],
     }))
-    const erroredChartHtml = await buildPortableArtifactHtml({
-      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(erroredChartJson), { title: 'Broken' }),
+    const failedChartHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(failedChartJson), { title: 'Broken' }),
     })
-    expect(erroredChartHtml).toContain('Invalid spec')
-    expect(erroredChartHtml).not.toContain('<svg')
+    expect(failedChartHtml).toContain('Invalid spec')
+    expect(failedChartHtml).not.toContain('<svg')
 
     // Already-aborted signal rejects with AbortError before exporting chart SVG
     const controller = new AbortController()

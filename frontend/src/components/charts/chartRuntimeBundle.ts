@@ -3,6 +3,6 @@
 // `@tanstack/charts/*` stays out of the main SPA bundle.
 
 export { buildChartResultDefinition } from './buildChartResultDefinition'
-export { buildStackedBarChartDefinition } from './buildStackedBarChartDefinition'
+export { buildStackedBarChartDefinition, tagTopYTickLabel } from './buildStackedBarChartDefinition'
 export { ChartSurface } from './ChartSurface'
 export { createWarmPrecisionTooltipOptions } from './chartTheme'

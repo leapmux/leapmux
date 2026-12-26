@@ -16,12 +16,16 @@ export const WARM_PRECISION_CHART_THEME: ChartTheme = {
   palette: CHART_SERIES_VARS,
 }
 
-// Cubic-bezier control points matching `DESIGN_TOKENS.motion.easingPanel`
-// (`cubic-bezier(0.32, 0.72, 0, 1)`).
-const P1X = 0.32
-const P1Y = 0.72
-const P2X = 0
-const P2Y = 1
+const CUBIC_BEZIER_RE = /^cubic-bezier\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)$/
+
+function parseCubicBezier(spec: string): readonly [number, number, number, number] {
+  const match = CUBIC_BEZIER_RE.exec(spec.trim())
+  if (!match)
+    throw new Error(`Invalid cubic-bezier token: ${spec}`)
+  return [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])]
+}
+
+const [P1X, P1Y, P2X, P2Y] = parseCubicBezier(DESIGN_TOKENS.motion.easingPanel)
 
 const CX = 3 * P1X
 const BX = 3 * (P2X - P1X) - CX
@@ -44,8 +48,8 @@ function sampleCurveDerivativeX(u: number): number {
 }
 
 /**
- * Evaluate the Warm Precision panel cubic-bezier `(0.32, 0.72, 0, 1)` at
- * progress `t` in `[0, 1]`.
+ * Evaluate the Warm Precision panel cubic-bezier derived from
+ * `DESIGN_TOKENS.motion.easingPanel` at progress `t` in `[0, 1]`.
  */
 export function warmPrecisionEasing(t: number): number {
   if (Number.isNaN(t) || t <= 0)

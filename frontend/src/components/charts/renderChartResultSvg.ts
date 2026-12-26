@@ -27,6 +27,7 @@ export function renderChartResultSvg(
   return renderChartSvg(scene, {
     ariaLabel: source.title || 'Chart',
     className: 'export-chart-svg',
+    tabIndex: -1,
     ...(options?.idPrefix !== undefined ? { idPrefix: options.idPrefix } : {}),
   })
 }

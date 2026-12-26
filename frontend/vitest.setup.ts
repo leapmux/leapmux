@@ -24,6 +24,8 @@ import '@testing-library/jest-dom/vitest'
 
 declare const jsdom: { window: Window & typeof globalThis } | undefined
 
+let clearPendingRafTimers: (() => void) | null = null
+
 // Stub HTMLCanvasElement.getContext() to suppress jsdom's
 // "Not implemented" warning when the canvas npm package is not installed.
 //
@@ -139,18 +141,53 @@ function installJsdomPatches(): void {
     } as unknown as typeof ResizeObserver
   }
 
-  // Run requestAnimationFrame synchronously in tests. Production code uses
-  // rAF to coalesce per-frame work (e.g. resize-drag pointermove), but
-  // tests assert on the synchronous result of dispatched events. The
-  // asynchronous timing of jsdom's setTimeout-backed rAF would force every
-  // test to await a frame; running synchronously is simpler and equivalent
-  // in correctness terms (one event in → one rAF callback out, just
-  // without the wait).
+  // Run requestAnimationFrame synchronously on shallow calls (up to 4 nested
+  // frames) in tests so single-frame coalescers and double-rAF layout/focus
+  // restoration settle without awaiting a frame. Deeper re-entrant rAF loops
+  // (such as `@tanstack/charts/motion`'s tween tick loop) yield via `setTimeout`
+  // instead of recursing synchronously on the call stack, preventing
+  // `RangeError: Maximum call stack size exceeded` and 200ms spins.
+  const MAX_SYNC_RAF_DEPTH = 4
+  let rafDepth = 0
+  let nextRafId = 1
+  const pendingRafTimers = new Map<number, ReturnType<typeof setTimeout>>()
+  clearPendingRafTimers = () => {
+    for (const timer of pendingRafTimers.values())
+      clearTimeout(timer)
+    pendingRafTimers.clear()
+  }
   globalThis.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
-    cb(performance.now())
+    if (rafDepth >= MAX_SYNC_RAF_DEPTH) {
+      const id = nextRafId++
+      const timer = setTimeout(() => {
+        pendingRafTimers.delete(id)
+        rafDepth++
+        try {
+          cb(performance.now())
+        }
+        finally {
+          rafDepth--
+        }
+      }, 16)
+      pendingRafTimers.set(id, timer)
+      return id
+    }
+    rafDepth++
+    try {
+      cb(performance.now())
+    }
+    finally {
+      rafDepth--
+    }
     return 0
   }) as typeof globalThis.requestAnimationFrame
-  globalThis.cancelAnimationFrame = (() => {}) as typeof globalThis.cancelAnimationFrame
+  globalThis.cancelAnimationFrame = ((id: number) => {
+    const timer = pendingRafTimers.get(id)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      pendingRafTimers.delete(id)
+    }
+  }) as typeof globalThis.cancelAnimationFrame
 
   // jsdom does not implement the HTML Popover API. Provide minimal stubs so
   // components that toggle popovers (DropdownMenu, GridSizePopover) don't
@@ -304,6 +341,7 @@ afterEach(async () => {
   // when `@solidjs/testing-library`'s module-level auto-cleanup only registered
   // on the first file loaded in that worker.
   cleanup()
+  clearPendingRafTimers?.()
   document.body.innerHTML = ''
   // Run registered test reset hooks only for stores imported in this isolate
   // (e.g. Pierre surface loader before draining worker stand-ins, and syntax

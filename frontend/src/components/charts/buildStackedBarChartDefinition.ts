@@ -3,7 +3,7 @@
 // Keep this module pure, Node-safe, and free of `.css.ts` or `components/usage/`
 // imports so it can be shared by any stacked-bar surface.
 
-import type { ChartTooltipInput, StaticChartDefinition } from '@tanstack/charts'
+import type { ChartScene, ChartTooltipInput, SceneNode, StaticChartDefinition } from '@tanstack/charts'
 import { barY, stack } from '@tanstack/charts'
 import { crosshair } from '@tanstack/charts/crosshair'
 import { scaleBand } from '@tanstack/charts/scales/band'
@@ -99,5 +99,50 @@ export function buildStackedBarChartDefinition<TRow extends StackedBarRow = Stac
     focus: 'group-x',
     keyboard: true,
     tooltip: options.tooltip ?? false,
+  }
+}
+
+function findTopYTickLabelKey(nodes: readonly SceneNode[]): string | undefined {
+  let bestKey: string | undefined
+  let bestY = Number.POSITIVE_INFINITY
+
+  const walk = (list: readonly SceneNode[]) => {
+    for (const node of list) {
+      if (node.kind === 'group') {
+        walk(node.children)
+      }
+      else if (node.kind === 'label' && node.key.startsWith('y-tick-label:')) {
+        if (node.y < bestY) {
+          bestY = node.y
+          bestKey = node.key
+        }
+      }
+    }
+  }
+
+  walk(nodes)
+  return bestKey
+}
+
+/**
+ * Tag the highest Y-axis tick `<text>` node inside a rendered chart SVG with
+ * `data-testid={testId}`, keeping TanStack Charts' `SceneNode` shape and
+ * `y-tick-label:` key convention confined to `components/charts/`.
+ */
+export function tagTopYTickLabel(
+  svg: SVGSVGElement,
+  scene: Pick<ChartScene, 'nodes'>,
+  testId: string,
+): void {
+  for (const el of svg.querySelectorAll(`[data-testid="${testId}"]`))
+    el.removeAttribute('data-testid')
+  const activeTopKey = findTopYTickLabelKey(scene.nodes)
+  if (!activeTopKey)
+    return
+  for (const label of svg.querySelectorAll('text[data-ts-key]')) {
+    if (label.getAttribute('data-ts-key') === activeTopKey) {
+      label.setAttribute('data-testid', testId)
+      break
+    }
   }
 }

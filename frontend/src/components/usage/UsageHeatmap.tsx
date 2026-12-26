@@ -2,12 +2,13 @@ import type { JSX } from 'solid-js'
 import type { UsagePaceMode } from '~/lib/browserPreferences'
 import type { MergedBucketRow } from '~/lib/usageAggregation'
 import { createMemo, createSignal, For, Show } from 'solid-js'
-import { Tooltip } from '~/components/common/Tooltip'
+import { createAnchoredTooltip } from '~/components/common/Tooltip'
 import { formatLocalYmd, formatShortMonthDay } from '~/lib/usageAggregation'
 import { formatCompactTokens } from './UsageQuotaMeter'
 import * as styles from './UsageTabView.css'
 
 export type HeatmapCellState = 'active' | 'zero' | 'no-data' | 'future'
+type HeatmapActiveTier = 1 | 2 | 3 | 4
 
 export interface UsageHeatmapProps {
   buckets: readonly MergedBucketRow[]
@@ -24,11 +25,9 @@ export interface UsageHeatmapProps {
 
 interface HeatmapCell {
   dateKey: string
-  weekIndex: number
-  dayOfWeekMon0: number
   tokens: bigint
   state: HeatmapCellState
-  opacity: number
+  tier?: HeatmapActiveTier | undefined
 }
 
 const WEEKS = 8
@@ -50,24 +49,26 @@ function cellSummary(cell: HeatmapCell): string {
   return `${formatShortMonthDay(cell.dateKey)}: ${formatCompactTokens(cell.tokens)} tokens`
 }
 
-function cellStateClass(state: HeatmapCellState): string {
-  if (state === 'active')
-    return `${styles.heatmapCell} ${styles.heatmapCellActive}`
-  if (state === 'zero')
-    return `${styles.heatmapCell} ${styles.heatmapCellZero}`
-  if (state === 'no-data')
-    return `${styles.heatmapCell} ${styles.heatmapCellNoData}`
-  return `${styles.heatmapCell} ${styles.heatmapCellFuture}`
+function activeTierForRatio(ratio: number): HeatmapActiveTier {
+  if (ratio < 0.25)
+    return 1
+  if (ratio < 0.5)
+    return 2
+  if (ratio < 0.8)
+    return 3
+  return 4
 }
 
 /**
  * 8-week local-timezone HTML/CSS Grid activity calendar with keyboard-focusable
- * cells, `<Tooltip>` readouts, and distinct visual states for active days
- * (`--primary` quantized opacity), zero activity (`--secondary`), no-Worker-data
+ * cells, a single delegated anchored tooltip, and distinct visual states for
+ * active days (quantized `--primary` background-color alpha tiers keeping
+ * focus rings at full contrast), zero activity (`--secondary`), no-Worker-data
  * days (diagonal slash), and future days (dashed outline).
  */
 export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
-  const [activeCell, setActiveCell] = createSignal<HeatmapCell | null>(null)
+  const [activeDateKey, setActiveDateKey] = createSignal<string | null>(null)
+  const tooltip = createAnchoredTooltip()
 
   const calendar = createMemo(() => {
     const today = props.now
@@ -112,6 +113,7 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
     const rangeStartDayKey = props.rangeStartDayKey
 
     const cells: HeatmapCell[] = []
+    const cellsByDate = new Map<string, HeatmapCell>()
     for (let w = 0; w < WEEKS; w++) {
       for (let d = 0; d < 7; d++) {
         const cellDate = new Date(gridStart)
@@ -140,27 +142,18 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
           state = 'zero'
         }
 
-        let opacity = 1
-        if (state === 'active' && bestDayTokens > 0n) {
-          const ratio = Number(tok) / Number(bestDayTokens)
-          if (ratio < 0.25)
-            opacity = 0.3
-          else if (ratio < 0.5)
-            opacity = 0.55
-          else if (ratio < 0.8)
-            opacity = 0.78
-          else
-            opacity = 1
-        }
+        const tier: HeatmapActiveTier | undefined = state === 'active'
+          ? (bestDayTokens > 0n ? activeTierForRatio(Number(tok) / Number(bestDayTokens)) : 4)
+          : undefined
 
-        cells.push({
+        const cell: HeatmapCell = {
           dateKey,
-          weekIndex: w,
-          dayOfWeekMon0: d,
           tokens: tok,
           state,
-          opacity,
-        })
+          tier,
+        }
+        cells.push(cell)
+        cellsByDate.set(dateKey, cell)
       }
     }
 
@@ -170,15 +163,29 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
 
     return {
       cells,
+      cellsByDate,
       bestDayKey,
       bestDayTokens,
       weekdaySharePct,
     }
   })
 
-  const hoveredSummary = () => {
-    const cell = activeCell()
+  const hoveredSummary = createMemo(() => {
+    const key = activeDateKey()
+    if (!key)
+      return ''
+    const cell = calendar().cellsByDate.get(key)
     return cell ? cellSummary(cell) : ''
+  })
+
+  const activateCell = (el: HTMLButtonElement, dateKey: string) => {
+    setActiveDateKey(dateKey)
+    tooltip.show(el, hoveredSummary)
+  }
+
+  const deactivateCell = (dateKey: string) => {
+    setActiveDateKey(prev => (prev === dateKey ? null : prev))
+    tooltip.hide()
   }
 
   return (
@@ -216,21 +223,22 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
               <For each={calendar().cells}>
                 {(cell) => {
                   const summary = cellSummary(cell)
+                  const cellClass = cell.state === 'active' && cell.tier !== undefined
+                    ? `${styles.heatmapCellByState.active} ${styles.heatmapActiveTier[cell.tier]}`
+                    : styles.heatmapCellByState[cell.state]
                   return (
-                    <Tooltip text={summary}>
-                      <button
-                        type="button"
-                        class={cellStateClass(cell.state)}
-                        style={cell.state === 'active' ? { opacity: cell.opacity } : undefined}
-                        aria-label={summary}
-                        data-heatmap-date={cell.dateKey}
-                        data-heatmap-state={cell.state}
-                        onMouseEnter={() => setActiveCell(cell)}
-                        onMouseLeave={() => setActiveCell(prev => (prev?.dateKey === cell.dateKey ? null : prev))}
-                        onFocus={() => setActiveCell(cell)}
-                        onBlur={() => setActiveCell(prev => (prev?.dateKey === cell.dateKey ? null : prev))}
-                      />
-                    </Tooltip>
+                    <button
+                      type="button"
+                      class={cellClass}
+                      aria-label={summary}
+                      data-heatmap-date={cell.dateKey}
+                      data-heatmap-state={cell.state}
+                      data-heatmap-tier={cell.tier}
+                      onMouseEnter={e => activateCell(e.currentTarget, cell.dateKey)}
+                      onMouseLeave={() => deactivateCell(cell.dateKey)}
+                      onFocus={e => activateCell(e.currentTarget, cell.dateKey)}
+                      onBlur={() => deactivateCell(cell.dateKey)}
+                    />
                   )
                 }}
               </For>
@@ -269,6 +277,7 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
           </div>
         </div>
       </div>
+      <tooltip.Popover />
     </div>
   )
 }

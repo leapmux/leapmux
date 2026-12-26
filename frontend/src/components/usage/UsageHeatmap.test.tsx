@@ -1,5 +1,6 @@
 import type { MergedBucketRow } from '~/lib/usageAggregation'
 import { fireEvent, render } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { UsageHeatmap } from './UsageHeatmap'
 
@@ -40,19 +41,20 @@ describe('UsageHeatmap', () => {
 
     const byDate = (date: string) => container.querySelector<HTMLButtonElement>(`button[data-heatmap-date="${date}"]`)!
 
-    // Active opacity tiers
+    // Active intensity tiers (encoded in background-color alpha, never button opacity)
     expect(byDate('2026-12-25')).toHaveAttribute('data-heatmap-state', 'active')
-    expect(byDate('2026-12-25').style.opacity).toBe('1')
+    expect(byDate('2026-12-25')).toHaveAttribute('data-heatmap-tier', '4')
+    expect(byDate('2026-12-25').style.opacity).toBe('')
     expect(byDate('2026-12-25')).toHaveAttribute('aria-label', 'Dec 25: 100.0K tokens')
 
     expect(byDate('2026-12-24')).toHaveAttribute('data-heatmap-state', 'active')
-    expect(byDate('2026-12-24').style.opacity).toBe('0.78')
+    expect(byDate('2026-12-24')).toHaveAttribute('data-heatmap-tier', '3')
 
     expect(byDate('2026-12-23')).toHaveAttribute('data-heatmap-state', 'active')
-    expect(byDate('2026-12-23').style.opacity).toBe('0.55')
+    expect(byDate('2026-12-23')).toHaveAttribute('data-heatmap-tier', '2')
 
     expect(byDate('2026-12-22')).toHaveAttribute('data-heatmap-state', 'active')
-    expect(byDate('2026-12-22').style.opacity).toBe('0.3')
+    expect(byDate('2026-12-22')).toHaveAttribute('data-heatmap-tier', '1')
 
     // Zero day within range and retention
     expect(byDate('2026-12-26')).toHaveAttribute('data-heatmap-state', 'zero')
@@ -158,5 +160,30 @@ describe('UsageHeatmap', () => {
     expect(byDate('2026-11-27')).toHaveAttribute('data-heatmap-state', 'zero')
     // Active data older than retentionDays still renders as active
     expect(byDate('2026-11-25')).toHaveAttribute('data-heatmap-state', 'active')
+  })
+
+  it('keeps button opacity at full contrast for focus rings and refreshes hovered summary when buckets update', () => {
+    const [buckets, setBuckets] = createSignal<MergedBucketRow[]>([
+      dayBucket('2026-12-25', 100_000n),
+      dayBucket('2026-12-22', 10_000n), // low-activity tier (< 25%)
+    ])
+    const { container, getByTestId } = render(() => (
+      <UsageHeatmap buckets={buckets()} now={FIXED_TODAY} />
+    ))
+
+    const lowBtn = container.querySelector<HTMLButtonElement>('button[data-heatmap-date="2026-12-22"]')!
+    // Low-activity cells must not dim the whole <button> (and its :focus-visible outline) with inline opacity.
+    expect(lowBtn.style.opacity).toBe('')
+    expect(lowBtn).toHaveAttribute('data-heatmap-tier', '1')
+
+    fireEvent.focus(lowBtn)
+    expect(getByTestId('usage-heatmap-hover')).toHaveTextContent('Dec 22: 10.0K tokens')
+
+    // Live data refresh while focused updates the summary without requiring blur/re-focus.
+    setBuckets([
+      dayBucket('2026-12-25', 100_000n),
+      dayBucket('2026-12-22', 45_000n),
+    ])
+    expect(getByTestId('usage-heatmap-hover')).toHaveTextContent('Dec 22: 45.0K tokens')
   })
 })

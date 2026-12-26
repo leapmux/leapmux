@@ -287,7 +287,9 @@ describe('buildChartResultDefinition', () => {
     expect(coinNav.filter(p => (p.datum as { rowKind?: string }).rowKind === 'category')).toHaveLength(3)
 
     // Merging tooltip input accepts both bare extension token and `{ use, ... }` objects
-    const bareToken = { id: 'test-tooltip', create: () => ({}) } as unknown as NonNullable<Parameters<typeof buildChartResultDefinition>[1]['tooltip']>
+    const bareToken = { id: 'test-tooltip', create: () => ({}) } as unknown as NonNullable<
+      Extract<Parameters<typeof buildChartResultDefinition>[1], { interactive: true }>['tooltip']
+    >
     const withBareTooltip = buildChartResultDefinition(mixedBarBubble, { interactive: true, tooltip: bareToken })
     expect(withBareTooltip.tooltip).toMatchObject({ use: bareToken })
     expect(typeof (withBareTooltip.tooltip as { content?: unknown }).content).toBe('function')
@@ -510,5 +512,176 @@ describe('buildChartResultDefinition', () => {
       labels: [],
       series: [{ points: manyPoints }],
     }, { interactive: false })).not.toThrow()
+  })
+
+  it('emits tabindex=-1 on static exported SVGs and keeps extreme floats, singletons, and pie shares accurate', () => {
+    const exported = renderChartResultSvg({
+      shape: 'bar',
+      labels: ['A'],
+      series: [{ values: [10] }],
+    })
+    expect(exported).toContain('tabindex="-1"')
+    expect(exported).not.toContain('tabindex="0"')
+
+    // Extreme ±Number.MAX_VALUE across bar, line, area, scatter, radar, polarArea
+    for (const shape of ['bar', 'line', 'area'] as const) {
+      const svg = renderChartResultSvg({
+        shape,
+        labels: ['Low', 'Zero', 'High'],
+        series: [{ values: [-Number.MAX_VALUE, 0, Number.MAX_VALUE] }],
+      })
+      assertCleanSvg(svg)
+      expect(svg).not.toContain('Infinity')
+    }
+
+    const extremeScatterScene = createChartScene(
+      buildChartResultDefinition(
+        { shape: 'scatter', labels: [], series: [{ points: [{ x: -1e308, y: -1e308 }, { x: 1e308, y: 1e308 }] }] },
+        { interactive: true },
+      ),
+      { width: 560, height: 315 },
+    )
+    expect(extremeScatterScene.points).toHaveLength(2)
+    for (const pt of extremeScatterScene.points) {
+      expect(pt.x).toBeGreaterThanOrEqual(0)
+      expect(pt.x).toBeLessThanOrEqual(560)
+      expect(pt.y).toBeGreaterThanOrEqual(0)
+      expect(pt.y).toBeLessThanOrEqual(315)
+    }
+
+    // Singleton { x: 0, y: 0 } centers horizontally inside the plot area.
+    const originScatterScene = createChartScene(
+      buildChartResultDefinition(
+        { shape: 'scatter', labels: [], series: [{ points: [{ x: 0, y: 0 }] }] },
+        { interactive: false },
+      ),
+      { width: 560, height: 315 },
+    )
+    expect(originScatterScene.scales.x?.domain).toEqual([-1, 1])
+
+    // Radar with -1e308 and +1e308 keeps both vertices inside SVG bounds and never flips negative spoke 180°.
+    const extremeRadarScene = createChartScene(
+      buildChartResultDefinition(
+        { shape: 'radar', labels: ['A', 'B', 'C'], series: [{ label: 'S', values: [-1e308, 0, 1e308] }] },
+        { interactive: true },
+      ),
+      { width: 560, height: 315 },
+    )
+    assertCleanSvg(renderChartSvg(extremeRadarScene, { ariaLabel: 'Extreme Radar' }))
+    for (const pt of extremeRadarScene.points) {
+      expect(pt.x).toBeGreaterThanOrEqual(0)
+      expect(pt.x).toBeLessThanOrEqual(560)
+      expect(pt.y).toBeGreaterThanOrEqual(0)
+      expect(pt.y).toBeLessThanOrEqual(315)
+    }
+
+    // PolarArea with 1e308 stays within SVG bounds.
+    const extremePolarScene = createChartScene(
+      buildChartResultDefinition(
+        { shape: 'polarArea', labels: ['A', 'B'], series: [{ values: [1e308, 5e307] }] },
+        { interactive: true },
+      ),
+      { width: 560, height: 315 },
+    )
+    assertCleanSvg(renderChartSvg(extremePolarScene, { ariaLabel: 'Extreme Polar' }))
+    for (const pt of extremePolarScene.points) {
+      expect(pt.x).toBeGreaterThanOrEqual(0)
+      expect(pt.x).toBeLessThanOrEqual(560)
+      expect(pt.y).toBeGreaterThanOrEqual(0)
+      expect(pt.y).toBeLessThanOrEqual(315)
+    }
+
+    // Pie with [1e308, 1e308] computes 50% share instead of overflowing total to Infinity -> 0%.
+    const hugePie: ChartResult = {
+      shape: 'pie',
+      labels: ['Half A', 'Half B'],
+      series: [{ values: [1e308, 1e308] }],
+    }
+    const hugePieScene = createChartScene(buildChartResultDefinition(hugePie, { interactive: true }), { width: 560, height: 315 })
+    const hugePieTip = createChartResultTooltipContent(hugePie)(
+      [hugePieScene.points[0]!],
+      { ...EMPTY_TOOLTIP_CONTEXT, primaryPoint: hugePieScene.points[0]! },
+    )
+    expect(hugePieTip.rows.some(r => r.label === 'Share' && r.value === '50%')).toBe(true)
+  })
+
+  it('handles series-order independence, bubble radius sanitization, pie/doughnut overrides, coordinate line/area/bar points, fractional ticks, and zero baseline rules', () => {
+    // Empty scatter before line must not trigger mixed mode or drop crosshair.
+    const emptyScatterFirst: ChartResult = {
+      shape: 'line',
+      labels: ['Q1', 'Q2'],
+      series: [
+        { shape: 'scatter', label: 'Empty', points: [] },
+        { label: 'Trend', values: [10, 20] },
+      ],
+    }
+    const defEmptyFirst = buildChartResultDefinition(emptyScatterFirst, { interactive: true })
+    expect(defEmptyFirst.scales?.xPoint).toBeUndefined()
+    expect(defEmptyFirst.focus).toBe('group-x')
+
+    // Bubble with NaN or negative radius renders radius 0 (neither dropped NaN nor clamped to 2).
+    const badRadiusBubble: ChartResult = {
+      shape: 'bubble',
+      labels: [],
+      series: [{ points: [{ x: 1, y: 2, r: Number.NaN }, { x: 2, y: 3, r: -5 }] }],
+    }
+    const bubbleScene = createChartScene(buildChartResultDefinition(badRadiusBubble, { interactive: false }), { width: 560, height: 315 })
+    expect(bubbleScene.points).toHaveLength(2)
+    expect(renderChartSvg(bubbleScene, { ariaLabel: 'Bad Bubble' })).not.toContain('r="NaN"')
+    expect((bubbleScene.points[0]!.datum as { renderedRadius: number }).renderedRadius).toBe(0)
+    expect((bubbleScene.points[1]!.datum as { renderedRadius: number }).renderedRadius).toBe(0)
+
+    // Pie with doughnut series override draws doughnut cutout; doughnut with pie override draws solid pie.
+    const pieToDoughnutSvg = renderChartResultSvg({
+      shape: 'pie',
+      labels: ['A', 'B'],
+      series: [{ shape: 'doughnut', values: [40, 60] }],
+    })
+    const doughnutDirectSvg = renderChartResultSvg({
+      shape: 'doughnut',
+      labels: ['A', 'B'],
+      series: [{ values: [40, 60] }],
+    })
+    expect(pieToDoughnutSvg).toBe(doughnutDirectSvg)
+
+    // Line/area/bar series with { x, y } points emit marks instead of blank grid.
+    for (const shape of ['line', 'area', 'bar'] as const) {
+      const coordScene = createChartScene(
+        buildChartResultDefinition(
+          { shape, labels: [], series: [{ label: 'S', points: [{ x: 1, y: 10 }, { x: 2, y: 25 }] }] },
+          { interactive: true },
+        ),
+        { width: 560, height: 315 },
+      )
+      expect(coordScene.points.length, `${shape} with coordinate points should emit points`).toBeGreaterThan(0)
+    }
+
+    // Small fractional domain [0, 1.5] has no duplicate Y tick labels.
+    const fractionalScene = createChartScene(
+      buildChartResultDefinition(
+        { shape: 'line', labels: ['A', 'B'], series: [{ values: [0, 1.5] }] },
+        { interactive: false },
+      ),
+      { width: 560, height: 315 },
+    )
+    const yTickTexts: string[] = []
+    const collectYLabels = (nodes: typeof fractionalScene.nodes) => {
+      for (const n of nodes) {
+        if (n.kind === 'group')
+          collectYLabels(n.children)
+        else if (n.kind === 'label' && n.key.startsWith('y-tick-label:'))
+          yTickTexts.push(n.text)
+      }
+    }
+    collectYLabels(fractionalScene.nodes)
+    expect(new Set(yTickTexts).size).toBe(yTickTexts.length)
+
+    // Mixed positive/negative Cartesian chart draws a solid horizontal zero-baseline rule.
+    const signedSvg = renderChartResultSvg({
+      shape: 'bar',
+      labels: ['Loss', 'Gain'],
+      series: [{ values: [-5, 10] }],
+    })
+    expect(signedSvg).toContain('chart-zero-baseline')
   })
 })

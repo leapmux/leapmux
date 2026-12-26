@@ -1,4 +1,3 @@
-import type { SceneNode } from '@tanstack/charts'
 import type { JSX } from 'solid-js'
 import type { StackedBarRow } from '~/components/charts/buildStackedBarChartDefinition'
 import type { MergedTimeSeriesBucket, TokenBucketTotals } from '~/lib/usageAggregation'
@@ -20,56 +19,66 @@ interface SeriesSpec {
   readTokens: (t: TokenBucketTotals) => bigint
 }
 
-/** Bottom-to-top stacking order (Cache read sits on top so toggling it cleanly rescales the rest). */
-const STACK_ORDER: readonly SeriesSpec[] = [
-  {
+const SERIES_BY_KEY: Record<UsageSeriesKey, SeriesSpec> = {
+  uncachedInput: {
     key: 'uncachedInput',
     label: 'Uncached input',
     color: 'var(--usage-series-input)',
     fill: 'var(--usage-series-input)',
     readTokens: t => t.uncachedInputTokens,
   },
-  {
+  output: {
     key: 'output',
     label: 'Output',
     color: 'var(--usage-series-output)',
     fill: 'var(--usage-series-output)',
     readTokens: t => t.nonReasoningOutputTokens,
   },
-  {
+  reasoning: {
     key: 'reasoning',
     label: 'Reasoning',
     color: 'var(--usage-series-reasoning)',
     fill: 'var(--usage-series-reasoning)',
     readTokens: t => t.reasoningTokens,
   },
-  {
+  cacheWrite: {
     key: 'cacheWrite',
     label: 'Cache write',
     color: 'var(--usage-series-cache-write)',
     fill: 'var(--usage-series-cache-write)',
     readTokens: t => t.cacheWriteTokens,
   },
-  {
+  cacheRead: {
     key: 'cacheRead',
     label: 'Cache read',
     color: 'var(--usage-series-cache-read)',
     fill: 'color-mix(in srgb, var(--usage-series-cache-read) 60%, transparent)',
     readTokens: t => t.cacheReadTokens,
   },
-]
+}
 
-const TOKEN_SERIES_ORDER: readonly string[] = STACK_ORDER.map(spec => spec.key)
-const COST_SERIES_ORDER: readonly string[] = ['cost']
+/** Bottom-to-top stacking order (Cache read sits on top so toggling it cleanly rescales the rest). */
+const STACK_KEYS: readonly UsageSeriesKey[] = [
+  'uncachedInput',
+  'output',
+  'reasoning',
+  'cacheWrite',
+  'cacheRead',
+]
 
 /** Legend chip display order matching the Warm Precision mockup. */
-const LEGEND_ORDER: readonly SeriesSpec[] = [
-  STACK_ORDER[4]!,
-  STACK_ORDER[3]!,
-  STACK_ORDER[0]!,
-  STACK_ORDER[1]!,
-  STACK_ORDER[2]!,
+const LEGEND_KEYS: readonly UsageSeriesKey[] = [
+  'cacheRead',
+  'cacheWrite',
+  'uncachedInput',
+  'output',
+  'reasoning',
 ]
+
+const STACK_ORDER: readonly SeriesSpec[] = STACK_KEYS.map(key => SERIES_BY_KEY[key])
+const LEGEND_ORDER: readonly SeriesSpec[] = LEGEND_KEYS.map(key => SERIES_BY_KEY[key])
+const TOKEN_SERIES_ORDER: readonly string[] = [...STACK_KEYS, '__empty']
+const COST_SERIES_ORDER: readonly string[] = ['cost', '__empty']
 
 export interface UsageStackedChartProps {
   timeSeries: readonly MergedTimeSeriesBucket[]
@@ -83,8 +92,6 @@ export interface UsageStackedChartProps {
 interface UsageStackedBarRow extends StackedBarRow {
   readonly bucket: MergedTimeSeriesBucket
 }
-
-const CHART_HEIGHT_PX = 220
 
 /**
  * Format a numeric Usage chart Y-axis or peak value for either token counts
@@ -118,26 +125,26 @@ function shortBucketLabel(bucket: MergedTimeSeriesBucket, granularity: 'day' | '
   return formatShortMonthDay(bucket.localDayKey)
 }
 
-function findTopYTickLabelKey(nodes: readonly SceneNode[]): string | undefined {
-  let bestKey: string | undefined
-  let bestY = Number.POSITIVE_INFINITY
+function formatBucketCostText(bucket: MergedTimeSeriesBucket): string | null {
+  if (bucket.costUsdMicros === null)
+    return null
+  return `${bucket.isEstimatedCost ? '~' : ''}${formatUsdMicros(bucket.costUsdMicros)}${bucket.isPartialCost ? '+' : ''}`
+}
 
-  const walk = (list: readonly SceneNode[]) => {
-    for (const node of list) {
-      if (node.kind === 'group') {
-        walk(node.children)
-      }
-      else if (node.kind === 'label' && node.key.startsWith('y-tick-label:')) {
-        if (node.y < bestY) {
-          bestY = node.y
-          bestKey = node.key
-        }
-      }
-    }
+function distinctYTickValues(yMax: number, metric: UsageChartMetric): number[] {
+  if (yMax <= 0)
+    return [0]
+  const candidates = [0, yMax / 3, (yMax * 2) / 3, yMax]
+  const seenLabels = new Set<string>()
+  const unique: number[] = []
+  for (const val of candidates) {
+    const label = formatUsageAxisValue(val, metric)
+    if (seenLabels.has(label))
+      continue
+    seenLabels.add(label)
+    unique.push(val)
   }
-
-  walk(nodes)
-  return bestKey
+  return unique
 }
 
 /**
@@ -185,6 +192,8 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
       categories.push(bucket.key)
       labelByKey.set(bucket.key, shortLabel)
 
+      let emittedForBucket = false
+
       if (metric === 'cost') {
         const costMicros = bucket.costUsdMicros !== null
           ? Number(bucket.costUsdMicros)
@@ -203,38 +212,51 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
             value: costMicros,
             bucket,
           })
+          emittedForBucket = true
         }
-        continue
+      }
+      else {
+        let colSum = 0
+        for (const spec of STACK_ORDER) {
+          if (hidden.has(spec.key))
+            continue
+          const value = Number(spec.readTokens(bucket.tokens))
+          colSum += value
+          if (value > 0) {
+            rows.push({
+              id: `${bucket.key}:${spec.key}`,
+              categoryKey: bucket.key,
+              seriesKey: spec.key,
+              fill: spec.fill,
+              value,
+              bucket,
+            })
+            emittedForBucket = true
+          }
+        }
+        if (colSum > rawMax) {
+          rawMax = colSum
+          peakVal = colSum
+          peakLabel = shortLabel
+        }
       }
 
-      let colSum = 0
-      for (const spec of STACK_ORDER) {
-        if (hidden.has(spec.key))
-          continue
-        const value = Number(spec.readTokens(bucket.tokens))
-        colSum += value
-        if (value > 0) {
-          rows.push({
-            id: `${bucket.key}:${spec.key}`,
-            categoryKey: bucket.key,
-            seriesKey: spec.key,
-            fill: spec.fill,
-            value,
-            bucket,
-          })
-        }
-      }
-      if (colSum > rawMax) {
-        rawMax = colSum
-        peakVal = colSum
-        peakLabel = shortLabel
+      // Emit a zero-height interactive anchor row for empty, all-hidden, or
+      // unpriced buckets so hover crosshairs and keyboard navigation still reach every day/hour.
+      if (!emittedForBucket) {
+        rows.push({
+          id: `${bucket.key}:__empty`,
+          categoryKey: bucket.key,
+          seriesKey: '__empty',
+          fill: 'transparent',
+          value: 0,
+          bucket,
+        })
       }
     }
 
     const yMax = niceAxisCeil(rawMax)
-    const yTickValues = yMax > 0
-      ? [0, yMax / 3, (yMax * 2) / 3, yMax]
-      : [0]
+    const yTickValues = distinctYTickValues(yMax, metric)
 
     return {
       categories,
@@ -245,29 +267,6 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
       peakVal,
       peakLabel,
     }
-  })
-
-  const chartDefinition = createMemo(() => {
-    const rt = runtime()
-    if (!rt)
-      return undefined
-    const data = computed()
-    const metric = props.metric
-    return rt.buildStackedBarChartDefinition<UsageStackedBarRow>({
-      categories: data.categories,
-      formatCategoryLabel: key => data.labelByKey.get(key) ?? key,
-      rows: data.rows,
-      seriesOrder: metric === 'cost' ? COST_SERIES_ORDER : TOKEN_SERIES_ORDER,
-      yMax: data.yMax,
-      yTickValues: data.yTickValues,
-      formatYTick: value => formatUsageAxisValue(value, metric),
-      crosshairFill: 'var(--hover-veil)',
-      tooltip: rt.createWarmPrecisionTooltipOptions({
-        customBody: true,
-        anchor: 'group-center',
-        placement: ['top', 'right', 'left', 'bottom'],
-      }),
-    })
   })
 
   const titleText = () => `${props.granularity === 'hour'
@@ -323,79 +322,110 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
           >
             {(rt) => {
               const Surface = rt().ChartSurface
+              const chartDefinition = createMemo(() => {
+                const mod = rt()
+                const data = computed()
+                const metric = props.metric
+                return mod.buildStackedBarChartDefinition<UsageStackedBarRow>({
+                  categories: data.categories,
+                  formatCategoryLabel: key => data.labelByKey.get(key) ?? key,
+                  rows: data.rows,
+                  seriesOrder: metric === 'cost' ? COST_SERIES_ORDER : TOKEN_SERIES_ORDER,
+                  yMax: data.yMax,
+                  yTickValues: data.yTickValues,
+                  formatYTick: value => formatUsageAxisValue(value, metric),
+                  crosshairFill: 'var(--hover-veil)',
+                  tooltip: mod.createWarmPrecisionTooltipOptions<UsageStackedBarRow, string, number>({
+                    customBody: true,
+                    anchor: 'group-center',
+                    placement: ['top', 'right', 'left', 'bottom'],
+                    content: (points) => {
+                      const bucket = points[0]?.datum.bucket
+                      if (!bucket)
+                        return { rows: [] }
+                      const costText = formatBucketCostText(bucket)
+                      const tooltipRows: Array<{ label: string, value: string, color?: string }> = []
+                      if (metric === 'cost') {
+                        tooltipRows.push({
+                          label: 'Est. cost',
+                          value: costText ?? '$0.00',
+                          color: 'var(--primary)',
+                        })
+                      }
+                      for (const spec of LEGEND_ORDER) {
+                        tooltipRows.push({
+                          label: spec.label,
+                          value: formatCompactTokens(spec.readTokens(bucket.tokens)),
+                          color: spec.color,
+                        })
+                      }
+                      return {
+                        title: `${shortBucketLabel(bucket, props.granularity)} (${formatCompactTokens(bucket.totalTokens)} tok${costText ? ` · ${costText}` : ''})`,
+                        rows: tooltipRows,
+                      }
+                    },
+                  }),
+                })
+              })
+
               return (
-                <Show when={chartDefinition()}>
-                  {definition => (
-                    <Surface
-                      definition={definition()}
-                      height={CHART_HEIGHT_PX}
-                      ariaLabel={titleText()}
-                      svgTestId="usage-chart-svg"
-                      onRender={({ svg, scene }) => {
-                        for (const el of svg.querySelectorAll('[data-testid="usage-chart-y-max"]'))
-                          el.removeAttribute('data-testid')
-                        const activeTopKey = findTopYTickLabelKey(scene.nodes)
-                        if (!activeTopKey)
-                          return
-                        for (const label of svg.querySelectorAll('text[data-ts-key]')) {
-                          if (label.getAttribute('data-ts-key') === activeTopKey) {
-                            label.setAttribute('data-testid', 'usage-chart-y-max')
-                            break
-                          }
-                        }
-                      }}
-                      renderTooltipBody={(ctx) => {
-                        const bucket = (ctx.primaryPoint ?? ctx.points[0])?.datum.bucket
-                        if (!bucket)
-                          return null
-                        const costText = bucket.costUsdMicros !== null
-                          ? `${bucket.isEstimatedCost ? '~' : ''}${formatUsdMicros(bucket.costUsdMicros)}${bucket.isPartialCost ? '+' : ''}`
-                          : null
-                        return (
+                <Surface
+                  definition={chartDefinition()}
+                  height={styles.USAGE_CHART_HEIGHT_PX}
+                  ariaLabel={titleText()}
+                  svgTestId="usage-chart-svg"
+                  onRender={({ svg, scene }) => {
+                    rt().tagTopYTickLabel(svg, scene, 'usage-chart-y-max')
+                  }}
+                  renderTooltipBody={(ctx) => {
+                    const bucket = () => (ctx.primaryPoint ?? ctx.points[0])?.datum.bucket
+                    const costText = () => {
+                      const current = bucket()
+                      return current ? formatBucketCostText(current) : null
+                    }
+                    return (
+                      <Show when={bucket()}>
+                        {current => (
                           <div class={styles.usageTooltipCard} data-testid="usage-chart-tooltip">
                             <div class={styles.usageTooltipHeader}>
-                              <span>{shortBucketLabel(bucket, props.granularity)}</span>
+                              <span>{shortBucketLabel(current(), props.granularity)}</span>
                               <span class={styles.usageTooltipMeta}>
-                                {`${formatCompactTokens(bucket.totalTokens)} tok${costText ? ` · ${costText}` : ''}`}
+                                {`${formatCompactTokens(current().totalTokens)} tok${costText() ? ` · ${costText()}` : ''}`}
                               </span>
                             </div>
                             <div class={styles.usageTooltipRows}>
-                              <Show
-                                when={props.metric === 'tokens'}
-                                fallback={(
-                                  <div class={styles.usageTooltipRow}>
-                                    <span class={styles.swatch} style={{ 'background-color': 'var(--primary)' }} />
-                                    <span class={styles.usageTooltipLabel}>Est. cost</span>
-                                    <span class={styles.usageTooltipValue}>{costText ?? '$0.00'}</span>
-                                  </div>
-                                )}
-                              >
-                                <For each={LEGEND_ORDER}>
-                                  {(spec) => {
-                                    const hidden = () => hiddenSet().has(spec.key)
-                                    return (
-                                      <div
-                                        class={hidden()
-                                          ? `${styles.usageTooltipRow} ${styles.usageTooltipRowHidden}`
-                                          : styles.usageTooltipRow}
-                                      >
-                                        <span class={styles.swatch} style={{ 'background-color': spec.color }} />
-                                        <span class={styles.usageTooltipLabel}>{spec.label}</span>
-                                        <span class={styles.usageTooltipValue}>
-                                          {formatCompactTokens(spec.readTokens(bucket.tokens))}
-                                        </span>
-                                      </div>
-                                    )
-                                  }}
-                                </For>
+                              <Show when={props.metric === 'cost'}>
+                                <div class={styles.usageTooltipRow}>
+                                  <span class={styles.swatch} style={{ 'background-color': 'var(--primary)' }} />
+                                  <span class={styles.usageTooltipLabel}>Est. cost</span>
+                                  <span class={styles.usageTooltipValue}>{costText() ?? '$0.00'}</span>
+                                </div>
                               </Show>
+                              <For each={LEGEND_ORDER}>
+                                {(spec) => {
+                                  const hidden = () => props.metric === 'tokens' && hiddenSet().has(spec.key)
+                                  return (
+                                    <div
+                                      class={hidden()
+                                        ? `${styles.usageTooltipRow} ${styles.usageTooltipRowHidden}`
+                                        : styles.usageTooltipRow}
+                                    >
+                                      <span class={styles.swatch} style={{ 'background-color': spec.color }} />
+                                      <span class={styles.usageTooltipLabel}>{spec.label}</span>
+                                      <span class={styles.usageTooltipValue}>
+                                        {formatCompactTokens(spec.readTokens(current().tokens))}
+                                      </span>
+                                    </div>
+                                  )
+                                }}
+                              </For>
                             </div>
                           </div>
-                        )
-                      }}
-                    />
-                  )}
-                </Show>
+                        )}
+                      </Show>
+                    )
+                  }}
+                />
               )
             }}
           </Show>

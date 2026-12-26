@@ -6,13 +6,15 @@ import type { ArtifactTableData } from '~/generated/proto/leapmux/v1/artifact_pb
 import type { MarkdownRichSlot, MarkdownSegment, MarkdownSlideSegment, RenderedMarkdown } from '~/lib/markdownSegments'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
-import { chartHasData, chartSeriesName, seriesValues } from '~/components/chat/model/chartResult'
+import { chartHasData, chartSeriesName } from '~/components/chat/model/chartResult'
 import {
+  chartCanPlotSvg,
+  chartLegendEntries,
   chartPointRows,
+  chartPolarMultiSeriesNotice,
   chartTruncationNotice,
   chartValueBlock,
   chartValueColumns,
-  SLICE_CHART_SHAPES,
 } from '~/components/chat/results/chartTableData'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -25,7 +27,7 @@ import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
 import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import { syntaxStylesUsedBy } from '~/lib/syntaxStyleClass'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
-import { chartSeriesColor, chartSeriesVarsFromDiagramVars } from '~/styles/chartPalette'
+import { chartSeriesVarsFromDiagramVars } from '~/styles/chartPalette'
 import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '~/styles/diagramPaletteCore'
 import { defaultTheme } from '~/styles/themes/default'
 import { artifactSourceText, fencedArtifactMarkdown } from './ArtifactDocument'
@@ -56,7 +58,7 @@ function buildVariantVars(variantIndex: 0 | 1): string {
     ['--pele-surface-alt', palette['--muted']!],
     ...Object.entries(DIAGRAM_POLARITY_VARS),
     ...Object.entries(diagramVars),
-    ...Object.entries(chartSeriesVarsFromDiagramVars(diagramVars)),
+    ...Object.entries(chartSeriesVarsFromDiagramVars(diagramVars, variant)),
   ]
   return entries.map(([key, value]) => `  ${key}: ${value};`).join('\n')
 }
@@ -263,7 +265,7 @@ table caption {
   height: auto;
   margin: 0 auto;
 }
-.export-chart-svg {
+.export-diagram svg.export-chart-svg {
   display: block;
   width: 100%;
   max-width: 560px;
@@ -461,28 +463,13 @@ function renderChartDataTablesHtml(source: ChartResult): string {
 }
 
 function renderChartLegendHtml(source: ChartResult): string {
-  if (SLICE_CHART_SHAPES.has(source.shape)) {
-    const first = source.series[0]
-    const values = first
-      ? seriesValues(first)
-      : []
-    if (values.length === 0)
-      return ''
-    const items = values.flatMap((value, index) => value > 0
-      ? [`<span class="export-chart-legend-entry"><span class="export-chart-swatch" style="background-color:${chartSeriesColor(index)}"></span>${escapeHtml(source.labels[index] ?? `#${index + 1}`)}</span>`]
-      : [])
-    return items.length > 0
-      ? `<div class="export-chart-legend">${items.join('')}</div>`
-      : ''
-  }
-  if (source.series.length <= 1 && !source.series.some(s => s.label))
+  const entries = chartLegendEntries(source)
+  if (entries.length === 0)
     return ''
-  const items = source.series.flatMap((series, index) => series.label
-    ? [`<span class="export-chart-legend-entry"><span class="export-chart-swatch" style="background-color:${chartSeriesColor(index)}"></span>${escapeHtml(series.label)}</span>`]
-    : [])
-  return items.length > 0
-    ? `<div class="export-chart-legend">${items.join('')}</div>`
-    : ''
+  const items = entries.map(entry => (
+    `<span class="export-chart-legend-entry"><span class="export-chart-swatch" style="background-color:${entry.color}"></span>${escapeHtml(entry.label)}</span>`
+  ))
+  return `<div class="export-chart-legend">${items.join('')}</div>`
 }
 
 function renderChartHtml(source: ChartResult, sectionTitle?: string, svg?: string): string {
@@ -501,6 +488,9 @@ function renderChartHtml(source: ChartResult, sectionTitle?: string, svg?: strin
     parts.push('<p>The chart carries no data.</p>')
     return parts.join('')
   }
+  const polarNotice = chartPolarMultiSeriesNotice(source)
+  if (polarNotice)
+    parts.push(`<p class="export-notice">${escapeHtml(polarNotice)}</p>`)
   if (svg)
     parts.push(`<div class="export-diagram">${svg}</div>`)
   const legend = renderChartLegendHtml(source)
@@ -555,7 +545,7 @@ export async function buildPortableArtifactHtml(opts: {
     case ArtifactKind.CHART: {
       const chart = readArtifactChart(fromJsonString(ArtifactChartSnapshotSchema, artifactSourceText(body.bytes)))
       let svg: string | undefined
-      if (!chart.error && chartHasData(chart)) {
+      if (!chart.error && chartHasData(chart) && chartCanPlotSvg(chart)) {
         signal?.throwIfAborted()
         const { renderChartResultSvg } = await import('~/components/charts/renderChartResultSvg')
         signal?.throwIfAborted()

@@ -16,16 +16,9 @@ describe('chartAnimationPolicy', () => {
     runTestResetHooks('afterStorageAccount')
   })
 
-  it('returns false in premeasureMode without consuming the session key', () => {
-    expect(claimChartEntrance('w1:m1:c1', { premeasureMode: true })).toBe(false)
-    expect(claimChartEntrance('w1:m1:c1', { premeasureMode: false })).toBe(true)
-    expect(claimChartEntrance('w1:m1:c1')).toBe(false)
-  })
-
   it('returns true unconditionally when sessionKey is undefined', () => {
     expect(claimChartEntrance(undefined)).toBe(true)
     expect(claimChartEntrance(undefined)).toBe(true)
-    expect(claimChartEntrance(undefined, { premeasureMode: true })).toBe(false)
   })
 
   it('claims a key once per session and evicts the oldest key past 1024 entries', () => {

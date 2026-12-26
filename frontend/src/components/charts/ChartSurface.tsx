@@ -61,8 +61,7 @@ function applySvgTestId(svg: Element | null, testId: string | undefined): void {
 /**
  * Shared SolidJS chart surface wrapping TanStack Charts' public
  * `createChartRendererAdapter` with keyed Warm Precision SVG motion,
- * synchronous prerender layout, reactive updates, and custom Solid `<Portal>`
- * tooltip bodies.
+ * reactive updates, and custom Solid `<Portal>` tooltip bodies.
  */
 export function ChartSurface<
   TDatum = unknown,
@@ -71,30 +70,30 @@ export function ChartSurface<
 >(props: ChartSurfaceProps<TDatum, TXValue, TYValue>): JSX.Element {
   const generatedIdPrefix = `ts-chart-${createUniqueId().replaceAll(/[^a-zA-Z0-9_-]/g, '')}`
   const [tooltipTarget, setTooltipTarget] = createSignal<ChartTooltipBodyTarget<TDatum, TXValue, TYValue> | null>(null)
+  const tooltipMountElement = createMemo(() => tooltipTarget()?.element ?? null)
 
+  // `animateInitial` is a mount-time option only; untrack it so post-mount
+  // updates do not swap renderer identity and tear down the mounted surface.
   const renderer = createMemo(() => props.animate === false
     ? createSvgChartRenderer<TDatum, TXValue, TYValue>(renderChartSvg)
-    : createChartMotionRenderer<TDatum, TXValue, TYValue>(props.animateInitial ?? true))
+    : createChartMotionRenderer<TDatum, TXValue, TYValue>(untrack(() => props.animateInitial ?? true)))
 
   const buildHostOptions = (): ChartRendererHostOptions<TDatum, TXValue, TYValue> => {
-    const testId = props.svgTestId
     const userOnRender = props.onRender
-    const onRender = testId || userOnRender
-      ? (ctx: ChartRendererRenderContext<TDatum, TXValue, TYValue>) => {
-          const element = ctx.surface.defaultElement ?? ctx.surface.element
-          const SvgCtor = ctx.container.ownerDocument.defaultView?.SVGSVGElement
-          if (!SvgCtor || !(element instanceof SvgCtor))
-            return
-          applySvgTestId(element, testId)
-          userOnRender?.({
-            container: ctx.container,
-            scene: ctx.scene,
-            surface: ctx.surface,
-            svg: element,
-            interaction: ctx.interaction,
-          })
-        }
-      : undefined
+    const onRender = (ctx: ChartRendererRenderContext<TDatum, TXValue, TYValue>) => {
+      const element = ctx.surface.defaultElement ?? ctx.surface.element
+      const SvgCtor = ctx.container.ownerDocument.defaultView?.SVGSVGElement
+      if (!SvgCtor || !(element instanceof SvgCtor))
+        return
+      applySvgTestId(element, untrack(() => props.svgTestId))
+      userOnRender?.({
+        container: ctx.container,
+        scene: ctx.scene,
+        surface: ctx.surface,
+        svg: element,
+        interaction: ctx.interaction,
+      })
+    }
 
     const options: ChartRendererHostOptions<TDatum, TXValue, TYValue> = {
       definition: props.definition,
@@ -102,6 +101,7 @@ export function ChartSurface<
       initialWidth: props.initialWidth ?? 640,
       idPrefix: props.idPrefix ?? generatedIdPrefix,
       renderer: renderer(),
+      onRender,
     }
 
     if (props.ariaDescription !== undefined)
@@ -110,8 +110,6 @@ export function ChartSurface<
       options.width = props.width
     if (typeof props.height === 'number')
       options.height = props.height
-    if (onRender !== undefined)
-      options.onRender = onRender
     if (props.renderTooltipBody !== undefined)
       options.onTooltipBodyChange = setTooltipTarget
 
@@ -119,20 +117,36 @@ export function ChartSurface<
   }
 
   const adapter = createChartRendererAdapter<TDatum, TXValue, TYValue>(untrack(buildHostOptions))
-  const initialSvgMarkup = adapter.prerender()
 
   let surfaceElement: HTMLDivElement | undefined
+  let mounted = false
 
   createEffect(() => {
-    adapter.update(buildHostOptions())
+    const nextOptions = buildHostOptions()
+    if (!mounted)
+      return
+    adapter.update(nextOptions)
+  })
+
+  // Keep `data-testid` synchronized on `<svg>` even when `svgTestId` changes
+  // or clears to `undefined` without triggering an adapter re-render.
+  createEffect(() => {
+    const testId = props.svgTestId
+    if (!mounted || !surfaceElement)
+      return
+    applySvgTestId(surfaceElement.querySelector('svg.ts-chart'), testId)
   })
 
   onMount(() => {
-    if (surfaceElement)
-      adapter.mount(surfaceElement)
+    if (!surfaceElement)
+      return
+    adapter.mount(surfaceElement)
+    mounted = true
+    applySvgTestId(surfaceElement.querySelector('svg.ts-chart'), untrack(() => props.svgTestId))
   })
 
   onCleanup(() => {
+    mounted = false
     adapter.destroy()
   })
 
@@ -161,31 +175,29 @@ export function ChartSurface<
         <div
           ref={(el) => {
             surfaceElement = el
-            el.innerHTML = initialSvgMarkup
-            applySvgTestId(el.querySelector('svg'), untrack(() => props.svgTestId))
           }}
           class="ts-chart-surface"
           style={{ width: '100%', height: '100%' }}
         />
       </div>
-      <Show when={props.renderTooltipBody && tooltipTarget()}>
-        {target => (
-          <Portal mount={target().element}>
+      <Show when={props.renderTooltipBody && tooltipMountElement()}>
+        {mountEl => (
+          <Portal mount={mountEl()}>
             {props.renderTooltipBody!({
               get primaryPoint() {
-                return target().primaryPoint
+                return tooltipTarget()?.primaryPoint
               },
               get points() {
-                return target().points
+                return tooltipTarget()?.points ?? []
               },
               get content() {
-                return target().content
+                return tooltipTarget()?.content ?? { rows: [] }
               },
               get pinned() {
-                return target().pinned
+                return tooltipTarget()?.pinned ?? false
               },
               get dismiss() {
-                return target().dismiss
+                return tooltipTarget()?.dismiss ?? (() => {})
               },
             })}
           </Portal>

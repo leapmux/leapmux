@@ -2,7 +2,7 @@ import type { ChartResult } from '../model/chartResult'
 import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
+import { loadChartRuntime } from '~/components/charts/chartRuntime'
 import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartResultFromSpec } from '../model/chartResult'
 import { ChartResultBody } from './chartResult'
 
@@ -12,7 +12,7 @@ function draw(spec: Record<string, unknown>, meta?: { title?: string, descriptio
 
 describe('the chart body (ChartResultBody)', () => {
   beforeAll(async () => {
-    await preloadChartRuntimeForTest()
+    await loadChartRuntime()
   })
 
   afterEach(() => {
@@ -363,5 +363,62 @@ describe('the chart body (ChartResultBody)', () => {
     const container = render(() => <ChartResultBody source={source} />).container
     expect(container.querySelector('svg')).not.toBeNull()
     expect(container.textContent).not.toContain('carries no data')
+  })
+
+  it('omits empty legends, filters non-finite pie slices from legends, falls back to tables for point-only polar charts, and discloses multi-series polarArea', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+
+    // Multi-series bar chart with no series labels renders no empty legend wrapper.
+    const unlabeledBars = render(() => (
+      <ChartResultBody
+        source={{
+          shape: 'bar',
+          labels: ['A', 'B'],
+          series: [{ values: [1, 2] }, { values: [3, 4] }],
+        }}
+      />
+    ))
+    expect(unlabeledBars.container.querySelectorAll('[data-artifact-element]')).toHaveLength(0)
+
+    // Pie chart with Infinity slice emits swatch only for the finite positive slice.
+    const infPie = render(() => (
+      <ChartResultBody
+        source={{
+          shape: 'pie',
+          labels: ['Finite', 'Infinite'],
+          series: [{ values: [10, Number.POSITIVE_INFINITY] }],
+        }}
+      />
+    ))
+    expect(infPie.container.querySelector('[data-artifact-element="Finite"]')).not.toBeNull()
+    expect(infPie.container.querySelector('[data-artifact-element="Infinite"]')).toBeNull()
+
+    // Point-only radar chart falls back to data tables instead of a blank polar grid.
+    const pointRadar = render(() => (
+      <ChartResultBody
+        source={{
+          shape: 'radar',
+          labels: ['A', 'B'],
+          series: [{ label: 'Coords', points: [{ x: 1, y: 2 }] }],
+        }}
+      />
+    ))
+    expect(pointRadar.container.querySelector('svg')).toBeNull()
+    expect(pointRadar.container.querySelector('table[aria-label="Chart points"]')).not.toBeNull()
+
+    // Multi-series polarArea discloses that only the first series is plotted.
+    const multiPolar = render(() => (
+      <ChartResultBody
+        source={{
+          shape: 'polarArea',
+          labels: ['North', 'South'],
+          series: [
+            { label: 'First', values: [10, 20] },
+            { label: 'Second', values: [30, 40] },
+          ],
+        }}
+      />
+    ))
+    expect(multiPolar.container.textContent).toContain('plots the first series')
   })
 })

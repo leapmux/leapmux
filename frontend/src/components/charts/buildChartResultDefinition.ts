@@ -14,9 +14,9 @@ import type {
   ChartValue,
   StaticChartDefinition,
 } from '@tanstack/charts'
-import type { PolarMark } from '@tanstack/charts/polar'
-import type { ChartResult, ChartSeries, ChartShape } from '~/components/chat/model/chartResult'
-import { areaY, barY, dot, group, lineY } from '@tanstack/charts'
+import type { PolarAngleOptions, PolarMark } from '@tanstack/charts/polar'
+import type { ChartResult, ChartSeries } from '~/components/chat/model/chartResult'
+import { areaY, barY, dot, group, lineY, ruleY } from '@tanstack/charts'
 import { crosshair } from '@tanstack/charts/crosshair'
 import {
   angleGrid,
@@ -34,22 +34,31 @@ import { scaleBand } from '@tanstack/charts/scales/band'
 import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { scalePoint } from '@tanstack/charts/scales/point'
 import { curveLinearClosed } from 'd3-shape'
-import { chartSeriesId, chartSeriesName, seriesPoints, seriesValues } from '~/components/chat/model/chartResult'
+import {
+  chartCategoryLabel,
+  chartSeriesId,
+  chartSeriesName,
+  chartShapeOf,
+  CIRCULAR_CHART_SHAPES,
+  seriesPoints,
+  seriesValues,
+} from '~/components/chat/model/chartResult'
 import { chartSeriesColor } from '~/styles/chartPalette'
-import { formatCompactAxisNumber } from './chartFormatters'
+import { formatChartTooltipNumber, formatCompactAxisNumber } from './chartFormatters'
 import { WARM_PRECISION_CHART_THEME } from './chartThemeTokens'
-
-const CARTESIAN_SHAPES: ReadonlySet<ChartShape> = new Set(['bar', 'line', 'area', 'scatter', 'bubble'])
-const CIRCULAR_SHAPES: ReadonlySet<ChartShape> = new Set(['pie', 'doughnut'])
 
 /** Safe half-span cap so `max - min` never overflows IEEE-754 float64 to `Infinity`. */
 const SAFE_EXTENT_LIMIT = Number.MAX_VALUE / 4
 
-export interface BuildChartResultOptions {
-  interactive: boolean
-  tooltip?: ChartTooltipInput<unknown, ChartValue, ChartValue, 'dom'> | false | undefined
-  seriesColors?: readonly string[] | undefined
-}
+/** Magnitude above which numeric axes rescale domain and plotted coordinates by a power of 10. */
+const SAFE_SCALE_THRESHOLD = 1e150
+
+export type BuildChartResultOptions
+  = | { interactive: false }
+    | {
+      interactive: true
+      tooltip?: ChartTooltipInput<unknown, ChartValue, ChartValue, 'dom'> | false | undefined
+    }
 
 interface CategoryDatum {
   readonly rowKind: 'category'
@@ -60,6 +69,7 @@ interface CategoryDatum {
   readonly seriesKey: string
   readonly seriesName: string
   readonly value: number
+  readonly plotValue: number
   readonly color: string
 }
 
@@ -71,6 +81,8 @@ interface CoordinateDatum {
   readonly seriesName: string
   readonly x: number
   readonly y: number
+  readonly plotX: number
+  readonly plotY: number
   readonly r?: number | undefined
   readonly renderedRadius: number
   readonly color: string
@@ -80,31 +92,14 @@ interface SliceDatum {
   readonly rowKind: 'slice'
   readonly id: string
   readonly sliceIndex: number
-  readonly categoryKey?: string | undefined
-  readonly value: number
+  readonly categoryKey: string
+  readonly rawValue: number
+  readonly plotValue: number
   readonly share: number
   readonly color: string
 }
 
 type ChartResultDatum = CategoryDatum | CoordinateDatum | SliceDatum
-
-function resolveSeriesShape(source: ChartResult, series: ChartSeries): ChartShape {
-  if (series.shape === undefined || series.shape === source.shape)
-    return source.shape
-  if (CARTESIAN_SHAPES.has(source.shape) && CARTESIAN_SHAPES.has(series.shape))
-    return series.shape
-  if (CIRCULAR_SHAPES.has(source.shape) && CIRCULAR_SHAPES.has(series.shape))
-    return series.shape
-  return source.shape
-}
-
-function resolveColor(index: number, seriesColors?: readonly string[]): string {
-  if (seriesColors && seriesColors.length > 0) {
-    const count = seriesColors.length
-    return seriesColors[((index % count) + count) % count]!
-  }
-  return chartSeriesColor(index)
-}
 
 function clampExtentBound(value: number): number {
   if (value > SAFE_EXTENT_LIMIT)
@@ -119,7 +114,10 @@ function clampExtentBound(value: number): number {
  * numbers without spreading arguments onto the call stack and without
  * overflowing `max - min` to `Infinity` on extreme floats (`±1e150`, `±1e308`).
  */
-export function computeFiniteExtent(values: Iterable<number>): { min: number, max: number } | undefined {
+export function computeFiniteExtent(
+  values: Iterable<number>,
+  options?: { centerZero?: boolean },
+): { min: number, max: number } | undefined {
   let min = Number.POSITIVE_INFINITY
   let max = Number.NEGATIVE_INFINITY
   let found = false
@@ -144,7 +142,7 @@ export function computeFiniteExtent(values: Iterable<number>): { min: number, ma
 
   if (min === max) {
     if (min === 0)
-      return { min: 0, max: 1 }
+      return options?.centerZero ? { min: -1, max: 1 } : { min: 0, max: 1 }
     const pad = Math.max(Math.abs(min) * 0.1, 1)
     let lo = clampExtentBound(min - pad)
     let hi = clampExtentBound(max + pad)
@@ -160,53 +158,84 @@ export function computeFiniteExtent(values: Iterable<number>): { min: number, ma
   return { min, max }
 }
 
-function computeCartesianYDomain(source: ChartResult): [number, number] {
-  let min = 0
-  let max = 0
-  for (const series of source.series) {
-    for (const value of seriesValues(series)) {
-      if (!Number.isFinite(value))
-        continue
-      if (value < min)
-        min = value
-      if (value > max)
-        max = value
-    }
-    for (const point of seriesPoints(series)) {
-      if (!Number.isFinite(point.y))
-        continue
-      if (point.y < min)
-        min = point.y
-      if (point.y > max)
-        max = point.y
-    }
+function computeAxisScaleFactor(values: Iterable<number>): number {
+  let maxAbs = 0
+  for (const value of values) {
+    if (!Number.isFinite(value))
+      continue
+    const abs = Math.abs(value)
+    if (abs > maxAbs)
+      maxAbs = abs
   }
-  const extent = computeFiniteExtent([min, max])
-  if (!extent)
-    return [0, 1]
-  return [extent.min, extent.max]
+  if (maxAbs <= SAFE_SCALE_THRESHOLD)
+    return 1
+  const exp = Math.floor(Math.log10(maxAbs))
+  const factor = 10 ** exp
+  return Number.isFinite(factor) && factor > 0 ? factor : 1
 }
 
-function computePointXDomain(source: ChartResult): [number, number] {
-  function* allPointXs(): Generator<number> {
-    for (const series of source.series) {
-      for (const point of seriesPoints(series))
-        yield point.x
-    }
+function computeScaledAxisDomain(
+  values: Iterable<number>,
+  options?: { includeZero?: boolean, centerZero?: boolean },
+): { domain: [number, number], scaleFactor: number } {
+  const buffered: number[] = []
+  let maxAbs = 0
+  let min = options?.includeZero ? 0 : Number.POSITIVE_INFINITY
+  let max = options?.includeZero ? 0 : Number.NEGATIVE_INFINITY
+  let found = Boolean(options?.includeZero)
+
+  for (const value of values) {
+    if (!Number.isFinite(value))
+      continue
+    found = true
+    const abs = Math.abs(value)
+    if (abs > maxAbs)
+      maxAbs = abs
+    if (value < min)
+      min = value
+    if (value > max)
+      max = value
   }
-  const extent = computeFiniteExtent(allPointXs())
-  return extent ? [extent.min, extent.max] : [0, 1]
+
+  if (!found)
+    return { domain: [0, 1], scaleFactor: 1 }
+
+  const scaleFactor = maxAbs > SAFE_SCALE_THRESHOLD
+    ? 10 ** Math.floor(Math.log10(maxAbs))
+    : 1
+  buffered.push(min / scaleFactor, max / scaleFactor)
+  const extent = computeFiniteExtent(buffered, { centerZero: options?.centerZero ?? false })
+  return {
+    domain: extent ? [extent.min, extent.max] : [0, 1],
+    scaleFactor,
+  }
 }
 
-function formatNumericTick(value: ChartValue): string {
-  return typeof value === 'number' ? formatCompactAxisNumber(value) : String(value)
+function formatScaledNumericTick(value: ChartValue, scaleFactor: number): string {
+  if (typeof value !== 'number')
+    return String(value)
+  if (!Number.isFinite(value))
+    return ''
+  if (value === 0)
+    return '0'
+  if (scaleFactor === 1)
+    return formatCompactAxisNumber(value)
+  const restored = value * scaleFactor
+  if (Number.isFinite(restored))
+    return formatCompactAxisNumber(restored)
+  const baseExp = Math.round(Math.log10(scaleFactor))
+  const sign = value < 0 ? '-' : ''
+  const abs = Math.abs(value)
+  const extraExp = Math.floor(Math.log10(abs))
+  const mantissa = abs / (10 ** extraExp)
+  return `${sign}${mantissa.toFixed(1)}e+${baseExp + extraExp}`
 }
 
 function makeCategoryLabelFormatter(source: ChartResult): (value: ChartValue) => string {
   return (value: ChartValue) => {
     const index = Number(value)
     if (Number.isInteger(index) && index >= 0)
-      return source.labels[index] ?? `#${index + 1}`
+      return chartCategoryLabel(source, index)
     return String(value)
   }
 }
@@ -229,6 +258,39 @@ function isResultDatum(value: unknown): value is ChartResultDatum {
     && (value.rowKind === 'category' || value.rowKind === 'coordinate' || value.rowKind === 'slice')
 }
 
+function finalizeChartDefinition(
+  source: ChartResult,
+  options: BuildChartResultOptions,
+  partial: {
+    guides?: false
+    scales: StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'>['scales']
+    marks: StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'>['marks']
+    interactiveFocus: NonNullable<StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'>['focus']>
+  },
+): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
+  const base = {
+    theme: WARM_PRECISION_CHART_THEME,
+    ...(partial.guides === false ? { guides: false as const } : {}),
+    scales: partial.scales,
+    marks: partial.marks,
+  }
+  if (!options.interactive) {
+    return {
+      ...base,
+      focus: false,
+      keyboard: false,
+      tooltip: false,
+    }
+  }
+  const mergedTooltip = mergeTooltipInput(options.tooltip, createChartResultTooltipContent(source))
+  return {
+    ...base,
+    focus: partial.interactiveFocus,
+    keyboard: true,
+    ...(mergedTooltip !== undefined ? { tooltip: mergedTooltip } : {}),
+  }
+}
+
 /**
  * Datum-kind-aware tooltip content formatter shared across all 9 `ChartShape`s
  * and mixed Cartesian charts so internal category keys (`"0"`, `"1"`) and
@@ -248,11 +310,11 @@ export function createChartResultTooltipContent(
 
     if (datum.rowKind === 'coordinate') {
       const rows = [
-        { label: 'x', value: formatCompactAxisNumber(datum.x) },
-        { label: 'y', value: formatCompactAxisNumber(datum.y) },
+        { label: 'x', value: formatChartTooltipNumber(datum.x) },
+        { label: 'y', value: formatChartTooltipNumber(datum.y) },
       ]
       if (datum.r !== undefined)
-        rows.push({ label: 'r', value: formatCompactAxisNumber(datum.r) })
+        rows.push({ label: 'r', value: formatChartTooltipNumber(datum.r) })
       return {
         title: datum.seriesName,
         color: datum.color,
@@ -261,16 +323,16 @@ export function createChartResultTooltipContent(
     }
 
     if (datum.rowKind === 'slice') {
-      const sliceLabel = source.labels[datum.sliceIndex] ?? `#${datum.sliceIndex + 1}`
+      const sliceLabel = chartCategoryLabel(source, datum.sliceIndex)
       const rows = [
         {
           label: 'Value',
-          value: formatCompactAxisNumber(datum.value),
+          value: formatChartTooltipNumber(datum.rawValue),
           color: datum.color,
           active: true,
         },
       ]
-      if (source.shape === 'pie' || source.shape === 'doughnut') {
+      if (CIRCULAR_CHART_SHAPES.has(source.shape)) {
         rows.push({
           label: 'Share',
           value: `${Math.round(datum.share * 100)}%`,
@@ -286,7 +348,7 @@ export function createChartResultTooltipContent(
     }
 
     // Category datum (`bar`, `line`, `area`, `radar`)
-    const categoryLabel = source.labels[datum.categoryIndex] ?? `#${datum.categoryIndex + 1}`
+    const categoryLabel = chartCategoryLabel(source, datum.categoryIndex)
     const seenSeries = new Set<number>()
     const rows: Array<{ label: string, value: string, color: string, active: boolean }> = []
     for (const point of points) {
@@ -298,7 +360,7 @@ export function createChartResultTooltipContent(
       seenSeries.add(pointDatum.seriesIndex)
       rows.push({
         label: pointDatum.seriesName,
-        value: formatCompactAxisNumber(pointDatum.value),
+        value: formatChartTooltipNumber(pointDatum.value),
         color: pointDatum.color,
         active: pointDatum.seriesIndex === datum.seriesIndex,
       })
@@ -409,55 +471,192 @@ function createMixedCartesianFocusStrategy(): ChartFocusStrategy<unknown, ChartV
 }
 
 function bubbleRadius(r: number | undefined): number {
-  if (r === 0)
+  if (r === undefined)
+    return 3
+  if (!Number.isFinite(r) || r <= 0)
     return 0
-  return Math.max(Math.min(r ?? 3, 20), 2)
+  return Math.max(Math.min(r, 20), 2)
+}
+
+function buildCategoryRows(params: {
+  series: ChartSeries
+  seriesIndex: number
+  seriesKey: string
+  seriesName: string
+  color: string
+  scaleFactor: number
+  fallbackPlotValue: number
+}): CategoryDatum[] {
+  const vals = seriesValues(params.series)
+  const rows: CategoryDatum[] = []
+  for (let idx = 0; idx < vals.length; idx++) {
+    const raw = vals[idx]!
+    const finite = Number.isFinite(raw)
+    rows.push({
+      rowKind: 'category',
+      id: `${params.seriesKey}:${idx}`,
+      categoryKey: String(idx),
+      categoryIndex: idx,
+      seriesIndex: params.seriesIndex,
+      seriesKey: params.seriesKey,
+      seriesName: params.seriesName,
+      value: finite ? raw : 0,
+      plotValue: finite ? raw / params.scaleFactor : params.fallbackPlotValue,
+      color: params.color,
+    })
+  }
+  return rows
+}
+
+function buildCoordinateRows(params: {
+  series: ChartSeries
+  seriesIndex: number
+  seriesKey: string
+  seriesName: string
+  color: string
+  isBubble: boolean
+  xScaleFactor: number
+  yScaleFactor: number
+}): CoordinateDatum[] {
+  const pts = seriesPoints(params.series)
+  const rows: CoordinateDatum[] = []
+  for (let idx = 0; idx < pts.length; idx++) {
+    const pt = pts[idx]!
+    if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y))
+      continue
+    const renderedRadius = params.isBubble ? bubbleRadius(pt.r) : 3
+    rows.push({
+      rowKind: 'coordinate',
+      id: `${params.seriesKey}:pt:${idx}`,
+      seriesIndex: params.seriesIndex,
+      seriesKey: params.seriesKey,
+      seriesName: params.seriesName,
+      x: pt.x,
+      y: pt.y,
+      plotX: pt.x / params.xScaleFactor,
+      plotY: pt.y / params.yScaleFactor,
+      r: params.isBubble && pt.r !== undefined && Number.isFinite(pt.r) ? pt.r : undefined,
+      renderedRadius,
+      color: params.color,
+    })
+  }
+  return rows
+}
+
+function buildSliceRows(source: ChartResult): {
+  rows: SliceDatum[]
+  rawCount: number
+} {
+  const first = source.series[0]
+  const rawValues = first ? seriesValues(first) : []
+  const clamped = rawValues.map(value => (Number.isFinite(value) ? Math.max(value, 0) : 0))
+
+  let maxVal = 0
+  for (const value of clamped) {
+    if (value > maxVal)
+      maxVal = value
+  }
+
+  let scaledTotal = 0
+  if (maxVal > 0) {
+    for (const value of clamped)
+      scaledTotal += value / maxVal
+  }
+
+  const rows: SliceDatum[] = []
+  for (let index = 0; index < clamped.length; index++) {
+    const value = clamped[index]!
+    if (value <= 0)
+      continue
+    const normalized = maxVal > 0 ? value / maxVal : 0
+    rows.push({
+      rowKind: 'slice',
+      id: `slice:${index}`,
+      sliceIndex: index,
+      categoryKey: String(index),
+      rawValue: value,
+      plotValue: normalized,
+      share: scaledTotal > 0 ? normalized / scaledTotal : 0,
+      color: chartSeriesColor(index),
+    })
+  }
+
+  return { rows, rawCount: clamped.length }
 }
 
 function buildCartesianDefinition(
   source: ChartResult,
   options: BuildChartResultOptions,
 ): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
-  const yDomain = computeCartesianYDomain(source)
+  function* allYValues(): Generator<number> {
+    for (const series of source.series) {
+      for (const value of seriesValues(series))
+        yield value
+      for (const point of seriesPoints(series))
+        yield point.y
+    }
+  }
+  function* allPointXs(): Generator<number> {
+    for (const series of source.series) {
+      for (const point of seriesPoints(series))
+        yield point.x
+    }
+  }
+
+  const { domain: yDomain, scaleFactor: yScaleFactor } = computeScaledAxisDomain(allYValues(), { includeZero: true })
   const yBaseline = Math.max(yDomain[0], 0)
   const formatCategoryLabel = makeCategoryLabelFormatter(source)
 
-  const classified = source.series.map((series, index) => ({
-    series,
-    index,
-    shape: resolveSeriesShape(source, series),
-    color: resolveColor(index, options.seriesColors),
-    seriesKey: chartSeriesId(series, index),
-    seriesName: chartSeriesName(series, index),
-  }))
+  const classified = source.series.map((series, index) => {
+    const shape = chartShapeOf(source, series)
+    const vals = seriesValues(series)
+    const pts = seriesPoints(series)
+    const isCoordinateSeries = shape === 'scatter' || shape === 'bubble'
+      ? pts.length > 0
+      : pts.length > 0 && vals.length === 0
+    const isCategoricalSeries = (shape === 'bar' || shape === 'line' || shape === 'area') && !isCoordinateSeries && vals.length > 0
+    return {
+      series,
+      index,
+      shape,
+      isCoordinateSeries,
+      isCategoricalSeries,
+      color: chartSeriesColor(index),
+      seriesKey: chartSeriesId(series, index),
+      seriesName: chartSeriesName(series, index),
+    }
+  })
 
   let maxValuesLen = 0
-  let hasBar = false
+  let hasCategoricalBar = false
   let hasCategorical = false
   let hasCoordinate = false
 
   for (const item of classified) {
-    if (item.shape === 'bar' || item.shape === 'line' || item.shape === 'area') {
+    if (item.isCategoricalSeries) {
       hasCategorical = true
       if (item.shape === 'bar')
-        hasBar = true
+        hasCategoricalBar = true
       const len = seriesValues(item.series).length
       if (len > maxValuesLen)
         maxValuesLen = len
     }
-    else if (item.shape === 'scatter' || item.shape === 'bubble') {
-      if (seriesPoints(item.series).length > 0 || !hasCategorical)
-        hasCoordinate = true
+    else if (item.isCoordinateSeries) {
+      hasCoordinate = true
     }
   }
 
-  // If the chart itself is a categorical shape with zero series data, still build categorical axes.
+  // If no series carries data, pick the default axis family from the chart's own shape.
   if (!hasCategorical && !hasCoordinate) {
     if (source.shape === 'scatter' || source.shape === 'bubble')
       hasCoordinate = true
     else
       hasCategorical = true
   }
+
+  const { domain: xPointDomain, scaleFactor: xScaleFactor } = hasCoordinate
+    ? computeScaledAxisDomain(allPointXs(), { centerZero: true })
+    : { domain: [0, 1] as [number, number], scaleFactor: 1 }
 
   const isMixed = hasCategorical && hasCoordinate
   const marks: ChartMark<unknown, ChartValue, ChartValue, ChartValue, ChartValue, string, string>[] = []
@@ -466,7 +665,7 @@ function buildCartesianDefinition(
   const categoryKeys = Array.from({ length: categoryCount }, (_, i) => String(i))
 
   // Add crosshair behind marks for pure line/area interactive charts
-  if (options.interactive && hasCategorical && !hasBar && !hasCoordinate) {
+  if (options.interactive && hasCategorical && !hasCategoricalBar && !hasCoordinate) {
     marks.push(
       crosshair({
         x: { stroke: 'var(--border)', strokeDasharray: '3 3' },
@@ -475,32 +674,38 @@ function buildCartesianDefinition(
     )
   }
 
-  // Collect all bar series rows into one grouped barY mark so multiple bar series sit side by side.
+  // Draw a solid zero-baseline rule when Cartesian data crosses below zero.
+  if (yDomain[0] < 0 && yDomain[1] >= 0) {
+    marks.push(
+      ruleY([0], {
+        id: 'chart-zero-baseline',
+        stroke: 'var(--border)',
+        strokeWidth: 1,
+      }),
+    )
+  }
+
+  // Collect all categorical bar series rows into one grouped barY mark so multiple bar series sit side by side.
   const barRows: CategoryDatum[] = []
   for (const item of classified) {
-    if (item.shape !== 'bar')
+    if (item.shape !== 'bar' || !item.isCategoricalSeries)
       continue
-    const vals = seriesValues(item.series)
-    for (let idx = 0; idx < vals.length; idx++) {
-      barRows.push({
-        rowKind: 'category',
-        id: `${item.seriesKey}:${idx}`,
-        categoryKey: String(idx),
-        categoryIndex: idx,
-        seriesIndex: item.index,
-        seriesKey: item.seriesKey,
-        seriesName: item.seriesName,
-        value: vals[idx]!,
-        color: item.color,
-      })
-    }
+    barRows.push(...buildCategoryRows({
+      series: item.series,
+      seriesIndex: item.index,
+      seriesKey: item.seriesKey,
+      seriesName: item.seriesName,
+      color: item.color,
+      scaleFactor: yScaleFactor,
+      fallbackPlotValue: 0,
+    }))
   }
   if (barRows.length > 0) {
     marks.push(
       barY(barRows, {
         id: 'chart-bars',
         x: 'categoryKey',
-        y: 'value',
+        y: 'plotValue',
         z: 'seriesKey',
         color: 'seriesKey',
         key: 'id',
@@ -511,28 +716,25 @@ function buildCartesianDefinition(
     )
   }
 
-  // Emit line, area, scatter, and bubble series marks in series order.
+  // Emit line, area, coordinate-bar, scatter, and bubble series marks in series order.
   for (const item of classified) {
-    if (item.shape === 'line' || item.shape === 'area') {
-      const vals = seriesValues(item.series)
-      const rows: CategoryDatum[] = vals.map((value, idx) => ({
-        rowKind: 'category',
-        id: `${item.seriesKey}:${idx}`,
-        categoryKey: String(idx),
-        categoryIndex: idx,
+    if (item.isCategoricalSeries && (item.shape === 'line' || item.shape === 'area')) {
+      const rows = buildCategoryRows({
+        series: item.series,
         seriesIndex: item.index,
         seriesKey: item.seriesKey,
         seriesName: item.seriesName,
-        value,
         color: item.color,
-      }))
+        scaleFactor: yScaleFactor,
+        fallbackPlotValue: 0,
+      })
       if (item.shape === 'area' && rows.length > 0) {
         marks.push(
           areaY(rows, {
             id: `chart-area-${item.index}`,
             x: 'categoryKey',
             y1: yBaseline,
-            y2: 'value',
+            y2: 'plotValue',
             z: 'seriesKey',
             color: 'seriesKey',
             key: 'id',
@@ -546,7 +748,7 @@ function buildCartesianDefinition(
           lineY(rows, {
             id: `chart-line-${item.index}`,
             x: 'categoryKey',
-            y: 'value',
+            y: 'plotValue',
             z: 'seriesKey',
             color: 'seriesKey',
             key: 'id',
@@ -556,31 +758,74 @@ function buildCartesianDefinition(
         )
       }
     }
-    else if (item.shape === 'scatter' || item.shape === 'bubble') {
-      const pts = seriesPoints(item.series)
+    else if (item.isCoordinateSeries) {
       const isBubble = item.shape === 'bubble'
-      const rows: CoordinateDatum[] = pts.map((pt, idx) => {
-        const renderedRadius = isBubble ? bubbleRadius(pt.r) : 3
-        return {
-          rowKind: 'coordinate',
-          id: `${item.seriesKey}:pt:${idx}`,
-          seriesIndex: item.index,
-          seriesKey: item.seriesKey,
-          seriesName: item.seriesName,
-          x: pt.x,
-          y: pt.y,
-          r: isBubble ? pt.r : undefined,
-          renderedRadius,
-          color: item.color,
-        }
+      const rows = buildCoordinateRows({
+        series: item.series,
+        seriesIndex: item.index,
+        seriesKey: item.seriesKey,
+        seriesName: item.seriesName,
+        color: item.color,
+        isBubble,
+        xScaleFactor,
+        yScaleFactor,
       })
-      if (rows.length > 0) {
+      if (rows.length === 0)
+        continue
+      const xScaleOpt = isMixed ? { xScale: 'xPoint' as const } : {}
+      if (item.shape === 'bar') {
+        marks.push(
+          barY(rows, {
+            id: `chart-coord-bar-${item.index}`,
+            x: 'plotX',
+            y: 'plotY',
+            ...xScaleOpt,
+            z: 'seriesKey',
+            color: 'seriesKey',
+            key: 'id',
+            fill: item.color,
+            radius: { end: 2 },
+          }),
+        )
+      }
+      else if (item.shape === 'line' || item.shape === 'area') {
+        if (item.shape === 'area') {
+          marks.push(
+            areaY(rows, {
+              id: `chart-area-${item.index}`,
+              x: 'plotX',
+              y1: yBaseline,
+              y2: 'plotY',
+              ...xScaleOpt,
+              z: 'seriesKey',
+              color: 'seriesKey',
+              key: 'id',
+              fill: item.color,
+              fillOpacity: 0.18,
+            }),
+          )
+        }
+        marks.push(
+          lineY(rows, {
+            id: `chart-line-${item.index}`,
+            x: 'plotX',
+            y: 'plotY',
+            ...xScaleOpt,
+            z: 'seriesKey',
+            color: 'seriesKey',
+            key: 'id',
+            stroke: item.color,
+            strokeWidth: 2,
+          }),
+        )
+      }
+      else {
         marks.push(
           dot(rows, {
             id: `chart-dot-${item.index}`,
-            x: 'x',
-            y: 'y',
-            ...(isMixed ? { xScale: 'xPoint' } : {}),
+            x: 'plotX',
+            y: 'plotY',
+            ...xScaleOpt,
             z: 'seriesKey',
             color: 'seriesKey',
             key: 'id',
@@ -593,11 +838,10 @@ function buildCartesianDefinition(
     }
   }
 
-  const xPointDomain = hasCoordinate ? computePointXDomain(source) : [0, 1] as [number, number]
   const scales: Record<string, ChartPositionScaleOptions | null> = {
     x: hasCategorical
       ? {
-          scale: hasBar
+          scale: hasCategoricalBar
             ? scaleBand<string>().domain(categoryKeys).padding(0.22)
             : scalePoint<string>().domain(categoryKeys).padding(0.15),
           axis: {
@@ -611,7 +855,7 @@ function buildCartesianDefinition(
           grid: { stroke: 'var(--border)', strokeDasharray: '3 3' },
           axis: {
             line: { stroke: 'var(--border)' },
-            ticks: { format: formatNumericTick },
+            ticks: { format: value => formatScaledNumericTick(value, xScaleFactor) },
             tickLabels: { thin: true, fontSize: 10 },
           },
         },
@@ -620,7 +864,7 @@ function buildCartesianDefinition(
       grid: { stroke: 'var(--border)', strokeDasharray: '3 3' },
       axis: {
         line: false,
-        ticks: { format: formatNumericTick },
+        ticks: { format: value => formatScaledNumericTick(value, yScaleFactor) },
         tickLabels: { fontSize: 10 },
       },
     },
@@ -634,33 +878,53 @@ function buildCartesianDefinition(
     }
   }
 
-  const tooltipContent = createChartResultTooltipContent(source)
-  const focus = options.interactive
-    ? (isMixed
-        ? createMixedCartesianFocusStrategy()
-        : hasCategorical
-          ? 'group-x'
-          : 'nearest')
-    : false
+  const interactiveFocus = isMixed
+    ? createMixedCartesianFocusStrategy()
+    : hasCategorical
+      ? 'group-x'
+      : 'nearest'
 
-  const mergedTooltip = mergeTooltipInput(options.tooltip, tooltipContent)
-
-  return {
-    theme: WARM_PRECISION_CHART_THEME,
+  return finalizeChartDefinition(source, options, {
     scales,
     marks,
-    ...(options.interactive
-      ? {
-          focus,
-          keyboard: true,
-          ...(mergedTooltip !== undefined ? { tooltip: mergedTooltip } : {}),
-        }
-      : {
-          focus: false,
-          keyboard: false,
-          tooltip: false,
-        }),
-  }
+    interactiveFocus,
+  })
+}
+
+function buildPolarGridContainer<TDatum>(params: {
+  source: ChartResult
+  angleScale: PolarAngleOptions<string>
+  radiusDomain: [number, number]
+  gridShape: 'polygon' | 'circle'
+  marks: PolarMark<TDatum, string, number>[]
+}): ChartMark<unknown, ChartValue, ChartValue, ChartValue, ChartValue, string, string> {
+  const formatCategoryLabel = makeCategoryLabelFormatter(params.source)
+  return polar({
+    radiusRatio: 0.72,
+    inset: 8,
+    scales: {
+      angle: params.angleScale,
+      radius: {
+        scale: scaleLinear().domain(params.radiusDomain),
+      },
+    },
+    guides: [
+      radialGrid({
+        shape: params.gridShape,
+        ticks: 4,
+        stroke: 'var(--border)',
+        strokeDasharray: '2 2',
+      }),
+      angleGrid({
+        labels: true,
+        format: formatCategoryLabel,
+        stroke: 'var(--border)',
+        labelFill: 'var(--muted-foreground)',
+        labelFontSize: 10,
+      }),
+    ],
+    marks: params.marks,
+  })
 }
 
 function buildPieOrDoughnutDefinition(
@@ -668,36 +932,13 @@ function buildPieOrDoughnutDefinition(
   options: BuildChartResultOptions,
 ): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
   const first = source.series[0]
-  const rawValues = first ? seriesValues(first) : []
-  const clamped = rawValues.map(value => (Number.isFinite(value) ? Math.max(value, 0) : 0))
-  const total = clamped.reduce((sum, value) => sum + value, 0)
+  const resolvedShape = first ? chartShapeOf(source, first) : source.shape
+  const { rows: sliceInputs } = buildSliceRows(source)
+  const slices = pie(sliceInputs, { value: 'plotValue' })
 
-  const sliceInputs: SliceDatum[] = []
-  for (let index = 0; index < clamped.length; index++) {
-    const value = clamped[index]!
-    if (value <= 0)
-      continue
-    sliceInputs.push({
-      rowKind: 'slice',
-      id: `slice:${index}`,
-      sliceIndex: index,
-      value,
-      share: total > 0 ? value / total : 0,
-      color: resolveColor(index, options.seriesColors),
-    })
-  }
-
-  const slices = pie(sliceInputs, { value: 'value' })
-  const tooltipContent = createChartResultTooltipContent(source)
-  const mergedTooltip = mergeTooltipInput(options.tooltip, tooltipContent)
-
-  return {
-    theme: WARM_PRECISION_CHART_THEME,
+  return finalizeChartDefinition(source, options, {
     guides: false,
-    scales: {
-      x: null,
-      y: null,
-    },
+    scales: { x: null, y: null },
     marks: [
       polar({
         radiusRatio: 0.84,
@@ -712,34 +953,31 @@ function buildPieOrDoughnutDefinition(
             key: 'id',
             color: 'id',
             fill: row => row.color,
-            innerRadius: source.shape === 'doughnut' ? ({ radius }) => radius * 0.55 : 0,
+            innerRadius: resolvedShape === 'doughnut' ? ({ radius }) => radius * 0.55 : 0,
             cornerRadius: 2,
           }),
         ],
       }),
     ],
-    ...(options.interactive
-      ? {
-          focus: 'nearest',
-          keyboard: true,
-          ...(mergedTooltip !== undefined ? { tooltip: mergedTooltip } : {}),
-        }
-      : {
-          focus: false,
-          keyboard: false,
-          tooltip: false,
-        }),
-  }
+    interactiveFocus: 'nearest',
+  })
 }
 
 function buildRadarDefinition(
   source: ChartResult,
   options: BuildChartResultOptions,
 ): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
-  const formatCategoryLabel = makeCategoryLabelFormatter(source)
+  function* allRadarValues(): Generator<number> {
+    for (const series of source.series) {
+      for (const value of seriesValues(series))
+        yield value
+    }
+  }
+
+  const scaleFactor = computeAxisScaleFactor(allRadarValues())
   let maxValuesLen = 0
-  let minVal = 0
-  let maxVal = 0
+  let scaledMin = 0
+  let scaledMax = 0
 
   for (const series of source.series) {
     const vals = seriesValues(series)
@@ -748,50 +986,45 @@ function buildRadarDefinition(
     for (const value of vals) {
       if (!Number.isFinite(value))
         continue
-      if (value < minVal)
-        minVal = value
-      if (value > maxVal)
-        maxVal = value
+      const scaled = value / scaleFactor
+      if (scaled < scaledMin)
+        scaledMin = scaled
+      if (scaled > scaledMax)
+        scaledMax = scaled
     }
   }
 
   const categoryCount = Math.max(source.labels.length, maxValuesLen, 1)
   const categoryKeys = Array.from({ length: categoryCount }, (_, i) => String(i))
 
-  const floor = clampExtentBound(Math.min(0, minVal))
-  const clampedMax = clampExtentBound(maxVal)
-  let ceil = clampedMax > floor ? clampedMax : floor + 1
-  if (ceil === floor)
-    ceil = floor + Math.max(Math.abs(floor) * 0.1, 1)
-  if (!Number.isFinite(ceil - floor)) {
-    ceil = SAFE_EXTENT_LIMIT
-  }
+  const floor = Math.min(0, scaledMin)
+  const ceil = scaledMax > floor
+    ? scaledMax
+    : floor + Math.max(Math.abs(floor) * 0.1, 1)
 
   const polarMarks: PolarMark<CategoryDatum, string, number>[] = []
   source.series.forEach((series, seriesIndex) => {
     const vals = seriesValues(series)
     if (vals.length === 0)
       return
-    const color = resolveColor(seriesIndex, options.seriesColors)
+    const color = chartSeriesColor(seriesIndex)
     const seriesKey = chartSeriesId(series, seriesIndex)
     const seriesName = chartSeriesName(series, seriesIndex)
-    const rows: CategoryDatum[] = vals.map((value, idx) => ({
-      rowKind: 'category',
-      id: `${seriesKey}:${idx}`,
-      categoryKey: String(idx),
-      categoryIndex: idx,
+    const rows = buildCategoryRows({
+      series,
       seriesIndex,
       seriesKey,
       seriesName,
-      value: Number.isFinite(value) ? value : floor,
       color,
-    }))
+      scaleFactor,
+      fallbackPlotValue: floor,
+    })
 
     polarMarks.push(
       radialArea(rows, {
         id: `chart-radar-area-${seriesIndex}`,
         angle: 'categoryKey',
-        radius: 'value',
+        radius: 'plotValue',
         radius1: floor,
         key: 'id',
         z: 'seriesKey',
@@ -803,7 +1036,7 @@ function buildRadarDefinition(
       radialLine(rows, {
         id: `chart-radar-line-${seriesIndex}`,
         angle: 'categoryKey',
-        radius: 'value',
+        radius: 'plotValue',
         key: 'id',
         z: 'seriesKey',
         color: 'seriesKey',
@@ -814,7 +1047,7 @@ function buildRadarDefinition(
       radialDot(rows, {
         id: `chart-radar-dot-${seriesIndex}`,
         angle: 'categoryKey',
-        radius: 'value',
+        radius: 'plotValue',
         key: 'id',
         z: 'seriesKey',
         color: 'seriesKey',
@@ -829,144 +1062,54 @@ function buildRadarDefinition(
       radialLine([], {
         id: 'chart-radar-empty',
         angle: 'categoryKey',
-        radius: 'value',
+        radius: 'plotValue',
       }),
     )
   }
 
-  const tooltipContent = createChartResultTooltipContent(source)
-  const mergedTooltip = mergeTooltipInput(options.tooltip, tooltipContent)
-
-  return {
-    theme: WARM_PRECISION_CHART_THEME,
+  return finalizeChartDefinition(source, options, {
     guides: false,
-    scales: {
-      x: null,
-      y: null,
-    },
+    scales: { x: null, y: null },
     marks: [
-      polar({
-        radiusRatio: 0.72,
-        inset: 8,
-        scales: {
-          angle: {
-            scale: scalePoint<string>().domain(categoryKeys),
-            wrap: true,
-          },
-          radius: {
-            scale: scaleLinear().domain([floor, ceil]),
-          },
+      buildPolarGridContainer({
+        source,
+        angleScale: {
+          scale: scalePoint<string>().domain(categoryKeys),
+          wrap: true,
         },
-        guides: [
-          radialGrid({
-            shape: 'polygon',
-            ticks: 4,
-            stroke: 'var(--border)',
-            strokeDasharray: '2 2',
-          }),
-          angleGrid({
-            labels: true,
-            format: formatCategoryLabel,
-            stroke: 'var(--border)',
-            labelFill: 'var(--muted-foreground)',
-            labelFontSize: 10,
-          }),
-        ],
+        radiusDomain: [floor, ceil],
+        gridShape: 'polygon',
         marks: polarMarks,
       }),
     ],
-    ...(options.interactive
-      ? {
-          focus: focusGroupAngle,
-          keyboard: true,
-          ...(mergedTooltip !== undefined ? { tooltip: mergedTooltip } : {}),
-        }
-      : {
-          focus: false,
-          keyboard: false,
-          tooltip: false,
-        }),
-  }
+    interactiveFocus: focusGroupAngle,
+  })
 }
 
 function buildPolarAreaDefinition(
   source: ChartResult,
   options: BuildChartResultOptions,
 ): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
-  const formatCategoryLabel = makeCategoryLabelFormatter(source)
-  const first = source.series[0]
-  const rawValues = first ? seriesValues(first) : []
-  const clamped = rawValues.map(value => (Number.isFinite(value) ? Math.max(value, 0) : 0))
-  const total = clamped.reduce((sum, value) => sum + value, 0)
-
-  let maxVal = 0
-  for (const value of clamped) {
-    if (value > maxVal)
-      maxVal = value
-  }
-  const ceil = maxVal > 0 ? clampExtentBound(maxVal) : 1
-
-  const categoryCount = Math.max(source.labels.length, clamped.length, 1)
+  const { rows: sliceRows, rawCount } = buildSliceRows(source)
+  const categoryCount = Math.max(source.labels.length, rawCount, 1)
   const categoryKeys = Array.from({ length: categoryCount }, (_, i) => String(i))
 
-  const sliceRows: SliceDatum[] = []
-  for (let index = 0; index < clamped.length; index++) {
-    const value = clamped[index]!
-    if (value <= 0)
-      continue
-    sliceRows.push({
-      rowKind: 'slice',
-      id: `slice:${index}`,
-      sliceIndex: index,
-      categoryKey: String(index),
-      value,
-      share: total > 0 ? value / total : 0,
-      color: resolveColor(index, options.seriesColors),
-    })
-  }
-
-  const tooltipContent = createChartResultTooltipContent(source)
-  const mergedTooltip = mergeTooltipInput(options.tooltip, tooltipContent)
-
-  return {
-    theme: WARM_PRECISION_CHART_THEME,
+  return finalizeChartDefinition(source, options, {
     guides: false,
-    scales: {
-      x: null,
-      y: null,
-    },
+    scales: { x: null, y: null },
     marks: [
-      polar({
-        radiusRatio: 0.72,
-        inset: 8,
-        scales: {
-          angle: {
-            scale: scaleBand<string>().domain(categoryKeys).padding(0.06),
-          },
-          radius: {
-            scale: scaleLinear().domain([0, ceil]),
-          },
+      buildPolarGridContainer({
+        source,
+        angleScale: {
+          scale: scaleBand<string>().domain(categoryKeys).padding(0.06),
         },
-        guides: [
-          radialGrid({
-            shape: 'circle',
-            ticks: 4,
-            stroke: 'var(--border)',
-            strokeDasharray: '2 2',
-          }),
-          angleGrid({
-            labels: true,
-            format: formatCategoryLabel,
-            stroke: 'var(--border)',
-            labelFill: 'var(--muted-foreground)',
-            labelFontSize: 10,
-          }),
-        ],
+        radiusDomain: [0, 1],
+        gridShape: 'circle',
         marks: [
           radialBarRadius(sliceRows, {
             id: 'chart-polar-area',
             angle: 'categoryKey',
-            radius: 'value',
+            radius: 'plotValue',
             key: 'id',
             color: 'id',
             fill: row => row.color,
@@ -978,18 +1121,8 @@ function buildPolarAreaDefinition(
         ],
       }),
     ],
-    ...(options.interactive
-      ? {
-          focus: 'nearest',
-          keyboard: true,
-          ...(mergedTooltip !== undefined ? { tooltip: mergedTooltip } : {}),
-        }
-      : {
-          focus: false,
-          keyboard: false,
-          tooltip: false,
-        }),
-  }
+    interactiveFocus: 'nearest',
+  })
 }
 
 /**
@@ -1000,7 +1133,7 @@ export function buildChartResultDefinition(
   source: ChartResult,
   options: BuildChartResultOptions,
 ): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
-  if (CIRCULAR_SHAPES.has(source.shape))
+  if (CIRCULAR_CHART_SHAPES.has(source.shape))
     return buildPieOrDoughnutDefinition(source, options)
   if (source.shape === 'radar')
     return buildRadarDefinition(source, options)

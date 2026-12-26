@@ -3,7 +3,7 @@ import type { ArtifactInlineContext } from '~/components/artifacts/artifactInlin
 import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
+import { loadChartRuntime } from '~/components/charts/chartRuntime'
 import { checkKindModule } from '~/test-support/kindTestHarness'
 import { chartRenderer } from './chart'
 
@@ -14,7 +14,7 @@ beforeAll(async () => {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver
-  await preloadChartRuntimeForTest()
+  await loadChartRuntime()
 })
 
 const SAMPLE_CALL: ResolvedCall<'chart'> = {

@@ -6,7 +6,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
-import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
+import { loadChartRuntime } from '~/components/charts/chartRuntime'
 import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import * as toast from '~/components/common/Toast'
 import {
@@ -39,7 +39,7 @@ import { ArtifactTabView } from './ArtifactTabView'
 import { artifactFamilyViewState, peekArtifactFamilyViewState } from './artifactViewState'
 
 beforeAll(async () => {
-  await preloadChartRuntimeForTest()
+  await loadChartRuntime()
 })
 
 function selectArtifactText(element: HTMLElement) {

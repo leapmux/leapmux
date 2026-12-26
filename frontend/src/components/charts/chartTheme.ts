@@ -10,9 +10,6 @@ import { WARM_PRECISION_MOTION_TRANSITION } from './chartThemeTokens'
 
 /**
  * Create a Warm Precision keyed SVG motion renderer.
- *
- * Uses `initial: 'always'` when entrance motion is requested so the entrance
- * transition still runs after `adapter.prerender()` populates `<svg class="ts-chart">`.
  */
 export function createChartMotionRenderer<
   TDatum = unknown,
@@ -20,7 +17,7 @@ export function createChartMotionRenderer<
   TYValue extends ChartValue = ChartValue,
 >(initial: boolean): ChartRenderer<TDatum, TXValue, TYValue> {
   return motion<TDatum, TXValue, TYValue>({
-    initial: initial ? 'always' : false,
+    initial,
     transition: WARM_PRECISION_MOTION_TRANSITION,
     respectReducedMotion: true,
     resize: false,

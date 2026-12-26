@@ -27,6 +27,7 @@ const FAKE_RUNTIME = {
   buildChartResultDefinition: (() => ({})) as unknown as ChartRuntime['buildChartResultDefinition'],
   createWarmPrecisionTooltipOptions: (() => ({})) as unknown as ChartRuntime['createWarmPrecisionTooltipOptions'],
   buildStackedBarChartDefinition: (() => ({})) as unknown as ChartRuntime['buildStackedBarChartDefinition'],
+  tagTopYTickLabel: (() => {}) as unknown as ChartRuntime['tagTopYTickLabel'],
 } satisfies ChartRuntime
 
 describe('chartRuntime', () => {
@@ -196,9 +197,13 @@ describe('chartRuntime', () => {
     expect(attempt).toBe(2)
   })
 
-  it('falls back to ChartDataTables in ChartResultBody when the chart chunk fails to load', async () => {
+  it('falls back to ChartDataTables in ChartResultBody when the chart chunk fails to load and recovers on Retry', async () => {
+    let attempt = 0
     _resetChartRuntimeForTest(async () => {
-      throw new Error('chunk failed')
+      attempt += 1
+      if (attempt === 1)
+        throw new Error('chunk failed')
+      return realBundle
     })
 
     const source: ChartResult = {
@@ -216,6 +221,34 @@ describe('chartRuntime', () => {
     })
     expect(view.container.textContent).toContain('Q1')
     expect(view.container.textContent).toContain('20')
+
+    const retryBtn = view.getByRole('button', { name: 'Retry' })
+    fireEvent.click(retryBtn)
+
+    await waitFor(() => {
+      expect(view.container.querySelector('svg[role="img"]')).not.toBeNull()
+    })
+    expect(attempt).toBe(2)
+  })
+
+  it('does not trigger runtime chunk loading when ChartResultBody renders in premeasureMode', () => {
+    let loaderCalls = 0
+    _resetChartRuntimeForTest(async () => {
+      loaderCalls += 1
+      return realBundle
+    })
+
+    const source: ChartResult = {
+      shape: 'bar',
+      labels: ['A', 'B'],
+      series: [{ label: 'S', values: [3, 6] }],
+    }
+
+    const view = render(() => (
+      <ChartResultBody source={source} premeasureMode={true} animationKey="w1:premeasure:c1" />
+    ))
+    expect(view.container.querySelector('svg')).toBeNull()
+    expect(loaderCalls).toBe(0)
   })
 
   it('does not consume animationKey when ChartResultBody hides before a pending runtime load resolves', async () => {

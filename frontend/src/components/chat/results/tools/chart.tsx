@@ -19,6 +19,7 @@ export const chartRenderer: ToolKindRenderer<'chart'> = {
           source={call.result}
           premeasureMode={view.context?.premeasureMode}
           visible={view.context?.artifact ? view.context.artifact.visible() : true}
+          readiness={view.context?.readiness}
           animationKey={view.context?.artifact
             ? `${view.context.artifact.workerId}:${view.context.artifact.messageId}:${call.id}`
             : undefined}

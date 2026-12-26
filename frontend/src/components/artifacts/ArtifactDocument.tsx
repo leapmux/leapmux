@@ -179,6 +179,7 @@ export function ArtifactDocument(props: {
                 : undefined}
               premeasureMode={props.premeasureMode}
               visible={props.visible}
+              readiness={props.readiness}
             />
           )}
         </Match>

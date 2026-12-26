@@ -5,14 +5,13 @@
 // uses no Solid `lazy()` / `Suspense` (obeying `leapmux/no-suspending-import`).
 
 import type { Accessor } from 'solid-js'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 
 export type ChartRuntime = typeof import('./chartRuntimeBundle')
 
 const defaultLoader = (): Promise<ChartRuntime> => import('./chartRuntimeBundle')
 
 let activeLoader: () => Promise<ChartRuntime> = defaultLoader
-let cachedRuntime: ChartRuntime | undefined
 let inFlightLoad: Promise<ChartRuntime> | undefined
 let generation = 0
 
@@ -26,8 +25,9 @@ const [failed, setFailed] = createSignal(false)
  * poisoning the session, so `retry()` or a later mount can recover.
  */
 export function loadChartRuntime(): Promise<ChartRuntime> {
-  if (cachedRuntime !== undefined)
-    return Promise.resolve(cachedRuntime)
+  const current = untrack(runtime)
+  if (current !== undefined)
+    return Promise.resolve(current)
   if (inFlightLoad !== undefined)
     return inFlightLoad
 
@@ -38,7 +38,6 @@ export function loadChartRuntime(): Promise<ChartRuntime> {
     (mod) => {
       if (myGeneration !== generation)
         return mod
-      cachedRuntime = mod
       inFlightLoad = undefined
       setRuntime(() => mod)
       setFailed(false)
@@ -68,23 +67,18 @@ export interface UseChartRuntimeResult {
  * transitions together when the lazy chunk resolves or recovers via `retry()`.
  */
 export function useChartRuntime(): UseChartRuntimeResult {
-  if (cachedRuntime === undefined && inFlightLoad === undefined) {
+  if (untrack(runtime) === undefined && inFlightLoad === undefined) {
     void loadChartRuntime().catch(() => {})
   }
 
   const retry = () => {
-    if (cachedRuntime !== undefined)
+    if (untrack(runtime) !== undefined)
       return
     setFailed(false)
     void loadChartRuntime().catch(() => {})
   }
 
   return { runtime, failed, retry }
-}
-
-/** Preload the real chart runtime chunk so component tests render synchronously. */
-export function preloadChartRuntimeForTest(): Promise<ChartRuntime> {
-  return loadChartRuntime()
 }
 
 /**
@@ -94,7 +88,6 @@ export function preloadChartRuntimeForTest(): Promise<ChartRuntime> {
  */
 export function _resetChartRuntimeForTest(loader?: () => Promise<ChartRuntime>): void {
   generation += 1
-  cachedRuntime = undefined
   inFlightLoad = undefined
   activeLoader = loader ?? defaultLoader
   setRuntime(undefined)

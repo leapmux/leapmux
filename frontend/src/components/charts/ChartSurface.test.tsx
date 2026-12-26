@@ -5,6 +5,7 @@ import { scaleBand } from '@tanstack/charts/scales/band'
 import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { ChartSurface } from './ChartSurface'
 import { chartHostFillHeight } from './chartSurface.css'
 import { createWarmPrecisionTooltipOptions } from './chartTheme'
@@ -136,17 +137,7 @@ describe('ChartSurface', () => {
 
     // prefers-reduced-motion: reduce -> skips animation frames
     rafSpy.mockClear()
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }))
+    const matchMedia = stubMatchMedia(query => query === '(prefers-reduced-motion: reduce)')
     try {
       const reduced = render(() => (
         <ChartSurface
@@ -161,7 +152,7 @@ describe('ChartSurface', () => {
       reduced.unmount()
     }
     finally {
-      window.matchMedia = originalMatchMedia
+      matchMedia.restore()
     }
   })
 
@@ -230,5 +221,43 @@ describe('ChartSurface', () => {
 
     const body = await findByTestId('custom-tooltip-body')
     expect(body).toHaveTextContent('Focused: A (1)')
+
+    // Moving focus to the second bar updates the tooltip body in place without recreating the portal wrapper.
+    const portalWrapperBefore = body.parentElement
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(body).toHaveTextContent('Focused: B (1)')
+    expect(body.parentElement).toBe(portalWrapperBefore)
+  })
+
+  it('synchronizes svgTestId changes and removals without re-rendering definition, and ignores post-mount animateInitial flips', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const [testId, setTestId] = createSignal<string | undefined>('initial-id')
+    const [animateInitial, setAnimateInitial] = createSignal(false)
+    const def = makeBarDefinition(SAMPLE_ROWS)
+
+    const { container } = render(() => (
+      <ChartSurface
+        definition={def}
+        initialWidth={480}
+        height={200}
+        svgTestId={testId()}
+        animate={true}
+        animateInitial={animateInitial()}
+      />
+    ))
+
+    const svgBefore = container.querySelector('svg.ts-chart')
+    expect(svgBefore).toHaveAttribute('data-testid', 'initial-id')
+
+    setTestId('updated-id')
+    expect(svgBefore).toHaveAttribute('data-testid', 'updated-id')
+
+    setTestId(undefined)
+    expect(svgBefore).not.toHaveAttribute('data-testid')
+
+    rafSpy.mockClear()
+    setAnimateInitial(true)
+    expect(container.querySelector('svg.ts-chart')).toBe(svgBefore)
+    expect(rafSpy).not.toHaveBeenCalled()
   })
 })

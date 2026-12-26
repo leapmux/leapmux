@@ -3,7 +3,8 @@ import type { MergedTimeSeriesBucket, TokenBucketTotals } from '~/lib/usageAggre
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
+import { loadChartRuntime } from '~/components/charts/chartRuntime'
+import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { formatUsageAxisValue, UsageStackedChart } from './UsageStackedChart'
 
 function tokens(
@@ -57,17 +58,34 @@ const SERIES = [
 
 const SERIES_TOTALS = tokens(58_000_000, 12_000_000)
 
-describe('usageStackedChart', () => {
+function pathYBounds(el: Element): { top: number, bottom: number, height: number } {
+  const d = el.getAttribute('d') ?? ''
+  const ys: number[] = []
+  for (const match of d.matchAll(/M\s*[-+]?\d+(?:\.\d+)?[, ]+([-+]?\d+(?:\.\d+)?)|A\S+\s+0\s+0\s+1\s+[-+]?\d+(?:\.\d+)?[, ]+([-+]?\d+(?:\.\d+)?)|V\s*([-+]?\d+(?:\.\d+)?)/gi))
+    ys.push(Number(match[1] ?? match[2] ?? match[3]))
+  const top = Math.min(...ys)
+  const bottom = Math.max(...ys)
+  return { top, bottom, height: bottom - top }
+}
+
+describe('UsageStackedChart', () => {
   beforeAll(async () => {
-    await preloadChartRuntimeForTest()
+    await loadChartRuntime()
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('grows the bars from the baseline on initial mount via keyed motion', () => {
-    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+  it('grows the bars from the baseline on initial mount via keyed motion and stacks segments proportionally without overlap', () => {
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const callbacks: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      callbacks.push(cb)
+      return callbacks.length
+    })
+
     const { getByTestId } = render(() => (
       <UsageStackedChart timeSeries={SERIES} totals={SERIES_TOTALS} metric="tokens" granularity="day" />
     ))
@@ -75,15 +93,44 @@ describe('usageStackedChart', () => {
     const svg = getByTestId('usage-chart-svg')
     expect(svg.tagName.toLowerCase()).toBe('svg')
     expect(svg).toHaveAttribute('role', 'img')
-    expect(svg.querySelectorAll('g.ts-chart__bar-y path[data-ts-key]')).toHaveLength(4)
+    // 4 visible token segments (Dec 1 + Dec 3) plus 1 transparent anchor for empty Dec 2
+    expect(svg.querySelectorAll('g.ts-chart__bar-y path[data-ts-key]:not([data-ts-key*="__empty"])')).toHaveLength(4)
     expect(rafSpy).toHaveBeenCalled()
+
+    // Flush the first frame at t=0 (bars start collapsed near the baseline), then settle past 200ms.
+    callbacks.shift()?.(now)
+    const inputStart = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-01:uncachedInput"]')!)
+    now += 300
+    while (callbacks.length > 0)
+      callbacks.shift()?.(now)
+
+    const inputSettled = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-01:uncachedInput"]')!)
+    const cacheReadSettled = pathYBounds(svg.querySelector('g.ts-chart__bar-y path[data-ts-key*="2026-12-01:cacheRead"]')!)
+    expect(inputSettled.height).toBeGreaterThan(inputStart.height)
+    // Cache read (50M) stacks directly above uncached input (10M) without overlap and ~5x taller.
+    expect(cacheReadSettled.bottom).toBeCloseTo(inputSettled.top, 0)
+    expect(cacheReadSettled.height / inputSettled.height).toBeGreaterThan(4.5)
+    expect(cacheReadSettled.height / inputSettled.height).toBeLessThan(5.5)
   })
 
-  it('rescales the Y-axis and preserves surviving bar elements when toggling a series', () => {
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+  it('rescales the Y-axis, preserves surviving bar elements, and increases bar height when toggling a series', () => {
+    let now = 2000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const callbacks: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      callbacks.push(cb)
+      return callbacks.length
+    })
+    const flushAnimation = () => {
+      now += 300
+      while (callbacks.length > 0)
+        callbacks.shift()?.(now)
+    }
+
     const { container, getByRole, getByTestId } = render(() => (
       <UsageStackedChart timeSeries={SERIES} totals={SERIES_TOTALS} metric="tokens" granularity="day" />
     ))
+    flushAnimation()
 
     const svgBefore = getByTestId('usage-chart-svg')
     expect(getByTestId('usage-chart-y-max')).toHaveTextContent('60.0M')
@@ -91,11 +138,13 @@ describe('usageStackedChart', () => {
 
     const survivingInputBarBefore = svgBefore.querySelector(
       'g.ts-chart__bar-y path[data-ts-key*="2026-12-01:uncachedInput"]',
-    )
+    )!
     expect(survivingInputBarBefore).toBeTruthy()
+    const heightBefore = pathYBounds(survivingInputBarBefore).height
 
     const cacheReadBtn = getByRole('button', { name: /Cache read/ })
     fireEvent.click(cacheReadBtn)
+    flushAnimation()
 
     expect(getByTestId('usage-chart-svg')).toBe(svgBefore)
     expect(getByTestId('usage-chart-y-max')).toHaveTextContent('10.0M')
@@ -103,27 +152,19 @@ describe('usageStackedChart', () => {
 
     const survivingInputBarAfter = svgBefore.querySelector(
       'g.ts-chart__bar-y path[data-ts-key*="2026-12-01:uncachedInput"]',
-    )
+    )!
     expect(survivingInputBarAfter).toBe(survivingInputBarBefore)
+    expect(pathYBounds(survivingInputBarAfter).height).toBeGreaterThan(heightBefore * 5)
 
     // Second click restores the 60.0M scale
     fireEvent.click(cacheReadBtn)
+    flushAnimation()
     expect(getByTestId('usage-chart-y-max')).toHaveTextContent('60.0M')
     expect(container.querySelectorAll('[data-testid="usage-chart-y-max"]')).toHaveLength(1)
   })
 
   it('preserves zero-token middle buckets on the X-axis and renders a single 0 tick when all series are hidden', () => {
-    const originalMatchMedia = window.matchMedia
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })) as unknown as typeof window.matchMedia
+    const matchMedia = stubMatchMedia(query => query === '(prefers-reduced-motion: reduce)')
 
     try {
       const { container, getByTestId } = render(() => (
@@ -153,7 +194,7 @@ describe('usageStackedChart', () => {
       expect(xTickLabelsAfter).toContain('Dec 2')
     }
     finally {
-      window.matchMedia = originalMatchMedia
+      matchMedia.restore()
     }
   })
 
@@ -201,9 +242,15 @@ describe('usageStackedChart', () => {
     expect(tip.textContent).toContain('60.0M tok')
     expect(tip.textContent).toContain('~$120.00')
 
-    // Advancing keyboard focus to the next non-empty bucket updates the tooltip content reactively
+    // Advancing keyboard focus steps onto the empty middle day (Dec 2), then Dec 3, updating in place.
+    const tooltipCardBefore = tip
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(tip.textContent).toContain('Dec 2')
+    expect(tip.textContent).toContain('0 tok')
+
     fireEvent.keyDown(svg, { key: 'ArrowRight' })
     const updatedTip = await findByTestId('usage-chart-tooltip')
+    expect(updatedTip).toBe(tooltipCardBefore)
     expect(updatedTip.textContent).toContain('Dec 3')
     expect(updatedTip.textContent).toContain('10.0M tok')
     expect(updatedTip.textContent).toContain('~$20.00')
@@ -231,5 +278,54 @@ describe('usageStackedChart', () => {
     expect(formatUsageAxisValue(25_000_000, 'cost')).toBe('$25')
     expect(formatUsageAxisValue(150_000_000, 'cost')).toBe('$150')
     expect(formatUsageAxisValue(12_500_000_000, 'cost')).toBe('$12.5K')
+  })
+
+  it('keeps empty/unpriced buckets keyboard-navigable, formats screen-reader tooltip aria-labels, shows token breakdown in cost mode, and deduplicates small Y ticks', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const { getByTestId, findByTestId, unmount } = render(() => (
+      <UsageStackedChart timeSeries={SERIES} totals={SERIES_TOTALS} metric="cost" granularity="day" />
+    ))
+
+    const svg = getByTestId('usage-chart-svg')
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 640,
+      bottom: 220,
+      width: 640,
+      height: 220,
+      toJSON: () => ({}),
+    })
+
+    fireEvent.focus(svg)
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+
+    const tip = await findByTestId('usage-chart-tooltip')
+    // Est. cost mode still shows the 5-category token breakdown alongside Est. cost.
+    expect(tip.textContent).toContain('Est. cost')
+    expect(tip.textContent).toContain('Cache read')
+    expect(tip.textContent).toContain('Uncached input')
+
+    // Screen-reader aria-label on the status tooltip container uses formatted USD, never raw micro-dollars.
+    const statusContainer = tip.closest('[role="status"]')
+    expect(statusContainer).toBeTruthy()
+    expect(statusContainer?.getAttribute('aria-label')).not.toContain('120,000,000')
+    expect(statusContainer?.getAttribute('aria-label')).toContain('$120.00')
+
+    // ArrowRight lands on the zero/unpriced middle bucket (Dec 2) instead of skipping to Dec 3.
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(tip.textContent).toContain('Dec 2')
+    unmount()
+
+    // Small positive totals (1 token) must not emit duplicate Y ticks like ['0', '0', '1', '1'].
+    const tinySeries = [bucket(1, 0, 1, 1_000n)]
+    const tiny = render(() => (
+      <UsageStackedChart timeSeries={tinySeries} totals={tokens(0, 1)} metric="tokens" granularity="day" />
+    ))
+    const tinyYLabels = Array.from(tiny.getByTestId('usage-chart-svg').querySelectorAll('text[data-ts-key^="y-tick-label:"]'))
+      .map(el => el.textContent)
+    expect(new Set(tinyYLabels).size).toBe(tinyYLabels.length)
   })
 })
