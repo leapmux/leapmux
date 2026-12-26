@@ -19,7 +19,7 @@ import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
 import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, queuePauseButton, sendMessage, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, openTerminalViaUI, queuePauseButton, sendMessage, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 /**
@@ -93,6 +93,27 @@ async function verticalCenterY(locator: Locator): Promise<number> {
   // A provider update can replace the chip icon after the chip becomes visible.
   const box = await stableBox(locator)
   return box.y + box.height / 2
+}
+
+async function openMobileTerminal(page: Page) {
+  await page.getByTestId('collapsed-new-tab-button').tap()
+  const shellItem = page.locator('menu[popover]:visible button:has(code)').first()
+  await expect(shellItem).toBeVisible()
+  await shellItem.tap()
+  const xterm = activeXterm(page)
+  await expect(xterm).toBeVisible()
+  const helper = xterm.locator('textarea.xterm-helper-textarea')
+  await expect(helper).toBeFocused()
+  return { xterm, helper }
+}
+
+async function activeTerminalInputLog(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const read = (window as unknown as Record<string, unknown>).__getActiveTerminalInputLog
+    return typeof read === 'function'
+      ? (read as () => string)()
+      : ''
+  })
 }
 
 test.describe('mobile tab sheet (phone)', () => {
@@ -920,13 +941,14 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     expect(measured.keyboardUp.transform).toBe('matrix(1, 0, 0, 1, 0, 17)')
   })
 
-  // Opening a terminal on mobile must prime the soft keyboard synchronously
-  // during the user gesture and hand focus into xterm once mounted. Tapping
-  // terminal content then toggles the soft keyboard even though xterm's touch
-  // Gesture suppresses compatibility mousedown events on `.xterm-screen`.
-  test('opening a terminal primes the soft keyboard and tapping terminal content toggles it', async ({ page, authenticatedWorkspace }) => {
+  // Opening a terminal on mobile primes the soft keyboard synchronously during
+  // the user gesture and hands focus into xterm once mounted. Tapping terminal
+  // content keeps the keyboard open while the key bar is visible, and Hide
+  // Keyboard dismisses focus explicitly.
+  test('opening a terminal primes the soft keyboard, shows the key bar, keeps the keyboard open on terminal taps, and dismisses via Hide Keyboard', async ({ page, authenticatedWorkspace }) => {
     const size = page.viewportSize()!
     const bar = page.getByTestId('tab-bar')
+    const keyBar = page.getByTestId('terminal-key-bar')
 
     await page.evaluate(() => {
       const log: string[] = []
@@ -943,15 +965,7 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     })
 
     // Open a terminal from the mobile "+" menu via a real tap.
-    await page.getByTestId('collapsed-new-tab-button').tap()
-    const shellItem = page.locator('menu[popover]:visible button:has(code)').first()
-    await expect(shellItem).toBeVisible()
-    await shellItem.tap()
-
-    const xterm = activeXterm(page)
-    await expect(xterm).toBeVisible()
-    const helper = xterm.locator('textarea.xterm-helper-textarea')
-    await expect(helper).toBeFocused()
+    const { xterm, helper } = await openMobileTerminal(page)
 
     // The focus bridge captured the synchronous tap gesture and handed focus
     // off into xterm's helper textarea once mounted.
@@ -961,17 +975,45 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     expect(focusLog).toContain('bridge')
     expect(focusLog[focusLog.length - 1]).toBe('xterm')
 
-    // Model the soft keyboard appearing: viewport loses height, tab bar hides.
+    // Before the soft keyboard shrinks the viewport, the key bar stays hidden.
+    await expect(keyBar).not.toBeVisible()
+
+    // Model the soft keyboard appearing: viewport loses height, tab bar hides,
+    // and the 38 px terminal key bar docks above the keyboard.
     await page.setViewportSize({ width: size.width, height: size.height - 300 })
     await expect(bar).toBeHidden()
+    await expect(keyBar).toBeVisible()
+    const keyBarBox = (await keyBar.boundingBox())!
+    expect(keyBarBox.height).toBeGreaterThanOrEqual(36)
+    expect(keyBarBox.height).toBeLessThanOrEqual(40)
     await expect(helper).toBeFocused()
 
-    // First real touch tap on terminal content dismisses the soft keyboard.
+    // Tapping terminal content while the soft keyboard is up keeps focus and
+    // leaves the key bar open instead of toggling the keyboard closed.
     const screen = xterm.locator('.xterm-screen')
     const screenBox = (await screen.boundingBox())!
     const center = { x: screenBox.x + screenBox.width / 2, y: screenBox.y + screenBox.height / 2 }
     await touchTap(page, center)
+    await expect(helper).toBeFocused()
+    await expect(keyBar).toBeVisible()
+
+    // Send Esc, Tab, ^C, and one-shot Ctrl+l through the key bar without losing focus.
+    const baseLog = await activeTerminalInputLog(page)
+    await page.getByTestId('terminal-key-esc').tap()
+    await page.getByTestId('terminal-key-tab').tap()
+    await page.getByTestId('terminal-key-ctrl-c').tap()
+    const ctrlBtn = page.getByTestId('terminal-key-ctrl')
+    await ctrlBtn.tap()
+    await expect(ctrlBtn).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.type('l')
+    await expect(ctrlBtn).toHaveAttribute('aria-pressed', 'false')
+    await expect(helper).toBeFocused()
+    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('\x1B\t\x03\x0C')
+
+    // Explicit Hide Keyboard dismisses focus and hides the key bar.
+    await page.getByTestId('terminal-key-bar-hide').tap()
     await expect(helper).not.toBeFocused()
+    await expect(keyBar).not.toBeVisible()
 
     // Model the keyboard hiding; the tab bar returns.
     await page.setViewportSize(size)
@@ -989,10 +1031,130 @@ test.describe('soft-keyboard viewport contract (phone)', () => {
     })
     await expect(helper).not.toBeFocused()
 
-    // Second real touch tap on terminal content focuses xterm again to bring
-    // the soft keyboard back up, despite xterm's Gesture preventing mousedown.
+    // A real touch tap on terminal content focuses xterm again to bring the
+    // soft keyboard back up, despite xterm's Gesture preventing mousedown.
     await touchTap(page, scrollCenter)
     await expect(helper).toBeFocused()
+  })
+
+  test('hides the terminal key bar while a mobile overlay is open and restores it when closed', async ({ page, authenticatedWorkspace }) => {
+    const size = page.viewportSize()!
+    const keyBar = page.getByTestId('terminal-key-bar')
+    const { helper } = await openMobileTerminal(page)
+
+    await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(keyBar).toBeVisible()
+    await expect(helper).toBeFocused()
+
+    const swipeBand = page.getByTestId('mobile-swipe-band')
+    const leftDrawer = page.getByTestId('mobile-drawer-left')
+    const bandBox = (await swipeBand.boundingBox())!
+    const swipeY = bandBox.y + bandBox.height / 2
+
+    // Swiping right opens the workspaces drawer overlay, which hides the key bar.
+    await touchSwipe(page, {
+      from: { x: bandBox.x + bandBox.width * 0.25, y: swipeY },
+      to: { x: bandBox.x + bandBox.width * 0.75, y: swipeY },
+    })
+    await expect(leftDrawer).toBeInViewport()
+    await expect(keyBar).not.toBeVisible()
+
+    // Wait for the drawer slide transition to settle before swiping it closed
+    // across its lower region, keeping the terminal focused and viewport shrunk.
+    const drawerBox = await stableBox(leftDrawer)
+    const closeY = drawerBox.y + drawerBox.height - 24
+    await touchSwipe(page, {
+      from: { x: drawerBox.x + drawerBox.width * 0.75, y: closeY },
+      to: { x: drawerBox.x + drawerBox.width * 0.15, y: closeY },
+    })
+    await expect(leftDrawer).not.toBeInViewport()
+    await expect(helper).toBeFocused()
+    await expect(keyBar).toBeVisible()
+
+    await page.setViewportSize(size)
+  })
+
+  test('scrolls the key strip on a 320 px viewport while keeping Hide Keyboard pinned', async ({ page, authenticatedWorkspace }) => {
+    await page.setViewportSize({ width: 320, height: 520 })
+    const { helper } = await openMobileTerminal(page)
+
+    await page.setViewportSize({ width: 320, height: 220 })
+    const keyBar = page.getByTestId('terminal-key-bar')
+    const strip = page.getByTestId('terminal-key-bar-scroll')
+    const hideBtn = page.getByTestId('terminal-key-bar-hide')
+    await expect(keyBar).toBeVisible()
+
+    const hideBefore = (await hideBtn.boundingBox())!
+    expect(hideBefore.x).toBeGreaterThanOrEqual(0)
+    expect(hideBefore.x + hideBefore.width).toBeLessThanOrEqual(320.5)
+
+    const overflow = await strip.evaluate(el => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }))
+    expect(overflow.scrollWidth).toBeGreaterThan(overflow.clientWidth)
+
+    await strip.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth
+    })
+
+    const hideAfter = (await hideBtn.boundingBox())!
+    expect(Math.abs(hideAfter.x - hideBefore.x)).toBeLessThanOrEqual(1)
+    expect(hideAfter.x + hideAfter.width).toBeLessThanOrEqual(320.5)
+
+    const tildeBtn = page.getByTestId('terminal-key-tilde')
+    await expect(tildeBtn).toBeInViewport()
+    const baseLog = await activeTerminalInputLog(page)
+    await tildeBtn.tap()
+    await expect(helper).toBeFocused()
+    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('~')
+  })
+
+  test('keeps the terminal key bar hidden on a touch phone when no soft keyboard shrinks the viewport', async ({ page, authenticatedWorkspace }) => {
+    const bar = page.getByTestId('tab-bar')
+    const keyBar = page.getByTestId('terminal-key-bar')
+    const { xterm, helper } = await openMobileTerminal(page)
+
+    await expect(keyBar).not.toBeVisible()
+    await expect(bar).toBeVisible()
+
+    const screen = xterm.locator('.xterm-screen')
+    const screenBox = (await screen.boundingBox())!
+    await touchTap(page, { x: screenBox.x + screenBox.width / 2, y: screenBox.y + screenBox.height / 2 })
+    const baseLog = await activeTerminalInputLog(page)
+    await page.keyboard.type('a')
+
+    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('a')
+    await expect(helper).toBeFocused()
+    await expect(keyBar).not.toBeVisible()
+    await expect(bar).toBeVisible()
+  })
+
+  test('shows the terminal key bar for the Quake terminal on mobile and dismisses focus via Hide Keyboard', async ({ page, authenticatedWorkspace }) => {
+    const size = page.viewportSize()!
+    const keyBar = page.getByTestId('terminal-key-bar')
+
+    await waitForActiveTabContext(page)
+    await page.keyboard.press('Control+Backquote')
+
+    const quakePanel = page.getByTestId('quake-panel')
+    await expect(quakePanel).toBeInViewport()
+    const helper = quakePanel.locator('textarea.xterm-helper-textarea')
+    await expect(helper).toBeFocused()
+
+    await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(keyBar).toBeVisible()
+
+    const baseLog = await activeTerminalInputLog(page)
+    await page.getByTestId('terminal-key-esc').tap()
+    await expect(helper).toBeFocused()
+    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('\x1B')
+
+    await page.getByTestId('terminal-key-bar-hide').tap()
+    await expect(helper).not.toBeFocused()
+    await expect(keyBar).not.toBeVisible()
+
+    await page.setViewportSize(size)
   })
 })
 
@@ -1104,5 +1266,30 @@ test.describe('tablet touch (desktop layout)', () => {
     const rightSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle Right Sidebar/ }).locator('svg'))
     expect(Math.abs(menuCenter - leftSidebarCenter)).toBeLessThanOrEqual(0.5)
     expect(Math.abs(menuCenter - rightSidebarCenter)).toBeLessThanOrEqual(0.5)
+  })
+
+  test('shows the terminal key bar on a tablet only when the soft keyboard shrinks the viewport', async ({ page, authenticatedWorkspace }) => {
+    const size = page.viewportSize()!
+    const keyBar = page.getByTestId('terminal-key-bar')
+
+    await openTerminalViaUI(page)
+    const xterm = activeXterm(page)
+    await expect(xterm).toBeVisible()
+    const helper = xterm.locator('textarea.xterm-helper-textarea')
+    await expect(helper).toBeFocused()
+
+    // Hardware keyboard / unshrunk viewport: key bar remains hidden.
+    await expect(keyBar).not.toBeVisible()
+
+    // Soft keyboard visible: key bar appears and emits Esc without dropping focus.
+    await page.setViewportSize({ width: size.width, height: size.height - 300 })
+    await expect(keyBar).toBeVisible()
+
+    const baseLog = await activeTerminalInputLog(page)
+    await page.getByTestId('terminal-key-esc').tap()
+    await expect(helper).toBeFocused()
+    await expect.poll(async () => (await activeTerminalInputLog(page)).slice(baseLog.length)).toBe('\x1B')
+
+    await page.setViewportSize(size)
   })
 })

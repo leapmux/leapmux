@@ -48,6 +48,7 @@ import { dismissNotificationToast, showInfoToast, showNotificationToast, showSti
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
+import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
@@ -3576,6 +3577,7 @@ export const AppShell: Component = () => {
                 </Show>
               </ContextSelectionComposer.Provider>
             </div>
+            <TerminalKeyBar visible={softKeyboardUp() && (!isMobileLayout() || mobileOverlay() === 'none')} />
             <RecoveredDrafts drafts={drafts} />
           </TabDragProvider>
         </SectionDragProvider>

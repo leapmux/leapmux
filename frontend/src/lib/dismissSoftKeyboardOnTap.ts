@@ -5,15 +5,14 @@ import { dismissSoftKeyboard, focusElementForSoftKeyboard, isSoftKeyboardTarget,
 import { INPUT_OR_EDITABLE_SELECTOR } from './textInputBehavior'
 
 /**
- * A TAP outside an editor puts the on-screen keyboard away — and on touch, a
- * tap on terminal content toggles it back up when it is down.
+ * A TAP outside an editor puts the on-screen keyboard away — while a touch tap
+ * on terminal content raises the keyboard when down and keeps it open when up.
  *
- * The keyboard covers half the screen, and reaching for a file, a terminal
- * canvas, or the transcript is the user saying they want to read that surface.
- * WebKit does not blur an editing host for a tap on a plain region, and
- * nothing in this app's path can be blamed for that -- gesture listeners are
- * passive and call no `preventDefault`. So the app states the behaviour
- * itself.
+ * The keyboard covers half the screen, and reaching for a file or the
+ * transcript is the user saying they want to read that surface. WebKit does
+ * not blur an editing host for a tap on a plain region, and nothing in this
+ * app's path can be blamed for that -- gesture listeners are passive and call
+ * no `preventDefault`. So the app states the behaviour itself.
  *
  * MEASURED FROM POINTER EVENTS, not from a `click` handler, which took two
  * taps to fire. Solid delegates `click` to the document, so a container
@@ -32,19 +31,14 @@ import { INPUT_OR_EDITABLE_SELECTOR } from './textInputBehavior'
  * is already a no-op when no keyboard is covering the screen, so a desktop
  * click keeps the caret where it was.
  *
- * Terminal toggle:
- * - When the soft keyboard is up and focused, a tap on terminal content hides
- *   it and swallows editor focus until the next primary `pointerdown`, so a
- *   compatibility `mousedown` from the same tap cannot bring the keyboard
- *   straight back.
- * - When the soft keyboard is down (or already blurred mid-dismiss), a touch
- *   tap on terminal content focuses xterm's helper textarea synchronously
- *   inside `pointerup`. xterm's touch `Gesture` calls `preventDefault()` on
- *   `touchstart` and `touchend` inside `.xterm-screen`, which suppresses the
- *   compatibility `mousedown` that xterm relies on to focus its textarea;
- *   focusing here supplies the other half of the toggle.
- *   Follow-up to replace tap-to-toggle with a dedicated accessory key bar and
- *   tap-to-show: https://github.com/leapmux/leapmux/issues/818
+ * Terminal taps:
+ * - Tapping terminal content never dismisses the soft keyboard; users dismiss
+ *   it explicitly with the Hide Keyboard button in `[data-terminal-key-bar]`.
+ * - On touch, if the soft keyboard is down or another element holds focus,
+ *   focus xterm's helper textarea synchronously inside `pointerup`. xterm's
+ *   touch `Gesture` calls `preventDefault()` on `touchstart` and `touchend`
+ *   inside `.xterm-screen`, which suppresses the compatibility `mousedown`
+ *   that xterm relies on to focus its textarea.
  */
 
 /**
@@ -60,13 +54,13 @@ import { INPUT_OR_EDITABLE_SELECTOR } from './textInputBehavior'
  * finger landing on that cell is tapping terminal content, not a visible
  * editor control.
  *
- * The rest are this gesture's own: a link, a button, a popover, a select.
- * Blurring before their click runs would jump the layout under the finger
- * and miss the action. Do NOT push those into the shared fragment: the other
- * pointer guards each have a different extra set, and a merge would change
- * what they decline.
+ * The rest are this gesture's own: a link, a button, a popover, a select, and
+ * the mobile terminal key bar (`[data-terminal-key-bar]`). Blurring before
+ * their click runs would jump the layout under the finger and miss the action.
+ * Do NOT push those into the shared fragment: the other pointer guards each
+ * have a different extra set, and a merge would change what they decline.
  */
-const OWNED_PRESS_SELECTOR = `a, button, [role="button"], [popover], select, ${INPUT_OR_EDITABLE_SELECTOR}`
+const OWNED_PRESS_SELECTOR = `a, button, [role="button"], [popover], select, [data-terminal-key-bar], ${INPUT_OR_EDITABLE_SELECTOR}`
 const TERMINAL_HOST_SELECTOR = '[data-terminal-id]'
 const TERMINAL_HELPER_SELECTOR = 'textarea.xterm-helper-textarea'
 
@@ -132,18 +126,18 @@ function terminalTextareaForEvent(event: Event): HTMLTextAreaElement | null {
 
 /**
  * Listen for a short still tap to dismiss the soft keyboard outside editors,
- * or toggle it on terminal content.
+ * while keeping or raising it on touch taps over terminal content.
  *
  * Returns the disposer. The default root is `document`, which is what the
  * shell attaches; tests pass a smaller root. A dismiss also swallows editor
- * focus until the next primary press, so a surface that focuses on the
- * same tap (the terminal) cannot bring the keyboard straight back.
+ * focus until the next primary press, so a surface that focuses an editor on
+ * the same tap cannot bring the keyboard straight back.
  */
 export function attachDismissSoftKeyboardOnTap(root: EventTarget = document): () => void {
   let tapStart: { pointerId: number, x: number, y: number, at: number, wasEditorFocused: boolean } | null = null
   // Set on a dismiss tap; cleared on the next primary press. While it is
-  // set, a focus that the same tap synthesizes (xterm's `mousedown` after
-  // `pointerup`) is released so the keyboard stays down.
+  // set, a focus that the same tap synthesizes after `pointerup` is released
+  // so the keyboard stays down.
   let swallowEditorFocus = false
 
   const onPointerDown = (event: Event) => {
@@ -175,18 +169,15 @@ export function attachDismissSoftKeyboardOnTap(root: EventTarget = document): ()
       return
     if (eventMatchesOwnedPress(event))
       return
+    const terminalTextarea = terminalTextareaForEvent(event)
+    if (terminalTextarea !== null) {
+      if (event.pointerType === 'touch' && (!isSoftKeyboardVisible() || document.activeElement !== terminalTextarea))
+        focusElementForSoftKeyboard(terminalTextarea)
+      return
+    }
     if (isSoftKeyboardVisible() && start.wasEditorFocused) {
       dismissSoftKeyboard()
       swallowEditorFocus = true
-      return
-    }
-    // Keyboard is down (or already blurred mid-dismiss): on a touch tap over
-    // terminal content, focus xterm's helper textarea synchronously inside
-    // `pointerup` so mobile browsers raise the soft keyboard.
-    if (event.pointerType === 'touch') {
-      const textarea = terminalTextareaForEvent(event)
-      if (textarea)
-        focusElementForSoftKeyboard(textarea)
     }
   }
 

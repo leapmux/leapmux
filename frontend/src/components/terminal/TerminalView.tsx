@@ -17,6 +17,7 @@ import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib
 import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
 import { matchDomCellBackground } from '~/lib/terminalCellBackground'
 import { attachTerminalIme } from '~/lib/terminalIme'
+import { terminalKeyBarStore } from '~/lib/terminalKeyBar'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
@@ -161,11 +162,14 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
   // `delete`, not `= undefined`: the field is optional without `undefined`,
   // so omitting the key is the spelling for "no IME layer".
   delete instance.ime
+  if (instance.terminal.textarea && document.activeElement === instance.terminal.textarea)
+    instance.terminal.textarea.blur()
   instance.dispose()
   instances.delete(id)
   screenApplied.delete(id)
   syncedPresenceEpoch.delete(id)
   forgetTerminalInput(id)
+  terminalKeyBarStore.resetForTerminal(id)
 }
 
 export function getTerminalInstance(id: string): TerminalInstance | undefined {
@@ -183,7 +187,9 @@ export function getTerminalInstance(id: string): TerminalInstance | undefined {
  */
 export function focusedTerminalId(): string | undefined {
   const el = document.activeElement?.closest<HTMLElement>('[data-terminal-id]')
-  return el?.dataset.terminalId || undefined
+  if (!el || el.dataset.active === 'false' || el.closest('[inert]') !== null)
+    return undefined
+  return el.dataset.terminalId || undefined
 }
 
 /**
@@ -191,7 +197,7 @@ export function focusedTerminalId(): string | undefined {
  *
  * The same `sendInput` an `onData` keystroke takes, so a synthesized control
  * sequence goes through the identical gate, input log and RPC. A terminal that
- * that is not mounted is silently skipped -- the caller resolved the id from
+ * is not mounted is silently skipped -- the caller resolved the id from
  * the focused element, so a missing instance means a dispose in between.
  */
 export function writeToTerminalInstance(id: string, data: string): void {
@@ -446,9 +452,11 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
         onInput(id, data)
       }
       const emit = (data: string) => send(utf8Encoder.encode(data))
+      const emitUserText = (data: string) => emit(terminalKeyBarStore.consume(id, data))
 
       // Programmatic writes (keyboard shortcuts via writeToFocusedTerminal,
-      // the e2e input hook) take the same path as keystrokes.
+      // the e2e input hook, and mobile key-bar buttons) take the same path as
+      // keystrokes without re-applying one-shot key-bar modifiers.
       inst.sendInput = send
 
       // Attached on every platform: the IME rules, clipboard/OS shortcut
@@ -459,7 +467,12 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       inst.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) =>
         shouldTerminalHandleKeyEvent(e, inst, isMac()))
 
-      onTerminalInput(inst, emit)
+      onTerminalInput(inst, (data, meta) => {
+        if (meta.fromUser)
+          emitUserText(data)
+        else
+          emit(data)
+      })
 
       // Take over composed input, which xterm mishandles badly enough that CJK
       // is unusable on WebKit (see ~/lib/terminalIme). Attached after open()
@@ -470,7 +483,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // throw here would escape onMount to the route-level error boundary and
       // blank every tile, so keep the failure to the composition path and log.
       try {
-        inst.ime = attachTerminalIme(inst.terminal, emit)
+        inst.ime = attachTerminalIme(inst.terminal, emitUserText)
       }
       catch (err) {
         log.error('IME layer failed to attach; composed input is disabled', { id, err })
@@ -560,8 +573,13 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const onScreen = createMemo(() => props.active && props.visible)
   const tileFocused = createMemo(() => props.tileFocused)
   createEffect(on([onScreen, tileFocused], ([visible]) => {
-    if (!visible)
+    if (!visible) {
+      const instance = instances.get(props.terminalId)
+      if (instance?.terminal.textarea && ref?.ownerDocument.activeElement === instance.terminal.textarea)
+        instance.terminal.textarea.blur()
+      terminalKeyBarStore.resetForTerminal(props.terminalId)
       return
+    }
     const instance = instances.get(props.terminalId)
     if (instance === undefined)
       return
