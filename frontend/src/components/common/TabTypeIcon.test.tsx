@@ -100,21 +100,87 @@ describe('TabTypeIcon', () => {
     const terminalWrap = terminal.container.firstElementChild as HTMLElement
     expect(agentWrap).not.toHaveAttribute('data-working')
     expect(agentWrap).not.toHaveClass(styles.working)
+    expect(agentWrap.querySelector(`.${styles.workingFrame}`)).toBeNull()
     expect(terminalWrap).not.toHaveAttribute('data-working')
     expect(terminalWrap).not.toHaveClass(styles.working)
+    expect(terminalWrap.querySelector(`.${styles.workingFrame}`)).toBeNull()
 
     setWorking(true)
     expect(agentWrap).toHaveAttribute('data-working', 'true')
     expect(agentWrap).toHaveClass(styles.working)
+    const agentFrame = agentWrap.querySelector(`.${styles.workingFrame}`)
+    const agentOverlay = agentWrap.querySelector(`.${styles.subagentOverlay}`)
+    expect(agentFrame).not.toBeNull()
+    expect(agentFrame).toHaveAttribute('aria-hidden', 'true')
+    expect(agentOverlay).not.toBeNull()
+    expect(agentFrame!.compareDocumentPosition(agentOverlay!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+
     expect(terminalWrap).toHaveAttribute('data-working', 'true')
     expect(terminalWrap).toHaveClass(styles.working)
+    const terminalFrame = terminalWrap.querySelector(`.${styles.workingFrame}`)
+    expect(terminalFrame).not.toBeNull()
+    expect(terminalFrame).toHaveAttribute('aria-hidden', 'true')
 
     setWorking(false)
     expect(agentWrap).not.toHaveAttribute('data-working')
     expect(agentWrap).not.toHaveClass(styles.working)
+    expect(agentWrap.querySelector(`.${styles.workingFrame}`)).toBeNull()
     expect(terminalWrap).not.toHaveAttribute('data-working')
     expect(terminalWrap).not.toHaveClass(styles.working)
+    expect(terminalWrap.querySelector(`.${styles.workingFrame}`)).toBeNull()
 
     expect(file.container.querySelector('[data-working]')).toBeNull()
+    expect(file.container.querySelector(`.${styles.workingFrame}`)).toBeNull()
+  })
+
+  it('pins working comet frame animations to timeline zero on animationstart and tolerates missing getAnimations', () => {
+    const agent = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.AGENT,
+          id: 'a2',
+          workspaceId: 'ws-1',
+          agentProvider: AgentProvider.ANTIGRAVITY_CLI,
+        }}
+        working={true}
+      />
+    ))
+    const frame = agent.container.querySelector(`.${styles.workingFrame}`) as HTMLElement
+    expect(frame).not.toBeNull()
+
+    // Environment without Web Animations API (`getAnimations` absent) must not throw.
+    const originalGetAnimations = frame.getAnimations
+    Object.defineProperty(frame, 'getAnimations', { value: undefined, configurable: true })
+    expect(() => frame.dispatchEvent(new Event('animationstart'))).not.toThrow()
+
+    // Empty animation list must not throw.
+    let receivedOptions: GetAnimationsOptions | undefined
+    Object.defineProperty(frame, 'getAnimations', {
+      value: (options?: GetAnimationsOptions) => {
+        receivedOptions = options
+        return []
+      },
+      configurable: true,
+    })
+    expect(() => frame.dispatchEvent(new Event('animationstart'))).not.toThrow()
+    expect(receivedOptions).toEqual({ subtree: true })
+
+    // Subtree pseudo-element animations are pinned to startTime = 0 for shared phase.
+    const animations = [
+      { startTime: 420 } as unknown as Animation,
+      { startTime: 1337 } as unknown as Animation,
+    ]
+    Object.defineProperty(frame, 'getAnimations', {
+      value: (options?: GetAnimationsOptions) => {
+        receivedOptions = options
+        return animations
+      },
+      configurable: true,
+    })
+    frame.dispatchEvent(new Event('animationstart'))
+    expect(receivedOptions).toEqual({ subtree: true })
+    expect(animations.map(a => a.startTime)).toEqual([0, 0])
+
+    Object.defineProperty(frame, 'getAnimations', { value: originalGetAnimations, configurable: true })
   })
 })

@@ -22,8 +22,17 @@ export interface TabTypeIconProps {
   tab: Tab
   size?: IconSizeName
   class?: string
-  /** Applies the repeating vertical float animation on agent and terminal icons. */
+  /** Applies the rotating comet-frame indicator on agent and terminal icons. */
   working?: boolean
+}
+
+/**
+ * Align every working comet frame to document timeline zero so tabs that enter
+ * the working state at different moments rotate in one shared phase.
+ */
+function syncWorkingAnimationPhase(event: AnimationEvent & { currentTarget: HTMLSpanElement }): void {
+  for (const animation of event.currentTarget.getAnimations?.({ subtree: true }) ?? [])
+    animation.startTime = 0
 }
 
 // Shared per-tab-type icon. Used by TabBar (tab strip) and
@@ -65,6 +74,13 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
                 ? 'true'
                 : undefined}
             >
+              <Show when={props.working}>
+                <span
+                  class={styles.workingFrame}
+                  aria-hidden="true"
+                  onAnimationStart={syncWorkingAnimationPhase}
+                />
+              </Show>
               <AgentProviderIcon
                 {...providerProps()}
                 size={iconSize[tokenSize()]}
@@ -102,6 +118,13 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
             ? 'true'
             : undefined}
         >
+          <Show when={props.working}>
+            <span
+              class={styles.workingFrame}
+              aria-hidden="true"
+              onAnimationStart={syncWorkingAnimationPhase}
+            />
+          </Show>
           <Icon icon={Terminal} size={tokenSize()} {...classProps()} />
         </span>
       </Match>
