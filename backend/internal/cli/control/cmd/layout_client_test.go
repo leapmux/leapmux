@@ -469,3 +469,22 @@ func TestLayoutCall_CloseRejectionStatesItsCause(t *testing.T) {
 		})
 	}
 }
+
+// The cells of a grid follow their row and then their column, as numbers. A cell
+// without a valid position comes after every other cell.
+func TestIndexLayoutSnapshot_OrdersGridCells(t *testing.T) {
+	t.Parallel()
+	nodes := []*leapmuxv1.LayoutNodeRecord{{NodeId: "grid", Kind: leapmuxv1.NodeKind_NODE_KIND_GRID}}
+	for nodeID, position := range map[string]string{
+		"r0c10": "0,10", "r0c2": "0,2", "r10c0": "10,0", "r2c0": "2,0",
+		"tie-b": "0,3", "tie-a": "0,3", "malformed": "b", "empty": "",
+	} {
+		nodes = append(nodes, &leapmuxv1.LayoutNodeRecord{
+			NodeId: nodeID, ParentId: "grid", Position: position, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		})
+	}
+
+	snap := indexLayoutSnapshot(&leapmuxv1.LayoutStateSnapshot{Nodes: nodes})
+
+	assert.Equal(t, []string{"r0c2", "tie-a", "tie-b", "r0c10", "r2c0", "r10c0", "empty", "malformed"}, snap.Children["grid"])
+}

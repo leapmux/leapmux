@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: eb113f9ab379a59f88da6b9ccdd8034fd8dbaf61
+source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -55,10 +55,12 @@ Un nouvel onglet d’agent a un nom généré, comme `Agent Gabe`. Lorsque l’a
 
 - **Ordre :** les onglets épinglés restent au début de la barre d’onglets, séparés des onglets non épinglés par une ligne. Ils apparaissent aussi en premier dans chaque groupe et chaque liste d’onglets enfants de la barre latérale gauche. Faire glisser un onglet ne modifie sa position qu’au sein de son groupe, épinglé ou non épinglé.
 - **Tuiles étroites :** les tuiles normales conservent le titre complet de l’onglet à côté de l’icône d’épingle. Les tuiles étroites n’affichant que des icônes montrent à la fois l’icône de l’onglet et l’icône d’épingle.
-- **Protection contre la fermeture :** les onglets épinglés masquent **×**, ignorent le clic du bouton central et `Delete`, et désactivent **Close** dans le menu de l’onglet. LeapMux refuse aussi de fermer un onglet parent, une tuile, une fenêtre flottante ou un worktree tant qu’un onglet à l’intérieur est épinglé. **Close All Viewers** ignore les onglets de visionneuse épinglés.
+- **Protection contre la fermeture :** les onglets épinglés masquent **×**, ignorent le clic du bouton central et `Delete`, et désactivent **Close** dans le menu de l’onglet. LeapMux refuse aussi de fermer un onglet parent, une tuile, une fenêtre flottante ou un worktree tant qu’un onglet à l’intérieur est épinglé. **Close All Viewers** ignore les onglets de visionneuse épinglés. Lorsque vous supprimez un espace de travail, ses onglets épinglés se ferment aussi.
 - **Déplacer des onglets :** faites glisser un onglet épinglé vers une autre tuile ou un autre espace de travail, ou choisissez **Move Tabs** lorsque vous fermez une tuile. L’onglet reste épinglé dans la nouvelle tuile.
 
 Pour désépingler un onglet, faites un clic droit dessus et choisissez **Unpin Tab**, ou appuyez sur votre raccourci pour **Toggle Pin Tab**. L’onglet se place au début des onglets non épinglés et vous pouvez de nouveau le fermer.
+
+Vous ne pouvez ni épingler ni désépingler un onglet d’un espace de travail archivé. Désarchivez d’abord l’espace de travail.
 
 ## Fermer un onglet {#close-a-tab}
 

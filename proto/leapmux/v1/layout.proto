@@ -59,7 +59,8 @@ message LayoutTabRecord {
   string workspace_id = 2;
   string tile_id = 3;
   string worker_id = 4;
-  // LexoRank among the tabs of tile_id that have the same pinned value.
+  // LexoRank among the tabs of tile_id that have the same pinned value: letters from a to z,
+  // and never a as the last one. The Hub rejects a command with any other value.
   string position = 5;
   string parent_tab_id = 6;
   uint64 parent_rev = 7;

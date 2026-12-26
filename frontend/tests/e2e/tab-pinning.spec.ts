@@ -5,6 +5,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { expectToastRecorded } from './helpers/toast'
 import {
@@ -206,8 +207,11 @@ test.describe('Tab Pinning', () => {
     await fileButton.click()
     const readLine = page.locator(`#panel-${file.id}`).getByText('line 900', { exact: true })
     await expect(readLine).not.toBeInViewport()
-    await readLine.scrollIntoViewIfNeeded()
-    await expect(readLine).toBeInViewport()
+    // One attempt, because the viewer replaces its lines when their colors arrive.
+    await expect(async () => {
+      await readLine.scrollIntoViewIfNeeded()
+      await expect(readLine).toBeInViewport()
+    }).toPass()
     await fileButton.focus()
     await fileButton.press('Shift+F10')
     const pinItem = tabMenuItem(page, 'tab-menu-pin')
@@ -225,6 +229,36 @@ test.describe('Tab Pinning', () => {
     await expect(leaf).toHaveAttribute('data-pinned', 'true')
     await expect.poll(async () => (await sidebarLeafIds(page, workspaceId)).filter(id => id === first.id || id === second.id)).toEqual([second.id, first.id])
     await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('previews a drag over the pinned tabs at the place where the drop puts the tab', async ({ page, leapmuxServer }) => {
+    const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const dir = join(dataDir, 'tab-pinning-drag-dir')
+    mkdirSync(dir, { recursive: true })
+
+    const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Tab Pinning Drag')
+    const openTerm = async (title: string) =>
+      await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', dir, '--title', title]) as OpenedTab
+    const pinned = await openTerm('Keep')
+    const first = await openTerm('First')
+    const last = await openTerm('Last')
+    await runCLI(cli, ['tab', 'pin', pinned.id])
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    await expect.poll(() => visibleTabIds(page)).toEqual([pinned.id, first.id, last.id])
+
+    await mouseDragOnto(page, {
+      from: await boxCenter(tabById(page, last.id)),
+      to: await boxCenter(tabById(page, pinned.id)),
+      beforeRelease: async () => {
+        // The preview shifts each tab that makes room for the dragged one.
+        await expect(tabById(page, first.id)).toHaveAttribute('style', /translate/)
+        await expect(tabById(page, pinned.id)).not.toHaveAttribute('style', /translate/)
+      },
+    })
+    await expect.poll(() => visibleTabIds(page)).toEqual([pinned.id, last.id, first.id])
   })
 
   test('keeps the pin marker on a tile that has room for icons only', async ({ page, leapmuxServer }) => {

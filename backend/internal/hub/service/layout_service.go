@@ -152,7 +152,7 @@ func (s *LayoutService) CloseArtifactViewer(
 		if errors.Is(err, layout.ErrArtifactViewerDenied) {
 			return nil, wrappedConnectError(connect.CodePermissionDenied, err)
 		}
-		if errors.Is(err, layout.ErrTabPinned) {
+		if errors.Is(err, layout.ErrTabPinned) || errors.Is(err, layout.ErrWorkspaceArchived) {
 			return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)

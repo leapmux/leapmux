@@ -178,7 +178,7 @@ Una opción que define todos los ajustes de permisos de un agente en un solo pas
 
 ### Pin (anclaje) {#pin}
 
-Una marca que mantiene algo en su sitio. Una pestaña anclada permanece al principio de su lista, y no puede cerrarla antes de desanclarla: consulte [Pestañas](/docs/workspace/tabs/#pin-a-tab). Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave anclada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
+Una marca que mantiene algo en su sitio. Una pestaña anclada permanece al principio de su lista, y usted no puede cerrarla antes de desanclarla: consulte [Pestañas](/docs/workspace/tabs/#pin-a-tab). Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave fijada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
 ### Primary folder (carpeta principal) {#primary-folder}
 

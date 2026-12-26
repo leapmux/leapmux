@@ -954,7 +954,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 						{NodeId: "rw-b", WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentId: f.ws1Root, Position: "b"},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: "rw-b", Position: "a"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: "rw-b", Position: "n"},
 					},
 				},
 			},
@@ -981,7 +981,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 						{WindowId: "fw2", WorkspaceId: f.ws1, RootNodeId: "fw2-root", X: 5, Y: 5, Width: 320, Height: 240, Opacity: 1.0},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root, Position: "a"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root, Position: "n"},
 					},
 				},
 			},
@@ -1003,8 +1003,8 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 						{WindowId: "fw2", WorkspaceId: f.ws1, RootNodeId: "fw2-root", X: 5, Y: 5, Width: 320, Height: 240, Opacity: 1.0},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root, Position: "a"},
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "fw-tab"}, TileId: "fw2-root", Position: "a"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root, Position: "n"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "fw-tab"}, TileId: "fw2-root", Position: "n"},
 					},
 				},
 			},
@@ -1075,8 +1075,8 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 					ReorderTabs: &leapmuxv1.ReorderTabsCommand{
 						TileId: f.ws1Root,
 						Placements: []*leapmuxv1.TabPlacementTarget{
-							{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "c1"}, Position: "a"},
-							{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p1"}, Position: "b"},
+							{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "c1"}, Position: "n"},
+							{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p1"}, Position: "t"},
 						},
 					},
 				},
@@ -1096,7 +1096,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 				MoveTab: &leapmuxv1.MoveTabCommand{
 					Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "art1"},
 					TargetTileId: f.ws2Root,
-					Position:     "a",
+					Position:     "n",
 				},
 			},
 		}))
@@ -3935,5 +3935,28 @@ func TestEngine_TabPinning(t *testing.T) {
 		assert.True(t, viewer.Revoked)
 		_, err = f.st.Layout().GetTab(ctx, f.owner, "art-pin")
 		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
+	t.Run("CloseArtifactViewer refuses a live viewer of an archived workspace", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "art-live", "a", "")
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "art-pin", "b", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "art-gone", "c", "")
+		require.NoError(t, f.st.Layout().DeleteTabsByIDs(ctx, f.owner, []string{"art-gone"}))
+		f.archiveWorkspace(t, f.ws1)
+
+		// A pinned viewer gives the same reason, because nobody can unpin it here.
+		for _, tabID := range []string{"art-live", "art-pin"} {
+			require.ErrorIs(t, f.engine.CloseArtifactViewer(ctx, f.owner, f.worker2, tabID), layout.ErrArtifactViewerDenied, tabID)
+			require.ErrorIs(t, f.engine.CloseArtifactViewer(ctx, f.owner, f.worker1, tabID), layout.ErrWorkspaceArchived, tabID)
+			viewer, err := f.st.ArtifactViewerLifetimes().Get(ctx, f.owner, tabID)
+			require.NoError(t, err)
+			assert.False(t, viewer.Revoked, tabID)
+			_, err = f.st.Layout().GetTab(ctx, f.owner, tabID)
+			require.NoError(t, err)
+		}
+		// The tab of this viewer is already closed, so the call only confirms the close.
+		require.NoError(t, f.engine.CloseArtifactViewer(ctx, f.owner, f.worker1, "art-gone"))
 	})
 }

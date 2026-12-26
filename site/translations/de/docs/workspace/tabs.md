@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: eb113f9ab379a59f88da6b9ccdd8034fd8dbaf61
+source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -55,10 +55,12 @@ Heften Sie einen Tab an, damit er am Anfang seiner Liste bleibt und vor dem Schl
 
 - **Reihenfolge:** Angeheftete Tabs stehen am Anfang der Tab-Leiste, durch eine Trennlinie von nicht angehefteten Tabs getrennt. Auch in jeder Gruppe und jeder Liste untergeordneter Tabs in der linken Seitenleiste stehen sie zuerst. Wenn Sie einen Tab ziehen, ändern Sie die Reihenfolge nur innerhalb seiner eigenen angehefteten oder nicht angehefteten Gruppe.
 - **Schmale Kacheln:** Normale Kacheln zeigen weiterhin den vollständigen Tab-Titel neben dem Stecknadel-Symbol an. Schmale Kacheln, die nur Symbole anzeigen, zeigen sowohl das Tab-Symbol als auch das Stecknadel-Symbol an.
-- **Schließschutz:** Angeheftete Tabs blenden **×** aus, ignorieren Mittelklick und `Delete` und deaktivieren **Close** im Tab-Menü. LeapMux schließt auch keinen übergeordneten Tab, keine Kachel, kein schwebendes Fenster und keinen Worktree, solange ein Tab darin angeheftet ist. **Close All Viewers** überspringt angeheftete Viewer-Tabs.
+- **Schließschutz:** Angeheftete Tabs blenden **×** aus, ignorieren Mittelklick und `Delete` und deaktivieren **Close** im Tab-Menü. LeapMux schließt auch keinen übergeordneten Tab, keine Kachel, kein schwebendes Fenster und keinen Worktree, solange ein Tab darin angeheftet ist. **Close All Viewers** überspringt angeheftete Viewer-Tabs. Wenn Sie einen Workspace löschen, werden auch seine angehefteten Tabs geschlossen.
 - **Tabs verschieben:** Ziehen Sie einen angehefteten Tab in eine andere Kachel oder einen anderen Workspace, oder wählen Sie **Move Tabs**, wenn Sie eine Kachel schließen. Der Tab bleibt in der neuen Kachel angeheftet.
 
 Um das Anheften eines Tabs aufzuheben, klicken Sie mit der rechten Maustaste darauf und wählen Sie **Unpin Tab** aus, oder drücken Sie Ihr Tastenkürzel für **Toggle Pin Tab**. Der Tab wandert an den Anfang der nicht angehefteten Tabs, und Sie können ihn wieder schließen.
+
+Einen Tab eines archivierten Workspaces können Sie nicht anheften, und Sie können sein Anheften nicht aufheben. Heben Sie zuerst die Archivierung des Workspaces auf.
 
 ## Einen Tab schließen {#close-a-tab}
 

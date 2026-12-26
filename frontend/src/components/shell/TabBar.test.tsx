@@ -46,13 +46,14 @@ import { reasonOf } from '~/test-support/tooltipReason'
 vi.mock('@thisbeyond/solid-dnd', async () => {
   const { vi } = await import('vitest')
   const { createSignal } = await import('solid-js')
-  const createdSortables: Array<{ ref: ReturnType<typeof vi.fn>, onPointerdown: ReturnType<typeof vi.fn>, setIsActiveDraggable: (v: boolean) => void }> = []
+  const createdSortables: Array<{ data: Record<string, unknown> | undefined, ref: ReturnType<typeof vi.fn>, onPointerdown: ReturnType<typeof vi.fn>, setIsActiveDraggable: (v: boolean) => void }> = []
   return {
     createdSortables,
-    createSortable: () => {
+    createSortable: (_id: string, data?: Record<string, unknown>) => {
       const onPointerdown = vi.fn()
       const [isActiveDraggable, setIsActiveDraggable] = createSignal(false)
       const sortable = {
+        data,
         ref: vi.fn(),
         get isActiveDraggable() {
           return isActiveDraggable()
@@ -319,6 +320,7 @@ function pointerPress(pointerType: string): PointerEvent {
 }
 
 interface MockSortable {
+  data: Record<string, unknown> | undefined
   ref: ReturnType<typeof vi.fn>
   onPointerdown: ReturnType<typeof vi.fn>
   setIsActiveDraggable: (v: boolean) => void
@@ -1871,6 +1873,26 @@ describe('tabBar mobile variant', () => {
 describe('tabBar strip drag handles', () => {
   beforeEach(() => {
     createdSortables().length = 0
+  })
+
+  it('gives the drag the tile and the live pinned state of each row', () => {
+    const [tabs, setTabs] = createSignal<Tab[]>([
+      { ...makeTab(TabType.AGENT, 'a1', 'Agent Olivia'), pinned: true },
+      makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
+    ])
+    render(() => (
+      <PreferencesProvider>
+        <TabBar {...defaultProps} tabs={tabs()} activeTabKey={`${TabType.AGENT}:a1`} />
+      </PreferencesProvider>
+    ))
+    const [agent, terminal] = createdSortables()
+    expect(agent?.data).toEqual({ tileId: defaultProps.tileId, pinned: true })
+    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, pinned: false })
+
+    setTabs(prev => prev.map(tab => ({ ...tab, pinned: true })))
+
+    expect(createdSortables(), 'the pin remounts no row').toHaveLength(2)
+    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, pinned: true })
   })
 
   it('renders a grip on every desktop tab row', () => {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
@@ -257,18 +258,17 @@ func resolvePositionSpec(
 			return "", "", cli.Usagef("%s refers to tab %s on tile %s, but destination tile is %s", flag, spec.refID, refTile, destTileID)
 		}
 		if ref.GetPinned() != movingPinned {
-			if movingTabID != "" {
+			// The Hub puts a new tab at the pin border for every pinned reference tab.
+			if movingTabID != "" && !isPinBorder(state.TabsByTile[refTile], spec) {
 				if movingPinned {
-					return "", "", cli.Usagef("cannot place a pinned tab relative to an unpinned tab")
+					return "", "", cli.Usagef("cannot place a pinned tab after an unpinned tab")
 				}
-				return "", "", cli.Usagef("cannot place an unpinned tab relative to a pinned tab")
+				return "", "", cli.Usagef("cannot place an unpinned tab before a pinned tab")
 			}
-			// New tabs are always unpinned; place at the start of the unpinned partition.
-			pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile, false), "", positionSpec{kind: positionFirst}, "tab")
-			if err != nil {
-				return "", "", err
+			spec = positionSpec{kind: positionFirst}
+			if movingPinned {
+				spec = positionSpec{kind: positionLast}
 			}
-			return refTile, pos, nil
 		}
 		pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile, movingPinned), movingTabID, spec, "tab")
 		if err != nil {
@@ -277,6 +277,24 @@ func resolvePositionSpec(
 		return refTile, pos, nil
 	}
 	return "", "", cli.Usagef("unknown position kind")
+}
+
+// isPinBorder reports whether spec asks for the place between the last pinned
+// tab and the first unpinned tab of tileTabs, which are in tab bar order. A
+// pinned tab can go there as the last pinned tab, and an unpinned tab as the
+// first unpinned tab.
+func isPinBorder(tileTabs []*leapmuxv1.LayoutTabRecord, spec positionSpec) bool {
+	place := slices.IndexFunc(tileTabs, func(t *leapmuxv1.LayoutTabRecord) bool {
+		return t.GetTab().GetTabId() == spec.refID
+	})
+	if spec.kind == positionAfter {
+		place++
+	}
+	pinnedCount := 0
+	for pinnedCount < len(tileTabs) && tileTabs[pinnedCount].GetPinned() {
+		pinnedCount++
+	}
+	return place == pinnedCount
 }
 
 // liveTabPeersOnTile returns the live tabs anchored to tileID in the given pin

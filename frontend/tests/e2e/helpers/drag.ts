@@ -53,7 +53,8 @@ export interface DraggedRow {
  * the class check after the release needs the row on the page.
  *
  * `whileLifted` runs after the activation move, while the drag holds the row and before the move to the target, for
- * a check of the lifted state. The button stays down until it returns, and a failure in it still releases the button.
+ * a check of the lifted state. `beforeRelease` runs at the target, for a check of the drop preview. The button stays
+ * down until each of them returns, and a failure in it still releases the button.
  */
 export async function mouseDragOnto(page: Page, opts: {
   from: ViewportPoint
@@ -61,11 +62,12 @@ export async function mouseDragOnto(page: Page, opts: {
   steps?: number
   dragged?: DraggedRow
   whileLifted?: () => Promise<void>
+  beforeRelease?: () => Promise<void>
 }): Promise<void> {
   const steps = opts.steps ?? 12
   if (!Number.isSafeInteger(steps) || steps < 1)
     throw new RangeError(`A drag needs a positive whole number of steps, not ${steps}.`)
-  const { from, to, dragged, whileLifted } = opts
+  const { from, to, dragged, whileLifted, beforeRelease } = opts
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
   // `finally`, so a failed check still releases the button. A held button would turn every later mouse action of
@@ -91,6 +93,7 @@ export async function mouseDragOnto(page: Page, opts: {
         return false
       }, { message: 'the drop target stays in place under the drag' }).toBe(true)
     }
+    await beforeRelease?.()
   }
   finally {
     await page.mouse.up()

@@ -22,6 +22,9 @@ import (
 // ErrTabPinned indicates that a live tab is pinned and cannot be closed until unpinned.
 var ErrTabPinned = errors.New("tab is pinned; unpin it before closing")
 
+// ErrWorkspaceArchived indicates that a live tab cannot be closed until its workspace is unarchived.
+var ErrWorkspaceArchived = errors.New("workspace is archived; unarchive it first")
+
 // PublicationReach checks the trusted origin of a Worker tab publication.
 type PublicationReach func(context.Context, store.Store, ...string) (bool, error)
 
@@ -387,51 +390,25 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	siblings := tabs[pinnedCount:]
 	index = max(index-pinnedCount, 0)
 
-	lower, upper := "", ""
-	if index > 0 {
-		lower = siblings[index-1].Position
+	positions := make([]string, len(siblings))
+	for i, tab := range siblings {
+		positions[i] = tab.Position
 	}
-	if index < len(siblings) {
-		upper = siblings[index].Position
-	}
-	candidate := lexorank.Mid(lower, upper)
-	if (index == 0 || candidate > lower) && (index == len(siblings) || candidate < upper) && validCreationRank(candidate) {
-		result.position = candidate
-		return result, nil
-	}
-
-	ranks, err := lexorank.Spaced(len(siblings) + 1)
+	position, respaced, err := lexorank.InsertAt(positions, index)
 	if err != nil {
 		return result, err
 	}
-	result.position = ranks[index]
-	for i, tab := range siblings {
-		rankIndex := i
-		if i >= index {
-			rankIndex++
-		}
-		rank := ranks[rankIndex]
-		if rank == tab.Position {
+	result.position = position
+	for i, rank := range respaced {
+		if rank == positions[i] {
 			continue
 		}
 		result.positionUpdates = append(result.positionUpdates, siblingPositionUpdate{
-			tabID:    tab.TabID,
+			tabID:    siblings[i].TabID,
 			position: rank,
 		})
 	}
 	return result, nil
-}
-
-func validCreationRank(rank string) bool {
-	if rank == "" {
-		return false
-	}
-	for _, ch := range []byte(rank) {
-		if ch < 'a' || ch > 'z' {
-			return false
-		}
-	}
-	return true
 }
 
 // CancelTabPublication fences an unpublished tab or retires a lost resource in
@@ -1048,6 +1025,17 @@ func (e *Engine) CloseArtifactViewer(ctx context.Context, owner userid.UserID, w
 		}
 		if err != nil {
 			return layoutTxResult{}, err
+		}
+		// The archive check comes before the pin check, because nobody can unpin a tab
+		// of an archived workspace.
+		archived, err := tx.WorkspaceSectionItems().IsInArchivedSection(ctx, store.IsWorkspaceInArchivedSectionParams{
+			UserID: owner, WorkspaceID: tab.WorkspaceID,
+		})
+		if err != nil {
+			return layoutTxResult{}, fmt.Errorf("check workspace archived %s: %w", tab.WorkspaceID, err)
+		}
+		if archived {
+			return layoutTxResult{}, ErrWorkspaceArchived
 		}
 		if tab.Pinned {
 			return layoutTxResult{}, ErrTabPinned

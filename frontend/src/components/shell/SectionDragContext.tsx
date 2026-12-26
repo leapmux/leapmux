@@ -171,7 +171,19 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
           && !id.startsWith('section-')
           && !isParentZone(id)
       })
-      return closestCenter(draggable, filtered, context)
+      const target = closestCenter(draggable, filtered, context)
+      const { tileId, pinned } = draggable.data
+      if (!target || target.data.tileId !== tileId || target.data.pinned === pinned)
+        return target
+      // A drop keeps a tab in its own pinned or unpinned group, so
+      // `partitionedInsertPosition` moves a drop on the other group to the border.
+      // `SortableProvider` previews a move to the row that this function returns.
+      // The nearest row of the tab's own group makes the preview and the drop agree.
+      return closestCenter(
+        draggable,
+        filtered.filter(({ data }) => data.tileId === tileId && data.pinned === pinned),
+        context,
+      )
     }
 
     return closestCenter(draggable, droppables, context)

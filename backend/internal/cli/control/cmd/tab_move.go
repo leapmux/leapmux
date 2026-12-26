@@ -74,9 +74,6 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 		destTileID = got.TileID
 	}
 	tt := got.Type
-	if tt == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-		return nil, cli.Newf(cli.CodeNotFound, "the Hub reports no type for tab %s", got.ID)
-	}
 	workspaceIDs := []string{destWorkspaceID}
 	if destTileID != "" && destTileID != got.TileID {
 		tileWorkspaceID, err := s.deps().LocateTile(s.ctx, destTileID)

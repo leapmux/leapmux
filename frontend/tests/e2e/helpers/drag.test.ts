@@ -180,6 +180,31 @@ describe('mouseDragOnto', () => {
     ])
   })
 
+  it('runs the check at the target after the page settles and before the release', async () => {
+    const log: string[] = []
+    await mouseDragOnto(recordingPage(log), {
+      from: { x: 0, y: 0 },
+      to: { x: 0, y: 200 },
+      beforeRelease: async () => {
+        log.push('target check')
+      },
+    })
+    expect(log.slice(-3)).toEqual(['frames', 'target check', 'up'])
+  })
+
+  it('releases the button when the check at the target fails, and reports that failure', async () => {
+    const log: string[] = []
+    const failure = new Error('The preview moved a pinned tab.')
+    await expect(mouseDragOnto(recordingPage(log), {
+      from: { x: 0, y: 0 },
+      to: { x: 0, y: 200 },
+      beforeRelease: async () => {
+        throw failure
+      },
+    })).rejects.toBe(failure)
+    expect(log.at(-1)).toBe('up')
+  })
+
   it('releases the button when the lifted check fails, and reports that failure', async () => {
     const log: string[] = []
     const failure = new Error('The lifted row widened the queue.')

@@ -55,16 +55,23 @@ type layoutSnapshot struct {
 	Children   map[string][]string
 }
 
+// compareTrueFirst orders true before false.
+func compareTrueFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	default:
+		return 1
+	}
+}
+
 // compareLayoutTabs orders the tabs of one tile as the tab bar does: pinned tabs
 // first, then by position. The tab ID breaks a tie.
 func compareLayoutTabs(a, b *leapmuxv1.LayoutTabRecord) int {
-	if a.GetPinned() != b.GetPinned() {
-		if a.GetPinned() {
-			return -1
-		}
-		return 1
-	}
 	return cmp.Or(
+		compareTrueFirst(a.GetPinned(), b.GetPinned()),
 		cmp.Compare(a.GetPosition(), b.GetPosition()),
 		cmp.Compare(a.GetTab().GetTabId(), b.GetTab().GetTabId()),
 	)
@@ -127,24 +134,11 @@ func indexLayoutSnapshot(raw *leapmuxv1.LayoutStateSnapshot) *layoutSnapshot {
 			if isGrid {
 				ra, ca, oka := parseGridPos(pa)
 				rb, cb, okb := parseGridPos(pb)
-				if oka && okb {
-					if ra != rb {
-						return cmp.Compare(ra, rb)
-					}
-					if ca != cb {
-						return cmp.Compare(ca, cb)
-					}
-				} else if oka != okb {
-					if oka {
-						return -1
-					}
-					return 1
+				if order := cmp.Or(compareTrueFirst(oka, okb), cmp.Compare(ra, rb), cmp.Compare(ca, cb)); order != 0 {
+					return order
 				}
 			}
-			if pa != pb {
-				return cmp.Compare(pa, pb)
-			}
-			return cmp.Compare(a, b)
+			return cmp.Or(cmp.Compare(pa, pb), cmp.Compare(a, b))
 		})
 		snap.Children[parentID] = ids
 	}

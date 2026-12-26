@@ -15,10 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -309,7 +311,7 @@ func TestWorkspaceApplyPartialError_PreservesCauseMetadata(t *testing.T) {
 		{ID: "claude", Kind: "provider", Title: "Claude"},
 	}
 
-	wrapped := workspaceApplyPartialError("ws-9", 1, 3, 2, cause)
+	wrapped := workspaceApplyPartialError("ws-9", 1, 3, "tabs[2] failed", cause)
 	e := cli.FromError(wrapped)
 	assert.Equal(t, cli.CodeAmbiguousTarget, e.Code)
 	assert.Equal(t, cli.ExitWaitEnded, e.ExitCode())
@@ -785,9 +787,102 @@ func TestWorkspaceExport_ListsPinnedTabsFirst(t *testing.T) {
 
 	tabs, ok := data["tabs"].([]any)
 	require.True(t, ok, data)
-	dirs := make([]any, 0, len(tabs))
+	dirs, pins := make([]any, 0, len(tabs)), make([]any, 0, len(tabs))
 	for _, tab := range tabs {
 		dirs = append(dirs, tab.(map[string]any)["working_dir"])
+		pins = append(pins, tab.(map[string]any)["pinned"])
 	}
 	assert.Equal(t, []any{"/pinned", "/unpinned"}, dirs)
+	assert.Equal(t, []any{true, nil}, pins, "an unpinned tab has no field")
+}
+
+// This test applies a template through the real layout engine. The fake
+// Worker publishes each terminal there, as a real one does.
+func TestWorkspaceApplyPinsTabs(t *testing.T) {
+	const template = `tabs:
+  - {type: terminal, title: Plain}
+  - {type: terminal, title: First pin, pinned: true}
+  - {type: terminal, title: Second pin, pinned: true}
+`
+	setup := func(t *testing.T, onPin func(pin int) *leapmuxv1.LayoutCommandResult) (f tabCloseLayoutFixture, args []string, titles map[string]string) {
+		t.Helper()
+		f = newTabCloseLayoutFixture(t)
+		workerID := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+		titles = map[string]string{}
+		hub, _ := f.engineHub(t, workerID)
+		execute := hub.onExecuteCommand
+		pins := 0
+		hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+			if env.GetCommand().GetSetTabPinned() != nil {
+				assert.Len(t, titles, 3, "the pins wait until every tab is open")
+				pins++
+				if result := onPin(pins); result != nil {
+					return result, nil
+				}
+			}
+			return execute(env)
+		}
+		worker := &phase3bWorker{fn: func(method string, body []byte) (proto.Message, error) {
+			if method != leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure {
+				return nil, fmt.Errorf("unexpected Worker method %s", method)
+			}
+			request := &leapmuxv1.OpenTerminalRequest{}
+			if err := proto.Unmarshal(body, request); err != nil {
+				return nil, err
+			}
+			response, err := f.engine.PublishTab(context.Background(), f.owner, workerID, &leapmuxv1.TabPublication{
+				TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, Creation: request.GetCreation(),
+				InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+			}, allowTabCloseFixtureReach)
+			if err != nil {
+				return nil, err
+			}
+			titles[request.GetCreation().GetTabId()] = request.GetTitle()
+			return &leapmuxv1.OpenTerminalResponse{
+				TerminalId: request.GetCreation().GetTabId(), Title: request.GetTitle(), Publication: response.GetPublished(),
+			}, nil
+		}}
+		harness := startHubChannelHarness(t, hub, worker)
+		return f, []string{"workspace", "apply", "-", "--workspace", "id:" + f.workspaceID, "--worker", "id:" + workerID, "--hub", harness.url}, titles
+	}
+	commit := func(int) *leapmuxv1.LayoutCommandResult { return nil }
+
+	t.Run("in the order of the template, after every tab is open", func(t *testing.T) {
+		f, args, titles := setup(t, commit)
+
+		data := runControlIn(t, template, append(args, "--json")...).Data(t)
+
+		var order []string
+		tabs := indexLayoutSnapshot(f.snapshot(t))
+		for _, tab := range tabs.TabsByTile[tabs.Workspaces[f.workspaceID].GetRootNodeId()] {
+			order = append(order, titles[tab.GetTab().GetTabId()])
+		}
+		assert.Equal(t, []string{"First pin", "Second pin", "Plain"}, order)
+		result, ok := data["tabs"].([]any)
+		require.True(t, ok)
+		require.Len(t, result, 3)
+		for i, pinned := range []any{nil, true, true} {
+			tab := result[i].(map[string]any)
+			assert.Equal(t, pinned, tab["pinned"], tab["title"])
+			assert.Equal(t, tabs.Tabs[tab["id"].(string)].GetPosition(), tab["position"], "a pin changes the position")
+		}
+	})
+
+	t.Run("a refused pin keeps the open tabs and says which step failed", func(t *testing.T) {
+		f, args, _ := setup(t, func(pin int) *leapmuxv1.LayoutCommandResult {
+			if pin == 1 {
+				return nil
+			}
+			return &leapmuxv1.LayoutCommandResult{Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
+				Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, Message: "tab not found",
+			}}}
+		})
+
+		failure := runControlIn(t, template, append(args, "--json")...).requireFailure(t, cli.CodeConflict)
+
+		assert.Contains(t, failure.Message, "opened 3/3 tab(s), but the pin step failed: ")
+		assert.Contains(t, failure.Message, "tab not found")
+		assert.Contains(t, failure.Hints, `inspect workspace with "leapmux tab list --workspace `+f.workspaceID+`"`)
+		assert.Len(t, f.snapshot(t).GetTabs(), 3)
+	})
 }

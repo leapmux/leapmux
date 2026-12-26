@@ -660,6 +660,30 @@ describe('ArtifactTabView', () => {
     expect(close).toHaveBeenCalledTimes(3)
   })
 
+  it('gives the remedy that works when an archived workspace refuses the close of the original viewer', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'archive', revisionId: 'original' },
+      source: {
+        reference: { case: 'tabId', value: 'replacement-viewer' },
+      },
+    })
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        workspaceArchived
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        backToMessage={vi.fn()}
+        closeOriginalViewer={vi.fn().mockRejectedValue(new ConnectError('workspace is archived; unarchive it first', Code.FailedPrecondition))}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Original Viewer' }))
+    expect(await screen.findByText('Unarchive this workspace to close the original viewer.')).toHaveAttribute('role', 'status')
+  })
+
   it('keeps top controls in the pinned header separate from the scrollable content pane', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'notes', revisionId: 'scrollable' },

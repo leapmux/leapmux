@@ -991,6 +991,9 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 	if targetTileID == "" {
 		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "target_tile_id is required"), nil
 	}
+	if pos := cmd.GetPosition(); pos != "" && !lexorank.Valid(pos) {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "position is not a valid rank"), nil
+	}
 	ls := c.tx.Layout()
 	owner := c.input.Owner
 	tabRow, reason, msg, err := c.resolveCommandTab(ctx, cmd.GetTab())
@@ -1145,8 +1148,8 @@ func (c *batchExecContext) execReorderTabs(ctx context.Context, cmd *leapmuxv1.R
 	seen := make(map[string]struct{}, len(placements))
 	for _, p := range placements {
 		tid := p.GetTab().GetTabId()
-		if tid == "" || p.GetPosition() == "" {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "placement requires tab_id and position"), nil
+		if tid == "" || !lexorank.Valid(p.GetPosition()) {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "placement requires tab_id and a valid position"), nil
 		}
 		if p.GetTileId() != "" && p.GetTileId() != tileID {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "placement tile_id does not match reorder tile_id"), nil
@@ -2607,8 +2610,8 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 	seenTabs := make(map[string]struct{}, len(placements))
 	for _, p := range placements {
 		tid := p.GetTab().GetTabId()
-		if tid == "" || p.GetTileId() == "" || p.GetPosition() == "" {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "tab placement requires tab, tile_id, and position"), nil
+		if tid == "" || p.GetTileId() == "" || !lexorank.Valid(p.GetPosition()) {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "tab placement requires tab, tile_id, and a valid position"), nil
 		}
 		if _, dup := seenTabs[tid]; dup {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "duplicate tab in tab_placements"), nil

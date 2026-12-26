@@ -22,13 +22,12 @@ import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase,
 import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import {
   canSetTabParent,
-  cmpStr,
   getLayoutBridge,
   ordinaryTabRecord,
   tabWorkspaces,
 } from '~/lib/layout'
 import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
-import { after, first, positionAtInsertIdx } from '~/lib/lexorank'
+import { positionAtInsertIdx } from '~/lib/lexorank'
 import { tabKey } from './tab.helpers'
 import {
   encodeArtifactViewMode,
@@ -37,11 +36,16 @@ import {
   encodeFileViewMode,
 } from './tabPresentation'
 
+/**
+ * The command carries no position, so the reducer and the Hub each append the tab
+ * to its own pinned or unpinned partition of the target tile. A rank that this
+ * client calculates can equal the rank of a tab that another client adds to the
+ * tile at the same time.
+ */
 function makeMoveTabCommand(
   type: TabType,
   id: string,
   targetTileId: string,
-  position?: string,
   clearSeparatedParents = false,
 ) {
   return create(LayoutCommandSchema, {
@@ -50,9 +54,6 @@ function makeMoveTabCommand(
       value: create(MoveTabCommandSchema, {
         tab: create(TabIdentSchema, { tabType: type, tabId: id }),
         targetTileId,
-        ...(position !== undefined
-          ? { position }
-          : {}),
         ...(clearSeparatedParents
           ? { clearSeparatedParents: true }
           : {}),
@@ -297,14 +298,14 @@ export function partitionedInsertPosition(
   )
 }
 
-export function emitMoveTabToTile(type: TabType, id: string, tileId: string, position = ''): number {
+export function emitMoveTabToTile(type: TabType, id: string, tileId: string): number {
   const bridge = getLayoutBridge()
   if (!bridge)
     return 0
   const current = bridge.speculativeState()?.tabs[id]?.tileId
-  if (current === tileId && !position)
+  if (current === tileId)
     return 0
-  return bridge.enqueue(makeMoveTabCommand(type, id, tileId, position))
+  return bridge.enqueue(makeMoveTabCommand(type, id, tileId))
 }
 
 export function emitReorderTabs(tabsInTile: Tab[], fromKey: string, toKey: string): number {
@@ -319,39 +320,11 @@ export function emitReorderTabs(tabsInTile: Tab[], fromKey: string, toKey: strin
   return emitSetTabPosition(moved.type, moved.id, newPosition)
 }
 
-export function emitMergeTabsIntoTile(
-  sourceTabs: Tab[],
-  targetTabs: Tab[],
-  targetTileId: string,
-): number {
-  const bridge = getLayoutBridge()
-  if (!bridge || sourceTabs.length === 0)
-    return 0
-  let lastPinnedPos = ''
-  let lastUnpinnedPos = ''
-  for (const t of targetTabs) {
-    const pos = t.position ?? ''
-    if (t.pinned) {
-      if (cmpStr(pos, lastPinnedPos) > 0)
-        lastPinnedPos = pos
-    }
-    else if (cmpStr(pos, lastUnpinnedPos) > 0) {
-      lastUnpinnedPos = pos
-    }
-  }
+/** Moves `sourceTabs` to the end of `targetTileId`, in order. */
+export function emitMergeTabsIntoTile(sourceTabs: readonly Tab[], targetTileId: string): number {
   let lastSeq = 0
-  for (const tab of sourceTabs) {
-    let newPos: string
-    if (tab.pinned) {
-      newPos = lastPinnedPos ? after(lastPinnedPos) : first()
-      lastPinnedPos = newPos
-    }
-    else {
-      newPos = lastUnpinnedPos ? after(lastUnpinnedPos) : first()
-      lastUnpinnedPos = newPos
-    }
-    lastSeq = bridge.enqueue(makeMoveTabCommand(tab.type, tab.id, targetTileId, newPos))
-  }
+  for (const tab of sourceTabs)
+    lastSeq = emitMoveTabToTile(tab.type, tab.id, targetTileId)
   return lastSeq
 }
 
@@ -491,7 +464,6 @@ export function emitMoveTabToWorkspace(
   type: TabType,
   id: string,
   tileId: string,
-  position: string,
   onDetachedLinks?: (count: number) => void,
 ): number {
   const bridge = getLayoutBridge()
@@ -504,7 +476,7 @@ export function emitMoveTabToWorkspace(
   const detachedCount = state && targetWorkspace
     ? separatedParentLinkCount(state, id, targetWorkspace)
     : 0
-  const cmd = makeMoveTabCommand(type, id, tileId, position, true)
+  const cmd = makeMoveTabCommand(type, id, tileId, true)
   if (!onDetachedLinks || detachedCount === 0)
     return bridge.enqueue(cmd)
   void bridge.commit(cmd, { reportRejection: true }).then((result) => {

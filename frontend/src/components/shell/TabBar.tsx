@@ -510,7 +510,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
     // sortable id is fixed at creation rather than re-derived from a `Tab`
     // the row no longer owns. Created HERE, in the for-row owner, so it
     // outlives a tick where the lookup misses.
-    const row = createGuardedSortableRow(key, undefined, axis)
+    // `SectionDragContext` reads this data to keep a drag in its own pin group.
+    // Getters, because the row stays mounted when the user pins the tab.
+    const row = createGuardedSortableRow(key, {
+      get tileId() {
+        return props.tileId
+      },
+      get pinned() {
+        return Boolean(tabByKey().get(key)?.pinned)
+      },
+    }, axis)
     // Mouse-only activation on the row body; the grip carries the raw
     // handlers, so touch drags start there and nowhere else.
     attachDragActivators(rowEl, row.bodyActivators, { touch: 'block' })

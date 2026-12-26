@@ -96,7 +96,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     // position, so the reducer and the Hub both append the tab to its pinned or
     // unpinned partition. Confirmed DELEGATED -> NORMAL transitions ack prior
     // Worker attention in `useConfirmedAttentionPromotionAck`.
-    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, '', announceDetachedLinks)
+    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, announceDetachedLinks)
 
     // Focus the destination tile in the DESTINATION workspace's slot. The
     // user may still be looking at the source workspace (dropping a tab onto

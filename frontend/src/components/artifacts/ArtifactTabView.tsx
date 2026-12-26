@@ -466,9 +466,12 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         setNotice('Original viewer closed.')
     }
     catch (error) {
-      setNotice(error instanceof ConnectError && error.code === Code.FailedPrecondition
-        ? 'Unpin the original viewer before closing it.'
-        : 'The original viewer could not be closed. Try again.')
+      if (!(error instanceof ConnectError) || error.code !== Code.FailedPrecondition)
+        setNotice('The original viewer could not be closed. Try again.')
+      else if (props.workspaceArchived)
+        setNotice('Unarchive this workspace to close the original viewer.')
+      else
+        setNotice('Unpin the original viewer before closing it.')
     }
     finally {
       setClosingOriginal(false)

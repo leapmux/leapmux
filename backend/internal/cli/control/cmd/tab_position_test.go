@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -175,16 +176,36 @@ func TestResolvePositionSpec_PinnedPartitions(t *testing.T) {
 	}
 	state := indexLayoutSnapshot(raw)
 
-	// Cross-partition tab move returns usage error.
-	_, _, err := resolvePositionSpec(state, "", "p1", positionSpec{kind: positionAfter, refID: "u1"})
-	require.Error(t, err)
-	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
-	assert.Contains(t, err.Error(), "cannot place a pinned tab relative to an unpinned tab")
-
-	_, _, err = resolvePositionSpec(state, "", "u1", positionSpec{kind: positionBefore, refID: "p1"})
-	require.Error(t, err)
-	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
-	assert.Contains(t, err.Error(), "cannot place an unpinned tab relative to a pinned tab")
+	// A move beside a tab of the other partition works only at the border between
+	// the two: after the last pinned tab, or before the first unpinned one.
+	for _, tc := range []struct {
+		moving  string
+		spec    positionSpec
+		want    string
+		refusal string
+	}{
+		{moving: "u2", spec: positionSpec{kind: positionAfter, refID: "p2"}, want: lexorank.Mid("", "e")},
+		{moving: "u1", spec: positionSpec{kind: positionAfter, refID: "p2"}, want: lexorank.Mid("", "p")},
+		{moving: "p1", spec: positionSpec{kind: positionBefore, refID: "u1"}, want: lexorank.After("n")},
+		{moving: "p2", spec: positionSpec{kind: positionBefore, refID: "u1"}, want: lexorank.After("l")},
+		{moving: "u1", spec: positionSpec{kind: positionBefore, refID: "p1"}, refusal: "cannot place an unpinned tab before a pinned tab"},
+		{moving: "u2", spec: positionSpec{kind: positionAfter, refID: "p1"}, refusal: "cannot place an unpinned tab before a pinned tab"},
+		{moving: "u2", spec: positionSpec{kind: positionBefore, refID: "p2"}, refusal: "cannot place an unpinned tab before a pinned tab"},
+		{moving: "p1", spec: positionSpec{kind: positionAfter, refID: "u1"}, refusal: "cannot place a pinned tab after an unpinned tab"},
+		{moving: "p2", spec: positionSpec{kind: positionBefore, refID: "u2"}, refusal: "cannot place a pinned tab after an unpinned tab"},
+	} {
+		name := fmt.Sprintf("%s %s %s", tc.moving, flagLabelForPositionKind(tc.spec.kind), tc.spec.refID)
+		tileID, position, err := resolvePositionSpec(state, "", tc.moving, tc.spec)
+		if tc.refusal != "" {
+			require.Error(t, err, name)
+			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code, name)
+			assert.Contains(t, err.Error(), tc.refusal, name)
+			continue
+		}
+		require.NoError(t, err, name)
+		assert.Equal(t, "root-1", tileID, name)
+		assert.Equal(t, tc.want, position, name)
+	}
 
 	// Within-partition tab move considers only pinned peers.
 	tileID, firstPinnedPos, err := resolvePositionSpec(state, "root-1", "p2", positionSpec{kind: positionFirst})

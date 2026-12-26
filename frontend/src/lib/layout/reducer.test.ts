@@ -807,13 +807,13 @@ describe('applyLayoutCommand', () => {
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
               tileId: 'root-1',
-              position: 'a',
+              position: 'g',
             }),
           ],
         }),
       },
     }))!
-    expect(state.tabs['t-2']?.position).toBe('a')
+    expect(state.tabs['t-2']?.position).toBe('g')
 
     // Cross-workspace move without clearSeparatedParents is a no-op
     const blockedMove = applyLayoutCommand(state, create(LayoutCommandSchema, {
@@ -1140,13 +1140,13 @@ describe('setTabPinned', () => {
 
     state = setPin(state, 't-1', true)
     expect(state.tabs['t-1']?.pinned).toBe(true)
-    expect(state.tabs['t-1']?.position).toBe('nn')
+    expect(state.tabs['t-1']?.position).toBe('o')
 
     // Idempotent re-pin returns a fresh state object and keeps position unchanged.
     const repinned = setPin(state, 't-1', true)
     expect(repinned).not.toBe(state)
     expect(repinned.tabs['t-1']?.pinned).toBe(true)
-    expect(repinned.tabs['t-1']?.position).toBe('nn')
+    expect(repinned.tabs['t-1']?.position).toBe('o')
     // t-3 is not the last pinned tab, and t-4 is not the first unpinned one, so a
     // new calculation would move them.
     expect(setPin(state, 't-3', true).tabs['t-3']?.position).toBe('n')

@@ -288,4 +288,19 @@ func TestLayoutService_CloseArtifactViewer_PinnedTab(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.Contains(t, err.Error(), "tab is pinned; unpin it before closing")
+
+	sectionID := id.Generate()
+	require.NoError(t, env.st.WorkspaceSections().Create(t.Context(), store.CreateWorkspaceSectionParams{
+		ID: sectionID, UserID: env.owner, Name: "Archived", Position: "z",
+		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+	}))
+	require.NoError(t, env.st.WorkspaceSectionItems().Set(t.Context(), store.SetWorkspaceSectionItemParams{
+		UserID: env.owner, WorkspaceID: env.ws1, SectionID: sectionID, Position: "a",
+	}))
+	_, err = env.svc.CloseArtifactViewer(ctx, &leapmuxv1.CloseArtifactViewerRequest{
+		WorkerId: env.worker1, TabId: artID,
+	})
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.ErrorContains(t, err, "workspace is archived; unarchive it first")
 }

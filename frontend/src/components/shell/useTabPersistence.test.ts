@@ -397,7 +397,7 @@ describe('useTabPersistence', () => {
       })
       selection.setActiveById(TabType.AGENT, 'stays')
       selection.setActiveById(TabType.AGENT, 'moves')
-      emitMoveTabToWorkspace(TabType.AGENT, 'moves', elsewhere, 'a')
+      emitMoveTabToWorkspace(TabType.AGENT, 'moves', elsewhere)
       expect(view.get(`${TabType.AGENT}:moves`)?.workspaceId, 'the tab really did move').toBe('other-ws')
       expect(selection.state.activeByWorkspace[WS], 'the pointer still names the departed tab')
         .toBe(`${TabType.AGENT}:moves`)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,13 +90,10 @@ func discoverSshGatewaysWithOptions(
 		// Prioritize auto-registered gateway Workers (such as the local desktop
 		// or daemon Worker) before truncating to the completion probe cap.
 		slices.SortFunc(online, func(a, b *leapmuxv1.Worker) int {
-			if a.GetAutoRegistered() != b.GetAutoRegistered() {
-				if a.GetAutoRegistered() {
-					return -1
-				}
-				return 1
-			}
-			return strings.Compare(a.GetId(), b.GetId())
+			return cmp.Or(
+				compareTrueFirst(a.GetAutoRegistered(), b.GetAutoRegistered()),
+				cmp.Compare(a.GetId(), b.GetId()),
+			)
 		})
 		online = online[:maxWorkers]
 	}

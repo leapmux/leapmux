@@ -224,7 +224,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "an"
+            "position": "b"
           },
           {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "tab-b" },
@@ -903,7 +903,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "nn",
+            "position": "o",
             "pinned": true
           },
           {
@@ -1194,7 +1194,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "an",
+            "position": "b",
             "pinned": true
           },
           {
@@ -1202,7 +1202,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "ann",
+            "position": "c",
             "pinned": true
           },
           {
@@ -1210,7 +1210,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "bn"
+            "position": "c"
           },
           {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "b-pin" },
@@ -1309,7 +1309,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "nn",
+            "position": "o",
             "pinned": true
           },
           {
@@ -1478,7 +1478,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "nn",
+            "position": "o",
             "pinned": true
           },
           {
@@ -1493,8 +1493,108 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "nn"
+            "position": "o"
           }
+        ]
+      }
+    },
+    {
+      "name": "a_malformed_tab_rank_is_rejected",
+      "initial": {
+        "workspaces": [{ "workspaceId": "ws-1", "rootNodeId": "root-1" }],
+        "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+        "tabs": [
+          { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n" }
+        ]
+      },
+      "commands": [
+        {
+          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "a" }
+        },
+        {
+          "reorderTabs": {
+            "tileId": "root-1",
+            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "a" }]
+          }
+        },
+        {
+          "rewriteWorkspaceLayout": {
+            "workspaceId": "ws-1",
+            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "a" }]
+          }
+        },
+        {
+          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "na" }
+        },
+        {
+          "reorderTabs": {
+            "tileId": "root-1",
+            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "na" }]
+          }
+        },
+        {
+          "rewriteWorkspaceLayout": {
+            "workspaceId": "ws-1",
+            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "na" }]
+          }
+        },
+        {
+          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "N" }
+        },
+        {
+          "reorderTabs": {
+            "tileId": "root-1",
+            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "N" }]
+          }
+        },
+        {
+          "rewriteWorkspaceLayout": {
+            "workspaceId": "ws-1",
+            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "N" }]
+          }
+        },
+        {
+          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "é" }
+        },
+        {
+          "reorderTabs": {
+            "tileId": "root-1",
+            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "é" }]
+          }
+        },
+        {
+          "rewriteWorkspaceLayout": {
+            "workspaceId": "ws-1",
+            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "é" }]
+          }
+        },
+        {
+          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "g" }
+        },
+        {
+          "reorderTabs": {
+            "tileId": "root-1",
+            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "g" }]
+          }
+        },
+        {
+          "rewriteWorkspaceLayout": {
+            "workspaceId": "ws-1",
+            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "g" }]
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      "expected": {
+        "workspaces": [{ "workspaceId": "ws-1", "rootNodeId": "root-1" }],
+        "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+        "tabs": [
+          { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "g" }
         ]
       }
     }

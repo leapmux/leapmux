@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/sections"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
+	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -165,6 +166,9 @@ func (s *SectionService) MoveSection(
 	sidebar := req.GetSidebar()
 	if sidebar != leapmuxv1.Sidebar_SIDEBAR_LEFT && sidebar != leapmuxv1.Sidebar_SIDEBAR_RIGHT {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "sidebar must be LEFT or RIGHT")
+	}
+	if !lexorank.Valid(req.GetPosition()) {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "position is not a valid rank")
 	}
 	clientID := req.GetClientId()
 	clientSeq := req.GetClientSeq()

@@ -414,6 +414,9 @@ func (s *WorkspaceService) MoveWorkspace(
 		return nil, err
 	}
 
+	if position := req.GetPosition(); position != "" && !lexorank.Valid(position) {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "position is not a valid rank")
+	}
 	workspaceID := req.GetWorkspaceId()
 	clientID := req.GetClientId()
 	clientSeq := req.GetClientSeq()

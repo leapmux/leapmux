@@ -140,7 +140,7 @@ Fünf Prüfungen schützen Ihre Arbeit vor einem falschen Befehl. Die Fehlermeld
 | --- | --- | --- |
 | Den Tab, die Kachel, das Fenster oder den Workspace schließen, in dem er läuft | 5 | `--allow-self` |
 | Einen Tab schließen oder neu starten, in dem gerade etwas läuft | 5 | `--allow-busy` |
-| Einen angehefteten Tab schließen, allein oder zusammen mit dem übergeordneten Tab, der Kachel oder dem Fenster | 1 | Zuerst `leapmux tab unpin <tab>` ausführen |
+| Einen angehefteten Tab schließen, allein oder zusammen mit dem übergeordneten Tab, der Kachel oder dem Fenster | 1 | Führen Sie zuerst `leapmux tab unpin <tab>` aus |
 | Den letzten Tab eines Worktrees schließen oder den letzten Tab eines Branches mit Änderungen, die es sonst nirgends gibt | 2 | `--worktree keep`, `push` oder `discard` |
 | Commits löschen, die es sonst nirgends gibt, oder einen Worktree mit nicht committeten Änderungen löschen | 5, oder 2 bei `--worktree discard` | `--force` |
 

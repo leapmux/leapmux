@@ -32,7 +32,7 @@ import {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { after as lexoAfter, mid as lexoMid } from '~/lib/lexorank'
+import { isValidRank, after as lexoAfter, mid as lexoMid } from '~/lib/lexorank'
 import { cmpStr } from '~/lib/sync/id'
 import { comparePinnedFirst } from './state'
 
@@ -1177,7 +1177,7 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
   const seenTabs = new Set<string>()
   for (const p of cmd.tabPlacements) {
     const tid = p.tab?.tabId ?? ''
-    if (!tid || !p.tileId || !p.position || seenTabs.has(tid))
+    if (!tid || !p.tileId || !isValidRank(p.position) || seenTabs.has(tid))
       return state
     const existing = requiredTabs.get(tid)
     if (!existing)
@@ -1236,6 +1236,8 @@ function resolveCommandTab(state: LayoutState, ident: TabIdent | undefined): Lay
 }
 
 function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
+  if (cmd.position && !isValidRank(cmd.position))
+    return state
   const tab = resolveCommandTab(state, cmd.tab)
   const targetTileId = cmd.targetTileId
   const targetNode = state.nodes[targetTileId]
@@ -1298,7 +1300,7 @@ function reduceReorderTabs(state: LayoutState, cmd: ReorderTabsCommand): LayoutS
   const seen = new Set<string>()
   for (const p of placements) {
     const tid = p.tab?.tabId ?? ''
-    if (!tid || !p.position || seen.has(tid))
+    if (!tid || !isValidRank(p.position) || seen.has(tid))
       return state
     if (p.tileId && p.tileId !== tileId)
       return state

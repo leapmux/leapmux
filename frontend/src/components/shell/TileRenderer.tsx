@@ -899,7 +899,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         // still reading another one — badging what they are looking at and
         // seeding the next agent from the wrong repo.
         const sourceActive = selection.activeTabForTile(tileId)
-        emitMergeTabsIntoTile(view.forTile(tileId), view.forTile(heirId), heirId)
+        emitMergeTabsIntoTile(view.forTile(tileId), heirId)
         selection.claimTileIfUnclaimed(sourceActive, heirId)
       }
       removeTileFromLayout(tileId, originalWindowId)
@@ -943,7 +943,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           ? selection.activeTabForTile(focusedSourceTile)
           : undefined
         for (const t of tileIds)
-          emitMergeTabsIntoTile(view.forTile(t), view.forTile(targetTileId), targetTileId)
+          emitMergeTabsIntoTile(view.forTile(t), targetTileId)
         if (sourceActive && !selection.state.activeByTile[targetTileId])
           selection.setActiveById(sourceActive.type, sourceActive.id)
       }

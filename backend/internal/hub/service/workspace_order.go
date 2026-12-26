@@ -53,35 +53,23 @@ func placeBesideWorkspace(
 	if req.GetAfterAnchor() {
 		index++
 	}
-	var lower, upper string
-	if index > 0 {
-		lower = peers[index-1].Position
+	positions := make([]string, len(peers))
+	for i, peer := range peers {
+		positions[i] = peer.Position
 	}
-	if index < len(peers) {
-		upper = peers[index].Position
-	}
-	position := lexorank.Mid(lower, upper)
-	if lower < position && (upper == "" || position < upper) {
-		return sectionID, position, nil
-	}
-
-	// CLI moves can assign equal ranks in different sections. If there is
-	// no space between two rows, preserve their visible order and leave a
-	// gap at the requested index, in this same transaction.
-	ranks, err := lexorank.Spaced(len(peers) + 1)
+	position, respaced, err := lexorank.InsertAt(positions, index)
 	if err != nil {
 		return "", "", err
 	}
-	for i, peer := range peers {
-		slot := i
-		if i >= index {
-			slot++
-		}
+	// CLI moves can assign equal ranks in different sections. If there is
+	// no space between two rows, preserve their visible order and leave a
+	// gap at the requested index, in this same transaction.
+	for i, rank := range respaced {
 		if err := tx.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID: owner, WorkspaceID: peer.WorkspaceID, SectionID: peer.SectionID, Position: ranks[slot],
+			UserID: owner, WorkspaceID: peers[i].WorkspaceID, SectionID: peers[i].SectionID, Position: rank,
 		}); err != nil {
 			return "", "", fmt.Errorf("space workspace ranks: %w", err)
 		}
 	}
-	return sectionID, ranks[index], nil
+	return sectionID, position, nil
 }

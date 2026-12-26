@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: eb113f9ab379a59f88da6b9ccdd8034fd8dbaf61
+source_blob: 611c91fca52684cea7e0a9d825609fde1bc656cb
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -55,10 +55,12 @@ Ancle una pestaña para mantenerla al principio de su lista y protegerla contra 
 
 - **Orden:** Las pestañas ancladas permanecen al principio de la barra de pestañas, separadas de las no ancladas por una línea divisoria. También aparecen primero dentro de cada grupo y cada lista de pestañas hijas en la barra lateral izquierda. Al arrastrar una pestaña, esta se reordena solo dentro de su propio grupo, anclado o no anclado.
 - **Tiles estrechos:** Los tiles normales mantienen el título completo de la pestaña junto al icono de anclaje. Los tiles estrechos de solo iconos muestran tanto el icono de la pestaña como el icono de anclaje.
-- **Protección contra el cierre:** Las pestañas ancladas ocultan **×**, ignoran el clic con el botón central y `Delete`, y desactivan **Close** en el menú de la pestaña. LeapMux tampoco cierra una pestaña padre, un tile, una ventana flotante ni un worktree mientras alguna pestaña en su interior esté anclada. **Close All Viewers** omite las pestañas de visor ancladas.
+- **Protección contra el cierre:** Las pestañas ancladas ocultan **×**, ignoran el clic con el botón central y `Delete`, y desactivan **Close** en el menú de la pestaña. LeapMux tampoco cierra una pestaña padre, un tile, una ventana flotante ni un worktree mientras alguna pestaña en su interior esté anclada. **Close All Viewers** omite las pestañas de visor ancladas. Al eliminar un espacio de trabajo, también se cierran las pestañas ancladas que contiene.
 - **Mover pestañas:** Arrastre una pestaña anclada a otro tile o espacio de trabajo, o seleccione **Move Tabs** al cerrar un tile. La pestaña permanece anclada en el nuevo tile.
 
 Para desanclar una pestaña, haga clic con el botón derecho en ella y seleccione **Unpin Tab**, o presione la tecla asignada a **Toggle Pin Tab**. La pestaña pasa al principio de las pestañas no ancladas y puede volver a cerrarla.
+
+No puede anclar ni desanclar una pestaña de un espacio de trabajo archivado. Desarchive primero el espacio de trabajo.
 
 ## Cerrar una pestaña {#close-a-tab}
 

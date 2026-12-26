@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -387,6 +389,38 @@ func (e moveWorkspaceEnv) bearerCtx() context.Context {
 	return auth.WithUser(context.Background(), &auth.UserInfo{ID: e.owner, Credential: auth.DelegationCredential("d1", "worker-mint")})
 }
 
+// A pin refuses a close, but not a deletion. Nobody can unpin a tab of an archived
+// workspace, so a refusal would make Empty Archive fail.
+func TestWorkspaceService_DeleteWorkspace_ClosesPinnedTabs(t *testing.T) {
+	t.Parallel()
+	for _, archived := range []bool{false, true} {
+		t.Run(fmt.Sprintf("archived=%t", archived), func(t *testing.T) {
+			t.Parallel()
+			env := newMoveWorkspaceEnv(t, "delete-pinned")
+			ctx := env.ownerCtx()
+			require.NoError(t, env.st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
+				UserID: env.owner, TabID: "agent-a", Pinned: true, Position: "a", UpdatedRev: 1,
+			}))
+			if archived {
+				require.NoError(t, env.move(ctx, env.archivedID, "n", expectActive))
+			}
+
+			response, err := env.svc.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: env.workspaceID})
+			require.NoError(t, err)
+
+			var closed []string
+			for _, worker := range response.GetWorkerTabs() {
+				for _, tab := range worker.GetTabs() {
+					closed = append(closed, tab.GetTabId())
+				}
+			}
+			assert.ElementsMatch(t, []string{"agent-a", "file-a", "terminal-b"}, closed)
+			_, err = env.st.Layout().GetTab(ctx, env.owner, "agent-a")
+			require.ErrorIs(t, err, store.ErrNotFound)
+		})
+	}
+}
+
 func TestWorkspaceService_DeleteWorkspace_RequireArchived(t *testing.T) {
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "delete-restored")
@@ -486,6 +520,46 @@ func TestWorkspaceService_MoveWorkspace_SpacesTiedRanks(t *testing.T) {
 	assert.Equal(t, peers[1].SectionID, items[2].SectionID)
 	assert.Less(t, items[0].Position, items[1].Position)
 	assert.Less(t, items[1].Position, items[2].Position)
+}
+
+// A stored rank that no rank generator can extend would put a later move in a
+// wrong place, or store text that no client can read.
+func TestWorkspaceService_MoveWorkspace_RefusesAMalformedRank(t *testing.T) {
+	t.Parallel()
+	env := newMoveWorkspaceEnv(t, "malformed-rank")
+	before := env.item(t)
+	for _, position := range []string{"a", "na", "N", "0", "é"} {
+		err := env.move(env.ownerCtx(), env.inProgressID, position, expectActive)
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "%q", position)
+		assert.Equal(t, before, env.item(t), "%q", position)
+	}
+}
+
+// When no valid rank fits beside a row, the move gives every row a new rank and
+// keeps the visible order.
+func TestWorkspaceService_MoveWorkspace_RespacesBesideAMalformedRank(t *testing.T) {
+	t.Parallel()
+	env := newMoveWorkspaceEnv(t, "malformed-neighbor")
+	ctx := env.ownerCtx()
+	neighbor := storetest.SeedWorkspace(t, env.st, env.owner.String(), "neighbor")
+	require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
+		UserID: env.owner, WorkspaceID: neighbor, SectionID: env.inProgressID, Position: "é",
+	}))
+
+	_, err := env.svc.MoveWorkspace(ctx, &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
+		AnchorWorkspaceId: neighbor,
+	})
+	require.NoError(t, err)
+
+	items, err := env.st.WorkspaceSectionItems().ListByUser(ctx, env.owner)
+	require.NoError(t, err)
+	order := make([]string, 0, len(items))
+	for _, item := range items {
+		assert.True(t, lexorank.Valid(item.Position), "%q", item.Position)
+		order = append(order, item.WorkspaceID)
+	}
+	assert.Equal(t, []string{env.workspaceID, neighbor}, order)
 }
 
 func TestWorkspaceService_MoveWorkspace_RejectsInvalidAnchor(t *testing.T) {

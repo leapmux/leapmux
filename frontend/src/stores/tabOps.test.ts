@@ -8,11 +8,13 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SplitDirection, TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
+  LayoutCommandSchema,
+  MoveTabCommandSchema,
   NodeKind,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -648,25 +650,51 @@ describe('tabOps', () => {
   })
 
   describe('emitMergeTabsIntoTile', () => {
-    it('emits MoveTabCommand with monotonically ordered positions for each moved tab', () => {
+    it('appends the tabs in order and leaves each rank to the Hub', () => {
       withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-src')
         seedLeafChild(harness, 'leaf-dst')
-        const sourceTabs = [
-          tab('a1', 'leaf-src', 'M'),
-          tab('t1', 'leaf-src', 'V', TabType.TERMINAL),
-        ]
+        addTestTab({ type: TabType.AGENT, id: 'a1', tileId: 'leaf-src', position: 'M' })
+        addTestTab({ type: TabType.TERMINAL, id: 't1', tileId: 'leaf-src', position: 'V' })
         const before = harness.submittedCommands.length
 
-        emitMergeTabsIntoTile(sourceTabs, [], 'leaf-dst')
+        emitMergeTabsIntoTile([
+          tab('a1', 'leaf-src', 'M'),
+          tab('t1', 'leaf-src', 'V', TabType.TERMINAL),
+        ], 'leaf-dst')
 
-        const emitted = harness.submittedCommands.slice(before)
-        expect(emitted).toHaveLength(2)
-        expect(emitted.every(c => c.kind.case === 'moveTab')).toBe(true)
-        const positions = emitted.map(c => c.kind.case === 'moveTab'
-          ? c.kind.value.position
-          : '')
-        expect(positions[0]! < positions[1]!).toBe(true)
+        expect(harness.submittedCommands.slice(before).map(cmd => cmd.kind.value)).toMatchObject([
+          { tab: { tabId: 'a1' }, targetTileId: 'leaf-dst', position: '' },
+          { tab: { tabId: 't1' }, targetTileId: 'leaf-dst', position: '' },
+        ])
+        const { a1, t1 } = harness.speculativeState.tabs
+        expect([a1?.position, t1?.position]).toEqual(['n', 'o'])
+      })
+    })
+
+    it('gives a merged tab its own rank when another client appends to the tile first', () => {
+      withTestLayoutBridge((harness) => {
+        seedLeafChild(harness, 'leaf-src')
+        seedLeafChild(harness, 'leaf-dst')
+        addTestTab({ type: TabType.AGENT, id: 'resident', tileId: 'leaf-dst', position: 'n' })
+        addTestTab({ type: TabType.AGENT, id: 'merged', tileId: 'leaf-src', position: 'n' })
+        addTestTab({ type: TabType.AGENT, id: 'remote', tileId: harness.rootTileId, position: 'n' })
+
+        emitMergeTabsIntoTile([tab('merged', 'leaf-src', 'n')], 'leaf-dst')
+        // The Hub commits the move of the other client before this merge.
+        harness.applyRemoteCommand(create(LayoutCommandSchema, {
+          kind: {
+            case: 'moveTab',
+            value: create(MoveTabCommandSchema, {
+              tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'remote' }),
+              targetTileId: 'leaf-dst',
+            }),
+          },
+        }))
+        harness.ackPending()
+
+        const { remote, merged } = harness.confirmedState.tabs
+        expect([remote?.position, merged?.position]).toEqual(['o', 'p'])
       })
     })
 
@@ -674,7 +702,7 @@ describe('tabOps', () => {
       withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-dst')
         const before = harness.submittedCommands.length
-        expect(emitMergeTabsIntoTile([], [], 'leaf-dst')).toBe(0)
+        expect(emitMergeTabsIntoTile([], 'leaf-dst')).toBe(0)
         expect(harness.submittedCommands).toHaveLength(before)
       })
     })
@@ -685,14 +713,14 @@ describe('tabOps', () => {
       withTestLayoutBridge((harness) => {
         const before = harness.submittedCommands.length
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'a1', 'tile-W2', 'M')
+        emitMoveTabToWorkspace(TabType.AGENT, 'a1', 'tile-W2')
 
         expect(harness.submittedCommands).toHaveLength(before + 1)
         const cmd = lastCommand(harness)
         expect(cmd?.kind.case).toBe('moveTab')
         if (cmd?.kind.case === 'moveTab') {
           expect(cmd.kind.value.targetTileId).toBe('tile-W2')
-          expect(cmd.kind.value.position).toBe('M')
+          expect(cmd.kind.value.position).toBe('')
           expect(cmd.kind.value.clearSeparatedParents).toBe(true)
         }
       })
@@ -1246,14 +1274,10 @@ describe('tab pinning operations', () => {
         makeTab('src-p', 'a', true, harness.rootTileId),
         makeTab('src-u', 'b', false, harness.rootTileId),
       ]
-      const targetTabs = [
-        makeTab('dst-p', 'd', true, 'dest'),
-        makeTab('dst-u', 'b', false, 'dest'),
-      ]
 
-      emitMergeTabsIntoTile(sourceTabs, targetTabs, 'dest')
-      expect(harness.speculativeState.tabs['src-p']?.position).toBe('dn')
-      expect(harness.speculativeState.tabs['src-u']?.position).toBe('bn')
+      emitMergeTabsIntoTile(sourceTabs, 'dest')
+      expect(harness.speculativeState.tabs['src-p']?.position).toBe('e')
+      expect(harness.speculativeState.tabs['src-u']?.position).toBe('c')
     })
   })
 })

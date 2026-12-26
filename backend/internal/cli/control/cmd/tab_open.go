@@ -394,6 +394,7 @@ type openedTab struct {
 	WorkerID      string `json:"worker_id"`
 	TileID        string `json:"tile_id"`
 	Position      string `json:"position"`
+	Pinned        bool   `json:"pinned,omitempty"`
 	Path          string `json:"path,omitempty"`
 	RequestID     string `json:"request_id,omitempty"`
 	ParentTabID   string `json:"parent_tab_id"`

@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { after, appendPosition, first, mid, positionAtInsertIdx } from '~/lib/lexorank'
+import { after, appendPosition, first, isValidRank, mid, positionAtInsertIdx } from '~/lib/lexorank'
 
 describe('lexorank', () => {
   describe('first', () => {
     it('should return a non-empty string', () => {
       expect(first()).toBeTruthy()
       expect(first()).toBe('n')
+    })
+  })
+
+  describe('isValidRank', () => {
+    it.each(['b', 'n', 'z', 'an', 'ab', 'zz'])('accepts %j', (rank) => {
+      expect(isValidRank(rank)).toBe(true)
+    })
+
+    it.each(['', 'a', 'na', 'A', 'nN', '0', 'n1', 'n ', '`n', 'n{', 'é', 'n\n'])('refuses %j', (rank) => {
+      expect(isValidRank(rank)).toBe(false)
     })
   })
 
@@ -23,6 +33,12 @@ describe('lexorank', () => {
         expect(next > prev).toBe(true)
         prev = next
       }
+    })
+
+    it('adds a letter only when the last one cannot advance', () => {
+      expect(['', 'n', 'nn', 'y', 'z', 'nz'].map(after)).toEqual(['n', 'o', 'no', 'z', 'zn', 'nzn'])
+      const last = Array.from({ length: 1000 }).reduce<string>(rank => after(rank), '')
+      expect(last).toHaveLength(77)
     })
   })
 
