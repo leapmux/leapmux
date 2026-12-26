@@ -3274,12 +3274,13 @@ func TestEngine_TabPinning(t *testing.T) {
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 
-		// Dest has [dp1(pinned,"g"), du1(unpinned,"g")]; src has [sp1(pinned,"a"), su1(unpinned,"a")].
+		// Dest has divergent partition tails [dp1(pinned,"d"), du1(unpinned,"m")]
+		// so unpartitioned placement produces a distinct rank from partition tails.
 		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 			UserID: f.owner, TabID: "dp1", WorkspaceID: f.ws1, TileID: "dest",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "g", UpdatedRev: 1, Pinned: true,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "d", UpdatedRev: 1, Pinned: true,
 		}))
-		f.seedTab(t, f.ws1, "dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "du1", "g", "")
+		f.seedTab(t, f.ws1, "dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "du1", "m", "")
 		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 			UserID: f.owner, TabID: "sp1", WorkspaceID: f.ws1, TileID: "src",
 			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
@@ -3314,6 +3315,14 @@ func TestEngine_TabPinning(t *testing.T) {
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 		require.NotNil(t, resp.GetResults()[1].GetCommitted())
 		assert.Equal(t, []string{"dp1", "move-p", "du1", "move-u"}, tabIDsOnTile(t, f, "dest"))
+		moveP, err := f.st.Layout().GetTab(ctx, f.owner, "move-p")
+		require.NoError(t, err)
+		assert.True(t, moveP.Pinned)
+		assert.Equal(t, lexorank.After("d"), moveP.Position)
+		moveU, err := f.st.Layout().GetTab(ctx, f.owner, "move-u")
+		require.NoError(t, err)
+		assert.False(t, moveU.Pinned)
+		assert.Equal(t, lexorank.After("m"), moveU.Position)
 
 		// CloseTile with migrate_tabs_to_tile_id preserves pinned state and appends per partition.
 		migrateTo := "dest"
@@ -3331,13 +3340,27 @@ func TestEngine_TabPinning(t *testing.T) {
 		sp1, err := f.st.Layout().GetTab(ctx, f.owner, "sp1")
 		require.NoError(t, err)
 		assert.True(t, sp1.Pinned)
+		assert.Equal(t, lexorank.After(moveP.Position), sp1.Position)
+		su1, err := f.st.Layout().GetTab(ctx, f.owner, "su1")
+		require.NoError(t, err)
+		assert.False(t, su1.Pinned)
+		assert.Equal(t, lexorank.After(moveU.Position), su1.Position)
 
-		// ReplaceGridWithLeaf with migrate_tabs_to_leaf_id preserves pinned state.
+		// ReplaceGridWithLeaf with migrate_tabs_to_leaf_id onto a surviving sibling leaf
+		// that already holds pinned and unpinned tabs preserves pinned state and appends per partition.
 		resp = f.exec(t, "c1:layout",
-			env(5, "make-grid-ws2", &leapmuxv1.LayoutCommand{
+			env(5, "split-ws2", &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_SplitTile{
+					SplitTile: &leapmuxv1.SplitTileCommand{
+						TileId: f.ws2Root, Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+						ChildAId: "g-dest", ChildBId: "g-root",
+					},
+				},
+			}),
+			env(6, "make-grid-ws2", &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_MakeGrid{
 					MakeGrid: &leapmuxv1.MakeGridCommand{
-						TileId: f.ws2Root, Rows: 1, Cols: 2,
+						TileId: "g-root", Rows: 1, Cols: 2,
 						Cells: []*leapmuxv1.GridCellSeed{
 							{NodeId: "g-c0", Position: "0,0"},
 							{NodeId: "g-c1", Position: "0,1"},
@@ -3347,28 +3370,47 @@ func TestEngine_TabPinning(t *testing.T) {
 			}),
 		)
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+		require.NotNil(t, resp.GetResults()[1].GetCommitted())
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "gdp1", WorkspaceID: f.ws2, TileID: "g-dest",
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "d", UpdatedRev: 1, Pinned: true,
+		}))
+		f.seedTab(t, f.ws2, "g-dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "gdu1", "m", "")
 		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 			UserID: f.owner, TabID: "gp1", WorkspaceID: f.ws2, TileID: "g-c0",
 			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
 		}))
 		f.seedTab(t, f.ws2, "g-c1", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "gu1", "a", "")
 
-		resp = f.exec(t, "c1:layout", env(6, "replace-grid-migrate", &leapmuxv1.LayoutCommand{
+		resp = f.exec(t, "c1:layout", env(7, "replace-grid-migrate", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_ReplaceGridWithLeaf{
 				ReplaceGridWithLeaf: &leapmuxv1.ReplaceGridWithLeafCommand{
-					GridNodeId:          f.ws2Root,
-					MigrateTabsToLeafId: f.ws2Root,
+					GridNodeId:          "g-root",
+					ReplacementLeafId:   "g-leaf",
+					MigrateTabsToLeafId: "g-dest",
 				},
 			},
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
-		assert.Equal(t, []string{"gp1", "gu1"}, tabIDsOnTile(t, f, f.ws2Root))
+		assert.Equal(t, []string{"gdp1", "gp1", "gdu1", "gu1"}, tabIDsOnTile(t, f, "g-dest"))
+		assert.Empty(t, tabIDsOnTile(t, f, "g-leaf"))
+		gdp1, err := f.st.Layout().GetTab(ctx, f.owner, "gdp1")
+		require.NoError(t, err)
+		assert.True(t, gdp1.Pinned)
 		gp1, err := f.st.Layout().GetTab(ctx, f.owner, "gp1")
 		require.NoError(t, err)
 		assert.True(t, gp1.Pinned)
+		assert.Equal(t, lexorank.After("d"), gp1.Position)
+		gdu1, err := f.st.Layout().GetTab(ctx, f.owner, "gdu1")
+		require.NoError(t, err)
+		assert.False(t, gdu1.Pinned)
+		gu1, err := f.st.Layout().GetTab(ctx, f.owner, "gu1")
+		require.NoError(t, err)
+		assert.False(t, gu1.Pinned)
+		assert.Equal(t, lexorank.After("m"), gu1.Position)
 
 		// RewriteWorkspaceLayout preserves Pinned == true.
-		resp = f.exec(t, "c1:layout", env(7, "rewrite-ws2", &leapmuxv1.LayoutCommand{
+		resp = f.exec(t, "c1:layout", env(8, "rewrite-ws2", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{
 				RewriteWorkspaceLayout: &leapmuxv1.RewriteWorkspaceLayoutCommand{
 					WorkspaceId: f.ws2,
@@ -3376,7 +3418,9 @@ func TestEngine_TabPinning(t *testing.T) {
 						{NodeId: f.ws2Root, WorkspaceId: f.ws2, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gdp1"}, TileId: f.ws2Root, Position: "g"},
 						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gp1"}, TileId: f.ws2Root, Position: "n"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gdu1"}, TileId: f.ws2Root, Position: "g"},
 						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gu1"}, TileId: f.ws2Root, Position: "n"},
 					},
 				},
@@ -3393,9 +3437,11 @@ func TestEngine_TabPinning(t *testing.T) {
 		f := newLayoutFixture(t, nil)
 		allowAll := func(context.Context, store.Store, ...string) (bool, error) { return true, nil }
 
+		// Seed p1 ("c") strictly before u1 ("h") so unpartitioned sibling sorting
+		// would compute Mid("", "c") or Mid("c", "h") instead of Mid("", "h").
 		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 			UserID: f.owner, TabID: "p1", WorkspaceID: f.ws1, TileID: f.ws1Root,
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "n", UpdatedRev: 1, Pinned: true,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "c", UpdatedRev: 1, Pinned: true,
 		}))
 		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "u1", "h", "")
 		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "u2", "p", "")
@@ -3428,7 +3474,7 @@ func TestEngine_TabPinning(t *testing.T) {
 			row, err := f.st.Layout().GetTab(ctx, f.owner, tc.tabID)
 			require.NoError(t, err)
 			assert.False(t, row.Pinned)
-			assert.Less(t, row.Position, "h", "%s must sort before u1", tc.tabID)
+			assert.Equal(t, lexorank.Mid("", "h"), row.Position, "%s must place before first unpinned tab u1, ignoring pinned p1", tc.tabID)
 
 			ids := tabIDsOnTile(t, f, f.ws1Root)
 			assert.Equal(t, "p1", ids[0], "pinned tab stays first after publishing %s", tc.tabID)

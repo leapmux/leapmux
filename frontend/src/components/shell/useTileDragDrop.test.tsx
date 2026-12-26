@@ -229,30 +229,40 @@ describe('useTileDragDrop.handleCrossTileMove drop position', () => {
       const floatingWindowStore = createTestFloatingWindowStore()
       const { fromTile, toTile } = twoTiles(layoutStore)
 
+      // Use inverted cross-partition positions with multiple peers so unpartitioned
+      // positionAtInsertIdx would place dropped tabs at the wrong rank/slot.
       addTestTab({ type: TabType.AGENT, id: 'src-unpinned', tileId: fromTile, position: 'n', workerId: 'w-1', pinned: false })
       addTestTab({ type: TabType.AGENT, id: 'src-pinned', tileId: fromTile, position: 'a', workerId: 'w-1', pinned: true })
-      addTestTab({ type: TabType.AGENT, id: 'dst-pinned', tileId: toTile, position: 'b', workerId: 'w-1', pinned: true })
-      addTestTab({ type: TabType.AGENT, id: 'dst-unpinned', tileId: toTile, position: 'd', workerId: 'w-1', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'dst-pinned-1', tileId: toTile, position: 'm', workerId: 'w-1', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-pinned-2', tileId: toTile, position: 'z', workerId: 'w-1', pinned: true })
+      addTestTab({ type: TabType.AGENT, id: 'dst-unpinned-1', tileId: toTile, position: 'b', workerId: 'w-1', pinned: false })
+      addTestTab({ type: TabType.AGENT, id: 'dst-unpinned-2', tileId: toTile, position: 'd', workerId: 'w-1', pinned: false })
 
       const ops = useTileDragDrop({ view, selection, layoutStore, floatingWindowStore })
 
-      // Drop unpinned tab onto destination's pinned tab -> clamps to start of unpinned partition (after dst-pinned, before dst-unpinned).
+      // Drop unpinned tab onto destination's second pinned tab -> clamps to start of unpinned partition (before dst-unpinned-1).
       ops.handleCrossTileMove(
         fromTile,
         toTile,
         tabKey({ type: TabType.AGENT, id: 'src-unpinned' }),
-        tabKey({ type: TabType.AGENT, id: 'dst-pinned' }),
+        tabKey({ type: TabType.AGENT, id: 'dst-pinned-2' }),
       )
-      expect(view.forTile(toTile).map(t => t.id)).toEqual(['dst-pinned', 'src-unpinned', 'dst-unpinned'])
+      const afterUnpinnedDrop = view.forTile(toTile)
+      expect(afterUnpinnedDrop.map(t => t.id)).toEqual(['dst-pinned-1', 'dst-pinned-2', 'src-unpinned', 'dst-unpinned-1', 'dst-unpinned-2'])
+      const movedUnpinned = afterUnpinnedDrop.find(t => t.id === 'src-unpinned')!
+      expect(movedUnpinned.position! < 'b').toBe(true)
 
-      // Drop pinned tab onto destination's unpinned tab -> clamps to end of pinned partition (after dst-pinned, before src-unpinned).
+      // Drop pinned tab onto destination's first unpinned tab -> clamps to end of pinned partition (after dst-pinned-2).
       ops.handleCrossTileMove(
         fromTile,
         toTile,
         tabKey({ type: TabType.AGENT, id: 'src-pinned' }),
-        tabKey({ type: TabType.AGENT, id: 'dst-unpinned' }),
+        tabKey({ type: TabType.AGENT, id: 'dst-unpinned-1' }),
       )
-      expect(view.forTile(toTile).map(t => t.id)).toEqual(['dst-pinned', 'src-pinned', 'src-unpinned', 'dst-unpinned'])
+      const afterPinnedDrop = view.forTile(toTile)
+      expect(afterPinnedDrop.map(t => t.id)).toEqual(['dst-pinned-1', 'dst-pinned-2', 'src-pinned', 'src-unpinned', 'dst-unpinned-1', 'dst-unpinned-2'])
+      const movedPinned = afterPinnedDrop.find(t => t.id === 'src-pinned')!
+      expect(movedPinned.position! > 'z').toBe(true)
       dispose()
     })
   })

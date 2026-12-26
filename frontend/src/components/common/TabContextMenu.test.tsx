@@ -6,6 +6,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings } from '~/lib/shortcuts/keybindings'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { sharedTabMenuActions, TabContextMenu } from './TabContextMenu'
 
 /** Records the menu anchor and transition handler from the DropdownMenu mock. */
@@ -319,6 +320,7 @@ describe('TabContextMenu', () => {
     const disabledClose = screen.getByTestId('tab-menu-close')
     expect(disabledClose).toBeDisabled()
     expect(disabledClose).toHaveTextContent('Close')
+    expect(reasonOf(disabledClose)).toBe('Unpin this tab before closing it')
     u2()
 
     // sharedTabMenuActions includes Pin/Unpin on native subagent views (parentTabId === undefined), and omits when archived.

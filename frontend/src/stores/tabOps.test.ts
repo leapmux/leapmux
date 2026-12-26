@@ -710,32 +710,36 @@ describe('tab pinning operations', () => {
   })
 
   it('partitions intra-tile drags (leftward and rightward) and clamps cross-partition drops', () => {
-    const p1 = makeTab('p1', 'b', true)
-    const p2 = makeTab('p2', 'd', true)
-    const p3 = makeTab('p3', 'f', true)
+    // Use inverted cross-partition positions (pinned 'm','p','z' > unpinned 'b','d')
+    // so unpartitioned positionAtInsertIdx produces ranks outside the target partition.
+    const p1 = makeTab('p1', 'm', true)
+    const p2 = makeTab('p2', 'p', true)
+    const p3 = makeTab('p3', 'z', true)
     const u1 = makeTab('u1', 'b', false)
     const u2 = makeTab('u2', 'd', false)
     const tileTabs = [p1, p2, p3, u1, u2]
 
-    // Rightward intra-tile drag inside pinned partition: p1 -> p2 lands between p2 ('d') and p3 ('f').
+    // Rightward intra-tile drag inside pinned partition: p1 -> p2 lands between p2 ('p') and p3 ('z').
     const p1ToP2 = partitionedInsertPosition(tileTabs, p1, tabKey(p2))
-    expect(p1ToP2 > 'd' && p1ToP2 < 'f').toBe(true)
+    expect(p1ToP2 > 'p' && p1ToP2 < 'z').toBe(true)
 
-    // Rightward intra-tile drag to end of pinned partition: p1 -> p3 lands after p3 ('f').
+    // Rightward intra-tile drag to end of pinned partition: p1 -> p3 lands after p3 ('z').
     const p1ToP3 = partitionedInsertPosition(tileTabs, p1, tabKey(p3))
-    expect(p1ToP3 > 'f').toBe(true)
+    expect(p1ToP3 > 'z').toBe(true)
 
-    // Leftward intra-tile drag inside pinned partition: p3 -> p1 lands before p1 ('b').
+    // Leftward intra-tile drag inside pinned partition: p3 -> p1 lands before p1 ('m') and ignores unpinned 'b'/'d'.
     const p3ToP1 = partitionedInsertPosition(tileTabs, p3, tabKey(p1))
-    expect(p3ToP1 < 'b').toBe(true)
+    expect(p3ToP1 > 'd' && p3ToP1 < 'm').toBe(true)
 
-    // Cross-partition drag: pinned p1 dragged onto unpinned u2 clamps to end of pinned partition (after p3 'f').
+    // Cross-partition drag: pinned p1 dragged onto unpinned u2 clamps to end of pinned partition (after p3 'z').
     const p1ToU2 = partitionedInsertPosition(tileTabs, p1, tabKey(u2))
-    expect(p1ToU2 > 'f').toBe(true)
+    expect(p1ToU2 > 'z').toBe(true)
 
-    // Cross-partition drag: unpinned u2 dragged onto pinned p1 clamps to start of unpinned partition (before u1 'b').
+    // Cross-partition drag: unpinned u2 dragged onto pinned p1 or p2 clamps to start of unpinned partition (before u1 'b').
     const u2ToP1 = partitionedInsertPosition(tileTabs, u2, tabKey(p1))
     expect(u2ToP1 < 'b').toBe(true)
+    const u2ToP2 = partitionedInsertPosition(tileTabs, u2, tabKey(p2))
+    expect(u2ToP2 < 'b').toBe(true)
 
     // Cross-tile drop of external unpinned tab onto u2 inserts before u2 (between u1 'b' and u2 'd').
     const extUnpinned = makeTab('ext', 'z', false, 'other-tile')
@@ -743,26 +747,38 @@ describe('tab pinning operations', () => {
     expect(extToU2 > 'b' && extToU2 < 'd').toBe(true)
 
     // Omitted or unknown nearTabKey appends at the dragged tab's partition tail; empty targetTabs starts at lexoFirst.
-    const extPinned = makeTab('ext-p', 'z', true, 'other-tile')
-    expect(partitionedInsertPosition(tileTabs, extPinned) > 'f').toBe(true)
+    const extPinned = makeTab('ext-p', 'a', true, 'other-tile')
+    expect(partitionedInsertPosition(tileTabs, extPinned) > 'z').toBe(true)
     expect(partitionedInsertPosition(tileTabs, extUnpinned, 'missing:key') > 'd').toBe(true)
     expect(partitionedInsertPosition([], extPinned)).toBe('n')
 
-    // emitReorderTabs applies partitionedInsertPosition to speculative state.
-    withTestLayoutBridge((harness) => {
-      for (const t of tileTabs) {
-        addTestTab({
-          type: t.type,
-          id: t.id,
-          tileId: harness.rootTileId,
-          position: t.position ?? '',
-          pinned: Boolean(t.pinned),
-        })
-      }
-      emitReorderTabs(tileTabs, tabKey(u2), tabKey(p1))
-      const newPos = harness.speculativeState.tabs.u2?.position ?? ''
-      expect(newPos < 'b').toBe(true)
-    })
+    // emitReorderTabs applies partitionedInsertPosition to speculative state for
+    // both cross-partition directions and both intra-tile drag directions.
+    const runReorder = (from: Tab, to: Tab): string => {
+      let result = ''
+      withTestLayoutBridge((harness) => {
+        for (const t of tileTabs) {
+          addTestTab({
+            type: t.type,
+            id: t.id,
+            tileId: harness.rootTileId,
+            position: t.position ?? '',
+            pinned: Boolean(t.pinned),
+          })
+        }
+        emitReorderTabs(tileTabs, tabKey(from), tabKey(to))
+        result = harness.speculativeState.tabs[from.id]?.position ?? ''
+      })
+      return result
+    }
+
+    expect(runReorder(u2, p1) < 'b').toBe(true)
+    expect(runReorder(u2, p2) < 'b').toBe(true)
+    expect(runReorder(p1, u2) > 'z').toBe(true)
+    const reorderRight = runReorder(p1, p2)
+    expect(reorderRight > 'p' && reorderRight < 'z').toBe(true)
+    const reorderLeft = runReorder(p3, p1)
+    expect(reorderLeft > 'd' && reorderLeft < 'm').toBe(true)
   })
 
   it('merges pinned and unpinned tabs onto separate tails in emitMergeTabsIntoTile', () => {

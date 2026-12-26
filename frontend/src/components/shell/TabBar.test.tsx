@@ -33,6 +33,7 @@ import { deferred, flush } from '~/test-support/async'
 import { setupHost } from '~/test-support/devtools'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
+import { reasonOf } from '~/test-support/tooltipReason'
 
 // Mock solid-dnd to avoid DragDropProvider context requirement. The sortable
 // mock exposes the contract the strip now relies on — `.ref` for node-only
@@ -2643,6 +2644,7 @@ it('renders pinned tabs with pin indicator, divider, disabled close menu item, a
   // TabContextMenu exposes Unpin Tab and a disabled Close item with reason on pinned tabs.
   const pinnedCloseItem = within(rows[0]!).getByTestId('tab-menu-close')
   expect(pinnedCloseItem).toBeDisabled()
+  expect(reasonOf(pinnedCloseItem)).toBe('Unpin this tab before closing it')
   fireEvent.click(pinnedCloseItem)
   expect(onClose).toHaveBeenCalledTimes(1)
 

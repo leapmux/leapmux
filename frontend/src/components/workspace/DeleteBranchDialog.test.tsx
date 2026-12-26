@@ -2215,7 +2215,27 @@ describe('DeleteBranchDialog', () => {
       expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
     })
 
-    it('blocks worktree tab close and deletion when pinned tabs exist', async () => {
+    it('blocks clean worktree deletion when pinned tabs exist', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+        }),
+      )
+      const pinnedAgent = { ...makeAgentTab('a-pin'), pinned: true }
+      renderDialog({
+        isWorktree: true,
+        tabs: [pinnedAgent, makeTerminalTab('t-1')],
+      })
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(alert).toHaveAttribute('data-variant', 'warning')
+      expect(alert).toHaveTextContent('1 pinned tab on this worktree cannot be closed. Unpin it before closing tabs or deleting the worktree.')
+      await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
+      await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
+    })
+
+    it('blocks worktree tab close and force deletion when pinned tabs exist', async () => {
       vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(
         makeInspectResp({
           isWorktree: true,
@@ -2228,9 +2248,11 @@ describe('DeleteBranchDialog', () => {
         isWorktree: true,
         tabs: [pinnedAgent, makeTerminalTab('t-1')],
       })
-      const alert = await screen.findByTestId('branch-delete-pinned-alert')
-      expect(alert).toHaveAttribute('data-variant', 'warning')
-      expect(alert).toHaveTextContent('1 pinned tab on this worktree cannot be closed. Unpin it before closing tabs or deleting the worktree.')
+      await screen.findByTestId('branch-delete-pinned-alert')
+      await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
+      const checkbox = await screen.findByRole('checkbox') as HTMLInputElement
+      fireEvent.click(checkbox)
+      expect(checkbox.checked).toBe(true)
       expect(screen.getByRole('button', { name: 'Close Tabs, Keep Worktree' })).toBeDisabled()
       expect(screen.getByRole('button', { name: 'Force Delete Worktree' })).toBeDisabled()
     })
