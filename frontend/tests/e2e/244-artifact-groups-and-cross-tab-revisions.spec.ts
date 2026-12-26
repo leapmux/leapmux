@@ -358,6 +358,28 @@ test('opens a group from its link, and previews it in an archived workspace', as
   await expect(visibleOnly(page.getByTestId('tab'))).toHaveCount(tabCount)
 })
 
+test('opens a tab-sourced subgroup link as a preview when the root group tab stays open in an archived workspace', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const { card } = await publishGroup(page, modelScript)
+  await card.getByRole('button', { name: 'Open in Tab', exact: true }).first().click()
+  await treeRow(page, 'desktop').click()
+  await expect(leafCards(page)).toHaveCount(3)
+  const subgroupLink = new URL(await captureClipboardText(page, () => groupTab(page).getByRole('button', { name: 'Copy Group Link' }).click()))
+  expect(subgroupLink.hash).toMatch(/^#artifact-group=/u)
+
+  const otherWorkspace = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Other active workspace')
+  await archiveWorkspaceViaUI(page, workspaceId)
+  await openWorkspace(page, otherWorkspace)
+  await openWorkspace(page, workspaceId)
+
+  await page.evaluate((hash) => {
+    window.location.hash = hash
+  }, subgroupLink.hash)
+  const dialog = page.getByTestId('artifact-preview-dialog')
+  await expect(dialog.getByTestId('artifact-group-overview')).toBeVisible()
+  await expect(dialog.locator('[data-artifact-group-leaf]')).toHaveCount(3)
+})
+
 test('replaces the tree with a picker on a narrow screen', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace
   const { groupId } = await publishGroup(page, modelScript)

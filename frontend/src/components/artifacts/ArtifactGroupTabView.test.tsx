@@ -908,6 +908,27 @@ describe('ArtifactGroupTabView', () => {
       expect(folderCard('diagrams')).not.toHaveTextContent('Images')
     })
 
+    it('resets reader state cleanly when address changes in place', async () => {
+      fakeArtifactGroupWorker({ files: FILES })
+      const [address, setAddress] = createSignal(groupAddress())
+      render(() => (
+        <ArtifactGroupTabView
+          tabId={TAB_ID}
+          workerId={workerId}
+          workspaceId="workspace-1"
+          address={address()}
+          visible
+        />
+      ))
+      await overview()
+      fireEvent.click(leafCard('summary.md'))
+      await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('summary-md-v2'))
+
+      setAddress(groupAddress('desktop'))
+      await waitFor(() => expect(leafCardIds()).toEqual(['desktop-cart-png', 'desktop-payment-png']))
+      expect(screen.queryByText('The item that you viewed is no longer in this group.')).not.toBeInTheDocument()
+    })
+
     it('starts on the overview in another tab, in another group and in a preview without a tab', async () => {
       fakeArtifactGroupWorker({ files: FILES })
       const first = renderTab()

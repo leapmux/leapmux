@@ -1099,9 +1099,11 @@ func (c *artifactGroupChange) reviseArtifact(ctx context.Context, item *prepared
 
 func (c *artifactGroupChange) sameAsHead(ctx context.Context, item *preparedGroupItem, existing db.ListArtifactFamiliesRow) (bool, error) {
 	envelope, snapshot := item.publication.envelope, item.publication.snapshot
+	// Do not compare sourcePath here: `leapmux artifact group revise` populates
+	// sourcePath with the caller's checkout path, so comparing it would create
+	// spurious revisions for unchanged files when revising from another worktree.
 	if envelope.Title != existing.ArtifactRevision.Title || envelope.Summary != existing.ArtifactRevision.Summary ||
 		envelope.MediaType != existing.MediaType || envelope.FileName != existing.FileName ||
-		item.publication.sourcePath != existing.ArtifactRevision.SourcePath ||
 		int64(snapshot.UncompressedSize) != existing.UncompressedSize {
 		return false, nil
 	}

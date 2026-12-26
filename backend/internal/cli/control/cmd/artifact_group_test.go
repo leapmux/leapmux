@@ -744,3 +744,48 @@ func TestArtifactGroupParentFlagCompletesNoAgent(t *testing.T) {
 		assert.False(t, registered, command)
 	}
 }
+
+func TestArtifactCLIGroupGetParallelBFSPreservesOrderAndPropagatesError(t *testing.T) {
+	// Not parallel because startGroupIPC calls t.Setenv.
+	w := startGroupIPC(t)
+
+	subgroups := make([]*leapmuxv1.ArtifactGroupNode, 0, 6)
+	for i := range 6 {
+		name := fmt.Sprintf("sub-%02d", i)
+		subgroups = append(subgroups, groupNode(name, name, 1, 0))
+	}
+	w.setAnswer(groupTreeRPC, answerRPC(func(req *leapmuxv1.GetArtifactGroupTreeRequest) (proto.Message, error) {
+		id := req.GetAddress().GetRef().GetGroupId()
+		if id == "root" {
+			return groupTree("root", 6, 6, true, false, subgroups...), nil
+		}
+		return groupTree(id, 1, 0, false, false, artifactNode(id+"/item.md", id+"-art")), nil
+	}))
+	res := runControl(t, "artifact", "group", "get", "root")
+	require.Zero(t, res.Code, res.Stderr)
+	entries, ok := res.Data(t)["entries"].([]any)
+	require.True(t, ok)
+	require.Len(t, entries, 6)
+	for i := range 6 {
+		entry := entries[i].(map[string]any)
+		assert.Equal(t, fmt.Sprintf("sub-%02d", i), entry["path"])
+		children := entry["children"].([]any)
+		require.Len(t, children, 1)
+		assert.Equal(t, fmt.Sprintf("sub-%02d/item.md", i), children[0].(map[string]any)["path"])
+	}
+
+	// An error on one parallel subgroup fetch fails the whole command cleanly.
+	w.setAnswer(groupTreeRPC, answerRPC(func(req *leapmuxv1.GetArtifactGroupTreeRequest) (proto.Message, error) {
+		id := req.GetAddress().GetRef().GetGroupId()
+		if id == "root" {
+			return groupTree("root", 6, 6, true, false, subgroups...), nil
+		}
+		if id == "sub-03" {
+			return nil, connect.NewError(connect.CodeInternal, "subgroup boom")
+		}
+		return groupTree(id, 1, 0, false, false, artifactNode(id+"/item.md", id+"-art")), nil
+	}))
+	failed := runControlText(t, "artifact", "group", "get", "root")
+	assert.NotZero(t, failed.Code)
+	assert.Contains(t, failed.Stderr, "subgroup boom")
+}

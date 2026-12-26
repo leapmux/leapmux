@@ -1883,14 +1883,14 @@ func TestArchiveManifestPreventsFileDirectoryAndSubgroupCollisions(t *testing.T)
 	assert.Len(t, reader.File, 6)
 }
 
-func TestArtifactGroupRevisionDetectsSourcePathAndBumpsSubgroupUpdatedAt(t *testing.T) {
+func TestArtifactGroupRevisionDetectsProvenanceIgnoresSourcePathAndBumpsSubgroupUpdatedAt(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	f := newGroupFixture(t, withClock(clock))
 	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
 		Title: "Suite",
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work/a.md"},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-a/a.md"},
 			groupItem("sub/nested/b.md", "# Drop me"),
 		},
 	})
@@ -1901,11 +1901,28 @@ func TestArtifactGroupRevisionDetectsSourcePathAndBumpsSubgroupUpdatedAt(t *test
 	beforeNested := f.groupRow(t, nestedID).UpdatedAt
 
 	clock.Advance(2 * time.Minute).MustWait(t.Context())
-	// Same bytes, different SourcePath must create revision 2 (SCAN-5).
+	// Changing only SourcePath across worktrees must treat identical content as unchanged.
+	sameCheckout := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		TargetGroupId: groupID,
+		Items: []*leapmuxv1.ArtifactGroupItemInput{
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-b/a.md"},
+			groupItem("sub/nested/b.md", "# Drop me"),
+		},
+	})
+	assert.EqualValues(t, 0, sameCheckout.GetRevisedCount())
+	assert.EqualValues(t, 2, sameCheckout.GetUnchangedCount())
+
+	// Same bytes with changed BrowserProvenance must create revision 2 (SCAN-5).
+	clock.Advance(2 * time.Minute).MustWait(t.Context())
+	prov := &leapmuxv1.ArtifactBrowserProvenance{
+		CaptureKind:      leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT,
+		SanitizedUrl:     "https://example.com/checkout",
+		CapturedAtUnixMs: 1_700_000_000_000,
+	}
 	revised := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
 		TargetGroupId: groupID,
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work/renamed.md"},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-b/a.md", BrowserProvenance: prov},
 			groupItem("sub/nested/b.md", "# Drop me"),
 		},
 	})
@@ -1918,7 +1935,7 @@ func TestArtifactGroupRevisionDetectsSourcePathAndBumpsSubgroupUpdatedAt(t *test
 		TargetGroupId: groupID,
 		PruneMissing:  true,
 		Items: []*leapmuxv1.ArtifactGroupItemInput{
-			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work/renamed.md"},
+			{RelativePath: "sub/nested/a.md", Source: []byte("# Same"), SourcePath: "/work-b/a.md", BrowserProvenance: prov},
 		},
 	})
 	assert.EqualValues(t, 1, pruned.GetUnchangedCount())
@@ -2030,4 +2047,59 @@ func TestArtifactRevisionOriginsExcludesArchivedAgentsForNonDirectCaller(t *test
 	activeOrigins, err := batchArtifactOrigins(t.Context(), f.svc.Queries, f.direct.UserID, []string{revID}, artifactLibrarySource(), false)
 	require.NoError(t, err)
 	assert.NotContains(t, activeOrigins, revID, "non-direct caller must not see archived agent message origin")
+}
+
+func TestArtifactCatalogRootGroupContentFiltersAndExplicitReceiptItems(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+
+	// Publish items in non-alphabetical order and assert each PublishedArtifactGroupItem pairs path and view.
+	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Order Check",
+		Items: []*leapmuxv1.ArtifactGroupItemInput{
+			{RelativePath: "z-notes.md", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Z Notes", SourcePath: "/work/docs/z.md", Source: []byte("# Z")},
+			{RelativePath: "a/metrics.csv", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, Title: "Metrics", SourcePath: "/work/data/metrics.csv", Source: []byte("k,v\n1,2\n")},
+		},
+	})
+	require.Len(t, published.GetItems(), 2)
+	byPath := map[string]*leapmuxv1.ArtifactRevisionView{}
+	for _, item := range published.GetItems() {
+		byPath[item.GetRelativePath()] = item.GetView()
+	}
+	require.Contains(t, byPath, "z-notes.md")
+	require.Contains(t, byPath, "a/metrics.csv")
+	assert.Equal(t, "Z Notes", byPath["z-notes.md"].GetRevision().GetTitle())
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, byPath["a/metrics.csv"].GetRevision().GetKind())
+
+	// Publish several non-matching groups after it to exercise SQL content filters + batch ramping.
+	for i := range 6 {
+		f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+			Title: fmt.Sprintf("Plain Group %d", i),
+			Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("readme.md", fmt.Sprintf("# Plain %d", i))},
+		})
+	}
+
+	csvCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
+		IncludeGroups: true,
+		GroupsOnly:    true,
+		Kinds:         []leapmuxv1.ArtifactKind{leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV},
+		Limit:         2,
+	})
+	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(csvCatalog.GetEntries()))
+
+	sourcePathCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
+		IncludeGroups: true,
+		GroupsOnly:    true,
+		SourcePath:    "/work/data/metrics.csv",
+		Limit:         2,
+	})
+	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(sourcePathCatalog.GetEntries()))
+
+	queryCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
+		IncludeGroups: true,
+		GroupsOnly:    true,
+		Query:         "Metrics",
+		Limit:         2,
+	})
+	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(queryCatalog.GetEntries()))
 }
