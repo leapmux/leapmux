@@ -20,7 +20,7 @@ export function InvalidAnimation() {
 }
 
 export interface ArtifactRasterView {
-  panState?: PanState | undefined
+  previewPan?: PanState | undefined
   state: { rasterZoom: ZoomMode }
   setState: (key: 'rasterZoom', value: ZoomMode) => void
   playback: ReturnType<typeof createArtifactViewState>['playback']
@@ -104,7 +104,7 @@ export function ArtifactRaster(props: {
         {imageUrl => (
           <PanZoomViewport
             contentSize={contentSize()}
-            panState={props.view?.panState}
+            panState={view().previewPan}
             zoom={zoom()}
             onZoomChange={setZoom}
             inline={props.inline}

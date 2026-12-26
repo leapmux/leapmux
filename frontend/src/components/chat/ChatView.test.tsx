@@ -4498,6 +4498,58 @@ describe('ChatView', () => {
     expect(screen.queryByText('Searching the web')).not.toBeInTheDocument()
     expect(screen.queryByTestId('message-bubble')).not.toBeInTheDocument()
   })
+
+  it('keeps an expanded mermaid diagram open when agent lifecycle callbacks or sibling context lookups update', async () => {
+    const diagramMsg: AgentChatMessage = {
+      ...makeMessage('assistant', '```mermaid\nflowchart LR\n  A --> B\n```', 'msg-mmd-expand'),
+      artifactDiscoveryFingerprint: new Uint8Array(),
+    }
+    const [agentTick, setAgentTick] = createSignal(0)
+    const [contextTick, setContextTick] = createSignal(0)
+    const resolver = testMessageContext({ messages: () => [diagramMsg] })
+    const agentLifecycle = {
+      get onApproveAutoReviewDenial() {
+        agentTick()
+        return async () => {}
+      },
+    }
+
+    const view = render(() => (
+      <PreferencesProvider>
+        <ChatView
+          agentId="agent-mmd"
+          artifactWorkspaceId="ws-1"
+          artifactWorkerId="worker-1"
+          messages={[diagramMsg]}
+          agentLifecycle={agentLifecycle}
+          messageContext={(() => {
+            contextTick()
+            return resolver
+          })()}
+        />
+      </PreferencesProvider>
+    ))
+    await reportChatViewportSize(view)
+    await settleWorkerReplies()
+
+    const card = await waitFor(() => {
+      const el = view.container.querySelector<HTMLElement>('[data-mermaid-card]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(card.querySelector<HTMLButtonElement>('button[aria-label="Expand Diagram"]')!)
+
+    const dialog = document.querySelector<HTMLDialogElement>('[data-testid="mermaid-expand-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.open).toBe(true)
+
+    setAgentTick(1)
+    setContextTick(1)
+
+    expect(card.isConnected).toBe(true)
+    expect(dialog?.isConnected).toBe(true)
+    expect(dialog?.open).toBe(true)
+  })
 })
 
 // The premeasure/skeleton/fling/rail suites drive a fully stubbed virtualizer,

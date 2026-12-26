@@ -264,7 +264,7 @@ interface ChatViewProps {
    */
   tabActive?: boolean
   /** Workspace working directory for relativizing file paths in tool messages. */
-  workingDir?: string
+  workingDir?: string | undefined
   /** Worker's home directory for tilde (~) path simplification. */
   homeDir?: string
   /** Pagination / windowing state + callbacks (see ChatPaginationProps). */
@@ -275,7 +275,7 @@ interface ChatViewProps {
    */
   timeline?: ChatTimelineProps
   /** Saved scroll state for viewport restoration on tab switch. */
-  savedViewportScroll?: ChatScrollState
+  savedViewportScroll?: ChatScrollState | undefined
   /** Called when saved scroll state should be cleared after restoration. */
   onClearSavedViewportScroll?: () => void
   /**
@@ -297,7 +297,7 @@ interface ChatViewProps {
   messageVersion?: number
   selectionDestination?: SelectionDestination | undefined
   /** Shared message and entity resolver for this agent. */
-  messageContext?: MessageContextResolver
+  messageContext?: MessageContextResolver | undefined
   /** Agent status / startup / thinking telemetry (see AgentLifecycleProps). */
   agentLifecycle?: AgentLifecycleProps
   /**
@@ -309,7 +309,7 @@ interface ChatViewProps {
   /** Focus an open Browser tab referred to by a `leapmux-browser-pick` card. */
   onFocusBrowserTab?: (tabId: string) => void
   /** Promote a picked element's crop image from its owning Browser tab into Artifacts. */
-  onSavePickCrop?: (tabId: string, pickId: string) => Promise<void>
+  onSavePickCrop?: ((tabId: string, pickId: string) => Promise<void>) | undefined
 }
 
 /**
@@ -440,32 +440,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // dropped the previous generation's copies.
   onCleanup(onSyntaxThemeChange(() => renderCacheStore.clear()))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
-
-  // Each member is omitted (not undefined) when the agent scope holds none, so the
-  // host's plain -- non-getter -- members never carry a stray undefined.
-  const hostLookups = createMemo(() => ({
-    ...(props.messageContext !== undefined
-      ? { messages: props.messageContext }
-      : {}),
-    ...(props.agentLifecycle?.onOpenSubagent !== undefined
-      ? { onOpenSubagent: props.agentLifecycle.onOpenSubagent }
-      : {}),
-    ...(props.agentLifecycle?.onOpenImage !== undefined
-      ? { onOpenImage: props.agentLifecycle.onOpenImage }
-      : {}),
-    ...(props.agentLifecycle?.onApproveAutoReviewDenial !== undefined
-      ? { onApproveAutoReviewDenial: props.agentLifecycle.onApproveAutoReviewDenial }
-      : {}),
-    ...(props.tabTitle !== undefined
-      ? { tabTitle: props.tabTitle }
-      : {}),
-    ...(props.onFocusBrowserTab !== undefined
-      ? { onFocusBrowserTab: props.onFocusBrowserTab }
-      : {}),
-    ...(props.onSavePickCrop !== undefined
-      ? { onSavePickCrop: props.onSavePickCrop }
-      : {}),
-  }))
 
   // The scroll container (also handed to scroll.attachListRef below). Read
   // non-reactively by isRowNearViewport at worker-dispatch time.
@@ -900,19 +874,25 @@ export const ChatView: Component<ChatViewProps> = (props) => {
 
   /**
    * The per-row bindings a MessageBubble needs from ChatView, bundled into one
-   * typed object: the agent-stable lookups (hostLookups) spread with the bindings
-   * that vary per message: tool progress, the diff view, UI state, and the
-   * height-debug readout (keyed on its id, off `virt`). Built per row in the
-   * <For>; the split documents exactly which bindings are message-scoped.
+   * typed object with per-field getters. Built once per row in `renderMessageBubble`
+   * and passed as a static `host` prop so each consumer tracks only the getter it
+   * reads and a change to one field (such as `onApproveAutoReviewDenial`) does not
+   * notify unrelated getters (such as `artifact` or `messages`).
    * Defined after `virt` so getHeightDebug can read it without a
    * use-before-define.
    */
-  const buildMessageHost = (
+  const createMessageHost = (
     entry: ClassifiedEntry,
     artifactVisible: () => boolean,
     artifactMounted: () => boolean,
   ): MessageBubbleHost => ({
-    ...hostLookups(),
+    get messages() { return props.messageContext },
+    get onOpenSubagent() { return props.agentLifecycle?.onOpenSubagent },
+    get onOpenImage() { return props.agentLifecycle?.onOpenImage },
+    get onApproveAutoReviewDenial() { return props.agentLifecycle?.onApproveAutoReviewDenial },
+    get tabTitle() { return props.tabTitle },
+    get onFocusBrowserTab() { return props.onFocusBrowserTab },
+    get onSavePickCrop() { return props.onSavePickCrop },
     get artifact() {
       const workspaceId = props.artifactWorkspaceId
       const workerId = props.artifactWorkerId
@@ -957,11 +937,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     get localDiffView() {
       return getLocalDiffView(entry.message.id)
     },
-    // A GETTER, for the reason `localDiffView` above and `renderCache` below are
-    // getters, and for one more that a plain VALUE field does not have: this object is
-    // rebuilt on every `props.host?.X` read, and a plain field allocates its closure
-    // on each of those rebuilds. Every closure below was allocated on all nineteen
-    // reads. As a getter, the one field a reader asks for allocates the one closure.
+    // Getters defer closure allocation until a row actually reads each callback.
     //
     // A toggle (a diff-view switch, an expand/collapse) only writes the state. The row
     // resizes, and the layout shift keeps the content at the viewport top in place.
@@ -984,12 +960,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     get getHeightDebug() {
       return () => virt.heightDebugOfId(entry.rowId)
     },
-    // A GETTER, because `host={buildMessageHost(entry, artifactVisible)}` is a call expression in a
-    // prop: Solid compiles that to a getter, so this object literal is rebuilt on
-    // EVERY `props.host.*` read in the bubble -- and there are twenty of them. As a
-    // plain field, each of those reads built the row's key (a ten-field template
-    // string) and ran an `lruGet` over the row-cache map, which re-fronts the entry
-    // with a delete and a set. Now that work happens when the cache itself is read.
+    // A GETTER so the row key and LRU lookup run only when a consumer actually
+    // reads `renderCache`, rather than eagerly for every mounted row.
     get renderCache() {
       return renderCacheStore.forRow(renderKeyForEntry(entry))
     },
@@ -1146,17 +1118,14 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           onCleanup(release)
       })
     }
+    const host = createMessageHost(entry, artifactVisible, artifactMounted)
     return (
       <MessageBubble
         message={entry.message}
         prepared={entry}
-        host={buildMessageHost(entry, artifactVisible, artifactMounted)}
-        {...(props.workingDir !== undefined
-          ? { workingDir: props.workingDir }
-          : {})}
-        {...(props.homeDir !== undefined
-          ? { homeDir: props.homeDir }
-          : {})}
+        host={host}
+        workingDir={props.workingDir}
+        homeDir={props.homeDir}
         selectionDestination={props.selectionDestination}
         premeasureMode={premeasureMode}
         pending={entry.pending}

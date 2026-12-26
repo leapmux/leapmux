@@ -49,6 +49,7 @@ function RichMarkdownBody(props: {
 }): JSX.Element {
   const localLinks = useMarkdownLocalLinks()
   const localLinksActive = () => Boolean(localLinks?.workerId) && props.nonInteractive !== true
+  const blockKeyPrefix = createMemo(() => props.context?.blockKeyPrefix ?? '')
 
   return (
     <div
@@ -63,7 +64,7 @@ function RichMarkdownBody(props: {
     >
       <MarkdownSegmentList
         segments={props.segments()}
-        blockKeyPrefix={props.context?.blockKeyPrefix ?? ''}
+        blockKeyPrefix={blockKeyPrefix()}
         htmlSegmentClass={markdownHtmlSegment}
         context={props.context}
         disableLinkTooltips={props.disableLinkTooltips}
@@ -72,7 +73,7 @@ function RichMarkdownBody(props: {
           <CarouselBlock
             slides={carouselSeg().slides}
             open={carouselSeg().open}
-            blockKey={key}
+            blockKey={key()}
             context={props.context}
             disableLinkTooltips={props.disableLinkTooltips}
             nonInteractive={props.nonInteractive}

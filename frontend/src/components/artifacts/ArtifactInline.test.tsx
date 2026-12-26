@@ -1,7 +1,7 @@
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
@@ -10,7 +10,10 @@ import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtif
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
-import { installControllableResizeObserver, triggerResizeObservers } from '~/test-support/resizeObserverStub'
+import { chars, pngBytes, u32be } from '~/test-support/imageBytes'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
+import { stubBoundingRect } from '~/test-support/pointer'
+import { installControllableResizeObserver, triggerResizeObserverForSync, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactInline } from './ArtifactInline'
 import { artifactPanZoomInline } from './artifacts.css'
@@ -701,6 +704,130 @@ describe('ArtifactInline', () => {
     }
     finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('preserves inline raster and SVG pan position across visibility and mount cycles', async () => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const rasterBytes = Uint8Array.from([
+      ...pngBytes(800, 600),
+      8,
+      6,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      ...u32be(0),
+      ...chars('IDAT'),
+      ...u32be(0),
+      ...u32be(0),
+      ...chars('IEND'),
+      ...u32be(0),
+    ])
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#0f766e"/></svg>')
+
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const isSvg = req.address?.ref?.revisionId === 'rev-svg-pan'
+      const bytes = isSvg
+        ? svgBytes
+        : rasterBytes
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: {
+              artifactId: isSvg ? 'art-svg-pan' : 'art-img-pan',
+              revisionId: isSvg ? 'rev-svg-pan' : 'rev-img-pan',
+            },
+            title: isSvg ? 'Inline SVG' : 'Inline Raster',
+            kind: isSvg ? ArtifactKind.SVG : ArtifactKind.IMAGE,
+            ordinal: 1n,
+            mediaType: isSvg ? 'image/svg+xml' : 'image/png',
+            sourceSize: BigInt(bytes.length),
+          },
+          source: { reference: { case: 'messageId', value: 'msg-pan' } },
+        },
+        chunk: bytes,
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    })
+
+    const stubViewportAndMeasure = async (container: HTMLElement) => {
+      const viewport = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>('[tabindex="0"]')
+        expect(el).not.toBeNull()
+        return el!
+      })
+      const img = container.querySelector<HTMLImageElement>('img')
+      if (img)
+        fireEvent.load(img)
+      stubBoundingRect(viewport, 400, 300)
+      triggerResizeObserverForSync(viewport)
+      await flushAnimationFrames()
+      const surface = container.querySelector<HTMLElement>('[data-panzoom-surface]')!
+      return { viewport, surface }
+    }
+
+    try {
+      for (const kind of [ArtifactKind.IMAGE, ArtifactKind.SVG] as const) {
+        const isSvg = kind === ArtifactKind.SVG
+        const [visible, setVisible] = createSignal(true)
+        const [mounted, setMounted] = createSignal(true)
+        const rendered = render(() => (
+          <ArtifactInline
+            publication={{
+              ...publication,
+              artifactId: isSvg ? 'art-svg-pan' : 'art-img-pan',
+              revisionId: isSvg ? 'rev-svg-pan' : 'rev-img-pan',
+              artifactKind: kind,
+              title: isSvg ? 'Inline SVG' : 'Inline Raster',
+              mediaType: isSvg ? 'image/svg+xml' : 'image/png',
+              inline: true,
+            }}
+            context={{
+              workerId: 'worker-1',
+              workspaceId: 'workspace-1',
+              messageId: 'msg-pan',
+              messageSeq: 1n,
+              lookup: () => undefined,
+              failed: () => false,
+              retry: vi.fn(),
+              visible,
+              mounted,
+            }}
+          />
+        ))
+
+        const { viewport, surface } = await stubViewportAndMeasure(rendered.container)
+        fireEvent.click(rendered.getByRole('button', { name: 'Actual Size (100%)' }))
+        fireEvent.keyDown(viewport, { key: 'ArrowRight' })
+        fireEvent.keyDown(viewport, { key: 'ArrowDown' })
+        await flushAnimationFrames()
+        const panned = parseTransform(surface)
+        expect(panned.x).not.toBe(0)
+        expect(panned.y).not.toBe(0)
+
+        // Toggle visibility (scrolling off-viewport or window hidden) and restore.
+        setVisible(false)
+        setVisible(true)
+        const afterVisible = await stubViewportAndMeasure(rendered.container)
+        expect(parseTransform(afterVisible.surface)).toMatchObject({ x: panned.x, y: panned.y })
+
+        // Toggle mounted (switching LeapMux tabs) and restore.
+        setMounted(false)
+        setMounted(true)
+        const afterMount = await stubViewportAndMeasure(rendered.container)
+        expect(parseTransform(afterMount.surface)).toMatchObject({ x: panned.x, y: panned.y })
+
+        rendered.unmount()
+      }
+    }
+    finally {
+      globalThis.ResizeObserver = originalObserver
     }
   })
 })

@@ -232,4 +232,43 @@ describe('ArtifactRaster', () => {
       ? blob.size
       : undefined)).toEqual([1])
   })
+
+  it('preserves pan position across visibility toggles when using its local view state', async () => {
+    const original = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    onTestFinished(() => {
+      globalThis.ResizeObserver = original
+    })
+    const source = inspectArtifactRaster(animatedPng(2), 'image/png')
+    stubRasterPoster()
+    const [visible, setVisible] = createSignal(true)
+    render(() => <ArtifactRaster source={source} title="Local Inline" visible={visible()} inline />)
+
+    const measure = async () => {
+      const imageEl = await screen.findByRole('img', { name: 'Local Inline' })
+      const surface = imageEl.closest<HTMLElement>('[data-panzoom-surface]')!
+      const viewport = surface.closest<HTMLElement>('[tabindex="0"]')!
+      stubBoundingRect(viewport, 400, 300)
+      await triggerResizeObserverFor(viewport)
+      await flushAnimationFrames()
+      return { viewport, surface }
+    }
+
+    const first = await measure()
+    fireEvent.click(screen.getByRole('button', { name: 'Actual Size (100%)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
+    fireEvent.keyDown(first.viewport, { key: 'ArrowRight' })
+    fireEvent.keyDown(first.viewport, { key: 'ArrowDown' })
+    await flushAnimationFrames()
+    const panned = parseTransform(first.surface)
+    expect(panned.x).not.toBe(0)
+    expect(panned.y).not.toBe(0)
+
+    setVisible(false)
+    expect(screen.queryByRole('img', { name: 'Local Inline' })).toBeNull()
+
+    setVisible(true)
+    const after = await measure()
+    expect(parseTransform(after.surface)).toEqual(panned)
+  })
 })
