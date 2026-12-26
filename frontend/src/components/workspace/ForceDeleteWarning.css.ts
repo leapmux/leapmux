@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { dialogAlertPadding, dialogAlertTextProperties } from '~/styles/shared.css'
 
 /**
  * Unified warning callout frame holding both the `role="alert"` copy and the
@@ -12,7 +13,7 @@ export const container = style({
   gap: 'var(--space-2)',
   width: '100%',
   minWidth: 0,
-  padding: 'var(--space-3) var(--space-4)',
+  padding: dialogAlertPadding,
   backgroundColor: 'var(--lm-warning-subtle)',
   border: '1px solid var(--border)',
   borderInlineStartWidth: '3px',
@@ -30,21 +31,12 @@ export const callout = style({
   border: 'none',
   borderRadius: 0,
   backgroundColor: 'transparent',
-  fontSize: 'var(--text-7)',
-  lineHeight: 'var(--leading-normal)',
+  ...dialogAlertTextProperties,
 })
 
 export const heading = style({
   margin: 0,
   fontWeight: 'var(--font-semibold)',
-})
-
-export const list = style({
-  margin: 0,
-  paddingInlineStart: 'var(--space-4)',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-1)',
 })
 
 export const checkboxRow = style({

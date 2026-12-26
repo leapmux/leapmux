@@ -2236,6 +2236,18 @@ describe('DeleteBranchDialog', () => {
       expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
     })
 
+    // The review of the worktree lists its tabs in the order of their random IDs.
+    it('lists the pinned tabs in the order of the tab bar', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
+      const pinned = (id: string, title: string, position: string) => ({ ...makeTerminalTab(id), title, position, pinned: true })
+      const reviewed = [pinned('t-a', 'Third', 'p'), pinned('t-b', 'First', 'n'), pinned('t-c', 'Second', 'o')]
+      renderDialog({ isWorktree: true, tabs: reviewed, affectedTabs: reviewed })
+
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(within(alert).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second', 'Third'])
+      await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
+    })
+
     it('gives the title of a pinned child in another checkout, and follows its present pin', async () => {
       vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
       const parent = makeAgentTab('a-parent')

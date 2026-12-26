@@ -91,11 +91,17 @@ export const tabTrailingResting = style({
   pointerEvents: 'none',
 })
 
+// The size of the `Pin` icon that it holds. The box must state it, because Oat
+// gives every `svg` `max-width: 100%`, and such an `svg` adds nothing to the
+// smallest width of the elements around it. A full strip then shrinks the tab by
+// the width of the pin, and draws the notification dot over the tab icon.
 export const tabPin = style({
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
+  width: '12px',
+  height: '12px',
   color: 'var(--muted-foreground)',
   lineHeight: 0,
 })
@@ -124,6 +130,13 @@ export const sheetPinnedDivider = style({
 globalStyle(`${tab} ${tabTrailingSlot}:has(${tabTrailingResting}):has(${tabPin})`, {
   width: 'auto',
   gap: 'var(--space-1)',
+})
+
+// In an icon-only strip, the slot of an unpinned tab centers the dot in 16px, so
+// 5px lie on each side of it. A pinned tab gives its dot the same room, or the
+// dot looks like a part of the tab icon.
+globalStyle(`:is([data-tile-size="compact"], [data-tile-size="minimal"], [data-tile-size="micro"]) ${tab} ${tabTrailingSlot}:has(${tabPin}) ${tabTrailingResting}`, {
+  marginInline: '5px',
 })
 
 // A trailing slot that holds only the close button, with no marker to show at rest.
@@ -743,9 +756,14 @@ globalStyle(`${sheetRow} ${tabTrailingSlot}`, {
 
 // Give the sheet close button a full 36px touch target inside the 44px row
 // (36px + 2 * 4px vertical padding = 44px) instead of the 16px desktop icon.
-globalStyle(`${sheetRow} ${tabClose}`, {
+// The pin of a pinned row takes the same box, so that the pins and the close
+// buttons form one column.
+globalStyle(`${sheetRow} ${tabClose}, ${sheetRow} ${tabPin}`, {
   width: '36px',
   height: '36px',
+})
+
+globalStyle(`${sheetRow} ${tabClose}`, {
   minWidth: '36px',
   marginTop: 0,
   borderRadius: 'var(--radius-medium)',

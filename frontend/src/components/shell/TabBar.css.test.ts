@@ -45,6 +45,12 @@ describe('TabBar.css', () => {
     )
   })
 
+  it('gives the pin and the close button of a sheet row one size, so that they form one column', () => {
+    expect(source).toMatch(
+      /globalStyle\(`\$\{sheetRow\} \$\{tabClose\}, \$\{sheetRow\} \$\{tabPin\}`, \{\s*width: '36px',\s*height: '36px',\s*\}\)/,
+    )
+  })
+
   it('keeps horizontal padding symmetric around newTabWrapper and collapsedNewTab across desktop and compact layouts', () => {
     const bar = extractStyleCallBlock(source, 'tabBar')
     expect(bar).toContain(`padding: '0 var(--space-2)'`)
@@ -63,6 +69,10 @@ describe('TabBar.css', () => {
   it('keeps pinned tabs visible in compact, minimal, micro, and coarse-pointer layouts and lays out dot alongside pin', () => {
     const pinStyle = extractStyleCallBlock(source, 'tabPin')
     expect(pinStyle).toContain(`color: 'var(--muted-foreground)'`)
+    // Without its own width, the pin adds nothing to the smallest width of the tab,
+    // and a full strip then draws the notification dot over the tab icon.
+    expect(pinStyle).toContain(`width: '12px'`)
+    expect(pinStyle).toContain(`flexShrink: 0`)
 
     const dividerStyle = extractStyleCallBlock(source, 'pinnedDivider')
     expect(dividerStyle).toContain(`pointerEvents: 'none'`)

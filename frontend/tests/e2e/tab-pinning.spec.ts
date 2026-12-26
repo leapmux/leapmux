@@ -8,7 +8,10 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { expectToastRecorded } from './helpers/toast'
+import { COARSE_POINTER_METRICS } from './helpers/touch'
 import {
+  branchGroupRow,
+  clickBranchMenuItem,
   clickContextMenuItem,
   clickRowMenuItem,
   loginViaToken,
@@ -17,9 +20,11 @@ import {
   reopenWorkspace,
   sidebarLeafIds,
   sidebarLeaves,
+  stableBox,
   tabById,
   workspaceChildren,
 } from './helpers/ui'
+import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
 interface OpenedTab {
   id: string
@@ -109,7 +114,12 @@ test.describe('Tab Pinning', () => {
     const disabledClose = tabMenuItem(page, 'tab-menu-close')
     await expect(disabledClose).toBeDisabled()
     await disabledClose.locator('..').hover()
-    await expect(page.getByRole('tooltip')).toContainText('Unpin this tab before closing it')
+    const reason = page.getByRole('tooltip')
+    await expect(reason).toContainText('Unpin this tab before closing it')
+    // The reason opens beside the menu, so it hides no other item.
+    const reasonBox = await stableBox(reason)
+    const menuBox = await stableBox(page.locator('[data-testid="tab-bar-tab-menu"]:popover-open'))
+    expect(reasonBox.x).toBeGreaterThanOrEqual(menuBox.x + menuBox.width)
     await page.keyboard.press('Escape')
     await expect(disabledClose).toBeHidden()
 
@@ -286,5 +296,75 @@ test.describe('Tab Pinning', () => {
     await expect(pinnedTab.getByTestId('tab-pin')).toBeVisible()
     await expect(plainTab).toBeVisible()
     await expect(plainTab.getByTestId('tab-close')).toBeHidden()
+
+    // In a strip that is full, the icon, the dot, and the pin still lie side by side,
+    // with the same space around the dot as in an unpinned tab.
+    await plainTab.getByRole('tab').click()
+    await runCLI(cli, ['terminal', 'send', pinned.id, 'printf "\\a"', '--key', 'enter'])
+    const dot = pinnedTab.getByTestId('tab-notification')
+    await expect(dot).toBeVisible()
+    await page.setViewportSize({ width: 1006, height: 800 })
+    await expect(page.locator('[data-tile-size="micro"]').locator(tabById(page, pinned.id))).toBeVisible()
+    // The 16px box of the icon. The drawing inside it can be smaller.
+    const icon = await stableBox(pinnedTab.getByRole('tab').locator('> span').first())
+    const dotBox = await stableBox(dot)
+    const pin = await stableBox(pinnedTab.getByTestId('tab-pin'))
+    expect(dotBox.x - (icon.x + icon.width)).toBeCloseTo(9, 0)
+    expect(pin.x - (dotBox.x + dotBox.width)).toBeCloseTo(9, 0)
+  })
+
+  test('aligns the alert of the pinned tabs with the force alert in the Delete Worktree dialog', async ({ page, leapmuxServer }) => {
+    const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const base = join(dataDir, 'tab-pinning-worktree')
+    mkdirSync(base, { recursive: true })
+    const repo = createGitRepo(base, 'repo')
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(hubUrl, adminToken, workerId, 'Tab Pinning Worktree', repo, 'pinned-alert')
+    writeFileSync(join(worktreeDir, 'notes.md'), 'Not committed yet.\n')
+    const { tabs: [agent] } = await runCLI(cli, ['tab', 'list', '--workspace', workspaceId]) as { tabs: OpenedTab[] }
+    await runCLI(cli, ['tab', 'pin', agent!.id])
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    await expect(tabById(page, agent!.id)).toHaveAttribute('data-pinned', 'true')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    const pinnedAlert = page.getByTestId('branch-delete-pinned-alert')
+    const forceWarning = page.getByTestId('force-delete-warning')
+    await expect(pinnedAlert).toBeVisible()
+    await expect(forceWarning).toBeVisible()
+
+    const inset = async (alert: Locator, content: Locator) => {
+      const outer = await stableBox(alert)
+      const inner = await stableBox(content)
+      return { left: inner.x - outer.x, top: inner.y - outer.y }
+    }
+    expect(await inset(pinnedAlert, pinnedAlert.locator('> div')))
+      .toEqual(await inset(forceWarning, forceWarning.getByRole('alert')))
+  })
+
+  test.describe('on a phone', () => {
+    test.use({ ...COARSE_POINTER_METRICS, viewport: { width: 390, height: 844 } })
+
+    test('keeps the pins and the close buttons of the tab sheet in one column', async ({ page, leapmuxServer }) => {
+      const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      const dir = join(dataDir, 'tab-pinning-phone-dir')
+      mkdirSync(dir, { recursive: true })
+      const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Tab Pinning Phone')
+      const openTerm = async (title: string) =>
+        await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', dir, '--title', title]) as OpenedTab
+      const plain = await openTerm('Plain')
+      const pinned = await openTerm('Keep')
+      await runCLI(cli, ['tab', 'pin', pinned.id])
+
+      await loginViaToken(page, adminToken)
+      await openWorkspace(page, workspaceId)
+      await page.getByTestId('tab-chip').tap()
+      const row = (id: string) => page.getByTestId('tab-sheet-row').and(page.locator(tabIdSelector(id)))
+      const pin = await stableBox(row(pinned.id).getByTestId('tab-pin').locator('svg'))
+      const close = await stableBox(row(plain.id).getByTestId('tab-close').locator('svg'))
+
+      expect(pin.x + pin.width / 2).toBeCloseTo(close.x + close.width / 2, 0)
+    })
   })
 })

@@ -1,4 +1,10 @@
 import { style } from '@vanilla-extract/css'
+import { dialogAlertPadding, dialogAlertTextProperties } from '~/styles/shared.css'
+
+export const alert = style({
+  padding: dialogAlertPadding,
+  ...dialogAlertTextProperties,
+})
 
 // Row 1 is one text line tall, so the icon stays beside the first line when the
 // text wraps.
@@ -20,9 +26,7 @@ export const icon = style({
 export const text = style({
   gridColumn: 2,
   gridRow: '1 / span 2',
-})
-
-export const titles = style({
-  marginBlock: 'var(--space-1) 0',
-  paddingInlineStart: 'var(--space-4)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
 })

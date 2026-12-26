@@ -37,6 +37,7 @@ import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomUUID } from '~/lib/idGenerator'
 import { flavorFromOs } from '~/lib/paths'
+import { cmpStr } from '~/lib/sync/id'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
@@ -319,6 +320,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   }
   // The pinned tabs that block the close of the worktree. The user can unpin a tab
   // while this dialog is open, so this reads the present tab and not the snapshot.
+  // The review lists its tabs by their random IDs, so this restores the order of
+  // the tab bar.
   const pinnedTabs = createMemo(() => {
     if (!isWorktree())
       return []
@@ -329,7 +332,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       return tab?.pinned
         ? [tab]
         : []
-    })
+    }).sort((a, b) => cmpStr(a.position ?? '', b.position ?? '') || cmpStr(a.id, b.id))
   })
   const canCloseWorktreeTabs = () => activityCheck().status === 'ready' && !operationPending() && pinnedTabs().length === 0
   const statusMessage = () => {
