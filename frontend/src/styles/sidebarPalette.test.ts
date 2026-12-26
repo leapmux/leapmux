@@ -29,5 +29,8 @@ describe('sidebarVarsForVariant', () => {
       for (const token of ['--sidebar-icon', '--sidebar-focus'] as const)
         expect(contrast(colors[token], fill), token).toBeGreaterThanOrEqual(3)
     }
+    // TabTypeIcon also paints its working comet frame with `--sidebar-icon` over `--background` in the tab bar.
+    expect(contrast(colors['--sidebar-icon'], variant.palette['--background']!), '--sidebar-icon on --background')
+      .toBeGreaterThanOrEqual(3)
   })
 })
