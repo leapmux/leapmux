@@ -80,6 +80,58 @@ describe('PR detail capture', () => {
     expect(captured[0].notes.length).toBeGreaterThan(58000)
     expect(captured[0].warnings).toContain('A warning for the comment.')
   })
+  it('captures the complete details once when the renderer cuts them to fit an oversized body', () => {
+    const captured = []
+    const capture = setup(value => captured.push(value))
+    setPlatformApi('github')
+    const notes = 'Complete advisory details.\n'.repeat(500)
+    const render = (branchName, count) => {
+      // Long names exceed the limit of GitHub with fewer rows.
+      const branch = {
+        ...capture,
+        branchName,
+        recreateClosed: false,
+        prBodyColumns: ['Package', 'Change'],
+        upgrades: Array.from({ length: count }, (_, index) => ({
+          depName: `example.com/library-${index}/${'x'.repeat(400)}`,
+          currentValue: '1.0.0',
+          newValue: '1.1.0',
+          prBodyDefinitions: { Package: '{{depName}}', Change: '{{currentValue}} → {{newValue}}' },
+          prBodyNotes: index
+            ? []
+            : [notes],
+        })),
+      }
+      return getPrBody(branch, { debugData: {} }, branch)
+    }
+    expect(render('renovate/go-security', 160)).toContain('truncated')
+    expect(captured).toHaveLength(1)
+    expect(captured[0].notes).toContain(notes.trim())
+    render('renovate/go-workspace', 1)
+    render('renovate/go-security', 1)
+    expect(captured.map(value => value.branchName)).toEqual(['renovate/go-security', 'renovate/go-workspace', 'renovate/go-security'])
+  })
+  it('captures a proposal again after a failed write', () => {
+    const captured = []
+    let failing = true
+    const capture = setup((value) => {
+      if (failing)
+        throw new Error('Storage unavailable')
+      captured.push(value)
+    })
+    const data = {
+      header: getPrHeader({ prHeader: capture.prHeader, branchName: 'renovate/go-security' }),
+      table: '- Runtime: 1 → 2',
+      warnings: '',
+      notes: 'Security details.',
+      changelogs: '',
+    }
+    expect(() => compile(capture.prBodyTemplate, data, false)).toThrow('Storage unavailable')
+    failing = false
+    compile(capture.prBodyTemplate, data, false)
+    compile(capture.prBodyTemplate, { ...data, notes: 'Security details, with one more advisory.' }, false)
+    expect(captured.map(value => value.notes)).toEqual(['Security details.', 'Security details, with one more advisory.'])
+  })
   it('captures complete native renderer fragments without including them in the body', () => {
     const captured = []
     const capture = setup(value => captured.push(value))
