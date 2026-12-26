@@ -142,9 +142,14 @@ describe('TerminalKeyBar', () => {
     const strip = getByTestId('terminal-key-bar-scroll')
     const keyLabels = Array.from(strip.querySelectorAll('button')).map(btn => btn.textContent)
     expect(keyLabels).toEqual(['Esc', 'Tab', '^C', 'Ctrl', 'Alt', '←', '↑', '↓', '→', '|', '/', '-', '~'])
+    expect(getByTestId('terminal-key-pipe').getAttribute('aria-label')).toBe('Pipe')
+    expect(getByTestId('terminal-key-slash').getAttribute('aria-label')).toBe('Slash')
+    expect(getByTestId('terminal-key-dash').getAttribute('aria-label')).toBe('Dash')
+    expect(getByTestId('terminal-key-tilde').getAttribute('aria-label')).toBe('Tilde')
 
     const hideBtn = getByTestId('terminal-key-bar-hide')
     expect(hideBtn.getAttribute('aria-label')).toBe('Hide Keyboard')
+    expect(hideBtn.hasAttribute('data-terminal-key-bar-hide')).toBe(true)
   })
 
   it('cancels pointerdown and mousedown to preserve terminal focus without blocking touchstart scrolling', () => {

@@ -607,4 +607,33 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     expect(document.activeElement).not.toBe(textarea)
     expect(document.activeElement).not.toBe(chatInput)
   })
+
+  it('skips composedPath traversal on desktop mouse clicks when no soft keyboard is visible', () => {
+    const surface = attach(document.createElement('div'))
+    setSoftKeyboardVisible(false)
+    stop = attachDismissSoftKeyboardOnTap()
+
+    const down = pointerEvent('pointerdown', { pointerType: 'mouse' })
+    const up = pointerEvent('pointerup', { pointerType: 'mouse' })
+    const composedPathSpy = vi.spyOn(up, 'composedPath')
+    surface.dispatchEvent(down)
+    surface.dispatchEvent(up)
+
+    expect(composedPathSpy).not.toHaveBeenCalled()
+  })
+
+  it('keeps focus without blur-refocus when tapping a terminal that already holds focus with the keyboard up', () => {
+    const { screen, textarea } = attachTerminal()
+    setSoftKeyboardVisible(true)
+    textarea.focus()
+    const blurSpy = vi.spyOn(textarea, 'blur')
+    const focusSpy = vi.spyOn(textarea, 'focus')
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen)
+
+    expect(blurSpy).not.toHaveBeenCalled()
+    expect(focusSpy).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(textarea)
+  })
 })

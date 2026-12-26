@@ -146,6 +146,11 @@ describe('applyTerminalModifiers', () => {
       expect(applyTerminalModifiers(report, ALT), report).toEqual({ data: report, consumed: false })
       expect(applyTerminalModifiers(report, CTRL_ALT), report).toEqual({ data: report, consumed: false })
     }
+
+    // Bare ESC and non-mouse escape sequences still consume armed modifiers.
+    for (const nonMouse of ['\x1B', '\x1B[', '\x1B[<abc']) {
+      expect(applyTerminalModifiers(nonMouse, CTRL), nonMouse).toEqual({ data: nonMouse, consumed: true })
+    }
   })
 })
 

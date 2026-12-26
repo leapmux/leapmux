@@ -1740,10 +1740,20 @@ describe('onTerminalInput', () => {
     fireUserInput!()
     fireData!('c')
 
+    // Mouse events also mark emissions non-keyboard, and a synchronous keydown clears the flag immediately.
+    element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    fireUserInput!()
+    fireData!('\x1B[<0;5;8M')
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', bubbles: true }))
+    fireUserInput!()
+    fireData!('d')
+
     expect(received).toEqual([
       { data: '\x1B[B', fromUser: false },
       { data: '\x1B[A', fromUser: false },
       { data: 'c', fromUser: true },
+      { data: '\x1B[<0;5;8M', fromUser: false },
+      { data: 'd', fromUser: true },
     ])
   })
 })
