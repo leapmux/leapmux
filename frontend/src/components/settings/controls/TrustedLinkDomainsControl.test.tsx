@@ -71,7 +71,7 @@ describe('TrustedLinkDomainsControl', () => {
     expect(set).toHaveBeenLastCalledWith(['*.acme.example'])
   })
 
-  it('supports Clear List with two-click confirmation and Reset to Defaults', () => {
+  it('requires two-click confirmation for both Clear List and Reset to Defaults', () => {
     const { set } = renderControl([...TRUSTED_LINK_DEFAULT_DOMAINS])
 
     // Already at defaults -> Reset to Defaults is disabled.
@@ -83,13 +83,17 @@ describe('TrustedLinkDomainsControl', () => {
     // First click arms Clear List; second click writes [].
     fireEvent.click(clearBtn)
     expect(set).not.toHaveBeenCalled()
+    expect(clearBtn).toHaveTextContent('Confirm?')
     fireEvent.click(clearBtn)
     expect(set).toHaveBeenLastCalledWith([])
     expect(screen.getByText(/No trusted domains configured/)).toBeInTheDocument()
     expect(clearBtn).toBeDisabled()
     expect(resetBtn).toBeEnabled()
 
-    // Reset to Defaults restores the full curated list.
+    // First click arms Reset to Defaults; second click restores the curated list.
+    fireEvent.click(resetBtn)
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(resetBtn).toHaveTextContent('Confirm?')
     fireEvent.click(resetBtn)
     expect(set).toHaveBeenLastCalledWith([...TRUSTED_LINK_DEFAULT_DOMAINS])
     expect(resetBtn).toBeDisabled()

@@ -164,6 +164,16 @@ describe('suggestTrustedLinkCandidates', () => {
       wildcardLabel: 'myuser.github.io and *.myuser.github.io',
       wildcardPatterns: ['myuser.github.io', '*.myuser.github.io'],
     })
+    expect(suggestTrustedLinkCandidates('https://myorg.atlassian.net/browse/ENG-1')).toEqual({
+      exactHost: 'myorg.atlassian.net',
+      wildcardLabel: 'myorg.atlassian.net and *.myorg.atlassian.net',
+      wildcardPatterns: ['myorg.atlassian.net', '*.myorg.atlassian.net'],
+    })
+    expect(suggestTrustedLinkCandidates('https://myproj.readthedocs.io/en/latest/')).toEqual({
+      exactHost: 'myproj.readthedocs.io',
+      wildcardLabel: 'myproj.readthedocs.io and *.myproj.readthedocs.io',
+      wildcardPatterns: ['myproj.readthedocs.io', '*.myproj.readthedocs.io'],
+    })
   })
 
   it('omits wildcard suggestions for IP literals and single-label hosts and rejects invalid URLs', () => {

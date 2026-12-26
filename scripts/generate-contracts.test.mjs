@@ -2233,15 +2233,15 @@ describe('trusted link contract', () => {
 
   it('emits caps, defaults, and disallowed wildcard suffixes for both languages', () => {
     const go = emitGoTrustedLinks(TRUSTED_LINKS)
-    expect(go).toContain('MaxTrustedLinkDomains = 200')
-    expect(go).toContain('MaxTrustedLinkDomainLength = 253')
+    expect(go).toContain(`MaxTrustedLinkDomains = ${TRUSTED_LINKS.maxDomains}`)
+    expect(go).toContain(`MaxTrustedLinkDomainLength = ${TRUSTED_LINKS.maxDomainLength}`)
     expect(go).toContain('"github.com",')
     expect(go).toContain('"co.uk",')
     expect(go).toContain('"github.io",')
 
     const ts = emitTsTrustedLinks(TRUSTED_LINKS)
-    expect(ts).toContain('MAX_TRUSTED_LINK_DOMAINS = 200')
-    expect(ts).toContain('MAX_TRUSTED_LINK_DOMAIN_LENGTH = 253')
+    expect(ts).toContain(`MAX_TRUSTED_LINK_DOMAINS = ${TRUSTED_LINKS.maxDomains}`)
+    expect(ts).toContain(`MAX_TRUSTED_LINK_DOMAIN_LENGTH = ${TRUSTED_LINKS.maxDomainLength}`)
     expect(ts).toContain('"github.com",')
     expect(ts).toContain('"co.uk",')
     expect(ts).toContain('"github.io",')

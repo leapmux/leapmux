@@ -6,6 +6,7 @@ import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { START_MINIMIZED_MINIMIZED, START_MINIMIZED_WINDOW, TRAY_ON_CLOSE_QUIT, TRAY_ON_CLOSE_TRAY, TRAY_ON_MINIMIZE_TASKBAR, TRAY_ON_MINIMIZE_TRAY } from '~/generated/contracts/desktop'
+import { MAX_TRUSTED_LINK_DOMAINS } from '~/generated/contracts/trusted-links'
 import {
   SETTING_DIFF_VIEW_DEFAULT,
   SETTING_QUAKE_ANIMATION_MS_DEFAULT,
@@ -2607,7 +2608,7 @@ describe('PreferencesContext — untrusted links dual settings', () => {
   })
 
   it('ignores invalid or already-present patterns and refuses adding past the cap in addTrustedLinkDomains', async () => {
-    const full = Array.from({ length: 200 }, (_, i) => `host-${i}.example`)
+    const full = Array.from({ length: MAX_TRUSTED_LINK_DOMAINS }, (_, i) => `host-${i}.example`)
     listUserSettings.mockResolvedValue({
       descriptors: [],
       values: [
@@ -2626,6 +2627,6 @@ describe('PreferencesContext — untrusted links dual settings', () => {
     // Adding a new valid domain at capacity is refused without issuing an RPC.
     await ctx.get().addTrustedLinkDomains(['overflow.example'])
     expect(updateUserSetting).not.toHaveBeenCalled()
-    expect(ctx.get().trustedLinkDomains()).toHaveLength(200)
+    expect(ctx.get().trustedLinkDomains()).toHaveLength(MAX_TRUSTED_LINK_DOMAINS)
   })
 })

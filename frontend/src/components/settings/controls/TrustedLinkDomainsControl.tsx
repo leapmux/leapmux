@@ -21,8 +21,8 @@ import * as styles from './TrustedLinkDomainsControl.css'
 /**
  * Custom Preferences editor for `trusted_link_domains`: displays exact hosts
  * and strict `*.domain` patterns, supports adding (including URL paste
- * normalization), inline editing, per-entry removal, Reset to Defaults, and
- * two-click Clear List.
+ * normalization), inline editing, per-entry removal, and two-click
+ * Reset to Defaults and Clear List.
  */
 export const TrustedLinkDomainsControl: CustomEditorComponent = (props) => {
   const [newPattern, setNewPattern] = createSignal('')
@@ -300,15 +300,14 @@ export const TrustedLinkDomainsControl: CustomEditorComponent = (props) => {
       </Show>
 
       <div class={actionsFooter}>
-        <button
-          type="button"
+        <ConfirmButton
           class="small outline"
           disabled={busy() || matchesDefaults()}
           data-testid="trusted-link-domains-reset-defaults"
           onClick={() => resetToDefaults()}
         >
           Reset to Defaults
-        </button>
+        </ConfirmButton>
         <ConfirmButton
           class="small outline"
           data-variant="danger"

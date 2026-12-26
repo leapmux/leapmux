@@ -267,11 +267,12 @@ test.describe('Untrusted link prompt', () => {
     await expect(dialog(page)).toBeVisible()
     await dialog(page).getByTestId('untrusted-link-cancel').click()
 
-    // Reset to Defaults restores github.com, and toggling Confirm off opens http without prompting.
+    // Reset to Defaults (two-click confirm) restores github.com, and toggling Confirm off opens http without prompting.
     await openPreferencesDialog(page, 'files')
     const prefsAgain = page.getByRole('dialog', { name: 'Preferences' })
     const domainsAgain = prefsAgain.getByTestId('trusted-link-domains-control')
     await domainsAgain.getByTestId('trusted-link-domains-reset-defaults').click()
+    await domainsAgain.getByRole('button', { name: 'Confirm?' }).click()
     await expect(domainsAgain).toContainText('github.com')
     await prefsAgain.getByRole('switch', { name: 'Confirm before opening untrusted links' }).click()
     await expect(domainsAgain).toBeHidden()
