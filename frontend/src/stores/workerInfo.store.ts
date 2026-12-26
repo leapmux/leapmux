@@ -319,7 +319,7 @@ function createWorkerInfoStoreInternal(opts?: {
   }
 
   function syncNamesFromStorage(): void {
-    const prevNames = unwrap(namesByWorker)
+    const prevNames = { ...unwrap(namesByWorker) }
     const nextNames = loadStringRecord(KEY_WORKER_NAMES)
     const rawInfo = unwrap(infoByWorker)
     const allIds = new Set<string>([
@@ -342,7 +342,7 @@ function createWorkerInfoStoreInternal(opts?: {
   }
 
   function syncAppearancesFromStorage(): void {
-    const prevAppearances = unwrap(appearancesByWorker)
+    const prevAppearances = { ...unwrap(appearancesByWorker) }
     const nextAppearances = loadAppearanceRecord()
     const rawInfo = unwrap(infoByWorker)
     const allIds = new Set<string>([

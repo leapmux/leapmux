@@ -326,6 +326,44 @@ func TestWorkerRegisterFinishesInterruptedCleanup(t *testing.T) {
 	}
 }
 
+func TestWorkerRegisterCleanupPreservesPersistedAppearance(t *testing.T) {
+	t.Parallel()
+	env := startRegisterEnv(t)
+	dataDir := t.TempDir()
+	require.NoError(t, runWorkerRegister(env.key, []string{
+		"--hub", env.url,
+		"--data-dir", dataDir,
+		"--name", "GPU Box",
+		"--icon", "lucide:rocket",
+		"--icon-color", "teal",
+	}))
+	cfg := workerConfigOf(t, dataDir)
+	state, err := cfg.LoadState()
+	require.NoError(t, err)
+	require.NoError(t, cfg.SavePendingRegistration(&config.PendingRegistration{
+		AttemptID:   "b1b2425886d148f68a8f94716ed47a99",
+		HubURL:      env.url,
+		RegKey:      env.key,
+		KeyMaterial: state.KeyMaterial,
+	}))
+
+	// Re-running register without appearance flags finishes pending cleanup and
+	// must preserve the persisted name, icon, and color rather than overwriting
+	// them with fresh OS/random defaults.
+	require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", dataDir}))
+	assert.NoFileExists(t, cfg.PendingPath())
+
+	sqlDB, err := workerdb.Open(cfg.DBPath(), sqlitedb.Config{})
+	require.NoError(t, err)
+	defer func() { _ = sqlDB.Close() }()
+	settings, err := workerdbqueries.New(sqlDB).GetWorkerSettings(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "GPU Box", settings.DisplayName)
+	assert.Equal(t, "lucide:rocket", settings.Icon)
+	require.NotNil(t, settings.Color)
+	assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_TEAL, *settings.Color)
+}
+
 func TestWorkerRegisterReportsMalformedPendingData(t *testing.T) {
 	t.Parallel()
 	env, cfg := registerThroughEnv(t)

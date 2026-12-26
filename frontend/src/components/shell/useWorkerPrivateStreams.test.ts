@@ -54,6 +54,7 @@ import {
   WorkerBootstrapCompleteSchema,
   WorkerIdentityStateSchema,
 } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
@@ -3478,6 +3479,92 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(true)
         stream.onFatalExit?.()
         expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(false)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('keeps committed local appearance when a pre-ack WorkerIdentityState frame arrives with stale icon and color', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        let committedSeq = 0n
+        const metaSync = createWorkerMetaSyncRegistry({
+          send: async (_workerId, entries) => entries.map((e) => {
+            committedSeq = BigInt(e.clientSeq)
+            if (e.cmd.kind === 'updateWorkerAppearance')
+              return { kind: 'committed' as const, value: { icon: e.cmd.icon, color: e.cmd.color } }
+            return { kind: 'committed' as const, value: '' }
+          }),
+        })
+        const stores = createTestTabStores(WS, undefined, undefined, metaSync)
+        const [workers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+        ])
+
+        useWorkerPrivateStreams({
+          workers,
+          metaSync,
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const stream = firstOpened()
+
+        // Seed authoritative initial identity.
+        stream.onWorkerIdentity(
+          create(WorkerIdentityStateSchema, {
+            name: 'Old Name',
+            icon: 'os:linux',
+            color: WorkerColor.RED,
+          }),
+          { rev: 1n, ackedClientSeq: 0n },
+        )
+        expect(workerInfoStore.getAppearance('w1')).toEqual({ icon: 'os:linux', color: WorkerColor.RED })
+
+        // Commit a new appearance (enters committed_awaiting_ack) and persist locally.
+        const outcome = await metaSync.commitWorkerAppearance('w1', {
+          icon: 'lucide:rocket',
+          color: WorkerColor.BLUE,
+        })
+        expect(outcome.kind).toBe('committed')
+        expect(committedSeq).toBeGreaterThan(0n)
+        workerInfoStore.applyIdentity('w1', { icon: 'lucide:rocket', color: WorkerColor.BLUE })
+
+        // A pre-ack frame (ackedClientSeq < committedSeq) arrives carrying a fresh name from another
+        // client alongside the stale pre-commit appearance.
+        stream.onWorkerIdentity(
+          create(WorkerIdentityStateSchema, {
+            name: 'Renamed Remotely',
+            icon: 'os:linux',
+            color: WorkerColor.RED,
+          }),
+          { rev: 2n, ackedClientSeq: committedSeq - 1n },
+        )
+        // Fresh name is adopted while committed appearance is NOT overwritten.
+        expect(workerInfoStore.getName('w1')).toBe('Renamed Remotely')
+        expect(workerInfoStore.getAppearance('w1')).toEqual({ icon: 'lucide:rocket', color: WorkerColor.BLUE })
+
+        // Once the acked frame arrives, pending settles and the confirmed appearance holds.
+        stream.onWorkerIdentity(
+          create(WorkerIdentityStateSchema, {
+            name: 'Renamed Remotely',
+            icon: 'lucide:rocket',
+            color: WorkerColor.BLUE,
+          }),
+          { rev: 3n, ackedClientSeq: committedSeq },
+        )
+        expect(metaSync.pendingWorkerAppearance('w1')).toBeUndefined()
+        expect(workerInfoStore.getAppearance('w1')).toEqual({ icon: 'lucide:rocket', color: WorkerColor.BLUE })
+        metaSync.resetAll()
       }
       finally {
         dispose()

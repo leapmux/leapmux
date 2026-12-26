@@ -1,9 +1,9 @@
 import { render } from '@solidjs/testing-library'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { defaultIconForOs, loadLucideCatalog, resolveWorkerIconId, WorkerIcon } from './WorkerIcon'
+import { defaultIconForOs, loadLucideCatalog, resolveWorkerIconId, setLucideCatalogLoaderForTests, WorkerIcon } from './WorkerIcon'
 
 describe('WorkerIcon', () => {
   beforeEach(() => {
@@ -69,5 +69,29 @@ describe('WorkerIcon', () => {
     const fallbackSvg = fallbackContainer.querySelector('svg')!
     expect(fallbackSvg.getAttribute('data-worker-color')).toBe('amber')
     expect(fallbackSvg.querySelectorAll('rect, line, path').length).toBeGreaterThan(0)
+  })
+
+  it('clears a failed Lucide catalog import so a subsequent retry succeeds', async () => {
+    const loader = vi.fn<() => Promise<{ catalog: readonly [], nodes: ReadonlyMap<string, readonly [['path', { d: string }]]> }>>()
+      .mockRejectedValueOnce(new Error('chunk network error'))
+      .mockResolvedValueOnce({
+        catalog: [],
+        nodes: new Map([['lucide:retry-ok', [['path', { d: 'M0 0h10v10z' }]]]]),
+      })
+    setLucideCatalogLoaderForTests(loader)
+    try {
+      await expect(loadLucideCatalog()).rejects.toThrow('chunk network error')
+      const loaded = await loadLucideCatalog()
+      expect(loaded.nodes.has('lucide:retry-ok')).toBe(true)
+      expect(loader).toHaveBeenCalledTimes(2)
+
+      const { container, unmount } = render(() => <WorkerIcon icon="lucide:retry-ok" color={WorkerColor.GREEN} size="sm" />)
+      const svg = container.querySelector('svg')!
+      expect(svg.querySelector('path')?.getAttribute('d')).toBe('M0 0h10v10z')
+      unmount()
+    }
+    finally {
+      setLucideCatalogLoaderForTests()
+    }
   })
 })

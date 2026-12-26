@@ -58,13 +58,13 @@ export function loadLucideCatalog(): Promise<LoadedLucideCatalog> {
 
 /** Test-only hook to reset or override the lazy Lucide catalog loader. */
 export function setLucideCatalogLoaderForTests(loader?: () => Promise<LoadedLucideCatalog>): void {
-  catalogPromise = undefined
-  setLoadedCatalog(null)
   catalogLoader = loader ?? (() =>
     import('~/generated/lucide-catalog').then(mod => ({
       catalog: mod.LUCIDE_ICON_CATALOG,
       nodes: mod.LUCIDE_ICON_NODES,
     })))
+  catalogPromise = undefined
+  setLoadedCatalog(null)
 }
 
 /** Reactive snapshot of the loaded Lucide catalog, or null while loading. */

@@ -3,7 +3,8 @@ import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
-import { KEY_WORKER_APPEARANCES, KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_WORKER_APPEARANCES, KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests, storedKeyFor } from '~/lib/browserStorage'
+import { runTestResetHooks } from '~/lib/testResetHooks'
 import { createWorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { deferred, flush, inRoot } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -1137,6 +1138,123 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         metaSync.resetAll()
         dispose()
       })
+    })
+
+    it('keeps fresh remote display name when only appearance mutated during an in-flight GetWorkerSystemInfo', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-per-field-epoch')
+        localStorageSet(KEY_WORKER_NAMES, { [id]: 'Stale Cached Name' })
+
+        const rpc = deferred<ReturnType<typeof makeRespFor>>()
+        mockGetWorkerSystemInfo.mockImplementationOnce(() => rpc.promise)
+
+        const store = createWorkerInfoStore()
+        const fetchPromise = store.fetchWorkerInfo(id, { force: true })
+
+        // Mutate appearance ONLY while the fetch is in flight.
+        store.applyIdentity(id, { icon: 'lucide:rocket', color: WorkerColor.BLUE })
+        rpc.resolve(makeRespFor(id, { name: 'Fresh Remote Name', icon: 'os:linux', color: WorkerColor.RED }))
+        await fetchPromise
+
+        // Appearance edit wins over stale RPC appearance, AND fresh remote name is NOT clobbered by stale KEY_WORKER_NAMES.
+        expect(store.getName(id)).toBe('Fresh Remote Name')
+        expect(store.getAppearance(id)).toEqual({ icon: 'lucide:rocket', color: WorkerColor.BLUE })
+        expect(store.workerInfo(id)?.name).toBe('Fresh Remote Name')
+        expect(store.workerInfo(id)?.icon).toBe('lucide:rocket')
+        dispose()
+      })
+    })
+
+    it('combines back-to-back cold-cache partial applyIdentity calls without reverting the earlier field', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-cold-partial-identity')
+        setWorkerInfo(id, {
+          name: 'Original Name',
+          icon: 'os:linux',
+          color: WorkerColor.RED,
+          os: 'linux',
+          arch: 'x64',
+          homeDir: '/home/dev',
+          version: '1.0.0',
+          commitHash: 'abc',
+          commitTime: '',
+          branch: '',
+          buildTime: '',
+          sshHostsEnabled: false,
+          sshAvailable: false,
+          sshManaged: false,
+          updatedAt: Date.now(),
+        })
+
+        // Fresh cold-cache store: infoByWorker[id] is empty while IDB holds the record.
+        const store = createWorkerInfoStore()
+        store.applyIdentity(id, { name: 'Updated Name' })
+        store.applyIdentity(id, { icon: 'lucide:flame', color: WorkerColor.ORANGE })
+        await flush()
+
+        const persisted = await getWorkerInfo(id)
+        expect(persisted?.name).toBe('Updated Name')
+        expect(persisted?.icon).toBe('lucide:flame')
+        expect(persisted?.color).toBe(WorkerColor.ORANGE)
+        expect(store.workerInfo(id)?.name).toBe('Updated Name')
+        expect(store.workerInfo(id)?.icon).toBe('lucide:flame')
+        expect(store.workerInfo(id)?.color).toBe(WorkerColor.ORANGE)
+        dispose()
+      })
+    })
+
+    it('bumps appearance epoch on cold-cache cross-tab storage sync so an in-flight fetch cannot overwrite it', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-cold-cross-tab-sync')
+        const rpc = deferred<ReturnType<typeof makeRespFor>>()
+        mockGetWorkerSystemInfo.mockImplementationOnce(() => rpc.promise)
+
+        const store = createWorkerInfoStore()
+        const fetchPromise = store.fetchWorkerInfo(id, { force: true })
+
+        // Simulate a sibling tab updating KEY_WORKER_APPEARANCES while infoByWorker[id] is still cold.
+        const storedKey = storedKeyFor(KEY_WORKER_APPEARANCES)!
+        const peer = new BroadcastChannel('leapmux:browser-storage')
+        try {
+          peer.postMessage({
+            from: 'sibling-tab',
+            changes: [{
+              k: storedKey,
+              v: { [id]: { icon: 'lucide:cpu', color: WorkerColor.TEAL } },
+            }],
+          })
+          await vi.waitFor(() => {
+            expect(store.getAppearance(id)).toEqual({ icon: 'lucide:cpu', color: WorkerColor.TEAL })
+          })
+        }
+        finally {
+          peer.close()
+        }
+
+        rpc.resolve(makeRespFor(id, { name: 'GPU Box', icon: 'os:linux', color: WorkerColor.RED }))
+        await fetchPromise
+
+        expect(store.getAppearance(id)).toEqual({ icon: 'lucide:cpu', color: WorkerColor.TEAL })
+        expect(store.workerInfo(id)?.icon).toBe('lucide:cpu')
+        expect(store.workerInfo(id)?.color).toBe(WorkerColor.TEAL)
+        dispose()
+      })
+    })
+
+    it('clears the singleton workerInfoStore when afterStorageAccount test reset hooks run', () => {
+      const id = uniqueWorkerId()
+      setStorageAccountForTests('user-singleton-reset')
+      workerInfoStore.applyIdentity(id, { name: 'Leaked Box', icon: 'lucide:rocket', color: WorkerColor.BLUE })
+      expect(workerInfoStore.getName(id)).toBe('Leaked Box')
+      expect(workerInfoStore.getAppearance(id)).toEqual({ icon: 'lucide:rocket', color: WorkerColor.BLUE })
+
+      setStorageAccountForTests('user-singleton-reset-clean')
+      runTestResetHooks('afterStorageAccount')
+      expect(workerInfoStore.getName(id)).toBe('')
+      expect(workerInfoStore.getAppearance(id)).toBeNull()
     })
   })
 })

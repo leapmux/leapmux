@@ -8,7 +8,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { CheckoutRef, TabRef, WorkerDisplayScope, WorkerRef } from './EntityRef'
+import { CheckoutRef, CheckoutRefIcons, TabRef, WorkerDisplayScope, WorkerRef } from './EntityRef'
 
 function makeRegistry(workerIds: string[]): WorkerRegistry {
   const workers = workerIds.map(id => ({ id, online: true }) as unknown as Worker)
@@ -110,5 +110,14 @@ describe('EntityRef components', () => {
     const otherIcon = container.querySelector('[data-testid="other-tab"] [data-testid="worker-icon"]')
     expect(otherIcon).toBeTruthy()
     expect(otherIcon!.getAttribute('data-worker-icon')).toBe('os:macos')
+  })
+
+  it('omits role="img" and empty aria-label when CheckoutRefIcons receives an empty iconLabel', () => {
+    const { container } = render(() => (
+      <CheckoutRefIcons kind="folder" iconLabel="" size="sm" />
+    ))
+    const svg = container.querySelector('svg')!
+    expect(svg.getAttribute('role')).toBeNull()
+    expect(svg.getAttribute('aria-label')).toBeNull()
   })
 })

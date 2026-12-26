@@ -1,10 +1,15 @@
 import type { ProviderPermissionPresets } from '~/components/chat/providerSettings'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { AgentRestartAction } from '~/stores/tab.types'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { batch, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { WORKER_OFFLINE_BRANCH_REASON } from '~/components/workspace/branchActions'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { popoverCard } from '~/styles/popover.css'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { hoverForTooltip } from '~/test-support/clipStub'
@@ -1006,6 +1011,62 @@ describe('ComposerPlusMenu', () => {
         expect(tooltip!.querySelector('[data-testid="working-tree-rows"]')).toBeNull()
       }
       finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('renders WorkerIcon via CheckoutRefIcons and includes Worker row in tooltip in multi-Worker setups', () => {
+      vi.useFakeTimers()
+      workerInfoStore.applyIdentity('w-gpu', { name: 'GPU Box', icon: 'os:linux', color: WorkerColor.ORANGE })
+      const registry: WorkerRegistry = {
+        workers: () => [
+          { id: 'w-gpu', online: true } as unknown as Worker,
+          { id: 'w-mac', online: true } as unknown as Worker,
+        ],
+        sshGatewayWorkers: () => [],
+        loaded: () => true,
+        error: () => null,
+        refetch: async () => {},
+        openRegisterWorker: () => {},
+        openConnectSsh: () => {},
+      }
+      try {
+        render(() => (
+          <WorkerRegistryProvider registry={registry}>
+            <ComposerPlusMenu
+              optionGroups={undefined}
+              optionValues={{}}
+              onAttachFile={vi.fn()}
+              canAttach
+              enterKeyMode={() => 'enter-sends'}
+              onToggleEnterMode={vi.fn()}
+              showStatusBar={() => true}
+              onToggleStatusBar={vi.fn()}
+              steerOnSend={() => true}
+              onToggleSteerOnSend={vi.fn()}
+              branchWorkerId="w-gpu"
+              branchActions={stubBranchMenuActions()}
+              workingTree={{
+                isWorktree: true,
+                name: 'feature',
+                directory: '/home/dev/repo',
+                homeDir: '/home/dev',
+              }}
+            />
+          </WorkerRegistryProvider>
+        ))
+        fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+        const branchBtn = screen.getByTestId('composer-plus-branch')
+        const workerIcon = branchBtn.querySelector('[data-testid="worker-icon"]')
+        expect(workerIcon).toBeTruthy()
+        expect(workerIcon!.getAttribute('data-worker-icon')).toBe('os:linux')
+        expect(workerIcon!.getAttribute('data-worker-color')).toBe('orange')
+
+        const tooltip = hoverForTooltip(branchBtn)
+        expect(tooltip?.textContent).toContain('GPU Box')
+      }
+      finally {
+        workerInfoStore.removeName('w-gpu')
         vi.useRealTimers()
       }
     })

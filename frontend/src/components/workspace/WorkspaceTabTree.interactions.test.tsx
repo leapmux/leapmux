@@ -1,13 +1,17 @@
 import type { JSX } from 'solid-js'
 import type { PendingReason } from './workspaceTabTree.model'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { onStorageAccountChange, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
@@ -15,6 +19,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, settle } from '~/test-support/async'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
@@ -3727,4 +3732,113 @@ it('marks working agent and terminal icons in WorkspaceTabTree and updates in pl
   setArchived(true)
   expect(rowFor('t-start').querySelector('[data-working="true"]')).toBeNull()
   expect(rowFor('t-prog').querySelector('[data-working="true"]')).toBeNull()
+})
+
+it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses duplicate icons on ChildContextPill, and includes Worker names in directory tooltips', () => {
+  vi.useFakeTimers()
+  workerInfoStore.applyIdentity('w1', { name: 'GPU Box', icon: 'os:linux', color: WorkerColor.ORANGE })
+  workerInfoStore.applyIdentity('w2', { name: 'Studio Mac', icon: 'os:macos', color: WorkerColor.TEAL })
+  const registry: WorkerRegistry = {
+    workers: () => [
+      { id: 'w1', online: true } as unknown as Worker,
+      { id: 'w2', online: true } as unknown as Worker,
+    ],
+    sshGatewayWorkers: () => [],
+    loaded: () => true,
+    error: () => null,
+    refetch: async () => {},
+    openRegisterWorker: () => {},
+    openConnectSsh: () => {},
+  }
+  const rootTab: Tab = {
+    type: TabType.AGENT,
+    id: 'root-w1',
+    workspaceId: 'ws-scope',
+    workerId: 'w1',
+    title: 'Root on W1',
+    workingDir: '/srv/notes',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const childW2: Tab = {
+    type: TabType.AGENT,
+    id: 'child-w2',
+    workspaceId: 'ws-scope',
+    workerId: 'w2',
+    parentTabId: 'root-w1',
+    title: 'Child on W2',
+    workingDir: '/Users/dev/notes',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const grandChildW2: Tab = {
+    type: TabType.TERMINAL,
+    id: 'grand-w2',
+    workspaceId: 'ws-scope',
+    workerId: 'w2',
+    parentTabId: 'child-w2',
+    title: 'Grandchild on W2',
+    workingDir: '/Users/dev/notes',
+    status: TerminalStatus.READY,
+  }
+  const grandChildW1: Tab = {
+    type: TabType.TERMINAL,
+    id: 'grand-w1',
+    workspaceId: 'ws-scope',
+    workerId: 'w1',
+    parentTabId: 'child-w2',
+    title: 'Grandchild back on W1',
+    workingDir: '/srv/notes',
+    status: TerminalStatus.READY,
+  }
+  try {
+    renderTree(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <WorkspaceTabTree
+          repoGitStore={repoGitStore}
+          tabs={[rootTab, childW2, grandChildW2, grandChildW1]}
+          activeTabKey={null}
+          onTabClick={() => {}}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+          workerInfoFn={workerInfoStore.workerInfo}
+          workspaceId="ws-scope"
+        />
+      </WorkerRegistryProvider>
+    ))
+
+    const rowFor = (id: string) => screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === id)!
+
+    // Root tab inherits w1 from its DirectoryPlaceRow -> no WorkerIcon on root tab.
+    expect(rowFor('root-w1').querySelectorAll('[data-testid="worker-icon"]')).toHaveLength(0)
+
+    // Cross-Worker child on w2 shows w2's icon ONCE (on TabRefIcons), NOT duplicated inside ChildContextPill.
+    const childRow = rowFor('child-w2')
+    expect(childRow.querySelectorAll('[data-testid="worker-icon"]')).toHaveLength(1)
+    const childPill = within(childRow).getByTestId('tab-tree-child-context-pill')
+    expect(childPill.querySelector('[data-testid="worker-icon"]')).toBeNull()
+
+    // Grandchild on w2 inherits w2 from child-w2 -> no repeated WorkerIcon.
+    expect(rowFor('grand-w2').querySelectorAll('[data-testid="worker-icon"]')).toHaveLength(0)
+
+    // Grandchild back on w1 differs from parent child-w2 -> shows w1's WorkerIcon (once, not duplicated on pill).
+    const grandW1Row = rowFor('grand-w1')
+    const grandW1Icons = grandW1Row.querySelectorAll('[data-testid="worker-icon"]')
+    expect(grandW1Icons).toHaveLength(1)
+    expect(grandW1Icons[0]!.getAttribute('data-worker-icon')).toBe('os:linux')
+
+    // DirectoryPlaceRow tooltip and directory ChildContextPill tooltip both include the Worker name.
+    const dirRow = screen.getByTestId('tab-tree-directory-group')
+    const dirTooltip = hoverForTooltip(dirRow.querySelector(`.${labelWithStats}`)!)
+    expect(dirTooltip?.textContent).toContain('/srv/notes (GPU Box)')
+    unhoverTooltip(dirRow.querySelector(`.${labelWithStats}`)!)
+
+    const pillTooltip = hoverForTooltip(childPill)
+    expect(pillTooltip?.textContent).toContain('/Users/dev/notes (Studio Mac)')
+  }
+  finally {
+    workerInfoStore.removeName('w1')
+    workerInfoStore.removeName('w2')
+    vi.useRealTimers()
+  }
 })

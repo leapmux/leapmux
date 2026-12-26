@@ -31,9 +31,11 @@ import {
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { KEY_COLLAPSED_WORKERS, localStorageGet, setStorageAccountForTests } from '~/lib/browserStorage'
 import * as systemInfo from '~/lib/systemInfo'
 import { createTunnelStore } from '~/stores/tunnel.store'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { clippedText } from '~/styles/shared.css'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
@@ -2844,6 +2846,56 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       }
       finally {
         hubSpy.mockRestore()
+      }
+    })
+
+    it('renders cached Worker appearance on an offline SSH host row that has a linked workerId', () => {
+      workerInfoStore.applyIdentity('w-ssh-offline', {
+        name: 'Offline GPU',
+        icon: 'lucide:cpu',
+        color: WorkerColor.INDIGO,
+      })
+      const gateway = create(WorkerSchema, { id: 'gw-1', online: true })
+      const sshHost = create(SshHostSchema, {
+        id: 'ssh-linked-offline',
+        workerId: 'w-ssh-offline',
+        config: create(SshHostConfigSchema, {
+          target: 'dev@gpu-offline',
+          displayName: 'Offline GPU',
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.DISCONNECTED,
+          remoteOs: 'linux',
+        }),
+      })
+      const localTunnelStore = createTunnelStore(authState.scope!)
+      try {
+        render(() => (
+          <TunnelProvider store={localTunnelStore}>
+            <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+              <TestSection
+                workers={[gateway]}
+                workerInfo={() => ({
+                  ...defaultWorkerInfo,
+                  name: 'Local GW',
+                  sshHostsEnabled: true,
+                  sshAvailable: true,
+                })}
+                sshHosts={[{ gatewayWorkerId: 'gw-1', host: sshHost }]}
+                onAddTunnel={vi.fn()}
+                onDeregister={vi.fn()}
+              />
+            </TabTunnelProvider>
+          </TunnelProvider>
+        ))
+        const sshRow = screen.getByTestId('ssh-host-row')
+        const icon = sshRow.querySelector('[data-testid="worker-icon"]')
+        expect(icon).toBeTruthy()
+        expect(icon!.getAttribute('data-worker-icon')).toBe('lucide:cpu')
+        expect(icon!.getAttribute('data-worker-color')).toBe('indigo')
+      }
+      finally {
+        workerInfoStore.removeName('w-ssh-offline')
       }
     })
   })
