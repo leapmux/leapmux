@@ -3,7 +3,7 @@ title: "分頁內的命令"
 description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。同時說明分頁無法執行的操作。"
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 在 LeapMux 分頁中執行的代理程式或指令碼，不需要任何設定就能使用 `leapmux` 命令。本頁說明分頁為命令提供的內容、分頁會拒絕的操作，以及指令碼如何向您回報工作狀況。
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - 如果沒有 `--child`，新分頁就沒有父分頁。由代理程式開啟的分頁也是如此。
 - `--parent <tab>` 會選取其他父分頁，在 LeapMux 以外的 shell 中也可以使用。只有代理程式或終端機可以作為父分頁。
-- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會再將該分頁移回最上層。兩個分頁必須位於同一個工作空間。
+- 透過 `--child` 或 `--parent` 開啟的分頁，一開始會採用 `--attention delegated`，因此在父分頁監督期間，該分頁的警示不會出現在使用者的通知中。若要直接通知使用者，請傳入 `--attention normal`；若要將該分頁的所有通知靜音，請傳入 `--attention muted`。
+- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會再將該分頁移回最上層；若該分頁已委派，則會切換回 `normal`。兩個分頁必須位於同一個工作空間。
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` 會變更已開啟分頁的通知模式。
 
 子分頁可以使用不同的資料夾、不同的 worktree 或不同的機器。
 

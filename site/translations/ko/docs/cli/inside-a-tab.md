@@ -3,7 +3,7 @@ title: "탭 안에서 쓰는 명령"
 description: "LeapMux의 탭이 에이전트나 스크립트에 제공하는 것(leapmux 명령, 로그인, 임시 파일용 폴더)과 탭에서 할 수 없는 일을 설명합니다."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 LeapMux의 탭에서 실행되는 에이전트나 스크립트는 아무런 설정 없이 `leapmux` 명령을 쓸 수 있습니다. 이 페이지에서는 탭이 명령에 무엇을 제공하고 무엇을 거부하는지, 그리고 스크립트가 작업 상황을 사용자에게 알리는 방법을 설명합니다.
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - `--child`가 없으면 새 탭에는 상위 탭이 없습니다. 에이전트가 여는 탭도 마찬가지입니다.
 - `--parent <tab>`은 다른 상위 탭을 선택합니다. LeapMux 밖의 셸에서도 작동합니다. 에이전트나 터미널만 상위 탭이 될 수 있습니다.
-- `leapmux tab set-parent <tab> <parent>`는 열려 있는 탭을 다른 탭 아래로 옮기고, `leapmux tab set-parent <tab> --top-level`은 다시 밖으로 꺼냅니다. 두 탭은 같은 워크스페이스에 있어야 합니다.
+- `--child`나 `--parent`로 연 탭은 `--attention delegated`로 시작하므로, 상위 탭이 관리하는 동안 그 탭의 알림이 사용자에게 전달되지 않습니다. 사용자에게 직접 알리려면 `--attention normal`을, 그 탭의 모든 알림을 끄려면 `--attention muted`를 지정하세요.
+- `leapmux tab set-parent <tab> <parent>`는 열려 있는 탭을 다른 탭 아래로 옮기고, `leapmux tab set-parent <tab> --top-level`은 다시 밖으로 꺼내며 위임된 탭을 `normal`로 되돌립니다. 두 탭은 같은 워크스페이스에 있어야 합니다.
+- `leapmux tab set-attention <tab> <normal|delegated|muted>`는 열려 있는 탭의 알림 모드를 바꿉니다.
 
 하위 탭은 다른 폴더, 다른 워크트리, 다른 컴퓨터를 사용할 수 있습니다.
 

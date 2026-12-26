@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: d860d21ce34bbed157737e1a0fd2a3859550dca1
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -32,6 +32,16 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 Quando uma barra de abas tem mais abas do que cabem nela, role-a com a roda do mouse.
 
 Um ponto em uma aba marca algo que você ainda não viu. O ponto desaparece quando você abre a aba. Um script ou um agente também pode mostrar um status curto e o progresso dele em uma aba (consulte [Comandos dentro de uma aba](/docs/cli/inside-a-tab/)).
+
+## Notificações de abas {#tab-notifications}
+
+Clique com o botão direito em uma aba de agente ou de terminal e abra **Notifications** para escolher como o LeapMux alerta você sobre essa aba:
+
+- **Normal:** Mostra o ponto de conteúdo não lido, a [lista de atualizações](/docs/workspace/workspaces/#see-which-tabs-need-you) e os alertas na área de trabalho para terminais, além de reproduzir o som de fim de turno. As abas que você abre no aplicativo começam nesse modo, inclusive as abas filhas.
+- **Delegated to Parent:** Disponível em uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab). Suprime o ponto de conteúdo não lido, a lista de atualizações, o som de fim de turno e os alertas na área de trabalho para terminais enquanto a aba pai está ativa. Se a aba filha aguardar uma solicitação de aprovação ou uma pergunta e a aba pai parar ou permanecer ociosa, o LeapMux exibe a solicitação ou a pergunta para você. Enviar uma mensagem ou digitar na aba faz com que ela volte para **Normal**. Mover a aba para o nível superior ou para outro workspace sem a aba pai também altera o modo da aba filha para **Normal**.
+- **Muted:** Suprime todas as notificações da aba, inclusive solicitações de aprovação e mensagens de `leapmux notify` enviadas por essa aba, até que você mude o modo novamente.
+
+Uma aba silenciada mostra um sino riscado ao lado do título dela na barra lateral e na barra de abas. Uma aba delegada mostra uma seta de retorno ao lado do título dela.
 
 ## Renomear uma aba {#rename-a-tab}
 

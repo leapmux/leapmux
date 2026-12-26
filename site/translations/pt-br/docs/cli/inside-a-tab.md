@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Sem `--child`, uma nova aba não tem aba pai. Isso também vale para uma aba que um agente abre.
 - `--parent <tab>` seleciona outra aba pai. Essa opção também funciona em um shell fora do LeapMux. Somente um agente ou um terminal pode ser uma aba pai.
-- `leapmux tab set-parent <tab> <parent>` move uma aba aberta para baixo de outra, e `leapmux tab set-parent <tab> --top-level` a retira de lá. As duas abas devem estar no mesmo workspace.
+- Uma aba que você abre com `--child` ou `--parent` começa com `--attention delegated`, o que mantém os alertas dela fora das notificações do usuário enquanto a aba pai a supervisiona. Passe `--attention normal` para notificar o usuário diretamente ou `--attention muted` para silenciar todas as notificações da aba.
+- `leapmux tab set-parent <tab> <parent>` move uma aba aberta para baixo de outra, e `leapmux tab set-parent <tab> --top-level` a retira de lá e faz uma aba delegada voltar para `normal`. As duas abas devem estar no mesmo workspace.
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` muda o modo de notificação de uma aba aberta.
 
 Uma aba filha pode usar outra pasta, outra worktree ou outra máquina.
 

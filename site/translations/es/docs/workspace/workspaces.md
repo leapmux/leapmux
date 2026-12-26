@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree un espacio de trabajo y úselo en varios dispositivos, encuentre la pestaña que le necesita, ancle un repositorio y archive o elimine trabajo antiguo."
 type: docs
 weight: 1
-source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
+source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo apartar el trabajo antiguo.
@@ -63,7 +63,7 @@ Haga clic en un elemento para ir a su pestaña, o presione `⇧⌘A` / `Ctrl+Shi
 
 Una solicitud permanece en la lista hasta que usted la responda o el agente la cancele. Para quitar cualquier otro elemento, haga clic en **×**. Cuando la lista tiene más de dos elementos, **Clear Done** quita todos los elementos del tercer grupo.
 
-La lista no muestra los errores ni las novedades de una pestaña que está en su pantalla. Tampoco muestra los turnos completados de una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab).
+La lista no muestra los errores ni las novedades de una pestaña que está en su pantalla. También omite las [pestañas silenciadas y delegadas](/docs/workspace/tabs/#tab-notifications), salvo cuando una pestaña hija delegada espera respuesta a una solicitud de aprobación o a una pregunta y su pestaña padre se detiene o permanece inactiva.
 
 Haga clic en la campana situada junto a **Workspaces** para ocultar o mostrar la lista. La campana desaparece cuando la lista está vacía. Una campana tachada significa que el sonido de fin de turno está desactivado.
 

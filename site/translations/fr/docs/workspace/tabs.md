@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: d860d21ce34bbed157737e1a0fd2a3859550dca1
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -32,6 +32,16 @@ Les onglets se trouvent dans des tuiles. Une tuile est une zone rectangulaire de
 Lorsqu’une barre d’onglets contient plus d’onglets qu’elle ne peut en afficher, faites-la défiler avec la molette de la souris.
 
 Un point sur un onglet signale un élément que vous n’avez pas encore vu. Ce point disparaît lorsque vous ouvrez l’onglet. Un script ou un agent peut aussi afficher un court message d’état et sa progression sur un onglet (consultez la page [Commandes dans un onglet](/docs/cli/inside-a-tab/)).
+
+## Notifications des onglets {#tab-notifications}
+
+Faites un clic droit sur l’onglet d’un agent ou d’un terminal et ouvrez **Notifications** pour choisir comment LeapMux vous alerte pour cet onglet :
+
+- **Normal :** active le point d’activité non lue, la [liste des nouveautés](/docs/workspace/workspaces/#see-which-tabs-need-you), le son de fin de tour et les alertes de bureau pour les terminaux. Les onglets que vous ouvrez dans l’application démarrent dans ce mode, y compris les onglets enfants.
+- **Delegated to Parent :** disponible sur un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab). Ce mode désactive le point d’activité non lue, la liste des nouveautés, le son de fin de tour et les alertes de bureau des terminaux tant que l’onglet parent est actif. Si l’onglet enfant a une demande d’approbation ou une question en attente et que le parent s’arrête ou reste inactif, LeapMux la fait remonter jusqu’à vous. Si vous envoyez un message ou saisissez du texte dans l’onglet, il revient au mode **Normal**. Il revient aussi au mode **Normal** si vous le déplacez au premier niveau ou vers un autre espace de travail sans son parent.
+- **Muted :** désactive toutes les notifications de l’onglet, y compris les demandes d’approbation et les messages `leapmux notify` envoyés par cet onglet, jusqu’à ce que vous changiez de nouveau de mode.
+
+Un onglet en sourdine affiche une cloche barrée à côté de son titre dans la barre latérale et dans la barre d’onglets. Un onglet délégué affiche une flèche de retour à côté de son titre.
 
 ## Renommer un onglet {#rename-a-tab}
 

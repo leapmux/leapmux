@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: c3769038490033c860438d67352b23c04032c9fc
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -71,12 +71,12 @@ LeapMux no siempre reproduce el sonido:
 
 - Lo reproduce solo la ventana que usó por última vez. Sus demás dispositivos permanecen en silencio.
 - LeapMux lo reproduce como máximo una vez por minuto.
-- Un turno en el que el agente no usó ninguna herramienta no produce ningún sonido. Un subagente o una pestaña hija no producen ningún sonido.
+- Un turno en el que el agente no usó ninguna herramienta no produce ningún sonido. Un subagente o una pestaña silenciada no producen ningún sonido. Una pestaña delegada no produce ningún sonido al final de un turno, y suena solo cuando una pregunta pendiente o una solicitud de aprobación se deriva a usted porque la pestaña padre se detiene o permanece inactiva (consulte [Notificaciones de pestañas](/docs/workspace/tabs/#tab-notifications)).
 
 Con **Desktop notifications** activado, dos elementos muestran una notificación:
 
-- Una alerta de terminal (OSC 9, 777 o 99) muestra una cuando esa terminal no está en pantalla. La campana de una terminal no muestra ninguna.
-- El comando `leapmux notify` muestra una mientras la ventana de LeapMux está oculta.
+- Una alerta de terminal (OSC 9, 777 o 99) muestra una cuando esa terminal no está en pantalla y su modo de notificación es **Normal**. La campana de una terminal no muestra ninguna.
+- El comando `leapmux notify` muestra una mientras la ventana de LeapMux está oculta, a menos que la pestaña desde la que se envía esté en **Muted**.
 
 Con el ajuste desactivado, LeapMux muestra estos mensajes en su propia ventana. LeapMux no envía notificaciones push, por lo que un teléfono no muestra nada mientras LeapMux está cerrado en él.
 

@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: c3769038490033c860438d67352b23c04032c9fc
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -71,12 +71,12 @@ O LeapMux não reproduz o som todas as vezes:
 
 - Somente a janela que você usou por último o reproduz. Os seus outros dispositivos ficam em silêncio.
 - O LeapMux o reproduz no máximo uma vez por minuto.
-- Um turno em que o agente não usou nenhuma ferramenta não emite som. Um subagente ou uma aba filha não emite som.
+- Um turno em que o agente não usou nenhuma ferramenta não emite som. Um subagente ou uma aba silenciada não emite som. Uma aba delegada não emite som ao fim do turno e emite som apenas quando uma pergunta ou aprovação pendente é encaminhada a você porque a aba pai dela para ou permanece ociosa (consulte [Notificações de abas](/docs/workspace/tabs/#tab-notifications)).
 
 Com **Desktop notifications** ativada, dois eventos geram uma notificação:
 
-- Um alerta de terminal (OSC 9, 777 ou 99) mostra uma notificação quando esse terminal não está na tela. O sinal sonoro de um terminal (bell) não mostra.
-- O comando `leapmux notify` mostra uma notificação enquanto a janela do LeapMux está oculta.
+- Um alerta de terminal (OSC 9, 777 ou 99) mostra uma notificação quando esse terminal não está na tela e o modo de notificação dele é **Normal**. O sinal sonoro de um terminal (bell) não mostra.
+- O comando `leapmux notify` mostra uma notificação enquanto a janela do LeapMux está oculta, a menos que a aba de origem esteja em **Muted**.
 
 Com a configuração desativada, o LeapMux mostra essas mensagens na própria janela. O LeapMux não envia notificações push; portanto, um celular não mostra nada enquanto o LeapMux está fechado nele.
 

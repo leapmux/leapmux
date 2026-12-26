@@ -3,7 +3,7 @@ title: "Comandos dentro de una pestaña"
 description: "Qué ofrece una pestaña de LeapMux a un agente o script (el comando leapmux, un inicio de sesión y una carpeta para archivos temporales) y qué no puede hacer."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el comando `leapmux` sin ninguna configuración. Esta página explica qué ofrece una pestaña a un comando, qué le deniega y cómo un script le informa a usted de su trabajo.
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Sin `--child`, una pestaña nueva no tiene pestaña padre. Esto también se aplica a una pestaña que abre un agente.
 - `--parent <tab>` selecciona otra pestaña padre. También funciona en un shell fuera de LeapMux. Solo un agente o una terminal puede ser la pestaña padre.
-- `leapmux tab set-parent <tab> <parent>` coloca una pestaña abierta debajo de otra, y `leapmux tab set-parent <tab> --top-level` la devuelve al nivel superior. Ambas pestañas deben estar en el mismo espacio de trabajo.
+- Una pestaña que abre con `--child` o `--parent` se inicia con `--attention delegated`, lo que mantiene sus alertas fuera de las notificaciones del usuario mientras la pestaña padre la supervisa. Pase `--attention normal` para notificar directamente al usuario, o `--attention muted` para silenciar todas las notificaciones de la pestaña.
+- `leapmux tab set-parent <tab> <parent>` coloca una pestaña abierta debajo de otra, y `leapmux tab set-parent <tab> --top-level` la devuelve al nivel superior y, si está delegada, la cambia a `normal`. Ambas pestañas deben estar en el mismo espacio de trabajo.
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` cambia el modo de notificación de una pestaña abierta.
 
 Una pestaña hija puede usar otra carpeta, otro worktree u otra máquina.
 

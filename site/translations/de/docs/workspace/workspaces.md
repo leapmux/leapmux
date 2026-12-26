@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Erstellen Sie Workspaces, finden Sie wartende Tabs, heften Sie Repositorys an, archivieren oder löschen Sie alte Arbeit und arbeiten Sie auf mehreren Geräten."
 type: docs
 weight: 1
-source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
+source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie alte Workspaces archivieren oder löschen.
@@ -63,7 +63,7 @@ Klicken Sie auf einen Eintrag, um zu dessen Tab zu wechseln, oder drücken Sie `
 
 Eine Anfrage bleibt in der Liste, bis Sie sie beantworten oder der Agent sie abbricht. Um einen anderen Eintrag zu entfernen, klicken Sie auf **×**. Wenn die Liste mehr als zwei Einträge hat, entfernt **Clear Done** alle Einträge der dritten Gruppe.
 
-Einen Fehler oder eine Statusmeldung eines Tabs, der auf Ihrem Bildschirm zu sehen ist, zeigt die Liste nicht. Auch die abgeschlossenen Durchgänge eines [untergeordneten Tabs](/docs/workspace/open-a-tab/#open-a-child-tab) zeigt sie nicht.
+Einen Fehler oder eine Statusmeldung eines Tabs, der auf Ihrem Bildschirm zu sehen ist, zeigt die Liste nicht. Außerdem lässt die Liste [stummgeschaltete und delegierte Tabs](/docs/workspace/tabs/#tab-notifications) aus, es sei denn, ein delegierter untergeordneter Tab wartet bei einer Genehmigungsanfrage oder einer Frage auf eine Antwort und sein übergeordneter Tab stoppt oder bleibt inaktiv.
 
 Klicken Sie auf die Glocke neben **Workspaces**, um die Liste aus- oder einzublenden. Die Glocke verschwindet, wenn die Liste leer ist. Eine durchgestrichene Glocke bedeutet, dass der Ton am Ende eines Durchgangs ausgeschaltet ist.
 

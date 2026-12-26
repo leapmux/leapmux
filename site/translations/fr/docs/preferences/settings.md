@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: c3769038490033c860438d67352b23c04032c9fc
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -71,12 +71,12 @@ LeapMux ne joue pas le son à chaque fois :
 
 - Seule la dernière fenêtre que vous avez utilisée le joue. Vos autres appareils restent silencieux.
 - LeapMux le joue au maximum une fois par minute.
-- Un tour au cours duquel l’agent n’a utilisé aucun outil ne produit aucun son. Un sous-agent ou un onglet enfant ne produit aucun son.
+- Un tour au cours duquel l’agent n’a utilisé aucun outil ne produit aucun son. Un sous-agent ou un onglet en sourdine ne produit aucun son. Un onglet délégué ne produit aucun son en fin de tour ; il ne produit un son que lorsqu’une question ou une demande d’approbation en attente remonte jusqu’à vous parce que son parent s’arrête ou reste inactif (consultez la section [Notifications des onglets](/docs/workspace/tabs/#tab-notifications)).
 
 Lorsque **Desktop notifications** est activé, deux éléments affichent une notification :
 
-- Une alerte de terminal (OSC 9, 777 ou 99) en affiche une lorsque ce terminal n’est pas à l’écran. Le signal sonore d’un terminal n’en affiche pas.
-- La commande `leapmux notify` en affiche une lorsque la fenêtre de LeapMux est masquée.
+- Une alerte de terminal (OSC 9, 777 ou 99) en affiche une lorsque ce terminal n’est pas à l’écran et que son mode de notification est **Normal**. Le signal sonore d’un terminal n’en affiche pas.
+- La commande `leapmux notify` en affiche une lorsque la fenêtre de LeapMux est masquée, sauf si l’onglet qui envoie la notification est en mode **Muted**.
 
 Lorsque ce paramètre est désactivé, LeapMux affiche ces messages dans sa propre fenêtre. LeapMux n’envoie aucune notification push : un téléphone n’affiche donc rien tant que LeapMux y est fermé.
 
