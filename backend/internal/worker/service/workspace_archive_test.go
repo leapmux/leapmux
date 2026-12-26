@@ -828,7 +828,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure:       "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
 		leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure:         "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
 		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure:       "TestArtifactGroupArchiveBoundariesOfEachRPC checks the caller and the contributors in the write transaction",
-		leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure:  "buffers a group upload in memory",
+		leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure:  "TestArtifactGroupArchiveBoundariesOfEachRPC checks the scoped IPC caller before start, append, or cancel",
 		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:         "derives snapshots from saved history while leaving the archived transcript intact",
 		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure:    "buffers a discovery request in memory",
 		leapmuxv1connect.WorkerArtifactServiceLinkArtifactRevisionProcedure:      "TestArtifactLinkRefusesArchivedCandidate checks the source occurrence in the write transaction",

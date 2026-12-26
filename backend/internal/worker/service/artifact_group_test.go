@@ -1187,14 +1187,30 @@ func TestArtifactGroupArchiveBoundariesOfEachRPC(t *testing.T) {
 		f.refuse(t, foreign, procedure, request, codes.PermissionDenied, "another user: "+procedure)
 	}
 	f.refuse(t, foreign, groupStageProcedure, startGroupUpload(1, make([]byte, 32)), codes.PermissionDenied, "another user stages")
+	var preArchiveUpload leapmuxv1.ArtifactGroupUploadProgress
+	callArtifactRPC(t, f.dispatcher, f.tabA, groupStageProcedure, startGroupUpload(4, make([]byte, 32)), &preArchiveUpload)
 	f.exec(t, "UPDATE terminals SET workspace_archived = 1 WHERE id = 'tab-a'")
 	for procedure, request := range requests() {
 		f.refuse(t, f.tabB, procedure, request, codes.PermissionDenied, "an archived group: "+procedure)
 		f.refuse(t, f.tabA, procedure, request, codes.PermissionDenied, "an archived caller: "+procedure)
 	}
+	f.refuse(t, f.tabA, groupStageProcedure, startGroupUpload(1, make([]byte, 32)), codes.PermissionDenied, "an archived caller starts a staged upload")
+	f.refuse(t, f.tabA, groupStageProcedure, &leapmuxv1.StageArtifactGroupUploadRequest{
+		Action: &leapmuxv1.StageArtifactGroupUploadRequest_Append{
+			Append: &leapmuxv1.AppendArtifactGroupUpload{TransferId: preArchiveUpload.GetTransferId(), Data: []byte("abcd")},
+		},
+	}, codes.PermissionDenied, "an archived caller appends to a staged upload")
+	f.refuse(t, f.tabA, groupStageProcedure, &leapmuxv1.StageArtifactGroupUploadRequest{
+		Action: &leapmuxv1.StageArtifactGroupUploadRequest_CancelTransferId{CancelTransferId: preArchiveUpload.GetTransferId()},
+	}, codes.PermissionDenied, "an archived caller cancels a staged upload")
 	for procedure, request := range requests() {
 		assert.Empty(t, callArtifactRPC(t, f.dispatcher, f.direct, procedure, request, nil).rejections(), "the owner: %s", procedure)
 	}
+	var ownerUpload leapmuxv1.ArtifactGroupUploadProgress
+	callArtifactRPC(t, f.dispatcher, f.direct, groupStageProcedure, startGroupUpload(1, make([]byte, 32)), &ownerUpload)
+	callArtifactRPC(t, f.dispatcher, f.direct, groupStageProcedure, &leapmuxv1.StageArtifactGroupUploadRequest{
+		Action: &leapmuxv1.StageArtifactGroupUploadRequest_CancelTransferId{CancelTransferId: ownerUpload.GetTransferId()},
+	}, nil)
 
 	var updated leapmuxv1.ArtifactGroupSummary
 	update := func(title, summary string) *leapmuxv1.UpdateArtifactGroupRequest {
@@ -1448,6 +1464,16 @@ func TestArtifactCatalogShrinksTheMatchesOfTheFirstRow(t *testing.T) {
 	assert.LessOrEqual(t, proto.Size(cut), 8192)
 	assert.True(t, cut.GetEntries()[0].GetMatchingNodesTruncated())
 	assert.Equal(t, []string{"d0/", "d1/", "d2/", "d3/"}, nodePaths(cut.GetEntries()[0].GetMatchingNodes()))
+	// Exact boundary: setting matching_nodes_truncated = true adds encoded bytes,
+	// so fitNodes must account for the flag before checking the budget.
+	withoutFlag := proto.Clone(cut.GetEntries()[0]).(*leapmuxv1.ArtifactCatalogEntry)
+	withoutFlag.MatchingNodesTruncated = false
+	boundaryBudget := int(encodedEntrySize(withoutFlag) + listCursorReserve)
+	boundary, err := list(boundaryBudget)
+	require.NoError(t, err)
+	require.Len(t, boundary.GetEntries(), 1)
+	assert.LessOrEqual(t, proto.Size(boundary), boundaryBudget)
+	assert.True(t, boundary.GetEntries()[0].GetMatchingNodesTruncated())
 	_, err = list(300)
 	var status *rpcStatusError
 	require.ErrorAs(t, err, &status)

@@ -60,10 +60,10 @@ The two sizes are only an example. Give `--viewports` the sizes that matter to t
 
 `leapmux browser screenshot --revise <artifact>` adds a new version to an image artifact, also when another agent or terminal published it. Add `--fork` to create a new artifact from it instead.
 
-`--group <group>` puts a new capture into an artifact group, and `--group-path desktop/cart.png` sets its path there. `--no-card` publishes without a card in the chat:
+`--group <group>` puts a new capture into an artifact group or subgroup, and `--group-path cart.png` sets its filename directly inside that group (no `/`). `--no-card` publishes without a card in the chat:
 
 ```sh
-leapmux browser screenshot --publish --title "Cart" --group "$GROUP_ID" --group-path desktop/cart.png --no-card --json
+leapmux browser screenshot --publish --title "Cart" --group "$GROUP_ID" --group-path cart.png --no-card --json
 ```
 
 ### Capture a local HTML file

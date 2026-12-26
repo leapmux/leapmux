@@ -239,6 +239,32 @@ describe('ArtifactGroupTabView', () => {
       }
     })
 
+    it('previews a large CSV from a bounded source slice without its truncated row', async () => {
+      const largeCsv = `metric,value\nalpha,10\nbeta,${'z'.repeat(4200)}\n`
+      expect(new TextEncoder().encode(largeCsv).length).toBeGreaterThan(4096)
+      const { getArtifact } = fakeArtifactGroupWorker({
+        files: {
+          'metrics.csv': { kind: ArtifactKind.CSV, text: largeCsv, size: largeCsv.length },
+        },
+      })
+      installControllableIntersectionObserver()
+      try {
+        renderTab()
+        await overview()
+        revealObservedElements()
+        await waitFor(() => expect(leafCard('metrics.csv')).toHaveTextContent('metricvaluealpha10'))
+        expect(leafCard('metrics.csv')).not.toHaveTextContent('beta')
+        expect(getArtifact).toHaveBeenCalledExactlyOnceWith(workerId, expect.objectContaining({
+          representation: ArtifactRepresentation.SOURCE,
+          offset: 0n,
+          limit: 4096,
+        }), expect.anything())
+      }
+      finally {
+        removeControllableIntersectionObserver()
+      }
+    })
+
     it('keeps the metadata of a file that it cannot read', async () => {
       const { getArtifact } = fakeArtifactGroupWorker({ files: { 'a.md': { kind: ArtifactKind.MARKDOWN, title: 'Notes' } } })
       getArtifact.mockRejectedValue(new Error('offline'))

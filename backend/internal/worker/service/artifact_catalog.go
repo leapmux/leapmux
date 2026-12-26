@@ -345,8 +345,9 @@ func (p *catalogPresenter) entry(row catalogRow, fits func(*leapmuxv1.ArtifactCa
 	}
 	depth := row.matches.height()
 	entry.MatchingNodes = p.groups.children(row.matches, depth)
-	if first {
-		entry.MatchingNodesTruncated = p.groups.fitNodes(row.matches, depth, &entry.MatchingNodes, func() bool { return fits(entry) })
+	if first && !fits(entry) {
+		entry.MatchingNodesTruncated = true
+		p.groups.fitNodes(row.matches, depth, &entry.MatchingNodes, func() bool { return fits(entry) })
 	}
 	return entry
 }

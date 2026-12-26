@@ -94,6 +94,21 @@ func TestEnumTokenMatchesTheTabTypeContract(t *testing.T) {
 		tt := leapmuxv1.TabType(value)
 		assert.Equal(t, resolve.TabTypeWireName(tt), enumToken(tt), "%v", tt)
 	}
+	tokens := tabTypeTokens()
+	assert.Contains(t, tokens, "artifact-group")
+	assert.NotContains(t, tokens, "artifact_group")
+	for _, token := range tokens {
+		tt, ok := resolve.ParseTabType(token)
+		require.True(t, ok, "tabTypeTokens() token %q must parse via resolve.ParseTabType", token)
+		assert.Equal(t, token, resolve.TabTypeWireName(tt))
+		n, ok := parseEnumToken(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, token)
+		require.True(t, ok, "parseEnumToken must accept TabType token %q", token)
+		assert.Equal(t, tt, leapmuxv1.TabType(n))
+	}
+	for _, bad := range []string{"", "unspecified", "artifact_group"} {
+		_, ok := parseEnumToken(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, bad)
+		assert.False(t, ok, "parseEnumToken must reject invalid TabType token %q", bad)
+	}
 }
 
 // enumTokens lists every value but the zero value, and parseEnumToken reads

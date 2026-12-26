@@ -73,10 +73,10 @@ leapmux artifact group publish --manifest group.json --json
 
 A `file` is relative to the directory of the manifest. The optional fields of an item are `path`, `kind`, `title`, `summary`, `mediaType`, and `fileName`.
 
-To add one artifact to a group that exists, give the ID of the group. `--group-path` sets its path in the group:
+To add one artifact to a group or subgroup that exists, give the ID of that group. `--group-path` sets its filename directly inside that group (no `/`):
 
 ```sh
-leapmux artifact publish "$LEAPMUX_DIR/tmp/cart.png" --group "$GROUP_ID" --group-path desktop/cart.png --json
+leapmux artifact publish "$LEAPMUX_DIR/tmp/cart.png" --group "$GROUP_ID" --group-path cart.png --json
 ```
 
 `--no-card` publishes without a card in the chat. Use it when you publish several files one by one and one card is enough. `leapmux artifact group create --title 'Nightly results'` creates an empty group for that.

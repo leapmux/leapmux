@@ -18,6 +18,7 @@ import {
   GetArtifactGroupTreeResponseSchema,
   HideArtifactGroupResponseSchema,
   HideArtifactResponseSchema,
+  UnhideArtifactGroupResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -1146,14 +1147,38 @@ describe('ArtifactsLibraryTabView groups', () => {
   it('hides and restores artifacts and groups together', async () => {
     const hideArtifact = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
     const hideGroup = vi.spyOn(workerArtifact, 'hideArtifactGroup').mockResolvedValue(create(HideArtifactGroupResponseSchema))
-    vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
-    setup()
+    const unhideArtifact = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema))
+    const unhideGroup = vi.spyOn(workerArtifact, 'unhideArtifactGroup').mockResolvedValue(create(UnhideArtifactGroupResponseSchema))
+    const showToast = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    const { entries } = setup()
     await waitFor(() => expect(rowIds()).toHaveLength(2))
     for (const id of ['g1', 'plan'])
       fireEvent.click(within(row(id)).getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'Hide Selected' }))
     await waitFor(() => expect(hideGroup).toHaveBeenCalledExactlyOnceWith('A', { groupId: 'g1' }))
     expect(hideArtifact).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'plan' })
+
+    // Undo from the hide toast restores both the group and the artifact.
+    await waitFor(() => expect(showToast).toHaveBeenCalledOnce())
+    showToast.mock.calls[0]![0].destination!.run()
+    await waitFor(() => expect(unhideGroup).toHaveBeenCalledExactlyOnceWith('A', { groupId: 'g1' }))
+    expect(unhideArtifact).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'plan' })
+
+    // Batch Restore Selected on hidden entries also restores both groups and artifacts.
+    unhideGroup.mockClear()
+    unhideArtifact.mockClear()
+    entries.current = [
+      { item: { case: 'group', value: groupSummary('g1', '', 3, { title: 'Checkout', hidden: true }) } },
+      { item: { case: 'artifact', value: summary({ id: 'plan', title: 'Plan', kind: ArtifactKind.MARKDOWN, ordinal: 3n, hidden: true }) } },
+    ]
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden' }))
+    await waitFor(() => expect(row('g1')).toHaveTextContent('Hidden'))
+    for (const id of ['g1', 'plan'])
+      fireEvent.click(within(row(id)).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
+    await waitFor(() => expect(unhideGroup).toHaveBeenCalledExactlyOnceWith('A', { groupId: 'g1' }))
+    expect(unhideArtifact).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'plan' })
   })
 
   it('shows a group as a card with its entries on a narrow screen', async () => {

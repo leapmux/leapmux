@@ -333,20 +333,20 @@ func fitArtifactGroupTree(presenter *artifactGroupPresenter, node *artifactGroup
 }
 
 // fitNodes shrinks nodes, which hold depth levels below node, until fits accepts
-// them, and returns whether it removed anything. It removes whole levels, the
-// deepest first. A subgroup therefore lists all of its children or none of them, and
-// a client can recognize a subgroup that it must load separately: it lists no child
-// although its summary counts some. When even the direct children do not fit, it
-// removes direct children from the end.
-func (p *artifactGroupPresenter) fitNodes(node *artifactGroupNode, depth uint32, nodes *[]*leapmuxv1.ArtifactGroupNode, fits func() bool) bool {
+// them. It removes whole levels, the deepest first. A subgroup therefore lists
+// all of its children or none of them, and a client can recognize a subgroup
+// that it must load separately: it lists no child although its summary counts
+// some. When even the direct children do not fit, it removes direct children
+// from the end.
+func (p *artifactGroupPresenter) fitNodes(node *artifactGroupNode, depth uint32, nodes *[]*leapmuxv1.ArtifactGroupNode, fits func() bool) {
 	if fits() {
-		return false
+		return
 	}
 	for depth > 1 {
 		depth--
 		*nodes = p.children(node, depth)
 		if fits() {
-			return true
+			return
 		}
 	}
 	all := *nodes
@@ -355,7 +355,6 @@ func (p *artifactGroupPresenter) fitNodes(node *artifactGroupNode, depth uint32,
 		return !fits()
 	})
 	*nodes = all[:keep]
-	return true
 }
 
 // batchArtifactGroupOrigins returns the message that shows each group, or a group

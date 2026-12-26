@@ -160,6 +160,10 @@ func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
 	artifactOnly := channel.NewCaller(userid.MustNew("u1"), mustScopes("artifact:read").Close())
 	artifactOnly.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	delegatedArtifact := artifactOnly
+	delegatedArtifact.RelayWorkerID = "other-worker"
+	localIPCArtifact := channel.NewCaller(userid.MustNew("u1"), mustScopes("artifact:read").Close())
+	localIPCArtifact.ControlLaunchID = "launch-1"
 	revokedUnspecified := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRevoked{
 			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "i1"},
@@ -175,9 +179,34 @@ func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
 			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
 		},
 	})
+	revokedGroup := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRevoked{
+			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "g1", TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP},
+		},
+	})
 	fileReg := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{TabId: "f1", Payload: filePayloadFor("/repo/a.txt")},
+		},
+	})
+	groupReg := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
+			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
+				TabId: "g1",
+				Payload: &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_ArtifactGroup{
+					ArtifactGroup: &leapmuxv1.ArtifactGroupAddress{
+						Ref:    &leapmuxv1.ArtifactGroupRef{GroupId: "grp-1"},
+						Source: &leapmuxv1.ArtifactGroupSource{Reference: &leapmuxv1.ArtifactGroupSource_TabId{TabId: "g1"}},
+					},
+				}},
+			},
+		},
+	})
+	groupReveal := wrapLiveCommand(&leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_TabRevealCommand{
+			TabRevealCommand: &leapmuxv1.TabRevealCommand{
+				TabId: "g1", TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
+			},
 		},
 	})
 
@@ -189,6 +218,29 @@ func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
 	assert.True(t, privateEventVisible(fileOnly, revokedUnspecified))
 	assert.True(t, privateEventVisible(fileOnly, revokedFile))
 	assert.True(t, privateEventVisible(artifactOnly, revokedArtifact))
+	directGroupView := channel.NewCaller(userid.MustNew("u1"), mustScopes("workspace:read artifact:read").Close())
+	directGroupView.ChannelLifetime = artifactOnly.ChannelLifetime
+	fileGroupView := channel.NewCaller(userid.MustNew("u1"), mustScopes("workspace:read file:read").Close())
+	fileGroupView.ChannelLifetime = artifactOnly.ChannelLifetime
+	delegatedGroupView := directGroupView
+	delegatedGroupView.RelayWorkerID = "other-worker"
+	localIPCGroupView := channel.NewCaller(userid.MustNew("u1"), mustScopes("workspace:read artifact:read").Close())
+	localIPCGroupView.ControlLaunchID = "launch-1"
+	for name, evt := range map[string]*leapmuxv1.WorkerPrivateEvent{
+		"group registered": groupReg,
+		"group revoked":    revokedGroup,
+	} {
+		assert.True(t, privateEventVisible(artifactOnly, evt), "direct owner: %s", name)
+		assert.False(t, privateEventVisible(fileOnly, evt), "file:read only: %s", name)
+		assert.False(t, privateEventVisible(workerOnly, evt), "worker:read only: %s", name)
+		assert.False(t, privateEventVisible(delegatedArtifact, evt), "relayed caller: %s", name)
+		assert.False(t, privateEventVisible(localIPCArtifact, evt), "local IPC caller: %s", name)
+	}
+	assert.True(t, privateEventVisible(directGroupView, groupReveal), "direct owner: group reveal")
+	assert.False(t, privateEventVisible(artifactOnly, groupReveal), "missing workspace:read: group reveal")
+	assert.False(t, privateEventVisible(fileGroupView, groupReveal), "file:read only: group reveal")
+	assert.False(t, privateEventVisible(delegatedGroupView, groupReveal), "relayed caller: group reveal")
+	assert.False(t, privateEventVisible(localIPCGroupView, groupReveal), "local IPC caller: group reveal")
 }
 
 // TestPrivateEventVisibleCoversEveryEventKind reflects over BOTH
@@ -471,6 +523,10 @@ func TestArtifactPrivateEventsFilterBeforeOverflow(t *testing.T) {
 	artifact := receive(reconnected).GetStateUpdate().GetTabPayloadRevoked()
 	require.Equal(t, "viewer", artifact.GetTabId())
 	require.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, artifact.GetTabType())
+	bus.PublishTabPayloadRevoked(owner, "group-viewer", leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP)
+	groupViewer := receive(reconnected).GetStateUpdate().GetTabPayloadRevoked()
+	require.Equal(t, "group-viewer", groupViewer.GetTabId())
+	require.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, groupViewer.GetTabType())
 	bus.PublishTabPayloadRevoked(owner, "image-tab", leapmuxv1.TabType_TAB_TYPE_IMAGE)
 	require.Equal(t, "image-tab", receive(reconnected).GetStateUpdate().GetTabPayloadRevoked().GetTabId())
 	require.Equal(t, "image-tab", receive(relayed).GetStateUpdate().GetTabPayloadRevoked().GetTabId())

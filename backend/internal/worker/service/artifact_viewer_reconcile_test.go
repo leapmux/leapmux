@@ -171,3 +171,49 @@ func TestArtifactViewerReconcileRequiresAnOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestOrphanReconcilerSkipsOpenArtifactGroupViewerTab(t *testing.T) {
+	t.Parallel()
+	f := newGroupFixture(t)
+	ctx := t.Context()
+	owner := f.direct.UserID.String()
+
+	published := f.publish(t, f.tabA, &leapmuxv1.ArtifactGroupBatch{
+		Title: "Report",
+		Items: []*leapmuxv1.ArtifactGroupItemInput{groupItem("a.md", "# A")},
+	})
+	library := libraryGroup(published.GetGroup().GetGroupId())
+	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+		openGroupViewer("group-open", library), &leapmuxv1.RegisterTabPayloadResponse{})
+	require.NoError(t, f.svc.TabPayloads.Register(ctx, RegisterTabPayloadParams{
+		UserID:  owner,
+		TabID:   "file-orphan",
+		Payload: fileTabPayload("/work/a.txt", "/work"),
+	}))
+
+	var reaped []string
+	rec := NewOrphanReconciler(f.svc.Queries, func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+		return &leapmuxv1.ListOwnedTabsForWorkerResponse{OwnerUserId: owner}, nil
+	}, OrphanReconcilerOptions{
+		TabGrace: -1,
+		BeginTabReconciliation: fixedReconciliationPassWithArchive(func(tabType leapmuxv1.TabType, userID, tabID string) {
+			reaped = append(reaped, tabID)
+			if tabType == leapmuxv1.TabType_TAB_TYPE_FILE {
+				_ = f.svc.TabPayloads.RevokeRow(ctx, userID, tabID)
+			}
+		}, ignoreHarnessArchiveState),
+		ResumeAgents:           func([]string) {},
+		ListOpenQuakeTerminals: func() []QuakeTerminal { return nil },
+	})
+
+	require.True(t, runOnce(ctx, rec), "the orphan pass must converge")
+	assert.Contains(t, reaped, "file-orphan", "OrphanReconciler must reap absent non-viewer payload tabs")
+	assert.NotContains(t, reaped, "group-open", "OrphanReconciler must skip TAB_TYPE_ARTIFACT_GROUP")
+
+	_, err := f.svc.TabPayloads.TabTypeOf(ctx, owner, "file-orphan")
+	require.ErrorIs(t, err, ErrTabPayloadNotFound)
+	kind, err := f.svc.TabPayloads.TabTypeOf(ctx, owner, "group-open")
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, kind)
+	assertArtifactTableCounts(t, f.svc, map[string]int{"artifact_group_tab_refs": 1})
+}

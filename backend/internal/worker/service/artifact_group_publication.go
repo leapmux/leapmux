@@ -37,6 +37,11 @@ func (svc *Service) stageArtifactGroupUpload(ctx context.Context, caller channel
 	if err != nil {
 		return nil, err
 	}
+	if !isDirectArtifactCaller(caller) {
+		if err := verifyLocalArtifactCallerNotArchived(ctx, svc.Queries, launch); err != nil {
+			return nil, err
+		}
+	}
 	uploads := &svc.groupUploads
 	switch action := req.GetAction().(type) {
 	case *leapmuxv1.StageArtifactGroupUploadRequest_Start:

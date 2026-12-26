@@ -391,4 +391,23 @@ describe('readArtifactTextPreview', () => {
   it('keeps one long line without the character that the slice cut', async () => {
     await expect(read(encode('long é').slice(0, -1), 5000)).resolves.toEqual({ text: 'long ', complete: false })
   })
+
+  it('forwards the abort signal and rejects when cancelled', async () => {
+    const reason = new Error('cancelled')
+    const preAborted = new AbortController()
+    preAborted.abort(reason)
+    const request = vi.spyOn(workerArtifact, 'getArtifact')
+    await expect(readArtifactTextPreview('worker-1', address, 2048, preAborted.signal)).rejects.toBe(reason)
+    expect(request).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    const metadata = create(ArtifactRevisionSchema, { ...revision, kind: ArtifactKind.MARKDOWN, sourceSize: 10n })
+    request.mockImplementation(async (_worker, _req, options) => {
+      expect(options?.signal).toBe(controller.signal)
+      controller.abort(reason)
+      return page(encode('# Title'), metadata, 10)
+    })
+    await expect(readArtifactTextPreview('worker-1', address, 2048, controller.signal)).rejects.toBe(reason)
+    expect(request).toHaveBeenCalledOnce()
+  })
 })

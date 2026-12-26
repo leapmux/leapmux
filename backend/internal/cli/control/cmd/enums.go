@@ -7,6 +7,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 )
 
@@ -30,6 +31,9 @@ import (
 func enumToken(e protoreflect.Enum) string {
 	if e == nil || e.Number() == 0 {
 		return ""
+	}
+	if tt, ok := e.(leapmuxv1.TabType); ok {
+		return resolve.TabTypeWireName(tt)
 	}
 	desc := e.Descriptor()
 	value := desc.Values().ByNumber(e.Number())
@@ -56,10 +60,15 @@ func enumTokens(e protoreflect.Enum) []string {
 	desc := e.Descriptor()
 	values := desc.Values()
 	prefix := enumPrefix(desc)
+	_, isTabType := e.(leapmuxv1.TabType)
 	out := make([]string, 0, values.Len())
 	for i := range values.Len() {
 		v := values.Get(i)
 		if v.Number() == 0 {
+			continue
+		}
+		if isTabType {
+			out = append(out, resolve.TabTypeWireName(leapmuxv1.TabType(v.Number())))
 			continue
 		}
 		out = append(out, strings.ToLower(strings.TrimPrefix(string(v.Name()), prefix)))
@@ -72,6 +81,13 @@ func enumTokens(e protoreflect.Enum) []string {
 func parseEnumToken(e protoreflect.Enum, token string) (protoreflect.EnumNumber, bool) {
 	if token == "" {
 		return 0, false
+	}
+	if _, ok := e.(leapmuxv1.TabType); ok {
+		tt, ok := resolve.ParseTabType(token)
+		if !ok || tt == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
+			return 0, false
+		}
+		return tt.Number(), true
 	}
 	desc := e.Descriptor()
 	values := desc.Values()
