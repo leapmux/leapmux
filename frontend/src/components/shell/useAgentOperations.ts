@@ -13,6 +13,7 @@ import type { createAgentSessionStore } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
 import type { GoalAction } from '~/stores/chatGoal'
 import type { createControlStore } from '~/stores/control.store'
+import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -65,6 +66,8 @@ export interface UseAgentOperationsProps {
   focusEditor?: () => void
   forceScrollToBottom?: () => void
   releaseAgentComposerActionState: (agentId: string) => void
+  /** Optional direct-input hook for auto-promoting `DELEGATED` agent tabs to `NORMAL`. */
+  onDirectInput?: ((tab: AgentTab) => void) | undefined
 }
 
 /** An agent for `openAgentInWorkspace` to open, and where. */
@@ -99,6 +102,12 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   /** Look up the workerId for a given agent from the projection join. */
   const getAgentWorkerId = (agentId: string): string => {
     return props.view.getAgentTab(agentId)?.workerId ?? ''
+  }
+
+  const notifyDirectInput = (agentId: string) => {
+    const tab = props.view.getAgentTab(agentId)
+    if (tab)
+      props.onDirectInput?.(tab)
   }
 
   const resolvePreferredProvider = (workerId: string): AgentProvider | null => {
@@ -242,6 +251,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   const handleControlAnswer: ControlAnswerHandler = async (request, answer) => {
     props.forceScrollToBottom?.()
     const { agentId, requestId } = request
+    notifyDirectInput(agentId)
     const workerId = getAgentWorkerId(agentId)
     // Use the captured request's token even if a new request reuses its ID.
     const claimToken = request.claimToken ?? ''
@@ -284,6 +294,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     }
     props.forceScrollToBottom?.()
     const agentId = entries[0]!.request.agentId
+    notifyDirectInput(agentId)
     const workerId = getAgentWorkerId(agentId)
     let response
     try {
@@ -372,6 +383,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
    * worker records each review's approval once.
    */
   const handleApproveAutoReviewDenial = async (agentId: string, messageId: string, reviewId: string): Promise<void> => {
+    notifyDirectInput(agentId)
     try {
       await workerAgent.approveAutoReviewDenial(getAgentWorkerId(agentId), { agentId, messageId, reviewId })
     }
@@ -382,6 +394,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   }
 
   const handleRespondAgentStartupPrompt = async (agentId: string, promptId: string, proceed: boolean): Promise<void> => {
+    notifyDirectInput(agentId)
     try {
       await workerAgent.respondAgentStartupPrompt(getAgentWorkerId(agentId), { agentId, promptId, proceed })
     }
@@ -400,6 +413,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
    * turn. The transcript reports a failure of those later steps, not this call.
    */
   const handleRetryTurn = async (agentId: string, turnId: string, model: string): Promise<boolean> => {
+    notifyDirectInput(agentId)
     try {
       await workerAgent.retryAgentTurn(getAgentWorkerId(agentId), { agentId, turnId, model })
       return true

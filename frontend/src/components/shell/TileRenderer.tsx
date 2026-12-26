@@ -169,8 +169,8 @@ interface TileRendererOpts {
     agentOps: ReturnType<typeof useAgentOperations>
     termOps: ReturnType<typeof useTerminalOperations>
   }
-  /** Optional direct-input hook for auto-promoting `DELEGATED` tabs to `NORMAL`. */
-  onDirectInput?: (tab: Tab) => void
+  /** Optional direct-input hook forwarded to `createAgentInputQueueOperations` for composer/queue auto-promotion. */
+  onDirectInput?: (tab: AgentTab) => void
   /** The identity that owns this browser tab's queue edit locks. It must survive a reload. */
   queueClientId: () => string
   /** Active-workspace state and tab-context accessors. */
@@ -388,10 +388,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const floatingWindowStore = opts.floatingWindow?.store
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
-  const notifyDirectInput = (tab: Tab | undefined) => {
-    if (tab)
-      opts.onDirectInput?.(tab)
-  }
 
   const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi }>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
@@ -1598,10 +1594,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 const current = agent()
                 return current !== undefined && !isSubagentTab(current) && current.agentStatus === AgentStatus.ACTIVE
               })
-              const approveAutoReviewDenial = (messageId: string, reviewId: string) => {
-                notifyDirectInput(agent())
-                return agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
-              }
+              const approveAutoReviewDenial = (messageId: string, reviewId: string) =>
+                agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
               const savePickCrop = async (tabId: string, pickId: string) => {
                 const existing = view.getBrowserTab(tabId)
                 const targetWorkerId = existing?.workerId
@@ -2437,6 +2431,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     clientId: opts.queueClientId,
     focusedAgentId,
     forceScrollToBottom: () => forceScrollToBottomRef()?.(),
+    onDirectInput: opts.onDirectInput,
   })
   const requestInputRecovery = opts.tab.restart.requestLoginRecovery
 
@@ -2545,7 +2540,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
       handler: (...args: Args) => Result,
     ): ((...args: Args) => Result) => (...args: Args) => {
       chatHandlers.get(agentId())?.api.noteReaderInput()
-      notifyDirectInput(focusedAgentTab())
       return handler(...args)
     }
     return (
@@ -2787,10 +2781,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           {entry => (
             <AgentStartupPromptDialog
               prompt={entry.prompt}
-              onRespond={(proceed) => {
-                notifyDirectInput(view.getAgentTab(entry.agentId))
-                return agentOps.handleRespondAgentStartupPrompt(entry.agentId, entry.prompt.promptId, proceed)
-              }}
+              onRespond={proceed => agentOps.handleRespondAgentStartupPrompt(entry.agentId, entry.prompt.promptId, proceed)}
             />
           )}
         </Show>

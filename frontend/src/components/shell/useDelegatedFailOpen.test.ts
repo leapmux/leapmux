@@ -10,7 +10,7 @@ import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
-import { useDelegatedFailOpen, useDelegatedFailOpenAlerts } from './useDelegatedFailOpen'
+import { useDelegatedFailOpen } from './useDelegatedFailOpen'
 
 function renderedTab(overrides: Partial<RenderedTab> & Pick<RenderedTab, 'tabId' | 'tabType'>): RenderedTab {
   return {
@@ -65,11 +65,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: () => true,
         onFailOpenActivated,
@@ -79,12 +75,12 @@ describe('useDelegatedFailOpen', () => {
 
     try {
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
 
       // Parent becomes IDLE -> enters 5s grace window.
       h.activity.apply('parent', AgentActivityState.IDLE)
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       // Parent resumes WORKING before 5s -> grace resets, no fail-open.
       vi.advanceTimersByTime(4_000)
@@ -97,19 +93,19 @@ describe('useDelegatedFailOpen', () => {
       h.activity.apply('parent', AgentActivityState.IDLE)
       vi.advanceTimersByTime(4_999)
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
       expect(h.onFailOpenActivated).not.toHaveBeenCalled()
 
       vi.advanceTimersByTime(1)
       expect(h.monitor.isFailOpen('child')).toBe(true)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
       expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
       expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
 
       // Active fail-open deactivates immediately when parent resumes WORKING.
       h.activity.apply('parent', AgentActivityState.WORKING)
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
 
       // A subsequent IDLE cycle requires a fresh 5s grace window and fires the alert again.
       h.activity.apply('parent', AgentActivityState.IDLE)
@@ -160,11 +156,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: () => true,
         onFailOpenActivated,
@@ -176,13 +168,13 @@ describe('useDelegatedFailOpen', () => {
       // Spending 6s in STARTING with seeded IDLE must not start or poison the grace clock.
       vi.advanceTimersByTime(6_000)
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
       expect(h.onFailOpenActivated).not.toHaveBeenCalled()
 
       // Transitioning to ACTIVE + IDLE begins a full 5,000ms grace window from now.
       h.setMeta('parent', { agentStatus: AgentStatus.ACTIVE })
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       vi.advanceTimersByTime(4_999)
       expect(h.monitor.isFailOpen('child')).toBe(false)
@@ -250,7 +242,6 @@ describe('useDelegatedFailOpen', () => {
       expect(h.monitor.isFailOpen('child-a')).toBe(false)
       expect(h.monitor.isFailOpen('child-t-ready')).toBe(false)
       expect(h.monitor.isFailOpen('child-t-starting')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().size).toBe(0)
       expect(vi.getTimerCount()).toBe(0)
 
       // STARTING with blocking startupPrompt fails open immediately.
@@ -306,11 +297,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: id => id !== 'w-parent' || parentOnline(),
         isWorkerStreamReady: id => id !== 'w-parent' || parentStreamReady(),
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: id => id !== 'w-parent' || parentOnline(),
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: id => id !== 'w-parent' || parentStreamReady(),
         onFailOpenActivated,
@@ -326,7 +313,7 @@ describe('useDelegatedFailOpen', () => {
       h.setParentStreamReady(false)
       h.setMeta('parent', { agentStatus: AgentStatus.INACTIVE })
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       vi.advanceTimersByTime(4_999)
       expect(h.monitor.isFailOpen('child')).toBe(false)
@@ -334,7 +321,7 @@ describe('useDelegatedFailOpen', () => {
 
       vi.advanceTimersByTime(1)
       expect(h.monitor.isFailOpen('child')).toBe(true)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
       expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
       expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
 
@@ -344,19 +331,19 @@ describe('useDelegatedFailOpen', () => {
       h.setParentOnline(true)
       h.setParentStreamReady(true)
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
 
       // Second disconnect where onSubscribed flips workerOnline=true at 2,000ms while streamReady stays false:
       // graceSinceByParent is preserved so fail-open activates at 5,000ms total (not 7,000ms).
       h.setParentOnline(false)
       h.setParentStreamReady(false)
       h.setMeta('parent', { agentStatus: AgentStatus.INACTIVE })
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       vi.advanceTimersByTime(2_000)
       h.setParentOnline(true)
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       vi.advanceTimersByTime(2_999)
       expect(h.monitor.isFailOpen('child')).toBe(false)
@@ -410,7 +397,7 @@ describe('useDelegatedFailOpen', () => {
     try {
       // Offline Worker -> grace, not immediate fail-open.
       expect(h.monitor.isFailOpen('child')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       // Reconnect flips workerOnline=true while streamReady is still false -> stays in grace.
       vi.advanceTimersByTime(2_000)
@@ -473,11 +460,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: layoutBootstrapped,
         isWorkerBootstrapped: () => workerBootstrapped(),
         onFailOpenActivated,
@@ -611,18 +594,20 @@ describe('useDelegatedFailOpen', () => {
       // p1 entered grace at t=0; p2 enters grace at t=2000ms.
       vi.advanceTimersByTime(2_000)
       h.activity.apply('p2', AgentActivityState.IDLE)
-      expect(h.monitor.graceWaitingTabIds().has('c1')).toBe(true)
-      expect(h.monitor.graceWaitingTabIds().has('c2')).toBe(true)
+      expect(h.monitor.isFailOpen('c1')).toBe(false)
+      expect(h.monitor.isFailOpen('c2')).toBe(false)
+      expect(vi.getTimerCount()).toBe(1)
 
       // At t=5000ms, c1 fails open while c2 still has 2000ms remaining.
       vi.advanceTimersByTime(3_000)
       expect(h.monitor.isFailOpen('c1')).toBe(true)
       expect(h.monitor.isFailOpen('c2')).toBe(false)
-      expect(h.monitor.graceWaitingTabIds().has('c2')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
 
       // At t=7000ms, c2 fails open on the rescheduled timer.
       vi.advanceTimersByTime(2_000)
       expect(h.monitor.isFailOpen('c2')).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
     }
     finally {
       dispose()
@@ -659,11 +644,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: workerId => workerId === 'w-child' || parentBootstrapped(),
         onFailOpenActivated,
@@ -673,7 +654,8 @@ describe('useDelegatedFailOpen', () => {
 
     try {
       // Child worker is bootstrapped, but online parent worker is not yet bootstrapped.
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(1)
 
       // Parent worker finishes bootstrapping at t=100ms, then grace expires at t=5000ms.
       vi.advanceTimersByTime(100)
@@ -720,11 +702,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: id => id !== 'w-offline',
         isWorkerStreamReady: id => id !== 'w-offline',
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: id => id !== 'w-offline',
+      monitor.useAlerts({
         isLayoutBootstrapped: layoutBootstrapped,
         isWorkerBootstrapped: id => id === 'w-child' && childBootstrapped(),
         onFailOpenActivated,
@@ -733,7 +711,7 @@ describe('useDelegatedFailOpen', () => {
     })
 
     try {
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(vi.getTimerCount()).toBe(1)
       expect(h.monitor.isFailOpen('child')).toBe(false)
 
       // Layout and child worker finish bootstrapping at t=100ms while parent worker stays offline.
@@ -745,16 +723,16 @@ describe('useDelegatedFailOpen', () => {
       expect(h.monitor.isFailOpen('child')).toBe(false)
       expect(h.onFailOpenActivated).not.toHaveBeenCalled()
 
-      // At t=5,000ms, child surfaces in failOpenTabIds without firing a phantom alert.
+      // At t=5,000ms, child surfaces in fail-open without firing a phantom alert.
       vi.advanceTimersByTime(1)
-      expect(h.monitor.failOpenTabIds().has('child')).toBe(true)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
       expect(h.onFailOpenActivated).not.toHaveBeenCalled()
 
       // After requests clear, a fresh post-bootstrap request fires onFailOpenActivated normally.
       h.setRequests({})
       expect(h.monitor.isFailOpen('child')).toBe(false)
       h.setRequests({ child: [{ id: 'r2' }] })
-      expect(h.monitor.failOpenTabIds().has('child')).toBe(true)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
       expect(h.onFailOpenActivated).toHaveBeenCalledTimes(1)
       expect(h.onFailOpenActivated).toHaveBeenCalledWith('child')
     }
@@ -815,11 +793,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: () => true,
         onFailOpenActivated,
@@ -829,8 +803,6 @@ describe('useDelegatedFailOpen', () => {
 
     try {
       vi.advanceTimersByTime(10_000)
-      expect(h.monitor.failOpenTabIds().size).toBe(0)
-      expect(h.monitor.graceWaitingTabIds().size).toBe(0)
       expect(h.monitor.isFailOpen('child-muted-dead')).toBe(false)
       expect(h.monitor.isFailOpen('child-muted-idle')).toBe(false)
       expect(h.monitor.isFailOpen('child-delegated-empty-dead')).toBe(false)
@@ -871,11 +843,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: () => true,
         onFailOpenActivated,
@@ -883,7 +851,7 @@ describe('useDelegatedFailOpen', () => {
       return { monitor, onFailOpenActivated }
     })
 
-    expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+    expect(h.monitor.isFailOpen('child')).toBe(false)
     expect(vi.getTimerCount()).toBe(1)
 
     dispose()
@@ -922,11 +890,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerStreamReady: () => true,
         isWorkspaceArchived: wsId => wsId === 'ws-archived',
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: () => true,
         onFailOpenActivated,
@@ -935,8 +899,8 @@ describe('useDelegatedFailOpen', () => {
     })
 
     try {
-      expect(h.monitor.failOpenTabIds().size).toBe(0)
-      expect(h.monitor.graceWaitingTabIds().size).toBe(0)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
       expect(h.onFailOpenActivated).not.toHaveBeenCalled()
     }
     finally {
@@ -966,7 +930,7 @@ describe('useDelegatedFailOpen', () => {
       })
       const activity = createAgentActivityStore()
       activity.seedPublished('parent', AgentActivityState.WORKING)
-      let renderedTabsReads = 0
+      let alertEffectRuns = 0
       const monitor = useDelegatedFailOpen({
         renderedTabs: tabs,
         metadata: { get: id => meta[id] },
@@ -975,27 +939,76 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: () => true,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: () => {
-          renderedTabsReads++
-          return tabs()
+      monitor.useAlerts({
+        isLayoutBootstrapped: () => {
+          alertEffectRuns++
+          return true
         },
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
-        isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: () => true,
         onFailOpenActivated,
       })
-      return { setMeta, getReads: () => renderedTabsReads }
+      return { setMeta, getAlertEffectRuns: () => alertEffectRuns }
     })
 
     try {
       h.setMeta('parent', { agentStatus: AgentStatus.INACTIVE })
       expect(onFailOpenActivated).toHaveBeenCalledExactlyOnceWith('child')
-      const readsBefore = h.getReads()
+      const runsBefore = h.getAlertEffectRuns()
       setExternalSignal(1)
-      expect(h.getReads()).toBe(readsBefore)
+      expect(h.getAlertEffectRuns()).toBe(runsBefore)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('does not re-run the alert effect when unrelated NORMAL tabs change while fail-open is active', () => {
+    let dispose!: () => void
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs, setTabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.INACTIVE },
+      })
+      const activity = createAgentActivityStore()
+      const onFailOpenActivated = vi.fn()
+      let alertEffectRuns = 0
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req-1' }],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: () => true,
+      })
+      monitor.useAlerts({
+        isLayoutBootstrapped: () => {
+          alertEffectRuns++
+          return true
+        },
+        isWorkerBootstrapped: () => true,
+        onFailOpenActivated,
+      })
+      return { setTabs, onFailOpenActivated, getAlertEffectRuns: () => alertEffectRuns }
+    })
+
+    try {
+      expect(h.onFailOpenActivated).toHaveBeenCalledExactlyOnceWith('child')
+      const runsBefore = h.getAlertEffectRuns()
+      h.setTabs(prev => [
+        ...prev,
+        renderedTab({ tabId: 'unrelated-normal', tabType: TabType.AGENT, tileId: 'tile-2' }),
+      ])
+      expect(h.getAlertEffectRuns()).toBe(runsBefore)
     }
     finally {
       dispose()
@@ -1033,11 +1046,7 @@ describe('useDelegatedFailOpen', () => {
         isWorkerOnline: () => true,
         isWorkerStreamReady: streamStatus.isReady,
       })
-      useDelegatedFailOpenAlerts({
-        renderedTabs: tabs,
-        failOpenTabIds: monitor.failOpenTabIds,
-        graceWaitingTabIds: monitor.graceWaitingTabIds,
-        isWorkerOnline: () => true,
+      monitor.useAlerts({
         isLayoutBootstrapped: () => true,
         isWorkerBootstrapped: streamStatus.hasBootstrapped,
         onFailOpenActivated,
@@ -1046,7 +1055,8 @@ describe('useDelegatedFailOpen', () => {
     })
 
     try {
-      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      expect(h.monitor.isFailOpen('child')).toBe(false)
+      expect(vi.getTimerCount()).toBe(1)
       // Worker starts reconnecting during the 5s grace window; monotonic hasBootstrapped remains true.
       vi.advanceTimersByTime(2_000)
       streamStatus.setStatus('w-1', 'connecting')

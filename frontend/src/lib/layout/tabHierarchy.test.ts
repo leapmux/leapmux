@@ -155,4 +155,41 @@ describe('tabHierarchy', () => {
     expect(canNotifyOnTabCompletion(withModes, 'agent-root')).toBe(false)
     expect(canNotifyOnTabCompletion(withModes, 'child-file')).toBe(false)
   })
+
+  it('silences optimistic mutes immediately while holding unconfirmed promotions until Hub confirms', () => {
+    const confirmedNormal = hierarchyState()
+    const speculativeSuppressed: LayoutState = {
+      ...confirmedNormal,
+      tabs: {
+        ...confirmedNormal.tabs,
+        'agent-root': {
+          ...confirmedNormal.tabs['agent-root']!,
+          attentionMode: TabAttentionMode.MUTED,
+        },
+        'child-file': {
+          ...confirmedNormal.tabs['child-file']!,
+          attentionMode: TabAttentionMode.DELEGATED,
+        },
+      },
+    }
+
+    // Speculative NORMAL -> MUTED|DELEGATED takes effect at 0ms.
+    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'agent-root', confirmedNormal)).toBe(false)
+    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'child-file', confirmedNormal)).toBe(false)
+
+    // Unconfirmed MUTED|DELEGATED -> NORMAL stays silent until confirmedState reflects NORMAL.
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', speculativeSuppressed)).toBe(false)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', speculativeSuppressed)).toBe(false)
+
+    // Once Hub confirms NORMAL, turn-end sound is allowed.
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', confirmedNormal)).toBe(true)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', confirmedNormal)).toBe(true)
+
+    // A brand-new speculative NORMAL tab not yet in confirmedState is allowed.
+    const confirmedWithoutRoot: LayoutState = {
+      ...confirmedNormal,
+      tabs: { 'child-file': confirmedNormal.tabs['child-file']! },
+    }
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', confirmedWithoutRoot)).toBe(true)
+  })
 })

@@ -26,26 +26,80 @@ export interface UseDelegatedFailOpenOpts {
   graceMs?: number
 }
 
-export interface DelegatedFailOpenMonitor {
-  /** Reactive set of `DELEGATED` tab IDs currently in active Tier-1 fail-open. */
-  failOpenTabIds: () => ReadonlySet<string>
-  /** Reactive helper reporting whether `tabId` is currently in active Tier-1 fail-open. */
-  isFailOpen: (tabId: string) => boolean
-  /** Reactive set of `DELEGATED` tab IDs with live requests waiting on a `'grace'` parent. */
-  graceWaitingTabIds: () => ReadonlySet<string>
-}
-
-export interface UseDelegatedFailOpenAlertsOpts {
-  renderedTabs: () => readonly RenderedTab[]
-  failOpenTabIds: () => ReadonlySet<string>
-  graceWaitingTabIds: () => ReadonlySet<string>
-  isWorkerOnline: (workerId: string) => boolean
+export interface DelegatedFailOpenAlertsOpts {
   isLayoutBootstrapped: () => boolean
   isWorkerBootstrapped: (workerId: string) => boolean
   onFailOpenActivated: (tabId: string) => void
 }
 
+export interface DelegatedFailOpenMonitor {
+  /** Reactive helper reporting whether `tabId` is currently in active Tier-1 fail-open. */
+  isFailOpen: (tabId: string) => boolean
+  /**
+   * Fires `onFailOpenActivated(tabId)` strictly on post-bootstrap `false -> true`
+   * fail-open transitions, suppressing phantom alerts both at 0 ms during bootstrap
+   * and after the 5 s grace window for tabs that were already waiting on a
+   * `'grace'` parent during bootstrap.
+   */
+  useAlerts: (opts: DelegatedFailOpenAlertsOpts) => void
+}
+
+interface FailOpenTabWorkers {
+  childWorkerId: string
+  parentWorkerId: string
+}
+
+interface FailOpenSnapshot {
+  failOpen: ReadonlySet<string>
+  graceWaiting: ReadonlySet<string>
+  earliestRemaining: number | null
+  graceSinceByParent: ReadonlyMap<string, number>
+  tabWorkers: ReadonlyMap<string, FailOpenTabWorkers>
+}
+
+interface FailOpenAlertState {
+  failOpen: ReadonlySet<string>
+  graceWaiting: ReadonlySet<string>
+  tabWorkers: ReadonlyMap<string, FailOpenTabWorkers>
+}
+
 const EMPTY_TAB_ID_SET: ReadonlySet<string> = new Set()
+const EMPTY_GRACE_SINCE_MAP: ReadonlyMap<string, number> = new Map()
+const EMPTY_TAB_WORKERS_MAP: ReadonlyMap<string, FailOpenTabWorkers> = new Map()
+const EMPTY_SNAPSHOT: FailOpenSnapshot = {
+  failOpen: EMPTY_TAB_ID_SET,
+  graceWaiting: EMPTY_TAB_ID_SET,
+  earliestRemaining: null,
+  graceSinceByParent: EMPTY_GRACE_SINCE_MAP,
+  tabWorkers: EMPTY_TAB_WORKERS_MAP,
+}
+const EMPTY_ALERT_STATE: FailOpenAlertState = {
+  failOpen: EMPTY_TAB_ID_SET,
+  graceWaiting: EMPTY_TAB_ID_SET,
+  tabWorkers: EMPTY_TAB_WORKERS_MAP,
+}
+
+function sameTabWorkers(
+  a: ReadonlyMap<string, FailOpenTabWorkers>,
+  b: ReadonlyMap<string, FailOpenTabWorkers>,
+): boolean {
+  if (a === b)
+    return true
+  if (a.size !== b.size)
+    return false
+  for (const [id, workers] of a) {
+    const other = b.get(id)
+    if (!other || other.childWorkerId !== workers.childWorkerId || other.parentWorkerId !== workers.parentWorkerId)
+      return false
+  }
+  return true
+}
+
+function sameAlertState(a: FailOpenAlertState, b: FailOpenAlertState): boolean {
+  return shallowEqualSets(a.failOpen, b.failOpen)
+    && shallowEqualSets(a.graceWaiting, b.graceWaiting)
+    && sameTabWorkers(a.tabWorkers, b.tabWorkers)
+}
 
 /**
  * Acyclic timed fail-open monitor for `DELEGATED` tabs.
@@ -57,10 +111,9 @@ const EMPTY_TAB_ID_SET: ReadonlySet<string> = new Set()
 export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedFailOpenMonitor {
   const now = opts.now ?? monotonicNow
   const graceMs = opts.graceMs ?? DELEGATED_FAIL_OPEN_GRACE_MS
-  const graceSinceByParent = new Map<string, number>()
   const [tick, setTick] = createSignal(0)
 
-  const snapshot = createMemo(() => {
+  const snapshot = createMemo<FailOpenSnapshot>((prev) => {
     tick()
     const tabs = opts.renderedTabs()
     const delegatedTabs: RenderedTab[] = []
@@ -76,10 +129,8 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
         referencedParentIds.add(tab.parentTabId)
     }
 
-    if (delegatedTabs.length === 0) {
-      graceSinceByParent.clear()
-      return { failOpen: EMPTY_TAB_ID_SET, graceWaiting: EMPTY_TAB_ID_SET, earliestRemaining: null }
-    }
+    if (delegatedTabs.length === 0)
+      return EMPTY_SNAPSHOT
 
     const tabsById = new Map<string, RenderedTab>()
     if (referencedParentIds.size > 0) {
@@ -89,11 +140,8 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
       }
     }
 
-    for (const parentId of graceSinceByParent.keys()) {
-      if (!referencedParentIds.has(parentId))
-        graceSinceByParent.delete(parentId)
-    }
-
+    const prevGraceSince = prev?.graceSinceByParent ?? EMPTY_GRACE_SINCE_MAP
+    const nextGraceSince = new Map<string, number>()
     const currentNow = now()
     const parentHealth = new Map<string, DelegatedParentHealth>()
     for (const parentId of referencedParentIds) {
@@ -115,18 +163,14 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
         isWorkerStreamReady: opts.isWorkerStreamReady,
         getPublishedActivityStateIfKnown: id => opts.agentActivityStore.publishedStateIfKnown(id),
       })
-      if (health === 'grace') {
-        if (!graceSinceByParent.has(parentId))
-          graceSinceByParent.set(parentId, currentNow)
-      }
-      else {
-        graceSinceByParent.delete(parentId)
-      }
+      if (health === 'grace')
+        nextGraceSince.set(parentId, prevGraceSince.get(parentId) ?? currentNow)
       parentHealth.set(parentId, health)
     }
 
     const failOpen = new Set<string>()
     const graceWaiting = new Set<string>()
+    const tabWorkers = new Map<string, FailOpenTabWorkers>()
     let earliestRemaining: number | null = null
 
     for (const child of delegatedTabs) {
@@ -137,17 +181,27 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
         ? (parentHealth.get(parentId) ?? 'immediate_fail_open')
         : 'immediate_fail_open'
 
+      const recordWorkers = () => {
+        tabWorkers.set(child.tabId, {
+          childWorkerId: child.workerId,
+          parentWorkerId: parentId ? (tabsById.get(parentId)?.workerId ?? '') : '',
+        })
+      }
+
       if (health === 'immediate_fail_open') {
         failOpen.add(child.tabId)
+        recordWorkers()
       }
       else if (health === 'grace') {
-        const since = graceSinceByParent.get(parentId) ?? currentNow
+        const since = nextGraceSince.get(parentId) ?? currentNow
         const remaining = graceMs - (currentNow - since)
         if (remaining <= 0) {
           failOpen.add(child.tabId)
+          recordWorkers()
         }
         else {
           graceWaiting.add(child.tabId)
+          recordWorkers()
           earliestRemaining = earliestRemaining === null
             ? remaining
             : Math.min(earliestRemaining, remaining)
@@ -155,7 +209,13 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
       }
     }
 
-    return { failOpen, graceWaiting, earliestRemaining }
+    return {
+      failOpen,
+      graceWaiting,
+      earliestRemaining,
+      graceSinceByParent: nextGraceSince,
+      tabWorkers,
+    }
   })
 
   createEffect(() => {
@@ -174,86 +234,73 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
     { equals: shallowEqualSets },
   )
 
-  const graceWaitingTabIds = createMemo<ReadonlySet<string>>(
-    () => snapshot().graceWaiting,
-    EMPTY_TAB_ID_SET,
-    { equals: shallowEqualSets },
-  )
-
   return {
-    failOpenTabIds,
     isFailOpen: (tabId: string) => failOpenTabIds().has(tabId),
-    graceWaitingTabIds,
+    useAlerts: (alertOpts: DelegatedFailOpenAlertsOpts) => {
+      const prevFailOpen = new Set<string>()
+      const bootstrapGraceSuppressed = new Set<string>()
+      const alertState = createMemo<FailOpenAlertState>(
+        () => {
+          const s = snapshot()
+          return s.failOpen.size === 0 && s.graceWaiting.size === 0
+            ? EMPTY_ALERT_STATE
+            : { failOpen: s.failOpen, graceWaiting: s.graceWaiting, tabWorkers: s.tabWorkers }
+        },
+        EMPTY_ALERT_STATE,
+        { equals: sameAlertState },
+      )
+
+      createEffect(() => {
+        const { failOpen, graceWaiting, tabWorkers } = alertState()
+        if (failOpen.size === 0 && graceWaiting.size === 0) {
+          bootstrapGraceSuppressed.clear()
+          prevFailOpen.clear()
+          return
+        }
+        const layoutBootstrapped = alertOpts.isLayoutBootstrapped()
+
+        const isTabBootstrapped = (tabId: string): boolean => {
+          if (!layoutBootstrapped)
+            return false
+          const workers = tabWorkers.get(tabId)
+          if (!workers)
+            return false
+          if (workers.childWorkerId && !alertOpts.isWorkerBootstrapped(workers.childWorkerId))
+            return false
+          if (workers.parentWorkerId && opts.isWorkerOnline(workers.parentWorkerId) && !alertOpts.isWorkerBootstrapped(workers.parentWorkerId))
+            return false
+          return true
+        }
+
+        // Clear suppression once a tab leaves both waiting and active fail-open.
+        for (const tabId of bootstrapGraceSuppressed) {
+          if (!graceWaiting.has(tabId) && !failOpen.has(tabId))
+            bootstrapGraceSuppressed.delete(tabId)
+        }
+
+        // Drop stale entries from prevFailOpen so a future escalation can fire again.
+        for (const tabId of prevFailOpen) {
+          if (!failOpen.has(tabId))
+            prevFailOpen.delete(tabId)
+        }
+
+        for (const tabId of graceWaiting) {
+          if (!isTabBootstrapped(tabId))
+            bootstrapGraceSuppressed.add(tabId)
+        }
+
+        for (const tabId of failOpen) {
+          if (!isTabBootstrapped(tabId)) {
+            prevFailOpen.add(tabId)
+            continue
+          }
+          if (!prevFailOpen.has(tabId)) {
+            prevFailOpen.add(tabId)
+            if (!bootstrapGraceSuppressed.has(tabId))
+              untrack(() => alertOpts.onFailOpenActivated(tabId))
+          }
+        }
+      })
+    },
   }
-}
-
-/**
- * Fires `onFailOpenActivated(tabId)` strictly on post-bootstrap `false -> true`
- * fail-open transitions, suppressing phantom alerts both at 0 ms during bootstrap
- * and after the 5 s grace window for tabs that were already waiting on a
- * `'grace'` parent during bootstrap.
- */
-export function useDelegatedFailOpenAlerts(opts: UseDelegatedFailOpenAlertsOpts): void {
-  const prevFailOpen = new Set<string>()
-  const bootstrapGraceSuppressed = new Set<string>()
-
-  createEffect(() => {
-    const failOpen = opts.failOpenTabIds()
-    const graceWaiting = opts.graceWaitingTabIds()
-    if (failOpen.size === 0 && graceWaiting.size === 0) {
-      bootstrapGraceSuppressed.clear()
-      prevFailOpen.clear()
-      return
-    }
-    const tabs = opts.renderedTabs()
-    const layoutBootstrapped = opts.isLayoutBootstrapped()
-    const tabsById = new Map<string, RenderedTab>()
-    for (const tab of tabs)
-      tabsById.set(tab.tabId, tab)
-
-    const isTabBootstrapped = (tabId: string): boolean => {
-      if (!layoutBootstrapped)
-        return false
-      const child = tabsById.get(tabId)
-      if (!child)
-        return false
-      if (child.workerId && !opts.isWorkerBootstrapped(child.workerId))
-        return false
-      const parent = child.parentTabId
-        ? tabsById.get(child.parentTabId)
-        : undefined
-      if (parent && parent.workerId && opts.isWorkerOnline(parent.workerId) && !opts.isWorkerBootstrapped(parent.workerId))
-        return false
-      return true
-    }
-
-    // Clear suppression once a tab leaves both waiting and active fail-open.
-    for (const tabId of bootstrapGraceSuppressed) {
-      if (!graceWaiting.has(tabId) && !failOpen.has(tabId))
-        bootstrapGraceSuppressed.delete(tabId)
-    }
-
-    // Drop stale entries from prevFailOpen so a future escalation can fire again.
-    for (const tabId of prevFailOpen) {
-      if (!failOpen.has(tabId))
-        prevFailOpen.delete(tabId)
-    }
-
-    for (const tabId of graceWaiting) {
-      if (!isTabBootstrapped(tabId))
-        bootstrapGraceSuppressed.add(tabId)
-    }
-
-    for (const tabId of failOpen) {
-      if (!isTabBootstrapped(tabId)) {
-        prevFailOpen.add(tabId)
-        continue
-      }
-      if (!prevFailOpen.has(tabId)) {
-        prevFailOpen.add(tabId)
-        if (!bootstrapGraceSuppressed.has(tabId))
-          untrack(() => opts.onFailOpenActivated(tabId))
-      }
-    }
-  })
 }

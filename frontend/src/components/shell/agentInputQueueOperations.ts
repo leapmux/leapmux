@@ -4,6 +4,7 @@ import type { FileAttachment } from '~/components/chat/attachments'
 import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createChatStore } from '~/stores/chat.store'
+import type { AgentTab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { getOwner, onCleanup } from 'solid-js'
@@ -72,7 +73,14 @@ export function createAgentInputQueueOperations(deps: {
   focusedAgentId: () => string | null
   /** Move the focused transcript to the live tail. */
   forceScrollToBottom: () => void
+  /** Optional direct-input hook for auto-promoting `DELEGATED` agent tabs to `NORMAL`. */
+  onDirectInput?: ((tab: AgentTab) => void) | undefined
 }) {
+  const notifyDirectInput = (agentId: string) => {
+    const tab = deps.view.getAgentTab(agentId)
+    if (tab)
+      deps.onDirectInput?.(tab)
+  }
   // Keep ambiguous enqueue attempts across editor unmounts. A user can switch
   // to a file and back while the unchanged draft still needs its original ID.
   const enqueueRetry = createAgentInputEnqueueRetry()
@@ -177,15 +185,18 @@ export function createAgentInputQueueOperations(deps: {
     await runQueueRpc(agentId, 'Failed to move queued input', workerAgentInput.moveQueuedAgentInput, { inputId: item.id, beforeInputId })
   }
   const retryQueueItem = async (agentId: string, item: QueuedAgentInput, confirmUncertain: boolean) => {
+    notifyDirectInput(agentId)
     await runQueueRpc(agentId, 'Failed to retry queued input', workerAgentInput.retryQueuedAgentInput, { inputId: item.id, confirmDeliveryUncertain: confirmUncertain })
   }
   const steerQueueItem = async (agentId: string, item: QueuedAgentInput) => {
+    notifyDirectInput(agentId)
     await runQueueRpc(agentId, 'Failed to steer queued input', workerAgentInput.steerQueuedAgentInput, { inputId: item.id })
   }
   // Preempt interrupts the running turn, or waits for the end of a compaction
   // first; the item itself is dispatched by the ordinary turn-end drain, so the
   // response still shows it queued.
   const preemptQueueItem = async (agentId: string, item: QueuedAgentInput) => {
+    notifyDirectInput(agentId)
     await runQueueRpc(agentId, 'Failed to preempt queued input', workerAgentInput.preemptQueuedAgentInput, { inputId: item.id })
   }
   const setQueuePaused = async (agentId: string, paused: boolean) => {
@@ -195,6 +206,7 @@ export function createAgentInputQueueOperations(deps: {
     const workerId = deps.view.getAgentTab(agentId)?.workerId
     if (!workerId)
       return undefined
+    notifyDirectInput(agentId)
     try {
       const { snapshot } = await workerAgentInput.advanceAgentInputQueue(workerId, { agentId })
       return deps.view.getAgentTab(agentId)?.workerId === workerId && applyRecoverySnapshot(deps.store, agentId, snapshot)
@@ -233,6 +245,7 @@ export function createAgentInputQueueOperations(deps: {
       : await enqueueRetry.attemptFor(payload)
     if (attempt === undefined)
       return undefined
+    notifyDirectInput(initialAgentID)
     const { inputId } = attempt
     const queued = { agentId: initialAgentID, inputId }
     if (attempt.state === 'accepted')

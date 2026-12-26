@@ -183,7 +183,7 @@ import { useAgentOperations } from './useAgentOperations'
 import { useAgentSettled } from './useAgentSettled'
 import { useClosedTabReopen } from './useClosedTabReopen'
 import { useCrossWorkspaceMove } from './useCrossWorkspaceMove'
-import { useDelegatedFailOpen, useDelegatedFailOpenAlerts } from './useDelegatedFailOpen'
+import { useDelegatedFailOpen } from './useDelegatedFailOpen'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
 import { useFocusInvariant } from './useFocusInvariant'
 import { useLauncher } from './useLauncher'
@@ -725,7 +725,10 @@ export const AppShell: Component = () => {
 
   // Late-bound ref: set once useTabOperations is initialized (after useWorkspaceConnection).
   let isAgentClosing: (agentId: string) => boolean = () => false
-  const canNotifyOnCompletion = (agentId: string) => canNotifyOnTabCompletion(getLayoutBridge()?.speculativeState(), agentId)
+  const canNotifyOnCompletion = (agentId: string) => {
+    const bridge = getLayoutBridge()
+    return canNotifyOnTabCompletion(bridge?.speculativeState(), agentId, bridge?.confirmedState())
+  }
   const agentSettled = useAgentSettled({
     preferences: {
       turnEndSound: () => preferences.turnEndSound(),
@@ -1410,6 +1413,14 @@ export const AppShell: Component = () => {
   const isWorkerAvailableForLaunch = (workerId: string) =>
     workerOnlineState(workerSection.workers(), workerId) === true && workerOnline.isOnline(workerId)
 
+  const takeOverIfDelegated = (tab: Tab) => {
+    if (!isWorkspaceMutatableById(tab.workspaceId))
+      return
+    if (effectiveTabAttentionMode(tab) !== TabAttentionMode.DELEGATED)
+      return
+    promoteTabToNormalWithAck(tab, tabAttentionAck, tabMetadata)
+  }
+
   const agentOps = useAgentOperations({
     creation,
     agentSessionStore,
@@ -1431,19 +1442,12 @@ export const AppShell: Component = () => {
     focusEditor,
     forceScrollToBottom: () => forceScrollToBottomRef()?.(),
     releaseAgentComposerActionState: agentComposerActionStates.releaseAgent,
+    onDirectInput: takeOverIfDelegated,
   })
 
   // Late-bound so Ctrl+D on an exited terminal routes through tabOps.handleTabClose
   // (preserving worktree confirmation, focus migration, undo toast, and offline handling).
   let closeExitedTerminalTab: ((tab: TerminalTab) => Promise<boolean>) | undefined
-
-  const takeOverIfDelegated = (tab: Tab) => {
-    if (!isWorkspaceMutatableById(tab.workspaceId))
-      return
-    if (effectiveTabAttentionMode(tab) !== TabAttentionMode.DELEGATED)
-      return
-    promoteTabToNormalWithAck(tab, tabAttentionAck, tabMetadata)
-  }
 
   // Terminal operations hook
   const termOps = useTerminalOperations({
@@ -1601,11 +1605,7 @@ export const AppShell: Component = () => {
     && layoutState()?.userId === hubUserId(),
   )
 
-  useDelegatedFailOpenAlerts({
-    renderedTabs: () => projection()?.renderedTabs ?? [],
-    failOpenTabIds: delegatedFailOpen.failOpenTabIds,
-    graceWaitingTabIds: delegatedFailOpen.graceWaitingTabIds,
-    isWorkerOnline: isWorkerOnlineForPolicy,
+  delegatedFailOpen.useAlerts({
     isLayoutBootstrapped: isBootstrapped,
     isWorkerBootstrapped: workerStreamStatus.hasBootstrapped,
     onFailOpenActivated: agentSettled.playAlertSound,

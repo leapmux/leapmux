@@ -15,7 +15,7 @@ import { approvePlanDecision, permissionDecision } from '~/components/chat/contr
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useAgentOperations } from '~/components/shell/useAgentOperations'
 import { ControlDecisionSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlGroupResponseSchema, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
@@ -143,7 +143,11 @@ function addAgent(
  * always delivers ws-1's tree, so a DIFFERENT id produces the
  * never-bootstrapped wedge (no projected tree for the active workspace).
  */
-function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = () => 'w-1') {
+function setup(
+  storeWorkspaceId: string = 'ws-1',
+  getWorkerId: () => string = () => 'w-1',
+  onDirectInput?: Parameters<typeof useAgentOperations>[0]['onDirectInput'],
+) {
   const agentSessionStore = createAgentSessionStore()
   const controlStore = createControlStore()
   const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
@@ -187,6 +191,7 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
     openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: vi.fn(),
     releaseAgentComposerActionState,
+    onDirectInput,
   })
 
   return {
@@ -2290,6 +2295,80 @@ describe('useAgentOperations', () => {
           await flush()
           expect(ops.providerStore.providers('w-1')).toBeUndefined()
           expect(mockShowWarnToast).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+  })
+
+  describe('onDirectInput direct-input auto-promotion hook', () => {
+    it('invokes onDirectInput with the explicit target AgentTab for control answers, startup prompts, auto-review denial approvals, and turn retries', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const onDirectInput = vi.fn()
+          const { ops, add } = setup('ws-1', () => 'w-1', onDirectInput)
+          add({ id: 'agent-target', workerId: 'w-1' })
+          // Make a different tab active so tests prove explicit agentId targeting instead of active-tab lookup.
+          add({ id: 'agent-focused', workerId: 'w-1' })
+
+          mockApproveAutoReviewDenial.mockResolvedValue({})
+          mockRespondAgentStartupPrompt.mockResolvedValue({})
+          mockRetryAgentTurn.mockResolvedValue({})
+          mockInterruptAgent.mockResolvedValue({})
+          vi.mocked(workerAgent.answerControlGroup).mockResolvedValue(create(AnswerControlGroupResponseSchema, { state: ControlResponseState.COMPLETED }))
+
+          await ops.handleControlAnswer(
+            testControlRequest({ agentId: 'agent-target', requestId: 'req-1' }),
+            { kind: 'decision', decision: permissionDecision('allow') },
+          )
+          expect(onDirectInput).toHaveBeenCalledTimes(1)
+          expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('agent-target')
+
+          // Empty group is a no-op and must not invoke onDirectInput.
+          expect(await ops.handleControlAnswerGroup([])).toBe(false)
+          expect(onDirectInput).toHaveBeenCalledTimes(1)
+
+          // Single-entry group delegates to handleControlAnswer once (no double notification).
+          await ops.handleControlAnswerGroup([
+            {
+              request: testControlRequest({ agentId: 'agent-target', requestId: 'req-2' }),
+              decision: permissionDecision('allow'),
+            },
+          ])
+          expect(onDirectInput).toHaveBeenCalledTimes(2)
+          expect(onDirectInput.mock.calls[1]?.[0]?.id).toBe('agent-target')
+
+          // Multi-entry group notifies once for the group's agentId.
+          await ops.handleControlAnswerGroup([
+            {
+              request: testControlRequest({ agentId: 'agent-target', requestId: 'req-3' }),
+              decision: create(ControlDecisionSchema),
+            },
+            {
+              request: testControlRequest({ agentId: 'agent-target', requestId: 'req-4' }),
+              decision: create(ControlDecisionSchema),
+            },
+          ])
+          expect(onDirectInput).toHaveBeenCalledTimes(3)
+          expect(onDirectInput.mock.calls[2]?.[0]?.id).toBe('agent-target')
+
+          await ops.handleApproveAutoReviewDenial('agent-target', 'msg-1', 'rev-1')
+          expect(onDirectInput).toHaveBeenCalledTimes(4)
+          expect(onDirectInput.mock.calls[3]?.[0]?.id).toBe('agent-target')
+
+          await ops.handleRespondAgentStartupPrompt('agent-target', 'prompt-1', true)
+          expect(onDirectInput).toHaveBeenCalledTimes(5)
+          expect(onDirectInput.mock.calls[4]?.[0]?.id).toBe('agent-target')
+
+          await ops.handleRetryTurn('agent-target', 'turn-1', 'fast-model')
+          expect(onDirectInput).toHaveBeenCalledTimes(6)
+          expect(onDirectInput.mock.calls[5]?.[0]?.id).toBe('agent-target')
+
+          // Non-direct-input actions do not fire onDirectInput.
+          await ops.handleInterrupt('agent-target')
+          expect(onDirectInput).toHaveBeenCalledTimes(6)
         }
         finally {
           dispose()

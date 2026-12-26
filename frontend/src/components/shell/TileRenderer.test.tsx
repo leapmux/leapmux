@@ -3270,45 +3270,6 @@ describe('StartupPromptDialog', () => {
     })
   })
 
-  it('invokes onDirectInput with the agent tab when responding to StartupPromptDialog', async () => {
-    const s = createSetup()
-    const tileId = s.layoutStore.focusedTileId()!
-    const handleRespond = vi.fn(async () => {})
-    const onDirectInput = vi.fn()
-    s.addAgent('zcode-1', tileId, 'ZCode', 'worker-1')
-    s.metadata.patch('zcode-1', {
-      agentStatus: AgentStatus.STARTING,
-      startupMessage: 'Waiting for macOS Keychain confirmation…',
-      startupPrompt: makeStartupPrompt('prompt-direct-1'),
-    })
-
-    renderRenderer(s, tileId, {
-      handleRespondAgentStartupPrompt: handleRespond,
-      onDirectInput,
-    })
-
-    await screen.findByTestId('agent-startup-prompt-dialog')
-    fireEvent.click(screen.getByTestId('agent-startup-prompt-proceed'))
-    await waitFor(() => {
-      expect(handleRespond).toHaveBeenCalledWith('zcode-1', 'prompt-direct-1', true)
-    })
-    expect(onDirectInput).toHaveBeenCalledTimes(1)
-    expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('zcode-1')
-
-    s.metadata.patch('zcode-1', {
-      startupPrompt: makeStartupPrompt('prompt-direct-2'),
-    })
-    await waitFor(() => {
-      expect(screen.getByTestId('agent-startup-prompt-cancel')).not.toBeDisabled()
-    })
-    fireEvent.click(screen.getByTestId('agent-startup-prompt-cancel'))
-    await waitFor(() => {
-      expect(handleRespond).toHaveBeenCalledWith('zcode-1', 'prompt-direct-2', false)
-    })
-    expect(onDirectInput).toHaveBeenCalledTimes(2)
-    expect(onDirectInput.mock.calls[1]?.[0]?.id).toBe('zcode-1')
-  })
-
   it('keeps the dialog mounted across unrelated tab metadata updates', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
@@ -3905,10 +3866,11 @@ describe('timeline, read position, and focus handlers (U12)', () => {
     expect(order).toEqual(['noteReaderInput', 'handler'])
   })
 
-  it('invokes onDirectInput from composer send, control answer, and auto-review denial approval', () => {
+  it('forwards onDirectInput to queueOps for advanceFocusedInputQueue without calling it from withReaderInput on agentOps stubs', async () => {
     const onDirectInput = vi.fn()
     const handleControlAnswer = vi.fn()
     const handleApproveAutoReviewDenial = vi.fn(async () => {})
+    advanceAgentInputQueue.mockResolvedValueOnce({ snapshot: undefined })
 
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
@@ -3917,25 +3879,33 @@ describe('timeline, read position, and focus handlers (U12)', () => {
     s.layoutStore.setFocusedTile(tileId, s.workspaceId)
     s.selection.setActiveById(TabType.AGENT, 'a1')
 
+    const agentInputQueueStore = createAgentInputQueueStore()
+    agentInputQueueStore.apply('a1', create(AgentInputQueueSnapshotSchema, {
+      revision: 1n,
+      pauseReason: AgentInputQueuePauseReason.MANUAL,
+    }))
+    let renderer!: ReturnType<typeof createTileRenderer>
     renderRenderer(s, tileId, {
       withComposer: true,
+      agentInputQueueStore,
       onDirectInput,
       handleControlAnswer,
       handleApproveAutoReviewDenial,
+      onRenderer: (r) => { renderer = r },
     })
 
-    void editorPanelState.props!.onSendMessage('hello', undefined, '')
-    expect(onDirectInput).toHaveBeenCalledTimes(1)
-    expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('a1')
-
+    // agentOps owns direct-input promotion for control answers and denial approvals, not TileRenderer.
     void editorPanelState.props!.onControlAnswer?.(testControlRequest({
       requestId: 'req-1',
       agentId: 'a1',
     }), { kind: 'record' })
-    expect(onDirectInput).toHaveBeenCalledTimes(2)
-
     void chatViewState.props!.agentLifecycle?.onApproveAutoReviewDenial?.('msg-1', 'rev-1')
-    expect(onDirectInput).toHaveBeenCalledTimes(3)
+    expect(onDirectInput).not.toHaveBeenCalled()
+
+    // TileRenderer forwards onDirectInput into queueOps, so advanceFocusedInputQueue triggers it.
+    await renderer.advanceFocusedInputQueue()
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
+    expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('a1')
   })
 
   it('does not call noteReaderInput for unwrapped handlers (onDeleteQueueItem, onInterrupt)', () => {

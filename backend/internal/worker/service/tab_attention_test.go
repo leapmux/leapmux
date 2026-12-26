@@ -731,13 +731,13 @@ func TestControlClear_PreservesHigherSeverityAndRemainingRequests(t *testing.T) 
 		assert.Equal(t, uint64(0), items[0].GetAckSeq(), "clearing a control request must never ack an unacked ERROR row")
 	})
 
-	t.Run("ackInputTabAttentionIfClear is a quiet no-op with no tab_attention row", func(t *testing.T) {
+	t.Run("reconcileInputTabAttention is a quiet no-op with no tab_attention row", func(t *testing.T) {
 		t.Parallel()
 		const agentID = "agent-no-row"
 		svc, _, _ := setupTestService(t)
 		seedAgent(t, svc, agentID)
 
-		svc.ackInputTabAttentionIfClear(t.Context(), agentID)
+		svc.reconcileInputTabAttention(t.Context(), agentID, false)
 
 		items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
 		require.NoError(t, err)
@@ -752,11 +752,41 @@ func TestControlRequest_CancelBeforeRecordLeavesNoStaleInput(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	seedAgent(t, svc, agentID)
 
-	// Simulate onControlRequested firing after the request was already canceled:
-	// zero pending control requests remain, so recordInputTabAttentionIfPending writes nothing.
-	svc.recordInputTabAttentionIfPending(t.Context(), agentID)
+	// Simulate onControlsChanged(..., true) firing after the request was already canceled:
+	// zero pending control requests remain, so reconcileInputTabAttention writes nothing.
+	svc.reconcileInputTabAttention(t.Context(), agentID, true)
 
 	items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
 	require.NoError(t, err)
-	assert.Empty(t, items, "recordInputTabAttentionIfPending must not create a stale INPUT row when no requests are pending")
+	assert.Empty(t, items, "reconcileInputTabAttention must not create a stale INPUT row when no requests are pending")
+}
+
+func TestControlPublication_NotifiesControlsChangedOnceWithRequestedFlag(t *testing.T) {
+	t.Parallel()
+
+	const agentID = "agent-single-controls-callback"
+	svc, _, _ := setupTestService(t)
+	seedAgent(t, svc, agentID)
+
+	var events []bool
+	prev := svc.Output.onControlsChanged
+	svc.Output.onControlsChanged = func(id string, requested bool) {
+		if id == agentID {
+			events = append(events, requested)
+		}
+		if prev != nil {
+			prev(id, requested)
+		}
+	}
+
+	sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, err)
+	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "req-1", Payload: []byte(`{"ask":1}`)}))
+	sink.CancelControlRequest("req-1")
+
+	assert.Equal(t, []bool{true, false}, events)
+	items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, items[0].GetAttentionSeq(), items[0].GetAckSeq())
 }
