@@ -5,6 +5,7 @@ import { extractChatRow } from '~/components/chat/rowExtraction'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerRow, providerToolCall } from '~/test-support/toolCallFixture'
 import { classifyAntigravityMessage } from '../classification'
+import { antigravityPlannerContent, antigravityPlannerThinking } from './toolCommon'
 import '~/components/chat/providers'
 
 const PROVIDER = AgentProvider.ANTIGRAVITY_CLI
@@ -23,6 +24,102 @@ describe('antigravityExtractRow', () => {
       kind: 'row',
       completion: null,
       row: { kind: 'assistant-text', text: '    example code' },
+    })
+  })
+
+  it('preprocesses inline plugin cards, links, and goal markers in planner responses', () => {
+    const koreanInput = [
+      'Google Drive 플러그인을 추가하세요. <plugin-card catalog-id="antigravity-plugins-official/plugin/gdrive"></plugin-card>',
+      'Chrome DevTools 플러그인도 사용할 수 있습니다. <plugin-card catalog-id="antigravity-plugins-official/plugin/chrome-devtools-plugin"></plugin-card>',
+      '참고: [row.ts](cci:7://file:///repo/row.ts:10:0-12:0) 및 [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312).',
+      '',
+      '<!-- GOAL_COMPLETE -->',
+    ].join('\n')
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: { modifiedResponse: koreanInput },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: {
+        kind: 'assistant-text',
+        text: [
+          'Google Drive 플러그인을 추가하세요. **Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`.',
+          'Chrome DevTools 플러그인도 사용할 수 있습니다. **Plugin:** `antigravity-plugins-official/plugin/chrome-devtools-plugin` — install via Antigravity `/plugin`.',
+          '참고: [row.ts](file:///repo/row.ts:10:0-12:0) 및 Researcher (51d620af).',
+        ].join('\n'),
+      },
+    })
+  })
+
+  it.each(['<!-- GOAL_COMPLETE -->', '  <!-- GOAL_CANCELLED -->  '])('hides a goal-marker-only planner step %j', (modifiedResponse) => {
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: { modifiedResponse },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: { kind: 'hidden' },
+    })
+  })
+
+  it('hides a planner step when modifiedResponse holds only a goal marker even if response is non-empty', () => {
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        modifiedResponse: '<!-- GOAL_COMPLETE -->',
+        response: 'raw fallback',
+      },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: { kind: 'hidden' },
+    })
+  })
+
+  it('memoizes antigravityPlannerContent by parent object reference and extracts thinking independently', () => {
+    const parent = {
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        modifiedResponse: '<plugin-card catalog-id="gdrive" />',
+        thinking: 'Check credentials first.',
+      },
+    }
+    const first = antigravityPlannerContent(parent)
+    const second = antigravityPlannerContent(parent)
+    expect(second).toBe(first)
+    expect(first.text).toBe('**Plugin:** `gdrive` — sign in via Antigravity `/plugin`.')
+    expect(antigravityPlannerThinking(parent)).toBe('Check credentials first.')
+    expect(antigravityPlannerThinking({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: { thinking: ' \uFEFF\n ' },
+    })).toBe('')
+    expect(antigravityPlannerThinking(undefined)).toBe('')
+  })
+
+  it('preprocesses planner thinking and hides goal-marker-only thinking rows', () => {
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        thinking: 'Check [row.ts](cci:7://file:///repo/row.ts:0:0-0:0) and [Peer](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312).\n\n<!-- GOAL_COMPLETE -->',
+      },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: {
+        kind: 'assistant-thinking',
+        text: 'Check [row.ts](file:///repo/row.ts) and Peer (51d620af).',
+      },
+    })
+    expect(extraction({
+      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+      plannerResponse: {
+        thinking: '<!-- GOAL_COMPLETE -->',
+      },
+    })).toEqual({
+      kind: 'row',
+      completion: null,
+      row: { kind: 'hidden' },
     })
   })
 

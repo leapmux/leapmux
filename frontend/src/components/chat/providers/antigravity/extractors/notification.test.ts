@@ -255,6 +255,26 @@ describe('antigravityNotificationEntry', () => {
       systemMessage: {
         agentMessage: {
           sender: 'researcher',
+          content: 'Found [row.ts](cci:7://file:///repo/row.ts:0:0-0:0) via [Peer](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312).\n\n<!-- GOAL_COMPLETE -->',
+        },
+      },
+    })).toEqual([
+      { kind: 'subagent-report', label: 'researcher', text: 'Found [row.ts](file:///repo/row.ts) via Peer (51d620af).' },
+    ])
+    expect(antigravityNotificationEntry({
+      type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+      systemMessage: {
+        agentMessage: {
+          sender: 'researcher',
+          content: '  <!-- GOAL_COMPLETE -->  ',
+        },
+      },
+    })).toEqual([])
+    expect(antigravityNotificationEntry({
+      type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+      systemMessage: {
+        agentMessage: {
+          sender: 'researcher',
           content: 'Found the root cause.',
         },
       },

@@ -213,6 +213,7 @@ export function createTaskCacheFixtures() {
       ].map(file => `model-catalog-cache/sources/${file}`),
       'generate-model-catalog': ['backend/internal/worker/modelcatalog/generated/model_catalog.json.gz'],
       'generate-tips': ['frontend/src/generated/tips/tips.ts'],
+      'generate-lucide-catalog': ['frontend/src/generated/lucide-catalog/index.ts'],
       'generate-frontend-icons': [
         'frontend/public/icons/leapmux-icon.ico',
         'frontend/public/icons/leapmux-icon.svg',
@@ -347,6 +348,7 @@ for (const path of outputs[task] ?? []) {
       'site/package.json',
       'site/bun.lock',
       'frontend/scripts/generate-icons.mjs',
+      'scripts/generate-lucide-catalog.mjs',
       'icons/leapmux-icon.svg',
       SQUARE_ICON,
       'backend/main.go',

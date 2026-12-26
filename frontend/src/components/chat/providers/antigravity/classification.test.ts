@@ -120,6 +120,31 @@ describe('classifyAntigravityMessage', () => {
       status: 'CORTEX_STEP_STATUS_DONE',
     }))).toEqual({ kind: 'tool_result' })
   })
+
+  it('classifies goal-marker-only planner steps as hidden or assistant_thinking', () => {
+    expect(classifyAntigravityMessage(input({
+      type: ANTIGRAVITY_STEP_TYPE.PlannerResponse,
+      plannerResponse: { modifiedResponse: '  <!-- GOAL_COMPLETE -->  ' },
+    }))).toEqual({ kind: 'hidden' })
+    expect(classifyAntigravityMessage(input({
+      type: ANTIGRAVITY_STEP_TYPE.PlannerResponse,
+      plannerResponse: { modifiedResponse: '<!-- GOAL_CANCELLED -->' },
+    }))).toEqual({ kind: 'hidden' })
+    expect(classifyAntigravityMessage(input({
+      type: ANTIGRAVITY_STEP_TYPE.PlannerResponse,
+      plannerResponse: {
+        modifiedResponse: '  <!-- GOAL_COMPLETE -->  ',
+        thinking: 'Checked tests.',
+      },
+    }))).toEqual({ kind: 'assistant_thinking' })
+    expect(classifyAntigravityMessage(input({
+      type: ANTIGRAVITY_STEP_TYPE.PlannerResponse,
+      plannerResponse: {
+        modifiedResponse: '<!-- GOAL_COMPLETE -->',
+        response: 'raw fallback',
+      },
+    }))).toEqual({ kind: 'hidden' })
+  })
 })
 
 describe('antigravityExtractRow', () => {

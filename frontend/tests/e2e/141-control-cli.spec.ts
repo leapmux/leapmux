@@ -59,6 +59,29 @@ test.describe('control CLI live broadcast', () => {
     await expectAgentTabCount(page, 1)
   })
 
+  test('reports unsupported stored secrets for agents without a secret store', async ({ authenticatedWorkspace, leapmuxServer }) => {
+    const { agentId } = authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+
+    await expect(runCLI(cli, [
+      'agent',
+      'secrets',
+      'list',
+      agentId,
+    ])).rejects.toMatchObject({
+      message: expect.stringContaining('stores no secrets'),
+    })
+    await expect(runCLI(cli, [
+      'agent',
+      'secrets',
+      'remove',
+      agentId,
+      'PROBE_API_KEY',
+    ])).rejects.toMatchObject({
+      message: expect.stringContaining('stores no secrets'),
+    })
+  })
+
   test('restores a saved grid without moving its split to another cell', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const { workspaceId, agentId } = authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)

@@ -935,6 +935,127 @@
       "reply": null
     },
     {
+      "name": "antigravity: plugin-card marketplace, short sign-in, self-closing, and malformed id",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "Install <plugin-card catalog-id=\"antigravity-plugins-official/plugin/gdrive\"></plugin-card> or sign in <plugin-card catalog-id=\"gdrive\" /> (keep <plugin-card catalog-id=\"bad$id\" />)."
+        }
+      },
+      "reply": "Install **Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`. or sign in **Plugin:** `gdrive` — sign in via Antigravity `/plugin`. (keep <plugin-card catalog-id=\"bad$id\" />)."
+    },
+    {
+      "name": "antigravity: credential-card env, http_secret, and plugin-id",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "<credential-card kind=\"env\" label=\"GitHub\" env-var=\"GITHUB_TOKEN\" />\n<credential-card kind=\"http_secret\" label=\"Linear\" header-name=\"Authorization\" header-prefix=\"Bearer\" allowed-hosts=\"api.linear.app\" reason=\"Fetch issues.\" />\n<credential-card plugin-id=\"gdrive\" label=\"Drive\" />"
+        }
+      },
+      "reply": "**Credential:** GitHub (`GITHUB_TOKEN`) — add this environment secret via Antigravity `/credentials`.\n**Credential:** Linear (header `Authorization` with prefix `Bearer`, hosts `api.linear.app`) — add this HTTP secret via Antigravity `/credentials`. Reason: Fetch issues.\n**Credential:** Drive for plugin `gdrive` — configure via Antigravity `/plugin`."
+    },
+    {
+      "name": "antigravity: automation-card valid sidecar-id and invalid traversal path",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "<automation-card sidecar-id=\"team/nightly-sync\" /> and <automation-card sidecar-id=\"../escape\" />"
+        }
+      },
+      "reply": "**Automation:** `team/nightly-sync` — manage in the Antigravity Automations dashboard. and <automation-card sidecar-id=\"../escape\" />"
+    },
+    {
+      "name": "antigravity: agent-embed file html link",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "<agent-embed src=\"file:///tmp/my report (1).html\"></agent-embed>"
+        }
+      },
+      "reply": "Embedded view ([my report (1).html](file:///tmp/my%20report%20%281%29.html))"
+    },
+    {
+      "name": "antigravity: goal markers stripped from prose with collapsed blank lines",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "First paragraph.\n\n<!-- GOAL_CANCELLED -->\n\nSecond paragraph.\n\n<!-- GOAL_COMPLETE -->"
+        }
+      },
+      "reply": "First paragraph.\n\nSecond paragraph."
+    },
+    {
+      "name": "antigravity: goal-marker-only GOAL_COMPLETE step is no reply",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "<!-- GOAL_COMPLETE -->"
+        }
+      },
+      "reply": null
+    },
+    {
+      "name": "antigravity: goal-marker-only GOAL_CANCELLED step is no reply",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "  <!-- GOAL_CANCELLED -->  "
+        }
+      },
+      "reply": null
+    },
+    {
+      "name": "antigravity: goal-marker-only modifiedResponse does not fall back to response",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "<!-- GOAL_COMPLETE -->",
+          "response": "raw fallback"
+        }
+      },
+      "reply": null
+    },
+    {
+      "name": "antigravity: cci and conversation links rewritten",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "See [row.ts](cci:7://file:///a/row.ts:24:0-29:0), [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312), [Session 51d620af](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312), and <conversation://9f2c1b0e-4411-4abc-8000-111111111111>."
+        }
+      },
+      "reply": "See [row.ts](file:///a/row.ts:24:0-29:0), Researcher (51d620af), Session 51d620af, and conversation 9f2c1b0e."
+    },
+    {
+      "name": "antigravity: fenced code blocks and inline code spans stay literal",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "plannerResponse": {
+          "modifiedResponse": "Inline `<plugin-card catalog-id=\"a/b/c\"></plugin-card>` stays literal.\n\n```html\n<credential-card kind=\"env\" env-var=\"K\" />\n[a](cci:7://file:///a.ts)\n<!-- GOAL_COMPLETE -->\n```"
+        }
+      },
+      "reply": "Inline `<plugin-card catalog-id=\"a/b/c\"></plugin-card>` stays literal.\n\n```html\n<credential-card kind=\"env\" env-var=\"K\" />\n[a](cci:7://file:///a.ts)\n<!-- GOAL_COMPLETE -->\n```"
+    },
+    {
       "name": "grok: an assembled text row",
       "provider": "AGENT_PROVIDER_GROK_BUILD",
       "content": {

@@ -1,7 +1,9 @@
 import type { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_STEP_TYPE, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
 import { isObject, pickNumber, pickObject, pickString } from '~/lib/jsonPick'
+import { memoizeByObject } from '~/lib/memoizeByObject'
 import { retainedRowIsFinal } from '../../registry'
+import { preprocessAntigravityPlannerMarkdown } from './plannerMarkdown'
 
 export interface AntigravityStep {
   type: string
@@ -29,21 +31,50 @@ export function antigravityStepHeader(raw: Record<string, unknown> | undefined):
 // Match the Worker's Unicode whitespace and byte order mark handling.
 const blankPlannerText = /^[\p{White_Space}\uFEFF]*$/u
 
-export function antigravityPlannerContent(raw: Record<string, unknown> | undefined): { text: string, thinking: string } {
+export function isBlankPlannerText(text: string): boolean {
+  return blankPlannerText.test(text)
+}
+
+const memoizedAntigravityPlannerThinking = memoizeByObject((raw: Record<string, unknown>) => {
+  const rawThinking = pickString(pickObject(raw, 'plannerResponse'), 'thinking')
+  if (isBlankPlannerText(rawThinking))
+    return ''
+  const processed = preprocessAntigravityPlannerMarkdown(rawThinking)
+  return isBlankPlannerText(processed)
+    ? ''
+    : processed
+})
+
+export function antigravityPlannerThinking(raw: Record<string, unknown> | undefined): string {
+  return raw
+    ? memoizedAntigravityPlannerThinking(raw)
+    : ''
+}
+
+const memoizedAntigravityPlannerContent = memoizeByObject((raw: Record<string, unknown>) => {
   const planner = pickObject(raw, 'plannerResponse')
   const modified = pickString(planner, 'modifiedResponse')
   const response = pickString(planner, 'response')
-  const thinking = pickString(planner, 'thinking')
+  const rawText = !isBlankPlannerText(modified)
+    ? modified
+    : !isBlankPlannerText(response)
+        ? response
+        : ''
+  const processed = rawText
+    ? preprocessAntigravityPlannerMarkdown(rawText)
+    : ''
   return {
-    text: !blankPlannerText.test(modified)
-      ? modified
-      : !blankPlannerText.test(response)
-          ? response
-          : '',
-    thinking: !blankPlannerText.test(thinking)
-      ? thinking
+    text: !isBlankPlannerText(processed)
+      ? processed
       : '',
+    thinking: antigravityPlannerThinking(raw),
   }
+})
+
+export function antigravityPlannerContent(raw: Record<string, unknown> | undefined): { text: string, thinking: string } {
+  return raw
+    ? memoizedAntigravityPlannerContent(raw)
+    : { text: '', thinking: '' }
 }
 
 export function antigravityStepDisposition(type: string): 'planner' | 'user' | 'system' | 'notification' | 'tool' {
