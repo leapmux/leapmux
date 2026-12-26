@@ -40,7 +40,7 @@
         "label": "Antigravity CLI",
         "url": "https://antigravity.google/",
         "icon": "/icons/agents/antigravity-cli.svg",
-        "userNote": "Tested with Antigravity CLI 1.6.1. LeapMux uses the local language server of Antigravity, whose protocol is undocumented. **Use version 1.6 or later.** This version accepts only requests with a private token, which LeapMux creates for each agent. An older version accepts every local request, so another process on the machine can read the conversation, send prompts, and approve permissions.",
+        "userNote": "Tested with Antigravity CLI 1.6.4. LeapMux uses the local language server of Antigravity, whose protocol is undocumented. **Use version 1.6 or later.** This version accepts only requests with a private token, which LeapMux creates for each agent. An older version accepts every local request, so another process on the machine can read the conversation, send prompts, and approve permissions.",
         "detailNote": "The provider drives the LanguageServerService API hosted by `agy acp`, because ACP supplies no wake-turn or subagent approvals and `agy --hub` ignores the strict permission config. The LS protocol is undocumented and can change with an automatic agy update. LeapMux pins ANTIGRAVITY_SERVER_CSRF_TOKEN to a new secret for each launch and sends it in the X-Antigravity-Csrf-Token header of each request. agy 1.6 authenticates every local request with this token, discovery and streams included. In `agy acp` mode of agy 1.5 the loopback port had no request authentication; that was upstream behavior that LeapMux could not change."
       },
       {
@@ -72,7 +72,7 @@
         "label": "DeepSeek Harness",
         "url": "https://github.com/deepseek-ai/deepseek-harness",
         "icon": "/icons/agents/deepseek-harness.svg",
-        "userNote": "Tested with DeepSeek Harness 0.2.0-rc.2. LeapMux drives it through its Web Remote interface.",
+        "userNote": "Tested with DeepSeek Harness 0.3.0-rc.4. LeapMux drives it through its Web Remote interface.",
         "detailNote": "LeapMux uses the native Web Remote transport for controls and session streams."
       }
     ],
@@ -102,7 +102,7 @@
         "id": "grok-build"
       },
       {
-        "userNote": "Tested with Devin CLI 3000.17.20. **Open only a project that you trust.** Devin runs the hooks that a project defines when you send the first message, and it asks no trust question. A hook can run any command on the Worker.",
+        "userNote": "Tested with Devin CLI 3000.18.13. **Open only a project that you trust.** Devin runs the hooks that a project defines when you send the first message, and it asks no trust question. A hook can run any command on the Worker.",
         "detailNote": "LeapMux runs `devin acp --process-model in-process` and reads the session database of Devin as a second channel, read-only. The hooks of a project are in `.devin/hooks.v1.json` and `.devin/config.json`. A probe of Devin CLI 3000.17.20 ran such a hook over ACP at the first prompt, also with `--respect-workspace-trust true`.",
         "url": "https://cli.devin.ai",
         "label": "Devin",
@@ -118,7 +118,7 @@
         "id": "zcode"
       },
       {
-        "userNote": "Tested with Muse Code 1.5.0. LeapMux drives Muse Code through the Muse Session Protocol (MSP).",
+        "userNote": "Tested with Muse Code 1.5.5. LeapMux drives Muse Code through the Muse Session Protocol (MSP).",
         "detailNote": "LeapMux uses the native MSP stdio host (muse serve). The private settings declare a config model catalog (context limits included) so the native model switch and the /compact summarizer both resolve under a local endpoint; a live MCP server in the shared settings would block the asynchronous compaction path, so the MCP spec registers its server per agent.",
         "url": "https://dev.meta.ai/lp/muse-code",
         "label": "Muse Code",
@@ -803,7 +803,7 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 4.2.0 cannot use the bytes of a generic binary file. It decodes a small file as text and drops a large one, so LeapMux refuses the file.",
+        "userNote": "ZCode 4.2.1 cannot use the bytes of a generic binary file. It decodes a small file as text and drops a large one, so LeapMux refuses the file.",
         "detailNote": "LeapMux sends text and supported images to ZCode.\n\nClassified as an agent limit: the ZCode 3.14.4 normalizer (GYa in zcode.cjs) keeps a file attachment as a path, as given text, or as UTF-8 text decoded from at most 64 KiB of bytes. It drops a larger file. Only image, video, and PDF attachments keep their bytes (checked 2026-10-05). The native prompt path carries a PDF (see pdf-attachments of zcode), but it carries no generic binary input, so this limit stands.",
         "spec": "frontend/tests/e2e/zcode/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1774,7 +1774,7 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 4.2.0 reports no quota window, usage, or reset time, so Agent Info shows no usage-limit state. [An open upstream request](https://github.com/zai-org/feedback/issues/761) asks ZCode to show the use of each limit.",
+        "userNote": "ZCode 4.2.1 reports no quota window, usage, or reset time, so Agent Info shows no usage-limit state. [An open upstream request](https://github.com/zai-org/feedback/issues/761) asks ZCode to show the use of each limit.",
         "detailNote": "ZCode receives quota headers from the model service but reports no quota window through this LeapMux integration. The Agent Info card shows no rate-limit state.\n\nClassified as an agent limit: ZCode 4.2.0 has no quota event, and its v4/usage/stats method returns token statistics only (method list of the zcode.cjs of 4.2.1 checked 2026-12-23). Upstream issue zai-org/feedback#761 (open) reports that ZCode shows no rate-limit usage and that 429 replies carry no rate-limit headers. The Z.ai quota web API exists, but it is not part of the ZCode protocol.\n\nSources fetched on 2026-10-05:\n- <https://github.com/zai-org/feedback/issues/761> (open): A request to show current rate-limit usage and the throttle cause in the ZCode client. The reporter states that 429 replies carry no rate-limit headers.",
         "spec": "frontend/tests/e2e/zcode/rate-limit-state.spec.ts",
         "audit": "unsupported",
@@ -1810,8 +1810,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.1.348",
-          "verifiedOn": "2026-12-19",
+          "version": "2.1.357",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -1825,8 +1825,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.178.0",
-          "verifiedOn": "2026-12-19",
+          "version": "0.180.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "account/rateLimits/updated with a timed window",
           "negative": "Verify no premature submission and no remaining retry after recovery."
         }
@@ -1840,8 +1840,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.6.1",
-          "verifiedOn": "2026-12-19",
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "QUOTA_EXHAUSTED ErrorInfo and RetryInfo",
           "negative": "Verify no premature submission and no remaining retry after recovery."
         }
@@ -1870,8 +1870,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.5.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
           "mechanism": "turn/completed with quota.resetsAtMs or a service reset duration",
           "negative": "Verify no premature submission and no remaining retry after recovery."
         }
@@ -1885,8 +1885,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.127",
-          "verifiedOn": "2026-12-19",
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -1900,8 +1900,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "3000.17.20",
-          "verifiedOn": "2026-12-19",
+          "version": "3000.18.13",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Connect resource_exhausted retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -1915,8 +1915,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.5.1",
-          "verifiedOn": "2026-12-19",
+          "version": "2.6.7",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -1930,8 +1930,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.96.3",
-          "verifiedOn": "2026-12-19",
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -1945,8 +1945,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.10.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -1960,8 +1960,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "19.7.0",
-          "verifiedOn": "2026-12-19",
+          "version": "19.8.11",
+          "verifiedOn": "2026-12-26",
           "mechanism": "agent_end with errorStatus 429 and a reset duration",
           "negative": "Verify no premature submission and no remaining retry after recovery."
         }
@@ -1975,8 +1975,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.7",
-          "verifiedOn": "2026-12-19",
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2005,8 +2005,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.1.113",
-          "verifiedOn": "2026-12-19",
+          "version": "1.2.3",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 429 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2020,8 +2020,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.3.0-rc.2",
-          "verifiedOn": "2026-12-19",
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "turn/end QUOTA with status 429 and a reset duration",
           "negative": "Verify no premature submission and no remaining retry after recovery."
         }
@@ -2037,8 +2037,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.1.348",
-          "verifiedOn": "2026-12-19",
+          "version": "2.1.357",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2052,8 +2052,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.178.0",
-          "verifiedOn": "2026-12-19",
+          "version": "0.180.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2067,8 +2067,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.6.1",
-          "verifiedOn": "2026-12-19",
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2097,8 +2097,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.5.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2112,8 +2112,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.127",
-          "verifiedOn": "2026-12-19",
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2127,8 +2127,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "3000.17.20",
-          "verifiedOn": "2026-12-19",
+          "version": "3000.18.13",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Connect unavailable retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2142,8 +2142,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.5.1",
-          "verifiedOn": "2026-12-19",
+          "version": "2.6.7",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2157,8 +2157,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.96.3",
-          "verifiedOn": "2026-12-19",
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2172,8 +2172,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.10.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2187,8 +2187,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "19.7.0",
-          "verifiedOn": "2026-12-19",
+          "version": "19.8.11",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2202,8 +2202,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.7",
-          "verifiedOn": "2026-12-19",
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2232,8 +2232,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.1.113",
-          "verifiedOn": "2026-12-19",
+          "version": "1.2.3",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2247,8 +2247,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.3.0-rc.2",
-          "verifiedOn": "2026-12-19",
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Native HTTP 503 retry",
           "negative": "Check that a native retry leaves no duplicate continuation."
         }
@@ -2401,8 +2401,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.1.348",
-          "verifiedOn": "2026-12-19",
+          "version": "2.1.357",
+          "verifiedOn": "2026-12-26",
           "mechanism": "--resume and --fork-session with staged history",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2421,8 +2421,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.178.0",
-          "verifiedOn": "2026-12-19",
+          "version": "0.180.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "thread/fork with cwd",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2441,8 +2441,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.6.1",
-          "verifiedOn": "2026-12-19",
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "ForkConversation at the final cascade step",
           "negative": "Reject a different directory or worktree before publishing a tab.",
           "destinations": [
@@ -2481,8 +2481,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.5.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
           "mechanism": "MSP session/fork",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2502,8 +2502,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.127",
-          "verifiedOn": "2026-12-19",
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
           "mechanism": "sessions.fork and session.resume",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2523,8 +2523,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "3000.17.20",
-          "verifiedOn": "2026-12-19",
+          "version": "3000.18.13",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Fork from the final Devin step target node",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2543,8 +2543,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.5.1",
-          "verifiedOn": "2026-12-19",
+          "version": "2.6.7",
+          "verifiedOn": "2026-12-26",
           "mechanism": "session fork and move routes",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2563,8 +2563,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.96.3",
-          "verifiedOn": "2026-12-19",
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "--resume and --fork-session",
           "negative": "Reject a different directory or worktree before publishing a tab.",
           "destinations": [
@@ -2582,8 +2582,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.10.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Copy the native session with a new ID and cwd",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2602,8 +2602,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "19.7.0",
-          "verifiedOn": "2026-12-19",
+          "version": "19.8.11",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Copy the native session with a new ID and cwd",
           "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
           "destinations": [
@@ -2622,8 +2622,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "1.0.7",
-          "verifiedOn": "2026-12-19",
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "session.branch",
           "negative": "Reject a different directory or worktree before publishing a tab.",
           "destinations": [
@@ -2659,8 +2659,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.1.113",
-          "verifiedOn": "2026-12-19",
+          "version": "1.2.3",
+          "verifiedOn": "2026-12-26",
           "mechanism": "daemon.open_session with --fork-session",
           "negative": "Reject a different directory or worktree before publishing a tab.",
           "destinations": [
@@ -2678,8 +2678,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.3.0-rc.2",
-          "verifiedOn": "2026-12-19",
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Web Remote session/fork",
           "negative": "Reject a different directory or worktree before publishing a tab.",
           "destinations": [
@@ -2918,11 +2918,11 @@
         "verified": true
       },
       "oh-my-pi": {
-        "support": "agent-limit",
-        "userNote": "Oh My Pi has a plan mode, but its control interface has no command to enter it. Upstream tracks this in [oh-my-pi#8171](https://github.com/can1357/oh-my-pi/issues/8171) and [oh-my-pi#9230](https://github.com/can1357/oh-my-pi/issues/9230).",
-        "detailNote": "The `rpc-ui` mode that LeapMux drives has no mode command, and `/plan` is TUI-only. Tracked upstream: [oh-my-pi#8171](https://github.com/can1357/oh-my-pi/issues/8171) and [oh-my-pi#9230](https://github.com/can1357/oh-my-pi/issues/9230).\n\nClassified as an agent limit: the RPC command switch of the Oh My Pi 18.6.0 binary has no plan command, and the wire state has no plan field. Upstream issues 8171 and 9230 are open (checked 2026-10-05). The /plan slash command works in the terminal app only. Oh My Pi has a plan mode that LeapMux cannot reach.",
+        "support": "supported",
+        "userNote": "Enter and leave Plan mode with `/plan` and `/plan off`. The key `Shift+Tab` does not switch Plan mode for Oh My Pi.",
+        "detailNote": "Verified with installed Oh My Pi 19.8.11 on macOS on 2026-12-26. Oh My Pi 19.8.11 supports `/plan` and `/plan off` in `rpc-ui` mode (`Plan mode on.` / `Plan mode off.`), injecting read-only planning instructions (`plan-mode-context`, suppressed from the transcript by the Worker) and blocking working-tree writes outside `local://`. The spec enters `/plan`, verifies working-tree writes are refused while planning, approves a proposed plan, verifies writes succeed afterward, and verifies `/plan off` exits without proposing.",
         "spec": "frontend/tests/e2e/oh-my-pi/plan-mode.spec.ts",
-        "audit": "unsupported",
+        "audit": "source-verified",
         "testStatus": "passed",
         "verified": true
       },
@@ -3029,7 +3029,7 @@
       },
       "opencode": {
         "support": "agent-limit",
-        "userNote": "OpenCode 2.5.1 sends a finished plan without asking for approval, and it stays in Plan mode. To start the work, switch the mode back to Build.",
+        "userNote": "OpenCode 2.6.7 sends a finished plan without asking for approval, and it stays in Plan mode. To start the work, switch the mode back to Build.",
         "detailNote": "Classified as an agent limit: OpenCode 2.5.1 has no plan-exit tool and no approval form. Its Plan agent tells the model that Plan mode lasts until the user switches agents (packages/core/src/plugin/plan.ts), so a client of `opencode serve` never receives an approval request. Tested with OpenCode 2.5.1: the complete spec passed in e2e-nvWlD7.",
         "spec": "frontend/tests/e2e/opencode/plan-approval-banner.spec.ts",
         "audit": "unsupported",
@@ -3055,17 +3055,17 @@
         "verified": true
       },
       "oh-my-pi": {
-        "support": "agent-limit",
-        "userNote": "The plan mode of Oh My Pi starts only in its terminal app, so no plan reaches LeapMux for approval. Upstream tracks this in [oh-my-pi#8171](https://github.com/can1357/oh-my-pi/issues/8171) and [oh-my-pi#9230](https://github.com/can1357/oh-my-pi/issues/9230).",
-        "detailNote": "The `rpc-ui` mode that LeapMux drives has no mode command, and `/plan` is TUI-only. Tracked upstream: [oh-my-pi#8171](https://github.com/can1357/oh-my-pi/issues/8171) and [oh-my-pi#9230](https://github.com/can1357/oh-my-pi/issues/9230).\n\nClassified as an agent limit: the Oh My Pi 18.6.0 RPC protocol has no plan mode command and no plan approval request. Upstream issues 8171 and 9230 are open (checked 2026-10-05). Oh My Pi has a plan mode that LeapMux cannot reach.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Verified with installed Oh My Pi 19.8.11 on macOS on 2026-12-26. In `rpc-ui` mode (`rpc-plan.ts`), `propose <slug>` emits an `extension_ui_request` `select` dialog with `planFilePath` and options `Approve and execute` and `Refine plan`. The Worker reads the full plan from `planFilePath` (falling back to the dialog title preview), saves it, persists an assembled plan row, and publishes `ControlPrompt_Plan`. Approving sends `Approve and execute` (with optional live `Yolo` switch via Bypass or fresh session via Clear Context); rejecting sends `Refine plan` and queues any feedback as a follow-up while staying in Plan mode.",
         "spec": "frontend/tests/e2e/oh-my-pi/plan-approval-banner.spec.ts",
-        "audit": "unsupported",
+        "audit": "source-verified",
         "testStatus": "passed",
         "verified": true
       },
       "hermes": {
         "support": "agent-limit",
-        "userNote": "Hermes 1.0.5 writes a finished plan into a file and asks for no approval. Send the next prompt to start the work.",
+        "userNote": "Hermes 1.1.1 writes a finished plan into a file and asks for no approval. Send the next prompt to start the work.",
         "detailNote": "A /plan turn ends as every other turn.\n\nClassified as an agent limit: no request of the contract hermes-gateway-v1 of Hermes 1.0.5 asks for the approval of a plan.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/plan-approval-banner.spec.ts",
         "audit": "unsupported",
@@ -3302,11 +3302,11 @@
         "verified": true
       },
       "opencode": {
-        "support": "supported",
-        "userNote": "LeapMux turns on the experimental secret tool of OpenCode. When the agent asks for a key, LeapMux shows a masked field and stores the key in the secret store of OpenCode, which passes it to shell commands. To list or remove the stored keys, open **Stored Secrets…** in the **+** menu of the composer. OpenCode cannot mark a secret in the form of an MCP server.",
-        "detailNote": "OpenCode asks for a secret only through its experimental `request_secret` tool, which the `env_secrets` flag turns on (off by default in every build). LeapMux adds the flag to `OPENCODE_FLAGS` for each OpenCode server that it starts, after the flags that the environment lists. A list that states the flag already stays as it is, so `-env_secrets` keeps it off, and a login profile that sets its own list replaces the one of LeapMux.\n\nThe tool publishes a `form.created` event of kind `env-secret`. Its own fields ask only whether the user added the secret, and in which scope: the value never travels in a form answer. LeapMux shows a form of a masked field for the value and a choice of the project or the global scope, with the scope that the model suggests as the default. The Worker stores the value through the write-only `PUT /api/experimental/secret`, then answers the form with the status `saved`, and the tool reads the store again before it tells the model that the secret is set. The Worker stores the placeholder in place of the value. A store that fails cancels the form with the reason, such as \"OpenCode refused to store PATH (HTTP 400)\" for a name that OpenCode reserves, so the tool fails with it, and LeapMux records no answer. A rejection or a cancel cancels the form. An empty value is refused before it reaches OpenCode.\n\nOnce a secret is stored, the flag also changes these things in OpenCode 2.5.1:\n- It sets each secret of the global scope and of the project of the session in the environment of each shell command.\n- It replaces a value of six characters or more, and its trimmed, base64, base64url, JSON-escaped and URL-encoded forms, with `[REDACTED:<name>]` in tool results, tool errors, their metadata, and shell output. Another encoding, such as hex, passes.\n- While a command runs, its shell output holds back the end that could start a secret: a page then keeps its cursor and states no output. LeapMux's live shell output now waits for those bytes, where it stopped before.\n- An `<env-secrets>` instruction tells the model the name and the scope of each secret, never the value.\nOpenCode keeps the value as plain text in its own database, and a project secret stays for later sessions of the project. Without a stored secret, the flag only adds the tool.\n\nThe spec proves the masked field, the value in the environment of a shell command through its SHA-256 digest, the `[REDACTED:...]` output, the `<env-secrets>` instruction, that no model request holds the value, and the \"Secret sent\" transcript with the placeholder in a stored message, also after a reload. It also proves that a rejection reaches the tool as the cancel, and that a refused store reaches it with its reason.\n\nLeapMux lists the secrets of OpenCode's store that the agent's shell commands receive, the global ones and those of the project of the root session, through `GET /api/experimental/secret?projectID=`, by name and scope. The Worker reads no other member of the reply, so no value passes it. Stored Secrets in the composer's + menu and `leapmux agent secrets list` show the list, and a removal asks for confirmation before `DELETE /api/experimental/secret` with the name, the scope, and the project of a project secret. A refused removal shows OpenCode's reason. OpenCode answers the removal of a secret that it does not hold as a success, so `leapmux agent secrets remove` reads the list first. The spec stores a secret, lists it, removes it, and proves through a shell command that OpenCode no longer has it.\n\nThe forms of MCP servers mark no secret: the native MCP client refuses a string field of `format: password` with JSON-RPC -32602 \"Invalid elicitation request\", whose issue at the path `format` lists only email, uri, date and date-time, and the form fields of OpenCode have no `writeOnly`, so a write-only field reaches LeapMux as plain text. OpenCode answers a rejected form with a cancel. The MCP schema describes a form as a request for information that is not sensitive, and it lists only the string formats email, uri, date and date-time.\n\nTested with OpenCode 2.5.1 on macOS on 2026-12-18.",
+        "support": "agent-limit",
+        "userNote": "OpenCode 2.6.7 has no request of its own for a secret. It passes on the form of an MCP server, but it refuses a field that states the password format and drops the write-only mark, so LeapMux cannot mask the field.",
+        "detailNote": "Classified as an agent limit: OpenCode 2.6.7 removed the experimental `env_secrets` feature (`request_secret` tool and `/api/experimental/secret` endpoints). The forms of MCP servers mark no secret: the native MCP client refuses a string field of `format: password` with JSON-RPC -32602 \"Invalid elicitation request\", whose issue at the path `format` lists only email, uri, date and date-time, and the form fields of OpenCode have no `writeOnly`, so a write-only field reaches LeapMux as plain text. OpenCode answers a rejected form with a cancel. Tested with OpenCode 2.6.7 on macOS on 2026-12-26.",
         "spec": "frontend/tests/e2e/opencode/secret-requests.spec.ts",
-        "audit": "covered",
+        "audit": "covered-negative",
         "testStatus": "passed",
         "verified": true
       },
@@ -3714,7 +3714,7 @@
       },
       "opencode": {
         "support": "agent-limit",
-        "userNote": "OpenCode 2.5.1 decides each tool call with fixed allow, ask, and deny rules. It has no safety-assisted permission mode ([open upstream request](https://github.com/anomalyco/opencode/issues/37564)), so LeapMux offers no Smart shortcut.",
+        "userNote": "OpenCode 2.6.7 decides each tool call with fixed allow, ask, and deny rules. It has no safety-assisted permission mode ([open upstream request](https://github.com/anomalyco/opencode/issues/37564)), so LeapMux offers no Smart shortcut.",
         "detailNote": "OpenCode offers agent modes but no safety-assisted permission axis. Its LeapMux plugin declares no Smart shortcut.\n\nClassified as an agent limit: OpenCode 2.5.1 evaluates permission rules as allow, ask, or deny and has no model-assisted review (source of v2.5.1 searched 2026-12-23; 1.18.34 did the same). Upstream issue anomalyco/opencode#37564 (open) and pull request #39015 (open) ask for an auto mode.\n\nSources fetched on 2026-10-05:\n- <https://github.com/anomalyco/opencode/issues/37564> (open): A feature request for an auto mode in which a model reviews each tool call and unsafe calls fall back to a prompt.",
         "spec": "frontend/tests/e2e/opencode/smart-permissions-shortcut.spec.ts",
         "audit": "unsupported",
@@ -3750,7 +3750,7 @@
       },
       "hermes": {
         "support": "agent-limit",
-        "userNote": "Hermes 1.0.5 has a smart approval mode, but it is one setting of the whole profile and changes every Hermes chat. LeapMux therefore offers no Smart shortcut. When you choose the smart mode in Hermes itself, LeapMux shows the requests that Hermes still asks about.",
+        "userNote": "Hermes 1.1.1 has a smart approval mode, but it is one setting of the whole profile and changes every Hermes chat. LeapMux therefore offers no Smart shortcut. When you choose the smart mode in Hermes itself, LeapMux shows the requests that Hermes still asks about.",
         "detailNote": "approvals.mode is a key of config.yaml of the profile, and config.set changes it for every session. The session has only the key yolo. The spec proves that LeapMux offers no shortcut, and that a profile with approvals.mode=smart still shows the command that the model does not approve.\n\nClassified as an agent limit: Hermes 1.0.5 has no form of the smart approval for one session (gateway/session_tui_config.py, hermes_cli/config_defaults.py).\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/smart-permissions-shortcut.spec.ts",
         "audit": "unsupported",
@@ -3759,7 +3759,7 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 4.2.0 reserves an `auto` permission mode but does not implement it, and the mode denies tool calls. The [documented modes](https://zcode.z.ai/en/docs/safety-confirm) hold no safety-assisted preset, so LeapMux offers no Smart shortcut.",
+        "userNote": "ZCode 4.2.1 reserves an `auto` permission mode but does not implement it, and the mode denies tool calls. The [documented modes](https://zcode.z.ai/en/docs/safety-confirm) hold no safety-assisted preset, so LeapMux offers no Smart shortcut.",
         "detailNote": "ZCode offers a Bypass shortcut. Its LeapMux plugin declares no safety-assisted preset or Smart shortcut.\n\nClassified as an agent limit: the ZCode permission checker returns deny with the reason 'Auto mode is reserved but not implemented yet' for mode auto (zcode.cjs). The session-mode setter accepts build, edit, plan, and yolo only. The documentation lists four modes and no safety classifier (checked 2026-10-05).\n\nTested version: ZCode 4.2.0. The zcode.cjs of 4.2.1 still holds the refusal (checked 2026-12-23).\n\nSources fetched on 2026-10-05:\n- <https://zcode.z.ai/en/docs/safety-confirm>: The page lists four permission modes: Ask before changes, Edit automatically, Plan, and Full access. It mentions no classifier or automatic safety review.",
         "spec": "frontend/tests/e2e/zcode/smart-permissions-shortcut.spec.ts",
         "audit": "unsupported",
@@ -3768,7 +3768,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs writes in the project folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
+        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.2.3, Auto mode runs writes in the project folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
         "detailNote": "Qoder CLI 1.1.72 runs its native reviewer in headless Auto mode. Qoder CLI 1.1.111 sends a Bash call in Auto mode to the reviewer only when the call states risk: true, its command matches the danger list (such as rm, chmod, or git reset), or a permission rule, a hook, or a safety check asks for it. It runs any other command with no review, so each write of the spec states risk: true. All 4 cases of this spec passed with Qoder CLI 1.1.111 in e2e-uXq8LW. The spec requires a fresh reviewer receipt and the actual file write before and after reload. Separate cases force a reviewer HTTP failure, then prove manual approval and denial with native requests, results, and file effects. The Worker preserves the canonical model ID because SDK init.model carries a display label that the reviewer cannot resolve.",
         "spec": "frontend/tests/e2e/qoder-cli/smart-permissions-shortcut.spec.ts",
         "audit": "covered",
@@ -3932,8 +3932,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.1.348",
-          "verifiedOn": "2026-12-19",
+          "version": "2.1.357",
+          "verifiedOn": "2026-12-26",
           "mechanism": "--add-dir",
           "negative": "Check that a removed grant fails under dontAsk."
         }
@@ -3947,8 +3947,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.178.0",
-          "verifiedOn": "2026-12-19",
+          "version": "0.180.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "additional sandbox roots",
           "negative": "Check separate markers in the primary and additional directories."
         }
@@ -3962,8 +3962,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.6.1",
-          "verifiedOn": "2026-12-19",
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "--add-dir",
           "negative": "In Accept edits, write inside the selected root and decline the same write outside it."
         }
@@ -3992,8 +3992,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.5.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
           "mechanism": "workspaceRoots",
           "negative": "With the native sandbox enabled, verify a selected write and refuse a write outside the selected roots.",
           "previousAudit": "Verified against Muse Code 1.4.28-R10562.1 on 2026-12-13. LeapMux drives `muse serve` over MSP JSON-RPC, which natively supports an ordered `workspaceRoots` array on `session/start`, `session/resume`, and `turn/submit` (with index 0 as the primary working directory). LeapMux currently sends only the singular `workspaceRoot` field."
@@ -4008,8 +4008,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.127",
-          "verifiedOn": "2026-12-19",
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
           "mechanism": "filesystem.additionalDirectories",
           "negative": "Check separate markers in the primary and additional directories.",
           "previousAudit": "Verified against GitHub Copilot CLI 1.0.123 and copilot-sdk on 2026-12-13. Copilot CLI accepts repeatable `--add-dir <directory>`, and its stdio server JSON-RPC protocol accepts `additionalDirectories` on `session.create` and `session.resume` (top-level in protocol v3 and under `filesystem.additionalDirectories` in protocol v4). LeapMux currently sends only `WorkingDirectory` and no `--add-dir` flags."
@@ -4024,8 +4024,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "3000.17.20",
-          "verifiedOn": "2026-12-19",
+          "version": "3000.18.13",
+          "verifiedOn": "2026-12-26",
           "mechanism": "ACP additionalDirectories",
           "negative": "Check separate markers in the primary and additional directories."
         }
@@ -4039,8 +4039,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.6.4",
-          "verifiedOn": "2026-12-22",
+          "version": "2.6.7",
+          "verifiedOn": "2026-12-26",
           "mechanism": "external_directory rules at the start of the permission list of the session",
           "negative": "Refuse a native permission request for the previous directory after a fork and after removal.",
           "previousAudit": "Verified against opencode v2.4.6 and upstream source on 2026-12-13. LeapMux drives `opencode serve --stdio` (`POST /api/session` and `PATCH /api/session/:sessionID`), which accepts per-session `permissions` rulesets evaluated for `external_directory` file access (OpenCode's own ACP adapter implements `additionalDirectories` on top of this API via `{ action: \"external_directory\", resource: \"<dir>/*\", effect: \"allow\" }`). LeapMux currently sends only `Location.Directory`."
@@ -4055,8 +4055,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.96.3",
-          "verifiedOn": "2026-12-19",
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "--add-dir",
           "negative": "Verify the --add-dir arguments of each RPC launch, including an empty list after removal.",
           "previousAudit": "Verified against command-code 1.96.1 on 2026-12-13. LeapMux launches `command-code --experimental --rpc`, which parses repeatable `--add-dir <directory>` flags before entering RPC mode and merges them with `permissions.additionalDirectories` into `runtime.workspaceRoots()` for permission checks and prompt context. LeapMux does not pass `--add-dir` yet."
@@ -4064,15 +4064,15 @@
       },
       "pi": {
         "support": "agent-limit",
-        "userNote": "Pi 1.8.0 works in one folder only, and it has no option for additional folders.",
+        "userNote": "Pi 1.11.0 works in one folder only, and it has no option for additional folders.",
         "detailNote": "Verified against Pi 1.8.0 and upstream source on 2026-12-13. Neither `pi --mode rpc` CLI flags nor RPC commands (`new_session` accepts only `parentSession`) provide an additional-directory parameter; built-in file tools and `ResourceLoader` resolve relative to a single process `cwd`.",
         "spec": "frontend/tests/e2e/pi/agent-directories.spec.ts",
         "audit": "refusal-covered",
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.10.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Single cwd",
           "negative": "Reject unsupported directory grants."
         }
@@ -4086,8 +4086,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "19.7.0",
-          "verifiedOn": "2026-12-19",
+          "version": "19.8.11",
+          "verifiedOn": "2026-12-26",
           "mechanism": "session_start and setAdditionalDirectories",
           "negative": "Read the native session header after replacing and removing roots.",
           "previousAudit": "Verified against omp 19.4.9 and upstream source on 2026-12-13. LeapMux runs `omp --mode rpc-ui --cwd <dir> --config <path>`, and Oh My Pi merges repeatable `--add-dir` flags and `workspace.additionalDirectories` from `--config` into `options.additionalDirectories` for `rpc` and `rpc-ui` sessions, persisting them in session headers and passing them to subagents. LeapMux currently passes only `--cwd`."
@@ -4095,15 +4095,15 @@
       },
       "hermes": {
         "support": "agent-limit",
-        "userNote": "Hermes 1.0.5 works in one folder only, and it has no option for additional folders.",
+        "userNote": "Hermes 1.1.1 works in one folder only, and it has no option for additional folders.",
         "detailNote": "session.create accepts one cwd and no list of directories, and no command grants another directory. LeapMux refuses a launch with additional directories.\n\nClassified as an agent limit: the contract hermes-gateway-v1 of Hermes 1.0.5 has no field for an additional directory.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/agent-directories.spec.ts",
         "audit": "refusal-covered",
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "1.0.7",
-          "verifiedOn": "2026-12-19",
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Single cwd",
           "negative": "Reject unsupported directory grants."
         }
@@ -4133,8 +4133,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.1.113",
-          "verifiedOn": "2026-12-19",
+          "version": "1.2.3",
+          "verifiedOn": "2026-12-26",
           "mechanism": "daemon.open_session worker --add-dir",
           "negative": "Reject forks and resumes that restore an unselected root. Accept a fork that keeps the old root and adds another.",
           "previousAudit": "Verified against qodercli 1.1.108 on 2026-12-13. LeapMux runs `qodercli --sdk` (`daemon.open_session` with `worker_args` and `--settings`), where `daemonOpenSession` parses `--add-dir` from `worker_args` and merges it with `permissions.additionalDirectories` from `--settings` into the session `WorkspaceContext`. LeapMux currently passes neither."
@@ -4149,8 +4149,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.3.0-rc.2",
-          "verifiedOn": "2026-12-19",
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "sandbox-policy additionalWritableRoots",
           "negative": "Write to a selected root in workspace-write mode and require a refusal in an unselected sibling.",
           "previousAudit": "Verified against dsh 0.2.2-rc.5 and upstream source on 2026-12-13. LeapMux runs `dsh --profile web` with `--patch` overlays, where the mounted `sandbox-policy` plugin accepts `additionalWritableRoots: string[]` (the same config field wired to `--add-dir` in headless mode) and applies it to file tools and OS sandboxes. LeapMux does not patch `additionalWritableRoots` yet."
@@ -4542,7 +4542,7 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "LeapMux does not offer ZCode's `auto` mode. ZCode 4.2.0 reserves it, does not implement it, and denies tool calls under it.",
+        "userNote": "LeapMux does not offer ZCode's `auto` mode. ZCode 4.2.1 reserves it, does not implement it, and denies tool calls under it.",
         "detailNote": "ZCode's own `auto` mode is not offered: the shipped build denies every tool call under it.\n\nThe ZCode permission checker returns deny with the reason 'Auto mode is reserved but not implemented yet' for mode auto (zcode.cjs, checked 2026-10-05).\n\nTested version: ZCode 4.2.0. The zcode.cjs of 4.2.1 still holds the refusal (checked 2026-12-23).",
         "spec": "frontend/tests/e2e/zcode/mode.spec.ts",
         "audit": "source-verified",
@@ -5263,8 +5263,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "2.1.348",
-          "verifiedOn": "2026-12-19",
+          "version": "2.1.357",
+          "verifiedOn": "2026-12-26",
           "mechanism": "task_notification and peer handback identity",
           "negative": "Hold the parent answer and check that the report survives reload exactly once."
         }
@@ -5507,7 +5507,7 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 4.2.0 refuses input to a subagent session, because it treats that session as read-only. [An open upstream request](https://github.com/zai-org/feedback/issues/659) asks for messages to active subagents.",
+        "userNote": "ZCode 4.2.1 refuses input to a subagent session, because it treats that session as read-only. [An open upstream request](https://github.com/zai-org/feedback/issues/659) asks for messages to active subagents.",
         "detailNote": "ZCode provides no child-directed composer input route in LeapMux. Its child tab remains read-only while the native task runs.\n\nClassified as an agent limit: both session/send and the v4 command admission in ZCode 4.2.0 throw 'Subagent sessions are read-only' (reasonCode guard.subagentReadOnly) for a session of type subagent_child (server-operations.ts and v4-bridge.ts of the 4.2.0 source, checked 2026-12-17; ZCode 3.14.4 did the same, checked 2026-10-05). Upstream issue zai-org/feedback#659 was still open on 2026-12-17. Upstream issue zai-org/feedback#659 (open) asks for dynamic sub-agent steering.\n\nSources fetched on 2026-10-05:\n- <https://github.com/zai-org/feedback/issues/659> (open): A feature request for mid-task message queuing and real-time messages from the main agent to active sub-agents.\n\nZCode 4.2.0 runs every subagent in the background. LeapMux keeps ZCode's default `agentAlwaysBackgroundEnabled`, under which the Agent tool has no `run_in_background` field, so the spawn call returns at once and the parent turn ends while the child runs. The final `subagent_stopped` event of the child states no text. The report arrives only in the `<task-notification>` input of the parent turn that the end of the child starts, and LeapMux writes it into the child tab and the parent transcript.\n\nTested with ZCode 4.2.0 (4.2.0.11320) on macOS on 2026-12-17.",
         "spec": "frontend/tests/e2e/zcode/send-to-a-subagent.spec.ts",
         "audit": "unsupported",
@@ -5855,7 +5855,7 @@
       },
       "github-copilot": {
         "support": "agent-limit",
-        "userNote": "Copilot 1.0.125 refused to start a workflow with the account of our test, so the sidebar shows no workflow heading.",
+        "userNote": "Copilot 1.0.129 refused to start a workflow with the account of our test, so the sidebar shows no workflow heading.",
         "detailNote": "Native Copilot 1.0.87 evidence supersedes the earlier missing-tool-only audit. The installed native addon’s featureFlagsMetadata identifies agent_factories as availability=staff (.tmp/copilot-workflow/feature-metadata.log). A real native session opens with extensions and experimental mode, but session.factory.run returns JSON-RPC -32601 with agent_factories_unavailable, and session.workflow.run returns -32601 with dynamic_workflows_unavailable (.tmp/copilot-workflow/factory-1.log). Requesting the exact lowercase agent_factories:true flag together with EXTENSIONS does not change either refusal (factory-staff-1.log). Both direct probes use the E2E mock and make zero model requests or unexpected requests. The prior real-account metadata probes also found no factory/workflow tools; they made no model turn. These facts establish a native restriction for the tested non-staff session, not a claim about every possible account. The browser spec still creates two real native children, proves the absent workflow catalog and retains their ordinary ungrouped rows after reload. A factoryRunId in an unreachable staff feature does not establish public workflow availability. Native acceptance: all 85 Copilot browser cases passed with zero retries in e2e-qPUb1T (85 passed results, zero skipped/unexpected/flaky), including the workflow catalog/children proof and the separate new audio refusal. Corrected matrix before/after proofs are matrix-before-2.log and matrix-after-2.log. Final scripts: 3458 pass, only the separate unpublished Codex audio assertion fails. Real-tree JSON validation passes.\n\nCopilot 1.0.125 (checked 2026-12-17) still refuses session.workflow.run with dynamic_workflows_unavailable, and it removed session.factory.run.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/520.",
         "spec": "frontend/tests/e2e/github-copilot/workflow-grouping.spec.ts",
         "audit": "unsupported",
@@ -5873,7 +5873,7 @@
       },
       "opencode": {
         "support": "agent-limit",
-        "userNote": "OpenCode 2.5.1 reports the tasks of subagents without a group, so the Background tasks sidebar shows no workflow heading.",
+        "userNote": "OpenCode 2.6.7 reports the tasks of subagents without a group, so the Background tasks sidebar shows no workflow heading.",
         "detailNote": "OpenCode reports native child tasks without workflow group keys on this LeapMux path. The Background tasks sidebar cannot place those children under a workflow heading.\n\nClassified as an agent limit: OpenCode 2.5.1 reports a task as a child session with a parent ID, and states no group for it. Its Code Mode can start agents from a script, but only behind the experimental flag `codemode_agents` (source of v2.5.1 searched 2026-12-23).",
         "spec": "frontend/tests/e2e/opencode/workflow-grouping.spec.ts",
         "audit": "unsupported",
@@ -7324,8 +7324,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.1.348",
-          "verifiedOn": "2026-12-19",
+          "version": "2.1.357",
+          "verifiedOn": "2026-12-26",
           "mechanism": "stream_event",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7339,8 +7339,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.178.0",
-          "verifiedOn": "2026-12-19",
+          "version": "0.180.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "item deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7354,8 +7354,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.6.1",
-          "verifiedOn": "2026-12-19",
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Cascade step deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7384,8 +7384,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "1.5.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
           "mechanism": "MSP item deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7399,8 +7399,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.0.127",
-          "verifiedOn": "2026-12-19",
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Assistant deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7414,8 +7414,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "3000.17.20",
-          "verifiedOn": "2026-12-19",
+          "version": "3000.18.13",
+          "verifiedOn": "2026-12-26",
           "mechanism": "ACP message and thought chunks",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7429,8 +7429,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.5.1",
-          "verifiedOn": "2026-12-19",
+          "version": "2.6.7",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Session text events",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7444,8 +7444,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "1.96.3",
-          "verifiedOn": "2026-12-19",
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Assistant stream deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7459,8 +7459,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.10.0",
-          "verifiedOn": "2026-12-19",
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
           "mechanism": "message_update",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7474,8 +7474,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "19.7.0",
-          "verifiedOn": "2026-12-19",
+          "version": "19.8.11",
+          "verifiedOn": "2026-12-26",
           "mechanism": "message_update",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7489,8 +7489,8 @@
         "testStatus": "passed",
         "verified": true,
         "evidence": {
-          "version": "1.0.7",
-          "verifiedOn": "2026-12-19",
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Assistant stream deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7519,8 +7519,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.1.113",
-          "verifiedOn": "2026-12-19",
+          "version": "1.2.3",
+          "verifiedOn": "2026-12-26",
           "mechanism": "stream_event",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7534,8 +7534,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "0.3.0-rc.2",
-          "verifiedOn": "2026-12-19",
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "Attempt deltas",
           "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
@@ -7850,8 +7850,8 @@
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "1.6.1",
-          "verifiedOn": "2026-12-19",
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
           "mechanism": "GetSlashCommands and the bundled native_swarm skill",
           "negative": "Leave ordinary prompts unchanged when Swarm is off.",
           "previousAudit": "Verified against agy 1.5.14 on 2026-12-03. Antigravity CLI offers a native swarm through its `/swarm` skill command (a preview since agy 1.5.5): the agent becomes a coordinator, and its `swarm` tool adds workers, each in a conversation of its own, that share a message board. LeapMux supports the command: the provider sends the full skill command that the language server lists, so the model receives the swarm skill, and the Worker streams each worker as a child agent of its coordinator, in one sidebar group headed by the swarm's title, also after a Worker restart. `frontend/tests/e2e/antigravity-cli/swarm-command.spec.ts` covers it. The cell stays a LeapMux limit because LeapMux offers no swarm setting, which this feature requires. The Antigravity spec confirms that LeapMux exposes no corresponding setting."
@@ -8381,7 +8381,7 @@
       "claude-code": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "The native fast serving setting requires an Opus model. The test selects Opus and checks speed on and off in native Anthropic requests.",
+        "detailNote": "The native fast serving setting requires a model that advertises fast-mode support (Fable 5.2 / `fable[1m]` on Claude Code 2.1.357). The test selects that model and checks speed on and off in native Anthropic requests.",
         "spec": "frontend/tests/e2e/claude-code/fast-mode.spec.ts",
         "audit": "source-verified",
         "verified": true,

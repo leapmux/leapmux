@@ -71,6 +71,7 @@ export async function closeTestChannels(hubUrl: string): Promise<void> {
 export const TEST_ADMIN_USERNAME = 'admin'
 export const TEST_ADMIN_PASSWORD = 'admin123'
 export const TEST_ADMIN_DISPLAY_NAME = 'Admin'
+export const TEST_NEWUSER_PASSWORD = 'password123'
 
 // ---- Cookie helpers ----
 

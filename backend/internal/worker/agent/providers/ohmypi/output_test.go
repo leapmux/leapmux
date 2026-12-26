@@ -1083,3 +1083,10 @@ func TestOMPUsageRecoveryRequiresAssistantSuccess(t *testing.T) {
 		assert.Equal(t, strings.Contains(messages, `"stop"`), r.sink.UsageCancellationMatches(nil, time.Time{}))
 	}
 }
+
+func TestOMPPlanModeContextCustomMessageIsSuppressed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit(`{"type":"message_end","message":{"role":"custom","customType":"plan-mode-context","content":"<system-instruction>Plan mode active</system-instruction>"}}`)
+	assert.Empty(t, r.sink.Messages(), "internal plan-mode-context custom message must not reach the transcript")
+}

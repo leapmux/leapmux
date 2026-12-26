@@ -36,7 +36,7 @@ Each agent has its own names for its modes. LeapMux adds two shortcuts with the 
 
 - Not every agent has **Smart permissions**. The [feature matrix](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut) shows which ones do. The check is a part of the agent. It often uses a model, which can make a mistake and can use tokens.
 - **Bypass permissions** is available for every agent except Pi. Some agents still apply their own deny rules.
-- Plan mode is not available for Muse Code and Oh My Pi. In Antigravity CLI, it does not block file changes.
+- Plan mode is not available for Muse Code. In Antigravity CLI, it does not block file changes.
 
 {{< callout type="warning" >}}
 **Bypass permissions** stays on until you leave it. The agent can then delete files and run any command without a question.
@@ -46,7 +46,7 @@ Each agent has its own names for its modes. LeapMux adds two shortcuts with the 
 
 - **Before the start:** select the mode below the message box of the launcher. If you see no mode there, open **More Agent Options** (**…**). This menu also holds **Smart permissions** and **Bypass permissions**.
 - **During a session:** select the mode in the status bar below the composer, or open the **+** menu.
-- **Plan mode:** select it like the other modes, or press `Shift+Tab` in the composer. The key does not work for Qoder CLI, Hermes, and Pi. For Hermes, type `/plan` and the task. Pi needs an [extension](/agents/pi/) for its `/plan` command.
+- **Plan mode:** select it like the other modes, or press `Shift+Tab` in the composer. The key does not work for Qoder CLI, Hermes, Pi, and Oh My Pi. For Hermes, type `/plan` and the task. For Oh My Pi, type `/plan` to enter Plan mode and `/plan off` to leave it. Pi needs an [extension](/agents/pi/) for its `/plan` command.
 
 For some agents, the mode states only how the agent works, and a second setting decides when it asks. The [table of the start modes](#what-a-new-agent-can-do) shows this setting after the mode, such as **Approvals** for Grok Build. You find it under **…** in the launcher, and in the **+** menu during a session. The status bar shows only the mode, so it does not tell you when **Bypass permissions** is on for such an agent.
 
@@ -90,7 +90,10 @@ In Plan mode, the agent writes a plan and asks for your approval with **Plan rea
    - **Bypass** runs everything without a question.
    - The minus sign (**Unchanged**) selects the mode that the agent uses after a plan:
      - Claude Code returns to the mode from before the plan, also when this is **Bypass permissions**. If it started in Plan mode, it returns to **Default**, which asks you.
-     - Codex and GitHub Copilot keep the permissions that they have now, also when these are **Bypass permissions**.
+     - Codex, GitHub Copilot, and Oh My Pi keep the permissions that they have now, also when these are **Bypass permissions**.
+     - Antigravity CLI uses **Default**, which asks before file changes and commands.
+     - Devin uses **Code**, which changes files in the folder and asks before commands or changes outside it.
+     - ZCode uses **Build**, which changes files and runs commands and asks before risky actions.
      - Qoder CLI uses **Accept Edits**, which changes files without a question.
    - Grok Build, DeepSeek Harness, and Pi show no such choice. They continue with the permissions that they have now.
 3. To start the work with an empty context that holds only the plan, turn on **Clear Context**. The number beside it shows how full the context is now.
@@ -107,8 +110,6 @@ Some agents can ask for a secret, such as the `sudo` password that Hermes needs 
 - LeapMux does not control what the agent does with the value.
 
 Never send a password as a normal message. The chat keeps every message.
-
-OpenCode stores the secrets that you give it. To see and remove them, open the **+** menu, and choose **Stored Secrets…**.
 
 ## Use the command line
 

@@ -3,7 +3,7 @@ title: "權限與核准"
 description: "了解新的代理程式會在不詢問您的情況下做哪些事、如何增加或減少詢問，以及如何回應代理程式的核准要求、提問與計畫。"
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
 ---
 
 如果權限模式不允許某個動作，代理程式在執行之前會先詢問您。本頁說明新的代理程式不經詢問就會做哪些事、如何變更這項行為，以及如何回應代理程式。
@@ -33,7 +33,7 @@ worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
 
 - 並非每個代理程式都有 **Smart permissions**。[功能矩陣](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut)列出哪些代理程式有此功能。這項檢查是代理程式的一部分，經常會使用模型，而模型可能會判斷錯誤，也可能會消耗 token。
 - 除了 Pi 以外，每個代理程式都可以使用 **Bypass permissions**。部分代理程式仍會套用自己的拒絕規則。
-- Muse Code 與 Oh My Pi 無法使用 Plan 模式。在 Antigravity CLI 中，Plan 模式不會阻止檔案變更。
+- Muse Code 無法使用 Plan 模式。在 Antigravity CLI 中，Plan 模式不會阻止檔案變更。
 
 {{< callout type="warning" >}}
 **Bypass permissions** 會一直保持啟用，直到您離開此模式為止。在此期間，代理程式可以不經詢問就刪除檔案並執行任何命令。
@@ -43,7 +43,7 @@ worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
 
 - **啟動之前：**\ 在啟動器的訊息輸入框下方選取模式。如果該處沒有顯示模式，請開啟 **More Agent Options**（**…**）。此選單也包含 **Smart permissions** 與 **Bypass permissions**。
 - **工作階段進行中：**\ 在 composer 下方的狀態列中選取模式，或開啟 **+** 選單。
-- **Plan 模式：**\ 與其他模式的選取方式相同，也可以在 composer 中按 `Shift+Tab`。此按鍵不適用於 Qoder CLI、Hermes 與 Pi。若使用 Hermes，請輸入 `/plan` 與工作內容。Pi 需要安裝[擴充功能](/agents/pi/)才能使用其 `/plan` 命令。
+- **Plan 模式：**\ 與其他模式的選取方式相同，也可以在 composer 中按 `Shift+Tab`。此按鍵不適用於 Qoder CLI、Hermes、Pi 與 Oh My Pi。若使用 Hermes，請輸入 `/plan` 與工作內容。若使用 Oh My Pi，請輸入 `/plan` 以進入 Plan 模式，輸入 `/plan off` 以離開。Pi 需要安裝[擴充功能](/agents/pi/)才能使用其 `/plan` 命令。
 
 對於部分代理程式，模式只說明代理程式的工作方式，何時詢問則由第二項設定決定。[啟動模式表格](#what-a-new-agent-can-do)會在模式之後列出這項設定，例如 Grok Build 的 **Approvals**。您可以在啟動器的 **…** 中找到這項設定，在工作階段進行中則可在 **+** 選單中找到。狀態列只會顯示模式，因此對於這類代理程式，狀態列不會告訴您 **Bypass permissions** 是否已啟用。
 
@@ -83,7 +83,10 @@ worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
    - **Bypass** 會不經詢問就執行所有動作。
    - 減號（**Unchanged**）會選取代理程式在計畫之後使用的模式：
      - Claude Code 會恢復為計畫之前的模式，即使該模式是 **Bypass permissions** 也一樣。如果 Claude Code 啟動時就處於 Plan 模式，則會恢復為 **Default**，此模式會詢問您。
-     - Codex 與 GitHub Copilot 會保留目前的權限，即使目前的權限是 **Bypass permissions** 也一樣。
+     - Codex、GitHub Copilot 與 Oh My Pi 會保留目前的權限，即使目前的權限是 **Bypass permissions** 也一樣。
+     - Antigravity CLI 使用 **Default**，會在變更檔案與執行命令之前先詢問。
+     - Devin 使用 **Code**，會變更資料夾中的檔案，並在執行命令或變更資料夾外的檔案之前先詢問。
+     - ZCode 使用 **Build**，會變更檔案與執行命令，並在執行有風險的動作之前先詢問。
      - Qoder CLI 使用 **Accept Edits**，會不經詢問就變更檔案。
    - Grok Build、DeepSeek Harness 與 Pi 不會顯示這類選擇，而是以目前的權限繼續。
 3. 若要以只包含計畫的空白脈絡開始工作，請啟用 **Clear Context**。旁邊的數字顯示目前脈絡的使用比例。
@@ -100,8 +103,6 @@ OpenCode、Command Code 與 Hermes 會撰寫計畫，但不會要求核准。在
 - LeapMux 無法控制代理程式如何使用該值。
 
 請勿以一般訊息傳送密碼。聊天會保留每則訊息。
-
-OpenCode 會儲存您提供的機密資訊。若要查看與移除，請開啟 **+** 選單，然後選取 **Stored Secrets…**。
 
 ## 使用命令列 {#use-the-command-line}
 

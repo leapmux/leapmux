@@ -2,8 +2,9 @@ package muse
 
 // These item kinds supply worker state and never persist as transcript rows.
 const (
-	museItemSubagent      = "subagent"
-	museItemReminderChild = "reminderChild"
+	museItemSubagent          = "subagent"
+	museItemReminderChild     = "reminderChild"
+	museItemToolCallArguments = "toolCallArguments"
 )
 
 // Muse reports whether an input starts a turn or enters its queue.

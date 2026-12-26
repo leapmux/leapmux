@@ -664,6 +664,9 @@ func (a *Agent) handleMessageEnd(c *conversation, raw []byte) {
 		if message.CustomType == contracts.OhMyPiCustomTypeAsyncResult {
 			a.closeDeliveredShells(message.Details)
 		}
+		if message.CustomType == customTypePlanModeContext {
+			return
+		}
 		if message.Display != nil && !*message.Display {
 			return
 		}

@@ -3,7 +3,7 @@ title: "Autorisations et approbations"
 description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
 ---
 
 Un agent vous demande votre accord avant d’effectuer une action que son mode d’autorisation ne permet pas. Cette page explique ce qu’un nouvel agent fait sans demander votre accord, comment changer ce comportement et comment répondre à l’agent.
@@ -33,7 +33,7 @@ Chaque agent donne ses propres noms à ses modes. LeapMux ajoute deux raccourcis
 
 - Certains agents ne proposent pas **Smart permissions**. La [matrice des fonctionnalités](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut) indique ceux qui proposent ce mode. La vérification fait partie de l’agent. Elle utilise souvent un modèle, qui peut se tromper et consommer des tokens.
 - **Bypass permissions** est disponible pour tous les agents, sauf Pi. Certains agents appliquent tout de même leurs propres règles de refus.
-- Le mode Plan n’est pas disponible pour Muse Code et Oh My Pi. Dans Antigravity CLI, il ne bloque pas les modifications de fichiers.
+- Le mode Plan n’est pas disponible pour Muse Code. Dans Antigravity CLI, il ne bloque pas les modifications de fichiers.
 
 {{< callout type="warning" >}}
 **Bypass permissions** reste actif jusqu’à ce que vous quittiez ce mode. L’agent peut alors supprimer des fichiers et exécuter n’importe quelle commande sans demander votre accord.
@@ -43,7 +43,7 @@ Chaque agent donne ses propres noms à ses modes. LeapMux ajoute deux raccourcis
 
 - **Avant le démarrage :** sélectionnez le mode sous la zone de saisie du lanceur. Si vous n’y voyez aucun mode, ouvrez **More Agent Options** (**…**). Ce menu contient aussi **Smart permissions** et **Bypass permissions**.
 - **Pendant une session :** sélectionnez le mode dans la barre d’état située sous le composer, ou ouvrez le menu **+**.
-- **Mode Plan :** sélectionnez-le comme les autres modes, ou appuyez sur `Shift+Tab` dans le composer. Cette combinaison ne fonctionne pas pour Qoder CLI, Hermes et Pi. Pour Hermes, saisissez `/plan` suivi de la tâche. Pi a besoin d’une [extension](/agents/pi/) pour sa commande `/plan`.
+- **Mode Plan :** sélectionnez-le comme les autres modes, ou appuyez sur `Shift+Tab` dans le composer. Cette combinaison ne fonctionne pas pour Qoder CLI, Hermes, Pi et Oh My Pi. Pour Hermes, saisissez `/plan` suivi de la tâche. Pour Oh My Pi, saisissez `/plan` pour passer en mode Plan et `/plan off` pour le quitter. Pi a besoin d’une [extension](/agents/pi/) pour sa commande `/plan`.
 
 Pour certains agents, le mode indique seulement la façon dont l’agent travaille, et un second paramètre détermine quand il demande votre accord. Le [tableau des modes de démarrage](#what-a-new-agent-can-do) affiche ce paramètre après le mode, comme **Approvals** pour Grok Build. Vous le trouvez sous **…** dans le lanceur, et dans le menu **+** pendant une session. La barre d’état affiche uniquement le mode : elle ne vous indique donc pas si **Bypass permissions** est actif pour un tel agent.
 
@@ -83,7 +83,10 @@ En mode Plan, l’agent rédige un plan et demande votre approbation avec **Plan
    - **Bypass** exécute tout sans demander votre accord.
    - Le signe moins (**Unchanged**) sélectionne le mode que l’agent utilise après un plan :
      - Claude Code revient au mode qui précédait le plan, même s’il s’agit de **Bypass permissions**. S’il a démarré en mode Plan, il revient à **Default**, qui vous demande votre accord.
-     - Codex et GitHub Copilot conservent les autorisations qu’ils ont à ce moment-là, même s’il s’agit de **Bypass permissions**.
+     - Codex, GitHub Copilot et Oh My Pi conservent les autorisations qu’ils ont à ce moment-là, même s’il s’agit de **Bypass permissions**.
+     - Antigravity CLI utilise **Default**, qui demande votre accord avant de modifier des fichiers et d’exécuter des commandes.
+     - Devin utilise **Code**, qui modifie des fichiers dans le dossier et demande votre accord avant d’exécuter des commandes ou d’effectuer des modifications en dehors de ce dossier.
+     - ZCode utilise **Build**, qui modifie des fichiers, exécute des commandes et demande votre accord avant les actions risquées.
      - Qoder CLI utilise **Accept Edits**, qui modifie des fichiers sans demander votre accord.
    - Grok Build, DeepSeek Harness et Pi n’affichent pas ce choix. Ils continuent avec les autorisations qu’ils ont à ce moment-là.
 3. Pour commencer le travail avec un contexte vide qui contient uniquement le plan, activez **Clear Context**. Le nombre à côté indique le taux de remplissage actuel du contexte.
@@ -100,8 +103,6 @@ Certains agents peuvent demander un secret, comme le mot de passe `sudo` dont He
 - LeapMux ne contrôle pas ce que l’agent fait de la valeur.
 
 N’envoyez jamais un mot de passe dans un message ordinaire. La discussion conserve tous les messages.
-
-OpenCode stocke les secrets que vous lui fournissez. Pour les voir et les supprimer, ouvrez le menu **+** et choisissez **Stored Secrets…**.
 
 ## Utiliser la ligne de commande {#use-the-command-line}
 

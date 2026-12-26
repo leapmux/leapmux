@@ -680,6 +680,34 @@ func TestMuseSubagentItemStoresNoRow(t *testing.T) {
 	}
 }
 
+func TestMuseToolCallArgumentsItemStoresNoRow(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"completed", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			a, sink := testAgent(t)
+			a.startTurn("session", "turn")
+			turnID := "turn"
+			feed(t, a, contracts.MuseMethodItemCompleted, itemParams{
+				SessionID: "session",
+				Item: nativeItem{
+					ID:       "args-1",
+					Kind:     museItemToolCallArguments,
+					Revision: 2,
+					Status:   status,
+					TurnID:   &turnID,
+					Tool:     "bash",
+					CallID:   "call-1",
+				},
+			})
+			assert.Empty(t, sink.Messages(), "live-only toolCallArguments must not persist as a transcript row")
+			feed(t, a, contracts.MuseMethodTurnCompleted, map[string]any{"sessionId": "session", "turnId": "turn", "terminal": "completed"})
+			require.Len(t, sink.Messages(), 1)
+			assert.True(t, sink.Messages()[0].TurnEnd)
+		})
+	}
+}
+
 type museRetryOrderSink struct {
 	agent.ProviderServices
 	rows []string

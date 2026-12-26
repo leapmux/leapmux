@@ -103,12 +103,6 @@ opencode:
       **Smart permissions**. When your configuration sets another default agent, a session starts with that
       one and not with **Build**.
   notes:
-    - title: A saved secret
-      text: >-
-        When OpenCode already saved a secret but still waits for your reply, LeapMux shows **Confirm saved
-        secret**. Choose **Approve** to send the reply again without typing the secret. When you reject or
-        cancel, the secret stays in OpenCode. To remove it, open **Stored Secrets…** in the **+** menu of
-        the composer.
     - title: Updates
       text: >-
         LeapMux turns off the automatic updater of OpenCode in the agents that it starts. Update OpenCode
@@ -190,6 +184,10 @@ oh-my-pi:
       text: >-
         The setting is called **Thinking Level**. **Auto** is the automatic level of Oh My Pi. Before each
         message, Oh My Pi asks a model how hard the task is, and it selects the level from the answer.
+    - title: Plan mode
+      text: >-
+        Type `/plan` to enter Plan mode, and `/plan off` to leave it. The key `Shift+Tab` does not switch
+        Plan mode for Oh My Pi.
 
 grok-build:
   permissions:
@@ -267,8 +265,8 @@ command-code:
       It reads files. It refuses each file change, and each command that needs a permission, because it
       cannot ask you.
     more: >-
-      Choose **Bypass permissions** to let it work on files. It then runs every tool without a question, so
-      use it only for a task and a folder that you trust. Command Code has no mode for **Smart
+      **Bypass permissions** selects **Bypass**, which lets it work on files and runs every tool without a
+      question. Use it only for a task and a folder that you trust. Command Code has no mode for **Smart
       permissions**.
   notes:
     - title: Updates

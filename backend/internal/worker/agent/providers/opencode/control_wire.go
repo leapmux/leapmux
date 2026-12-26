@@ -118,11 +118,9 @@ func isValidOpenCodeFormFieldType(fieldType string) bool {
 }
 
 type openCodeControlEnvelope struct {
-	// Only the Worker sets this field, after OpenCode stored the secret.
-	SavedScope string          `json:"savedScope,omitempty"`
-	Request    json.RawMessage `json:"request,omitempty"`
-	Type       string          `json:"type"`
-	Data       json.RawMessage `json:"data"`
+	Request json.RawMessage `json:"request,omitempty"`
+	Type    string          `json:"type"`
+	Data    json.RawMessage `json:"data"`
 }
 
 func decodeOpenCodeControlEnvelope(raw []byte) (openCodeControlEnvelope, error) {
@@ -140,9 +138,6 @@ type openCodeControlAnswer struct {
 	RequestID string `json:"request_id"`
 	Decision  string `json:"decision,omitempty"`
 	Message   string `json:"message,omitempty"`
-	// Secret answers a secret request (env_secret.go). The Worker stores the
-	// answer with agent.SecretPlaceholder in place of the value.
-	Secret *openCodeEnvSecretAnswer `json:"secret,omitempty"`
 }
 
 type openCodeFormAnswer struct {
@@ -157,9 +152,6 @@ func readOpenCodeControlAnswer(raw []byte, requestID, kind string) (openCodeCont
 	}
 	if requestID == "" || answer.RequestID != requestID {
 		return answer, errors.New("the OpenCode answer addresses another control request")
-	}
-	if answer.Secret != nil && kind != openCodeEnvSecretKind {
-		return answer, errors.New("only a secret request takes a secret")
 	}
 	switch kind {
 	case "permission":
@@ -194,15 +186,6 @@ func readOpenCodeControlAnswer(raw []byte, requestID, kind string) (openCodeCont
 			default:
 				return answer, errors.New("the OpenCode form answer has an invalid value type")
 			}
-		}
-	case openCodeEnvSecretKind:
-		// The Worker answers the native form itself after the store
-		// (sendEnvSecret), so the answer states the secret or the cancel only.
-		if answer.Answer != nil || answer.Decision != "" || answer.Message != "" || answer.Cancel == (answer.Secret != nil) {
-			return answer, errors.New("the OpenCode secret reply requires a secret or a cancellation")
-		}
-		if secret := answer.Secret; secret != nil && (secret.Value == "" || !isOpenCodeEnvSecretScope(secret.Scope)) {
-			return answer, errors.New("the OpenCode secret reply requires a value and a scope")
 		}
 	default:
 		return answer, errors.New("the OpenCode control request has an unknown kind")

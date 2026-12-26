@@ -132,6 +132,26 @@ func (ompProvider) ResumeFileIdentity(handle string) (string, bool, error) {
 	return id, true, err
 }
 
+// ResolveControlResponse translates the neutral decision for a plan approval
+// into omp's extension_ui_response and queues refusal feedback as a follow-up.
+func (ompProvider) ResolveControlResponse(ctx agent.ControlResponseContext) agent.ControlResponseResolution {
+	payload := readOmpControlPayload(ctx.RequestPayload)
+	if !payload.isPlanApproval() {
+		return agent.DefaultControlResponseResolution(ctx)
+	}
+	return resolvePlanApproval(ctx, payload)
+}
+
+// PlanApprovalOptions applies a permission mode chosen on the plan-approval
+// banner (such as Yolo via the Bypass preset). An empty mode leaves the
+// session's current approval mode unchanged.
+func (ompProvider) PlanApprovalOptions(permissionMode string) map[string]string {
+	if permissionMode == "" {
+		return nil
+	}
+	return map[string]string{agent.OptionIDPermissionMode: permissionMode}
+}
+
 func restartFileIdentity(path string) (string, error) {
 	return sessionstore.ReadJSONLSessionID(path, ohMyPiHeaderSessionID)
 }

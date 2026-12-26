@@ -218,6 +218,18 @@ export const REFUSAL_CAPTURE = {
         },
       },
     },
+    get_context_usage: {
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        response: {
+          totalTokens: 0,
+          maxTokens: 1_000_000,
+          autoCompactThreshold: 967_000,
+          isAutoCompactEnabled: true,
+        },
+      },
+    },
   },
   running: {
     type: 'system',

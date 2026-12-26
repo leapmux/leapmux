@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -295,6 +296,11 @@ func (a *Agent) applyRunEventLocked(ctx context.Context, run *openCodeRun, event
 		run.endLiveCompaction()
 	case "session.deleted":
 		return a.retireRunLocked(run, agent.MessageCompletionInterrupted)
+	}
+	// Hidden metadata events render no transcript row and must not enter
+	// PersistNotification, which resets live model generation progress.
+	if slices.Contains(contracts.OpenCodeNativeMetadataEventMembers, event.Type) {
+		return nil
 	}
 	return run.persistNativeRecord(agent.MessageContent{Original: event.Raw, AgentSessionID: run.id, IdempotencyKey: "event:" + event.ID})
 }

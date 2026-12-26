@@ -58,6 +58,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   'viewer-refresh.spec.ts',
   '239-artifact-html-preview.spec.ts',
   'claude-code/background-tasks-sidebar.spec.ts',
+  'codex/subagent-transcript-tab.spec.ts',
   'turn-end-sound.spec.ts',
   '005-first-admin-setup.spec.ts',
   '006-passkey.spec.ts',
@@ -76,6 +77,8 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '047b-chat-scroll-rail-autohide.spec.ts',
   '047e-chat-read-position.spec.ts',
   '048g-chat-scroll-stability-row-age.spec.ts',
+  '243-artifact-library-and-media.spec.ts',
+  'hermes-gateway-restart.spec.ts',
   // This adds an init script to its page, and the reset of the shared page cannot dispose it (see
   // holdRenderRepliesWith).
   '048f-chat-scroll-stability-late-content.spec.ts',

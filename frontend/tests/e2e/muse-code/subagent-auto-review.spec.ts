@@ -89,6 +89,7 @@ museTest('shows the reviews of a child and its escalated approval in the tab of 
         codeExecutionToolCall(native.provider, 'muse-child-review-workflow', `export default async function workflow(host) { return await host.agent({ input: ${JSON.stringify(childInput)} }); }`),
       ],
     },
+    { text: 'The parent launched the reviewed child workflow.' },
     { text: parentAnswer },
   )
   await sendMessage(page, modelScript.prompt('Run the native child workflow under auto-review.'))
@@ -115,7 +116,7 @@ museTest('shows the reviews of a child and its escalated approval in the tab of 
 
   await tabById(page, childId).click()
   await answerControl(page, 'allow')
-  await modelScript.waitForSteps(start + 2)
+  await modelScript.waitForSteps(start + 3)
   await tabById(page, parentId).click()
   await waitForAgentIdle(page)
   await expect(assistantBubbles(page).filter({ hasText: parentAnswer })).toHaveCount(1)

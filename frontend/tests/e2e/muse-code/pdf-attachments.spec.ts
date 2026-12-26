@@ -27,7 +27,9 @@ async function expectMusePDFChildCompletion(modelScript: ManagedNativeScenarioCo
   expect(workflowCalls).toHaveLength(1)
   const workflowCallId = workflowCalls[0]!.id
 
-  const parent = stepRequest(status, workflowStep + 1)
+  // Muse 1.5.5 returns `{"status":"launched"}` immediately on workflowStep + 1
+  // and delivers `<workflow-launch-reconciled>` on workflowStep + 2 after child submission.
+  const parent = stepRequest(status, workflowStep + 2)
   const submissions = status.requests.filter(request => request.response?.toolCalls?.some(call =>
     call.id === PDF_CHILD_SUBMIT_ID && call.namespace === 'muse' && call.name === 'submit_result'))
   expect(submissions).toHaveLength(1)

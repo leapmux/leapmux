@@ -58,10 +58,11 @@ test.describe('file-tab E2EE worker round-trip', () => {
     await gotoWorkspace(page, adminToken, workspaceId)
     const file = tabById(page, tabId)
     await expect(file).toBeVisible()
+    await expect(file).toContainText('test-file.go')
     const local = await openLocalDraft(page, 'Leave local text behind when the real file moves')
     await mouseDragOnto(page, {
       from: await boxCenter(file),
-      to: await boxCenter(workspaceRow(page, destination)),
+      to: workspaceRow(page, destination),
     })
     await expect(file).toHaveCount(0)
     await expect(local).toHaveCount(1)

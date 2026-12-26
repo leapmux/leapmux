@@ -81,7 +81,8 @@ export async function exerciseOpenCodeCodeExecution(context: ManagedNativeScenar
         {
           label: 'nested MCP failure',
           source: `return await tools.${server.name}.fail({});`,
-          expected: 'NATIVE_MCP_FAILED_RESULT',
+          // OpenCode 2.6.7 Code Mode serializes structuredContent into the thrown Error message on failed MCP calls.
+          expected: '{"failed":true,"count":0}',
           failed: true,
         },
       ],

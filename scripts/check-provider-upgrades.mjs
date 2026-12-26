@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
@@ -39,6 +39,20 @@ export async function installedVersion(id, contract, env = process.env) {
   mkdirSync(scratch, { recursive: true })
   const home = mkdtempSync(join(scratch, 'version-'))
   try {
+    const extraEnv = {}
+    if (id === 'hermes') {
+      // Hermes requires its committed dependency environment under $HERMES_HOME/installs
+      // even for `--version`. Link the existing installs directory into the isolated temp
+      // home so the probe stays isolated without mutating or copying ~430 MB of packages.
+      const sourceHome = env.HERMES_HOME?.trim() || ((env.HOME || env.USERPROFILE) ? join(env.HOME || env.USERPROFILE, '.hermes') : '')
+      const sourceInstalls = sourceHome ? join(sourceHome, 'installs') : ''
+      if (sourceInstalls && existsSync(sourceInstalls)) {
+        const hermesHome = join(home, '.hermes')
+        mkdirSync(hermesHome, { recursive: true })
+        symlinkSync(sourceInstalls, join(hermesHome, 'installs'), 'junction')
+        extraEnv.HERMES_HOME = hermesHome
+      }
+    }
     const options = {
       timeout: 30000,
       cwd: home,
@@ -55,6 +69,7 @@ export async function installedVersion(id, contract, env = process.env) {
         TEMP: home,
         GROK_DISABLE_AUTOUPDATER: '1',
         LEAPMUX_VERSION_BINARY: binary,
+        ...extraEnv,
       },
     }
     const { stdout } = process.platform === 'win32' && /\.(?:bat|cmd)$/i.test(binary)

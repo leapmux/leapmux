@@ -663,3 +663,203 @@ func TestReadControlRequest_ApprovalArgsHandlesAbsentAndMalformedSource(t *testi
 		assert.Equal(t, "echo from-title", perm.GetCommand())
 	})
 }
+
+func ompPlanApprovalDialog(title string, options []string, planFilePath string) map[string]any {
+	fields := map[string]any{
+		"title":   title,
+		"options": options,
+	}
+	if planFilePath != "" {
+		fields["planFilePath"] = planFilePath
+	}
+	return ompDialog(contracts.OhMyPiDialogMethodSelect, fields)
+}
+
+func TestReadAndResolveControlRequest_PlanApproval(t *testing.T) {
+	t.Parallel()
+	payload := ompJSON(t, ompPlanApprovalDialog(
+		"Approve plan \"demo\" and start implementation?\n\n# Demo plan\n\n- Step 1",
+		[]string{planDialogApprove, planDialogRefine, "Save for later"},
+		"/tmp/demo-plan.md",
+	))
+
+	prompt := ompProvider{}.ReadControlRequest(agent.NewControlRequestInput(payload))
+	require.NotNil(t, prompt.GetPlan())
+	assert.Equal(t, leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_FEEDBACK, prompt.GetEditorPurpose())
+	require.Len(t, prompt.GetPlan().GetChoices(), 1)
+	assert.Equal(t, "Save for later", prompt.GetPlan().GetChoices()[0].GetId())
+
+	t.Run("approve sends Approve and execute and carries plan settings", func(t *testing.T) {
+		t.Parallel()
+		answer, err := ompProvider{}.AnswerControlRequest(agent.ControlAnswerInput{
+			Request:   agent.NewControlRequestInput(payload),
+			RequestID: "r1",
+			Prompt:    prompt,
+			Decision:  agenttest.PlanDecision(&leapmuxv1.PlanDecision{Approve: true, PermissionMode: contracts.OhMyPiApprovalModeYolo, ClearContext: true}),
+		})
+		require.NoError(t, err)
+		require.NotNil(t, answer.PlanApproval)
+		assert.Equal(t, contracts.OhMyPiApprovalModeYolo, answer.PlanApproval.GetPermissionMode())
+		assert.True(t, answer.PlanApproval.GetClearContext())
+
+		resolved := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  payload,
+			ResponseContent: answer.Content,
+			PlanApproval:    answer.PlanApproval,
+		})
+		assert.False(t, resolved.Withhold)
+		assert.Equal(t, agent.PlanModeControlExit, resolved.PlanModeControl)
+		assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Approve and execute"}`, string(resolved.Content))
+		assert.Empty(t, resolved.FollowUp)
+	})
+
+	t.Run("reject with feedback sends Refine plan and queues follow-up", func(t *testing.T) {
+		t.Parallel()
+		answer, err := ompProvider{}.AnswerControlRequest(agent.ControlAnswerInput{
+			Request:   agent.NewControlRequestInput(payload),
+			RequestID: "r1",
+			Prompt:    prompt,
+			Decision:  agenttest.PlanDecision(&leapmuxv1.PlanDecision{Approve: false, Feedback: "add rollback steps"}),
+		})
+		require.NoError(t, err)
+		resolved := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  payload,
+			ResponseContent: answer.Content,
+		})
+		assert.False(t, resolved.Withhold)
+		assert.Equal(t, agent.PlanModeControlExit, resolved.PlanModeControl)
+		assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Refine plan"}`, string(resolved.Content))
+		assert.Equal(t, agent.ControlFollowUp{
+			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
+			Text: "add rollback steps",
+		}, resolved.FollowUp)
+	})
+
+	t.Run("reject without feedback queues no follow-up", func(t *testing.T) {
+		t.Parallel()
+		answer, err := ompProvider{}.AnswerControlRequest(agent.ControlAnswerInput{
+			Request:   agent.NewControlRequestInput(payload),
+			RequestID: "r1",
+			Prompt:    prompt,
+			Decision:  agenttest.PlanDecision(&leapmuxv1.PlanDecision{Approve: false}),
+		})
+		require.NoError(t, err)
+		resolved := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  payload,
+			ResponseContent: answer.Content,
+		})
+		assert.False(t, resolved.Withhold)
+		assert.Equal(t, agent.PlanModeControlExit, resolved.PlanModeControl)
+		assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Refine plan"}`, string(resolved.Content))
+		assert.Empty(t, resolved.FollowUp)
+	})
+
+	t.Run("extra choice sends that choice label", func(t *testing.T) {
+		t.Parallel()
+		answer, err := ompProvider{}.AnswerControlRequest(agent.ControlAnswerInput{
+			Request:   agent.NewControlRequestInput(payload),
+			RequestID: "r1",
+			Prompt:    prompt,
+			Decision:  agenttest.PlanDecision(&leapmuxv1.PlanDecision{ChoiceId: "Save for later"}),
+		})
+		require.NoError(t, err)
+		resolved := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  payload,
+			ResponseContent: answer.Content,
+		})
+		assert.False(t, resolved.Withhold)
+		assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Save for later"}`, string(resolved.Content))
+		assert.Empty(t, resolved.FollowUp)
+	})
+
+	t.Run("reject with whitespace-only feedback queues no follow-up", func(t *testing.T) {
+		t.Parallel()
+		answer, err := ompProvider{}.AnswerControlRequest(agent.ControlAnswerInput{
+			Request:   agent.NewControlRequestInput(payload),
+			RequestID: "r1",
+			Prompt:    prompt,
+			Decision:  agenttest.PlanDecision(&leapmuxv1.PlanDecision{Approve: false, Feedback: " \t\n "}),
+		})
+		require.NoError(t, err)
+		resolved := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  payload,
+			ResponseContent: answer.Content,
+		})
+		assert.False(t, resolved.Withhold)
+		assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Refine plan"}`, string(resolved.Content))
+		assert.Empty(t, resolved.FollowUp)
+	})
+
+	t.Run("refuses unoffered choice and undecodable decision", func(t *testing.T) {
+		t.Parallel()
+		unoffered := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:      "r1",
+			RequestPayload: payload,
+			ResponseContent: agent.ControlResponseEnvelope("r1", agent.ControlBehaviorResponse{
+				Behavior: contracts.ControlAnswerBehaviorDeny,
+				Choice:   "Not offered",
+			}),
+		})
+		assert.True(t, unoffered.Withhold)
+		assert.ErrorContains(t, unoffered.Refusal(), "Not offered")
+
+		missing := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  payload,
+			ResponseContent: []byte(`{}`),
+		})
+		assert.True(t, missing.Withhold)
+		assert.EqualError(t, missing.Refusal(), agent.RefusalNoDecision)
+	})
+
+	t.Run("rejects plan decision against a non-plan dialog and passes non-plan resolution through", func(t *testing.T) {
+		t.Parallel()
+		other := ompJSON(t, ompPlanApprovalDialog("Pick one", []string{planDialogApprove, planDialogRefine}, ""))
+		assert.NotNil(t, ompProvider{}.ReadControlRequest(agent.NewControlRequestInput(other)).GetQuestion())
+
+		_, err := ompProvider{}.AnswerControlRequest(agent.ControlAnswerInput{
+			Request:   agent.NewControlRequestInput(other),
+			RequestID: "r1",
+			Prompt:    prompt,
+			Decision:  agenttest.PlanDecision(&leapmuxv1.PlanDecision{Approve: true}),
+		})
+		require.Error(t, err)
+
+		passthrough := ompProvider{}.ResolveControlResponse(agent.ControlResponseContext{
+			RequestID:       "r1",
+			RequestPayload:  other,
+			ResponseContent: []byte(`{"type":"extension_ui_response","id":"r1","value":"Approve and execute"}`),
+		})
+		assert.False(t, passthrough.Withhold)
+		assert.Equal(t, agent.PlanModeControlNone, passthrough.PlanModeControl)
+		assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Approve and execute"}`, string(passthrough.Content))
+	})
+
+	t.Run("recognizes title-only plan approval without planFilePath", func(t *testing.T) {
+		t.Parallel()
+		titleOnly := ompJSON(t, ompPlanApprovalDialog(
+			"Approve plan \"demo\" and start implementation?",
+			[]string{planDialogApprove, planDialogRefine},
+			"",
+		))
+		assert.NotNil(t, ompProvider{}.ReadControlRequest(agent.NewControlRequestInput(titleOnly)).GetPlan())
+	})
+
+	t.Run("PlanApprovalOptions maps empty to nil and non-empty to permissionMode", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, ompProvider{}.PlanApprovalOptions(""))
+		assert.Equal(t, map[string]string{agent.OptionIDPermissionMode: contracts.OhMyPiApprovalModeYolo},
+			ompProvider{}.PlanApprovalOptions(contracts.OhMyPiApprovalModeYolo))
+	})
+
+	t.Run("generic select with unrelated options stays a question", func(t *testing.T) {
+		t.Parallel()
+		other := ompJSON(t, ompPlanApprovalDialog("Pick one", []string{"A", "B"}, ""))
+		assert.NotNil(t, ompProvider{}.ReadControlRequest(agent.NewControlRequestInput(other)).GetQuestion())
+	})
+}

@@ -47,9 +47,6 @@ type openCodePendingControl struct {
 	automaticAttempted bool
 	// requiresPerson keeps Auto-approve from answering the permission.
 	requiresPerson bool
-	// A successful PUT leaves only the native acknowledgement pending.
-	// This scope never contains the secret. The registry mutex protects it.
-	savedScope string
 }
 
 type openCodeControls struct {
@@ -271,28 +268,16 @@ func (r *openCodeControls) publish(record *openCodePendingControl) error {
 		return nil
 	}
 	record.publishing = true
-	scope := record.savedScope
 	r.mu.Unlock()
 	inputIDs := resolveOpenCodeControlInputs(record.owner, record.sourceMessageID)
-	payload := record.payload
-	var err error
-	if scope != "" {
-		var envelope openCodeControlEnvelope
-		if err = json.Unmarshal(payload, &envelope); err == nil {
-			envelope.SavedScope = scope
-			payload, err = json.Marshal(envelope)
-		}
-	}
-	if err == nil {
-		err = record.owner.sink.PublishControlRequest(agent.ControlRequest{
-			AgentSessionID: record.owner.sessionID,
-			NativeInputIDs: inputIDs,
-			RequestID:      record.requestID,
-			InstanceID:     record.instanceID,
-			Payload:        payload,
-			SpanID:         record.spanID,
-		})
-	}
+	err := record.owner.sink.PublishControlRequest(agent.ControlRequest{
+		AgentSessionID: record.owner.sessionID,
+		NativeInputIDs: inputIDs,
+		RequestID:      record.requestID,
+		InstanceID:     record.instanceID,
+		Payload:        record.payload,
+		SpanID:         record.spanID,
+	})
 	r.mu.Lock()
 	record.publishing = false
 	current := r.pending[record.requestID] == record
@@ -447,12 +432,11 @@ func (r *openCodeControls) answer(input agent.RawInput) error {
 		r.mu.Unlock()
 		return agent.ErrControlRequestNotPending
 	}
-	scope := record.savedScope
 	r.mu.Unlock()
 	if err := agent.ControlInstanceRefusal(record.instanceID, input.ControlInstanceID); err != nil {
 		return err
 	}
-	answer, secret, err := record.readAnswer(raw, scope)
+	answer, err := readOpenCodeControlAnswer(raw, record.requestID, record.kind)
 	if err != nil {
 		return err
 	}
@@ -479,12 +463,6 @@ func (r *openCodeControls) answer(input agent.RawInput) error {
 	record.answering = true
 	record.attempt++
 	r.mu.Unlock()
-	if secret != nil {
-		return r.sendEnvSecret(record, *secret)
-	}
-	if scope != "" && !answer.Cancel {
-		return r.acknowledgeEnvSecret(record, scope)
-	}
 	return r.send(record, answer)
 }
 
@@ -549,7 +527,6 @@ func (r *openCodeControls) reconcilePending(kind, sessionID string) error {
 					owner: record.owner, requestID: record.requestID, nativeID: record.nativeID,
 					instanceID: id.Generate(), kind: record.kind, sourceMessageID: record.sourceMessageID, spanID: record.spanID, payload: record.payload,
 					order: record.order, automaticAttempted: record.automaticAttempted,
-					savedScope: record.savedScope,
 				}
 				r.pending[record.requestID] = replacement
 				replacements = append(replacements, replacement)
@@ -607,10 +584,7 @@ func (r *openCodeControls) settle(record *openCodePendingControl, err error) err
 	r.mu.Lock()
 	current := r.pending[record.requestID] == record
 	record.answering = false
-	// Even a definite refusal of the form reply needs a fresh claim after
-	// the secret was stored. The value must never be requested a second time.
-	recoverPending := uncertain || err != nil && !settledElsewhere && record.savedScope != ""
-	record.uncertain = recoverPending
+	record.uncertain = uncertain
 	remove := current && (err == nil || settledElsewhere || record.publicationFailed && !uncertain)
 	if remove {
 		delete(r.pending, record.requestID)
@@ -624,7 +598,7 @@ func (r *openCodeControls) settle(record *openCodePendingControl, err error) err
 	if reject {
 		err = errors.Join(err, r.rejectNative(record))
 	}
-	if current && recoverPending {
+	if current && uncertain {
 		r.requestRecovery()
 	}
 	if uncertain {

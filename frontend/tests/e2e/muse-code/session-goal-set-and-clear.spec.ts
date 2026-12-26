@@ -5,6 +5,7 @@
  * The objective reaches the model. The panel shows the goal state that Muse reports.
  */
 import { expect } from '@playwright/test'
+import { withCleanup } from '../helpers/cleanup'
 import { clearGoal, expandGoalsAndTodosSection, expectEmptyGoalCard, expectGoalObjective, expectGoalStatus, scriptedObjective, setGoal } from '../helpers/goalsAndTodos'
 import { completeGoalToolCall } from '../helpers/providerToolCalls'
 import { assistantBubbles, sendMessage, waitForAgentIdle } from '../helpers/ui'
@@ -46,8 +47,10 @@ museTest('sets a native goal through the panel and clears it after reload', asyn
 
 museTest('reads a completed native goal as done', async ({ native }) => {
   const { page, modelScript } = native
+  const gate = 'muse-goal-complete-gate'
   const start = await modelScript.queue(
     {
+      gate,
       toolCalls: [
         completeGoalToolCall(native.provider, 'muse-goal-complete'),
       ],
@@ -55,13 +58,18 @@ museTest('reads a completed native goal as done', async ({ native }) => {
     { text: 'The native goal is complete.' },
   )
   const objective = scriptedObjective(modelScript, 'Complete the native goal with the scripted tool.')
-  await setGoal(page, objective)
-  await modelScript.waitForSteps(start + 2)
-  await waitForAgentIdle(page)
-  await expectGoalObjective(page, objective)
-  await expectGoalStatus(page, 'done')
-  await page.reload()
-  await expandGoalsAndTodosSection(page)
-  await expectGoalObjective(page, objective)
-  await expectGoalStatus(page, 'done')
+  await withCleanup(async () => {
+    await setGoal(page, objective, async () => {
+      await modelScript.waitForGate(gate)
+    })
+    await modelScript.releaseGate(gate)
+    await modelScript.waitForSteps(start + 2)
+    await waitForAgentIdle(page)
+    await expectGoalObjective(page, objective)
+    await expectGoalStatus(page, 'done')
+    await page.reload()
+    await expandGoalsAndTodosSection(page)
+    await expectGoalObjective(page, objective)
+    await expectGoalStatus(page, 'done')
+  }, async () => { await modelScript.releaseGateIfHeld(gate) })
 })

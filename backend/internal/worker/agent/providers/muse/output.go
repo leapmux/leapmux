@@ -373,7 +373,10 @@ func (a *Agent) endSessionCompactions(state *sessionState) {
 func museSilentItem(item nativeItem) bool {
 	// The worker owns root and child user rows. Spawn metadata supplies the
 	// initial child prompt; the input queue supplies later human messages.
+	// toolCallArguments is a live-only experimental argument-streaming fragment;
+	// the following toolCall item is authoritative.
 	return item.Kind == contracts.MuseItemKindUserMessage || item.Kind == museItemSubagent || item.Kind == museItemReminderChild ||
+		item.Kind == museItemToolCallArguments ||
 		item.Kind == contracts.MuseItemKindHookRun && item.Status == contracts.MuseItemStatusCompleted
 }
 

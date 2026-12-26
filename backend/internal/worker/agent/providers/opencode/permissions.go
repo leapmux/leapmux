@@ -82,7 +82,7 @@ var openCodeActionsWithoutChanges = []string{
 	"read", "glob", "grep", "webfetch", "websearch", "skill", "todowrite",
 	"opencode_list_mcp_resources", "opencode_read_mcp_resource", "opencode_list_mcp_events",
 	// The tool shows its own form, so a permission request would ask twice.
-	"question", "request_secret",
+	"question",
 	// Each call of the script, each call of the subagent, and each read, edit, and
 	// command in the directory has its own permission check.
 	"execute", "subagent", openCodeActionExternalDirectory,

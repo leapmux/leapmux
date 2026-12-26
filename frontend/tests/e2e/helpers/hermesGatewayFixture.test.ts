@@ -66,7 +66,6 @@ describe('isolated Hermes gateway fixture', () => {
     const failure = new Error('The Worker stopped before it came online.')
     const server = {
       hubUrl: 'http://isolated.invalid',
-      boundHubUrl: '',
       adminToken: '',
       adminUserId: '',
       workerId: 'suite',

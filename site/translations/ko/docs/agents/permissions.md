@@ -3,7 +3,7 @@ title: "권한과 승인"
 description: "새 에이전트가 묻지 않고 하는 일을 알아보고, 더 자주 또는 덜 자주 묻게 하고, 승인 요청과 질문, 계획에 응답하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
+source_blob: 6ea54894e523578d9524d44bae7d080c847b88a8
 ---
 
 에이전트는 권한 모드가 허용하지 않는 작업을 하기 전에 사용자에게 묻습니다. 이 페이지에서는 새 에이전트가 묻지 않고 하는 일, 이를 바꾸는 방법, 에이전트에 응답하는 방법을 설명합니다.
@@ -33,7 +33,7 @@ source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
 
 - 모든 에이전트에 **Smart permissions**가 있는 것은 아닙니다. 어떤 에이전트에 있는지는 [기능 매트릭스](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut)에서 확인할 수 있습니다. 안전 검사는 에이전트의 일부입니다. 이 검사는 모델을 사용하는 경우가 많으며, 모델은 실수할 수도 있고 토큰을 소비할 수도 있습니다.
 - **Bypass permissions**는 Pi를 제외한 모든 에이전트에서 사용할 수 있습니다. 일부 에이전트는 이때도 자체 거부 규칙을 적용합니다.
-- Muse Code와 Oh My Pi에서는 Plan 모드를 사용할 수 없습니다. Antigravity CLI에서는 Plan 모드가 파일 변경을 막지 않습니다.
+- Muse Code에서는 Plan 모드를 사용할 수 없습니다. Antigravity CLI에서는 Plan 모드가 파일 변경을 막지 않습니다.
 
 {{< callout type="warning" >}}
 **Bypass permissions**는 직접 해제할 때까지 켜져 있습니다. 그동안 에이전트는 묻지 않고 파일을 삭제하고 어떤 명령이든 실행할 수 있습니다.
@@ -43,7 +43,7 @@ source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
 
 - **시작하기 전:** 런처의 메시지 입력란 아래에서 모드를 선택하세요. 여기에 모드가 없으면 **More Agent Options**(**…**)를 여세요. 이 메뉴에는 **Smart permissions**와 **Bypass permissions**도 있습니다.
 - **세션 중:** 컴포저 아래의 상태 표시줄에서 모드를 선택하거나 **+** 메뉴를 여세요.
-- **Plan 모드:** 다른 모드처럼 선택하거나 컴포저에서 `Shift+Tab`을 누르세요. 이 키는 Qoder CLI, Hermes, Pi에서는 작동하지 않습니다. Hermes에서는 `/plan`과 작업 내용을 입력하세요. Pi에서 `/plan` 명령을 사용하려면 [확장 프로그램](/agents/pi/)이 필요합니다.
+- **Plan 모드:** 다른 모드처럼 선택하거나 컴포저에서 `Shift+Tab`을 누르세요. 이 키는 Qoder CLI, Hermes, Pi, Oh My Pi에서는 작동하지 않습니다. Hermes에서는 `/plan`과 작업 내용을 입력하세요. Oh My Pi에서는 Plan 모드로 들어가려면 `/plan`을, 나가려면 `/plan off`를 입력하세요. Pi에서 `/plan` 명령을 사용하려면 [확장 프로그램](/agents/pi/)이 필요합니다.
 
 일부 에이전트에서는 모드가 작업 방식만 나타내고, 언제 물을지는 두 번째 설정이 결정합니다. [시작 모드 표](#what-a-new-agent-can-do)에는 이 설정이 모드 뒤에 나와 있으며, 예를 들어 Grok Build에서는 **Approvals**입니다. 이 설정은 런처에서는 **…** 메뉴에, 세션 중에는 **+** 메뉴에 있습니다. 상태 표시줄에는 모드만 표시되므로, 이런 에이전트에서 **Bypass permissions**가 켜져 있어도 상태 표시줄로는 알 수 없습니다.
 
@@ -83,7 +83,10 @@ Plan 모드에서 에이전트는 계획을 작성하고 **Plan ready for review
    - **Bypass**는 모든 것을 묻지 않고 실행합니다.
    - 빼기 기호(**Unchanged**)는 에이전트가 계획 단계 다음에 사용하는 모드를 선택합니다.
      - Claude Code는 계획 전의 모드로 돌아가며, 그 모드가 **Bypass permissions**인 경우에도 마찬가지입니다. Plan 모드로 시작했다면 **Default**로 돌아가며, 이 모드는 사용자에게 묻습니다.
-     - Codex와 GitHub Copilot은 지금의 권한을 유지하며, 그 권한이 **Bypass permissions**인 경우에도 마찬가지입니다.
+     - Codex, GitHub Copilot, Oh My Pi는 지금의 권한을 유지하며, 그 권한이 **Bypass permissions**인 경우에도 마찬가지입니다.
+     - Antigravity CLI는 파일 변경과 명령 실행 전에 묻는 **Default**를 사용합니다.
+     - Devin은 폴더 안의 파일을 변경하고, 명령 실행이나 폴더 밖의 파일 변경 전에 묻는 **Code**를 사용합니다.
+     - ZCode는 파일을 변경하고 명령을 실행하며 위험한 작업 전에 묻는 **Build**를 사용합니다.
      - Qoder CLI는 묻지 않고 파일을 변경하는 **Accept Edits**를 사용합니다.
    - Grok Build, DeepSeek Harness, Pi에는 이런 선택 항목이 없습니다. 이 에이전트들은 지금의 권한으로 계속합니다.
 3. 계획만 담긴 빈 컨텍스트로 작업을 시작하려면 **Clear Context**를 켜세요. 옆의 숫자는 지금 컨텍스트가 얼마나 찼는지 보여 줍니다.
@@ -100,8 +103,6 @@ OpenCode, Command Code, Hermes는 계획을 작성하지만 승인을 요청하�
 - 에이전트가 그 값으로 무엇을 하는지는 LeapMux가 통제하지 않습니다.
 
 비밀번호를 절대 일반 메시지로 보내지 마세요. 채팅에는 모든 메시지가 보관됩니다.
-
-OpenCode는 전달받은 시크릿을 저장합니다. 저장된 시크릿을 확인하고 삭제하려면 **+** 메뉴를 열고 **Stored Secrets…**\ 를 선택하세요.
 
 ## 명령줄 사용하기 {#use-the-command-line}
 
