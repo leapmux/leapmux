@@ -47,11 +47,20 @@ export function validateDetailRecord(record) {
 export function configureDetailsCapture(trusted, template, { write = record => appendFileSync(resolve(trusted, '.tmp/renovate-pr-details.jsonl'), `${JSON.stringify(record)}\n`) } = {}) {
   if (!isAbsolute(trusted) || typeof template !== 'string')
     throw new Error('PR detail capture requires an absolute trusted checkout and a body template.')
+  // Renovate renders one body several times: first with the complete fragments, to measure
+  // it, and then with `notes` and `changelogs` cut when the body exceeds the limit of the
+  // platform. The publisher keeps the last record of a branch, so record only the first.
+  let captured
+  const rendersAgain = root => captured !== undefined
+    && ['header', 'table', 'warnings'].every(field => root[field] === captured[field])
+    && ['notes', 'changelogs'].every(field => root[field].length <= captured[field].length)
   const dispose = registerRootHelper('leapmuxPrDetails', {
     // Advisory notes are also compiled as templates. They must not invoke this writer.
     accepts: root => contentFields.every(field => Object.hasOwn(root ?? {}, field) && typeof root[field] === 'string'),
     rejection: 'PR details can only be captured from the PR body renderer.',
   }, (root) => {
+    if (rendersAgain(root))
+      return ''
     const identity = JSON.parse(root.header.trim())
     const record = validateDetailRecord({
       version: 1,
@@ -61,6 +70,7 @@ export function configureDetailsCapture(trusted, template, { write = record => a
     })
     mkdirSync(resolve(trusted, '.tmp'), { recursive: true })
     write(record)
+    captured = Object.fromEntries(contentFields.map(field => [field, root[field]]))
     return ''
   })
   return {
