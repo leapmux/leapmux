@@ -7059,6 +7059,41 @@ describe('useTabOperations artifacts library tab', () => {
       expect(await closing).toBe(false)
     }, undefined, (id: string) => id !== 'w-dead'))
 
+    it('says why the Hub refuses the recovery of a stale tab that got pinned during the review', () => withSetup(async (s) => {
+      mockGetWorker.mockRejectedValue(new ConnectError('worker missing', Code.NotFound))
+      addTestTab({ type: TabType.AGENT, id: 'dead', tileId: 'tile-1', position: 'c', workerId: 'w-dead' })
+      const closing = s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'dead')!)
+      await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('lost-worker-recovery'))
+      const recovery = s.ops.closeTree()!
+      if (recovery.kind !== 'lost-worker-recovery')
+        throw new Error('expected the recovery of a lost Worker')
+      emitSetTabPinned(TabType.AGENT, 'dead', true)
+      s.harness.onCommit = async () => rejection(LayoutCommandRejectionReason.TAB_PINNED)
+
+      expect(await recovery.confirm()).toBe('The Hub refused this layout recovery. Unpin pinned tabs before closing them.')
+      expect(s.ops.closeTree()?.kind).toBe('lost-worker-recovery')
+      recovery.cancel()
+      expect(await closing).toBe(false)
+      expect(s.view.getById(TabType.AGENT, 'dead')).toBeDefined()
+    }, undefined, (id: string) => id !== 'w-dead'))
+
+    it('refuses the close of a native view that gets pinned while the Worker lists its descendants', () => withSetup(async (s) => {
+      const at = { type: TabType.AGENT, tileId: 'tile-1', workerId: 'w-1' } as const
+      addTestTab({ ...at, id: 'root', position: 'c' })
+      addTestTab({ ...at, id: 'view', position: 'd', nativeRootAgentId: 'root' })
+      addTestTab({ ...at, id: 'sibling', position: 'e', nativeRootAgentId: 'root' })
+      mockListAgents.mockImplementationOnce(async () => {
+        emitSetTabPinned(TabType.AGENT, 'view', true)
+        return { agents: [{ id: 'view', parentAgentId: 'root', rootAgentId: 'root' }] }
+      })
+      const onCommit = vi.fn(async () => rejection(LayoutCommandRejectionReason.TAB_PINNED))
+      s.harness.onCommit = onCommit
+
+      expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'view')!)).toBe(false)
+      expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin this tab before closing it.')
+      expect(onCommit).not.toHaveBeenCalled()
+    }))
+
     it('refuses a tab that the state holds as pinned, whatever the caller passes', () => withSetup(async (s) => {
       addTestTab({ type: TabType.AGENT, id: 'p', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
       const stale = s.view.getById(TabType.AGENT, 'p')!

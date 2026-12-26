@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { createLayoutProjectionMemo, ProjectionCache, projectLayout } from './project'
 import { emptyLayoutState } from './state'
 
@@ -44,36 +45,24 @@ function twoWorkspaceState(): LayoutState {
       },
     },
     tabs: {
-      'tab-b': {
-        tabType: TabType.ARTIFACT,
+      'tab-b': makeLayoutTab({
         tabId: 'tab-b',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
+        tabType: TabType.ARTIFACT,
         position: 'z',
-        pinned: false,
-        parentTabId: '',
         parentRev: 2n,
-        nativeRootAgentId: '',
         attentionMode: TabAttentionMode.MUTED,
         artifactViewMode: TabArtifactViewMode.SOURCE,
-      },
-      'tab-A': {
-        tabType: TabType.FILE,
+      }),
+      'tab-A': makeLayoutTab({
         tabId: 'tab-A',
+        tabType: TabType.FILE,
         workspaceId: 'ws-2',
         tileId: 'root-2',
-        workerId: 'w-1',
         position: 'n',
-        pinned: false,
-        parentTabId: '',
-        parentRev: 1n,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
         displayMode: TabDisplayMode.RENDER,
         fileViewMode: TabFileViewMode.WORKING,
         fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
-      },
+      }),
     },
   }
 }

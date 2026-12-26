@@ -1580,6 +1580,14 @@ describe('useShortcuts', () => {
       expect(props.tabOps.handleTogglePin).toHaveBeenCalledOnce()
     })
 
+    it('ignores app.togglePinTab when no tab has the focus', () => {
+      const props: UseShortcutsProps = { ...makeProps(), resolveFocusedTab: () => null }
+      renderShortcuts(props)
+
+      executeCommand('app.togglePinTab')
+      expect(props.tabOps.handleTogglePin).not.toHaveBeenCalled()
+    })
+
     it('ignores app.togglePinTab when a local draft tab is active', () => {
       const focusedTab: Tab = {
         type: TabType.AGENT,

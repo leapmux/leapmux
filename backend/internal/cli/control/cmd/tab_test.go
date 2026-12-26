@@ -2072,6 +2072,13 @@ func TestTabPinUnpin(t *testing.T) {
 
 	quiet := runControlText(t, "tab", "pin", tabID, "-q")
 	assert.Equal(t, tabID+"\n", quiet.Stdout)
+
+	// The Hub finds a tab that another client closes before the CLI reads the layout.
+	submitted := len(hub.submitted)
+	state.Tabs = nil
+	failure := runControl(t, "tab", "pin", "id:"+tabID).requireFailure(t, cli.CodeNotFound)
+	assert.Equal(t, "no such tab: "+tabID, failure.Message)
+	assert.Len(t, hub.submitted, submitted)
 }
 
 // The Hub orders the tabs: pinned first on each tile, then by position. The CLI

@@ -39,6 +39,7 @@ import {
   openTerminalLauncher,
   openWorkspace,
   pickMenuOption,
+  pickPosixShell,
   sendMessage,
   setWorkingDir,
   terminalTabs,
@@ -173,10 +174,9 @@ test.describe('Branch context menu', () => {
       await loginViaToken(page, adminToken)
       await openWorkspace(page, workspaceId)
       const dialog = await openAgentLauncher(page)
-      const choosePrimary = dialog.getByTestId('choose-primary')
-      if (!await choosePrimary.isVisible())
-        await dialog.getByTestId('primary-directory').click()
-      await choosePrimary.click()
+      // Until the folder of the Worker is there, the chip "Choose Folder" is a plain
+      // label, and a click on it does nothing. Only the later button holds this element.
+      await dialog.getByTestId('primary-directory').click()
       const candidate = dialog.getByPlaceholder('Enter path…')
       await candidate.fill(repo)
       await candidate.press('Enter')
@@ -219,7 +219,7 @@ test.describe('Branch context menu', () => {
       await pickMenuOption(dialog, 'worker-select-menu', worker.workerId)
       await expect(page.getByRole('dialog', { name: 'Confirm draft change' })).toHaveCount(0)
       await setWorkingDir(page, otherRepo)
-      await pickMenuOption(dialog, 'shell-select-menu', '/bin/sh')
+      await pickPosixShell(dialog)
       const beforeTerminal = scanCount()
       await dialog.getByTestId('launch-terminal').click()
       await expect(terminalTabs(page)).toHaveCount(1)

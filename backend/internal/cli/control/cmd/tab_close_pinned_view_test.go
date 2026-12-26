@@ -3,6 +3,9 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -283,6 +286,61 @@ func TestStructuralCloseWithAnOffTileNativeView(t *testing.T) {
 
 			assert.Contains(t, failure.Message, viewID)
 			assert.Equal(t, tc.hints, failure.Hints)
+			assert.Empty(t, *submitted)
+			assert.Empty(t, worker.closed())
+		})
+	}
+}
+
+// The layout knows only the root agent of a native view, not its parent view. The
+// Worker reports the views below a closed view, and a pin on one of them must
+// refuse the close as well.
+func TestNativeViewCloseRefusesAPinnedDescendantThatTheWorkerReports(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		closed []string
+		pinned []string
+	}{
+		{name: "one closed view", closed: []string{"parent"}, pinned: []string{"child"}},
+		{name: "several closed views", closed: []string{"parent", "sibling"}, pinned: []string{"child"}},
+		{name: "several pinned descendants", closed: []string{"parent"}, pinned: []string{"child", "grandchild"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTabCloseLayoutFixture(t)
+			workerID := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+			ids := map[string]string{
+				"root": fullTestID("view-root"), "parent": fullTestID("view-parent"), "sibling": fullTestID("view-sibling"),
+				"child": fullTestID("view-child"), "grandchild": fullTestID("view-grandchild"),
+			}
+			f.publish(t, ids["root"], workerID, "", leapmuxv1.TabType_TAB_TYPE_AGENT)
+			for _, name := range []string{"parent", "sibling", "child", "grandchild"} {
+				f.placeNative(t, ids[name], ids["root"], workerID, f.workspaceID, f.rootNodeID)
+			}
+			var pinnedIDs []string
+			for _, name := range tc.pinned {
+				f.commit(t, cmdSetTabPinned(leapmuxv1.TabType_TAB_TYPE_AGENT, ids[name], true))
+				pinnedIDs = append(pinnedIDs, ids[name])
+			}
+			slices.Sort(pinnedIDs)
+			hub, submitted := f.engineHub(t, workerID)
+			worker := &childCloseWorker{agents: []*leapmuxv1.AgentInfo{
+				{Id: ids["root"]},
+				{Id: ids["parent"], ParentAgentId: ids["root"]}, {Id: ids["sibling"], ParentAgentId: ids["root"]},
+				{Id: ids["child"], ParentAgentId: ids["parent"]}, {Id: ids["grandchild"], ParentAgentId: ids["child"]},
+			}}
+			harness := startHubChannelHarness(t, hub, worker)
+			args := []string{"tab", "close"}
+			for _, name := range tc.closed {
+				args = append(args, "id:"+ids[name])
+			}
+
+			failure := runControl(t, append(args, "--hub", harness.url)...).requireFailure(t, cli.CodeConflict)
+
+			want := fmt.Sprintf(`cannot close pinned tab %s; unpin it first with "leapmux tab unpin %s"`, pinnedIDs[0], pinnedIDs[0])
+			if len(pinnedIDs) > 1 {
+				want = fmt.Sprintf(`cannot close %d pinned tabs (%s); unpin them first with "leapmux tab unpin <tab>"`, len(pinnedIDs), strings.Join(pinnedIDs, ", "))
+			}
+			assert.Equal(t, want, failure.Message)
 			assert.Empty(t, *submitted)
 			assert.Empty(t, worker.closed())
 		})

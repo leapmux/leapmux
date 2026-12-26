@@ -550,7 +550,8 @@ func (s *Suite) testLayout(t *testing.T) {
 		wsID := SeedWorkspace(t, st, user.ID, "Tab Pin WS")
 		worker := SeedWorker(t, st, user.ID)
 
-		tileID := id.Generate()
+		tileSuffix := id.Generate()[1:]
+		tileID, laterTileID := "a"+tileSuffix, "b"+tileSuffix
 		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
 			UserID: uid, NodeID: tileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
 		}))
@@ -637,6 +638,24 @@ func (s *Suite) testLayout(t *testing.T) {
 		byWSs, err = st.Layout().ListTabsByWorkspaces(ctx, uid, []string{wsID})
 		require.NoError(t, err)
 		assert.Equal(t, expectedAfter, tabIDsOf(byWSs))
+
+		// A pin orders a tab inside its tile only, so a pinned tab of a later tile
+		// stays after every tab of the first one.
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: laterTileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		t4 := id.Generate()
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: t4, WorkspaceID: wsID, TileID: laterTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker.ID,
+			Position: "a", UpdatedRev: 12, Pinned: true,
+		}))
+		byWS, err = st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		assert.Equal(t, []string{t3, t1, t2, t4}, tabIDsOf(byWS))
+		byWSs, err = st.Layout().ListTabsByWorkspaces(ctx, uid, []string{wsID})
+		require.NoError(t, err)
+		assert.Equal(t, []string{t3, t1, t2, t4}, tabIDsOf(byWSs))
 
 		// Argument validation matches UpdateTabPresentation.
 		require.ErrorIs(t, st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{

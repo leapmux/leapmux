@@ -2612,6 +2612,17 @@ export async function pickMenuOption(scope: Locator, base: string, value: string
 }
 
 /**
+ * Pick the shell `sh` in the terminal launcher.
+ *
+ * The Worker lists it once, with the first directory of its `PATH` that holds it. On a system where `/bin` is a link
+ * to `/usr/bin`, that is `/usr/bin/sh` or `/bin/sh`.
+ */
+export async function pickPosixShell(launcher: Locator): Promise<void> {
+  await openMenu(launcher, 'shell-select-menu')
+  await launcher.getByTestId('shell-select-menu').getByTestId(/^loading-menu-option-(?:\/usr)?\/bin\/sh$/).click()
+}
+
+/**
  * Open `SelectMenu` only when it is closed.
  * A caller can then read its options and select one without closing the menu between those operations.
  * An unconditional toggle would hide the item from the accessibility tree before the click.

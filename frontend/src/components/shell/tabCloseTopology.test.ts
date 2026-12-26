@@ -10,6 +10,7 @@ import { LayoutCommandCommittedSchema, LayoutCommandRejectedSchema, LayoutComman
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { closeTopologyFingerprint, commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
 
@@ -64,18 +65,12 @@ describe('commitTabTopology', () => {
           tileId: 'tile-1',
           title: 'Native view',
         } as Tab
-        const makeNativeRecord = (tabId: string): LayoutTab => ({
+        const makeNativeRecord = (tabId: string) => makeLayoutTab({
           tabId,
-          tabType: TabType.AGENT,
           workspaceId: harness.workspaceId,
           tileId: 'tile-1',
-          workerId: 'w-1',
           position: 'a',
-          pinned: false,
-          parentTabId: '',
           parentRev: 0n,
-          nativeRootAgentId: '',
-          attentionMode: 1,
         })
         const unhandled = vi.fn()
         process.on('unhandledRejection', unhandled)

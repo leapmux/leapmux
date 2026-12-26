@@ -37,6 +37,7 @@ import {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { applyLayoutCommand } from './reducer'
 import { emptyLayoutState } from './state'
 
@@ -77,19 +78,10 @@ function baseState(): LayoutState {
       },
     },
     tabs: {
-      't-1': {
-        tabType: TabType.AGENT,
+      't-1': makeLayoutTab({
         tabId: 't-1',
-        workspaceId: 'ws-1',
-        tileId: 'root-1',
-        workerId: 'w-1',
         position: 'n',
-        parentTabId: '',
-        parentRev: 1n,
-        pinned: false,
-        nativeRootAgentId: '',
-        attentionMode: TabAttentionMode.NORMAL,
-      },
+      }),
     },
   }
 }
@@ -236,32 +228,18 @@ describe('applyLayoutCommand', () => {
       ...state,
       tabs: {
         ...state.tabs,
-        't-2': {
-          tabType: TabType.TERMINAL,
+        't-2': makeLayoutTab({
           tabId: 't-2',
-          workspaceId: 'ws-1',
+          tabType: TabType.TERMINAL,
           tileId: 'right',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
-        't-3': {
-          tabType: TabType.FILE,
+        }),
+        't-3': makeLayoutTab({
           tabId: 't-3',
-          workspaceId: 'ws-1',
+          tabType: TabType.FILE,
           tileId: 'left-bottom',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -459,45 +437,25 @@ describe('applyLayoutCommand', () => {
       ...split,
       tabs: {
         ...split.tabs,
-        't-parent': {
-          tabType: TabType.AGENT,
+        't-parent': makeLayoutTab({
           tabId: 't-parent',
-          workspaceId: 'ws-1',
           tileId: 'right',
-          workerId: 'w-1',
           position: 'a',
-          parentTabId: '',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
-        't-extra': {
-          tabType: TabType.FILE,
+        }),
+        't-extra': makeLayoutTab({
           tabId: 't-extra',
-          workspaceId: 'ws-1',
+          tabType: TabType.FILE,
           tileId: 'right',
-          workerId: 'w-1',
           position: 'b',
           parentTabId: 't-1',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
-        't-child': {
-          tabType: TabType.FILE,
+        }),
+        't-child': makeLayoutTab({
           tabId: 't-child',
-          workspaceId: 'ws-1',
+          tabType: TabType.FILE,
           tileId: 'right',
-          workerId: 'w-1',
           position: 'c',
           parentTabId: 't-1',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -608,19 +566,12 @@ describe('applyLayoutCommand', () => {
       ...state,
       tabs: {
         ...state.tabs,
-        'fw-tab': {
-          tabType: TabType.TERMINAL,
+        'fw-tab': makeLayoutTab({
           tabId: 'fw-tab',
-          workspaceId: 'ws-1',
+          tabType: TabType.TERMINAL,
           tileId: 'fw-root',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -743,19 +694,13 @@ describe('applyLayoutCommand', () => {
       ...moved,
       tabs: {
         ...moved.tabs,
-        'fw-tab': {
-          tabType: TabType.TERMINAL,
+        'fw-tab': makeLayoutTab({
           tabId: 'fw-tab',
+          tabType: TabType.TERMINAL,
           workspaceId: 'ws-2',
           tileId: 'fw-root',
-          workerId: 'w-1',
           position: 'n',
-          parentTabId: '',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
     const blocked = applyLayoutCommand(nonEmpty, create(LayoutCommandSchema, {
@@ -800,19 +745,11 @@ describe('applyLayoutCommand', () => {
       ...baseState(),
       tabs: {
         ...baseState().tabs,
-        't-2': {
-          tabType: TabType.FILE,
+        't-2': makeLayoutTab({
           tabId: 't-2',
-          workspaceId: 'ws-1',
-          tileId: 'root-1',
-          workerId: 'w-1',
+          tabType: TabType.FILE,
           position: 'z',
-          parentTabId: '',
-          parentRev: 1n,
-          pinned: false,
-          nativeRootAgentId: '',
-          attentionMode: TabAttentionMode.NORMAL,
-        },
+        }),
       },
     }
 
@@ -1232,6 +1169,9 @@ describe('setTabPinned', () => {
     expect(unpinnedSole.tabs['p-1']?.pinned).toBe(false)
     expect(unpinnedSole.tabs['p-1']?.position).toBe('n')
 
+    // A command that states no tab type identifies the tab by its ID alone.
+    expect(setPin(state, 't-1', false, TabType.UNSPECIFIED).tabs['t-1']?.pinned).toBe(false)
+
     // Invalid tab type or missing tab is rejected (no-op).
     expect(setPin(state, 'missing', true)).toBe(state)
     expect(setPin(state, 't-1', false, TabType.TERMINAL)).toBe(state)
@@ -1282,42 +1222,25 @@ describe('setTabPinned', () => {
     state = {
       ...state,
       tabs: {
-        'root-agent': {
-          tabType: TabType.AGENT,
+        'root-agent': makeLayoutTab({
           tabId: 'root-agent',
-          workspaceId: 'ws-1',
           tileId: 'tile-a',
-          workerId: 'w-1',
           position: 'a',
-          pinned: false,
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-        },
-        'off-tile-native': {
-          tabType: TabType.AGENT,
+        }),
+        'off-tile-native': makeLayoutTab({
           tabId: 'off-tile-native',
-          workspaceId: 'ws-1',
           tileId: 'cell-0',
-          workerId: 'w-1',
           position: 'a',
           pinned: true,
-          parentTabId: '',
-          parentRev: 1n,
           nativeRootAgentId: 'root-agent',
-        },
-        'fw-pinned': {
-          tabType: TabType.TERMINAL,
+        }),
+        'fw-pinned': makeLayoutTab({
           tabId: 'fw-pinned',
-          workspaceId: 'ws-1',
+          tabType: TabType.TERMINAL,
           tileId: 'fw-root',
-          workerId: 'w-1',
           position: 'a',
           pinned: true,
-          parentTabId: '',
-          parentRev: 1n,
-          nativeRootAgentId: '',
-        },
+        }),
       },
     }
 

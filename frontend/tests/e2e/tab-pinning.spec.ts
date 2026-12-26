@@ -1,11 +1,15 @@
-import { mkdirSync } from 'node:fs'
+import type { Locator, Page } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { getRecordedToasts } from './helpers/toast'
+import { tabIdSelector } from './helpers/tabSelectors'
+import { expectToastRecorded } from './helpers/toast'
 import {
+  clickContextMenuItem,
+  clickRowMenuItem,
   loginViaToken,
   openWorkspace,
   PLATFORM_MOD,
@@ -13,6 +17,7 @@ import {
   sidebarLeafIds,
   sidebarLeaves,
   tabById,
+  workspaceChildren,
 } from './helpers/ui'
 
 interface OpenedTab {
@@ -20,16 +25,17 @@ interface OpenedTab {
   parent_tab_id?: string
 }
 
-async function openTabMenu(page: Parameters<typeof tabById>[0], tabId: string) {
-  const tab = tabById(page, tabId)
-  await expect(tab).toBeVisible()
-  await tab.click({ button: 'right' })
-  const menu = page.locator('[data-testid="tab-bar-tab-menu"]:popover-open')
-  await expect(menu).toBeVisible()
-  return menu
+/** An item of the open tab-bar menu. */
+function tabMenuItem(page: Page, testId: string): Locator {
+  return page.locator('[data-testid="tab-bar-tab-menu"]:popover-open').getByTestId(testId)
 }
 
-async function visibleTabIds(page: Parameters<typeof tabById>[0]): Promise<string[]> {
+/** The sidebar row of one tab, below the visible row of its workspace. */
+function sidebarLeaf(page: Page, workspaceId: string, tabId: string): Locator {
+  return workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(tabId)}`)
+}
+
+async function visibleTabIds(page: Page): Promise<string[]> {
   return page.locator('[data-testid="tab"]:visible').evaluateAll(tabs =>
     tabs.map(tab => tab.getAttribute('data-tab-id') ?? ''),
   )
@@ -74,13 +80,12 @@ test.describe('Tab Pinning', () => {
     await expect(sidebarLeaves(page, workspaceId)).toHaveCount(5)
 
     // Pin T3 via its tab-bar context menu.
-    const t3Menu = await openTabMenu(page, t3.id)
-    await t3Menu.getByTestId('tab-menu-pin').click()
+    await expect.poll(() => visibleTabIds(page)).toEqual([t1.id, t2.id, t3.id, c1.id, c2.id])
+    await clickContextMenuItem(tabById(page, t3.id), tabMenuItem(page, 'tab-menu-pin'))
 
     // T3 moves to position 1 in both the tab bar and the sidebar Place, shows the
     // pin indicator and divider, and hides the close button.
-    await expect.poll(() => visibleTabIds(page)).toEqual(expect.arrayContaining([t3.id, t1.id, t2.id, c1.id, c2.id]))
-    await expect.poll(async () => (await visibleTabIds(page))[0]).toBe(t3.id)
+    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, t1.id, t2.id, c1.id, c2.id])
 
     const t3Tab = tabById(page, t3.id)
     await expect(t3Tab).toHaveAttribute('data-pinned', 'true')
@@ -92,37 +97,30 @@ test.describe('Tab Pinning', () => {
     expect(await t3Tab.evaluate(el => el.nextElementSibling?.getAttribute('data-testid'))).toBe('tab-pinned-divider')
 
     await expect.poll(async () => (await sidebarLeafIds(page, workspaceId))[0]).toBe(t3.id)
-    const t3Leaf = sidebarLeaves(page, workspaceId).locator(`[data-tab-id="${t3.id}"]`).or(
-      sidebarLeaves(page, workspaceId).filter({ hasText: 'T3' }),
-    ).first()
+    const t3Leaf = sidebarLeaf(page, workspaceId, t3.id)
     await expect(t3Leaf).toHaveAttribute('data-pinned', 'true')
     await expect(t3Leaf.getByTestId('sidebar-tab-pin')).toBeVisible()
     await expect(t3Leaf.getByTestId('workspace-tab-close')).toHaveCount(0)
 
     // Verify disabled Close with tooltip reason in T3's context menu, then dismiss
     // the menu and verify $mod+w shows the warning toast without closing T3.
-    const t3PinnedMenu = await openTabMenu(page, t3.id)
-    const disabledClose = t3PinnedMenu.getByTestId('tab-menu-close')
+    await t3Tab.click({ button: 'right' })
+    const disabledClose = tabMenuItem(page, 'tab-menu-close')
     await expect(disabledClose).toBeDisabled()
     await disabledClose.locator('..').hover()
     await expect(page.getByRole('tooltip')).toContainText('Unpin this tab before closing it')
     await page.keyboard.press('Escape')
-    await expect(t3PinnedMenu).toBeHidden()
+    await expect(disabledClose).toBeHidden()
 
     await t3Tab.getByRole('tab').click()
     await expect(t3Tab).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press(`${PLATFORM_MOD}+w`)
-    await expect.poll(async () =>
-      (await getRecordedToasts(page)).some(
-        toast => toast.variant === 'danger' && toast.message.includes('Unpin this tab before closing it.'),
-      ),
-    ).toBe(true)
+    await expectToastRecorded(page, 'Unpin this tab before closing it.')
     await expect(t3Tab).toBeVisible()
 
     // Pin child tab C2 under T1 and verify C2 moves ahead of C1 in the sidebar;
     // attempting to close T1 is blocked while its child C2 is pinned.
-    const c2Menu = await openTabMenu(page, c2.id)
-    await c2Menu.getByTestId('tab-menu-pin').click()
+    await clickContextMenuItem(tabById(page, c2.id), tabMenuItem(page, 'tab-menu-pin'))
 
     await expect.poll(async () => {
       const ids = await sidebarLeafIds(page, workspaceId)
@@ -139,26 +137,30 @@ test.describe('Tab Pinning', () => {
 
     const t1Tab = tabById(page, t1.id)
     await t1Tab.getByTestId('tab-close').click()
-    await expect.poll(async () =>
-      (await getRecordedToasts(page)).some(
-        toast => toast.variant === 'danger' && toast.message.includes('Unpin pinned child tabs before closing this tab.'),
-      ),
-    ).toBe(true)
+    await expectToastRecorded(page, 'Unpin pinned child tabs before closing this tab.')
     await expect(t1Tab).toBeVisible()
     await expect(tabById(page, c2.id)).toBeVisible()
+
+    // The CLI pins and unpins a tab, and the open page follows. The unpin keeps the
+    // place of T2, so only the marker shows it.
+    await runCLI(cli, ['tab', 'pin', t2.id])
+    await expect(tabById(page, t2.id)).toHaveAttribute('data-pinned', 'true')
+    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, c2.id, t2.id, t1.id, c1.id])
+    await runCLI(cli, ['tab', 'unpin', t2.id])
+    await expect(tabById(page, t2.id)).not.toHaveAttribute('data-pinned', 'true')
+    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, c2.id, t2.id, t1.id, c1.id])
 
     // Reload and verify pinned state and ordering persist from the Hub.
     await reopenWorkspace(page, workspaceId)
     await expect(page.locator('[data-testid="tab"]:visible')).toHaveCount(5)
     await expect(tabById(page, t3.id)).toHaveAttribute('data-pinned', 'true')
     await expect(tabById(page, c2.id)).toHaveAttribute('data-pinned', 'true')
-    await expect.poll(async () => (await visibleTabIds(page)).slice(0, 2)).toEqual([t3.id, c2.id])
-    await expect.poll(async () => sidebarLeafIds(page, workspaceId)).toEqual([t3.id, t1.id, c2.id, c1.id, t2.id])
+    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, c2.id, t2.id, t1.id, c1.id])
+    await expect.poll(() => sidebarLeafIds(page, workspaceId)).toEqual([t3.id, t2.id, t1.id, c2.id, c1.id])
 
     // Unpin T3, verify x returns and T3 lands at the start of the unpinned section,
     // then close T3 cleanly.
-    const t3UnpinMenu = await openTabMenu(page, t3.id)
-    await t3UnpinMenu.getByTestId('tab-menu-unpin').click()
+    await clickContextMenuItem(tabById(page, t3.id), tabMenuItem(page, 'tab-menu-unpin'))
 
     const t3AfterUnpin = tabById(page, t3.id)
     await expect(t3AfterUnpin).not.toHaveAttribute('data-pinned', 'true')
@@ -170,5 +172,85 @@ test.describe('Tab Pinning', () => {
     await t3AfterUnpin.getByTestId('tab-close').click()
     await expect(tabById(page, t3.id)).toHaveCount(0)
     await expect(page.locator('[data-testid="tab"]:visible')).toHaveCount(4)
+  })
+
+  test('keeps the focus and the scroll position when a pin moves the tab', async ({ page, leapmuxServer }) => {
+    const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const dir = join(dataDir, 'tab-pinning-focus-dir')
+    mkdirSync(dir, { recursive: true })
+    const longFile = join(dir, 'long.txt')
+    writeFileSync(longFile, Array.from({ length: 1000 }, (_, index) => `line ${index + 1}`).join('\n'))
+
+    const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Tab Pinning Focus')
+    const place = ['--workspace', workspaceId, '--worker', workerId]
+    const openTerm = async (title: string) =>
+      await runCLI(cli, ['terminal', 'open', ...place, '--dir', dir, '--title', title]) as OpenedTab
+    const first = await openTerm('First')
+    const second = await openTerm('Second')
+    // The pin moves the long file ahead of this one, because the page lists the
+    // panes of each tab type separately.
+    const otherFile = join(dir, 'other.txt')
+    writeFileSync(otherFile, 'other')
+    const other = await runCLI(cli, ['file', 'open', otherFile, ...place]) as OpenedTab
+    const file = await runCLI(cli, ['file', 'open', longFile, ...place]) as OpenedTab
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    await expect.poll(() => visibleTabIds(page)).toEqual([first.id, second.id, other.id, file.id])
+
+    // The keyboard opens the menu on the tab button and gets the focus back there.
+    // The pin moves the row that holds both, and the browser drops the focus of a
+    // moved element.
+    const fileButton = tabById(page, file.id).getByRole('tab')
+    await fileButton.click()
+    const readLine = page.locator(`#panel-${file.id}`).getByText('line 900', { exact: true })
+    await expect(readLine).not.toBeInViewport()
+    await readLine.scrollIntoViewIfNeeded()
+    await expect(readLine).toBeInViewport()
+    await fileButton.focus()
+    await fileButton.press('Shift+F10')
+    const pinItem = tabMenuItem(page, 'tab-menu-pin')
+    await pinItem.focus()
+    await pinItem.press('Enter')
+    await expect.poll(() => visibleTabIds(page)).toEqual([file.id, first.id, second.id, other.id])
+    await expect(fileButton).toBeFocused()
+    await expect(readLine).toBeInViewport()
+
+    // The menu of a sidebar row closes completely, although the pin moves the row
+    // that holds it.
+    const leaf = sidebarLeaf(page, workspaceId, second.id)
+    const trigger = leaf.getByTestId('workspace-tab-menu-trigger')
+    await clickRowMenuItem(leaf, trigger, leaf.getByTestId('tab-menu-pin'))
+    await expect(leaf).toHaveAttribute('data-pinned', 'true')
+    await expect.poll(async () => (await sidebarLeafIds(page, workspaceId)).filter(id => id === first.id || id === second.id)).toEqual([second.id, first.id])
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('keeps the pin marker on a tile that has room for icons only', async ({ page, leapmuxServer }) => {
+    const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const dir = join(dataDir, 'tab-pinning-compact-dir')
+    mkdirSync(dir, { recursive: true })
+
+    const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Tab Pinning Compact')
+    const openTerm = async (title: string) =>
+      await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', dir, '--title', title]) as OpenedTab
+    const plain = await openTerm('Plain')
+    const pinned = await openTerm('Keep')
+    await runCLI(cli, ['tab', 'pin', pinned.id])
+    const { root_node_id: rootId } = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
+    await runCLI(cli, ['tile', 'make-grid', rootId, '--rows', '1', '--cols', '3'])
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    const strip = page.locator(':is([data-tile-size="compact"], [data-tile-size="minimal"], [data-tile-size="micro"])')
+    const pinnedTab = strip.locator(tabById(page, pinned.id))
+    const plainTab = strip.locator(tabById(page, plain.id))
+    await expect(pinnedTab.getByText('Keep')).toBeHidden()
+    await page.mouse.move(0, 0)
+    await expect(pinnedTab.getByTestId('tab-pin')).toBeVisible()
+    await expect(plainTab).toBeVisible()
+    await expect(plainTab.getByTestId('tab-close')).toBeHidden()
   })
 })

@@ -28,7 +28,7 @@ import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, pickPosixShell, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -48,7 +48,7 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     await pickMenuOption(terminalLauncher, 'worker-select-menu', worker.workerId)
     await setWorkingDir(page, worker.home)
     if (!windows)
-      await pickMenuOption(terminalLauncher, 'shell-select-menu', '/bin/sh')
+      await pickPosixShell(terminalLauncher)
     await terminalLauncher.getByTestId('launch-terminal').click()
     await expect(terminalTabs(page)).toHaveCount(1)
     const terminalId = (await terminalTabs(page).getAttribute('data-tab-id'))!

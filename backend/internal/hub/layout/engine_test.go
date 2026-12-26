@@ -3394,8 +3394,9 @@ func TestEngine_TabPinning(t *testing.T) {
 		assert.Equal(t, []string{"tab-c", "tab-a", "tab-0", "tab-b"}, tabIDsOnTile(t, f, f.ws1Root))
 		require.NoError(t, f.st.Layout().DeleteTabsByIDs(ctx, f.owner, []string{"tab-0"}))
 
-		// Unpin C -> [A(pinned), C, B], prepended before B.
-		resp = f.exec(t, "c1:layout", env(5, "unpin-c", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-c", false)))
+		// Unpin C -> [A(pinned), C, B], prepended before B. A command that states no
+		// tab type identifies the tab by its ID alone.
+		resp = f.exec(t, "c1:layout", env(5, "unpin-c", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, "tab-c", false)))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 		assert.Equal(t, []string{"tab-a", "tab-c", "tab-b"}, tabIDsOnTile(t, f, f.ws1Root))
 		tabC, err = f.st.Layout().GetTab(ctx, f.owner, "tab-c")
