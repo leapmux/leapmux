@@ -239,10 +239,10 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     expect(document.activeElement).toBe(editor)
   })
 
-  // xterm focuses its helper from a compatibility `mousedown` that, on
-  // touch, arrives after our `pointerup` dismiss. Swallow that focus so a
-  // tap on the terminal hides the keyboard instead of hiding it and
-  // showing it again.
+  // A surface can focus an editor from a compatibility `mousedown` or `click`
+  // that, on touch, arrives after our `pointerup` dismiss. Swallow that focus
+  // so a dismiss tap hides the keyboard instead of hiding it and showing it
+  // again.
   it('releases an editor that the same tap focuses after the dismiss', () => {
     const editor = focusedEditor()
     const surface = attach(document.createElement('div'))

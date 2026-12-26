@@ -280,15 +280,33 @@ describe('TerminalKeyBar', () => {
     term.textarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
 
-    // Marking an ancestor inert without firing focusout prevents writes on click and clears the bar.
+    // Marking an ancestor inert without firing focusout prevents writes, clears armed modifiers, and hides the bar.
+    getByTestId('terminal-key-ctrl').click()
+    expect(terminalKeyBarStore.modifiersFor('term-1').ctrl).toBe(true)
     const escBtn = getByTestId('terminal-key-esc')
     term.wrapper.setAttribute('inert', '')
     escBtn.click()
     expect(mockWriteToTerminalInstance).not.toHaveBeenCalled()
+    expect(terminalKeyBarStore.modifiersFor('term-1').ctrl).toBe(false)
     expect(queryByTestId('terminal-key-bar')).toBeNull()
   })
 
-  it('ignores background terminal deactivations, preserves synchronous focus transfers, and guards inactive wrappers on click', () => {
+  it('clears armed modifiers and hides the bar on click when the tracked terminal wrapper detaches', () => {
+    const term = mountTerminalFixture('term-1')
+    term.textarea.focus()
+
+    const { getByTestId, queryByTestId } = render(() => <TerminalKeyBar visible />)
+    getByTestId('terminal-key-alt').click()
+    expect(terminalKeyBarStore.modifiersFor('term-1').alt).toBe(true)
+
+    term.wrapper.remove()
+    getByTestId('terminal-key-esc').click()
+    expect(mockWriteToTerminalInstance).not.toHaveBeenCalled()
+    expect(terminalKeyBarStore.modifiersFor('term-1').alt).toBe(false)
+    expect(queryByTestId('terminal-key-bar')).toBeNull()
+  })
+
+  it('ignores background terminal deactivations, reconciles focus on deactivation, and guards inactive wrappers on click', () => {
     const term1 = mountTerminalFixture('term-1')
     const term2 = mountTerminalFixture('term-2')
     term1.textarea.focus()
@@ -302,18 +320,29 @@ describe('TerminalKeyBar', () => {
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
     expect(terminalKeyBarStore.modifiersFor('term-1').ctrl).toBe(true)
 
-    // If focus already moved synchronously to term-2 when term-1 deactivates, the bar stays visible on term-2.
-    term2.textarea.focus()
+    // If focus already moved to term-2 before focusin reached TerminalKeyBar,
+    // deactivating term-1 reconciles activeTerminalId directly to term-2.
+    const blockFocusIn = (e: Event) => e.stopImmediatePropagation()
+    document.addEventListener('focusin', blockFocusIn, true)
+    try {
+      term2.textarea.focus()
+    }
+    finally {
+      document.removeEventListener('focusin', blockFocusIn, true)
+    }
     terminalKeyBarStore.resetForTerminal('term-1')
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
     getByTestId('terminal-key-esc').click()
     expect(mockWriteToTerminalInstance).toHaveBeenCalledWith('term-2', '\x1B')
 
-    // Marking the tracked wrapper inactive without firing focusout prevents writes and clears the bar.
+    // Marking the tracked wrapper inactive without firing focusout prevents writes, clears modifiers, and hides the bar.
     mockWriteToTerminalInstance.mockClear()
+    getByTestId('terminal-key-ctrl').click()
+    expect(terminalKeyBarStore.modifiersFor('term-2').ctrl).toBe(true)
     term2.wrapper.dataset.active = 'false'
     getByTestId('terminal-key-tab').click()
     expect(mockWriteToTerminalInstance).not.toHaveBeenCalled()
+    expect(terminalKeyBarStore.modifiersFor('term-2').ctrl).toBe(false)
     expect(queryByTestId('terminal-key-bar')).toBeNull()
   })
 
@@ -347,6 +376,17 @@ describe('TerminalKeyBar', () => {
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
     escBtn.click()
     expect(mockWriteToTerminalInstance).toHaveBeenCalledWith('term-1', '\x1B')
+    expect(term.focus).toHaveBeenCalled()
+    expect(document.activeElement).toBe(term.textarea)
+
+    // Keyboard activation of a modifier key also arms it and returns focus to the terminal.
+    term.focus.mockClear()
+    const ctrlBtn = getByTestId('terminal-key-ctrl')
+    ctrlBtn.focus()
+    await Promise.resolve()
+    expect(queryByTestId('terminal-key-bar')).not.toBeNull()
+    ctrlBtn.click()
+    expect(terminalKeyBarStore.modifiersFor('term-1').ctrl).toBe(true)
     expect(term.focus).toHaveBeenCalled()
     expect(document.activeElement).toBe(term.textarea)
 
