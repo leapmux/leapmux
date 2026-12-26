@@ -99,6 +99,10 @@ describe('MarkdownPlanLayout', () => {
         />
       ))
       await settleWorkerReplies()
+      const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
+      premeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

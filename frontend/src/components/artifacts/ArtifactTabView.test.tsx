@@ -2697,7 +2697,7 @@ describe('ArtifactTabView floating table of contents', () => {
     const originalObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const mdBytes = new TextEncoder().encode('# Overview\n\nIntro\n\n## Details\n\nMore prose\n\n## Summary\n\nEnd')
-    const mermaidBytes = new TextEncoder().encode('graph LR\n  A --> B\n')
+    const mermaidBytes = new TextEncoder().encode('```mermaid\ngraph LR\n  A --> B\n```\n\n# Overview\n\n## Details\n')
     const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>')
 
     const pendingReload = deferred<GetArtifactResponse>()
@@ -2827,18 +2827,29 @@ describe('ArtifactTabView floating table of contents', () => {
       await waitFor(() => expect(body.querySelector('pre')).not.toBeNull())
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
-      // Back to Preview, then entering loading() for a pending revision suppresses ToC.
+      // Back to Preview: re-stub the remounted wrapper so ToC reappears, then verify loading() suppresses it.
       fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
       await settleWorkerReplies()
+      const remountedDocWrapper = body.querySelector<HTMLElement>(`.${artifactDocumentContent}`)!
+      expect(remountedDocWrapper).not.toBeNull()
+      Object.defineProperty(remountedDocWrapper, 'offsetHeight', { value: 1400, configurable: true })
+      remountedDocWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1400)
+      triggerResizeObserverForSync(remountedDocWrapper)
+      expect(view.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
+
       returnPendingForNextMd = true
       setAddress(makeAddress('md-art', 'rev-loading'))
       await waitFor(() => expect(body.getAttribute('aria-busy')).toBe('true'))
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
-      // Non-Markdown MERMAID artifact suppresses ToC.
+      // Non-Markdown MERMAID artifact suppresses ToC even when fenced source includes headings.
       setAddress(makeAddress('mermaid-art', 'rev-1'))
       await screen.findByRole('heading', { name: 'Mermaid Doc' })
+      await waitFor(() => {
+        expect(body.querySelectorAll('h1[data-md-anchor], h2[data-md-anchor]').length).toBeGreaterThanOrEqual(2)
+      })
       await settleWorkerReplies()
+      expect(body.querySelector(`.${artifactDocumentContent}`)).toBeNull()
       expect(view.queryByTestId('markdown-toc')).toBeNull()
 
       // Non-Markdown SVG artifact suppresses ToC and keeps artifactPanZoomTab as a direct child of artifactReaderBody.

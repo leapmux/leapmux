@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { setMarkdownTocExpandedPreference } from '~/components/chat/markdownToc/tocPreference'
+import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { KEY_MARKDOWN_TOC_EXPANDED, localStorageGet } from '~/lib/browserStorage'
 import {
   MARKDOWN_ANCHOR_ATTRIBUTE,
@@ -200,18 +201,20 @@ describe('MarkdownToc', () => {
   })
 
   it('toggles via buttons and native Escape, ignores IME Escape, restores focus without tooltip, and sets data-selection-skip and ARIA', async () => {
-    const harness = setupHarness({ surface: 'viewer', viewportWidth: 900 })
-    const root = harness.getByTestId('markdown-toc')
-    expect(root.hasAttribute('data-selection-skip')).toBe(true)
-
-    const panel = harness.getByTestId('markdown-toc-panel')
-    const minimizeBtn = harness.getByTestId('markdown-toc-minimize')
-    expect(minimizeBtn.getAttribute('aria-expanded')).toBe('true')
-    expect(minimizeBtn.getAttribute('aria-controls')).toBe(panel.id)
-
+    vi.useFakeTimers()
+    let harness: ReturnType<typeof setupHarness> | undefined
     const docEscapeSpy = vi.fn()
     document.addEventListener('keydown', docEscapeSpy)
     try {
+      harness = setupHarness({ surface: 'viewer', viewportWidth: 900 })
+      const root = harness.getByTestId('markdown-toc')
+      expect(root.hasAttribute('data-selection-skip')).toBe(true)
+
+      const panel = harness.getByTestId('markdown-toc-panel')
+      const minimizeBtn = harness.getByTestId('markdown-toc-minimize')
+      expect(minimizeBtn.getAttribute('aria-expanded')).toBe('true')
+      expect(minimizeBtn.getAttribute('aria-controls')).toBe(panel.id)
+
       // IME Escape is ignored.
       const imeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })
       panel.dispatchEvent(imeEvent)
@@ -234,6 +237,8 @@ describe('MarkdownToc', () => {
       expect(restoreBtn.getAttribute('aria-controls')).toBe(panel.id)
       await Promise.resolve()
       expect(document.activeElement).toBe(restoreBtn)
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(SHOW_DELAY_MS + 50)
       expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
       // Clicking restore re-expands and focuses minimize button without scheduling tooltip.
@@ -241,10 +246,14 @@ describe('MarkdownToc', () => {
       await Promise.resolve()
       expect(harness.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('expanded')
       expect(document.activeElement).toBe(harness.getByTestId('markdown-toc-minimize'))
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(SHOW_DELAY_MS + 50)
+      expect(document.querySelector('[role="tooltip"]')).toBeNull()
     }
     finally {
       document.removeEventListener('keydown', docEscapeSpy)
-      harness.cleanup()
+      harness?.cleanup()
+      vi.useRealTimers()
     }
   })
 
@@ -380,5 +389,36 @@ describe('MarkdownToc', () => {
     clamped.scrollEl.dispatchEvent(new Event('scroll'))
     expect(clamped.getAllByTestId('markdown-toc-item')[2]?.getAttribute('aria-current')).toBe('location')
     clamped.cleanup()
+  })
+
+  it('caps panel max-height to short viewports and scrolls clicked out-of-view items inside the ToC list', () => {
+    const harness = setupHarness({
+      surface: 'viewer',
+      viewportWidth: 900,
+      viewportHeight: 200,
+      contentHeight: 1200,
+      stickyTopPx: 8,
+    })
+    try {
+      const panel = harness.getByTestId('markdown-toc-panel')
+      expect(panel.style.maxHeight).toBe('180px')
+
+      const listEl = panel.querySelector('ul')!
+      const items = harness.getAllByTestId('markdown-toc-item')
+      listEl.scrollTop = 40
+      listEl.getBoundingClientRect = () => new DOMRect(0, 100, 200, 100)
+      // Item below the list viewport scrolls listEl downward by (item.bottom - list.bottom) = 250 - 200 = 50.
+      items[2]!.getBoundingClientRect = () => new DOMRect(0, 224, 180, 26)
+      fireEvent.click(items[2]!)
+      expect(listEl.scrollTop).toBe(90)
+
+      // Item above the list viewport scrolls listEl upward by (list.top - item.top) = 100 - 70 = 30.
+      items[0]!.getBoundingClientRect = () => new DOMRect(0, 70, 180, 26)
+      fireEvent.click(items[0]!)
+      expect(listEl.scrollTop).toBe(60)
+    }
+    finally {
+      harness.cleanup()
+    }
   })
 })

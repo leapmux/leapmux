@@ -1,4 +1,4 @@
-import { createRoot } from 'solid-js'
+import { createEffect, createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import {
   getMarkdownTocExpandedPreference,
@@ -38,45 +38,50 @@ describe('tocPreference', () => {
     resetMarkdownTocExpandedPreferenceForTests()
     expect(getMarkdownTocExpandedPreference()).toBeUndefined()
 
-    // Reactive reads update immediately on write.
+    // Subscribe a real Solid effect so every reactive update is verified.
     const seen: Array<boolean | undefined> = []
     const dispose = createRoot((cleanup) => {
-      seen.push(getMarkdownTocExpandedPreference())
+      createEffect(() => {
+        seen.push(getMarkdownTocExpandedPreference())
+      })
+      return cleanup
+    })
+    try {
+      expect(seen).toEqual([undefined])
+
       setMarkdownTocExpandedPreference(false)
-      seen.push(getMarkdownTocExpandedPreference())
       expect(localStorageGet(KEY_MARKDOWN_TOC_EXPANDED)).toBe(false)
+      expect(seen).toEqual([undefined, false])
 
       setMarkdownTocExpandedPreference(true)
-      seen.push(getMarkdownTocExpandedPreference())
       expect(localStorageGet(KEY_MARKDOWN_TOC_EXPANDED)).toBe(true)
+      expect(seen).toEqual([undefined, false, true])
 
-      // Account switch isolates preferences per account.
+      // Account switch isolates preferences per account and notifies reactive readers.
       setStorageAccountForTests('user-b')
-      seen.push(getMarkdownTocExpandedPreference())
+      expect(seen).toEqual([undefined, false, true, undefined])
       setMarkdownTocExpandedPreference(false)
-      seen.push(getMarkdownTocExpandedPreference())
+      expect(seen).toEqual([undefined, false, true, undefined, false])
 
-      // Switching back to user-a restores user-a's saved true value.
+      // Switching back to user-a restores user-a's saved true value reactively.
       setStorageAccountForTests('user-a')
-      seen.push(getMarkdownTocExpandedPreference())
+      expect(seen).toEqual([undefined, false, true, undefined, false, true])
 
-      // Peer-tab broadcasts: unrelated key does not disturb value; matching key and null resync.
+      // Peer-tab broadcasts: unrelated key does not trigger reactive update; matching key and null resync.
       const ownKey = storedKeyFor(KEY_MARKDOWN_TOC_EXPANDED)!
       localStorageSet(KEY_MARKDOWN_TOC_EXPANDED, false)
       deliverStorageChangeForTests(new Set(['leapmux:u:other:unrelated']))
-      expect(getMarkdownTocExpandedPreference()).toBe(true)
+      expect(seen).toEqual([undefined, false, true, undefined, false, true])
 
       deliverStorageChangeForTests(new Set([ownKey]))
-      expect(getMarkdownTocExpandedPreference()).toBe(false)
+      expect(seen).toEqual([undefined, false, true, undefined, false, true, false])
 
       localStorageSet(KEY_MARKDOWN_TOC_EXPANDED, true)
       deliverStorageChangeForTests(null)
-      expect(getMarkdownTocExpandedPreference()).toBe(true)
-
-      return cleanup
-    })
-    dispose()
-
-    expect(seen).toEqual([undefined, false, true, undefined, false, true])
+      expect(seen).toEqual([undefined, false, true, undefined, false, true, false, true])
+    }
+    finally {
+      dispose()
+    }
   })
 })

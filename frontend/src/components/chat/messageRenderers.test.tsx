@@ -433,6 +433,10 @@ describe('ThinkingMessage', () => {
         />
       ))
       await settleWorkerReplies()
+      const planPremeasureHost = planPremeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(planPremeasureHost, 'offsetHeight', { value: 900, configurable: true })
+      planPremeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(planPremeasureHost)
       expect(planPremeasure.queryByTestId('markdown-toc')).toBeNull()
       planPremeasure.unmount()
     }
@@ -664,8 +668,26 @@ describe('UserContentMessage browser pick cards', () => {
   it('wraps single and multi-segment browser-pick UserContentMessage in one MarkdownTocHost and suppresses in premeasureMode', async () => {
     const originalObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
+    const singleSegmentText = '# Single Heading\n\nIntro\n\n## Second Heading\n\nBody'
     const multiSegmentText = `# Before Pick\n\nIntro\n\n${pickMessage}\n\n## After Pick\n\nDetails`
     try {
+      const single = render(() => (
+        <UserContentMessage text={singleSegmentText} attachments={[]} />
+      ))
+      await settleWorkerReplies()
+      const singleHost = single.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(singleHost, 'offsetHeight', { value: 900, configurable: true })
+      singleHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(singleHost)
+
+      expect(single.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+      fireEvent.click(single.getByTestId('markdown-toc-restore'))
+      expect(single.getAllByTestId('markdown-toc-item').map(el => el.textContent)).toEqual([
+        'Single Heading',
+        'Second Heading',
+      ])
+      single.unmount()
+
       const live = render(() => (
         <UserContentMessage text={multiSegmentText} attachments={[]} />
       ))
@@ -685,6 +707,10 @@ describe('UserContentMessage browser pick cards', () => {
         <UserContentMessage text={multiSegmentText} attachments={[]} context={{ premeasureMode: true }} />
       ))
       await settleWorkerReplies()
+      const premeasureHost = premeasure.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(premeasureHost, 'offsetHeight', { value: 900, configurable: true })
+      premeasureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(premeasureHost)
       expect(premeasure.queryByTestId('markdown-toc')).toBeNull()
       premeasure.unmount()
     }

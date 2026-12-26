@@ -17,7 +17,7 @@ import { stubBoundingRect } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverForSync, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { ArtifactInline } from './ArtifactInline'
-import { artifactPanZoomInline } from './artifacts.css'
+import { artifactCardBody, artifactPanZoomInline } from './artifacts.css'
 
 const publication: ArtifactPublicationRow = {
   kind: 'artifactPublication',
@@ -843,7 +843,7 @@ describe('ArtifactInline floating table of contents', () => {
     const originalObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const mdBytes = new TextEncoder().encode('# Overview\n\nIntro\n\n## Details\n\nMore text\n\n## Summary\n\nEnd')
-    const mermaidBytes = new TextEncoder().encode('graph LR\n  A --> B\n')
+    const mermaidBytes = new TextEncoder().encode('```mermaid\ngraph LR\n  A --> B\n```\n\n# Overview\n\n## Details\n')
 
     vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
       const revId = req.address?.ref?.revisionId ?? 'rev-md'
@@ -905,7 +905,7 @@ describe('ArtifactInline floating table of contents', () => {
       expect(liveMd.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
       liveMd.unmount()
 
-      // 2. Premeasure render suppresses ToC completely even when body is cached.
+      // 2. Premeasure render suppresses ToC completely even when body is cached and tall.
       const measureMd = render(() => (
         <ArtifactInline
           publication={{
@@ -921,7 +921,14 @@ describe('ArtifactInline floating table of contents', () => {
           measure
         />
       ))
+      await waitFor(() => {
+        expect(measureMd.container.querySelector('[data-markdown-document]')).not.toBeNull()
+      })
       await settleWorkerReplies()
+      const measureHost = measureMd.container.querySelector('[data-markdown-document]')!.parentElement as HTMLElement
+      Object.defineProperty(measureHost, 'offsetHeight', { value: 900, configurable: true })
+      measureHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(measureHost)
       expect(measureMd.queryByTestId('markdown-toc')).toBeNull()
       measureMd.unmount()
 
@@ -944,7 +951,7 @@ describe('ArtifactInline floating table of contents', () => {
       expect(compactMd.queryByTestId('markdown-toc')).toBeNull()
       compactMd.unmount()
 
-      // 4. Non-Markdown inline artifact (`MERMAID`) suppresses ToC.
+      // 4. Non-Markdown inline artifact (`MERMAID`) suppresses ToC even when body has headings and loads tall.
       const mermaid = render(() => (
         <ArtifactInline
           publication={{
@@ -959,7 +966,14 @@ describe('ArtifactInline floating table of contents', () => {
           context={ctx}
         />
       ))
+      await waitFor(() => {
+        expect(mermaid.container.querySelectorAll('h1[data-md-anchor], h2[data-md-anchor]').length).toBeGreaterThanOrEqual(2)
+      })
       await settleWorkerReplies()
+      const mermaidHost = mermaid.container.querySelector(`.${artifactCardBody}`)!.firstElementChild as HTMLElement
+      Object.defineProperty(mermaidHost, 'offsetHeight', { value: 900, configurable: true })
+      mermaidHost.getBoundingClientRect = () => new DOMRect(0, 0, 700, 900)
+      triggerResizeObserverForSync(mermaidHost)
       expect(mermaid.queryByTestId('markdown-toc')).toBeNull()
       mermaid.unmount()
     }
