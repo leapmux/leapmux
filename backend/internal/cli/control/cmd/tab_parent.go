@@ -24,11 +24,19 @@ func validateParentRow(row *leapmuxv1.LayoutTabRecord, unavailableMsg string) er
 }
 
 func validateParentFlags(inv *cli.Invocation) error {
-	if boolFlag(inv, "top-level") && (boolFlag(inv, "child") || inv.Changed("parent")) {
+	hasChild := boolFlag(inv, "child")
+	hasParent := inv.Changed("parent")
+	if boolFlag(inv, "top-level") && (hasChild || hasParent) {
 		return cli.Usagef("--top-level conflicts with --child and --parent")
 	}
-	if inv.Changed("parent") && stringFlag(inv, "parent") == "" {
+	if hasChild && hasParent {
+		return cli.Usagef("--child conflicts with --parent")
+	}
+	if hasParent && stringFlag(inv, "parent") == "" {
 		return cli.Usagef("--parent requires a tab selector")
+	}
+	if _, err := resolveLaunchAttentionMode(inv, hasChild || hasParent); err != nil {
+		return err
 	}
 	return nil
 }
@@ -66,26 +74,30 @@ func (s *session) launchParent() (*tabTarget, error) {
 }
 
 func (s *session) chooseParentPlacement(p placement, explicit explicitPlacement, parent *tabTarget) (placement, error) {
-	if parent == nil {
-		return p, nil
-	}
-	destinationSpecified := explicit.Inputs.ExplicitWorkspaceID || explicit.Inputs.ExplicitTileID || explicit.HasRefTarget
-	if destinationSpecified && p.WorkspaceID != parent.WorkspaceID {
-		return placement{}, cli.Usagef("the parent and destination must belong to the same workspace")
-	}
-	if p.Position.refID != "" {
-		anchor, err := s.resolveTab(resolve.KindTab, "id:"+p.Position.refID, resolve.Need{WorkspaceID: true})
-		if err != nil {
-			return placement{}, err
+	if parent != nil {
+		destinationSpecified := explicit.Inputs.ExplicitWorkspaceID || explicit.Inputs.ExplicitTileID || explicit.HasRefTarget
+		if destinationSpecified && p.WorkspaceID != parent.WorkspaceID {
+			return placement{}, cli.Usagef("the parent and destination must belong to the same workspace")
 		}
-		if anchor.WorkspaceID != parent.WorkspaceID {
-			return placement{}, cli.Usagef("the parent and relative tab must belong to the same workspace")
+		if p.Position.refID != "" {
+			anchor, err := s.resolveTab(resolve.KindTab, "id:"+p.Position.refID, resolve.Need{WorkspaceID: true})
+			if err != nil {
+				return placement{}, err
+			}
+			if anchor.WorkspaceID != parent.WorkspaceID {
+				return placement{}, cli.Usagef("the parent and relative tab must belong to the same workspace")
+			}
 		}
+		if !destinationSpecified && (p.WorkspaceID != parent.WorkspaceID || p.TileID == "") {
+			p.WorkspaceID, p.TileID = parent.WorkspaceID, parent.TileID
+		}
+		p.ParentTabID = parent.ID
 	}
-	if !destinationSpecified && (p.WorkspaceID != parent.WorkspaceID || p.TileID == "") {
-		p.WorkspaceID, p.TileID = parent.WorkspaceID, parent.TileID
+	mode, err := resolveLaunchAttentionMode(s.inv, p.ParentTabID != "")
+	if err != nil {
+		return placement{}, err
 	}
-	p.ParentTabID = parent.ID
+	p.AttentionMode = mode
 	return p, nil
 }
 
@@ -159,15 +171,31 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 	if err := lc.submitCommands(cmd); err != nil {
 		return nil, err
 	}
+	if parentID == "" && subjectRecord.GetAttentionMode() == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+		ackTabAttentionBestEffort(s.ctx, s.c, subjectRecord)
+	}
+	resultingMode := subjectRecord.GetAttentionMode()
+	if refreshed, rErr := layoutBootstrap(s.ctx, s.c, []string{subject.WorkspaceID}); rErr == nil {
+		if updated := refreshed.State.Tabs[subject.ID]; updated != nil {
+			resultingMode = updated.GetAttentionMode()
+		}
+	} else if parentID == "" && resultingMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+		resultingMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
 	return struct {
-		ID          string `json:"id"`
-		ParentTabID string `json:"parent_tab_id"`
-	}{ID: subject.ID, ParentTabID: parentID}, nil
+		ID            string `json:"id"`
+		ParentTabID   string `json:"parent_tab_id"`
+		AttentionMode string `json:"attention_mode"`
+	}{
+		ID:            subject.ID,
+		ParentTabID:   parentID,
+		AttentionMode: formatTabAttentionMode(resultingMode),
+	}, nil
 }
 
-// countSeparatedParentLinks counts how many ordinary parent edges separate across
-// workspaces when tabs move to destinations.
-func countSeparatedParentLinks(state *layoutSnapshot, destinations map[string]string) int {
+// separatedParentLinks finds ordinary child tabs whose parent edges separate
+// across workspaces when tabs move to destinations.
+func separatedParentLinks(state *layoutSnapshot, destinations map[string]string) []*leapmuxv1.LayoutTabRecord {
 	workspaceOf := func(row *leapmuxv1.LayoutTabRecord) string {
 		if workspace, moved := destinations[row.GetTab().GetTabId()]; moved {
 			return workspace
@@ -177,7 +205,7 @@ func countSeparatedParentLinks(state *layoutSnapshot, destinations map[string]st
 		}
 		return nodeWorkspaceFromState(state, row.GetTileId())
 	}
-	count := 0
+	var separated []*leapmuxv1.LayoutTabRecord
 	for _, child := range state.Tabs {
 		parentID := child.GetParentTabId()
 		if parentID == "" || !ordinaryTabRecord(child) {
@@ -185,8 +213,8 @@ func countSeparatedParentLinks(state *layoutSnapshot, destinations map[string]st
 		}
 		parent := state.Tabs[parentID]
 		if ordinaryTabRecord(parent) && workspaceOf(child) != workspaceOf(parent) {
-			count++
+			separated = append(separated, child)
 		}
 	}
-	return count
+	return separated
 }

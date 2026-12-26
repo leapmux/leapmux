@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -475,4 +476,317 @@ func TestTabAttention_ControlRequestRecordsInput(t *testing.T) {
 		assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, state.GetKind())
 		assert.Equal(t, uint64(3), state.GetAttentionSeq(), "the second request still badges a tab that the reader viewed in between")
 	})
+}
+
+func TestControlClear_AcksInputAttentionWhenClear(t *testing.T) {
+	t.Parallel()
+
+	subscribeAttention := func(t *testing.T, svc *Service) (<-chan *leapmuxv1.WorkerPrivateEvent, func()) {
+		t.Helper()
+		subCtx, cancel := context.WithCancel(t.Context())
+		events := make(chan *leapmuxv1.WorkerPrivateEvent, 16)
+		done := make(chan error, 1)
+		go func() {
+			done <- svc.PrivateEvents.SnapshotAndSubscribe(subCtx, svc.RegisteredBy(), PrivateSubscribeOptions{
+				Domains: map[leapmuxv1.WorkerStateDomain]bool{
+					leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION: true,
+				},
+			}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+				return PrivateSnapshotResult{}, nil
+			}, func(_ context.Context, ev *leapmuxv1.WorkerPrivateEvent) error {
+				events <- ev
+				return nil
+			})
+		}()
+		bootEv := <-events
+		require.NotNil(t, bootEv.GetStateUpdate().GetBootstrapComplete())
+		return events, func() {
+			cancel()
+			require.NoError(t, <-done)
+		}
+	}
+
+	awaitAttention := func(t *testing.T, events <-chan *leapmuxv1.WorkerPrivateEvent) *leapmuxv1.TabAttentionState {
+		t.Helper()
+		select {
+		case ev := <-events:
+			state := ev.GetStateUpdate().GetTabAttention()
+			require.NotNil(t, state)
+			return state
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected PrivateEvents to publish TabAttentionState")
+			return nil
+		}
+	}
+
+	t.Run("CancelControlRequest acks INPUT attention and publishes update", func(t *testing.T) {
+		t.Parallel()
+		const agentID = "agent-cancel-ack"
+		svc, _, _ := setupTestService(t)
+		seedAgent(t, svc, agentID)
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		require.NoError(t, err)
+
+		events, stopSub := subscribeAttention(t, svc)
+		defer stopSub()
+
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
+			RequestID: "req-1",
+			Payload:   []byte(`{"ask":1}`),
+		}))
+		reqState := awaitAttention(t, events)
+		require.Equal(t, uint64(1), reqState.GetAttentionSeq())
+		require.Equal(t, uint64(0), reqState.GetAckSeq())
+
+		sink.CancelControlRequest("req-1")
+
+		items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, uint64(1), items[0].GetAttentionSeq())
+		assert.Equal(t, uint64(1), items[0].GetAckSeq(), "canceling the last control request must ack INPUT attention")
+
+		ackState := awaitAttention(t, events)
+		assert.Equal(t, agentID, ackState.GetTab().GetTabId())
+		assert.Equal(t, uint64(1), ackState.GetAttentionSeq())
+		assert.Equal(t, uint64(1), ackState.GetAckSeq())
+	})
+
+	t.Run("AnswerControlGroup acks INPUT attention when all requests clear", func(t *testing.T) {
+		t.Parallel()
+		const agentID = "agent-group-ack"
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: agentID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+		require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: agentID, AgentSessionID: "session-1"}))
+		_, err := svc.InputQueue.SetPaused(ctx, agentID, true)
+		require.NoError(t, err)
+
+		events, stopSub := subscribeAttention(t, svc)
+		defer stopSub()
+
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+		require.NoError(t, err)
+		q1Payload := codexAsyncQuestionControlPayload("codex-async-question-call_1-0", "call_1", 0, "Which color?", "Blue", "Red")
+		q2Payload := codexAsyncQuestionControlPayload("codex-async-question-call_2-0", "call_2", 0, "Which shape?", "Round", "Square")
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
+			RequestID: "codex-async-question-call_1-0", Payload: q1Payload, NonBlocking: true,
+		}))
+		req1State := awaitAttention(t, events)
+		require.Equal(t, uint64(1), req1State.GetAttentionSeq())
+		require.Equal(t, uint64(0), req1State.GetAckSeq())
+
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
+			RequestID: "codex-async-question-call_2-0", Payload: q2Payload, NonBlocking: true,
+		}))
+		req2State := awaitAttention(t, events)
+		require.Equal(t, uint64(2), req2State.GetAttentionSeq())
+		require.Equal(t, uint64(0), req2State.GetAckSeq())
+
+		r1 := requireLookupControlRequest(t, ctx, svc.Output, agentID, "codex-async-question-call_1-0")
+		r2 := requireLookupControlRequest(t, ctx, svc.Output, agentID, "codex-async-question-call_2-0")
+
+		resp, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+			AgentId:  agentID,
+			ClientId: "tab-1",
+			Items: []*leapmuxv1.AnswerControlGroupItem{
+				{
+					RequestId:  r1.RequestID,
+					ClaimToken: r1.ClaimToken,
+					Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+						Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+					}}},
+				},
+				{
+					RequestId:  r2.RequestID,
+					ClaimToken: r2.ClaimToken,
+					Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+						Answers: []*leapmuxv1.QuestionAnswer{{CustomText: "Triangle"}},
+					}}},
+				},
+			},
+		})
+		require.Empty(t, errs)
+		require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, resp.GetState())
+
+		items, err := svc.SnapshotTabAttention(ctx, []string{agentID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, uint64(2), items[0].GetAttentionSeq())
+		assert.Equal(t, items[0].GetAttentionSeq(), items[0].GetAckSeq(), "AnswerControlGroup clearing the last requests must ack INPUT attention")
+
+		ackState := awaitAttention(t, events)
+		assert.Equal(t, agentID, ackState.GetTab().GetTabId())
+		assert.Equal(t, uint64(2), ackState.GetAttentionSeq())
+		assert.Equal(t, ackState.GetAttentionSeq(), ackState.GetAckSeq())
+	})
+
+	t.Run("AnswerControl acks INPUT attention when request clears", func(t *testing.T) {
+		t.Parallel()
+		const agentID = "agent-answer-ack"
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: agentID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+
+		events, stopSub := subscribeAttention(t, svc)
+		defer stopSub()
+
+		sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
+			RequestID: "jsonrpc:7",
+			Payload: []byte(`{
+				"jsonrpc":"2.0",
+				"id":7,
+				"method":"item/tool/requestUserInput",
+				"params":{"questions":[{"header":"Task","id":"task"}]}
+			}`),
+		}))
+		reqState := awaitAttention(t, events)
+		require.Equal(t, uint64(1), reqState.GetAttentionSeq())
+		require.Equal(t, uint64(0), reqState.GetAckSeq())
+
+		_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
+			AgentID:    agentID,
+			Options:    map[string]string{agent.OptionIDModel: "opus"},
+			WorkingDir: t.TempDir(),
+		}, sink, claudetest.StartEcho)
+		require.NoError(t, err)
+		defer svc.Agents.StopAgent(agentID)
+
+		pending := requireLookupControlRequest(t, ctx, svc.Output, agentID, "jsonrpc:7")
+		state, errText := deliverControlAnswerForTest(t, svc, agentID, "jsonrpc:7", workerAnswer{
+			claimToken: pending.ClaimToken,
+			content:    []byte(`{"jsonrpc":"2.0","id":"jsonrpc:7","result":{"answers":{"task":{"answers":["Done"]}}}}`),
+		})
+		require.Empty(t, errText)
+		require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, state)
+
+		remaining, err := svc.Output.ListControlRequests(ctx, agentID)
+		require.NoError(t, err)
+		require.Empty(t, remaining)
+
+		items, err := svc.SnapshotTabAttention(ctx, []string{agentID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, uint64(1), items[0].GetAttentionSeq())
+		assert.Equal(t, items[0].GetAttentionSeq(), items[0].GetAckSeq(), "AnswerControl clearing the last request must ack INPUT attention")
+
+		ackState := awaitAttention(t, events)
+		assert.Equal(t, agentID, ackState.GetTab().GetTabId())
+		assert.Equal(t, uint64(1), ackState.GetAttentionSeq())
+		assert.Equal(t, ackState.GetAttentionSeq(), ackState.GetAckSeq())
+	})
+}
+
+func TestControlClear_PreservesHigherSeverityAndRemainingRequests(t *testing.T) {
+	t.Parallel()
+
+	t.Run("multiple pending requests stay unacked until the last request clears", func(t *testing.T) {
+		t.Parallel()
+		const agentID = "agent-multi-req"
+		svc, _, _ := setupTestService(t)
+		seedAgent(t, svc, agentID)
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		require.NoError(t, err)
+
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "req-1", Payload: []byte(`{"ask":1}`)}))
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "req-2", Payload: []byte(`{"ask":2}`)}))
+
+		sink.CancelControlRequest("req-1")
+		items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, uint64(2), items[0].GetAttentionSeq())
+		assert.Equal(t, uint64(0), items[0].GetAckSeq(), "ack_seq must stay 0 while req-2 is still pending")
+
+		sink.CancelControlRequest("req-2")
+		items, err = svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, uint64(2), items[0].GetAttentionSeq())
+		assert.Equal(t, uint64(2), items[0].GetAckSeq(), "ack_seq must advance once the final request clears")
+	})
+
+	t.Run("prior unacked ERROR row is preserved when a control request clears", func(t *testing.T) {
+		t.Parallel()
+		const agentID = "agent-error-preserved"
+		svc, _, _ := setupTestService(t)
+		seedAgent(t, svc, agentID)
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		require.NoError(t, err)
+
+		svc.RecordTabAttention(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, nil)
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "req-1", Payload: []byte(`{"ask":1}`)}))
+		sink.CancelControlRequest("req-1")
+
+		items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, items[0].GetKind())
+		assert.Equal(t, uint64(2), items[0].GetAttentionSeq())
+		assert.Equal(t, uint64(0), items[0].GetAckSeq(), "clearing a control request must never ack an unacked ERROR row")
+	})
+
+	t.Run("reconcileInputTabAttention is a quiet no-op with no tab_attention row", func(t *testing.T) {
+		t.Parallel()
+		const agentID = "agent-no-row"
+		svc, _, _ := setupTestService(t)
+		seedAgent(t, svc, agentID)
+
+		svc.reconcileInputTabAttention(t.Context(), agentID, false)
+
+		items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+		require.NoError(t, err)
+		assert.Empty(t, items)
+	})
+}
+
+func TestControlRequest_CancelBeforeRecordLeavesNoStaleInput(t *testing.T) {
+	t.Parallel()
+
+	const agentID = "agent-cancel-before-record"
+	svc, _, _ := setupTestService(t)
+	seedAgent(t, svc, agentID)
+
+	// Simulate onControlsChanged(..., true) firing after the request was already canceled:
+	// zero pending control requests remain, so reconcileInputTabAttention writes nothing.
+	svc.reconcileInputTabAttention(t.Context(), agentID, true)
+
+	items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, items, "reconcileInputTabAttention must not create a stale INPUT row when no requests are pending")
+}
+
+func TestControlPublication_NotifiesControlsChangedOnceWithRequestedFlag(t *testing.T) {
+	t.Parallel()
+
+	const agentID = "agent-single-controls-callback"
+	svc, _, _ := setupTestService(t)
+	seedAgent(t, svc, agentID)
+
+	var events []bool
+	prev := svc.Output.onControlsChanged
+	svc.Output.onControlsChanged = func(id string, requested bool) {
+		if id == agentID {
+			events = append(events, requested)
+		}
+		if prev != nil {
+			prev(id, requested)
+		}
+	}
+
+	sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, err)
+	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "req-1", Payload: []byte(`{"ask":1}`)}))
+	sink.CancelControlRequest("req-1")
+
+	assert.Equal(t, []bool{true, false}, events)
+	items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, items[0].GetAttentionSeq(), items[0].GetAckSeq())
 }

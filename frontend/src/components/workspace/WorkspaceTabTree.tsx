@@ -44,6 +44,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NotificationDot } from '~/components/common/NotificationDot'
+import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
@@ -565,6 +566,7 @@ const TabLeaf: Component<{
       data-tab-key={tabKey(props.tab)}
       data-tab-id={props.tab.id}
       data-parent-tab-id={props.tab.parentTabId || undefined}
+      data-attention-mode={tabAttentionModeAttr(props.tab.attentionMode)}
       data-native-subagent={isNativeSubagent()
         ? 'true'
         : undefined}
@@ -649,6 +651,7 @@ const TabLeaf: Component<{
       <Show when={props.isActive && !props.isEditing}>
         <Check size={14} class={css.tabIcon} aria-hidden="true" />
       </Show>
+      <TabAttentionModeIndicator mode={props.tab.attentionMode} />
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
         {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
       </Show>

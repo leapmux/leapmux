@@ -1,4 +1,3 @@
-/// <reference types="vitest/globals" />
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type {
   AgentControlsState,
@@ -22,7 +21,7 @@ import type { UserNotificationContent } from '~/lib/userNotification'
 import type { WorkerNotification, WorkerPrivateEventMeta, WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { createMemo, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalSnapshotSchema, AgentProvider, AgentStatus, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -77,6 +76,7 @@ import { useMetadataSweep } from '~/stores/tabMetadata.store'
 import { emitRemoveTab } from '~/stores/tabOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
+import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
@@ -1759,6 +1759,45 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
           title: 'Tests passed',
           body: 'All 42',
           sourceTabTitle: 'Builder',
+          destination: undefined,
+        })
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('suppresses leapmux control notify for MUTED source tabs while allowing DELEGATED source tabs', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        s.publisher.publish(TabType.AGENT, 'a-muted', { workerId: 'w1', attentionMode: 3 })
+        s.publisher.publish(TabType.AGENT, 'a-delegated', { workerId: 'w1', parentTabId: 'a1', attentionMode: 2 })
+        s.stores.metadata.patch('a-muted', { title: 'Muted Worker' })
+        s.stores.metadata.patch('a-delegated', { title: 'Delegated Worker' })
+        await flush()
+
+        s.streamOf('w1').onUserNotification({
+          id: 'notice-muted',
+          title: 'Should not appear',
+          body: 'Muted source',
+          sourceTabId: 'a-muted',
+          destination: undefined,
+        })
+        expect(showUserNotification).not.toHaveBeenCalled()
+
+        s.streamOf('w1').onUserNotification({
+          id: 'notice-delegated',
+          title: 'Explicit alert',
+          body: 'Delegated source still notifies',
+          sourceTabId: 'a-delegated',
+          destination: undefined,
+        })
+        expect(showUserNotification).toHaveBeenCalledExactlyOnceWith({
+          workerId: 'w1',
+          id: 'notice-delegated',
+          title: 'Explicit alert',
+          body: 'Delegated source still notifies',
+          sourceTabTitle: 'Delegated Worker',
           destination: undefined,
         })
       }
@@ -3565,6 +3604,234 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         expect(metaSync.pendingWorkerAppearance('w1')).toBeUndefined()
         expect(workerInfoStore.getAppearance('w1')).toEqual({ icon: 'lucide:rocket', color: WorkerColor.BLUE })
         metaSync.resetAll()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('tracks lifted streamStatuses transitions and resets them on closeAllStreams for empty worker sets and account switches', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        const [workers, setWorkers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+          create(WorkerSchema, { id: 'w2', online: true }),
+        ])
+        const workerStreamStatus = createWorkerStreamStatusStore()
+
+        const result = useWorkerPrivateStreams({
+          workers,
+          workerStreamStatus,
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+
+        // Connecting -> ready -> disconnected -> connecting -> ready on the shared store.
+        expect(workerStreamStatus.status('w1')).toBe('connecting')
+        expect(workerStreamStatus.status('w2')).toBe('connecting')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(false)
+        expect(result.workerStreamStatus('w1')).toBe('connecting')
+
+        const w1Stream = opened.find(s => s.workerId === 'w1' && !s.closed)!
+        const w2Stream = opened.find(s => s.workerId === 'w2' && !s.closed)!
+        w1Stream.onSubscribed()
+        w1Stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        w2Stream.onSubscribed()
+        w2Stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-2' }))
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+        expect(workerStreamStatus.status('w2')).toBe('ready')
+        expect(workerStreamStatus.isReady('w1')).toBe(true)
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(true)
+        expect(result.workerStreamStatus('w1')).toBe('ready')
+
+        w1Stream.onDisconnected?.()
+        expect(workerStreamStatus.status('w1')).toBe('disconnected')
+        expect(workerStreamStatus.isReady('w1')).toBe(false)
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(true)
+        expect(result.workerStreamStatus('w1')).toBe('disconnected')
+
+        w1Stream.onSubscribed()
+        expect(workerStreamStatus.status('w1')).toBe('connecting')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(true)
+        w1Stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-3' }))
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+
+        // Bulk reset via closeAllStreams() when workers.size === 0.
+        setWorkers([])
+        await flush()
+        expect(w1Stream.closed).toBe(true)
+        expect(w2Stream.closed).toBe(true)
+        expect(workerStreamStatus.status('w1')).toBe('idle')
+        expect(workerStreamStatus.status('w2')).toBe('idle')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(false)
+        expect(result.workerStreamStatus('w1')).toBe('idle')
+
+        // Repopulate and reach ready again, then verify account switch resets workerStreamStatus via closeAllStreams().
+        setWorkers([
+          create(WorkerSchema, { id: 'w1', online: true }),
+          create(WorkerSchema, { id: 'w2', online: true }),
+        ])
+        await flush()
+        const reopenedW1 = opened.find(s => s.workerId === 'w1' && !s.closed)!
+        const reopenedW2 = opened.find(s => s.workerId === 'w2' && !s.closed)!
+        reopenedW1.onSubscribed()
+        reopenedW1.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-4' }))
+        reopenedW2.onSubscribed()
+        reopenedW2.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-5' }))
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+        expect(workerStreamStatus.status('w2')).toBe('ready')
+
+        // Switching storage account triggers the account-change closeAllStreams() branch before the new layout matches.
+        setStorageAccountForTests('account-b')
+        await flush()
+        expect(reopenedW1.closed).toBe(true)
+        expect(reopenedW2.closed).toBe(true)
+        expect(workerStreamStatus.status('w1')).toBe('idle')
+        expect(workerStreamStatus.status('w2')).toBe('idle')
+        expect(workerStreamStatus.hasBootstrapped('w1')).toBe(false)
+      }
+      finally {
+        dispose()
+        setStorageAccountForTests(TEST_USER_ID)
+      }
+    })
+  })
+
+  it('reconciles stale controlStore requests and removed agents before exposing ready on lifted streamStatuses', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const agentActivityStore = createAgentActivityStore()
+        const controlStore = createControlStore()
+        const [workers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+        ])
+        const workerStreamStatus = createWorkerStreamStatusStore()
+
+        let recording = false
+        const readyObservations: Array<{
+          a1Requests: number
+          removedRequests: number
+          removedMetaPresent: boolean
+          removedActivity: AgentActivityState | undefined
+        }> = []
+
+        useWorkerPrivateStreams({
+          workers,
+          workerStreamStatus,
+          agentActivityStore,
+          controlStore,
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+
+        // Reactive observer mirroring useDelegatedFailOpen: must never see 'ready' alongside stale controls or removed agents.
+        createEffect(() => {
+          if (!workerStreamStatus.isReady('w1'))
+            return
+          const snapshot = {
+            a1Requests: controlStore.getRequests('a1').length,
+            removedRequests: controlStore.getRequests('a-removed').length,
+            removedMetaPresent: stores.metadata.get('a-removed') !== undefined,
+            removedActivity: agentActivityStore.publishedStateIfKnown('a-removed'),
+          }
+          if (recording)
+            readyObservations.push(snapshot)
+        })
+
+        await flush()
+        const stream = firstOpened()
+
+        // Initial bootstrap populates a1 and a-removed with pending control requests and activity.
+        stream.onSubscribed()
+        stream.onAgentState(create(AgentStateLevelSchema, {
+          agentId: 'a1',
+          status: AgentStatus.ACTIVE,
+          publishedActivityState: AgentActivityState.WORKING,
+          title: 'Kept',
+        }))
+        stream.onAgentState(create(AgentStateLevelSchema, {
+          agentId: 'a-removed',
+          status: AgentStatus.ACTIVE,
+          publishedActivityState: AgentActivityState.WORKING,
+          title: 'Removed',
+        }))
+        stream.onAgentControls(create(AgentControlsStateSchema, {
+          agentId: 'a1',
+          requests: [
+            create(AgentControlRequestSchema, {
+              requestId: 'req-a1',
+              claimToken: 'tok-a1',
+              responseState: ControlResponseState.UNSPECIFIED,
+              payload: new TextEncoder().encode('{}'),
+            }),
+          ],
+        }))
+        stream.onAgentControls(create(AgentControlsStateSchema, {
+          agentId: 'a-removed',
+          requests: [
+            create(AgentControlRequestSchema, {
+              requestId: 'req-removed',
+              claimToken: 'tok-removed',
+              responseState: ControlResponseState.UNSPECIFIED,
+              payload: new TextEncoder().encode('{}'),
+            }),
+          ],
+        }))
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+        expect(controlStore.getRequests('a1')).toHaveLength(1)
+        expect(controlStore.getRequests('a-removed')).toHaveLength(1)
+        expect(stores.metadata.get('a-removed')).toBeDefined()
+        expect(agentActivityStore.publishedStateIfKnown('a-removed')).toBe(AgentActivityState.WORKING)
+
+        // Disconnect and reconnect: a1's controls cleared and a-removed disappeared while disconnected.
+        stream.onDisconnected?.()
+        expect(workerStreamStatus.status('w1')).toBe('disconnected')
+        // Pre-disconnect stale controls are still in controlStore until bootstrap reconciliation runs.
+        expect(controlStore.getRequests('a1')).toHaveLength(1)
+        expect(controlStore.getRequests('a-removed')).toHaveLength(1)
+
+        stream.onSubscribed()
+        expect(workerStreamStatus.status('w1')).toBe('connecting')
+        stream.onAgentState(create(AgentStateLevelSchema, {
+          agentId: 'a1',
+          status: AgentStatus.ACTIVE,
+          publishedActivityState: AgentActivityState.IDLE,
+          title: 'Kept',
+        }))
+
+        recording = true
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-2' }))
+        await flush()
+
+        expect(workerStreamStatus.status('w1')).toBe('ready')
+        expect(readyObservations).toEqual([
+          {
+            a1Requests: 0,
+            removedRequests: 0,
+            removedMetaPresent: false,
+            removedActivity: undefined,
+          },
+        ])
       }
       finally {
         dispose()

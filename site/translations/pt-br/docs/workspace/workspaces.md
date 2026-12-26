@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre a aba que precisa de você, fixe um repositório, arquive ou exclua trabalhos antigos e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
+source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. Esta página mostra como criar um workspace, como encontrar uma aba nele e como guardar trabalhos antigos.
@@ -63,7 +63,7 @@ Clique em um item para ir até a aba dele ou pressione `⇧⌘A` / `Ctrl+Shift+A
 
 Uma solicitação permanece na lista até que você responda a ela ou o agente a cancele. Para remover outro tipo de item, clique em **×**. Quando a lista tem mais de dois itens, **Clear Done** remove todos os itens do terceiro grupo.
 
-A lista não mostra um erro nem uma atualização de uma aba que está na sua tela. Ela também não mostra os turnos concluídos de uma [aba filha](/docs/workspace/open-a-tab/#open-a-child-tab).
+A lista não mostra um erro nem uma atualização de uma aba que está na sua tela. Ela também ignora [abas silenciadas e delegadas](/docs/workspace/tabs/#tab-notifications), exceto quando uma aba filha delegada aguarda uma solicitação de aprovação ou uma pergunta e a aba pai dela para ou permanece ociosa.
 
 Para ocultar ou mostrar a lista, clique no sino ao lado de **Workspaces**. O sino desaparece quando a lista está vazia. Um sino riscado significa que o som de fim de turno está desativado.
 

@@ -29,15 +29,20 @@ func (w *imageOpenWorker) DispatchWith(_ context.Context, _ channel.Caller, req 
 		var in leapmuxv1.RegisterTabPayloadRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.register = append(w.register, &in)
+		attentionMode := in.GetCreation().GetAttentionMode()
+		if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+			attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
 		writeProtoResponse(rw, &leapmuxv1.RegisterTabPayloadResponse{
 			Publication: &leapmuxv1.PublishedTab{
 				Tab: &leapmuxv1.TabIdent{
 					TabId:   in.GetCreation().GetTabId(),
 					TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE,
 				},
-				WorkspaceId: in.GetCreation().GetPlacement().GetWorkspaceId(),
-				TileId:      in.GetCreation().GetPlacement().GetTileId(),
-				Position:    "n",
+				WorkspaceId:   in.GetCreation().GetPlacement().GetWorkspaceId(),
+				TileId:        in.GetCreation().GetPlacement().GetTileId(),
+				Position:      "n",
+				AttentionMode: attentionMode,
 			},
 		})
 	case leapmuxv1connect.WorkerPrivateServiceRevealTabProcedure:
@@ -76,6 +81,17 @@ func TestTabOpenImage_RejectsInvalidWorkspaceAndTileInsteadOfFallback(t *testing
 			requireFailure(t, cli.CodeNotFound)
 		assert.Empty(t, w.register, "must not register a tab after explicit --tile resolution fails")
 	})
+
+	t.Run("conflicting placement and parent flags fail before opening a session", func(t *testing.T) {
+		clearRemoteEnv(t)
+		res := runControl(t, "tab", "open-image", "agent-2", "42", "--first", "--last", "--hub", "https://stub.invalid")
+		res.requireFailure(t, cli.CodeUsage)
+		assert.Empty(t, w.register)
+
+		childParentRes := runControl(t, "tab", "open-image", "agent-2", "42", "--child", "--parent", "id:agent-2", "--hub", "https://stub.invalid")
+		childParentRes.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, childParentRes.Stderr, "--child conflicts with --parent")
+	})
 }
 
 func TestTabOpenImage_FocusSharesSingleWorkerChannel(t *testing.T) {
@@ -100,6 +116,7 @@ func TestTabOpenImage_FocusSharesSingleWorkerChannel(t *testing.T) {
 	assert.Equal(t, "ws-1", data["workspace_id"])
 	assert.Equal(t, "worker-A", data["worker_id"])
 	assert.Equal(t, "root-1", data["tile_id"])
+	assert.Equal(t, "normal", data["attention_mode"])
 
 	require.Len(t, w.register, 1)
 	assert.Equal(t, "agent-2", w.register[0].GetPayload().GetImage().GetAgentId())

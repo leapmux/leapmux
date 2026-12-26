@@ -23,7 +23,8 @@ import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import type { UsageStore } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
-import { createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import type { WorkerStreamDiagnostic, WorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
+import { batch, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
@@ -49,6 +50,7 @@ import { attentionStorageTabKey, attentionTabKindFromProto } from '~/stores/tabA
 import { tabAttentionKey, tabPayloadMetadata } from '~/stores/tabMetadata.store'
 import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 
 type ControlStoreLike = Pick<ReturnType<typeof createControlStore>, 'reconcileAgentControls'> & Partial<Pick<ReturnType<typeof createControlStore>, 'clearProviderRequests'>>
 type ChatStoreLike = ReturnType<typeof createChatStore>
@@ -102,6 +104,12 @@ export interface UseWorkerPrivateStreamsOpts {
   agentSessionStore?: AgentSessionStoreLike
   /** Client-local online/offline state for each Worker's private stream. */
   workerOnline?: WorkerOnlineStore
+  /**
+   * Optional shared per-Worker stream status store so earlier consumers (such
+   * as `useDelegatedFailOpen` in `AppShell.tsx`) observe the exact same
+   * readiness and initial-bootstrap state.
+   */
+  workerStreamStatus?: WorkerStreamStatusStore
   /** Repo-keyed git store receiving pushed `GitRepoStateLevel` updates and reconnect pin releases. */
   repoGit?: Pick<RepoGitStore, 'applyWorkerGitRepo' | 'releaseBranchPinsForWorker'>
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
@@ -161,13 +169,7 @@ export interface WorkerBootstrapAttentionSnapshot {
   confirmedAttention: ReadonlyMap<string, ConfirmedAttentionSeq>
 }
 
-export type WorkerStreamDiagnostic
-  = | 'idle'
-    | 'connecting'
-    | 'ready'
-    | 'stalled'
-    | 'key_pin_rejected'
-    | 'disconnected'
+export type { WorkerStreamDiagnostic }
 
 /**
  * The placed tab `tabId` that `workerId` hosts, or undefined when this client
@@ -228,14 +230,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
   const lastKnownBootIdByWorker = new Map<string, string>()
-  const [streamStatuses, setStreamStatuses] = createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
+  const streamStatusStore = opts.workerStreamStatus ?? createWorkerStreamStatusStore()
   const [persistentDisconnects, setPersistentDisconnects] = createStore<Record<string, boolean | undefined>>({})
   const [reopenVersion, setReopenVersion] = createSignal(0)
 
   const setWorkerStreamStatus = (workerId: string, next: WorkerStreamDiagnostic | undefined) => {
-    if (untrack(() => streamStatuses[workerId]) === next)
-      return
-    setStreamStatuses(workerId, next)
+    streamStatusStore.setStatus(workerId, next)
   }
 
   const setPersistentDisconnect = (workerId: string, next: boolean | undefined) => {
@@ -245,7 +245,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   }
 
   const readWorkerStreamStatus = (workerId: string): WorkerStreamDiagnostic =>
-    streamStatuses[workerId] ?? 'idle'
+    streamStatusStore.status(workerId)
 
   const isWorkerStreamPersistentlyDisconnected = (workerId: string): boolean =>
     Boolean(persistentDisconnects[workerId])
@@ -320,7 +320,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       entry.close()
     privateStreams.clear()
     lastKnownBootIdByWorker.clear()
-    setStreamStatuses(reconcile({}))
+    streamStatusStore.reset()
     setPersistentDisconnects(reconcile({}))
     metaSync.resetAll()
     opts.metadata.flushCachedTitles?.()
@@ -602,13 +602,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             lastKnownBootIdByWorker.set(workerId, evt.workerBootId)
           streamEntry.workerBootId = evt.workerBootId
           streamEntry.preBootstrapFailures = 0
-          setPersistentDisconnect(workerId, false)
-          setWorkerStreamStatus(workerId, 'ready')
           if (streamEntry.needsInfoRefresh || bootChanged) {
             streamEntry.needsInfoRefresh = false
             void workerInfoStore.fetchWorkerInfo(workerId, { force: true })
           }
-          markWorkerOnline(workerId, true)
 
           metaSync.applyAuthoritative(
             workerId,
@@ -632,24 +629,32 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           streamEntry.bootstrapAgentTitles.clear()
           streamEntry.bootstrapTerminalTitles.clear()
 
-          const { removedAgentIds } = opts.metadata.reconcileWorkerSnapshot(
-            workerId,
-            streamEntry.seenAgentIds,
-            streamEntry.seenTerminalIds,
-            streamEntry.seenAttentionKeys,
-          )
-          for (const removedAgentId of removedAgentIds) {
-            streamEntry.settleSeqByAgent.delete(removedAgentId)
-            streamEntry.trackedControlAgentIds.delete(removedAgentId)
-            opts.agentActivityStore?.forget(removedAgentId)
-            dispatchControls(removedAgentId, [])
-          }
-          for (const agentId of [...streamEntry.trackedControlAgentIds]) {
-            if (!streamEntry.seenControlAgentIds.has(agentId)) {
-              streamEntry.trackedControlAgentIds.delete(agentId)
-              dispatchControls(agentId, [])
+          batch(() => {
+            setPersistentDisconnect(workerId, false)
+            markWorkerOnline(workerId, true)
+
+            const { removedAgentIds } = opts.metadata.reconcileWorkerSnapshot(
+              workerId,
+              streamEntry.seenAgentIds,
+              streamEntry.seenTerminalIds,
+              streamEntry.seenAttentionKeys,
+            )
+            for (const removedAgentId of removedAgentIds) {
+              streamEntry.settleSeqByAgent.delete(removedAgentId)
+              streamEntry.trackedControlAgentIds.delete(removedAgentId)
+              opts.agentActivityStore?.forget(removedAgentId)
+              dispatchControls(removedAgentId, [])
             }
-          }
+            for (const agentId of [...streamEntry.trackedControlAgentIds]) {
+              if (!streamEntry.seenControlAgentIds.has(agentId)) {
+                streamEntry.trackedControlAgentIds.delete(agentId)
+                dispatchControls(agentId, [])
+              }
+            }
+            // Mark stream ready AFTER snapshot/control reconciliation so no
+            // subscriber observes `ready` alongside stale pre-disconnect controls.
+            setWorkerStreamStatus(workerId, 'ready')
+          })
           const openTabKeys = new Set<string>()
           for (const agentId of streamEntry.seenAgentIds)
             openTabKeys.add(attentionStorageTabKey('agent', agentId))
@@ -1030,6 +1035,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           const source = evt.sourceTabId
             ? placedTabOnWorker(opts.view, workerId, evt.sourceTabId)
             : undefined
+          if (source !== undefined && !opts.view.attentionPolicyFor(source).allowUserNotification)
+            return
           showUserNotification({
             workerId,
             id: evt.id,

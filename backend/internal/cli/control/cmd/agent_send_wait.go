@@ -63,10 +63,12 @@ type agentReplyResult struct {
 
 // agentLaunchReplyResult wraps agentReplyResult for `agent open --wait` and
 // `agent fork --wait` so `-q` prints the created agent ID instead of the
-// initial message input ID. Its JSON also includes the confirmed parent.
+// initial message input ID. Its JSON also includes the confirmed parent and
+// attention mode.
 type agentLaunchReplyResult struct {
 	agentReplyResult
-	ParentTabID string `json:"parent_tab_id"`
+	ParentTabID   string `json:"parent_tab_id"`
+	AttentionMode string `json:"attention_mode"`
 }
 
 func (r agentLaunchReplyResult) QuietLines() []string {
@@ -1206,12 +1208,12 @@ func agentReplyEnded(p *cli.Printer, result agentReplyResult, outcome replyWaitO
 
 // agentLaunchReplyEnded is agentReplyEnded for `agent open/fork --wait`,
 // wrapping the printed result in agentLaunchReplyResult so `-q` outputs the
-// created agent ID and JSON includes the confirmed parent. A session whose
-// temporary Hub closes when the command exits gives no recovery command, so
-// the notice says why.
-func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID string, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
+// created agent ID and JSON includes the confirmed parent and attention mode.
+// A session whose temporary Hub closes when the command exits gives no recovery
+// command, so the notice says why.
+func agentLaunchReplyEnded(p *cli.Printer, result agentReplyResult, parentTabID, attentionMode string, outcome replyWaitOutcome, timeout time.Duration, receipt agentLaunchReceipt) error {
 	err := renderAgentReplyEnded(p, result, outcome, timeout, func(r agentReplyResult) any {
-		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID}
+		return agentLaunchReplyResult{agentReplyResult: r, ParentTabID: parentTabID, AttentionMode: attentionMode}
 	}, receipt.routeCommand)
 	if receipt.ephemeral {
 		_ = p.Notice("%s", launchRouteEnded)

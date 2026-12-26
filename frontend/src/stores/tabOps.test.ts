@@ -6,6 +6,7 @@ import type { SyncCommandEnvelope } from '~/lib/sync/syncEngine'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
+import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
@@ -14,27 +15,32 @@ import {
   LayoutCommandRejectionReason,
   NodeKind,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { applyLayoutCommand, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
-import { deferred } from '~/test-support/async'
-import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { deferred, settle } from '~/test-support/async'
+import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { tabKey } from './tab.helpers'
+import { createTabMetadataStore } from './tabMetadata.store'
 import {
+  ackTabPriorAttention,
   emitMergeTabsIntoTile,
   emitMoveTabToTile,
   emitMoveTabToWorkspace,
   emitRemoveTab,
   emitRemoveTabs,
   emitReorderTabs,
+  emitSetTabAttentionMode,
   emitSetTabPosition,
   emitSetTabPresentation,
   hasLiveTabRecord,
   positionAfterKey,
   positionAtEnd,
+  promoteTabToNormalWithAck,
   removeArtifactTabConfirmed,
   setTabParent,
+  useConfirmedAttentionPromotionAck,
 } from './tabOps'
 
 function seedLeafChild(harness: TestLayoutBridgeHandle, leafId: string) {
@@ -305,6 +311,7 @@ describe('tabOps', () => {
             parentTabId: '',
             parentRev: 0n,
             nativeRootAgentId: '',
+            attentionMode: TabAttentionMode.NORMAL,
           },
         },
       }
@@ -358,6 +365,245 @@ describe('tabOps', () => {
         engine.dispose()
         vi.useRealTimers()
       }
+    })
+  })
+
+  describe('emitSetTabAttentionMode', () => {
+    it('emits SetTabAttentionModeCommand and updates speculative attentionMode synchronously', () => {
+      withTestLayoutBridge((harness) => {
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'p1',
+          tileId: harness.rootTileId,
+          position: 'a',
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'c1',
+          tileId: harness.rootTileId,
+          position: 'b',
+          parentTabId: 'p1',
+        })
+
+        expect(emitSetTabAttentionMode(TabType.AGENT, 'p1', TabAttentionMode.MUTED)).toBeGreaterThan(0)
+        expect(harness.speculativeState.tabs.p1?.attentionMode).toBe(TabAttentionMode.MUTED)
+        expect(lastCommand(harness)?.kind.case).toBe('setTabAttentionMode')
+
+        expect(emitSetTabAttentionMode(TabType.AGENT, 'c1', TabAttentionMode.DELEGATED)).toBeGreaterThan(0)
+        expect(harness.speculativeState.tabs.c1?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      })
+    })
+
+    it('coalesces rapid updates for the same tab under the tab-attention coalesce key while keeping distinct tabs separate', async () => {
+      vi.useFakeTimers()
+      const initial: LayoutState = {
+        ...emptyLayoutState('u-attn'),
+        workspaces: {
+          'ws-test': { workspaceId: 'ws-test', rootNodeId: 'main-tile', pins: [] },
+        },
+        nodes: {
+          'main-tile': {
+            nodeId: 'main-tile',
+            workspaceId: 'ws-test',
+            kind: NodeKind.LEAF,
+            parentId: '',
+            position: '',
+            direction: SplitDirection.UNSPECIFIED,
+            ratios: [],
+            gridRows: 0,
+            gridCols: 0,
+            rowRatios: [],
+            colRatios: [],
+          },
+        },
+        tabs: {
+          p1: {
+            tabType: TabType.AGENT,
+            tabId: 'p1',
+            workspaceId: 'ws-test',
+            tileId: 'main-tile',
+            workerId: 'w-1',
+            position: 'a',
+            parentTabId: '',
+            parentRev: 0n,
+            nativeRootAgentId: '',
+            attentionMode: TabAttentionMode.NORMAL,
+          },
+          c1: {
+            tabType: TabType.AGENT,
+            tabId: 'c1',
+            workspaceId: 'ws-test',
+            tileId: 'main-tile',
+            workerId: 'w-1',
+            position: 'b',
+            parentTabId: 'p1',
+            parentRev: 0n,
+            nativeRootAgentId: '',
+            attentionMode: TabAttentionMode.NORMAL,
+          },
+        },
+      }
+      const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
+      const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
+        lane: 'layout',
+        initialState: initial,
+        reducer: applyLayoutCommand,
+        send: async (entries) => {
+          dispatched.push([...entries])
+          return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+        },
+      })
+      const bridge: LayoutBridge = {
+        workspaceId: () => 'ws-test',
+        confirmedState: engine.confirmed,
+        speculativeState: engine.speculative,
+        enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
+        commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+        submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+        flushThrough: seq => engine.flushThrough(seq),
+        flushNow: opts => engine.flushNow(opts),
+        latestSeqForTile: () => 0,
+      }
+      setLayoutBridge(bridge)
+      try {
+        emitSetTabAttentionMode(TabType.AGENT, 'c1', TabAttentionMode.MUTED)
+        emitSetTabAttentionMode(TabType.AGENT, 'p1', TabAttentionMode.MUTED)
+        emitSetTabAttentionMode(TabType.AGENT, 'c1', TabAttentionMode.DELEGATED)
+
+        expect(engine.speculative()?.tabs.p1?.attentionMode).toBe(TabAttentionMode.MUTED)
+        expect(engine.speculative()?.tabs.c1?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+        expect(engine.pendingCount()).toBe(2)
+
+        await vi.advanceTimersByTimeAsync(16)
+        expect(dispatched).toHaveLength(1)
+        expect(dispatched[0]).toHaveLength(2)
+        const sent = dispatched[0]!.map(e => (e.cmd.kind.case === 'setTabAttentionMode'
+          ? { tabId: e.cmd.kind.value.tab?.tabId, mode: e.cmd.kind.value.attentionMode }
+          : null))
+        expect(sent).toEqual([
+          { tabId: 'p1', mode: TabAttentionMode.MUTED },
+          { tabId: 'c1', mode: TabAttentionMode.DELEGATED },
+        ])
+      }
+      finally {
+        setLayoutBridge(null)
+        engine.dispose()
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe('ackTabPriorAttention and promoteTabToNormalWithAck', () => {
+    it('acks unacked AGENT and TERMINAL tabs, skips already-acked or FILE tabs, and always emits NORMAL on promote', () => {
+      withTestLayoutBridge((harness) => {
+        addTestTab({ type: TabType.AGENT, id: 'p1', tileId: harness.rootTileId, position: 'a', workerId: 'w1' })
+        addTestTab({ type: TabType.AGENT, id: 'c1', tileId: harness.rootTileId, position: 'b', workerId: 'w1', parentTabId: 'p1', attentionMode: TabAttentionMode.DELEGATED })
+        addTestTab({ type: TabType.TERMINAL, id: 't1', tileId: harness.rootTileId, position: 'c', workerId: 'w1', parentTabId: 'p1', attentionMode: TabAttentionMode.DELEGATED })
+
+        const ack = vi.fn()
+        const attentionAck = { ack, pendingAckSeq: () => 0 }
+
+        // Already acked -> skips ack.
+        ackTabPriorAttention({ type: TabType.AGENT, id: 'c1', workerId: 'w1', attentionSeq: 3n, ackSeq: 3n }, attentionAck)
+        expect(ack).not.toHaveBeenCalled()
+
+        // File tab -> skips ack.
+        ackTabPriorAttention({ type: TabType.FILE, id: 'f1', workerId: 'w1', attentionSeq: 3n, ackSeq: 0n }, attentionAck)
+        expect(ack).not.toHaveBeenCalled()
+
+        // Unacked terminal tab -> acks with tabType 'terminal'.
+        ackTabPriorAttention({ type: TabType.TERMINAL, id: 't1', workerId: 'w1', attentionSeq: 4n, ackSeq: 1n }, attentionAck)
+        expect(ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'terminal', tabId: 't1' }, 4)
+        ack.mockClear()
+
+        // Unacked delegated agent with stale local attentionEvent -> acks prior seq, clears local event, and promotes to NORMAL.
+        const metadata = createTabMetadataStore()
+        metadata.patch('c1', { attentionEvent: { kind: 'activity', at: 100 } })
+        promoteTabToNormalWithAck({ type: TabType.AGENT, id: 'c1', workerId: 'w1', attentionSeq: 5n, ackSeq: 2n }, attentionAck, metadata)
+        expect(ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'agent', tabId: 'c1' }, 5)
+        expect(metadata.get('c1')?.attentionEvent).toBeNull()
+        expect(harness.speculativeState.tabs.c1?.attentionMode).toBe(TabAttentionMode.NORMAL)
+        ack.mockClear()
+
+        // Already-acked delegated terminal -> skips ack, but still emits SetTabAttentionModeCommand(NORMAL).
+        promoteTabToNormalWithAck({ type: TabType.TERMINAL, id: 't1', workerId: 'w1', attentionSeq: 4n, ackSeq: 4n }, attentionAck)
+        expect(ack).not.toHaveBeenCalled()
+        expect(harness.speculativeState.tabs.t1?.attentionMode).toBe(TabAttentionMode.NORMAL)
+        const cmd = lastCommand(harness)
+        expect(cmd?.kind.case).toBe('setTabAttentionMode')
+        if (cmd?.kind.case === 'setTabAttentionMode') {
+          expect(cmd.kind.value.tab?.tabId).toBe('t1')
+          expect(cmd.kind.value.attentionMode).toBe(TabAttentionMode.NORMAL)
+        }
+      })
+    })
+
+    it('acks live attentionSeq and clears local attentionEvent on confirmed DELEGATED/MUTED -> NORMAL transitions including remote sync', () => {
+      withTestLayoutBridge((harness) => {
+        createRoot((dispose) => {
+          addTestTab({ type: TabType.AGENT, id: 'p1', tileId: harness.rootTileId, position: 'a', workerId: 'w1' })
+          addTestTab({ type: TabType.AGENT, id: 'c-del', tileId: harness.rootTileId, position: 'b', workerId: 'w1', parentTabId: 'p1', attentionMode: TabAttentionMode.DELEGATED })
+          addTestTab({ type: TabType.TERMINAL, id: 't-mut', tileId: harness.rootTileId, position: 'c', workerId: 'w1', attentionMode: TabAttentionMode.MUTED })
+
+          const metadata = createTabMetadataStore()
+          metadata.patch('c-del', { attentionSeq: 4n, ackSeq: 1n, attentionEvent: { kind: 'completed', at: 50 } })
+          metadata.patch('t-mut', { attentionSeq: 6n, ackSeq: 0n, attentionEvent: { kind: 'activity', at: 60 } })
+          const ack = vi.fn()
+
+          useConfirmedAttentionPromotionAck({
+            confirmedState: harness.bridge.confirmedState,
+            metadata,
+            attentionAck: { ack, pendingAckSeq: () => 0 },
+          })
+
+          // Initial bootstrap observation does not ack.
+          expect(ack).not.toHaveBeenCalled()
+
+          // Advance attentionSeq before remote confirmation lands -> live seq 9 is acked.
+          metadata.patch('c-del', { attentionSeq: 9n })
+          harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: {
+              ...state.tabs,
+              'c-del': { ...state.tabs['c-del']!, parentTabId: '', attentionMode: TabAttentionMode.NORMAL },
+              't-mut': { ...state.tabs['t-mut']!, attentionMode: TabAttentionMode.NORMAL },
+            },
+          }))
+
+          expect(ack).toHaveBeenCalledTimes(2)
+          expect(ack).toHaveBeenCalledWith({ workerId: 'w1', tabType: 'agent', tabId: 'c-del' }, 9)
+          expect(ack).toHaveBeenCalledWith({ workerId: 'w1', tabType: 'terminal', tabId: 't-mut' }, 6)
+          expect(metadata.get('c-del')?.attentionEvent).toBeNull()
+          expect(metadata.get('t-mut')?.attentionEvent).toBeNull()
+
+          // Non-promoting transitions, already-acked tabs, and account switches do not ack; FILE clears local event only.
+          ack.mockClear()
+          addTestTab({ type: TabType.FILE, id: 'f-mut', tileId: harness.rootTileId, position: 'd', workerId: 'w1', attentionMode: TabAttentionMode.MUTED })
+          metadata.patch('f-mut', { attentionSeq: 3n, ackSeq: 0n, attentionEvent: { kind: 'activity', at: 70 } })
+          harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: {
+              ...state.tabs,
+              'c-del': { ...state.tabs['c-del']!, attentionMode: TabAttentionMode.MUTED },
+              'f-mut': { ...state.tabs['f-mut']!, attentionMode: TabAttentionMode.NORMAL },
+            },
+          }))
+          expect(ack).not.toHaveBeenCalled()
+          expect(metadata.get('f-mut')?.attentionEvent).toBeNull()
+
+          // Switching accounts (different userId) never triggers acks even if modes differ.
+          harness.setConfirmedState({
+            ...harness.confirmedState,
+            userId: 'other-user' as typeof harness.confirmedState.userId,
+            tabs: {
+              ...harness.confirmedState.tabs,
+              'c-del': { ...harness.confirmedState.tabs['c-del']!, attentionMode: TabAttentionMode.NORMAL },
+            },
+          })
+          expect(ack).not.toHaveBeenCalled()
+          dispose()
+        })
+      })
     })
   })
 
@@ -449,6 +695,97 @@ describe('tabOps', () => {
           expect(cmd.kind.value.position).toBe('M')
           expect(cmd.kind.value.clearSeparatedParents).toBe(true)
         }
+      })
+    })
+
+    it('enqueues optimistically when onDetachedLinks is omitted, even for a DELEGATED child', () => {
+      withTestLayoutBridge((harness) => {
+        seedWorkspace(harness, 'ws-2', 'tile-W2')
+        addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'child',
+          tileId: harness.rootTileId,
+          position: 'b',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        })
+
+        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M')
+
+        expect(seq).toBeGreaterThan(0)
+        expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
+        expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
+        expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
+        expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      })
+    })
+
+    it('announces detached links on commit and rolls back without announcing on rejection', async () => {
+      await withTestLayoutBridge(async (harness) => {
+        seedWorkspace(harness, 'ws-2', 'tile-W2')
+        addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'child',
+          tileId: harness.rootTileId,
+          position: 'b',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        })
+        const reply = deferred<LayoutCommandOutcome>()
+        harness.onCommit = vi.fn(async () => reply.promise)
+        const onDetachedLinks = vi.fn()
+
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+        expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
+
+        reply.resolve({
+          kind: 'rejected',
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+          }),
+        })
+        await settle()
+
+        expect(onDetachedLinks).not.toHaveBeenCalled()
+        expect(harness.speculativeState.tabs.child?.tileId).toBe(harness.rootTileId)
+        expect(harness.speculativeState.tabs.child?.parentTabId).toBe('parent')
+        expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      })
+    })
+
+    it('skips onDetachedLinks when the layout bridge swaps before a move commits', async () => {
+      await withTestLayoutBridge(async (harness) => {
+        seedWorkspace(harness, 'ws-2', 'tile-W2')
+        addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'child',
+          tileId: harness.rootTileId,
+          position: 'b',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        })
+        const reply = deferred<LayoutCommandOutcome>()
+        harness.onCommit = vi.fn(async () => reply.promise)
+        const onDetachedLinks = vi.fn()
+
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+
+        setLayoutBridge({ ...harness.bridge })
+        try {
+          reply.resolve({
+            kind: 'committed',
+            value: create(LayoutCommandCommittedSchema, { rev: 1n }),
+          })
+          await settle()
+        }
+        finally {
+          setLayoutBridge(harness.bridge)
+        }
+
+        expect(onDetachedLinks).not.toHaveBeenCalled()
       })
     })
   })
@@ -650,6 +987,115 @@ describe('setTabParent', () => {
       await repeated
       expect(reported).toHaveBeenCalledExactlyOnceWith(false)
       expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
+    })
+  })
+
+  it('commits a DELEGATED detach optimistically, keeping confirmedState DELEGATED until Hub confirms and rolling back on rejection', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'child',
+        tileId: harness.rootTileId,
+        position: 'b',
+        parentTabId: 'parent',
+        attentionMode: TabAttentionMode.DELEGATED,
+      })
+      const reply = deferred<LayoutCommandOutcome>()
+      harness.onCommit = vi.fn(async () => reply.promise)
+
+      const tabRef = {
+        type: TabType.AGENT,
+        id: 'child',
+        parentTabId: 'parent',
+        attentionMode: TabAttentionMode.DELEGATED,
+      } as Tab
+      const detaching = setTabParent(tabRef, '')
+
+      // Speculative state reflects the detach optimistically while confirmedState stays DELEGATED.
+      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
+      expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+
+      reply.resolve({
+        kind: 'rejected',
+        reason: create(LayoutCommandRejectedSchema, {
+          reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+        }),
+      })
+      await expect(detaching).resolves.toBe(false)
+      expect(harness.speculativeState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+    })
+  })
+
+  it('commits a DELEGATED detach and resolves true once Hub confirms', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'child',
+        tileId: harness.rootTileId,
+        position: 'b',
+        parentTabId: 'parent',
+        attentionMode: TabAttentionMode.DELEGATED,
+      })
+      const reply = deferred<LayoutCommandOutcome>()
+      harness.onCommit = vi.fn(async () => reply.promise)
+
+      const tabRef = {
+        type: TabType.AGENT,
+        id: 'child',
+        parentTabId: 'parent',
+        attentionMode: TabAttentionMode.DELEGATED,
+      } as Tab
+      const detaching = setTabParent(tabRef, '')
+
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+
+      reply.resolve({
+        kind: 'committed',
+        value: create(LayoutCommandCommittedSchema, { rev: 1n }),
+      })
+      await expect(detaching).resolves.toBe(true)
+      expect(harness.confirmedState.tabs.child?.parentTabId).toBe('')
+      expect(harness.confirmedState.tabs.child?.attentionMode).toBe(TabAttentionMode.NORMAL)
+    })
+  })
+
+  it('resolves false when the layout bridge is replaced before a DELEGATED detach commits', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      addTestTab({ type: TabType.AGENT, id: 'parent', tileId: harness.rootTileId, position: 'a' })
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'child',
+        tileId: harness.rootTileId,
+        position: 'b',
+        parentTabId: 'parent',
+        attentionMode: TabAttentionMode.DELEGATED,
+      })
+      const reply = deferred<LayoutCommandOutcome>()
+      harness.onCommit = vi.fn(async () => reply.promise)
+
+      const tabRef = {
+        type: TabType.AGENT,
+        id: 'child',
+        parentTabId: 'parent',
+        attentionMode: TabAttentionMode.DELEGATED,
+      } as Tab
+      const detaching = setTabParent(tabRef, '')
+
+      setLayoutBridge({ ...harness.bridge })
+      try {
+        reply.resolve({
+          kind: 'committed',
+          value: create(LayoutCommandCommittedSchema, { rev: 1n }),
+        })
+        await expect(detaching).resolves.toBe(false)
+      }
+      finally {
+        setLayoutBridge(harness.bridge)
+      }
     })
   })
 })

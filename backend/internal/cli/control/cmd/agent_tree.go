@@ -553,7 +553,7 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 		}
 	}
 
-	creation, err := resolveTabCreation(s.ctx, s.c, subagentID, wsID, tileID, "", positionSpec{kind: positionLast})
+	creation, err := resolveTabCreation(s.ctx, s.c, subagentID, wsID, tileID, "", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, positionSpec{kind: positionLast})
 	if err != nil {
 		return nil, err
 	}

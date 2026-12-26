@@ -8,10 +8,12 @@ import { useTabCreation } from '~/components/shell/useTabCreation'
 import {
   PublishedTabSchema,
   TabArtifactViewMode,
+  TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import { getLayoutBridge } from '~/lib/layout'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 
@@ -22,6 +24,7 @@ export interface TabPresentationUpdate {
   artifactViewMode?: TabArtifactViewMode
   parentTabId?: string
   nativeRootAgentId?: string
+  attentionMode?: TabAttentionMode
 }
 
 /** Deliver committed Hub layout tab publications through the test layout harness. */
@@ -29,7 +32,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
   function receipt(
     type: TabType,
     id: string,
-    at: { workspaceId?: string, tileId?: string, position?: string, parentTabId?: string } = {},
+    at: { workspaceId?: string, tileId?: string, position?: string, parentTabId?: string, attentionMode?: TabAttentionMode } = {},
   ) {
     return create(PublishedTabSchema, {
       tab: { tabType: type, tabId: id },
@@ -37,6 +40,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       tileId: at.tileId ?? harness.rootTileId,
       position: at.position ?? 'n',
       parentTabId: at.parentTabId ?? '',
+      attentionMode: effectiveTabAttentionMode({ attentionMode: at.attentionMode }),
     })
   }
 
@@ -50,6 +54,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       position?: string
       parentTabId?: string
       nativeRootAgentId?: string
+      attentionMode?: TabAttentionMode
       presentation?: TabPresentation | undefined
     } = {},
   ) {
@@ -67,6 +72,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       parentTabId: at.nativeRootAgentId ? '' : result.parentTabId,
       parentRev: 0n,
       nativeRootAgentId: at.nativeRootAgentId ?? '',
+      attentionMode: result.attentionMode,
       displayMode: preferences?.displayMode ?? TabDisplayMode.UNSPECIFIED,
       fileViewMode: preferences?.fileViewMode ?? TabFileViewMode.UNSPECIFIED,
       fileDiffBase: preferences?.fileDiffBase ?? TabFileDiffBase.UNSPECIFIED,
@@ -88,6 +94,13 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       if (!existing)
         return state
       const parentChanged = patch.parentTabId !== undefined && patch.parentTabId !== existing.parentTabId
+      const nextParentTabId = patch.parentTabId ?? existing.parentTabId
+      const detached = patch.parentTabId === '' && existing.parentTabId !== ''
+      const nextAttentionMode = patch.attentionMode !== undefined
+        ? effectiveTabAttentionMode({ attentionMode: patch.attentionMode })
+        : detached && existing.attentionMode === TabAttentionMode.DELEGATED
+          ? TabAttentionMode.NORMAL
+          : existing.attentionMode
       return {
         ...state,
         tabs: {
@@ -107,11 +120,12 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
               ? { artifactViewMode: patch.artifactViewMode }
               : {}),
             ...(patch.parentTabId !== undefined
-              ? { parentTabId: patch.parentTabId }
+              ? { parentTabId: nextParentTabId }
               : {}),
             ...(patch.nativeRootAgentId !== undefined
               ? { nativeRootAgentId: patch.nativeRootAgentId }
               : {}),
+            attentionMode: nextAttentionMode,
             ...(parentChanged
               ? { parentRev: existing.parentRev + 1n }
               : {}),
@@ -148,6 +162,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       tileId,
       workspaceId: placement.workspaceId,
       parentTabId: placement.parentTabId,
+      attentionMode: creation.attentionMode || TabAttentionMode.NORMAL,
       presentation: creation.presentation,
     })
   }

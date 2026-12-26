@@ -45,6 +45,11 @@ func TestValidate(t *testing.T) {
 		{"unknown insertion", func(c *leapmuxv1.TabCreation) { c.Placement.Insertion = 999 }},
 		{"missing reference", func(c *leapmuxv1.TabCreation) { c.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER }},
 		{"unexpected reference", func(c *leapmuxv1.TabCreation) { c.Placement.RelativeTabId = "other" }},
+		{"delegated without parent", func(c *leapmuxv1.TabCreation) {
+			c.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+		}},
+		{"negative attention mode", func(c *leapmuxv1.TabCreation) { c.AttentionMode = -1 }},
+		{"unknown attention mode", func(c *leapmuxv1.TabCreation) { c.AttentionMode = 99 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := validCreation()
@@ -62,6 +67,19 @@ func TestValidate(t *testing.T) {
 		boundary.Placement.RelativeTabId = "reference"
 		require.NoError(t, Validate(boundary, leapmuxv1.TabType_TAB_TYPE_FILE))
 	}
+	for _, mode := range []leapmuxv1.TabAttentionMode{
+		leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED,
+		leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED,
+	} {
+		c := validCreation()
+		c.AttentionMode = mode
+		require.NoError(t, Validate(c, leapmuxv1.TabType_TAB_TYPE_AGENT))
+	}
+	delegated := validCreation()
+	delegated.Placement.ParentTabId = "parent-1"
+	delegated.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+	require.NoError(t, Validate(delegated, leapmuxv1.TabType_TAB_TYPE_AGENT))
 }
 
 // ValidTabID is the check a Worker path runs before it joins a tab id into a

@@ -95,8 +95,9 @@ These are the causes of `7`:
 ### Look around
 
 ```sh
-leapmux tree --attention      # only the tabs that need attention
-leapmux doctor                # checks when something does not work
+leapmux tree --attention                   # tabs that need attention (includes delegated and muted tabs)
+leapmux tab set-attention "$A" normal      # normal, delegated (child tabs only), or muted
+leapmux doctor                             # checks when something does not work
 ```
 
 ### Read what an agent does

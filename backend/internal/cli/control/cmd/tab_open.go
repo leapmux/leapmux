@@ -41,8 +41,10 @@ func addPlacementFlags(fs *pflag.FlagSet) {
 	fs.Bool("child", false, "open under the tab that ran the command")
 	fs.String("parent", "", "open under this tab")
 	fs.Bool("top-level", false, "open without a parent tab")
+	fs.String("attention", "", "notification policy for the new tab (default: delegated with --child or --parent, normal otherwise)")
+	cli.SetEnum(fs, "attention", tabAttentionModeTokens()...)
 	addFocusFlags(fs)
-	for _, name := range []string{"workspace", workerFlag, "first", "last", "before", "after", "child", "parent", "top-level", "focus", "no-focus"} {
+	for _, name := range []string{"workspace", workerFlag, "first", "last", "before", "after", "child", "parent", "top-level", "attention", "focus", "no-focus"} {
 		cli.SetFlagGroup(fs, name, "Placement")
 	}
 }
@@ -148,10 +150,11 @@ type placement struct {
 	WorkspaceID string
 	// TileID is empty when the tab lands on the first tile of the
 	// workspace.
-	TileID      string
-	WorkerID    string
-	Position    positionSpec
-	ParentTabID string
+	TileID        string
+	WorkerID      string
+	Position      positionSpec
+	ParentTabID   string
+	AttentionMode leapmuxv1.TabAttentionMode
 }
 
 // placementDefaults supplies fallback placement fields when explicit flags and
@@ -384,16 +387,17 @@ func gitSetup(inv *cli.Invocation) (*leapmuxv1.GitSetup, error) {
 
 // openedTab is the result of a creation command.
 type openedTab struct {
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	Title       string `json:"title,omitempty"`
-	WorkspaceID string `json:"workspace_id"`
-	WorkerID    string `json:"worker_id"`
-	TileID      string `json:"tile_id"`
-	Position    string `json:"position"`
-	Path        string `json:"path,omitempty"`
-	RequestID   string `json:"request_id,omitempty"`
-	ParentTabID string `json:"parent_tab_id"`
+	ID            string `json:"id"`
+	Type          string `json:"type"`
+	Title         string `json:"title,omitempty"`
+	WorkspaceID   string `json:"workspace_id"`
+	WorkerID      string `json:"worker_id"`
+	TileID        string `json:"tile_id"`
+	Position      string `json:"position"`
+	Path          string `json:"path,omitempty"`
+	RequestID     string `json:"request_id,omitempty"`
+	ParentTabID   string `json:"parent_tab_id"`
+	AttentionMode string `json:"attention_mode"`
 }
 
 // RenderText prints a concise one-line creation summary with short IDs.
@@ -713,15 +717,16 @@ func finishAgentLaunch(
 	meta agentLaunchMeta,
 ) (any, error) {
 	tab := openedTab{
-		ID:          result.Agent.GetId(),
-		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_AGENT),
-		Title:       result.Agent.GetTitle(),
-		ParentTabID: p.ParentTabID,
-		WorkspaceID: p.WorkspaceID,
-		WorkerID:    p.WorkerID,
-		TileID:      result.TileID,
-		Position:    result.Position,
-		RequestID:   flags.requestID,
+		ID:            result.Agent.GetId(),
+		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_AGENT),
+		Title:         result.Agent.GetTitle(),
+		ParentTabID:   p.ParentTabID,
+		AttentionMode: formatTabAttentionMode(publishedAttentionMode(result.AttentionMode, p.AttentionMode)),
+		WorkspaceID:   p.WorkspaceID,
+		WorkerID:      p.WorkerID,
+		TileID:        result.TileID,
+		Position:      result.Position,
+		RequestID:     flags.requestID,
 	}
 	agentTarget := tabTarget{
 		ID:          tab.ID,
@@ -760,9 +765,9 @@ func finishAgentLaunch(
 			_ = inv.Printer.Notice("%s agent %s", verb, cli.ShortID(result.Agent.GetId()))
 		}
 		if outcome == replyWaitSettled {
-			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID}, nil
+			return agentLaunchReplyResult{agentReplyResult: replyRes, ParentTabID: tab.ParentTabID, AttentionMode: tab.AttentionMode}, nil
 		}
-		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, outcome, flags.timeout, meta.receipt)
+		return nil, agentLaunchReplyEnded(inv.Printer, replyRes, tab.ParentTabID, tab.AttentionMode, outcome, flags.timeout, meta.receipt)
 	}
 	if flags.wait {
 		return waitNewAgentSettled(inv, s, agentTarget, flags.timeout, tab)
@@ -861,6 +866,7 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 		}
 		result, err = openAgentAndAddTab(call.ctx, s.c, w, openAgentArgs{
 			ParentTabID:               p.ParentTabID,
+			AttentionMode:             p.AttentionMode,
 			WorkspaceID:               p.WorkspaceID,
 			WorkerID:                  p.WorkerID,
 			TileID:                    p.TileID,
@@ -978,6 +984,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 		var err error
 		result, err = openTerminalAndAddTab(callSession.ctx, s.c, w, openTerminalArgs{
 			ParentTabID:    p.ParentTabID,
+			AttentionMode:  p.AttentionMode,
 			WorkspaceID:    p.WorkspaceID,
 			WorkerID:       p.WorkerID,
 			TileID:         p.TileID,
@@ -998,6 +1005,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	attentionMode := formatTabAttentionMode(publishedAttentionMode(result.AttentionMode, p.AttentionMode))
 	if wait {
 		target := tabTarget{
 			ID:          result.TerminalID,
@@ -1007,17 +1015,19 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 			TileID:      result.TileID,
 		}
 		waitSpec.openParentTabID = &p.ParentTabID
+		waitSpec.openAttentionMode = attentionMode
 		return waitTerminalForTarget(inv, s, target, waitSpec)
 	}
 	return openedTab{
-		ID:          result.TerminalID,
-		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
-		Title:       result.Title,
-		ParentTabID: p.ParentTabID,
-		WorkspaceID: p.WorkspaceID,
-		WorkerID:    p.WorkerID,
-		TileID:      result.TileID,
-		Position:    result.Position,
+		ID:            result.TerminalID,
+		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
+		Title:         result.Title,
+		ParentTabID:   p.ParentTabID,
+		AttentionMode: attentionMode,
+		WorkspaceID:   p.WorkspaceID,
+		WorkerID:      p.WorkerID,
+		TileID:        result.TileID,
+		Position:      result.Position,
 	}, nil
 }
 
@@ -1143,7 +1153,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	// tab with --ssh never leaks the local tab's working directory onto a
 	// remote SSH host. Explicit --dir values keep literal whitespace verbatim.
 	workingDir := s.explicitOrTabWorkingDir(workerID)
-	creation, err := resolveTabCreation(lc.ctx, lc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
+	creation, err := resolveTabCreation(lc.ctx, lc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.AttentionMode, p.Position)
 	if err != nil {
 		return nil, err
 	}
@@ -1165,14 +1175,15 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	}
 	publication := regResp.GetPublication()
 	return openedTab{
-		ID:          creation.GetTabId(),
-		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_FILE),
-		ParentTabID: p.ParentTabID,
-		WorkspaceID: p.WorkspaceID,
-		WorkerID:    workerID,
-		TileID:      publication.GetTileId(),
-		Position:    publication.GetPosition(),
-		Path:        filePath,
+		ID:            creation.GetTabId(),
+		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_FILE),
+		ParentTabID:   p.ParentTabID,
+		AttentionMode: formatTabAttentionMode(publishedAttentionMode(publication.GetAttentionMode(), p.AttentionMode)),
+		WorkspaceID:   p.WorkspaceID,
+		WorkerID:      workerID,
+		TileID:        publication.GetTileId(),
+		Position:      publication.GetPosition(),
+		Path:          filePath,
 	}, nil
 }
 

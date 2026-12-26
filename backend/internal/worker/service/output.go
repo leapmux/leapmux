@@ -395,8 +395,7 @@ type OutputHandler struct {
 
 	// Option 1b PrivateEvents callbacks wired by service.New.
 	onAgentStateChanged      func(agentID string)
-	onControlsChanged        func(agentID string)
-	onControlRequested       func(agentID string)
+	onControlsChanged        func(agentID string, requested bool)
 	onAgentTurnEnd           func(agentID string)
 	onAgentInputReplyChanged func(agentID string)
 	onGitRefresh             func(workingDir string)
@@ -603,17 +602,13 @@ func (h *OutputHandler) SetActivityPublishedFunc(fn func(agentID string, decisio
 	h.onActivityPublished = fn
 }
 
-// SetControlRequestedFunc wires the Needs Attention record of a new control request. The
-// handler calls fn after it published the request, so a client never learns of the attention first.
-func (h *OutputHandler) SetControlRequestedFunc(fn func(agentID string)) {
-	h.onControlRequested = fn
-}
-
 // SetPrivateEventCallbacks wires Option 1b PrivateEvents publishers from Service
-// into OutputHandler.
+// into OutputHandler. onControlsChanged receives requested=true when a new
+// control request was published; it runs after the request has been drained to
+// watchers so clients learn of the request before any attention update.
 func (h *OutputHandler) SetPrivateEventCallbacks(
 	onAgentStateChanged func(agentID string),
-	onControlsChanged func(agentID string),
+	onControlsChanged func(agentID string, requested bool),
 	onAgentTurnEnd func(agentID string),
 	onAgentInputReplyChanged func(agentID string),
 	onGitRefresh func(workingDir string),
@@ -853,6 +848,12 @@ func (h *OutputHandler) ListControlRequests(ctx context.Context, agentID string)
 	return h.controls.list(ctx, h.queries, agentID)
 }
 
+// HasPendingControlRequests reports whether agentID has any pending control
+// request without fetching payloads or sorting rows.
+func (h *OutputHandler) HasPendingControlRequests(ctx context.Context, agentID string) (bool, error) {
+	return h.controls.hasPending(ctx, h.queries, agentID)
+}
+
 // claimControlResponseAnswer reserves one request instance before delivery.
 // A database failure must prevent delivery because the worker cannot establish ownership.
 func (h *OutputHandler) claimControlResponseAnswer(
@@ -1027,10 +1028,7 @@ func (h *OutputHandler) finishControlPublication(st *agentActivity, agentID, roo
 	h.wakeLock.RecordActivity()
 	h.watcher.DrainAgentEvents(agentID)
 	if h.onControlsChanged != nil {
-		h.onControlsChanged(agentID)
-	}
-	if publication.requested && h.onControlRequested != nil {
-		h.onControlRequested(agentID)
+		h.onControlsChanged(agentID, publication.requested)
 	}
 }
 

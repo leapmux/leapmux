@@ -3,7 +3,7 @@ title: "Commandes dans un onglet"
 description: "Ce qu’un onglet LeapMux fournit à un agent ou un script (commande leapmux, authentification, dossier de fichiers temporaires) et ce qu’il ne peut pas faire."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser la commande `leapmux` sans aucune configuration. Cette page explique ce qu’un onglet fournit à une commande, ce qu’il refuse et comment un script vous informe de son travail.
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Sans `--child`, un nouvel onglet n’a pas de parent. Cela vaut aussi pour un onglet ouvert par un agent.
 - `--parent <tab>` sélectionne un autre parent. Cette option fonctionne aussi dans un shell en dehors de LeapMux. Seul un agent ou un terminal peut être un parent.
-- `leapmux tab set-parent <tab> <parent>` place un onglet ouvert sous un autre, et `leapmux tab set-parent <tab> --top-level` l’en retire. Les deux onglets doivent se trouver dans le même espace de travail.
+- Un onglet que vous ouvrez avec `--child` ou `--parent` démarre avec `--attention delegated`, ce qui empêche ses alertes d’apparaître dans les notifications de l’utilisateur tant que le parent le supervise. Indiquez `--attention normal` pour notifier directement l’utilisateur, ou `--attention muted` pour désactiver toutes les notifications de l’onglet.
+- `leapmux tab set-parent <tab> <parent>` place un onglet ouvert sous un autre ; `leapmux tab set-parent <tab> --top-level` l’en retire et rétablit le mode `normal` pour un onglet délégué. Les deux onglets doivent se trouver dans le même espace de travail.
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` modifie le mode de notification d’un onglet ouvert.
 
 Un onglet enfant peut utiliser un autre dossier, un autre worktree ou une autre machine.
 

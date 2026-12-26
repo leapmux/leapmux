@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: c3769038490033c860438d67352b23c04032c9fc
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -71,12 +71,12 @@ LeapMux spielt den Ton nicht jedes Mal ab:
 
 - Nur das Fenster, das Sie zuletzt verwendet haben, spielt ihn ab. Ihre anderen Geräte bleiben stumm.
 - LeapMux spielt ihn höchstens einmal pro Minute ab.
-- Ein Durchgang, in dem der Agent kein Tool verwendet hat, löst keinen Ton aus. Ein Subagent oder ein untergeordneter Tab löst keinen Ton aus.
+- Ein Durchgang, in dem der Agent kein Tool verwendet hat, löst keinen Ton aus. Ein Subagent oder ein stummgeschalteter Tab löst keinen Ton aus. Ein delegierter Tab löst am Ende eines Durchgangs keinen Ton aus und spielt nur dann einen Ton ab, wenn eine offene Frage oder eine Genehmigungsanfrage an Sie weitergeleitet wird, weil sein übergeordneter Tab stoppt oder inaktiv bleibt (siehe [Tab-Benachrichtigungen](/docs/workspace/tabs/#tab-notifications)).
 
 Wenn **Desktop notifications** eingeschaltet ist, lösen zwei Dinge eine Benachrichtigung aus:
 
-- Ein Terminal-Alarm (OSC 9, 777 oder 99) löst eine aus, wenn dieses Terminal nicht auf dem Bildschirm zu sehen ist. Ein Signalton des Terminals (Bell) löst keine aus.
-- Der Befehl `leapmux notify` löst eine aus, während das LeapMux-Fenster ausgeblendet ist.
+- Ein Terminal-Alarm (OSC 9, 777 oder 99) löst eine aus, wenn dieses Terminal nicht auf dem Bildschirm zu sehen ist und den Benachrichtigungsmodus **Normal** verwendet. Ein Signalton des Terminals (Bell) löst keine aus.
+- Der Befehl `leapmux notify` löst eine aus, während das LeapMux-Fenster ausgeblendet ist, es sei denn, der sendende Tab ist auf **Muted** eingestellt.
 
 Wenn die Einstellung ausgeschaltet ist, zeigt LeapMux diese Meldungen in seinem eigenen Fenster. LeapMux sendet keine Push-Benachrichtigungen. Ein Smartphone zeigt deshalb nichts an, solange LeapMux darauf geschlossen ist.
 

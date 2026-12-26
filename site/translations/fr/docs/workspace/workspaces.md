@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez, archivez ou supprimez un espace de travail, utilisez-le sur plusieurs appareils, trouvez l’onglet qui a besoin de vous et épinglez un dépôt."
 type: docs
 weight: 1
-source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
+source_blob: b93b2d1df03b54d4eaecc401fd3d8d1e021adf67
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment archiver ou supprimer un espace de travail dont vous n’avez plus besoin.
@@ -63,7 +63,7 @@ Cliquez sur un élément pour accéder à son onglet, ou appuyez sur `⇧⌘A` /
 
 Une demande reste dans la liste jusqu’à ce que vous y répondiez ou que l’agent l’annule. Pour retirer un autre élément, cliquez sur **×**. Lorsque la liste contient plus de deux éléments, **Clear Done** retire tous les éléments du troisième groupe.
 
-La liste n’affiche ni les erreurs ni les nouveautés d’un onglet affiché à l’écran. Elle n’affiche pas non plus les tours terminés d’un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab).
+La liste n’affiche ni les erreurs ni les nouveautés d’un onglet affiché à l’écran. Elle ignore aussi les [onglets en sourdine et les onglets délégués](/docs/workspace/tabs/#tab-notifications), sauf lorsqu’un onglet enfant délégué a une demande d’approbation ou une question en attente et que son parent s’arrête ou reste inactif.
 
 Cliquez sur la cloche à côté de **Workspaces** pour masquer ou afficher la liste. La cloche disparaît lorsque la liste est vide. Une cloche barrée signifie que le son de fin de tour est désactivé.
 

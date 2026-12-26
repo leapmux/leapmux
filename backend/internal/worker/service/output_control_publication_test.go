@@ -205,9 +205,9 @@ func TestControlPublicationWatcherCanPublishAnotherRequestSynchronously(t *testi
 				}
 			}
 			prevControlsChanged := svc.Output.onControlsChanged
-			svc.Output.onControlsChanged = func(id string) {
+			svc.Output.onControlsChanged = func(id string, requested bool) {
 				if prevControlsChanged != nil {
-					prevControlsChanged(id)
+					prevControlsChanged(id, requested)
 				}
 				if id != agentID {
 					return
@@ -2135,9 +2135,9 @@ func TestControlPublicationRestartRejectionBothStores(t *testing.T) {
 	reentrant := make(chan error, 1)
 	prior := svc.Output.onControlsChanged
 	var once sync.Once
-	svc.Output.onControlsChanged = func(agentID string) {
+	svc.Output.onControlsChanged = func(agentID string, requested bool) {
 		if prior != nil {
-			prior(agentID)
+			prior(agentID, requested)
 		}
 		invoke := false
 		once.Do(func() { invoke = true })

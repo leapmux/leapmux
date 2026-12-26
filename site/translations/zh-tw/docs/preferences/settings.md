@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: c3769038490033c860438d67352b23c04032c9fc
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -71,12 +71,12 @@ LeapMux 並非每次都會播放音效：
 
 - 只有您最後使用的視窗會播放音效。您的其他裝置會保持安靜。
 - LeapMux 每分鐘最多播放 1 次音效。
-- 如果代理程式在回合中沒有使用任何工具，則不會播放音效。子代理程式與子分頁不會播放音效。
+- 如果代理程式在回合中沒有使用任何工具，則不會播放音效。子代理程式與已靜音的分頁不會播放音效。已委派的分頁在回合結束時不會播放音效，只有在父分頁停止或持續閒置，導致待處理的問題或核准要求轉交給您時，才會播放音效（請參閱[分頁通知](/docs/workspace/tabs/#tab-notifications)）。
 
 啟用 **Desktop notifications** 時，下列兩種情況會顯示通知：
 
-- 終端機警示（OSC 9、777 或 99）會在該終端機沒有顯示於畫面上時顯示通知。終端機響鈴則不會。
-- `leapmux notify` 命令會在 LeapMux 視窗隱藏時顯示通知。
+- 終端機警示（OSC 9、777 或 99）會在該終端機沒有顯示於畫面上，且通知模式為 **Normal** 時顯示通知。終端機響鈴則不會。
+- `leapmux notify` 命令會在 LeapMux 視窗隱藏時顯示通知，除非傳送通知的分頁設為 **Muted**。
 
 停用此設定時，LeapMux 會在自己的視窗中顯示這些訊息。LeapMux 不會傳送推播通知，因此當手機上的 LeapMux 未開啟時，手機不會顯示任何通知。
 

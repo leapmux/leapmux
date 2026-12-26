@@ -37,7 +37,7 @@ import { getLayoutBridge } from '~/lib/layout'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
-import { emitRemoveTab } from '~/stores/tabOps'
+import { emitRemoveTab, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
 import { makeCommitLoss, makeWorktreeRemovalVerdict } from '~/test-support/gitBranchFixtures'
@@ -134,6 +134,7 @@ function snapshotFromLayoutState(state: LayoutState | null | undefined) {
       parentTabId: t.parentTabId,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId,
+      attentionMode: t.attentionMode,
       ...(t.displayMode !== undefined
         ? { displayMode: t.displayMode }
         : {}),
@@ -6479,19 +6480,42 @@ describe('useTabOperations artifacts library tab', () => {
             reviewed: review,
           })).toBe(true)
 
-          // 7. reviewLostWorkerTab does not record.
-          const s3 = setup(undefined, () => false, { onTabsClosed })
+          // 7. reviewLostWorkerTab does not record, skips ack on rejection, and acks live attentionSeq on commit.
+          const ack = vi.fn()
+          const s3 = setup(undefined, () => false, {
+            onTabsClosed,
+          })
+          useConfirmedAttentionPromotionAck({
+            confirmedState: s3.harness.bridge.confirmedState,
+            metadata: s3.metadata,
+            attentionAck: { ack, pendingAckSeq: () => 0 },
+          })
           s3.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Lost' })
-          s3.harness.onCommit = vi.fn(async () => committedOutcome())
+          s3.harness.onCommit = vi.fn(async () => ({
+            kind: 'rejected' as const,
+            reason: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE }),
+          }))
           publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          publisher.publish(TabType.AGENT, 'agent-del-child', {
+            workerId: 'w-2',
+            parentTabId: 'agent-a',
+            attentionMode: 2,
+          })
+          s3.metadata.patch('agent-del-child', { attentionSeq: 9n, ackSeq: 1n })
           mockGetWorker.mockRejectedValueOnce(new ConnectError('gone', Code.NotFound))
           const lostPromise = s3.ops.handleTabClose(s3.view.getAgentTab('agent-a')!)
           await settle()
           const lostDialog = s3.ops.closeTree()!
           expect(lostDialog.kind).toBe('lost-worker-recovery')
-          if (lostDialog.kind === 'lost-worker-recovery')
+          if (lostDialog.kind === 'lost-worker-recovery') {
+            expect(await lostDialog.confirm()).toContain('refused')
+            expect(ack).not.toHaveBeenCalled()
+            s3.harness.onCommit = vi.fn(async () => committedOutcome())
+            s3.metadata.patch('agent-del-child', { attentionSeq: 12n })
             await lostDialog.confirm()
+          }
           expect(await lostPromise).toBe(true)
+          expect(ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-2', tabType: 'agent', tabId: 'agent-del-child' }, 12)
 
           // 8. Cancelled busy-tab dialog does not record.
           const s4 = setup(undefined, undefined, {

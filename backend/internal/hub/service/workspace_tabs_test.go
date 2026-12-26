@@ -152,3 +152,64 @@ func TestWorkspaceService_ListTabs_ListsNothingForACallerWithNoWorkspace(t *test
 	require.NoError(t, err)
 	assert.Empty(t, resp.GetTabs())
 }
+
+func TestWorkspaceService_ListAndLocateTabs_PropagatesAttentionMode(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "tabs-attention-user")
+	uid := userid.MustNew(user.ID)
+	wsID := storetest.SeedWorkspace(t, st, user.ID, "Attention WS")
+	worker := storetest.SeedWorker(t, st, user.ID)
+	tileID := "tile-attn"
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: uid, NodeID: tileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+
+	rows := []store.UpsertLayoutTabParams{
+		{
+			UserID: uid, WorkspaceID: wsID, TileID: tileID, WorkerID: worker.ID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "tab-normal", Position: "a0",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		},
+		{
+			UserID: uid, WorkspaceID: wsID, TileID: tileID, WorkerID: worker.ID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "tab-delegated", Position: "a1",
+			ParentTabID:   "tab-normal",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+		},
+		{
+			UserID: uid, WorkspaceID: wsID, TileID: tileID, WorkerID: worker.ID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "tab-muted", Position: "a2",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED,
+		},
+	}
+	for _, r := range rows {
+		require.NoError(t, st.Layout().UpsertTab(ctx, r))
+	}
+
+	svc := service.NewWorkspaceService(st, nil)
+	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: uid})
+
+	listResp, err := svc.ListTabs(authCtx, &leapmuxv1.ListTabsRequest{WorkspaceIds: []string{wsID}})
+	require.NoError(t, err)
+	modeByID := make(map[string]leapmuxv1.TabAttentionMode, len(listResp.GetTabs()))
+	for _, tab := range listResp.GetTabs() {
+		modeByID[tab.GetTab().GetTabId()] = tab.GetAttentionMode()
+	}
+	assert.Equal(t, map[string]leapmuxv1.TabAttentionMode{
+		"tab-normal":    leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		"tab-delegated": leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+		"tab-muted":     leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED,
+	}, modeByID)
+
+	for _, r := range rows {
+		locResp, err := svc.LocateTab(authCtx, &leapmuxv1.LocateTabRequest{
+			TabType: r.TabType,
+			TabId:   r.TabID,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, r.AttentionMode, locResp.GetTab().GetAttentionMode(), "tab %s", r.TabID)
+	}
+}

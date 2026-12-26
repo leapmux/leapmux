@@ -82,9 +82,14 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		_ = w.SendError(int32(codes.Unavailable), "publication outcome remains unknown")
 		return
 	}
+	attentionMode := creation.GetAttentionMode()
+	if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
 	publication := &leapmuxv1.PublishedTab{
 		Tab: &leapmuxv1.TabIdent{TabType: kind, TabId: creation.GetTabId()}, WorkspaceId: creation.GetPlacement().GetWorkspaceId(),
 		TileId: "root-1", Position: "hub-rank", ParentTabId: creation.GetPlacement().GetParentTabId(),
+		AttentionMode: attentionMode,
 	}
 	switch d.invalidReceipt {
 	case "id":
@@ -97,6 +102,8 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 		publication.TileId = ""
 	case "position":
 		publication.Position = ""
+	case "attention":
+		publication.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
 	}
 	var response proto.Message
 	switch kind {
@@ -174,7 +181,7 @@ func TestTabCreationCLI_PassesPlacementAndUsesTheWorkerReceipt(t *testing.T) {
 
 func TestTabCreationCLI_RejectsAMismatchedOrIncompleteReceipt(t *testing.T) {
 	for _, transport := range tabOpenTransports {
-		for _, invalid := range []string{"id", "type", "workspace", "tile", "position"} {
+		for _, invalid := range []string{"id", "type", "workspace", "tile", "position", "attention"} {
 			t.Run(transport.name+"/"+invalid, func(t *testing.T) {
 				dispatcher := &creationPublicationDispatcher{invalidReceipt: invalid}
 				hub := &recordingHub{}
@@ -627,5 +634,99 @@ func TestOpenAgentAndAddTab_SessionSourceOneof(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 		assert.Empty(t, dispatcher.recorded())
+	})
+}
+
+func TestOpenAttentionDefaults(t *testing.T) {
+	parentID := fullTestID("attn-parent")
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parentID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	hub := &recordingHub{
+		workers: workerRows("worker-A"),
+		layout:  state,
+		locateTab: &leapmuxv1.WorkspaceTab{
+			Tab:         &leapmuxv1.TabIdent{TabId: parentID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+			WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A",
+		},
+	}
+	dispatcher := &creationPublicationDispatcher{}
+	startSpawnIPC(t, hub, dispatcher)
+	t.Setenv(controlenv.TabIDVariable, parentID)
+	t.Setenv(controlenv.TabTypeVariable, "agent")
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.WorkingDirVariable, "/repo")
+
+	t.Run("rejects invalid parent and attention flag combinations", func(t *testing.T) {
+		res := runControl(t, "agent", "open", "--provider", "claude", "--child", "--parent", "id:"+parentID)
+		res.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, res.Stderr, "--child conflicts with --parent")
+
+		resDelegated := runControl(t, "agent", "open", "--provider", "claude", "--attention", "delegated")
+		resDelegated.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, resDelegated.Stderr, "--attention delegated requires --child or --parent")
+
+		resTopDelegated := runControl(t, "agent", "open", "--provider", "claude", "--top-level", "--attention", "delegated")
+		resTopDelegated.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, resTopDelegated.Stderr, "--attention delegated requires --child or --parent")
+
+		resForkTopDelegated := runControl(t, "agent", "fork", "id:"+parentID, "--top-level", "--attention", "delegated")
+		resForkTopDelegated.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, resForkTopDelegated.Stderr, "--attention delegated requires --child or --parent")
+
+		resBad := runControl(t, "terminal", "open", "--attention", "invalid")
+		resBad.requireFailure(t, cli.CodeUsage)
+	})
+
+	t.Run("defaults to normal without parent and delegated with --child or --parent, with explicit overrides", func(t *testing.T) {
+		topRes := runControl(t, "agent", "open", "--provider", "claude").Data(t)
+		assert.Equal(t, "normal", topRes["attention_mode"])
+
+		childRes := runControl(t, "agent", "open", "--provider", "claude", "--child").Data(t)
+		assert.Equal(t, "delegated", childRes["attention_mode"])
+
+		childNormalRes := runControl(t, "terminal", "open", "--parent", "id:"+parentID, "--attention", "normal").Data(t)
+		assert.Equal(t, "normal", childNormalRes["attention_mode"])
+
+		mutedFileRes := runControl(t, "file", "open", "/repo/README.md", "--attention", "muted").Data(t)
+		assert.Equal(t, "muted", mutedFileRes["attention_mode"])
+
+		calls := dispatcher.recorded()
+		require.Len(t, calls, 4)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, calls[1].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[2].in.(*leapmuxv1.OpenTerminalRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, calls[3].in.(*leapmuxv1.RegisterTabPayloadRequest).GetCreation().GetAttentionMode())
+	})
+
+	t.Run("agent fork defaults to normal without parent and delegated with --child or --parent, with explicit overrides", func(t *testing.T) {
+		before := len(dispatcher.recorded())
+
+		forkTop := runControl(t, "agent", "fork", "id:"+parentID).Data(t)
+		assert.Equal(t, "", forkTop["parent_tab_id"])
+		assert.Equal(t, "normal", forkTop["attention_mode"])
+
+		forkChild := runControl(t, "agent", "fork", "id:"+parentID, "--child").Data(t)
+		assert.Equal(t, parentID, forkChild["parent_tab_id"])
+		assert.Equal(t, "delegated", forkChild["attention_mode"])
+
+		forkParent := runControl(t, "agent", "fork", "id:"+parentID, "--parent", "id:"+parentID).Data(t)
+		assert.Equal(t, parentID, forkParent["parent_tab_id"])
+		assert.Equal(t, "delegated", forkParent["attention_mode"])
+
+		forkMuted := runControl(t, "agent", "fork", "id:"+parentID, "--attention", "muted").Data(t)
+		assert.Equal(t, "", forkMuted["parent_tab_id"])
+		assert.Equal(t, "muted", forkMuted["attention_mode"])
+
+		forkChildNormal := runControl(t, "agent", "fork", "id:"+parentID, "--child", "--attention", "normal").Data(t)
+		assert.Equal(t, parentID, forkChildNormal["parent_tab_id"])
+		assert.Equal(t, "normal", forkChildNormal["attention_mode"])
+
+		calls := dispatcher.recorded()[before:]
+		require.Len(t, calls, 5)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, calls[1].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, calls[2].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, calls[3].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, calls[4].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetAttentionMode())
 	})
 }

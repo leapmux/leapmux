@@ -126,6 +126,18 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 			},
 		},
 		{
+			column: "layout_tabs.attention_mode",
+			valid:  int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED),
+			last:   int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, attention_mode)
+					 VALUES (?, ?, ?, ?, ?, 'worker', 'a', ?)`,
+					user.ID, id.Generate(), workspaceID, tileID, int32(leapmuxv1.TabType_TAB_TYPE_AGENT), value)
+				return err
+			},
+		},
+		{
 			column: "workspace_sections.section_type",
 			// CUSTOM, the one type a user may hold more than once.
 			valid: int32(leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS),
@@ -177,4 +189,47 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLayoutTabsAttentionModeParentConstraint(t *testing.T) {
+	t.Parallel()
+
+	st, db := newSessionTestStore(t)
+	ctx := context.Background()
+	user := storetest.SeedUser(t, st, "attention-parent-user")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "attention-parent-ws")
+	tileID := id.Generate()
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)
+		 VALUES (?, ?, ?, ?, '', '')`,
+		user.ID, tileID, workspaceID, int32(leapmuxv1.NodeKind_NODE_KIND_LEAF))
+	require.NoError(t, err)
+
+	// DELEGATED without a parent must fail the cross-column CHECK.
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, parent_tab_id, attention_mode)
+		 VALUES (?, ?, ?, ?, ?, 'worker', 'a', '', ?)`,
+		user.ID, id.Generate(), workspaceID, tileID,
+		int32(leapmuxv1.TabType_TAB_TYPE_AGENT),
+		int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CHECK constraint failed")
+
+	// DELEGATED with a parent succeeds.
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, parent_tab_id, attention_mode)
+		 VALUES (?, ?, ?, ?, ?, 'worker', 'a', 'parent-1', ?)`,
+		user.ID, id.Generate(), workspaceID, tileID,
+		int32(leapmuxv1.TabType_TAB_TYPE_AGENT),
+		int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED))
+	require.NoError(t, err)
+
+	// MUTED without a parent succeeds.
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, parent_tab_id, attention_mode)
+		 VALUES (?, ?, ?, ?, ?, 'worker', 'b', '', ?)`,
+		user.ID, id.Generate(), workspaceID, tileID,
+		int32(leapmuxv1.TabType_TAB_TYPE_AGENT),
+		int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED))
+	require.NoError(t, err)
 }

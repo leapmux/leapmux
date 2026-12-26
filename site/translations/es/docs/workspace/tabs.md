@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: d860d21ce34bbed157737e1a0fd2a3859550dca1
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -32,6 +32,16 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 Cuando una barra de pestañas tiene más pestañas de las que caben, desplácese por ella con la rueda de desplazamiento.
 
 Un punto en una pestaña indica que hay algo que todavía no ha visto. El punto desaparece cuando abre la pestaña. Un script o un agente también puede mostrar un estado breve y su progreso en una pestaña (consulte [Comandos dentro de una pestaña](/docs/cli/inside-a-tab/)).
+
+## Notificaciones de pestañas {#tab-notifications}
+
+Haga clic con el botón derecho en una pestaña de agente o de terminal y abra **Notifications** para elegir cómo le avisa LeapMux sobre esa pestaña:
+
+- **Normal:** Muestra el punto de actividad sin leer, la [lista de novedades](/docs/workspace/workspaces/#see-which-tabs-need-you) y las alertas de escritorio de las terminales, y reproduce el sonido de fin de turno. Las pestañas que abre en la aplicación se inician en este modo, incluidas las pestañas hijas.
+- **Delegated to Parent:** Disponible en una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab). Suprime el punto de actividad sin leer, la lista de novedades, el sonido de fin de turno y las alertas de escritorio de las terminales mientras la pestaña padre está activa. Si la pestaña hija espera respuesta a una solicitud de aprobación o a una pregunta y la pestaña padre se detiene o permanece inactiva, LeapMux le muestra a usted esa solicitud o pregunta. Si envía un mensaje o escribe en la pestaña, esta vuelve a **Normal**. Si la mueve al nivel superior o a otro espacio de trabajo sin su pestaña padre, también cambia a **Normal**.
+- **Muted:** Suprime todas las notificaciones de la pestaña, incluidas las solicitudes de aprobación y los mensajes de `leapmux notify` enviados desde esa pestaña, hasta que vuelva a cambiar el modo.
+
+Una pestaña silenciada muestra una campana tachada junto a su título en la barra lateral y en la barra de pestañas. Una pestaña delegada muestra una flecha de retorno junto a su título.
 
 ## Cambiar el nombre de una pestaña {#rename-a-tab}
 

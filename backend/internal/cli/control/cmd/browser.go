@@ -638,7 +638,7 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 	if err != nil {
 		return nil, err
 	}
-	creation, err := resolveTabCreation(s.ctx, s.c, id.Generate(), dest.WorkspaceID, dest.TileID, dest.ParentTabID, dest.Position)
+	creation, err := resolveTabCreation(s.ctx, s.c, id.Generate(), dest.WorkspaceID, dest.TileID, dest.ParentTabID, dest.AttentionMode, dest.Position)
 	if err != nil {
 		return nil, err
 	}

@@ -648,6 +648,7 @@ leapmux file open <path> [flags]
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
+| `--attention string` | notification policy for the new tab (default: delegated with `--child` or `--parent`, normal otherwise) (one of: normal, delegated, muted) |
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 

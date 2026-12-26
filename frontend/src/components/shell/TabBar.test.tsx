@@ -16,6 +16,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
@@ -237,6 +238,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabDragging: 'tabDragging',
   tabIcon: 'tabIcon',
   tabText: 'tabText',
+  attentionModeIndicator: 'attentionModeIndicator',
   tabEditInput: 'tabEditInput',
   tabTrailingSlot: 'tabTrailingSlot',
   tabTrailingResting: 'tabTrailingResting',
@@ -2554,4 +2556,90 @@ it('renders [TabTypeIcon] [WorkerIcon] on multi-Worker tabs and omits WorkerIcon
   expect(termSvgs[1]!.getAttribute('data-worker-icon')).toBe('os:linux')
 
   expect(usageRow!.querySelector('[data-testid="worker-icon"]')).toBeNull()
+})
+
+it('renders data-attention-mode and muted/delegated indicators on desktop strip tabs and mobile sheet rows', () => {
+  const normalAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-normal',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Normal agent',
+    attentionMode: TabAttentionMode.NORMAL,
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const delegatedAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-delegated',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Delegated child',
+    parentTabId: 'a-normal',
+    attentionMode: TabAttentionMode.DELEGATED,
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const mutedAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-muted',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Muted agent',
+    attentionMode: TabAttentionMode.MUTED,
+    agentProvider: AgentProvider.CODEX,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+
+  const { unmount } = render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[normalAgent, delegatedAgent, mutedAgent]}
+        activeTabKey={tabKey(normalAgent)}
+      />
+    </PreferencesProvider>
+  ))
+
+  const [normalRow, delegatedRow, mutedRow] = screen.getAllByTestId('tab')
+  expect(normalRow).toHaveAttribute('data-attention-mode', 'normal')
+  expect(within(normalRow!).queryByTestId('tab-attention-mode')).toBeNull()
+
+  expect(delegatedRow).toHaveAttribute('data-attention-mode', 'delegated')
+  const delegatedIndicator = within(delegatedRow!).getByTestId('tab-attention-mode')
+  expect(delegatedIndicator).toHaveAttribute('data-attention-mode', 'delegated')
+  expect(delegatedIndicator.className).toContain(tabBarStyles.attentionModeIndicator)
+  expect(delegatedIndicator.textContent).toBe('')
+
+  expect(mutedRow).toHaveAttribute('data-attention-mode', 'muted')
+  const mutedIndicator = within(mutedRow!).getByTestId('tab-attention-mode')
+  expect(mutedIndicator).toHaveAttribute('data-attention-mode', 'muted')
+  expect(mutedIndicator.className).toContain(tabBarStyles.attentionModeIndicator)
+  unmount()
+
+  const mobile = createMobileOverlayState()
+  mobile.toggleSheet()
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[normalAgent, delegatedAgent, mutedAgent]}
+        activeTabKey={tabKey(normalAgent)}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+
+  const [sheetNormal, sheetDelegated, sheetMuted] = screen.getAllByTestId('tab-sheet-row')
+  expect(sheetNormal).toHaveAttribute('data-attention-mode', 'normal')
+  expect(within(sheetNormal!).queryByTestId('tab-attention-mode')).toBeNull()
+  expect(sheetDelegated).toHaveAttribute('data-attention-mode', 'delegated')
+  expect(within(sheetDelegated!).getByTestId('tab-attention-mode')).toHaveAttribute('data-attention-mode', 'delegated')
+  expect(sheetMuted).toHaveAttribute('data-attention-mode', 'muted')
+  expect(within(sheetMuted!).getByTestId('tab-attention-mode')).toHaveAttribute('data-attention-mode', 'muted')
 })

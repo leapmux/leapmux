@@ -3,7 +3,7 @@ title: "标签页内的命令"
 description: "了解 LeapMux 的标签页为智能体或脚本提供的内容：leapmux 命令、登录信息，以及存放临时文件的文件夹，并了解标签页无法执行的操作。"
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 在 LeapMux 标签页中运行的智能体或脚本无需任何设置，即可使用 `leapmux` 命令。本页说明标签页为命令提供了什么、会拒绝哪些操作，以及脚本如何向您报告工作情况。
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - 如果不使用 `--child`，新标签页就没有父标签页。由智能体打开的标签页也是如此。
 - `--parent <tab>` 选择另一个父标签页。它在 LeapMux 之外的 shell 中也可以使用。只有智能体或终端才能作为父标签页。
-- `leapmux tab set-parent <tab> <parent>` 将已打开的标签页移到另一个标签页之下，`leapmux tab set-parent <tab> --top-level` 则将其移出。两个标签页必须位于同一个工作空间中。
+- 使用 `--child` 或 `--parent` 打开的标签页会以 `--attention delegated` 启动，在父标签页监管期间，该标签页的提醒不会出现在用户的通知中。传入 `--attention normal` 可以直接通知用户，传入 `--attention muted` 则会屏蔽该标签页的所有通知。
+- `leapmux tab set-parent <tab> <parent>` 将已打开的标签页移到另一个标签页之下，`leapmux tab set-parent <tab> --top-level` 则将其移出，并将已委派的标签页切换回 `normal`。两个标签页必须位于同一个工作空间中。
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` 更改已打开标签页的通知模式。
 
 子标签页可以使用不同的文件夹、不同的 worktree 或不同的机器。
 

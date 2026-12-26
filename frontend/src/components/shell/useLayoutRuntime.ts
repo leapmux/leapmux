@@ -98,6 +98,7 @@ const SILENT_NOT_FOUND_GESTURES = new Set<LayoutCommand['kind']['case']>([
   'updateFloatingWindow',
   'reorderTabs',
   'setTabPresentation',
+  'setTabAttentionMode',
 ])
 
 // Keep the original commands and deduplication keys together. Page identity

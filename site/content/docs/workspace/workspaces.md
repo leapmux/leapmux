@@ -74,7 +74,7 @@ Click an item to go to its tab, or press `⇧⌘A` / `Ctrl+Shift+A` for the next
 
 A request stays in the list until you answer it or the agent cancels it. To remove another item, click **×**. When the list has more than two items, **Clear Done** removes all items of the third group.
 
-The list does not show an error or an update of a tab that is on your screen. It also does not show the completed turns of a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab).
+The list does not show an error or an update of a tab that is on your screen. It also skips [muted and delegated tabs](/docs/workspace/tabs/#tab-notifications), except when a delegated child waits for an approval prompt or a question and its parent stops or stays idle.
 
 Click the bell beside **Workspaces** to hide or show the list. The bell disappears when the list is empty. A crossed-out bell means that the turn-end sound is off.
 

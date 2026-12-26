@@ -7,9 +7,10 @@ import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
+import { resolveTabAttentionPolicyForTab } from '~/lib/attentionPolicy'
 import { tildifyForWorker } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
-import { isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { compactDirectoryLabel, repoKeyAndLabel, shortRepoLabel, tabGitToplevelForKey } from './branchKeys'
 import { effectiveTabDirectory, formatCheckoutLabel } from './workspaceTabTree.model'
@@ -48,16 +49,14 @@ export interface BuildAttentionQueueOptions {
   isTabVisible?: (tab: Tab) => boolean
   /** Reactive optimistic local pending ack sequence for `tab` (`0` when none). */
   getPendingAckSeq?: (tab: Tab) => number
+  /** Reactive predicate reporting whether a `DELEGATED` tab is currently in Tier-1 fail-open. */
+  isDelegatedFailOpen?: (tabId: string) => boolean
 }
 
 const TIER_RANK: Record<AttentionTier, number> = {
   action: 0,
   error: 1,
   ready: 2,
-}
-
-function isChildOrSubagent(tab: Tab): boolean {
-  return Boolean(tab.parentTabId) || isSubagentTab(tab)
 }
 
 function requestReasonLabel(request: ControlRequest): string {
@@ -139,13 +138,16 @@ function isStartupFailed(tab: Tab): boolean {
 /**
  * Pure cross-workspace attention queue builder.
  *
- * Tiers:
- * - Tier 1 (`action`, FIFO, non-dismissable): any agent (root, child, or native
- *   subagent) with ≥1 pending control request (blocking or non-blocking).
- * - Tier 2 (`error`, newest-first, dismissable): any tab (root, child, or native
- *   subagent) with an unseen error, startup failure, or terminal exit.
- * - Tier 3 (`ready`, newest-first, dismissable): root tabs only with an unseen
- *   turn completion or terminal activity notification.
+ * Tiers (controlled by `resolveTabAttentionPolicy`):
+ * - Tier 1 (`action`, FIFO, non-dismissable): agents with ≥1 pending control
+ *   request whose policy enables Tier 1 (`NORMAL` tabs, native subagents, and
+ *   `DELEGATED` children currently in fail-open; never `MUTED` or supervised
+ *   `DELEGATED` tabs).
+ * - Tier 2 (`error`, newest-first, dismissable): `NORMAL` tabs and native
+ *   subagents with an unseen error, startup failure, or terminal exit.
+ * - Tier 3 (`ready`, newest-first, dismissable): `NORMAL` tabs (top-level or
+ *   child, never `DELEGATED`, `MUTED`, or native subagents) with an unseen turn
+ *   completion or terminal activity notification.
  *
  * Excludes archived workspaces for all tiers, and excludes tabs currently visible
  * on screen (`visibleTabKeys`) for Tiers 2 & 3.
@@ -163,24 +165,29 @@ function classifyAttentionTab(
   key: string,
   opts: BuildAttentionQueueOptions,
 ): ClassifiedAttention | null {
-  // Tier 1: pending control requests (includes children & native subagents, never hidden by visibility).
-  if (isAgentTab(tab)) {
-    const requests = opts.getControlRequests(tab.id)
-    if (requests.length > 0) {
-      const head = requests[0]!
-      const oldestAt = requests.reduce(
-        (min, req) => Math.min(min, req.receivedAt ?? Number.MAX_SAFE_INTEGER),
-        Number.MAX_SAFE_INTEGER,
-      )
-      return {
-        tier: 'action',
-        reasonLabel: requestReasonLabel(head),
-        pendingCount: requests.length,
-        timestamp: oldestAt === Number.MAX_SAFE_INTEGER
-          ? 0
-          : oldestAt,
-        dismissable: false,
-      }
+  const requests = isAgentTab(tab)
+    ? opts.getControlRequests(tab.id)
+    : []
+  const policy = resolveTabAttentionPolicyForTab(tab, {
+    hasLiveControlRequest: requests.length > 0,
+    parentFailOpen: opts.isDelegatedFailOpen?.(tab.id) ?? false,
+  })
+
+  // Tier 1: pending control requests (subject to attention policy, never hidden by visibility).
+  if (requests.length > 0 && policy.showTier1Action) {
+    const head = requests[0]!
+    const oldestAt = requests.reduce(
+      (min, req) => Math.min(min, req.receivedAt ?? Number.MAX_SAFE_INTEGER),
+      Number.MAX_SAFE_INTEGER,
+    )
+    return {
+      tier: 'action',
+      reasonLabel: requestReasonLabel(head),
+      pendingCount: requests.length,
+      timestamp: oldestAt === Number.MAX_SAFE_INTEGER
+        ? 0
+        : oldestAt,
+      dismissable: false,
     }
   }
 
@@ -199,13 +206,15 @@ function classifyAttentionTab(
   const kind = tab.attentionKind
   if (kind === undefined || kind === TabAttentionKind.UNSPECIFIED)
     return null
-  // Tier 1 above lists a request that waits. After that, only the badge of the tab states that it asked.
+  // Tier 1 above lists a live pending request; once the last request clears, the Worker acknowledges INPUT attention.
   if (kind === TabAttentionKind.INPUT)
     return null
   const timestamp = Number(tab.attentionOccurredAtMs ?? 0n)
 
-  // Tier 2: error / startup failure / terminal exit (includes children & native subagents).
+  // Tier 2: error / startup failure / terminal exit.
   if (kind === TabAttentionKind.ERROR) {
+    if (!policy.showTier2Error)
+      return null
     return {
       tier: 'error',
       reasonLabel: isStartupFailed(tab)
@@ -218,6 +227,8 @@ function classifyAttentionTab(
   }
 
   if (kind === TabAttentionKind.EXIT) {
+    if (!policy.showTier2Error)
+      return null
     const code = tab.attentionExitCode
     return {
       tier: 'error',
@@ -230,8 +241,8 @@ function classifyAttentionTab(
     }
   }
 
-  // Tier 3: root completions & terminal activity (children and native subagents excluded).
-  if (isChildOrSubagent(tab))
+  // Tier 3: turn completions & terminal activity.
+  if (!policy.showTier3Ready)
     return null
 
   if (kind === TabAttentionKind.COMPLETED) {

@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: d860d21ce34bbed157737e1a0fd2a3859550dca1
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -32,6 +32,16 @@ Tabs liegen in Kacheln. Eine Kachel ist ein rechteckiger Bereich des Fensters mi
 Wenn eine Tab-Leiste mehr Tabs enthält, als hineinpassen, scrollen Sie darin mit dem Mausrad.
 
 Ein Punkt auf einem Tab kennzeichnet etwas, das Sie noch nicht gesehen haben. Der Punkt verschwindet, wenn Sie den Tab öffnen. Ein Skript oder ein Agent kann auf einem Tab auch einen kurzen Status und seinen Fortschritt anzeigen (siehe [Befehle in einem Tab](/docs/cli/inside-a-tab/)).
+
+## Tab-Benachrichtigungen {#tab-notifications}
+
+Klicken Sie mit der rechten Maustaste auf einen Agent- oder Terminal-Tab und öffnen Sie **Notifications**, um festzulegen, wie LeapMux Sie für diesen Tab benachrichtigt:
+
+- **Normal:** Zeigt den Punkt für ungelesene Inhalte, Einträge in der [Liste der Statusmeldungen](/docs/workspace/workspaces/#see-which-tabs-need-you) sowie Desktop-Benachrichtigungen für Terminals an und spielt den Ton am Ende eines Durchgangs ab. Tabs, die Sie in der App öffnen, starten in diesem Modus, einschließlich untergeordneter Tabs.
+- **Delegated to Parent:** Verfügbar für einen [untergeordneten Tab](/docs/workspace/open-a-tab/#open-a-child-tab). Unterdrückt den Punkt für ungelesene Inhalte, Einträge in der Liste der Statusmeldungen, den Ton am Ende eines Durchgangs und Desktop-Benachrichtigungen für Terminals, solange der übergeordnete Tab aktiv ist. Wenn der untergeordnete Tab bei einer Genehmigungsanfrage oder einer Frage auf eine Antwort wartet und der übergeordnete Tab stoppt oder inaktiv bleibt, zeigt LeapMux Ihnen diese Anfrage an. Wenn Sie eine Nachricht senden oder in den Tab tippen, wechselt der Tab zurück zu **Normal**. Wenn Sie den Tab auf die oberste Ebene oder ohne seinen übergeordneten Tab in einen anderen Workspace verschieben, wechselt er ebenfalls zu **Normal**.
+- **Muted:** Unterdrückt jede Benachrichtigung für den Tab, einschließlich Genehmigungsanfragen und Meldungen von `leapmux notify` aus diesem Tab, bis Sie den Modus wieder ändern.
+
+Ein stummgeschalteter Tab zeigt neben seinem Titel in der Seitenleiste und in der Tab-Leiste eine durchgestrichene Glocke. Ein delegierter Tab zeigt neben seinem Titel einen Rückkehrpfeil.
 
 ## Einen Tab umbenennen {#rename-a-tab}
 

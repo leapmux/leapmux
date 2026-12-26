@@ -281,6 +281,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		var openErr error
 		result, openErr = openAgentAndAddTab(timed.ctx, s.c, w, openAgentArgs{
 			ParentTabID:      p.ParentTabID,
+			AttentionMode:    p.AttentionMode,
 			WorkspaceID:      p.WorkspaceID,
 			WorkerID:         p.WorkerID,
 			TileID:           p.TileID,

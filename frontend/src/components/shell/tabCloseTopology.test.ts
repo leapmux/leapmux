@@ -7,10 +7,11 @@ import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { deferred, settle } from '~/test-support/async'
-import { installTestLayoutBridge } from '~/test-support/layoutBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose } from './tabCloseTopology'
+import { commitTabTopology, reportCloseRequest, startCheckoutRemoval, tabParticipatesInCheckoutClose, topologyTabs } from './tabCloseTopology'
 
 vi.mock('~/api/workerRpc', () => ({
   workerGit: {
@@ -73,6 +74,7 @@ describe('commitTabTopology', () => {
           parentTabId: '',
           parentRev: 0n,
           nativeRootAgentId: '',
+          attentionMode: 1,
         })
         const unhandled = vi.fn()
         process.on('unhandledRejection', unhandled)
@@ -192,5 +194,52 @@ describe('startCheckoutRemoval', () => {
       ? ''
       : 'The Hub confirmed a close request for AGENT one (Shared), AGENT two (Shared), AGENT absent. '
     expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(prefix + outcome)
+  })
+})
+
+describe('topologyTabs', () => {
+  it('projects record.attentionMode from the layout snapshot onto both known and snapshot-only tabs', () => {
+    createRoot((dispose) => {
+      const harness = installTestLayoutBridge({ rootTileId: 'tile-1' })
+      try {
+        const stores = createTestTabStores(harness.workspaceId)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'known-tab',
+          tileId: 'tile-1',
+          workerId: 'w-1',
+          attentionMode: TabAttentionMode.NORMAL,
+        })
+        const knownRecord: LayoutTab = {
+          ...harness.confirmedState.tabs['known-tab']!,
+          attentionMode: TabAttentionMode.DELEGATED,
+        }
+        const snapshotOnlyRecord: LayoutTab = {
+          tabId: 'snapshot-only',
+          tabType: TabType.TERMINAL,
+          workspaceId: harness.workspaceId,
+          tileId: 'tile-1',
+          workerId: 'w-1',
+          position: 'b',
+          parentTabId: '',
+          parentRev: 0n,
+          nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.MUTED,
+        }
+        const projected = topologyTabs(stores.view, {
+          ordinary: [knownRecord, snapshotOnlyRecord],
+          native: [],
+          guards: [],
+        }, harness.confirmedState)
+        expect(projected.map(t => [t.id, t.attentionMode])).toEqual([
+          ['known-tab', TabAttentionMode.DELEGATED],
+          ['snapshot-only', TabAttentionMode.MUTED],
+        ])
+      }
+      finally {
+        harness.dispose()
+        dispose()
+      }
+    })
   })
 })

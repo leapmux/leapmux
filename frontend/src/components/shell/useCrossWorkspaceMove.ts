@@ -111,10 +111,9 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     if (!resolvedTargetTileId)
       return
 
-    // Emit the canonical move. This IS the optimistic update: the batch lands
-    // in speculativeState synchronously, so the projection — and therefore
-    // both workspaces' views — reflect it immediately, whether or not the
-    // tab's worker is reachable.
+    // Emit the canonical move. Speculative state reflects it immediately;
+    // confirmed DELEGATED -> NORMAL transitions ack prior Worker attention in
+    // `useConfirmedAttentionPromotionAck`.
     const tileTabs = view.forTile(resolvedTargetTileId)
     const resolvedTargetPosition = positionAtInsertIdx(tileTabs.map(tabPositionView), tileTabs.length)
     emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition, announceDetachedLinks)
@@ -127,6 +126,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     // user's focus for them.
     focusTile(resolvedTargetTileId, resolvedTargetWsId)
     selection.setActiveById(tab.type, tab.id)
+
     // The source floating window may now be empty. Named with the SOURCE
     // workspace for the same reason `focusTile` above is named with the
     // destination: neither is necessarily the one on screen, and the focus

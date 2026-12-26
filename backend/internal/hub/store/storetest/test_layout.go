@@ -374,4 +374,154 @@ func (s *Suite) testLayout(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, remainingFW)
 	})
+
+	t.Run("attention_mode CRUD, constraints, and atomic detach reset", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "layout-attention-user")
+		uid := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "Attention WS")
+		worker := SeedWorker(t, st, user.ID)
+
+		tileID := id.Generate()
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: tileID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+
+		parentA := id.Generate()
+		parentB := id.Generate()
+		// UpsertTab coerces UNSPECIFIED -> NORMAL.
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: parentA, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "a0", UpdatedRev: 1,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: parentB, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "a1", UpdatedRev: 2,
+		}))
+		gotParentA, err := st.Layout().GetTab(ctx, uid, parentA)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotParentA.AttentionMode)
+
+		// Invalid ordinal 99 and (DELEGATED, "") are rejected by CHECK.
+		require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "b0", AttentionMode: leapmuxv1.TabAttentionMode(99), UpdatedRev: 3,
+		}))
+		require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "b1", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 3,
+		}))
+
+		// UpdateTabAttentionMode rejects 0, 99, and DELEGATED on a top-level tab; accepts MUTED and NORMAL.
+		require.Error(t, st.Layout().UpdateTabAttentionMode(ctx, store.UpdateTabAttentionModeParams{
+			UserID: uid, TabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED, UpdatedRev: 4,
+		}))
+		require.Error(t, st.Layout().UpdateTabAttentionMode(ctx, store.UpdateTabAttentionModeParams{
+			UserID: uid, TabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode(99), UpdatedRev: 4,
+		}))
+		require.Error(t, st.Layout().UpdateTabAttentionMode(ctx, store.UpdateTabAttentionModeParams{
+			UserID: uid, TabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 4,
+		}))
+		require.NoError(t, st.Layout().UpdateTabAttentionMode(ctx, store.UpdateTabAttentionModeParams{
+			UserID: uid, TabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, UpdatedRev: 5,
+		}))
+		gotParentA, err = st.Layout().GetTab(ctx, uid, parentA)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, gotParentA.AttentionMode)
+		assert.Equal(t, uint64(5), gotParentA.UpdatedRev)
+
+		// Seed three children under parentA: DELEGATED, MUTED, NORMAL.
+		childDelegated := id.Generate()
+		childMuted := id.Generate()
+		childNormal := id.Generate()
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: childDelegated, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "c0", ParentTabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 6,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: childMuted, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "c1", ParentTabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, UpdatedRev: 7,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, TabID: childNormal, WorkspaceID: wsID, TileID: tileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker.ID,
+			Position: "c2", ParentTabID: parentA, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, UpdatedRev: 8,
+		}))
+
+		// Reparenting DELEGATED child to another non-empty parent preserves DELEGATED.
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childDelegated, ParentTabID: parentB, UpdatedRev: 9,
+		}))
+		gotDel, err := st.Layout().GetTab(ctx, uid, childDelegated)
+		require.NoError(t, err)
+		assert.Equal(t, parentB, gotDel.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, gotDel.AttentionMode)
+
+		// UpdateTabParent(..., "") atomically resets DELEGATED -> NORMAL and preserves MUTED / NORMAL.
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childDelegated, ParentTabID: "", UpdatedRev: 10,
+		}))
+		gotDel, err = st.Layout().GetTab(ctx, uid, childDelegated)
+		require.NoError(t, err)
+		assert.Empty(t, gotDel.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotDel.AttentionMode)
+
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childMuted, ParentTabID: "", UpdatedRev: 11,
+		}))
+		gotMuted, err := st.Layout().GetTab(ctx, uid, childMuted)
+		require.NoError(t, err)
+		assert.Empty(t, gotMuted.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, gotMuted.AttentionMode)
+
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childNormal, ParentTabID: "", UpdatedRev: 12,
+		}))
+		gotNormal, err := st.Layout().GetTab(ctx, uid, childNormal)
+		require.NoError(t, err)
+		assert.Empty(t, gotNormal.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotNormal.AttentionMode)
+
+		// Re-attach all three under parentB (with childDelegated set back to DELEGATED),
+		// then verify DetachTabsByParentIDs resets DELEGATED -> NORMAL and keeps MUTED/NORMAL.
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childDelegated, ParentTabID: parentB, UpdatedRev: 13,
+		}))
+		require.NoError(t, st.Layout().UpdateTabAttentionMode(ctx, store.UpdateTabAttentionModeParams{
+			UserID: uid, TabID: childDelegated, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 14,
+		}))
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childMuted, ParentTabID: parentB, UpdatedRev: 15,
+		}))
+		require.NoError(t, st.Layout().UpdateTabParent(ctx, store.UpdateTabParentParams{
+			UserID: uid, TabID: childNormal, ParentTabID: parentB, UpdatedRev: 16,
+		}))
+
+		detached, err := st.Layout().DetachTabsByParentIDs(ctx, store.DetachTabsByParentIDsParams{
+			UserID: uid, ParentTabIDs: []string{parentB}, UpdatedRev: 17,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), detached)
+
+		gotDel, err = st.Layout().GetTab(ctx, uid, childDelegated)
+		require.NoError(t, err)
+		assert.Empty(t, gotDel.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotDel.AttentionMode)
+
+		gotMuted, err = st.Layout().GetTab(ctx, uid, childMuted)
+		require.NoError(t, err)
+		assert.Empty(t, gotMuted.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, gotMuted.AttentionMode)
+
+		gotNormal, err = st.Layout().GetTab(ctx, uid, childNormal)
+		require.NoError(t, err)
+		assert.Empty(t, gotNormal.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotNormal.AttentionMode)
+	})
 }

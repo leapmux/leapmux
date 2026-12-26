@@ -64,6 +64,7 @@ type treeTab struct {
 	WorkspaceID     string    `json:"workspace_id" table:"WORKSPACE,short"`
 	TileID          string    `json:"tile_id,omitempty"`
 	ParentTabID     string    `json:"parent_tab_id"`
+	AttentionMode   string    `json:"attention_mode"`
 	Here            bool      `json:"here,omitempty"`
 	RunningCommands []string  `json:"running_commands,omitempty"`
 	PendingRequests []string  `json:"pending_requests,omitempty"`
@@ -535,6 +536,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 			WorkspaceID:     t.GetWorkspaceId(),
 			TileID:          t.GetTileId(),
 			ParentTabID:     t.GetParentTabId(),
+			AttentionMode:   formatTabAttentionMode(t.GetAttentionMode()),
 			Here:            selfTab != "" && id == selfTab,
 			RunningCommands: wdata.termProcs[id],
 			PendingRequests: wdata.pendingReqs[id],
@@ -634,6 +636,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 				Worker:          wkName,
 				WorkerID:        wkID,
 				WorkspaceID:     parentWS,
+				AttentionMode:   formatTabAttentionMode(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL),
 				Here:            selfTab != "" && aid == selfTab,
 				PendingRequests: wdata.pendingReqs[aid],
 				AttentionReason: tabAttentionReason(det, wdata.pendingReqs[aid], wdata.tabAttention[aid]),

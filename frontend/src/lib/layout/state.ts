@@ -9,10 +9,12 @@ import type {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import type {
   TabArtifactViewMode,
+  TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 
 export interface LayoutCheckoutPin {
   readonly pinId: string
@@ -60,6 +62,7 @@ export interface LayoutTab {
   readonly parentTabId: string
   readonly parentRev: bigint
   readonly nativeRootAgentId: string
+  readonly attentionMode: TabAttentionMode
   readonly displayMode?: TabDisplayMode | undefined
   readonly fileViewMode?: TabFileViewMode | undefined
   readonly fileDiffBase?: TabFileDiffBase | undefined
@@ -141,6 +144,7 @@ export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
     parentTabId: rec.parentTabId,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId,
+    attentionMode: effectiveTabAttentionMode({ attentionMode: rec.attentionMode }),
     displayMode: rec.displayMode,
     fileViewMode: rec.fileViewMode,
     fileDiffBase: rec.fileDiffBase,

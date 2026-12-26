@@ -1,6 +1,10 @@
-import type { ArtifactViewMode, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
+import type { ArtifactViewMode, BaseTab, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
+import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.store'
+import type { TabMetadataStore } from './tabMetadata.store'
 import type { LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
+import { batch, createComputed, untrack } from 'solid-js'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   CloseTabsCommandSchema,
@@ -8,11 +12,13 @@ import {
   LayoutCommandSchema,
   MoveTabCommandSchema,
   ReorderTabsCommandSchema,
+  SetTabAttentionModeCommandSchema,
   SetTabParentCommandSchema,
   SetTabPresentationCommandSchema,
   TabPlacementTargetSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import {
   canSetTabParent,
   getLayoutBridge,
@@ -207,6 +213,29 @@ export function emitSetTabPresentation(
   }), { coalesceKey: `tab-pres:${id}:${fields}` })
 }
 
+/**
+ * Emits `SetTabAttentionModeCommand` to update a tab's notification policy
+ * (`NORMAL`, `DELEGATED`, or `MUTED`) across devices.
+ */
+export function emitSetTabAttentionMode(
+  type: TabType,
+  id: string,
+  mode: TabAttentionMode,
+): number {
+  const bridge = getLayoutBridge()
+  if (!bridge)
+    return 0
+  return bridge.enqueue(create(LayoutCommandSchema, {
+    kind: {
+      case: 'setTabAttentionMode',
+      value: create(SetTabAttentionModeCommandSchema, {
+        tab: create(TabIdentSchema, { tabType: type, tabId: id }),
+        attentionMode: mode,
+      }),
+    },
+  }), { coalesceKey: `tab-attention:${id}` })
+}
+
 function tabPositionView(tab: Tab): { position?: string } {
   return tab.position === undefined
     ? {}
@@ -256,7 +285,121 @@ export function emitMergeTabsIntoTile(
   return lastSeq
 }
 
-function countSeparatedParentLinks(state: NonNullable<ReturnType<NonNullable<ReturnType<typeof getLayoutBridge>>['speculativeState']>>, tabId: string, targetWorkspaceId: string): number {
+/** Minimal ack-store interface accepted by `ackTabPriorAttention` and `promoteTabToNormalWithAck`. */
+export type AttentionAckLike = Pick<TabAttentionAckStore, 'ack' | 'pendingAckSeq'>
+
+/**
+ * Acknowledges a tab's unacked Worker `attentionSeq` (or a captured `priorSeq`)
+ * before promoting or detaching a previously suppressed tab to `NORMAL` so old
+ * suppressed events do not suddenly light up badges or Needs Attention.
+ */
+export function ackTabPriorAttention(
+  tab: Pick<BaseTab, 'id' | 'workerId' | 'attentionSeq' | 'ackSeq'> & { type: TabType },
+  attentionAck: AttentionAckLike | undefined,
+  priorSeq?: bigint,
+): void {
+  if (!attentionAck || !tab.workerId)
+    return
+  const tabType: AttentionTabKind | null = tab.type === TabType.AGENT
+    ? 'agent'
+    : tab.type === TabType.TERMINAL
+      ? 'terminal'
+      : null
+  if (!tabType)
+    return
+  const seq = priorSeq ?? tab.attentionSeq
+  if (seq === undefined || seq <= 0n)
+    return
+  const ackSeq = tab.ackSeq ?? 0n
+  const pending = attentionAck.pendingAckSeq(tab.workerId, tabType, tab.id)
+  if (Number(seq) <= Math.max(Number(ackSeq), pending))
+    return
+  attentionAck.ack({ workerId: tab.workerId, tabType, tabId: tab.id }, Number(seq))
+}
+
+/**
+ * Synchronously acks any unacked prior `attentionSeq`, clears any stale local
+ * `attentionEvent`, and switches the tab to `TabAttentionMode.NORMAL`.
+ */
+export function promoteTabToNormalWithAck(
+  tab: Pick<BaseTab, 'id' | 'workerId' | 'attentionSeq' | 'ackSeq'> & { type: TabType },
+  attentionAck: AttentionAckLike | undefined,
+  metadata?: Pick<TabMetadataStore, 'get' | 'patch'>,
+): number {
+  if (metadata && untrack(() => metadata.get(tab.id)?.attentionEvent))
+    metadata.patch(tab.id, { attentionEvent: null })
+  ackTabPriorAttention(tab, attentionAck)
+  return emitSetTabAttentionMode(tab.type, tab.id, TabAttentionMode.NORMAL)
+}
+
+export interface ConfirmedAttentionPromotionAckOpts {
+  confirmedState: () => LayoutState | null
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>
+  attentionAck: AttentionAckLike
+}
+
+/**
+ * Synchronously acknowledges live prior Worker `attentionSeq` and clears stale
+ * local `attentionEvent` whenever `confirmedState` transitions an existing tab
+ * from `DELEGATED` or `MUTED` to `NORMAL` (local commit, `unknown` recovery,
+ * or CLI / cross-device `UserSyncDelta`).
+ */
+export function useConfirmedAttentionPromotionAck(opts: ConfirmedAttentionPromotionAckOpts): void {
+  let prev: LayoutState | null = null
+  createComputed(() => {
+    const next = opts.confirmedState()
+    const previous = prev
+    prev = next
+    if (!previous || !next || previous.userId !== next.userId || previous.tabs === next.tabs)
+      return
+    untrack(() => {
+      const toAck: Array<{
+        id: string
+        type: TabType
+        workerId: string | undefined
+        attentionSeq: bigint | undefined
+        ackSeq: bigint | undefined
+      }> = []
+      const toClearLocal: string[] = []
+      for (const [tabId, nextTab] of Object.entries(next.tabs)) {
+        const prevTab = previous.tabs[tabId]
+        if (!prevTab)
+          continue
+        const prevMode = effectiveTabAttentionMode(prevTab)
+        if (prevMode !== TabAttentionMode.DELEGATED && prevMode !== TabAttentionMode.MUTED)
+          continue
+        if (effectiveTabAttentionMode(nextTab) !== TabAttentionMode.NORMAL)
+          continue
+        const meta = opts.metadata.get(tabId)
+        if (meta?.attentionEvent)
+          toClearLocal.push(tabId)
+        if (meta?.attentionSeq !== undefined && meta.attentionSeq > 0n) {
+          toAck.push({
+            id: tabId,
+            type: nextTab.tabType,
+            workerId: nextTab.workerId || undefined,
+            attentionSeq: meta.attentionSeq,
+            ackSeq: meta.ackSeq,
+          })
+        }
+      }
+      if (toClearLocal.length === 0 && toAck.length === 0)
+        return
+      batch(() => {
+        for (const tabId of toClearLocal)
+          opts.metadata.patch(tabId, { attentionEvent: null })
+        for (const entry of toAck)
+          ackTabPriorAttention(entry, opts.attentionAck)
+      })
+    })
+  })
+}
+
+function separatedParentLinkCount(
+  state: NonNullable<ReturnType<NonNullable<ReturnType<typeof getLayoutBridge>>['speculativeState']>>,
+  tabId: string,
+  targetWorkspaceId: string,
+): number {
   const workspaceOf = tabWorkspaces(state)
   const moved = state.tabs[tabId]
   if (!ordinaryTabRecord(moved))
@@ -289,7 +432,7 @@ export function emitMoveTabToWorkspace(
     ? tabWorkspaces(state)(tileId)
     : undefined
   const detachedCount = state && targetWorkspace
-    ? countSeparatedParentLinks(state, id, targetWorkspace)
+    ? separatedParentLinkCount(state, id, targetWorkspace)
     : 0
   const cmd = makeMoveTabCommand(type, id, tileId, position, true)
   if (!onDetachedLinks || detachedCount === 0)
@@ -306,7 +449,7 @@ export async function setTabParent(tab: Tab, parentId: string): Promise<boolean>
   const state = bridge?.speculativeState()
   if (!bridge || !state || !canSetTabParent(state, tab.id, parentId))
     return false
-  const result = await bridge.commit(create(LayoutCommandSchema, {
+  const cmd = create(LayoutCommandSchema, {
     kind: {
       case: 'setTabParent',
       value: create(SetTabParentCommandSchema, {
@@ -314,8 +457,9 @@ export async function setTabParent(tab: Tab, parentId: string): Promise<boolean>
         parentTabId: parentId,
       }),
     },
-  }))
-  return result.kind === 'committed'
+  })
+  const result = await bridge.commit(cmd)
+  return result.kind === 'committed' && getLayoutBridge() === bridge
 }
 
 export function positionAtEnd(tabsInTile: Tab[]): string {

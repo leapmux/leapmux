@@ -89,6 +89,7 @@ func runAgentLaunchStatus(inv *cli.Invocation) (any, error) {
 		result.Publication = &openedTab{
 			ID: attempt, Type: "agent", WorkerID: workerID, WorkspaceID: placement.GetWorkspaceId(),
 			TileID: placement.GetTileId(), Position: placement.GetPosition(), ParentTabID: placement.GetParentTabId(),
+			AttentionMode: formatTabAttentionMode(placement.GetAttentionMode()),
 		}
 	}
 	return result, nil

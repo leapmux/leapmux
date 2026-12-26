@@ -422,6 +422,7 @@ interface RenderRendererOptions {
   closeTabTree?: Parameters<typeof createTileRenderer>[0]['tab']['closeTabTree']
   /** The Desktop app's handler; absent, as in the web client, by default. */
   openInSystemBrowser?: NonNullable<Parameters<typeof createTileRenderer>[0]['openInSystemBrowser']>
+  onDirectInput?: NonNullable<Parameters<typeof createTileRenderer>[0]['onDirectInput']>
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -492,6 +493,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         : {}),
       ...(options.onActivateLocalLink
         ? { onActivateLocalLink: options.onActivateLocalLink }
+        : {}),
+      ...(options.onDirectInput
+        ? { onDirectInput: options.onDirectInput }
         : {}),
       ...(options.openInSystemBrowser
         ? { openInSystemBrowser: options.openInSystemBrowser }
@@ -3385,1073 +3389,1115 @@ describe('StartupPromptDialog', () => {
       expect(screen.queryByTestId('agent-startup-prompt-open')).not.toBeInTheDocument()
     })
   })
+})
 
-  describe('timeline, read position, and focus handlers (U12)', () => {
-    beforeEach(() => {
-      chatViewState.suppressScrollApi = false
-      editorPanelState.props = undefined
-      queueOpsSpyState.overrides = undefined
-      getAgentMessages.mockReset().mockResolvedValue({ messages: [], servedLookups: 0 })
-      getAgentReadPosition.mockReset().mockResolvedValue({ seq: 0n, readAt: '' })
-      advanceAgentReadPosition.mockReset().mockResolvedValue({})
+describe('timeline, read position, and focus handlers (U12)', () => {
+  beforeEach(() => {
+    chatViewState.suppressScrollApi = false
+    editorPanelState.props = undefined
+    queueOpsSpyState.overrides = undefined
+    getAgentMessages.mockReset().mockResolvedValue({ messages: [], servedLookups: 0 })
+    getAgentReadPosition.mockReset().mockResolvedValue({ seq: 0n, readAt: '' })
+    advanceAgentReadPosition.mockReset().mockResolvedValue({})
+  })
+
+  afterEach(() => {
+    chatViewState.suppressScrollApi = false
+    queueOpsSpyState.overrides = undefined
+  })
+
+  it('asks for one lookup in fetchMessage, returns the message or undefined, and rejects when servedLookups is 0', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    renderRenderer(s, tileId)
+
+    const msg5 = makeMessage({
+      id: 'm5',
+      source: MessageSource.USER,
+      seq: 5n,
+      content: new TextEncoder().encode('hello'),
     })
-
-    afterEach(() => {
-      chatViewState.suppressScrollApi = false
-      queueOpsSpyState.overrides = undefined
+    getAgentMessages.mockResolvedValueOnce({
+      messages: [msg5],
+      servedLookups: 1,
     })
-
-    it('asks for one lookup in fetchMessage, returns the message or undefined, and rejects when servedLookups is 0', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
-      renderRenderer(s, tileId)
-
-      const msg5 = makeMessage({
-        id: 'm5',
-        source: MessageSource.USER,
-        seq: 5n,
-        content: new TextEncoder().encode('hello'),
-      })
-      getAgentMessages.mockResolvedValueOnce({
-        messages: [msg5],
-        servedLookups: 1,
-      })
-      const loaded = await chatViewState.props!.messageContext!.message(5n)
-      expect(loaded?.message.seq).toBe(5n)
-      expect(getAgentMessages).toHaveBeenCalledWith(
-        'worker-1',
-        {
-          agentId: 'a1',
-          lookups: [
-            { seq: 5n, precedingRows: 0 },
-          ],
-        },
-        expect.anything(),
-      )
-
-      // No message returned with servedLookups 1 -> undefined.
-      getAgentMessages.mockResolvedValueOnce({ messages: [], servedLookups: 1 })
-      const missing = await chatViewState.props!.messageContext!.message(6n)
-      expect(missing).toBeUndefined()
-
-      // servedLookups 0 -> fetch rejects with message-too-large error.
-      getAgentMessages.mockResolvedValueOnce({ messages: [], servedLookups: 0 })
-      await expect(chatViewState.props!.messageContext!.message(7n)).rejects.toThrow(/too large/i)
-    })
-
-    it('forwards lookups in warmLabels to getAgentMessages and retries remaining lookups when servedLookups is partial', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a-warm', tileId, 'Agent Warm', 'worker-1')
-      renderRenderer(s, tileId)
-
-      const msg10 = makeMessage({
-        id: 'm10',
-        source: MessageSource.USER,
-        seq: 10n,
-        content: rawContent({ content: 'first prompt' }),
-      })
-      const msg20 = makeMessage({
-        id: 'm20',
-        source: MessageSource.USER,
-        seq: 20n,
-        content: rawContent({ content: 'second prompt' }),
-      })
-      getAgentMessages
-        .mockResolvedValueOnce({
-          messages: [msg10],
-          servedLookups: 1,
-        })
-        .mockResolvedValueOnce({
-          messages: [msg20],
-          servedLookups: 1,
-        })
-
-      await chatViewState.props!.timeline!.warmLabels([
-        { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
-        { seq: 20n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 10n },
-      ])
-
-      expect(getAgentMessages).toHaveBeenCalledTimes(2)
-      expect(getAgentMessages.mock.calls[0]![1]).toEqual({
-        agentId: 'a-warm',
+    const loaded = await chatViewState.props!.messageContext!.message(5n)
+    expect(loaded?.message.seq).toBe(5n)
+    expect(getAgentMessages).toHaveBeenCalledWith(
+      'worker-1',
+      {
+        agentId: 'a1',
         lookups: [
-          { seq: 10n, precedingRows: 0 },
-          { seq: 20n, precedingRows: 0 },
+          { seq: 5n, precedingRows: 0 },
         ],
-      })
-      expect(getAgentMessages.mock.calls[1]![1]).toEqual({
-        agentId: 'a-warm',
-        lookups: [
-          { seq: 20n, precedingRows: 0 },
-        ],
-      })
-      expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('first prompt')
-      expect(chatViewState.props!.timeline!.labelFor(20n)).toBe('second prompt')
+      },
+      expect.anything(),
+    )
+
+    // No message returned with servedLookups 1 -> undefined.
+    getAgentMessages.mockResolvedValueOnce({ messages: [], servedLookups: 1 })
+    const missing = await chatViewState.props!.messageContext!.message(6n)
+    expect(missing).toBeUndefined()
+
+    // servedLookups 0 -> fetch rejects with message-too-large error.
+    getAgentMessages.mockResolvedValueOnce({ messages: [], servedLookups: 0 })
+    await expect(chatViewState.props!.messageContext!.message(7n)).rejects.toThrow(/too large/i)
+  })
+
+  it('forwards lookups in warmLabels to getAgentMessages and retries remaining lookups when servedLookups is partial', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a-warm', tileId, 'Agent Warm', 'worker-1')
+    renderRenderer(s, tileId)
+
+    const msg10 = makeMessage({
+      id: 'm10',
+      source: MessageSource.USER,
+      seq: 10n,
+      content: rawContent({ content: 'first prompt' }),
     })
-
-    it('queues warmLabels requests while the message resolver is absent and flushes them once it appears', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      const [activeWorkspace, setActiveWorkspace] = createSignal<{ id: string } | null>(null)
-      s.addAgent('a-pending-labels', tileId, 'Agent Pending', 'worker-1')
-      renderRenderer(s, tileId, { activeWorkspace })
-
-      expect(chatViewState.props!.messageContext).toBeUndefined()
-
-      const msg10 = makeMessage({
-        id: 'm10',
-        source: MessageSource.USER,
-        seq: 10n,
-        content: rawContent({ content: 'queued first' }),
-      })
-      const msg20 = makeMessage({
-        id: 'm20',
-        source: MessageSource.USER,
-        seq: 20n,
-        content: rawContent({ content: 'queued second' }),
-      })
-      const msg30 = makeMessage({
-        id: 'm30',
-        source: MessageSource.USER,
-        seq: 30n,
-        content: rawContent({ content: 'queued later' }),
-      })
-      getAgentMessages
-        .mockResolvedValueOnce({
-          messages: [msg10, msg20],
-          servedLookups: 2,
-        })
-        .mockResolvedValueOnce({
-          messages: [msg30],
-          servedLookups: 1,
-        })
-
-      await chatViewState.props!.timeline!.warmLabels([
-        { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
-      ])
-      await chatViewState.props!.timeline!.warmLabels([
-        { seq: 20n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 10n },
-      ])
-      expect(getAgentMessages).not.toHaveBeenCalled()
-
-      // Resolver appears -> both queued requests flush in one batch.
-      setActiveWorkspace({ id: s.workspaceId })
-      await waitFor(() => {
-        expect(getAgentMessages).toHaveBeenCalledTimes(1)
-      })
-      expect(getAgentMessages.mock.calls[0]![1]).toEqual({
-        agentId: 'a-pending-labels',
-        lookups: [
-          { seq: 10n, precedingRows: 0 },
-          { seq: 20n, precedingRows: 0 },
-        ],
-      })
-      await waitFor(() => {
-        expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('queued first')
-        expect(chatViewState.props!.timeline!.labelFor(20n)).toBe('queued second')
-      })
-
-      // Resolver disappears and reappears after the queue was drained -> still subscribed.
-      setActiveWorkspace(null)
-      await chatViewState.props!.timeline!.warmLabels([
-        { seq: 30n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 20n },
-      ])
-      expect(getAgentMessages).toHaveBeenCalledTimes(1)
-
-      setActiveWorkspace({ id: s.workspaceId })
-      await waitFor(() => {
-        expect(getAgentMessages).toHaveBeenCalledTimes(2)
-      })
-      await waitFor(() => {
-        expect(chatViewState.props!.timeline!.labelFor(30n)).toBe('queued later')
-      })
+    const msg20 = makeMessage({
+      id: 'm20',
+      source: MessageSource.USER,
+      seq: 20n,
+      content: rawContent({ content: 'second prompt' }),
     })
-
-    it('queues label warm requests while tab workerId is empty and flushes once workerId arrives', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      // Start with empty workerId on an active workspace (resolver exists, workerId is '').
-      s.addAgent('a-empty-wid', tileId, 'Agent NoWid', '')
-      renderRenderer(s, tileId)
-
-      const msg10 = makeMessage({
-        id: 'm10',
-        source: MessageSource.USER,
-        seq: 10n,
-        content: rawContent({ content: 'after workerId arrives' }),
-      })
-      getAgentMessages.mockResolvedValueOnce({
+    getAgentMessages
+      .mockResolvedValueOnce({
         messages: [msg10],
         servedLookups: 1,
       })
-
-      await chatViewState.props!.timeline!.warmLabels([
-        { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
-      ])
-      expect(getAgentMessages).not.toHaveBeenCalled()
-
-      // Populate workerId on the tab -> queued request must flush automatically.
-      s.addAgent('a-empty-wid', tileId, 'Agent NoWid', 'worker-1')
-      await waitFor(() => {
-        expect(getAgentMessages).toHaveBeenCalledTimes(1)
+      .mockResolvedValueOnce({
+        messages: [msg20],
+        servedLookups: 1,
       })
-      await waitFor(() => {
-        expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('after workerId arrives')
+
+    await chatViewState.props!.timeline!.warmLabels([
+      { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
+      { seq: 20n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 10n },
+    ])
+
+    expect(getAgentMessages).toHaveBeenCalledTimes(2)
+    expect(getAgentMessages.mock.calls[0]![1]).toEqual({
+      agentId: 'a-warm',
+      lookups: [
+        { seq: 10n, precedingRows: 0 },
+        { seq: 20n, precedingRows: 0 },
+      ],
+    })
+    expect(getAgentMessages.mock.calls[1]![1]).toEqual({
+      agentId: 'a-warm',
+      lookups: [
+        { seq: 20n, precedingRows: 0 },
+      ],
+    })
+    expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('first prompt')
+    expect(chatViewState.props!.timeline!.labelFor(20n)).toBe('second prompt')
+  })
+
+  it('queues warmLabels requests while the message resolver is absent and flushes them once it appears', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const [activeWorkspace, setActiveWorkspace] = createSignal<{ id: string } | null>(null)
+    s.addAgent('a-pending-labels', tileId, 'Agent Pending', 'worker-1')
+    renderRenderer(s, tileId, { activeWorkspace })
+
+    expect(chatViewState.props!.messageContext).toBeUndefined()
+
+    const msg10 = makeMessage({
+      id: 'm10',
+      source: MessageSource.USER,
+      seq: 10n,
+      content: rawContent({ content: 'queued first' }),
+    })
+    const msg20 = makeMessage({
+      id: 'm20',
+      source: MessageSource.USER,
+      seq: 20n,
+      content: rawContent({ content: 'queued second' }),
+    })
+    const msg30 = makeMessage({
+      id: 'm30',
+      source: MessageSource.USER,
+      seq: 30n,
+      content: rawContent({ content: 'queued later' }),
+    })
+    getAgentMessages
+      .mockResolvedValueOnce({
+        messages: [msg10, msg20],
+        servedLookups: 2,
       })
+      .mockResolvedValueOnce({
+        messages: [msg30],
+        servedLookups: 1,
+      })
+
+    await chatViewState.props!.timeline!.warmLabels([
+      { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
+    ])
+    await chatViewState.props!.timeline!.warmLabels([
+      { seq: 20n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 10n },
+    ])
+    expect(getAgentMessages).not.toHaveBeenCalled()
+
+    // Resolver appears -> both queued requests flush in one batch.
+    setActiveWorkspace({ id: s.workspaceId })
+    await waitFor(() => {
+      expect(getAgentMessages).toHaveBeenCalledTimes(1)
+    })
+    expect(getAgentMessages.mock.calls[0]![1]).toEqual({
+      agentId: 'a-pending-labels',
+      lookups: [
+        { seq: 10n, precedingRows: 0 },
+        { seq: 20n, precedingRows: 0 },
+      ],
+    })
+    await waitFor(() => {
+      expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('queued first')
+      expect(chatViewState.props!.timeline!.labelFor(20n)).toBe('queued second')
     })
 
-    it('maps empty readAt to undefined and ISO timestamps to ms in readPosition.get, and tracks archived state in enabled', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      const [archived, setArchived] = createSignal(false)
-      s.addAgent('a-rp', tileId, 'Agent RP', 'worker-1')
-      renderRenderer(s, tileId, { isActiveWorkspaceArchived: archived })
+    // Resolver disappears and reappears after the queue was drained -> still subscribed.
+    setActiveWorkspace(null)
+    await chatViewState.props!.timeline!.warmLabels([
+      { seq: 30n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 20n },
+    ])
+    expect(getAgentMessages).toHaveBeenCalledTimes(1)
 
-      expect(chatViewState.props!.timeline!.readPosition.enabled).toBe(true)
-      setArchived(true)
-      expect(chatViewState.props!.timeline!.readPosition.enabled).toBe(false)
-
-      getAgentReadPosition.mockResolvedValueOnce({ seq: 4n, readAt: '' })
-      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
-        seq: 4n,
-        readAtMs: undefined,
-      })
-
-      const iso = '2026-11-26T13:02:00.000Z'
-      getAgentReadPosition.mockResolvedValueOnce({ seq: 9n, readAt: iso })
-      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
-        seq: 9n,
-        readAtMs: Date.parse(iso),
-      })
+    setActiveWorkspace({ id: s.workspaceId })
+    await waitFor(() => {
+      expect(getAgentMessages).toHaveBeenCalledTimes(2)
     })
-
-    it('seeds readPosition from AgentStateLevel without GetAgentReadPosition and advances reactively without remounting or moving backward', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      const initialAt = 1_700_000_000_000
-      const laterAt = initialAt + 600_000
-      s.addAgent('a-sync-rp', tileId, 'Agent Sync RP', 'worker-1')
-      s.metadata.patch('a-sync-rp', {
-        readSeq: 5n,
-        readAtMs: BigInt(initialAt),
-      })
-      renderRenderer(s, tileId)
-
-      // Seeded from AgentStateLevel: readPosition.get resolves locally with zero GetAgentReadPosition RPC.
-      expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
-        seq: 5n,
-        readAtMs: initialAt,
-      })
-      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
-        seq: 5n,
-        readAtMs: initialAt,
-      })
-      expect(getAgentReadPosition).not.toHaveBeenCalled()
-
-      // Wire a real createReadPosition consumer to verify the unread divider advances reactively without remounting.
-      const { createReadPosition } = await import('~/components/chat/timeline/readPosition')
-      await createRoot(async (dispose) => {
-        const rp = createReadPosition({
-          get: () => chatViewState.props!.timeline!.readPosition.get(),
-          advance: seq => chatViewState.props!.timeline!.readPosition.advance(seq),
-          seenSeq: () => 5n,
-          maxSeq: () => 20n,
-          enabled: () => chatViewState.props!.timeline!.readPosition.enabled,
-          shown: () => true,
-          synced: () => chatViewState.props!.timeline!.readPosition.synced,
-          now: () => laterAt,
-        })
-        await Promise.resolve()
-        await Promise.resolve()
-        expect(rp.returnPoint()).toEqual({ seq: 5n, atMs: initialAt })
-
-        // Remote AgentStateLevel advances readSeq from 5 -> 12.
-        s.metadata.patch('a-sync-rp', {
-          readSeq: 12n,
-          readAtMs: BigInt(laterAt),
-        })
-        await Promise.resolve()
-        expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
-          seq: 12n,
-          readAtMs: laterAt,
-        })
-        expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: laterAt })
-
-        // Stale AgentStateLevel with readSeq=8 must not regress synced or the unread divider.
-        s.metadata.patch('a-sync-rp', {
-          readSeq: 8n,
-          readAtMs: BigInt(initialAt),
-        })
-        await Promise.resolve()
-        expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
-          seq: 12n,
-          readAtMs: laterAt,
-        })
-        expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: laterAt })
-
-        // Local advance preserves plain-closure workerId and monotonic watermark.
-        await chatViewState.props!.timeline!.readPosition.advance(15n)
-        expect(advanceAgentReadPosition).toHaveBeenCalledWith('worker-1', { agentId: 'a-sync-rp', seq: 15n })
-        expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
-          seq: 15n,
-          readAtMs: laterAt,
-        })
-        dispose()
-      })
-    })
-
-    it('routes stepFocusedChat, toggleFocusedChatOutline, and backFocusedChat to the focused agent tab only', () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
-      s.addFile('f1', tileId)
-      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      let renderer!: ReturnType<typeof createTileRenderer>
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, {
-        onRenderer: (r) => { renderer = r },
-      })
-
-      const step = vi.fn()
-      const toggleOutline = vi.fn()
-      const navigateBack = vi.fn()
-      chatViewState.props!.onScrollApiReady!({
-        readHistoryIntent: () => undefined,
-        getScrollState: () => undefined,
-        startupBannerVisible: () => false,
-        forceScrollToBottom: vi.fn(),
-        noteScrollRange: vi.fn(),
-        pageScroll: vi.fn(),
-        step,
-        toggleOutline,
-        isOutlineOpen: () => false,
-        navigateBack,
-        noteReaderInput: vi.fn(),
-      })
-
-      renderer.stepFocusedChat('prompt', -1)
-      renderer.toggleFocusedChatOutline()
-      renderer.backFocusedChat()
-      expect(step).toHaveBeenCalledWith('prompt', -1)
-      expect(toggleOutline).toHaveBeenCalledTimes(1)
-      expect(navigateBack).toHaveBeenCalledTimes(1)
-
-      // Switch focus to a non-agent tab -> commands do nothing.
-      s.selection.setActiveById(TabType.FILE, 'f1')
-      renderer.stepFocusedChat('error', 1)
-      renderer.toggleFocusedChatOutline()
-      renderer.backFocusedChat()
-      expect(step).toHaveBeenCalledTimes(1)
-      expect(toggleOutline).toHaveBeenCalledTimes(1)
-      expect(navigateBack).toHaveBeenCalledTimes(1)
-    })
-
-    it.each([
-      {
-        name: 'onSendMessage',
-        kind: 'queue' as const,
-        op: 'sendMessage' as const,
-        args: ['hello', undefined, ''],
-      },
-      {
-        name: 'onControlAnswer',
-        kind: 'agent' as const,
-        op: 'handleControlAnswer' as const,
-        args: ['req-1', 'yes'],
-      },
-      {
-        name: 'onRetryPendingSend',
-        kind: 'queue' as const,
-        op: 'retryPendingMessage' as const,
-        args: ['retry', undefined, ''],
-      },
-      {
-        name: 'onRetryQueueItem',
-        kind: 'queue' as const,
-        op: 'retryQueueItem' as const,
-        args: [
-          'a1',
-          { inputId: 'q1' },
-          false,
-        ],
-      },
-      {
-        name: 'onSteerQueueItem',
-        kind: 'queue' as const,
-        op: 'steerQueueItem' as const,
-        args: [
-          'a1',
-          { inputId: 'q1' },
-        ],
-      },
-      {
-        name: 'onPreemptQueueItem',
-        kind: 'queue' as const,
-        op: 'preemptQueueItem' as const,
-        args: [
-          'a1',
-          { inputId: 'q1' },
-        ],
-      },
-      {
-        name: 'onRetryTurn',
-        kind: 'agent' as const,
-        op: 'handleRetryTurn' as const,
-        args: ['turn-1', 'gpt-5'],
-      },
-    ])('wraps $name to call noteReaderInput before the underlying handler and pass args/result through', ({ name, kind, op, args }) => {
-      const order: string[] = []
-      const sentinel = Symbol(name)
-      const underlying = vi.fn((..._a: unknown[]) => {
-        order.push('handler')
-        return sentinel
-      })
-      if (kind === 'queue')
-        queueOpsSpyState.overrides = { [op]: underlying }
-
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
-      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, {
-        withComposer: true,
-        ...(op === 'handleControlAnswer'
-          ? { handleControlAnswer: underlying }
-          : {}),
-        ...(op === 'handleRetryTurn'
-          ? { handleRetryTurn: underlying }
-          : {}),
-      })
-
-      const wrapped = (editorPanelState.props as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!
-
-      // Before ChatView has registered its scroll API: still forwards args and returns result.
-      expect(wrapped(...args)).toBe(sentinel)
-      if (op === 'handleRetryTurn')
-        expect(underlying).toHaveBeenLastCalledWith('a1', ...args)
-      else
-        expect(underlying).toHaveBeenLastCalledWith(...args)
-
-      order.length = 0
-      const noteReaderInput = vi.fn(() => {
-        order.push('noteReaderInput')
-      })
-      chatViewState.props!.onScrollApiReady!({
-        readHistoryIntent: () => undefined,
-        getScrollState: () => undefined,
-        startupBannerVisible: () => false,
-        forceScrollToBottom: vi.fn(),
-        noteScrollRange: vi.fn(),
-        pageScroll: vi.fn(),
-        step: vi.fn(),
-        toggleOutline: vi.fn(),
-        isOutlineOpen: () => false,
-        navigateBack: vi.fn(),
-        noteReaderInput,
-      })
-
-      expect(wrapped(...args)).toBe(sentinel)
-      expect(order).toEqual(['noteReaderInput', 'handler'])
-    })
-
-    it('does not call noteReaderInput for unwrapped handlers (onDeleteQueueItem, onInterrupt)', () => {
-      const deleteSpy = vi.fn()
-      const interruptSpy = vi.fn()
-      queueOpsSpyState.overrides = { deleteQueueItem: deleteSpy }
-
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
-      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, { withComposer: true, handleInterrupt: interruptSpy })
-
-      const noteReaderInput = vi.fn()
-      chatViewState.props!.onScrollApiReady!({
-        readHistoryIntent: () => undefined,
-        getScrollState: () => undefined,
-        startupBannerVisible: () => false,
-        forceScrollToBottom: vi.fn(),
-        noteScrollRange: vi.fn(),
-        pageScroll: vi.fn(),
-        step: vi.fn(),
-        toggleOutline: vi.fn(),
-        isOutlineOpen: () => false,
-        navigateBack: vi.fn(),
-        noteReaderInput,
-      })
-
-      void editorPanelState.props!.onDeleteQueueItem?.('a1', { inputId: 'q1' } as never)
-      void editorPanelState.props!.onInterrupt?.()
-      expect(deleteSpy).toHaveBeenCalledTimes(1)
-      expect(interruptSpy).toHaveBeenCalledTimes(1)
-      expect(noteReaderInput).not.toHaveBeenCalled()
-    })
-
-    it('suppresses composer auto-focus while the focused agent outline is open', () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
-      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      let outlineOpen = false
-      let renderer!: ReturnType<typeof createTileRenderer>
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, {
-        withComposer: true,
-        onRenderer: (r) => { renderer = r },
-      })
-
-      chatViewState.props!.onScrollApiReady!({
-        readHistoryIntent: () => undefined,
-        getScrollState: () => undefined,
-        startupBannerVisible: () => false,
-        forceScrollToBottom: vi.fn(),
-        noteScrollRange: vi.fn(),
-        pageScroll: vi.fn(),
-        step: vi.fn(),
-        toggleOutline: vi.fn(),
-        isOutlineOpen: () => outlineOpen,
-        navigateBack: vi.fn(),
-        noteReaderInput: vi.fn(),
-      })
-
-      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
-      expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
-      outlineOpen = true
-      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
-      expect(renderer.isFocusedChatOutlineOpen()).toBe(true)
-      outlineOpen = false
-      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
-      expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
-    })
-
-    it('wires mobile tabBarElement to overlay state and keeps app-menu-trigger when no workspace is mutatable', () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      const mobileOverlay = createMobileOverlayState()
-
-      renderRenderer(s, tileId, {
-        isMobileLayout: () => true,
-        isActiveWorkspaceMutatable: () => false,
-        activeWorkspace: () => null,
-        mobileOverlay,
-        renderMobileTabBar: true,
-      })
-
-      expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
-      expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
-
-      const leftBtn = screen.getByRole('button', { name: 'Toggle Workspaces' })
-      const rightBtn = screen.getByRole('button', { name: 'Toggle Files' })
-      expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
-      expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
-
-      fireEvent.click(leftBtn)
-      expect(mobileOverlay.overlay()).toBe('left')
-      expect(leftBtn).toHaveAttribute('aria-expanded', 'true')
-      expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
-
-      fireEvent.click(rightBtn)
-      expect(mobileOverlay.overlay()).toBe('right')
-      expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
-      expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
+    await waitFor(() => {
+      expect(chatViewState.props!.timeline!.labelFor(30n)).toBe('queued later')
     })
   })
 
-  describe('browser and artifact integration wiring', () => {
-    it('focuses an existing Browser tab or opens a new one from ArtifactTabView provenance', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addBrowser('b1', tileId)
-      addTestTab({
-        type: TabType.ARTIFACT,
-        id: 'art-1',
-        tileId,
-        position: 'b',
-        workerId: 'worker-1',
-      })
-      s.metadata.patch('art-1', {
-        artifactAddress: create(ArtifactAddressSchema, {
-          ref: { artifactId: 'shot', revisionId: 'rev-1' },
-          source: {
-            reference: { case: 'tabId', value: 'art-1' },
-          },
-        }),
-      })
-      s.selection.setActive(s.view.getArtifactTab('art-1')!)
-      const onOpenBrowserTab = vi.fn()
-      const handleTabSelect = vi.fn()
-      const onRevealArtifactOrigin = vi.fn()
-      artifactViewState.props = undefined
-      renderRenderer(s, tileId, { onOpenBrowserTab, handleTabSelect, onRevealArtifactOrigin })
-      await screen.findByTestId('artifact-reader')
+  it('queues label warm requests while tab workerId is empty and flushes once workerId arrives', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    // Start with empty workerId on an active workspace (resolver exists, workerId is '').
+    s.addAgent('a-empty-wid', tileId, 'Agent NoWid', '')
+    renderRenderer(s, tileId)
 
-      artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
-        tabId: 'b1',
-        sanitizedUrl: 'http://localhost:5173/form.html',
-      }))
-      expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
-      expect(handleTabSelect).not.toHaveBeenCalled()
-      expect(onOpenBrowserTab).not.toHaveBeenCalled()
-
-      artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
-        tabId: 'closed-browser-tab',
-        sanitizedUrl: 'http://localhost:5173/missing',
-      }))
-      expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        hostWorkerId: 'worker-1',
-        url: 'http://localhost:5173/missing',
-      }))
-
-      // Closed offline preview tabs have synthetic hostnames that an online Browser tab would reject with 403.
-      onOpenBrowserTab.mockClear()
-      toastSpies.warn.mockClear()
-      for (const syntheticUrl of [
-        'http://doc-abc.doc.leapmux.invalid/index.html',
-        'http://doc-xyz.doc.leapmux.internal/diagram.svg',
-      ]) {
-        artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
-          tabId: 'closed-offline-tab',
-          sanitizedUrl: syntheticUrl,
-        }))
-      }
-      expect(onOpenBrowserTab).not.toHaveBeenCalled()
-      expect(toastSpies.warn).toHaveBeenCalledTimes(2)
+    const msg10 = makeMessage({
+      id: 'm10',
+      source: MessageSource.USER,
+      seq: 10n,
+      content: rawContent({ content: 'after workerId arrives' }),
+    })
+    getAgentMessages.mockResolvedValueOnce({
+      messages: [msg10],
+      servedLookups: 1,
     })
 
-    it('opens the file snapshot on its Worker with the current directory and only the file name as title', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addFile('report', tileId)
-      const onOpenBrowserTab = vi.fn()
-      renderRenderer(s, tileId, { onOpenBrowserTab })
-      await screen.findByTestId('file-viewer')
-      s.metadata.patch('report', { filePath: 'C:\\Repo\\docs\\report.htm', workingDir: 'C:\\Repo' })
-      const content = new TextEncoder().encode('<p>서울</p>')
-      fileViewerState.props!.onOpenInOfflineBrowserTab!(content)
-      expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith({
-        hostWorkerId: 'worker-1',
-        workingDir: 'C:\\Repo',
-        offline: true,
-        initialDocument: {
-          source: {
-            case: 'inline',
-            value: { content, mediaType: 'text/html' },
-          },
-          title: 'report.htm',
-        },
-      })
+    await chatViewState.props!.timeline!.warmLabels([
+      { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
+    ])
+    expect(getAgentMessages).not.toHaveBeenCalled()
+
+    // Populate workerId on the tab -> queued request must flush automatically.
+    s.addAgent('a-empty-wid', tileId, 'Agent NoWid', 'worker-1')
+    await waitFor(() => {
+      expect(getAgentMessages).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('after workerId arrives')
+    })
+  })
+
+  it('maps empty readAt to undefined and ISO timestamps to ms in readPosition.get, and tracks archived state in enabled', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const [archived, setArchived] = createSignal(false)
+    s.addAgent('a-rp', tileId, 'Agent RP', 'worker-1')
+    renderRenderer(s, tileId, { isActiveWorkspaceArchived: archived })
+
+    expect(chatViewState.props!.timeline!.readPosition.enabled).toBe(true)
+    setArchived(true)
+    expect(chatViewState.props!.timeline!.readPosition.enabled).toBe(false)
+
+    getAgentReadPosition.mockResolvedValueOnce({ seq: 4n, readAt: '' })
+    expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+      seq: 4n,
+      readAtMs: undefined,
     })
 
-    it('opens an offline Browser tab from ArtifactTabView and from BrowserPane offline artifact launchpad', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addBrowser('b1', tileId)
-      s.metadata.patch('b1', { browserOffline: true })
-      addTestTab({
-        type: TabType.ARTIFACT,
-        id: 'art-html',
-        tileId,
-        position: 'b',
-        workerId: 'worker-1',
+    const iso = '2026-11-26T13:02:00.000Z'
+    getAgentReadPosition.mockResolvedValueOnce({ seq: 9n, readAt: iso })
+    expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+      seq: 9n,
+      readAtMs: Date.parse(iso),
+    })
+  })
+
+  it('seeds readPosition from AgentStateLevel without GetAgentReadPosition and advances reactively without remounting or moving backward', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const initialAt = 1_700_000_000_000
+    const laterAt = initialAt + 600_000
+    s.addAgent('a-sync-rp', tileId, 'Agent Sync RP', 'worker-1')
+    s.metadata.patch('a-sync-rp', {
+      readSeq: 5n,
+      readAtMs: BigInt(initialAt),
+    })
+    renderRenderer(s, tileId)
+
+    // Seeded from AgentStateLevel: readPosition.get resolves locally with zero GetAgentReadPosition RPC.
+    expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
+      seq: 5n,
+      readAtMs: initialAt,
+    })
+    expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+      seq: 5n,
+      readAtMs: initialAt,
+    })
+    expect(getAgentReadPosition).not.toHaveBeenCalled()
+
+    // Wire a real createReadPosition consumer to verify the unread divider advances reactively without remounting.
+    const { createReadPosition } = await import('~/components/chat/timeline/readPosition')
+    await createRoot(async (dispose) => {
+      const rp = createReadPosition({
+        get: () => chatViewState.props!.timeline!.readPosition.get(),
+        advance: seq => chatViewState.props!.timeline!.readPosition.advance(seq),
+        seenSeq: () => 5n,
+        maxSeq: () => 20n,
+        enabled: () => chatViewState.props!.timeline!.readPosition.enabled,
+        shown: () => true,
+        synced: () => chatViewState.props!.timeline!.readPosition.synced,
+        now: () => laterAt,
       })
-      const artAddress = create(ArtifactAddressSchema, {
-        ref: { artifactId: 'html-1', revisionId: 'rev-1' },
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(rp.returnPoint()).toEqual({ seq: 5n, atMs: initialAt })
+
+      // Remote AgentStateLevel advances readSeq from 5 -> 12.
+      s.metadata.patch('a-sync-rp', {
+        readSeq: 12n,
+        readAtMs: BigInt(laterAt),
+      })
+      await Promise.resolve()
+      expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
+        seq: 12n,
+        readAtMs: laterAt,
+      })
+      expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: laterAt })
+
+      // Stale AgentStateLevel with readSeq=8 must not regress synced or the unread divider.
+      s.metadata.patch('a-sync-rp', {
+        readSeq: 8n,
+        readAtMs: BigInt(initialAt),
+      })
+      await Promise.resolve()
+      expect(chatViewState.props!.timeline!.readPosition.synced).toEqual({
+        seq: 12n,
+        readAtMs: laterAt,
+      })
+      expect(rp.returnPoint()).toEqual({ seq: 12n, atMs: laterAt })
+
+      // Local advance preserves plain-closure workerId and monotonic watermark.
+      await chatViewState.props!.timeline!.readPosition.advance(15n)
+      expect(advanceAgentReadPosition).toHaveBeenCalledWith('worker-1', { agentId: 'a-sync-rp', seq: 15n })
+      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+        seq: 15n,
+        readAtMs: laterAt,
+      })
+      dispose()
+    })
+  })
+
+  it('routes stepFocusedChat, toggleFocusedChatOutline, and backFocusedChat to the focused agent tab only', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.addFile('f1', tileId)
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    let renderer!: ReturnType<typeof createTileRenderer>
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, {
+      onRenderer: (r) => { renderer = r },
+    })
+
+    const step = vi.fn()
+    const toggleOutline = vi.fn()
+    const navigateBack = vi.fn()
+    chatViewState.props!.onScrollApiReady!({
+      readHistoryIntent: () => undefined,
+      getScrollState: () => undefined,
+      startupBannerVisible: () => false,
+      forceScrollToBottom: vi.fn(),
+      noteScrollRange: vi.fn(),
+      pageScroll: vi.fn(),
+      step,
+      toggleOutline,
+      isOutlineOpen: () => false,
+      navigateBack,
+      noteReaderInput: vi.fn(),
+    })
+
+    renderer.stepFocusedChat('prompt', -1)
+    renderer.toggleFocusedChatOutline()
+    renderer.backFocusedChat()
+    expect(step).toHaveBeenCalledWith('prompt', -1)
+    expect(toggleOutline).toHaveBeenCalledTimes(1)
+    expect(navigateBack).toHaveBeenCalledTimes(1)
+
+    // Switch focus to a non-agent tab -> commands do nothing.
+    s.selection.setActiveById(TabType.FILE, 'f1')
+    renderer.stepFocusedChat('error', 1)
+    renderer.toggleFocusedChatOutline()
+    renderer.backFocusedChat()
+    expect(step).toHaveBeenCalledTimes(1)
+    expect(toggleOutline).toHaveBeenCalledTimes(1)
+    expect(navigateBack).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {
+      name: 'onSendMessage',
+      kind: 'queue' as const,
+      op: 'sendMessage' as const,
+      args: ['hello', undefined, ''],
+    },
+    {
+      name: 'onControlAnswer',
+      kind: 'agent' as const,
+      op: 'handleControlAnswer' as const,
+      args: ['req-1', 'yes'],
+    },
+    {
+      name: 'onRetryPendingSend',
+      kind: 'queue' as const,
+      op: 'retryPendingMessage' as const,
+      args: ['retry', undefined, ''],
+    },
+    {
+      name: 'onRetryQueueItem',
+      kind: 'queue' as const,
+      op: 'retryQueueItem' as const,
+      args: [
+        'a1',
+        { inputId: 'q1' },
+        false,
+      ],
+    },
+    {
+      name: 'onSteerQueueItem',
+      kind: 'queue' as const,
+      op: 'steerQueueItem' as const,
+      args: [
+        'a1',
+        { inputId: 'q1' },
+      ],
+    },
+    {
+      name: 'onPreemptQueueItem',
+      kind: 'queue' as const,
+      op: 'preemptQueueItem' as const,
+      args: [
+        'a1',
+        { inputId: 'q1' },
+      ],
+    },
+    {
+      name: 'onRetryTurn',
+      kind: 'agent' as const,
+      op: 'handleRetryTurn' as const,
+      args: ['turn-1', 'gpt-5'],
+    },
+  ])('wraps $name to call noteReaderInput before the underlying handler and pass args/result through', ({ name, kind, op, args }) => {
+    const order: string[] = []
+    const sentinel = Symbol(name)
+    const underlying = vi.fn((..._a: unknown[]) => {
+      order.push('handler')
+      return sentinel
+    })
+    if (kind === 'queue')
+      queueOpsSpyState.overrides = { [op]: underlying }
+
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, {
+      withComposer: true,
+      ...(op === 'handleControlAnswer'
+        ? { handleControlAnswer: underlying }
+        : {}),
+      ...(op === 'handleRetryTurn'
+        ? { handleRetryTurn: underlying }
+        : {}),
+    })
+
+    const wrapped = (editorPanelState.props as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!
+
+    // Before ChatView has registered its scroll API: still forwards args and returns result.
+    expect(wrapped(...args)).toBe(sentinel)
+    if (op === 'handleRetryTurn')
+      expect(underlying).toHaveBeenLastCalledWith('a1', ...args)
+    else
+      expect(underlying).toHaveBeenLastCalledWith(...args)
+
+    order.length = 0
+    const noteReaderInput = vi.fn(() => {
+      order.push('noteReaderInput')
+    })
+    chatViewState.props!.onScrollApiReady!({
+      readHistoryIntent: () => undefined,
+      getScrollState: () => undefined,
+      startupBannerVisible: () => false,
+      forceScrollToBottom: vi.fn(),
+      noteScrollRange: vi.fn(),
+      pageScroll: vi.fn(),
+      step: vi.fn(),
+      toggleOutline: vi.fn(),
+      isOutlineOpen: () => false,
+      navigateBack: vi.fn(),
+      noteReaderInput,
+    })
+
+    expect(wrapped(...args)).toBe(sentinel)
+    expect(order).toEqual(['noteReaderInput', 'handler'])
+  })
+
+  it('forwards onDirectInput to queueOps for advanceFocusedInputQueue without calling it from withReaderInput on agentOps stubs', async () => {
+    const onDirectInput = vi.fn()
+    const handleControlAnswer = vi.fn()
+    const handleApproveAutoReviewDenial = vi.fn(async () => {})
+    advanceAgentInputQueue.mockResolvedValueOnce({ snapshot: undefined })
+
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.metadata.patch('a1', { agentStatus: AgentStatus.ACTIVE })
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    const agentInputQueueStore = createAgentInputQueueStore()
+    agentInputQueueStore.apply('a1', create(AgentInputQueueSnapshotSchema, {
+      revision: 1n,
+      pauseReason: AgentInputQueuePauseReason.MANUAL,
+    }))
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, tileId, {
+      withComposer: true,
+      agentInputQueueStore,
+      onDirectInput,
+      handleControlAnswer,
+      handleApproveAutoReviewDenial,
+      onRenderer: (r) => { renderer = r },
+    })
+
+    // agentOps owns direct-input promotion for control answers and denial approvals, not TileRenderer.
+    void editorPanelState.props!.onControlAnswer?.(testControlRequest({
+      requestId: 'req-1',
+      agentId: 'a1',
+    }), { kind: 'record' })
+    void chatViewState.props!.agentLifecycle?.onApproveAutoReviewDenial?.('msg-1', 'rev-1')
+    expect(onDirectInput).not.toHaveBeenCalled()
+
+    // TileRenderer forwards onDirectInput into queueOps, so advanceFocusedInputQueue triggers it.
+    await renderer.advanceFocusedInputQueue()
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
+    expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('a1')
+  })
+
+  it('does not call noteReaderInput for unwrapped handlers (onDeleteQueueItem, onInterrupt)', () => {
+    const deleteSpy = vi.fn()
+    const interruptSpy = vi.fn()
+    queueOpsSpyState.overrides = { deleteQueueItem: deleteSpy }
+
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, { withComposer: true, handleInterrupt: interruptSpy })
+
+    const noteReaderInput = vi.fn()
+    chatViewState.props!.onScrollApiReady!({
+      readHistoryIntent: () => undefined,
+      getScrollState: () => undefined,
+      startupBannerVisible: () => false,
+      forceScrollToBottom: vi.fn(),
+      noteScrollRange: vi.fn(),
+      pageScroll: vi.fn(),
+      step: vi.fn(),
+      toggleOutline: vi.fn(),
+      isOutlineOpen: () => false,
+      navigateBack: vi.fn(),
+      noteReaderInput,
+    })
+
+    void editorPanelState.props!.onDeleteQueueItem?.('a1', { inputId: 'q1' } as never)
+    void editorPanelState.props!.onInterrupt?.()
+    expect(deleteSpy).toHaveBeenCalledTimes(1)
+    expect(interruptSpy).toHaveBeenCalledTimes(1)
+    expect(noteReaderInput).not.toHaveBeenCalled()
+  })
+
+  it('suppresses composer auto-focus while the focused agent outline is open', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    let outlineOpen = false
+    let renderer!: ReturnType<typeof createTileRenderer>
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, {
+      withComposer: true,
+      onRenderer: (r) => { renderer = r },
+    })
+
+    chatViewState.props!.onScrollApiReady!({
+      readHistoryIntent: () => undefined,
+      getScrollState: () => undefined,
+      startupBannerVisible: () => false,
+      forceScrollToBottom: vi.fn(),
+      noteScrollRange: vi.fn(),
+      pageScroll: vi.fn(),
+      step: vi.fn(),
+      toggleOutline: vi.fn(),
+      isOutlineOpen: () => outlineOpen,
+      navigateBack: vi.fn(),
+      noteReaderInput: vi.fn(),
+    })
+
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
+    outlineOpen = true
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    expect(renderer.isFocusedChatOutlineOpen()).toBe(true)
+    outlineOpen = false
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
+  })
+
+  it('wires mobile tabBarElement to overlay state and keeps app-menu-trigger when no workspace is mutatable', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const mobileOverlay = createMobileOverlayState()
+
+    renderRenderer(s, tileId, {
+      isMobileLayout: () => true,
+      isActiveWorkspaceMutatable: () => false,
+      activeWorkspace: () => null,
+      mobileOverlay,
+      renderMobileTabBar: true,
+    })
+
+    expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
+    expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
+
+    const leftBtn = screen.getByRole('button', { name: 'Toggle Workspaces' })
+    const rightBtn = screen.getByRole('button', { name: 'Toggle Files' })
+    expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(leftBtn)
+    expect(mobileOverlay.overlay()).toBe('left')
+    expect(leftBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(rightBtn)
+    expect(mobileOverlay.overlay()).toBe('right')
+    expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+describe('browser and artifact integration wiring', () => {
+  it('focuses an existing Browser tab or opens a new one from ArtifactTabView provenance', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-1',
+      tileId,
+      position: 'b',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('art-1', {
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'shot', revisionId: 'rev-1' },
         source: {
-          reference: { case: 'tabId', value: 'art-html' },
+          reference: { case: 'tabId', value: 'art-1' },
         },
-      })
-      s.metadata.patch('art-html', { artifactAddress: artAddress })
-      s.selection.setActive(s.view.getArtifactTab('art-html')!)
+      }),
+    })
+    s.selection.setActive(s.view.getArtifactTab('art-1')!)
+    const onOpenBrowserTab = vi.fn()
+    const handleTabSelect = vi.fn()
+    const onRevealArtifactOrigin = vi.fn()
+    artifactViewState.props = undefined
+    renderRenderer(s, tileId, { onOpenBrowserTab, handleTabSelect, onRevealArtifactOrigin })
+    await screen.findByTestId('artifact-reader')
 
-      const onOpenBrowserTab = vi.fn()
-      artifactViewState.props = undefined
-      renderRenderer(s, tileId, { onOpenBrowserTab })
-      await screen.findByTestId('artifact-reader')
+    artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
+      tabId: 'b1',
+      sanitizedUrl: 'http://localhost:5173/form.html',
+    }))
+    expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
+    expect(handleTabSelect).not.toHaveBeenCalled()
+    expect(onOpenBrowserTab).not.toHaveBeenCalled()
 
-      artifactViewState.props!.onOpenInOfflineBrowserTab!({
-        address: artAddress,
+    artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
+      tabId: 'closed-browser-tab',
+      sanitizedUrl: 'http://localhost:5173/missing',
+    }))
+    expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      hostWorkerId: 'worker-1',
+      url: 'http://localhost:5173/missing',
+    }))
+
+    // Closed offline preview tabs have synthetic hostnames that an online Browser tab would reject with 403.
+    onOpenBrowserTab.mockClear()
+    toastSpies.warn.mockClear()
+    for (const syntheticUrl of [
+      'http://doc-abc.doc.leapmux.invalid/index.html',
+      'http://doc-xyz.doc.leapmux.internal/diagram.svg',
+    ]) {
+      artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
+        tabId: 'closed-offline-tab',
+        sanitizedUrl: syntheticUrl,
+      }))
+    }
+    expect(onOpenBrowserTab).not.toHaveBeenCalled()
+    expect(toastSpies.warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens the file snapshot on its Worker with the current directory and only the file name as title', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addFile('report', tileId)
+    const onOpenBrowserTab = vi.fn()
+    renderRenderer(s, tileId, { onOpenBrowserTab })
+    await screen.findByTestId('file-viewer')
+    s.metadata.patch('report', { filePath: 'C:\\Repo\\docs\\report.htm', workingDir: 'C:\\Repo' })
+    const content = new TextEncoder().encode('<p>서울</p>')
+    fileViewerState.props!.onOpenInOfflineBrowserTab!(content)
+    expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith({
+      hostWorkerId: 'worker-1',
+      workingDir: 'C:\\Repo',
+      offline: true,
+      initialDocument: {
+        source: {
+          case: 'inline',
+          value: { content, mediaType: 'text/html' },
+        },
+        title: 'report.htm',
+      },
+    })
+  })
+
+  it('opens an offline Browser tab from ArtifactTabView and from BrowserPane offline artifact launchpad', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    s.metadata.patch('b1', { browserOffline: true })
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-html',
+      tileId,
+      position: 'b',
+      workerId: 'worker-1',
+    })
+    const artAddress = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'html-1', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'art-html' },
+      },
+    })
+    s.metadata.patch('art-html', { artifactAddress: artAddress })
+    s.selection.setActive(s.view.getArtifactTab('art-html')!)
+
+    const onOpenBrowserTab = vi.fn()
+    artifactViewState.props = undefined
+    renderRenderer(s, tileId, { onOpenBrowserTab })
+    await screen.findByTestId('artifact-reader')
+
+    artifactViewState.props!.onOpenInOfflineBrowserTab!({
+      address: artAddress,
+      title: 'Canvas Preview',
+    })
+    expect(onOpenBrowserTab).toHaveBeenCalledWith(expect.objectContaining({
+      hostWorkerId: 'worker-1',
+      offline: true,
+      initialDocument: expect.objectContaining({
+        source: { case: 'address', value: artAddress },
         title: 'Canvas Preview',
-      })
-      expect(onOpenBrowserTab).toHaveBeenCalledWith(expect.objectContaining({
-        hostWorkerId: 'worker-1',
-        offline: true,
-        initialDocument: expect.objectContaining({
-          source: { case: 'address', value: artAddress },
-          title: 'Canvas Preview',
-        }),
-      }))
+      }),
+    }))
 
-      expect(browserPaneMounts.props?.offline).toBe(true)
-      onOpenBrowserTab.mockClear()
-      browserPaneMounts.props!.onOpenOfflineArtifact!({
-        latest: {
-          revision: {
-            ref: { artifactId: 'html-2', revisionId: 'rev-3' },
-            title: 'Start Page HTML',
-            fileName: 'start.html',
-          },
-        },
-      } as never)
-      expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        hostWorkerId: 'worker-1',
-        offline: true,
-        initialDocument: expect.objectContaining({
+    expect(browserPaneMounts.props?.offline).toBe(true)
+    onOpenBrowserTab.mockClear()
+    browserPaneMounts.props!.onOpenOfflineArtifact!({
+      latest: {
+        revision: {
+          ref: { artifactId: 'html-2', revisionId: 'rev-3' },
           title: 'Start Page HTML',
-          source: {
-            case: 'address',
-            value: expect.objectContaining({
-              $typeName: 'leapmux.v1.ArtifactAddress',
-              ref: expect.objectContaining({ artifactId: 'html-2', revisionId: 'rev-3' }),
-              source: expect.objectContaining({
-                reference: { case: 'library', value: true },
-              }),
+          fileName: 'start.html',
+        },
+      },
+    } as never)
+    expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      hostWorkerId: 'worker-1',
+      offline: true,
+      initialDocument: expect.objectContaining({
+        title: 'Start Page HTML',
+        source: {
+          case: 'address',
+          value: expect.objectContaining({
+            $typeName: 'leapmux.v1.ArtifactAddress',
+            ref: expect.objectContaining({ artifactId: 'html-2', revisionId: 'rev-3' }),
+            source: expect.objectContaining({
+              reference: { case: 'library', value: true },
             }),
-          },
-        }),
-      }))
-    })
-
-    it('focuses an existing Browser tab from ChatView onFocusBrowserTab', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addBrowser('b1', tileId)
-      s.addAgent('a1', tileId)
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      const handleTabSelect = vi.fn()
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, { handleTabSelect })
-      expect(chatViewState.props?.onFocusBrowserTab).toBeTypeOf('function')
-
-      chatViewState.props!.onFocusBrowserTab!('b1')
-      expect(handleTabSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
-    })
-
-    it('wires ChatView onSavePickCrop to the Browser tab Worker, invalidates history, warns when missing, and omits when archived', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      // Agent lives on worker-1 while Browser tab b1 lives on worker-2 (cross-Worker targeting).
-      s.addBrowser('b1', tileId, 'worker-2')
-      s.addAgent('a1', tileId, 'Agent', 'worker-1')
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      const publishedView = create(ArtifactRevisionViewSchema, {
-        source: {
-          reference: { case: 'library', value: true },
+          }),
         },
-        revision: create(ArtifactRevisionSchema, {
-          ref: { artifactId: 'art-crop', revisionId: 'rev-1' },
-          title: 'Save button crop',
-          ordinal: 1n,
-        }),
-      })
-      publishArtifact.mockResolvedValueOnce(publishedView)
+      }),
+    }))
+  })
 
-      const onOpenArtifact = vi.fn()
-      const onHistoryChange = vi.fn()
-      onTestFinished(onArtifactHistoryChange('worker-2', 'art-crop', onHistoryChange))
+  it('focuses an existing Browser tab from ChatView onFocusBrowserTab', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    s.addAgent('a1', tileId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
 
-      const [archived, setArchived] = createSignal(false)
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, {
-        onOpenArtifact,
-        isActiveWorkspaceArchived: archived,
-      })
+    const handleTabSelect = vi.fn()
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, { handleTabSelect })
+    expect(chatViewState.props?.onFocusBrowserTab).toBeTypeOf('function')
 
-      expect(chatViewState.props?.onSavePickCrop).toBeTypeOf('function')
-      await chatViewState.props!.onSavePickCrop!('b1', 'pick-1')
+    chatViewState.props!.onFocusBrowserTab!('b1')
+    expect(handleTabSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
+  })
 
-      expect(publishArtifact).toHaveBeenCalledExactlyOnceWith('worker-2', expect.objectContaining({
-        workingDir: '/repo',
-        browserCapture: {
-          target: { tabId: 'b1', pageId: '' },
-          capture: { case: 'pickId', value: 'pick-1' },
-        },
-      }))
-      await waitFor(() => expect(onHistoryChange).toHaveBeenCalledOnce())
+  it('wires ChatView onSavePickCrop to the Browser tab Worker, invalidates history, warns when missing, and omits when archived', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    // Agent lives on worker-1 while Browser tab b1 lives on worker-2 (cross-Worker targeting).
+    s.addBrowser('b1', tileId, 'worker-2')
+    s.addAgent('a1', tileId, 'Agent', 'worker-1')
+    s.selection.setActiveById(TabType.AGENT, 'a1')
 
-      expect(toastSpies.info).toHaveBeenCalledWith(
-        'Saved element crop to Artifacts',
-        expect.objectContaining({ label: 'Open Artifact' }),
-      )
-      const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
-      toastAction?.run()
-      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          ref: expect.objectContaining({ artifactId: 'art-crop', revisionId: 'rev-1' }),
-        }),
-        expect.objectContaining({
-          workerId: 'worker-2',
-          workspaceId: s.workspaceId,
-          tileId,
-          title: 'Save button crop',
-        }),
-      )
+    const publishedView = create(ArtifactRevisionViewSchema, {
+      source: {
+        reference: { case: 'library', value: true },
+      },
+      revision: create(ArtifactRevisionSchema, {
+        ref: { artifactId: 'art-crop', revisionId: 'rev-1' },
+        title: 'Save button crop',
+        ordinal: 1n,
+      }),
+    })
+    publishArtifact.mockResolvedValueOnce(publishedView)
 
-      // Closed or missing browser tab warns without calling publishArtifact.
-      publishArtifact.mockClear()
-      await chatViewState.props!.onSavePickCrop!('missing-tab', 'pick-2')
-      expect(publishArtifact).not.toHaveBeenCalled()
-      expect(toastSpies.warn).toHaveBeenCalledWith(
-        'Cannot save element crop',
-        'The originating browser tab is no longer open.',
-      )
+    const onOpenArtifact = vi.fn()
+    const onHistoryChange = vi.fn()
+    onTestFinished(onArtifactHistoryChange('worker-2', 'art-crop', onHistoryChange))
 
-      // Archived workspace omits onSavePickCrop on ChatView.
-      setArchived(true)
-      await waitFor(() => expect(chatViewState.props?.onSavePickCrop).toBeUndefined())
+    const [archived, setArchived] = createSignal(false)
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, {
+      onOpenArtifact,
+      isActiveWorkspaceArchived: archived,
     })
 
-    it('keeps ChatView messageContext and onApproveAutoReviewDenial stable across metadata patches', () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a2', tileId, 'Agent 2', 'worker-1')
-      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
-      s.selection.setActiveById(TabType.AGENT, 'a1')
+    expect(chatViewState.props?.onSavePickCrop).toBeTypeOf('function')
+    await chatViewState.props!.onSavePickCrop!('b1', 'pick-1')
 
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId)
+    expect(publishArtifact).toHaveBeenCalledExactlyOnceWith('worker-2', expect.objectContaining({
+      workingDir: '/repo',
+      browserCapture: {
+        target: { tabId: 'b1', pageId: '' },
+        capture: { case: 'pickId', value: 'pick-1' },
+      },
+    }))
+    await waitFor(() => expect(onHistoryChange).toHaveBeenCalledOnce())
 
-      const props = chatViewState.props!
-      expect(props.agentId).toBe('a1')
-      expect(props.messageContext).toBeDefined()
-      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBeTypeOf('function')
-
-      const initialResolver = props.messageContext
-      const initialApprove = props.agentLifecycle!.onApproveAutoReviewDenial
-      let messageContextRuns = 0
-      let approveRuns = 0
-
-      createRoot((dispose) => {
-        onTestFinished(dispose)
-        createEffect(() => {
-          void props.messageContext
-          messageContextRuns++
-        })
-        createEffect(() => {
-          void props.agentLifecycle?.onApproveAutoReviewDenial
-          approveRuns++
-        })
-      })
-
-      expect(messageContextRuns).toBe(1)
-      expect(approveRuns).toBe(1)
-
-      // Patch the active agent's read position and a sibling tab's title.
-      s.metadata.patch('a1', { readSeq: 42n, readAtMs: 1_700_000_000_000n })
-      s.metadata.patch('a2', { title: 'Agent 2 updated' })
-
-      expect(props.messageContext).toBe(initialResolver)
-      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBe(initialApprove)
-      expect(messageContextRuns).toBe(1)
-      expect(approveRuns).toBe(1)
-
-      // Dropping out of ACTIVE clears approval and returning restores the same callback.
-      s.metadata.patch('a1', { agentStatus: AgentStatus.INACTIVE })
-      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBeUndefined()
-      expect(approveRuns).toBe(2)
-
-      s.metadata.patch('a1', { agentStatus: AgentStatus.ACTIVE })
-      expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBe(initialApprove)
-      expect(approveRuns).toBe(3)
-      expect(messageContextRuns).toBe(1)
-    })
-
-    it('warns when ChatView onFocusBrowserTab targets a closed tab and reveals cross-workspace tabs', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addBrowser('b1', tileId)
-      s.addAgent('a1', tileId)
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      const onRevealArtifactOrigin = vi.fn()
-      const handleTabSelect = vi.fn()
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, { handleTabSelect, onRevealArtifactOrigin })
-
-      chatViewState.props!.onFocusBrowserTab!('closed-tab')
-      expect(toastSpies.warn).toHaveBeenCalledWith(
-        'Browser tab is closed',
-        'The originating browser tab is no longer open.',
-      )
-
-      chatViewState.props!.onFocusBrowserTab!('b1')
-      expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
-    })
-
-    it('pairs onSavePickCrop artifact open with the chat pane workspace rather than a cross-workspace Browser tab', async () => {
-      const harness = installTestLayoutBridge()
-      seedWorkspace(harness, 'ws-other', 'other-root')
-      const s = createSetup(harness)
-      const tileId = s.layoutStore.focusedTileId()!
-      // Browser tab lives in another workspace (`ws-other`), while chat pane is in `s.workspaceId`.
-      s.addBrowser('b-other', 'other-root', 'worker-2')
-      s.metadata.patch('b-other', { workingDir: '/other-repo', browserUrl: 'http://localhost:5173/' })
-      s.addAgent('a1', tileId, 'Agent', 'worker-1')
-      s.selection.setActiveById(TabType.AGENT, 'a1')
-
-      publishArtifact.mockResolvedValueOnce(create(ArtifactRevisionViewSchema, {
-        source: {
-          reference: { case: 'library', value: true },
-        },
-        revision: create(ArtifactRevisionSchema, {
-          ref: { artifactId: 'art-cross', revisionId: 'rev-1' },
-          title: 'Cross-workspace crop',
-          ordinal: 1n,
-        }),
-      }))
-      const onOpenArtifact = vi.fn()
-      chatViewState.suppressScrollApi = true
-      renderRenderer(s, tileId, { onOpenArtifact })
-
-      await chatViewState.props!.onSavePickCrop!('b-other', 'pick-cross')
-      const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
-      toastAction?.run()
-      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
-        expect.anything(),
-        expect.objectContaining({
-          workerId: 'worker-2',
-          workspaceId: s.workspaceId,
-          tileId,
-        }),
-      )
-    })
-
-    it('allows BrowserPane onShowAgent in a split-tile layout when the Browser tab is visible in a non-active tile', async () => {
-      const s = createSetup()
-      const initialTile = s.layoutStore.focusedTileId()!
-      const tileB = s.layoutStore.splitTile(initialTile, 'horizontal')!
-      const tileA = s.layoutStore.owner().findHeirTile(tileB)!
-      s.addBrowser('b1', tileA)
-      s.addAgent('a1', tileB)
-      // Tile A displays b1, Tile B displays a1, and workspace active tab is a1 (not b1).
-      s.selection.setActive(s.view.getBrowserTab('b1')!)
-      s.selection.setActive(s.view.getAgentTab('a1')!)
-
-      const handleTabSelect = vi.fn()
-      renderRenderer(s, tileA, {
-        handleTabSelect,
-        extraTileIds: [tileB],
-      })
-      await screen.findByTestId('browser-pane-stub')
-
-      browserPaneMounts.props!.onShowAgent('a1')
-      expect(handleTabSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
-    })
-
-    it('skips workerBrowserInfoStore.browserInfo for offline Workers and archived workspaces', () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      s.addAgent('a1', tileId, 'Agent', 'worker-off')
-      const workerOnline = createWorkerOnlineStore()
-      workerOnline.setOnline('worker-off', false)
-      const infoSpy = vi.spyOn(workerBrowserInfoStore, 'browserInfo').mockReturnValue(undefined)
-      try {
-        const first = renderRenderer(s, tileId, { workerOnline })
-        expect(infoSpy).not.toHaveBeenCalled()
-        first.unmount()
-
-        workerOnline.setOnline('worker-off', true)
-        renderRenderer(s, tileId, {
-          workerOnline,
-          isActiveWorkspaceMutatable: () => false,
-        })
-        expect(infoSpy).not.toHaveBeenCalled()
-      }
-      finally {
-        infoSpy.mockRestore()
-      }
-    })
-
-    it('switches same-family artifact revisions in place without remounting ArtifactTabView and routes cross-family opens to onOpenArtifact', async () => {
-      const s = createSetup()
-      const tileId = s.layoutStore.focusedTileId()!
-      const rev1 = create(ArtifactAddressSchema, {
-        ref: { artifactId: 'art-family', revisionId: 'rev-1' },
-        source: {
-          reference: { case: 'tabId', value: 'art-1' },
-        },
-      })
-      const rev2 = create(ArtifactAddressSchema, {
-        ref: { artifactId: 'art-family', revisionId: 'rev-2' },
-        source: {
-          reference: { case: 'tabId', value: 'art-1' },
-        },
-      })
-      const otherFamily = create(ArtifactAddressSchema, {
-        ref: { artifactId: 'art-other', revisionId: 'rev-9' },
-        source: {
-          reference: { case: 'library', value: true },
-        },
-      })
-      addTestTab({
-        type: TabType.ARTIFACT,
-        id: 'art-1',
+    expect(toastSpies.info).toHaveBeenCalledWith(
+      'Saved element crop to Artifacts',
+      expect.objectContaining({ label: 'Open Artifact' }),
+    )
+    const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
+    toastAction?.run()
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ref: expect.objectContaining({ artifactId: 'art-crop', revisionId: 'rev-1' }),
+      }),
+      expect.objectContaining({
+        workerId: 'worker-2',
+        workspaceId: s.workspaceId,
         tileId,
-        position: 'a',
-        workerId: 'w-1',
+        title: 'Save button crop',
+      }),
+    )
+
+    // Closed or missing browser tab warns without calling publishArtifact.
+    publishArtifact.mockClear()
+    await chatViewState.props!.onSavePickCrop!('missing-tab', 'pick-2')
+    expect(publishArtifact).not.toHaveBeenCalled()
+    expect(toastSpies.warn).toHaveBeenCalledWith(
+      'Cannot save element crop',
+      'The originating browser tab is no longer open.',
+    )
+
+    // Archived workspace omits onSavePickCrop on ChatView.
+    setArchived(true)
+    await waitFor(() => expect(chatViewState.props?.onSavePickCrop).toBeUndefined())
+  })
+
+  it('keeps ChatView messageContext and onApproveAutoReviewDenial stable across metadata patches', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a2', tileId, 'Agent 2', 'worker-1')
+    s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId)
+
+    const props = chatViewState.props!
+    expect(props.agentId).toBe('a1')
+    expect(props.messageContext).toBeDefined()
+    expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBeTypeOf('function')
+
+    const initialResolver = props.messageContext
+    const initialApprove = props.agentLifecycle!.onApproveAutoReviewDenial
+    let messageContextRuns = 0
+    let approveRuns = 0
+
+    createRoot((dispose) => {
+      onTestFinished(dispose)
+      createEffect(() => {
+        void props.messageContext
+        messageContextRuns++
       })
-      s.metadata.patch('art-1', { artifactAddress: rev1 })
-      s.selection.setActive(s.view.getArtifactTab('art-1')!)
-
-      const onOpenArtifact = vi.fn()
-      renderRenderer(s, tileId, { onOpenArtifact })
-
-      await screen.findByTestId('artifact-reader')
-      const mountsBefore = localLinkCaptures.artifactMounts
-
-      artifactViewState.props!.onRevision(rev2)
-      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
-        rev2,
-        expect.objectContaining({
-          workerId: 'w-1',
-          workspaceId: s.workspaceId,
-          tileId,
-          targetTabId: 'art-1',
-        }),
-      )
-
-      // Revision metadata sets originAgentId/ordinal; switching revision clears stale ordinal/origin, and empty originAgentId clears metadata.
-      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v1', originAgentId: 'agent-a', ordinal: 1n })
-      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('agent-a')
-      expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBe(1n)
-
-      // Updating the tab's revision in metadata keeps ArtifactTabView mounted and clears stale revision metadata.
-      s.metadata.patch('art-1', { artifactAddress: rev2 })
-      expect(localLinkCaptures.artifactMounts).toBe(mountsBefore)
-      expect(artifactViewState.props!.address.ref?.revisionId).toBe('rev-2')
-      expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBeUndefined()
-      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBeUndefined()
-
-      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: 'agent-a', ordinal: 2n })
-      artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: '', ordinal: 2n })
-      expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('')
-
-      // Promoting/opening a revision in a different artifact family also routes through onOpenArtifact with targetTabId.
-      onOpenArtifact.mockClear()
-      artifactViewState.props!.onRevision(otherFamily)
-      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
-        otherFamily,
-        expect.objectContaining({
-          workerId: 'w-1',
-          workspaceId: s.workspaceId,
-          tileId,
-          targetTabId: 'art-1',
-        }),
-      )
+      createEffect(() => {
+        void props.agentLifecycle?.onApproveAutoReviewDenial
+        approveRuns++
+      })
     })
+
+    expect(messageContextRuns).toBe(1)
+    expect(approveRuns).toBe(1)
+
+    // Patch the active agent's read position and a sibling tab's title.
+    s.metadata.patch('a1', { readSeq: 42n, readAtMs: 1_700_000_000_000n })
+    s.metadata.patch('a2', { title: 'Agent 2 updated' })
+
+    expect(props.messageContext).toBe(initialResolver)
+    expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBe(initialApprove)
+    expect(messageContextRuns).toBe(1)
+    expect(approveRuns).toBe(1)
+
+    // Dropping out of ACTIVE clears approval and returning restores the same callback.
+    s.metadata.patch('a1', { agentStatus: AgentStatus.INACTIVE })
+    expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBeUndefined()
+    expect(approveRuns).toBe(2)
+
+    s.metadata.patch('a1', { agentStatus: AgentStatus.ACTIVE })
+    expect(props.agentLifecycle?.onApproveAutoReviewDenial).toBe(initialApprove)
+    expect(approveRuns).toBe(3)
+    expect(messageContextRuns).toBe(1)
+  })
+
+  it('warns when ChatView onFocusBrowserTab targets a closed tab and reveals cross-workspace tabs', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    s.addAgent('a1', tileId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    const onRevealArtifactOrigin = vi.fn()
+    const handleTabSelect = vi.fn()
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, { handleTabSelect, onRevealArtifactOrigin })
+
+    chatViewState.props!.onFocusBrowserTab!('closed-tab')
+    expect(toastSpies.warn).toHaveBeenCalledWith(
+      'Browser tab is closed',
+      'The originating browser tab is no longer open.',
+    )
+
+    chatViewState.props!.onFocusBrowserTab!('b1')
+    expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
+  })
+
+  it('pairs onSavePickCrop artifact open with the chat pane workspace rather than a cross-workspace Browser tab', async () => {
+    const harness = installTestLayoutBridge()
+    seedWorkspace(harness, 'ws-other', 'other-root')
+    const s = createSetup(harness)
+    const tileId = s.layoutStore.focusedTileId()!
+    // Browser tab lives in another workspace (`ws-other`), while chat pane is in `s.workspaceId`.
+    s.addBrowser('b-other', 'other-root', 'worker-2')
+    s.metadata.patch('b-other', { workingDir: '/other-repo', browserUrl: 'http://localhost:5173/' })
+    s.addAgent('a1', tileId, 'Agent', 'worker-1')
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+
+    publishArtifact.mockResolvedValueOnce(create(ArtifactRevisionViewSchema, {
+      source: {
+        reference: { case: 'library', value: true },
+      },
+      revision: create(ArtifactRevisionSchema, {
+        ref: { artifactId: 'art-cross', revisionId: 'rev-1' },
+        title: 'Cross-workspace crop',
+        ordinal: 1n,
+      }),
+    }))
+    const onOpenArtifact = vi.fn()
+    chatViewState.suppressScrollApi = true
+    renderRenderer(s, tileId, { onOpenArtifact })
+
+    await chatViewState.props!.onSavePickCrop!('b-other', 'pick-cross')
+    const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
+    toastAction?.run()
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        workerId: 'worker-2',
+        workspaceId: s.workspaceId,
+        tileId,
+      }),
+    )
+  })
+
+  it('allows BrowserPane onShowAgent in a split-tile layout when the Browser tab is visible in a non-active tile', async () => {
+    const s = createSetup()
+    const initialTile = s.layoutStore.focusedTileId()!
+    const tileB = s.layoutStore.splitTile(initialTile, 'horizontal')!
+    const tileA = s.layoutStore.owner().findHeirTile(tileB)!
+    s.addBrowser('b1', tileA)
+    s.addAgent('a1', tileB)
+    // Tile A displays b1, Tile B displays a1, and workspace active tab is a1 (not b1).
+    s.selection.setActive(s.view.getBrowserTab('b1')!)
+    s.selection.setActive(s.view.getAgentTab('a1')!)
+
+    const handleTabSelect = vi.fn()
+    renderRenderer(s, tileA, {
+      handleTabSelect,
+      extraTileIds: [tileB],
+    })
+    await screen.findByTestId('browser-pane-stub')
+
+    browserPaneMounts.props!.onShowAgent('a1')
+    expect(handleTabSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
+  })
+
+  it('skips workerBrowserInfoStore.browserInfo for offline Workers and archived workspaces', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId, 'Agent', 'worker-off')
+    const workerOnline = createWorkerOnlineStore()
+    workerOnline.setOnline('worker-off', false)
+    const infoSpy = vi.spyOn(workerBrowserInfoStore, 'browserInfo').mockReturnValue(undefined)
+    try {
+      const first = renderRenderer(s, tileId, { workerOnline })
+      expect(infoSpy).not.toHaveBeenCalled()
+      first.unmount()
+
+      workerOnline.setOnline('worker-off', true)
+      renderRenderer(s, tileId, {
+        workerOnline,
+        isActiveWorkspaceMutatable: () => false,
+      })
+      expect(infoSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      infoSpy.mockRestore()
+    }
+  })
+
+  it('switches same-family artifact revisions in place without remounting ArtifactTabView and routes cross-family opens to onOpenArtifact', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-family', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'art-1' },
+      },
+    })
+    const rev2 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-family', revisionId: 'rev-2' },
+      source: {
+        reference: { case: 'tabId', value: 'art-1' },
+      },
+    })
+    const otherFamily = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'art-other', revisionId: 'rev-9' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-1',
+      tileId,
+      position: 'a',
+      workerId: 'w-1',
+    })
+    s.metadata.patch('art-1', { artifactAddress: rev1 })
+    s.selection.setActive(s.view.getArtifactTab('art-1')!)
+
+    const onOpenArtifact = vi.fn()
+    renderRenderer(s, tileId, { onOpenArtifact })
+
+    await screen.findByTestId('artifact-reader')
+    const mountsBefore = localLinkCaptures.artifactMounts
+
+    artifactViewState.props!.onRevision(rev2)
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+      rev2,
+      expect.objectContaining({
+        workerId: 'w-1',
+        workspaceId: s.workspaceId,
+        tileId,
+        targetTabId: 'art-1',
+      }),
+    )
+
+    // Revision metadata sets originAgentId/ordinal; switching revision clears stale ordinal/origin, and empty originAgentId clears metadata.
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v1', originAgentId: 'agent-a', ordinal: 1n })
+    expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('agent-a')
+    expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBe(1n)
+
+    // Updating the tab's revision in metadata keeps ArtifactTabView mounted and clears stale revision metadata.
+    s.metadata.patch('art-1', { artifactAddress: rev2 })
+    expect(localLinkCaptures.artifactMounts).toBe(mountsBefore)
+    expect(artifactViewState.props!.address.ref?.revisionId).toBe('rev-2')
+    expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBeUndefined()
+    expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBeUndefined()
+
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: 'agent-a', ordinal: 2n })
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: '', ordinal: 2n })
+    expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('')
+
+    // Promoting/opening a revision in a different artifact family also routes through onOpenArtifact with targetTabId.
+    onOpenArtifact.mockClear()
+    artifactViewState.props!.onRevision(otherFamily)
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+      otherFamily,
+      expect.objectContaining({
+        workerId: 'w-1',
+        workspaceId: s.workspaceId,
+        tileId,
+        targetTabId: 'art-1',
+      }),
+    )
   })
 })
 

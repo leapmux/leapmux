@@ -91,6 +91,7 @@ func layoutTabFromDB(t gendb.LayoutTab, nativeRootAgentID string) store.LayoutTa
 		FileViewMode:      t.FileViewMode,
 		FileDiffBase:      t.FileDiffBase,
 		ArtifactViewMode:  t.ArtifactViewMode,
+		AttentionMode:     t.AttentionMode,
 	}
 }
 
@@ -612,6 +613,7 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		FileViewMode:     p.FileViewMode,
 		FileDiffBase:     p.FileDiffBase,
 		ArtifactViewMode: p.ArtifactViewMode,
+		AttentionMode:    store.NormalizeTabAttentionMode(p.AttentionMode),
 	}))
 }
 
@@ -653,10 +655,12 @@ func (s *layoutStore) UpdateTabParent(ctx context.Context, p store.UpdateTabPare
 		return store.ErrInvalidArgument
 	}
 	return mapErr(s.conn.q.UpdateLayoutTabParent(ctx, gendb.UpdateLayoutTabParentParams{
-		ParentTabID: p.ParentTabID,
-		UpdatedRev:  int64(p.UpdatedRev),
-		UserID:      owner,
-		TabID:       p.TabID,
+		ParentTabID:   p.ParentTabID,
+		UpdatedRev:    int64(p.UpdatedRev),
+		DelegatedMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+		NormalMode:    leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		UserID:        owner,
+		TabID:         p.TabID,
 	}))
 }
 
@@ -669,9 +673,11 @@ func (s *layoutStore) DetachTabsByParentIDs(ctx context.Context, p store.DetachT
 		return 0, nil
 	}
 	return rowsAffected(s.conn.q.DetachLayoutTabsByParentIDs(ctx, gendb.DetachLayoutTabsByParentIDsParams{
-		UpdatedRev:   int64(p.UpdatedRev),
-		UserID:       owner,
-		ParentTabIds: p.ParentTabIDs,
+		UpdatedRev:    int64(p.UpdatedRev),
+		DelegatedMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+		NormalMode:    leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		UserID:        owner,
+		ParentTabIds:  p.ParentTabIDs,
 	}))
 }
 
@@ -688,6 +694,19 @@ func (s *layoutStore) UpdateTabPresentation(ctx context.Context, p store.UpdateT
 		UpdatedRev:       int64(p.UpdatedRev),
 		UserID:           owner,
 		TabID:            p.TabID,
+	}))
+}
+
+func (s *layoutStore) UpdateTabAttentionMode(ctx context.Context, p store.UpdateTabAttentionModeParams) error {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || p.TabID == "" || p.UpdatedRev > math.MaxInt64 {
+		return store.ErrInvalidArgument
+	}
+	return mapErr(s.conn.q.UpdateLayoutTabAttentionMode(ctx, gendb.UpdateLayoutTabAttentionModeParams{
+		AttentionMode: p.AttentionMode,
+		UpdatedRev:    int64(p.UpdatedRev),
+		UserID:        owner,
+		TabID:         p.TabID,
 	}))
 }
 

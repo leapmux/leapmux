@@ -298,7 +298,7 @@ WHERE t.user_id = sqlc.arg(user_id)
 INSERT INTO layout_tabs (
     user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position,
     parent_tab_id, parent_rev, updated_rev,
-    display_mode, file_view_mode, file_diff_base, artifact_view_mode
+    display_mode, file_view_mode, file_diff_base, artifact_view_mode, attention_mode
 ) VALUES (
     sqlc.arg(user_id),
     sqlc.arg(tab_id),
@@ -313,7 +313,8 @@ INSERT INTO layout_tabs (
     sqlc.arg(display_mode),
     sqlc.arg(file_view_mode),
     sqlc.arg(file_diff_base),
-    sqlc.arg(artifact_view_mode)
+    sqlc.arg(artifact_view_mode),
+    sqlc.arg(attention_mode)
 )
 ON CONFLICT (user_id, tab_id) DO UPDATE SET
     workspace_id       = EXCLUDED.workspace_id,
@@ -327,7 +328,8 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
     display_mode       = EXCLUDED.display_mode,
     file_view_mode     = EXCLUDED.file_view_mode,
     file_diff_base     = EXCLUDED.file_diff_base,
-    artifact_view_mode = EXCLUDED.artifact_view_mode;
+    artifact_view_mode = EXCLUDED.artifact_view_mode,
+    attention_mode     = EXCLUDED.attention_mode;
 
 -- name: RepointLayoutTabTile :exec
 UPDATE layout_tabs
@@ -348,19 +350,34 @@ WHERE user_id = sqlc.arg(user_id)
 
 -- name: UpdateLayoutTabParent :exec
 UPDATE layout_tabs
-SET parent_tab_id = sqlc.arg(parent_tab_id),
-    parent_rev    = parent_rev + 1,
-    updated_rev   = sqlc.arg(updated_rev)
+SET parent_tab_id  = sqlc.arg(parent_tab_id),
+    parent_rev     = parent_rev + 1,
+    updated_rev    = sqlc.arg(updated_rev),
+    attention_mode = CASE
+        WHEN sqlc.arg(parent_tab_id)::text = '' AND attention_mode = sqlc.arg(delegated_mode) THEN sqlc.arg(normal_mode)
+        ELSE attention_mode
+    END
 WHERE user_id = sqlc.arg(user_id)
   AND tab_id = sqlc.arg(tab_id);
 
 -- name: DetachLayoutTabsByParentIDs :execresult
 UPDATE layout_tabs
-SET parent_tab_id = '',
-    parent_rev    = parent_rev + 1,
-    updated_rev   = sqlc.arg(updated_rev)
+SET parent_tab_id  = '',
+    parent_rev     = parent_rev + 1,
+    updated_rev    = sqlc.arg(updated_rev),
+    attention_mode = CASE
+        WHEN attention_mode = sqlc.arg(delegated_mode) THEN sqlc.arg(normal_mode)
+        ELSE attention_mode
+    END
 WHERE user_id = sqlc.arg(user_id)
   AND parent_tab_id = ANY(sqlc.arg(parent_tab_ids)::TEXT[]);
+
+-- name: UpdateLayoutTabAttentionMode :exec
+UPDATE layout_tabs
+SET attention_mode = sqlc.arg(attention_mode),
+    updated_rev    = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id = sqlc.arg(tab_id);
 
 -- name: UpdateLayoutTabPresentation :exec
 UPDATE layout_tabs

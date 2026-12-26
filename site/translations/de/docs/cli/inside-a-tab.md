@@ -3,7 +3,7 @@ title: "Befehle in einem Tab"
 description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Ohne `--child` hat ein neuer Tab keinen übergeordneten Tab. Das gilt auch für einen Tab, den ein Agent öffnet.
 - `--parent <tab>` wählt einen anderen übergeordneten Tab aus. Die Option funktioniert auch in einer Shell außerhalb von LeapMux. Nur ein Agent oder ein Terminal kann ein übergeordneter Tab sein.
-- `leapmux tab set-parent <tab> <parent>` verschiebt einen geöffneten Tab unter einen anderen, und `leapmux tab set-parent <tab> --top-level` löst ihn wieder heraus. Beide Tabs müssen im selben Workspace sein.
+- Ein Tab, den Sie mit `--child` oder `--parent` öffnen, startet mit `--attention delegated`. Seine Meldungen erscheinen dann nicht in den Benachrichtigungen des Benutzers, solange der übergeordnete Tab diesen Tab überwacht. Übergeben Sie `--attention normal`, um den Benutzer direkt zu benachrichtigen, oder `--attention muted`, um alle Benachrichtigungen dieses Tabs stummzuschalten.
+- `leapmux tab set-parent <tab> <parent>` verschiebt einen geöffneten Tab unter einen anderen, und `leapmux tab set-parent <tab> --top-level` löst ihn wieder heraus und setzt einen delegierten Tab zurück auf `normal`. Beide Tabs müssen im selben Workspace sein.
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` ändert den Benachrichtigungsmodus eines geöffneten Tabs.
 
 Ein untergeordneter Tab kann einen anderen Ordner, einen anderen Worktree oder einen anderen Rechner verwenden.
 

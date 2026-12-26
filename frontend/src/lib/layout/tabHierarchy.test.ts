@@ -2,6 +2,7 @@ import type { LayoutState } from './state'
 import { describe, expect, it } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { emptyLayoutState } from './state'
 import {
   buildCloseTabsCommand,
@@ -56,6 +57,7 @@ function hierarchyState(): LayoutState {
         parentTabId: '',
         parentRev: 3n,
         nativeRootAgentId: '',
+        attentionMode: TabAttentionMode.NORMAL,
       },
       'child-file': {
         tabType: TabType.FILE,
@@ -67,6 +69,7 @@ function hierarchyState(): LayoutState {
         parentTabId: 'agent-root',
         parentRev: 7n,
         nativeRootAgentId: '',
+        attentionMode: TabAttentionMode.NORMAL,
       },
       'native-sub': {
         tabType: TabType.AGENT,
@@ -78,6 +81,7 @@ function hierarchyState(): LayoutState {
         parentTabId: '',
         parentRev: 1n,
         nativeRootAgentId: 'agent-root',
+        attentionMode: TabAttentionMode.NORMAL,
       },
       'other-ws-agent': {
         tabType: TabType.AGENT,
@@ -89,6 +93,7 @@ function hierarchyState(): LayoutState {
         parentTabId: '',
         parentRev: 1n,
         nativeRootAgentId: '',
+        attentionMode: TabAttentionMode.NORMAL,
       },
     },
   }
@@ -126,11 +131,65 @@ describe('tabHierarchy', () => {
     expect(canSetTabParent(state, 'native-sub', 'agent-root')).toBe(false)
   })
 
-  it('notifies only on placed ordinary root agent tabs', () => {
+  it('controls completion sound by unified attentionMode policy (NORMAL children notify, DELEGATED/MUTED/native stay silent)', () => {
     const state = hierarchyState()
     expect(canNotifyOnTabCompletion(state, 'agent-root')).toBe(true)
-    expect(canNotifyOnTabCompletion(state, 'child-file')).toBe(false)
+    expect(canNotifyOnTabCompletion(state, 'child-file')).toBe(true)
     expect(canNotifyOnTabCompletion(state, 'native-sub')).toBe(false)
     expect(canNotifyOnTabCompletion(null, 'agent-root')).toBe(false)
+
+    const withModes: LayoutState = {
+      ...state,
+      tabs: {
+        ...state.tabs,
+        'agent-root': {
+          ...state.tabs['agent-root']!,
+          attentionMode: TabAttentionMode.MUTED,
+        },
+        'child-file': {
+          ...state.tabs['child-file']!,
+          attentionMode: TabAttentionMode.DELEGATED,
+        },
+      },
+    }
+    expect(canNotifyOnTabCompletion(withModes, 'agent-root')).toBe(false)
+    expect(canNotifyOnTabCompletion(withModes, 'child-file')).toBe(false)
+  })
+
+  it('silences optimistic mutes immediately while holding unconfirmed promotions until Hub confirms', () => {
+    const confirmedNormal = hierarchyState()
+    const speculativeSuppressed: LayoutState = {
+      ...confirmedNormal,
+      tabs: {
+        ...confirmedNormal.tabs,
+        'agent-root': {
+          ...confirmedNormal.tabs['agent-root']!,
+          attentionMode: TabAttentionMode.MUTED,
+        },
+        'child-file': {
+          ...confirmedNormal.tabs['child-file']!,
+          attentionMode: TabAttentionMode.DELEGATED,
+        },
+      },
+    }
+
+    // Speculative NORMAL -> MUTED|DELEGATED takes effect at 0ms.
+    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'agent-root', confirmedNormal)).toBe(false)
+    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'child-file', confirmedNormal)).toBe(false)
+
+    // Unconfirmed MUTED|DELEGATED -> NORMAL stays silent until confirmedState reflects NORMAL.
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', speculativeSuppressed)).toBe(false)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', speculativeSuppressed)).toBe(false)
+
+    // Once Hub confirms NORMAL, turn-end sound is allowed.
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', confirmedNormal)).toBe(true)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', confirmedNormal)).toBe(true)
+
+    // A brand-new speculative NORMAL tab not yet in confirmedState is allowed.
+    const confirmedWithoutRoot: LayoutState = {
+      ...confirmedNormal,
+      tabs: { 'child-file': confirmedNormal.tabs['child-file']! },
+    }
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', confirmedWithoutRoot)).toBe(true)
   })
 })

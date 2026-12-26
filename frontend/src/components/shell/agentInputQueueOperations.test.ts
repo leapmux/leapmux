@@ -104,6 +104,7 @@ interface SetupOptions {
   focusedAgentId?: string | null
   /** The queued input dispatch that every agent states. */
   dispatch?: QueuedInputDispatch
+  onDirectInput?: (tab: AgentTab) => void
 }
 
 function setup(options: SetupOptions = {}) {
@@ -119,6 +120,7 @@ function setup(options: SetupOptions = {}) {
       ? 'agent-1'
       : options.focusedAgentId),
     forceScrollToBottom,
+    onDirectInput: options.onDirectInput,
   }
   const ops = createAgentInputQueueOperations(deps)
   return {
@@ -945,5 +947,66 @@ describe('createAgentInputQueueOperations retryPendingMessage', () => {
     const { ops } = setup({ focusedAgentId: null })
     expect(await ops.retryPendingMessage('later', [], at)).toBe(false)
     expect(enqueueAgentInput).not.toHaveBeenCalled()
+  })
+})
+
+describe('createAgentInputQueueOperations onDirectInput hook', () => {
+  it('invokes onDirectInput for sendMessage, retry/steer/preempt queue items, and advanceInputQueue with exact target AgentTab', async () => {
+    const onDirectInput = vi.fn()
+    const { ops } = setup({
+      workerByAgent: { 'agent-1': 'worker-1', 'agent-2': 'worker-2' },
+      focusedAgentId: 'agent-1',
+      onDirectInput,
+    })
+    enqueueAgentInput.mockResolvedValue({ snapshot: undefined })
+    retryQueuedAgentInput.mockResolvedValue({ snapshot: undefined })
+    steerQueuedAgentInput.mockResolvedValue({ snapshot: undefined })
+    preemptQueuedAgentInput.mockResolvedValue({ snapshot: undefined })
+    advanceAgentInputQueue.mockResolvedValue({ snapshot: undefined })
+    deleteQueuedAgentInput.mockResolvedValue({ snapshot: undefined })
+    setAgentInputQueuePaused.mockResolvedValue({ snapshot: undefined })
+    moveQueuedAgentInput.mockResolvedValue({ snapshot: undefined })
+
+    await ops.sendMessage('hello')
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
+    expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('agent-1')
+
+    // Queue commands target the explicit agentId even when agent-1 has focus.
+    await ops.retryQueueItem('agent-2', queuedItem('q1'), false)
+    expect(onDirectInput).toHaveBeenCalledTimes(2)
+    expect(onDirectInput.mock.calls[1]?.[0]?.id).toBe('agent-2')
+
+    await ops.steerQueueItem('agent-2', queuedItem('q2'))
+    expect(onDirectInput).toHaveBeenCalledTimes(3)
+    expect(onDirectInput.mock.calls[2]?.[0]?.id).toBe('agent-2')
+
+    await ops.preemptQueueItem('agent-2', queuedItem('q3'))
+    expect(onDirectInput).toHaveBeenCalledTimes(4)
+    expect(onDirectInput.mock.calls[3]?.[0]?.id).toBe('agent-2')
+
+    await ops.advanceInputQueue('agent-2')
+    expect(onDirectInput).toHaveBeenCalledTimes(5)
+    expect(onDirectInput.mock.calls[4]?.[0]?.id).toBe('agent-2')
+
+    // Unknown agent without a workerId returns early without firing onDirectInput.
+    expect(await ops.advanceInputQueue('missing-agent')).toBeUndefined()
+    expect(onDirectInput).toHaveBeenCalledTimes(5)
+
+    // retryPendingMessage with no pending attempt returns false without firing onDirectInput.
+    expect(await ops.retryPendingMessage('never-sent')).toBe(false)
+    expect(onDirectInput).toHaveBeenCalledTimes(5)
+
+    // Non-promoting queue management edits do not fire onDirectInput.
+    await ops.deleteQueueItem('agent-2', queuedItem('q4'))
+    await ops.setQueuePaused('agent-2', true)
+    await ops.moveQueueItem('agent-2', queuedItem('q5'), 'q6')
+    expect(onDirectInput).toHaveBeenCalledTimes(5)
+  })
+
+  it('does not invoke onDirectInput when sendMessage runs with no focused agent', async () => {
+    const onDirectInput = vi.fn()
+    const { ops } = setup({ focusedAgentId: null, onDirectInput })
+    await ops.sendMessage('hello')
+    expect(onDirectInput).not.toHaveBeenCalled()
   })
 })

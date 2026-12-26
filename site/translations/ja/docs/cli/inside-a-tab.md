@@ -3,7 +3,7 @@ title: "タブの中で使うコマンド"
 description: "LeapMuxのタブがエージェントやスクリプトに提供するもの（leapmuxコマンド、サインイン情報、一時ファイル用のフォルダー）と、タブではできないことを説明します。"
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: fccc485ab093df024837e8658ec96fd4e239ada2
 ---
 
 LeapMuxのタブの中で動作するエージェントやスクリプトは、セットアップなしで`leapmux`コマンドを使えます。このページでは、タブがコマンドに提供するもの、タブが拒否する操作、スクリプトから作業の状況をユーザーに知らせる方法を説明します。
@@ -83,7 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - `--child`がない場合、新しいタブに親タブはありません。エージェントが開いたタブでも同じです。
 - `--parent <tab>`は、別の親タブを選択します。このフラグは、LeapMuxの外のシェルでも使えます。親タブにできるのは、エージェントまたはターミナルのタブだけです。
-- `leapmux tab set-parent <tab> <parent>`は、開いているタブを別のタブの下に移動します。`leapmux tab set-parent <tab> --top-level`は、そのタブを親タブの下から出します。両方のタブは、同じワークスペースにある必要があります。
+- `--child`または`--parent`を付けて開いたタブは、初期状態で`--attention delegated`になり、親タブが監視している間は、そのタブのアラートがユーザーに通知されません。ユーザーに直接通知するには`--attention normal`を、そのタブからの通知をすべて抑制するには`--attention muted`を指定してください。
+- `leapmux tab set-parent <tab> <parent>`は、開いているタブを別のタブの下に移動します。`leapmux tab set-parent <tab> --top-level`は、そのタブを親タブの下から出し、親タブに委任中のタブであれば`normal`に戻します。両方のタブは、同じワークスペースにある必要があります。
+- `leapmux tab set-attention <tab> <normal|delegated|muted>`は、開いているタブの通知モードを変更します。
 
 子タブでは、別のフォルダー、別のworktree、別のマシンも使えます。
 

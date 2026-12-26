@@ -142,11 +142,12 @@ func layoutTabToWorkspaceTabProto(row *store.LayoutTab) *leapmuxv1.WorkspaceTab 
 		return nil
 	}
 	return &leapmuxv1.WorkspaceTab{
-		Tab:         &leapmuxv1.TabIdent{TabType: row.TabType, TabId: row.TabID},
-		Position:    row.Position,
-		TileId:      row.TileID,
-		WorkerId:    row.WorkerID,
-		WorkspaceId: row.WorkspaceID,
-		ParentTabId: row.ParentTabID,
+		Tab:           &leapmuxv1.TabIdent{TabType: row.TabType, TabId: row.TabID},
+		Position:      row.Position,
+		TileId:        row.TileID,
+		WorkerId:      row.WorkerID,
+		WorkspaceId:   row.WorkspaceID,
+		ParentTabId:   row.ParentTabID,
+		AttentionMode: row.AttentionMode,
 	}
 }

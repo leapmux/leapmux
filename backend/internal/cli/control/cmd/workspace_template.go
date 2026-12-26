@@ -973,13 +973,14 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							return perr
 						}
 						opened[item.index] = openedTab{
-							ID:          res.Agent.GetId(),
-							Type:        "agent",
-							Title:       res.Agent.GetTitle(),
-							WorkspaceID: wsID,
-							WorkerID:    workerID,
-							TileID:      res.TileID,
-							Position:    res.Position,
+							ID:            res.Agent.GetId(),
+							Type:          "agent",
+							Title:         res.Agent.GetTitle(),
+							WorkspaceID:   wsID,
+							WorkerID:      workerID,
+							TileID:        res.TileID,
+							Position:      res.Position,
+							AttentionMode: formatTabAttentionMode(res.AttentionMode),
 						}
 						openedCount.Add(1)
 					case "terminal":
@@ -999,17 +1000,18 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							return terr
 						}
 						opened[item.index] = openedTab{
-							ID:          res.TerminalID,
-							Type:        "terminal",
-							Title:       res.Title,
-							WorkspaceID: wsID,
-							WorkerID:    workerID,
-							TileID:      res.TileID,
-							Position:    res.Position,
+							ID:            res.TerminalID,
+							Type:          "terminal",
+							Title:         res.Title,
+							WorkspaceID:   wsID,
+							WorkerID:      workerID,
+							TileID:        res.TileID,
+							Position:      res.Position,
+							AttentionMode: formatTabAttentionMode(res.AttentionMode),
 						}
 						openedCount.Add(1)
 					case "file":
-						creation, cerr := resolveTabCreation(gctx, s.c, id.Generate(), wsID, tileID, "", positionSpec{kind: positionLast})
+						creation, cerr := resolveTabCreation(gctx, s.c, id.Generate(), wsID, tileID, "", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, positionSpec{kind: positionLast})
 						if cerr != nil {
 							failedIdx = item.index
 							return cerr
@@ -1027,13 +1029,14 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 						}
 						pub := regResp.GetPublication()
 						opened[item.index] = openedTab{
-							ID:          creation.GetTabId(),
-							Type:        "file",
-							WorkspaceID: wsID,
-							WorkerID:    workerID,
-							TileID:      pub.GetTileId(),
-							Position:    pub.GetPosition(),
-							Path:        tab.Path,
+							ID:            creation.GetTabId(),
+							Type:          "file",
+							WorkspaceID:   wsID,
+							WorkerID:      workerID,
+							TileID:        pub.GetTileId(),
+							Position:      pub.GetPosition(),
+							Path:          tab.Path,
+							AttentionMode: formatTabAttentionMode(pub.GetAttentionMode()),
 						}
 						openedCount.Add(1)
 					}

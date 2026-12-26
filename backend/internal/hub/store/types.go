@@ -21,6 +21,14 @@ func NormalizeUsername(s string) string { return strings.ToLower(s) }
 // NormalizeEmail returns a lowercased email for case-insensitive storage.
 func NormalizeEmail(s string) string { return strings.ToLower(s) }
 
+// NormalizeTabAttentionMode coerces TAB_ATTENTION_MODE_UNSPECIFIED to NORMAL.
+func NormalizeTabAttentionMode(m leapmuxv1.TabAttentionMode) leapmuxv1.TabAttentionMode {
+	if m == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		return leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
+	return m
+}
+
 // FoldSearchText returns the case-folded form of a searchable field used for the
 // admin user search. Folding in Go (Unicode-aware strings.ToLower) and querying a
 // pre-folded stored column with a plain LIKE makes the search match case-
@@ -388,6 +396,7 @@ type LayoutTab struct {
 	FileViewMode      *leapmuxv1.TabFileViewMode
 	FileDiffBase      *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode  *leapmuxv1.TabArtifactViewMode
+	AttentionMode     leapmuxv1.TabAttentionMode
 }
 
 // OwnedTab pairs a LayoutTab with its workspace's derived archive state for
@@ -1150,6 +1159,7 @@ type UpsertLayoutTabParams struct {
 	FileViewMode     *leapmuxv1.TabFileViewMode
 	FileDiffBase     *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
+	AttentionMode    leapmuxv1.TabAttentionMode
 }
 
 type RepointTabTileParams struct {
@@ -1190,6 +1200,13 @@ type UpdateTabPresentationParams struct {
 	FileDiffBase     *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
 	UpdatedRev       uint64
+}
+
+type UpdateTabAttentionModeParams struct {
+	UserID        userid.UserID
+	TabID         string
+	AttentionMode leapmuxv1.TabAttentionMode
+	UpdatedRev    uint64
 }
 
 type ListLayoutTabsByIDPrefixParams struct {

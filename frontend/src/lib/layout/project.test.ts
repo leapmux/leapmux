@@ -3,7 +3,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { createLayoutProjectionMemo, ProjectionCache, projectLayout } from './project'
 import { emptyLayoutState } from './state'
 
@@ -54,6 +54,7 @@ function twoWorkspaceState(): LayoutState {
         parentTabId: '',
         parentRev: 2n,
         nativeRootAgentId: '',
+        attentionMode: TabAttentionMode.MUTED,
         artifactViewMode: TabArtifactViewMode.SOURCE,
       },
       'tab-A': {
@@ -66,6 +67,7 @@ function twoWorkspaceState(): LayoutState {
         parentTabId: '',
         parentRev: 1n,
         nativeRootAgentId: '',
+        attentionMode: TabAttentionMode.NORMAL,
         displayMode: TabDisplayMode.RENDER,
         fileViewMode: TabFileViewMode.WORKING,
         fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
@@ -80,7 +82,9 @@ describe('projectLayout and createLayoutProjectionMemo', () => {
     // Bytewise ASCII ordering places uppercase 'A' (65) before lowercase 'b' (98)
     expect(proj.renderedTabs.map(t => t.tabId)).toEqual(['tab-A', 'tab-b'])
     expect(proj.renderedTabs[0]?.fileDiffBase).toBe(TabFileDiffBase.HEAD_VS_STAGED)
+    expect(proj.renderedTabs[0]?.attentionMode).toBe(TabAttentionMode.NORMAL)
     expect(proj.renderedTabs[1]?.artifactViewMode).toBe(TabArtifactViewMode.SOURCE)
+    expect(proj.renderedTabs[1]?.attentionMode).toBe(TabAttentionMode.MUTED)
     expect(proj.placedTiles.has('root-1')).toBe(true)
     expect(proj.placedTiles.has('root-2')).toBe(true)
   })

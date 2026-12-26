@@ -1,5 +1,6 @@
 import type { AgentActivityState, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -136,6 +137,8 @@ export interface BaseTab {
   workerId?: string | undefined
   parentTabId?: string | undefined
   nativeRootAgentId?: string | undefined
+  /** Per-tab notification policy (`NORMAL`, `DELEGATED`, `MUTED`). */
+  attentionMode?: TabAttentionMode | undefined
   /**
    * Local-only monotonic activation counter. Higher = more recently
    * activated. Stamped by `tabSelection.setActive`, which is the only
@@ -429,6 +432,7 @@ export interface TabItemOps {
   onRename?: (tab: Tab, title: string) => void
   onChooseParent?: (tab: Tab) => void
   onDetach?: (tab: Tab) => void
+  onSetAttentionMode?: (tab: Tab, mode: TabAttentionMode) => void
   onNewWithSameSettings?: (tab: AgentTab | TerminalTab) => void
   onOpenChild?: (tab: Tab) => void
   onFork?: (tab: Tab) => void

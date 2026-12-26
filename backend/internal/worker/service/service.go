@@ -998,7 +998,7 @@ func New(cfg Config) *Service {
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT:
 				svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, nil)
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED,
-				// The control request itself records the attention (SetControlRequestedFunc), because a
+				// The control request itself records the attention (reconcileInputTabAttention via onControlsChanged), because a
 				// second request or a non-blocking question settles nothing.
 				leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_INPUT_REQUIRED:
 			}
@@ -1006,12 +1006,12 @@ func New(cfg Config) *Service {
 		svc.publishAgentState(bgCtx(), agentID, "", 0)
 	})
 	cfg.WakeLock.SetWorkCheck(svc.anyAgentWorks)
-	svc.Output.SetControlRequestedFunc(func(agentID string) {
-		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
-	})
 	svc.Output.SetPrivateEventCallbacks(
 		func(agentID string) { svc.publishAgentState(bgCtx(), agentID, "", 0) },
-		func(agentID string) { svc.publishAgentControls(bgCtx(), agentID) },
+		func(agentID string, requested bool) {
+			svc.publishAgentControls(bgCtx(), agentID)
+			svc.reconcileInputTabAttention(bgCtx(), agentID, requested)
+		},
 		func(agentID string) {
 			if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
 				svc.PrivateEvents.PublishAgentTurnEnd(owner, agentID)

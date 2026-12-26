@@ -7,6 +7,8 @@ import {
   LayoutCommandSchema,
   TabCloseGuardSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode, resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
 import { isPlacedTile, ownershipHolds, registeredRoots, resolveTileWorkspace } from './project'
 import { canParentTab, isOrdinaryTab } from './reducer'
 
@@ -14,11 +16,29 @@ export function ordinaryTabRecord(tab: LayoutTab | undefined): tab is LayoutTab 
   return isOrdinaryTab(tab)
 }
 
-export function canNotifyOnTabCompletion(state: LayoutState | null | undefined, agentId: string): boolean {
+export function canNotifyOnTabCompletion(
+  state: LayoutState | null | undefined,
+  agentId: string,
+  confirmedState?: LayoutState | null,
+): boolean {
   if (!state)
     return false
   const tab = state.tabs[agentId]
-  return ordinaryTabRecord(tab) && tab.parentTabId === '' && isPlacedTile(state, tab.tileId)
+  if (!ordinaryTabRecord(tab) || !isPlacedTile(state, tab.tileId))
+    return false
+  let attentionMode = effectiveTabAttentionMode(tab)
+  if (attentionMode === TabAttentionMode.NORMAL && confirmedState) {
+    const confirmedTab = confirmedState.tabs[agentId]
+    if (confirmedTab) {
+      const confirmedMode = effectiveTabAttentionMode(confirmedTab)
+      if (confirmedMode === TabAttentionMode.DELEGATED || confirmedMode === TabAttentionMode.MUTED)
+        attentionMode = confirmedMode
+    }
+  }
+  return resolveTabAttentionPolicy({
+    nativeRootAgentId: tab.nativeRootAgentId,
+    attentionMode,
+  }).allowTurnEndSound
 }
 
 export function tabWorkspaceClaims(state: LayoutState): (tileId: string) => string {

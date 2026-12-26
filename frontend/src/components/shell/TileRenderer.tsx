@@ -169,6 +169,8 @@ interface TileRendererOpts {
     agentOps: ReturnType<typeof useAgentOperations>
     termOps: ReturnType<typeof useTerminalOperations>
   }
+  /** Optional direct-input hook forwarded to `createAgentInputQueueOperations` for composer/queue auto-promotion. */
+  onDirectInput?: (tab: AgentTab) => void
   /** The identity that owns this browser tab's queue edit locks. It must survive a reload. */
   queueClientId: () => string
   /** Active-workspace state and tab-context accessors. */
@@ -2429,6 +2431,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     clientId: opts.queueClientId,
     focusedAgentId,
     forceScrollToBottom: () => forceScrollToBottomRef()?.(),
+    onDirectInput: opts.onDirectInput,
   })
   const requestInputRecovery = opts.tab.restart.requestLoginRecovery
 

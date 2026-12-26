@@ -2,12 +2,15 @@ import type { AgentActivityStore } from './agentActivity.store'
 import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
+import type { TabAttentionSurfacePolicy } from '~/lib/attentionPolicy'
 import type { LayoutState, LayoutTab, Projection, RenderedTab } from '~/lib/layout'
 import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { createMemo, mapArray } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
+import { allowsAttentionKind, effectiveTabAttentionMode, resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
 import { shallowEqual, shallowEqualArraysDeep } from '~/lib/shallowEqual'
 import { cmpStr } from '~/lib/sync/id'
 import { workerMetaSync } from '~/lib/workerMetaSync'
@@ -108,6 +111,17 @@ export interface CreateTabViewOpts {
    * store through every tab surface.
    */
   agentActivity?: Pick<AgentActivityStore, 'publishedStateIfKnown'>
+  /** Optional predicate reporting whether a `DELEGATED` tab is currently in Tier-1 fail-open. */
+  isDelegatedFailOpen?: (tabId: string) => boolean
+  /** Optional predicate reporting whether an agent tab currently has live pending control requests. */
+  hasLiveControlRequests?: (tabId: string) => boolean
+  /**
+   * Optional Hub-confirmed layout state. When provided, an optimistic
+   * `DELEGATED|MUTED -> NORMAL` transition keeps its confirmed suppression mode
+   * for badge/auto-ack evaluation until Hub confirmation lands and clears prior
+   * historical attention.
+   */
+  confirmedState?: () => LayoutState | null
 }
 
 /**
@@ -127,6 +141,19 @@ export interface DetachedTerminal {
  * equal one.
  */
 const NO_PLACEMENTS: readonly RenderedTab[] = []
+const EMPTY_PROMOTION_MAP: ReadonlyMap<string, TabAttentionMode> = new Map()
+
+function samePromotionMap(a: ReadonlyMap<string, TabAttentionMode>, b: ReadonlyMap<string, TabAttentionMode>): boolean {
+  if (a === b)
+    return true
+  if (a.size !== b.size)
+    return false
+  for (const [key, value] of a) {
+    if (b.get(key) !== value)
+      return false
+  }
+  return true
+}
 
 /**
  * Do two `placedTabs` results describe the same tabs in the same places?
@@ -293,11 +320,13 @@ export function createTabView(opts: CreateTabViewOpts) {
         : rec.parentTabId
       const parentRev = rec.parentRev
       const nativeRootAgentId = rec.nativeRootAgentId || undefined
+      const attentionMode = rec.attentionMode
       const row = workerId === previous.workerId && position === previous.position
         && displayMode === previous.displayMode && fileViewMode === previous.fileViewMode
         && fileDiffBase === previous.fileDiffBase && artifactViewMode === previous.artifactViewMode
         && parentTabId === previous.parentTabId && parentRev === previous.parentRev
         && nativeRootAgentId === previous.nativeRootAgentId
+        && attentionMode === previous.attentionMode
         ? previous
         : {
             ...previous,
@@ -310,6 +339,7 @@ export function createTabView(opts: CreateTabViewOpts) {
             parentTabId,
             parentRev,
             nativeRootAgentId,
+            attentionMode,
           }
       lastResolved.set(rec.tabId, row)
       held.push(row)
@@ -377,6 +407,55 @@ export function createTabView(opts: CreateTabViewOpts) {
 
   /** Assemble one `Tab` from its projected placement plus its metadata. */
   const metaSync = opts.metaSync ?? workerMetaSync
+  const unconfirmedPromotions = createMemo<ReadonlyMap<string, TabAttentionMode>>(() => {
+    const confirmed = opts.confirmedState?.()
+    const speculative = opts.state()
+    if (!confirmed || !speculative || confirmed === speculative)
+      return EMPTY_PROMOTION_MAP
+    let map: Map<string, TabAttentionMode> | undefined
+    for (const [tabId, specTab] of Object.entries(speculative.tabs)) {
+      if (effectiveTabAttentionMode(specTab) !== TabAttentionMode.NORMAL)
+        continue
+      const confTab = confirmed.tabs[tabId]
+      if (!confTab)
+        continue
+      const confMode = effectiveTabAttentionMode(confTab)
+      if (confMode === TabAttentionMode.DELEGATED || confMode === TabAttentionMode.MUTED) {
+        map ??= new Map()
+        map.set(tabId, confMode)
+      }
+    }
+    return map ?? EMPTY_PROMOTION_MAP
+  }, EMPTY_PROMOTION_MAP, { equals: samePromotionMap })
+
+  function evaluateAttentionPolicy(
+    tabId: string,
+    tabType: TabType,
+    nativeRootAgentId: string | undefined,
+    parentAgentId: string | undefined,
+    attentionMode: TabAttentionMode | undefined,
+  ): TabAttentionSurfacePolicy {
+    const mode = effectiveTabAttentionMode({ attentionMode })
+    const policyMode = mode === TabAttentionMode.NORMAL
+      ? (unconfirmedPromotions().get(tabId) ?? mode)
+      : mode
+    const isNativeSubagent = Boolean(nativeRootAgentId || parentAgentId)
+    const isDelegatedAgent = !isNativeSubagent
+      && policyMode === TabAttentionMode.DELEGATED
+      && tabType === TabType.AGENT
+    const hasLiveControlRequest = isDelegatedAgent
+      && Boolean(opts.hasLiveControlRequests?.(tabId))
+    const parentFailOpen = hasLiveControlRequest
+      && Boolean(opts.isDelegatedFailOpen?.(tabId))
+    return resolveTabAttentionPolicy({
+      nativeRootAgentId,
+      parentAgentId,
+      attentionMode: policyMode,
+      hasLiveControlRequest,
+      parentFailOpen,
+    })
+  }
+
   function assemble(r: RenderedTab): Tab {
     const m = opts.metadata.get(r.tabId) ?? {}
     const pendingTitle = r.workerId
@@ -387,10 +466,16 @@ export function createTabView(opts: CreateTabViewOpts) {
             : undefined)
       : undefined
     const rawAttention = m.attentionEvent ?? undefined
-    const isChildOrNative = Boolean(r.parentTabId) || Boolean(r.nativeRootAgentId)
-    const attentionEvent = isChildOrNative && (rawAttention?.kind === 'completed' || rawAttention?.kind === 'activity')
-      ? undefined
-      : rawAttention
+    const policy = evaluateAttentionPolicy(
+      r.tabId,
+      r.tabType,
+      r.nativeRootAgentId,
+      m.parentAgentId,
+      r.attentionMode,
+    )
+    const attentionEvent = rawAttention && allowsAttentionKind(policy, rawAttention.kind)
+      ? rawAttention
+      : undefined
     const attentionSeq = m.attentionSeq !== undefined && m.attentionSeq > 0n
       ? m.attentionSeq
       : undefined
@@ -407,10 +492,18 @@ export function createTabView(opts: CreateTabViewOpts) {
     const pendingAck = r.workerId
       ? (opts.pendingAckSeq?.(r.workerId, r.tabType, r.tabId) ?? 0)
       : 0
-    const hasSyncedAttention = attentionSeq !== undefined
+    const hasUnackedSyncedAttention = attentionSeq !== undefined
       && attentionKind !== undefined
       && Number(attentionSeq) > Math.max(Number(ackSeq ?? 0n), pendingAck)
-      && !(isChildOrNative && (attentionKind === ProtoTabAttentionKind.COMPLETED || attentionKind === ProtoTabAttentionKind.ACTIVITY))
+    // A non-blocking question can leave a live control request open after the
+    // turn completes (overwriting attentionKind from INPUT to COMPLETED), so
+    // active Tier-1 fail-open surfaces while unacked (or before attentionSeq
+    // arrives) and clears once the user views and acks attentionSeq.
+    const hasUnackedFailOpen = policy.isFailOpenActive
+      && (attentionSeq === undefined || hasUnackedSyncedAttention)
+    const hasNotification = hasUnackedFailOpen
+      || (hasUnackedSyncedAttention && allowsAttentionKind(policy, attentionKind))
+      || attentionEvent !== undefined
     const base = {
       id: r.tabId,
       workspaceId: r.workspaceId,
@@ -419,9 +512,10 @@ export function createTabView(opts: CreateTabViewOpts) {
       workerId: r.workerId || undefined,
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
+      attentionMode: r.attentionMode,
       title: pendingTitle ?? m.title,
       cachedTitle: opts.metadata.getCachedTitle(r.tabId),
-      hasNotification: hasSyncedAttention || attentionEvent !== undefined,
+      hasNotification,
       attentionEvent,
       attentionSeq,
       ackSeq,
@@ -680,6 +774,7 @@ export function createTabView(opts: CreateTabViewOpts) {
         tileId: '',
         position: '',
         parentRev: 0n,
+        attentionMode: TabAttentionMode.NORMAL,
       }),
       undefined,
       { equals: shallowEqual },
@@ -863,6 +958,18 @@ export function createTabView(opts: CreateTabViewOpts) {
       return [
         ...this.forWorkspace(workspaceId),
       ].sort((a, b) => (b.mru ?? 0) - (a.mru ?? 0))
+    },
+    /** Effective surface attention policy for `tab`, reusing this view's fail-open and control-request predicates. */
+    attentionPolicyFor(tab: Tab): TabAttentionSurfacePolicy {
+      return evaluateAttentionPolicy(
+        tab.id,
+        tab.type,
+        tab.nativeRootAgentId,
+        tab.type === TabType.AGENT
+          ? tab.parentAgentId
+          : undefined,
+        tab.attentionMode,
+      )
     },
   }
 }

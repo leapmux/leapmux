@@ -377,6 +377,28 @@ leapmux tab set-parent id:5df1 id:039f
 leapmux tab set-parent id:5df1 --top-level
 ```
 
+### `leapmux tab set-attention`
+
+Set how a tab notifies you (normal, delegated, or muted).
+
+_Mutates state._
+
+```text
+leapmux tab set-attention <tab> <mode> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<mode>` | Attention mode: normal, delegated (requires an ordinary child tab with a parent), or muted. |
+
+_Common: `<tab>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux tab set-attention id:5df1 muted
+leapmux tab set-attention id:5df1 normal
+leapmux tab set-attention id:5df1 delegated
+```
+
 ### `leapmux tab rename`
 
 Rename an agent or terminal tab.
@@ -479,6 +501,7 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
+| `--attention string` | notification policy for the new tab (default: delegated with `--child` or `--parent`, normal otherwise) (one of: normal, delegated, muted) |
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 

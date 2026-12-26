@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { GitMode } from '~/hooks/useGitModeState'
@@ -3841,4 +3842,77 @@ it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses dup
     workerInfoStore.removeName('w2')
     vi.useRealTimers()
   }
+})
+
+it('renders data-attention-mode and muted/delegated indicators reactively on tab tree leaves', () => {
+  const normalAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-normal',
+    workspaceId: 'ws-attn',
+    workerId: 'w1',
+    title: 'Root Agent',
+    workingDir: '/tmp/work',
+    parentTabId: '',
+    attentionMode: TabAttentionMode.NORMAL,
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const delegatedChild: Tab = {
+    type: TabType.AGENT,
+    id: 'a-delegated',
+    workspaceId: 'ws-attn',
+    workerId: 'w1',
+    title: 'Delegated Child',
+    workingDir: '/tmp/work',
+    parentTabId: 'a-normal',
+    attentionMode: TabAttentionMode.DELEGATED,
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const mutedAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-muted',
+    workspaceId: 'ws-attn',
+    workerId: 'w1',
+    title: 'Muted Agent',
+    workingDir: '/tmp/work',
+    parentTabId: '',
+    attentionMode: TabAttentionMode.MUTED,
+    agentProvider: AgentProvider.CODEX,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+
+  const [tabs, setTabs] = createSignal<Tab[]>([normalAgent, delegatedChild, mutedAgent])
+  renderTree(() => (
+    <WorkspaceTabTree
+      repoGitStore={repoGitStore}
+      tabs={tabs()}
+      activeTabKey={tabKey(delegatedChild)}
+      onTabClick={() => {}}
+      isLocalWorkerFn={() => false}
+      isWorkerStreamOnline={() => true}
+      workspaceId="ws-attn"
+    />
+  ))
+
+  const rowFor = (id: string) => screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === id)!
+
+  expect(rowFor('a-normal')).toHaveAttribute('data-attention-mode', 'normal')
+  expect(within(rowFor('a-normal')).queryByTestId('tab-attention-mode')).toBeNull()
+
+  expect(rowFor('a-delegated')).toHaveAttribute('data-attention-mode', 'delegated')
+  const delegatedIndicator = within(rowFor('a-delegated')).getByTestId('tab-attention-mode')
+  expect(delegatedIndicator).toHaveAttribute('data-attention-mode', 'delegated')
+  expect(delegatedIndicator).toHaveAttribute('aria-label', 'Notifications delegated to parent')
+  expect(delegatedIndicator.textContent).toBe('')
+
+  expect(rowFor('a-muted')).toHaveAttribute('data-attention-mode', 'muted')
+  const mutedIndicator = within(rowFor('a-muted')).getByTestId('tab-attention-mode')
+  expect(mutedIndicator).toHaveAttribute('data-attention-mode', 'muted')
+  expect(mutedIndicator).toHaveAttribute('aria-label', 'Notifications muted')
+
+  // Switching delegated child back to NORMAL removes the indicator in place.
+  setTabs([normalAgent, { ...delegatedChild, attentionMode: TabAttentionMode.NORMAL }, mutedAgent])
+  expect(rowFor('a-delegated')).toHaveAttribute('data-attention-mode', 'normal')
+  expect(within(rowFor('a-delegated')).queryByTestId('tab-attention-mode')).toBeNull()
 })

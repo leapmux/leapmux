@@ -31,6 +31,7 @@ func TestPresentationFieldsHoldNoText(t *testing.T) {
 	}{
 		{message: &leapmuxv1.TabPresentation{}},
 		{message: &leapmuxv1.SetTabPresentationCommand{}},
+		{message: &leapmuxv1.SetTabAttentionModeCommand{}},
 		{
 			message: &leapmuxv1.LayoutTabRecord{},
 			identifiers: []protoreflect.Name{

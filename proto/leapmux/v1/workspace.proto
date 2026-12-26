@@ -5,6 +5,7 @@ import "google/protobuf/timestamp.proto";
 import "leapmux/v1/access.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/storage.proto";
+import "leapmux/v1/tab_creation.proto";
 
 // WorkspaceService manages workspace metadata + read-only tab views.
 // Layout / tab mutations live on LayoutService (see layout.proto). The
@@ -258,6 +259,7 @@ message WorkspaceTab {
   string worker_id = 4;
   string workspace_id = 5;
   string parent_tab_id = 6;
+  TabAttentionMode attention_mode = 7;
 }
 
 message ListTabsRequest {

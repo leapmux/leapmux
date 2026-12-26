@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -1472,13 +1473,247 @@ func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
 	attached := runControl(t, "tab", "set-parent", "id:"+child, "id:"+parent).Data(t)
 	assert.Equal(t, child, attached["id"])
 	assert.Equal(t, parent, attached["parent_tab_id"])
+	assert.Equal(t, "normal", attached["attention_mode"])
 	detached := runControl(t, "tab", "set-parent", "id:"+child, "--top-level").Data(t)
 	assert.Equal(t, child, detached["id"])
 	assert.Equal(t, "", detached["parent_tab_id"])
+	assert.Equal(t, "normal", detached["attention_mode"])
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, []string{parent, ""}, parents)
 	assert.Equal(t, "left", b.tabRecord(child).GetTileId())
+}
+
+func TestTabSetParentDetachResetsDelegated(t *testing.T) {
+	parent := fullTestID("parent-agent")
+	delegatedChild := fullTestID("delegated-child")
+	mutedChild := fullTestID("muted-child")
+	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(delegatedChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(mutedChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(delegatedChild).ParentTabId = parent
+	b.tabRecord(delegatedChild).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+	b.tabRecord(mutedChild).ParentTabId = parent
+	b.tabRecord(mutedChild).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
+
+	hub := &recordingHub{layout: b.st, canonicalPlacement: true, workers: workerRows("worker-A")}
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		cmd := env.GetCommand().GetSetTabParent()
+		require.NotNil(t, cmd)
+		rec := b.tabRecord(cmd.GetTab().GetTabId())
+		rec.ParentTabId = cmd.GetParentTabId()
+		if cmd.GetParentTabId() == "" && rec.AttentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+		return &leapmuxv1.LayoutCommandResult{}, nil
+	}
+	startSpawnIPC(t, hub, nil)
+
+	resDelegated := runControl(t, "tab", "set-parent", "id:"+delegatedChild, "--top-level").Data(t)
+	assert.Equal(t, "", resDelegated["parent_tab_id"])
+	assert.Equal(t, "normal", resDelegated["attention_mode"])
+
+	resMuted := runControl(t, "tab", "set-parent", "id:"+mutedChild, "--top-level").Data(t)
+	assert.Equal(t, "", resMuted["parent_tab_id"])
+	assert.Equal(t, "muted", resMuted["attention_mode"])
+}
+
+type ackRecordingWorker struct {
+	mu    sync.Mutex
+	acked []*leapmuxv1.AckTabAttentionRequest
+}
+
+func (w *ackRecordingWorker) DispatchWith(_ context.Context, _ channel.Caller, r *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	if r.GetMethod() != leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure {
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+r.GetMethod())
+		return
+	}
+	var req leapmuxv1.AckTabAttentionRequest
+	if err := proto.Unmarshal(r.GetPayload(), &req); err != nil {
+		_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+		return
+	}
+	w.mu.Lock()
+	w.acked = append(w.acked, &req)
+	w.mu.Unlock()
+	writeProtoResponse(rw, &leapmuxv1.AckTabAttentionResponse{})
+}
+
+func TestTabSetParentReadsCommittedAttentionModeAndAcksOnDelegatedDetach(t *testing.T) {
+	parent := fullTestID("sp-parent")
+	child := fullTestID("sp-child")
+	concurrentChild := fullTestID("sp-conc")
+	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(child, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(concurrentChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(child).ParentTabId = parent
+	b.tabRecord(child).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+	b.tabRecord(concurrentChild).ParentTabId = parent
+	b.tabRecord(concurrentChild).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+
+	hub := &recordingHub{layout: b.st, canonicalPlacement: true, workers: workerRows("worker-A")}
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		cmd := env.GetCommand().GetSetTabParent()
+		require.NotNil(t, cmd)
+		rec := b.tabRecord(cmd.GetTab().GetTabId())
+		rec.ParentTabId = cmd.GetParentTabId()
+		if cmd.GetTab().GetTabId() == concurrentChild {
+			// Simulate another client muting the tab concurrently before SetTabParent committed.
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
+		} else if cmd.GetParentTabId() == "" && rec.AttentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+		return &leapmuxv1.LayoutCommandResult{}, nil
+	}
+
+	worker := &ackRecordingWorker{}
+	startSpawnIPC(t, hub, worker)
+
+	detached := runControl(t, "tab", "set-parent", "id:"+child, "--top-level").Data(t)
+	assert.Equal(t, "normal", detached["attention_mode"])
+
+	concurrent := runControl(t, "tab", "set-parent", "id:"+concurrentChild, "--top-level").Data(t)
+	assert.Equal(t, "muted", concurrent["attention_mode"], "CLI must report Hub-committed attention_mode, not stale pre-commit snapshot")
+
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	require.Len(t, worker.acked, 1, "only the delegated->normal detach should ack Worker attention")
+	assert.Equal(t, child, worker.acked[0].GetTab().GetTabId())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, worker.acked[0].GetTab().GetTabType())
+}
+
+func TestTabSetAttentionAndMoveAckWorkerAttentionOnPromotion(t *testing.T) {
+	parent := fullTestID("ack-parent")
+	child := fullTestID("ack-child")
+	movedChild := fullTestID("ack-moved")
+	b := newStateBuilder().
+		workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		workspace("ws-2", "root-2").leafNode("root-2", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(child, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(movedChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(child).ParentTabId = parent
+	b.tabRecord(child).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED
+	b.tabRecord(movedChild).ParentTabId = parent
+	b.tabRecord(movedChild).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
+
+	hub := &recordingHub{
+		layout:             b.st,
+		canonicalPlacement: true,
+		workers:            workerRows("worker-A"),
+		workspaces:         []*leapmuxv1.Workspace{{Id: "ws-1", Title: "One"}, {Id: "ws-2", Title: "Two"}},
+	}
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		switch cmd := env.GetCommand().GetKind().(type) {
+		case *leapmuxv1.LayoutCommand_SetTabAttentionMode:
+			b.tabRecord(cmd.SetTabAttentionMode.GetTab().GetTabId()).AttentionMode = cmd.SetTabAttentionMode.GetAttentionMode()
+		case *leapmuxv1.LayoutCommand_MoveTab:
+			rec := b.tabRecord(cmd.MoveTab.GetTab().GetTabId())
+			rec.TileId = cmd.MoveTab.GetTargetTileId()
+			rec.ParentTabId = ""
+			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+		return &leapmuxv1.LayoutCommandResult{}, nil
+	}
+
+	worker := &ackRecordingWorker{}
+	startSpawnIPC(t, hub, worker)
+
+	// Switching NORMAL -> MUTED does not ack.
+	runControl(t, "tab", "set-attention", "id:"+parent, "muted").Data(t)
+	// Switching MUTED -> NORMAL acks Worker attention.
+	runControl(t, "tab", "set-attention", "id:"+child, "normal").Data(t)
+	// Moving a DELEGATED child across workspaces acks Worker attention.
+	runControl(t, "tab", "move", "id:"+movedChild, "--workspace", "id:ws-2").Data(t)
+
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	var ackedIDs []string
+	for _, req := range worker.acked {
+		ackedIDs = append(ackedIDs, req.GetTab().GetTabId())
+	}
+	assert.Equal(t, []string{child, movedChild}, ackedIDs)
+}
+
+func TestTabSetAttention(t *testing.T) {
+	parent := fullTestID("attn-parent")
+	child := fullTestID("attn-child")
+	nativeSub := fullTestID("attn-native")
+	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(child, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabOnWorker(nativeSub, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(child).ParentTabId = parent
+	b.tabRecord(nativeSub).NativeRootAgentId = parent
+
+	hub := &recordingHub{layout: b.st, canonicalPlacement: true, workers: workerRows("worker-A")}
+	var mu sync.Mutex
+	var recorded []*leapmuxv1.SetTabAttentionModeCommand
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cmd := env.GetCommand().GetSetTabAttentionMode()
+		require.NotNil(t, cmd)
+		recorded = append(recorded, cmd)
+		b.tabRecord(cmd.GetTab().GetTabId()).AttentionMode = cmd.GetAttentionMode()
+		return &leapmuxv1.LayoutCommandResult{}, nil
+	}
+	startSpawnIPC(t, hub, nil)
+
+	t.Run("rejects unknown mode before dialing", func(t *testing.T) {
+		res := runControl(t, "tab", "set-attention", "id:"+parent, "loud")
+		res.requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, res.Stderr, "normal, delegated, muted")
+	})
+
+	t.Run("rejects missing and extra positional arguments before dialing", func(t *testing.T) {
+		before := len(hub.called())
+		resMissing := runControl(t, "tab", "set-attention", "id:"+parent)
+		resMissing.requireFailure(t, cli.CodeUsage)
+
+		resExtra := runControl(t, "tab", "set-attention", "id:"+parent, "muted", "extra")
+		resExtra.requireFailure(t, cli.CodeUsage)
+
+		assert.Len(t, hub.called(), before)
+	})
+
+	t.Run("sets muted on top-level tab and delegated on ordinary child tab", func(t *testing.T) {
+		muted := runControl(t, "tab", "set-attention", "id:"+parent, "muted").Data(t)
+		assert.Equal(t, parent, muted["id"])
+		assert.Equal(t, "muted", muted["attention_mode"])
+
+		delegated := runControl(t, "tab", "set-attention", "id:"+child, "delegated").Data(t)
+		assert.Equal(t, child, delegated["id"])
+		assert.Equal(t, "delegated", delegated["attention_mode"])
+
+		normal := runControl(t, "tab", "set-attention", "id:"+child, "normal").Data(t)
+		assert.Equal(t, child, normal["id"])
+		assert.Equal(t, "normal", normal["attention_mode"])
+
+		mu.Lock()
+		defer mu.Unlock()
+		require.Len(t, recorded, 3)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, recorded[0].GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, recorded[1].GetAttentionMode())
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, recorded[2].GetAttentionMode())
+	})
+
+	t.Run("rejects delegated on top-level tab and native subagent", func(t *testing.T) {
+		resTop := runControl(t, "tab", "set-attention", "id:"+parent, "delegated")
+		resTop.requireFailure(t, cli.CodeConflict)
+		assert.Contains(t, resTop.Stderr, "ordinary child tab with a parent")
+
+		resNative := runControl(t, "tab", "set-attention", "id:"+nativeSub, "delegated")
+		resNative.requireFailure(t, cli.CodeConflict)
+	})
+
+	t.Run("shell completion suggests mode tokens for second arg", func(t *testing.T) {
+		tokens, dir := completeTabSetAttentionArgs(nil, cli.ArgSpec{Name: "mode"}, "")
+		assert.Equal(t, []string{"normal", "delegated", "muted"}, tokens)
+		assert.Equal(t, cobra.ShellCompDirectiveNoFileComp, dir)
+	})
 }
 
 func TestTabSetParentRejectsViewerParents(t *testing.T) {
@@ -1645,7 +1880,11 @@ func (w *tabAttentionTestWorker) DispatchWith(_ context.Context, _ channel.Calle
 func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegradation(t *testing.T) {
 	t.Run("persisted attention, priority ordering, and acked suppression", func(t *testing.T) {
 		agReq := fullTestID("ag-req")
+		agDelegatedReq := fullTestID("ag-del-req")
+		agMutedReq := fullTestID("ag-mut-req")
 		agErr := fullTestID("ag-err")
+		agDelegatedErr := fullTestID("ag-del-err")
+		agMutedErr := fullTestID("ag-mut-err")
 		agComp := fullTestID("ag-comp")
 		tmExitUnacked := fullTestID("tm-exit-new")
 		tmExitAcked := fullTestID("tm-exit-ack")
@@ -1658,14 +1897,22 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExitAcked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExitUnacked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", ParentTabId: agComp, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, Tab: &leapmuxv1.TabIdent{TabId: agDelegatedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, Tab: &leapmuxv1.TabIdent{TabId: agMutedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", ParentTabId: agComp, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, Tab: &leapmuxv1.TabIdent{TabId: agDelegatedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, Tab: &leapmuxv1.TabIdent{TabId: agMutedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 			},
 		}
 		worker := &tabAttentionTestWorker{
 			workerName: "devbox",
 			agents: []*leapmuxv1.AgentInfo{
 				{Id: agReq, Title: "Needs Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
+				{Id: agDelegatedReq, Title: "Delegated Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
+				{Id: agMutedReq, Title: "Muted Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
 				{Id: agErr, Title: "Errored Agent", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: agDelegatedErr, Title: "Delegated Errored", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: agMutedErr, Title: "Muted Errored", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
 				{Id: agComp, Title: "Finished Turn", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
 			},
 			terminals: []*leapmuxv1.TerminalInfo{
@@ -1674,12 +1921,18 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 				{TerminalId: tmExitUnacked, Title: "Fresh Exit", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
 			},
 			controlRequests: map[string][]*leapmuxv1.AgentControlRequest{
-				agReq: {{RequestId: "r-1", ClaimToken: "claim-12345678"}},
+				agReq:          {{RequestId: "r-1", ClaimToken: "claim-12345678"}},
+				agDelegatedReq: {{RequestId: "r-del", ClaimToken: "claim-del12345"}},
+				agMutedReq:     {{RequestId: "r-mut", ClaimToken: "claim-mut12345"}},
 			},
 			attentionItems: []*leapmuxv1.TabAttentionState{
 				// Acked row on agReq must not hide its live pending control request.
 				{Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+				{Tab: &leapmuxv1.TabIdent{TabId: agDelegatedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT},
+				{Tab: &leapmuxv1.TabIdent{TabId: agMutedReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT},
 				{Tab: &leapmuxv1.TabIdent{TabId: agErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
+				{Tab: &leapmuxv1.TabIdent{TabId: agDelegatedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
+				{Tab: &leapmuxv1.TabIdent{TabId: agMutedErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
 				{Tab: &leapmuxv1.TabIdent{TabId: agComp, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 3, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
 				{Tab: &leapmuxv1.TabIdent{TabId: tmExitUnacked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 4, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
 				{Tab: &leapmuxv1.TabIdent{TabId: tmExitAcked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 5, AckSeq: 5, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
@@ -1691,25 +1944,31 @@ func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegrada
 		data := runControl(t, "tab", "list", "--attention").Data(t)
 		rawTabs, ok := data["tabs"].([]any)
 		require.True(t, ok)
-		require.Len(t, rawTabs, 5, "acked exited terminal must be suppressed")
+		require.Len(t, rawTabs, 9, "acked exited terminal must be suppressed while delegated and muted tabs remain visible")
 
-		var gotOrder [][2]string
+		var gotOrder [][3]string
 		for _, item := range rawTabs {
 			row := item.(map[string]any)
-			gotOrder = append(gotOrder, [2]string{row["id"].(string), row["attention_reason"].(string)})
+			gotOrder = append(gotOrder, [3]string{row["id"].(string), row["attention_reason"].(string), row["attention_mode"].(string)})
 		}
-		assert.Equal(t, [][2]string{
-			{agReq, "request"},
-			{agErr, "error"},
-			{tmExitUnacked, "exited"},
-			{agComp, "completed"},
-			{tmActivity, "activity"},
+		assert.Equal(t, [][3]string{
+			{agReq, "request", "normal"},
+			{agDelegatedReq, "request", "delegated"},
+			{agMutedReq, "request", "muted"},
+			{agErr, "error", "normal"},
+			{agDelegatedErr, "error", "delegated"},
+			{agMutedErr, "error", "muted"},
+			{tmExitUnacked, "exited", "normal"},
+			{agComp, "completed", "normal"},
+			{tmActivity, "activity", "normal"},
 		}, gotOrder)
 		assert.Equal(t, []any{cli.ShortID("claim-12345678")}, rawTabs[0].(map[string]any)["pending_requests"])
+		assert.Equal(t, []any{cli.ShortID("claim-del12345")}, rawTabs[1].(map[string]any)["pending_requests"])
+		assert.Equal(t, []any{cli.ShortID("claim-mut12345")}, rawTabs[2].(map[string]any)["pending_requests"])
 
 		worker.mu.Lock()
 		require.Len(t, worker.attentionReqIDs, 1)
-		assert.ElementsMatch(t, []string{agReq, agErr, agComp, tmActivity, tmExitAcked, tmExitUnacked}, worker.attentionReqIDs[0])
+		assert.ElementsMatch(t, []string{agReq, agDelegatedReq, agMutedReq, agErr, agDelegatedErr, agMutedErr, agComp, tmActivity, tmExitAcked, tmExitUnacked}, worker.attentionReqIDs[0])
 		worker.mu.Unlock()
 	})
 
