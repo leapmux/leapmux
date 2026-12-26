@@ -1135,7 +1135,7 @@ describe('validateCodingAgentMatrix', () => {
         'qoder-cli',
         'zcode',
       ])
-      expect(counts).toEqual({ 'supported': 727, 'agent-limit': 173, 'leapmux-limit': 0 })
+      expect(counts).toEqual({ 'supported': 728, 'agent-limit': 172, 'leapmux-limit': 0 })
       const singleRoot = new Set(['grok-build', 'hermes', 'pi'])
       for (const { id } of checklist.providerGroups.flat()) {
         expect(checklist.cells['agent-directories'][id]).toMatchObject({
