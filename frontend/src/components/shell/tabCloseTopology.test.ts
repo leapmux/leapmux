@@ -271,6 +271,7 @@ describe('topologyTabs', () => {
           tileId: 'tile-1',
           workerId: 'w-1',
           position: 'b',
+          pinned: false,
           parentTabId: '',
           parentRev: 0n,
           nativeRootAgentId: '',

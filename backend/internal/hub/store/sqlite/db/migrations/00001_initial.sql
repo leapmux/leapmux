@@ -412,8 +412,8 @@ CREATE TABLE layout_tabs (
     artifact_view_mode INTEGER CHECK (artifact_view_mode IS NULL OR typeof(artifact_view_mode) = 'integer') CHECK (artifact_view_mode BETWEEN 1 AND 4),
     -- TabAttentionMode ordinal (1..3); 2 = DELEGATED requires a parent (guarded by enum_column_numbering_test.go).
     attention_mode     INTEGER NOT NULL DEFAULT 1 CHECK (typeof(attention_mode) = 'integer') CHECK (attention_mode BETWEEN 1 AND 3),
-    CHECK (attention_mode <> 2 OR parent_tab_id <> ''),
     pinned             INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+    CHECK (attention_mode <> 2 OR parent_tab_id <> ''),
     PRIMARY KEY (user_id, tab_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
     FOREIGN KEY (user_id, tile_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE

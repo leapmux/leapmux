@@ -3279,7 +3279,7 @@ func TestEngine_SetTabAttentionMode(t *testing.T) {
 				MoveTab: &leapmuxv1.MoveTabCommand{
 					Tab:                   &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p-move"},
 					TargetTileId:          f.ws2Root,
-					Position:              "a0",
+					Position:              "n",
 					ClearSeparatedParents: true,
 				},
 			},

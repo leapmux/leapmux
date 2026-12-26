@@ -770,7 +770,7 @@
           "moveTab": {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "c-moved" },
             "targetTileId": "root-2",
-            "position": "a",
+            "position": "b",
             "clearSeparatedParents": true
           }
         },
@@ -778,7 +778,7 @@
           "moveTab": {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "p-1" },
             "targetTileId": "root-2",
-            "position": "b",
+            "position": "c",
             "clearSeparatedParents": true
           }
         }
@@ -807,7 +807,7 @@
             "workspaceId": "ws-2",
             "tileId": "root-2",
             "workerId": "w-1",
-            "position": "a",
+            "position": "b",
             "parentRev": "1",
             "attentionMode": "TAB_ATTENTION_MODE_NORMAL"
           },
@@ -825,7 +825,7 @@
             "workspaceId": "ws-2",
             "tileId": "root-2",
             "workerId": "w-1",
-            "position": "b",
+            "position": "c",
             "attentionMode": "TAB_ATTENTION_MODE_NORMAL"
           }
         ]

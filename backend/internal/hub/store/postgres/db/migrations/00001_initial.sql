@@ -382,8 +382,8 @@ CREATE TABLE layout_tabs (
     artifact_view_mode SMALLINT CHECK (artifact_view_mode BETWEEN 1 AND 4),
     -- TabAttentionMode ordinal (1..3); 2 = DELEGATED requires a parent (guarded by enum_column_numbering_test.go).
     attention_mode     SMALLINT NOT NULL DEFAULT 1 CHECK (attention_mode BETWEEN 1 AND 3),
-    CHECK (attention_mode <> 2 OR parent_tab_id <> ''),
     pinned             BOOLEAN NOT NULL DEFAULT FALSE,
+    CHECK (attention_mode <> 2 OR parent_tab_id <> ''),
     PRIMARY KEY (user_id, tab_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
     FOREIGN KEY (user_id, tile_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE

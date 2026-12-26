@@ -426,6 +426,7 @@ describe('tabOps', () => {
             tileId: 'main-tile',
             workerId: 'w-1',
             position: 'a',
+            pinned: false,
             parentTabId: '',
             parentRev: 0n,
             nativeRootAgentId: '',
@@ -438,6 +439,7 @@ describe('tabOps', () => {
             tileId: 'main-tile',
             workerId: 'w-1',
             position: 'b',
+            pinned: false,
             parentTabId: 'p1',
             parentRev: 0n,
             nativeRootAgentId: '',
@@ -739,7 +741,7 @@ describe('tabOps', () => {
           attentionMode: TabAttentionMode.DELEGATED,
         })
 
-        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M')
+        const seq = emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2')
 
         expect(seq).toBeGreaterThan(0)
         expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
@@ -765,7 +767,7 @@ describe('tabOps', () => {
         harness.onCommit = vi.fn(async () => reply.promise)
         const onDetachedLinks = vi.fn()
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', onDetachedLinks)
         expect(harness.speculativeState.tabs.child?.tileId).toBe('tile-W2')
 
         reply.resolve({
@@ -799,7 +801,7 @@ describe('tabOps', () => {
         harness.onCommit = vi.fn(async () => reply.promise)
         const onDetachedLinks = vi.fn()
 
-        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', 'M', onDetachedLinks)
+        emitMoveTabToWorkspace(TabType.AGENT, 'child', 'tile-W2', onDetachedLinks)
 
         setLayoutBridge({ ...harness.bridge })
         try {
