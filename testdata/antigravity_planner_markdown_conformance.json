@@ -805,6 +805,46 @@
       "name": "code-block: fenced code inside nested list item stays literal while list continuation paragraph rewrites",
       "input": "1. Item\n   - Subitem:\n\n     ```markdown\n     [row.ts](cci:7://file:///repo/row.ts:1:0-1:0)\n     <!-- GOAL_COMPLETE -->\n     ```\n\n1.  First\n\n    <plugin-card catalog-id=\"gdrive\" />",
       "expected": "1. Item\n   - Subitem:\n\n     ```markdown\n     [row.ts](cci:7://file:///repo/row.ts:1:0-1:0)\n     <!-- GOAL_COMPLETE -->\n     ```\n\n1.  First\n\n    **Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-block: unclosed blockquote fence closes when blockquote ends",
+      "input": "> ```html\n> <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\n<plugin-card catalog-id=\"gdrive\" />",
+      "expected": "> ```html\n> <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\n**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "code-block: tab-indented code block and indented code after ATX heading stay literal",
+      "input": "Example:\n\n\t<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\t<!-- GOAL_COMPLETE -->\n\n# Heading\n    <plugin-card catalog-id=\"gdrive\" />",
+      "expected": "Example:\n\n\t<plugin-card catalog-id=\"a/b/c\"></plugin-card>\n\t<!-- GOAL_COMPLETE -->\n\n# Heading\n    <plugin-card catalog-id=\"gdrive\" />"
+    },
+    {
+      "name": "code-block: fence starting on bullet marker line stays literal",
+      "input": "- ```html\n  <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n  ```\n\n<plugin-card catalog-id=\"gdrive\" />",
+      "expected": "- ```html\n  <plugin-card catalog-id=\"a/b/c\"></plugin-card>\n  ```\n\n**Plugin:** `gdrive` — sign in via Antigravity `/plugin`."
+    },
+    {
+      "name": "agent-embed: rejects percent-encoded DEL and percent-encoded drive-relative colon while allowing encoded drive slash",
+      "input": "<agent-embed src=\"file:///tmp/a%7Fb.html\" /> <agent-embed src=\"file:///C%3Arelative.html\" /> <agent-embed src=\"file:///C%3A%2Freport.html\" />",
+      "expected": "<agent-embed src=\"file:///tmp/a%7Fb.html\" /> <agent-embed src=\"file:///C%3Arelative.html\" /> Embedded view ([C:/report.html](file:///C%3A%2Freport.html))"
+    },
+    {
+      "name": "rejected-tag: multiline rejected tag protects interior standalone goal marker line",
+      "input": "<credential-card kind=\"custom\"\n  reason=\"line1\n<!-- GOAL_COMPLETE -->\nline2\"\n/>",
+      "expected": "<credential-card kind=\"custom\"\n  reason=\"line1\n<!-- GOAL_COMPLETE -->\nline2\"\n/>"
+    },
+    {
+      "name": "cci: rejects unmatched angle bracket and leaves image syntax untouched",
+      "input": "[row.ts](<cci:7://file:///a/row.ts) and ![img](cci:7://file:///a/img.png)",
+      "expected": "[row.ts](<cci:7://file:///a/row.ts) and ![img](cci:7://file:///a/img.png)"
+    },
+    {
+      "name": "backslash-escape: escaped backslash allows following goal marker strip and inline code protection",
+      "input": "a\\\\<!-- GOAL_COMPLETE --> and \\\\`<plugin-card catalog-id=\"a/b/c\"></plugin-card>`",
+      "expected": "a\\\\ and \\\\`<plugin-card catalog-id=\"a/b/c\"></plugin-card>`"
+    },
+    {
+      "name": "inline-code: multiple distinct unclosed backtick runs still rewrite following tags and close later matching runs",
+      "input": "a ` b `` c ``` d <plugin-card catalog-id=\"gdrive\" /> ````<plugin-card catalog-id=\"a/b/c\"></plugin-card>````",
+      "expected": "a ` b `` c ``` d **Plugin:** `gdrive` — sign in via Antigravity `/plugin`. ````<plugin-card catalog-id=\"a/b/c\"></plugin-card>````"
     }
   ]
 }
