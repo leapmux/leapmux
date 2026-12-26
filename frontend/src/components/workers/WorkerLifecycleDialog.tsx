@@ -3,6 +3,7 @@ import type { AffectedTab, WorkerLifecycleController, WorkerLifecycleTarget } fr
 import { createMemo, For, onCleanup, Show } from 'solid-js'
 import * as dialog from '~/components/chat/AgentRestartDialog.css'
 import { Dialog } from '~/components/common/Dialog'
+import { WorkerRef } from '~/components/common/EntityRef'
 import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -155,7 +156,11 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
       >
         <section class={dialog.restartBody}>
           <div>
-            <strong>{selected()?.name}</strong>
+            <strong>
+              <Show when={selected()}>
+                {sel => <WorkerRef workerId={sel().id} label={sel().name} size="sm" />}
+              </Show>
+            </strong>
             <Show when={target()}>{t => <div>{route(t())}</div>}</Show>
             <div class={styles.workerId}>{selected()?.id}</div>
           </div>

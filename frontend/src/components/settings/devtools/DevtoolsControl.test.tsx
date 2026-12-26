@@ -35,6 +35,8 @@ vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     workerInfo: (id: string) => workerMetadata()[id],
     getName: (id: string) => workerMetadata()[id]?.name ?? '',
+    getOs: (id: string) => workerMetadata()[id]?.os ?? '',
+    getAppearance: () => null,
   },
 }))
 
@@ -1849,5 +1851,33 @@ describe('DevtoolsControl', () => {
       status: setupHost('w-err'),
     })
     await settle()
+  })
+
+  it('renders WorkerIcon on Worker rows and keeps the laptop icon on the desktop row', async () => {
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      os: 'darwin',
+      status: setupHost('dest-local'),
+    })
+    const remote = makeMachine({
+      route: 'w-gpu',
+      workerId: 'w-gpu',
+      label: 'gpu-box',
+      os: 'linux',
+      status: setupHost('dest-gpu'),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [desktop, remote],
+    })
+
+    render(() => <DevtoolsControl />)
+    const desktopRow = await screen.findByTestId('devtools-row-desktop')
+    const remoteRow = await screen.findByTestId('devtools-row-w-gpu')
+
+    expect(desktopRow.querySelector('[data-testid="worker-icon"]')).toBeNull()
+    const workerIcon = remoteRow.querySelector('[data-testid="worker-icon"]')
+    expect(workerIcon).not.toBeNull()
+    expect(workerIcon?.getAttribute('data-worker-icon')).toBe('os:linux')
   })
 })

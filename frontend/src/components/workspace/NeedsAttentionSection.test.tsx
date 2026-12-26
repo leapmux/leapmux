@@ -1,12 +1,17 @@
 import type { AttentionItem } from './attentionQueue'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { CLICK_AFTER_RELEASE_GRACE_MS } from '~/components/common/contextMenuGesture'
 import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { formatLocalDateTime } from '~/lib/dateFormat'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { motion } from '~/styles/tokens'
 import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionPanel, NeedsAttentionSection } from './NeedsAttentionSection'
 
@@ -487,5 +492,41 @@ describe('NeedsAttentionPanel', () => {
       view.unmount()
       vi.useRealTimers()
     }
+  })
+
+  it('shows a WorkerIcon on Needs Attention rows only when multiple Workers exist', () => {
+    workerInfoStore.applyIdentity('w-1', { icon: 'os:linux', color: WorkerColor.ORANGE })
+    const makeRegistry = (ids: string[]): WorkerRegistry => ({
+      workers: () => ids.map(id => ({ id, online: true }) as unknown as Worker),
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: async () => {},
+      openRegisterWorker: () => {},
+      openConnectSsh: () => {},
+    })
+    const baseItem = makeItem('a1')
+    const itemWithWorker: AttentionItem = {
+      ...baseItem,
+      tab: { ...baseItem.tab, workerId: 'w-1' } as Tab,
+    }
+
+    const single = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w-1'])}>
+        <NeedsAttentionSection items={[itemWithWorker]} onSelect={() => {}} onDismiss={() => {}} />
+      </WorkerRegistryProvider>
+    ))
+    expect(single.container.querySelector('[data-testid="worker-icon"]')).toBeNull()
+    single.unmount()
+
+    const multi = render(() => (
+      <WorkerRegistryProvider registry={makeRegistry(['w-1', 'w-2'])}>
+        <NeedsAttentionSection items={[itemWithWorker]} onSelect={() => {}} onDismiss={() => {}} />
+      </WorkerRegistryProvider>
+    ))
+    const icon = multi.container.querySelector('[data-testid="worker-icon"]')
+    expect(icon).toBeTruthy()
+    expect(icon!.getAttribute('data-worker-icon')).toBe('os:linux')
+    multi.unmount()
   })
 })

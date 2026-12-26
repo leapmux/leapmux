@@ -138,6 +138,10 @@ async function startSecondWorker(
     '--hub',
     hubUrl,
     '--registration-key-stdin',
+    '--icon',
+    'os:linux',
+    '--icon-color',
+    'orange',
     '--data-dir',
     dataDir,
   ], { env })
@@ -1425,7 +1429,30 @@ async function captureSshHostViews(
     const verifyKeyBtn = p.getByRole('button', { name: 'Verify Key' }).first()
     await verifyKeyBtn.waitFor({ state: 'visible', timeout: 15_000 })
 
-    // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify Key).
+    // 3. Give each connected Worker a deterministic icon and color so the sidebar screenshot is reproducible
+    //    and showcases both OS icons and a custom Lucide icon across distinct theme palette slots.
+    const customizeWorker = async (workerName: string, iconId: string, colorSlug: string) => {
+      const row = p.locator('[data-testid="worker-row"]:visible').filter({ hasText: workerName }).first()
+      await row.waitFor({ state: 'visible', timeout: 15_000 })
+      await row.locator('[data-testid="worker-row-icon-button"]').click()
+      const dialog = p.locator('[data-testid="worker-appearance-dialog"]').first()
+      await dialog.waitFor({ state: 'visible', timeout: 10_000 })
+      await dialog.locator(`[data-testid="worker-icon-option-${iconId}"]`).waitFor({ state: 'visible', timeout: 15_000 })
+      await dialog.locator(`[data-testid="worker-icon-option-${iconId}"]`).click()
+      await dialog.locator(`[data-testid="worker-color-swatch-${colorSlug}"]`).click()
+      await dialog.locator('[data-testid="worker-appearance-save"]').click()
+      await dialog.waitFor({ state: 'hidden', timeout: 10_000 })
+      await waitFor(`${workerName} icon updated to ${iconId} (${colorSlug})`, async () => {
+        const icon = row.locator('[data-testid="worker-icon"]').first()
+        const actualIcon = await icon.getAttribute('data-worker-icon')
+        const actualColor = await icon.getAttribute('data-worker-color')
+        return actualIcon === iconId && actualColor === colorSlug
+      }, 10_000)
+    }
+    await customizeWorker('Local', 'os:macos', 'teal')
+    await customizeWorker('ml-train', 'lucide:cpu', 'blue')
+
+    // 4. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify Key).
     // Collapse workspace sections above Workers so all rows and the Verify Key button fit without vertical clipping.
     for (const sectionId of ['section-header-workspaces_in_progress', 'section-header-workspaces_archived']) {
       const section = p.locator(`[data-testid="${sectionId}"]:visible`).first()
@@ -1452,6 +1479,23 @@ async function captureSshHostViews(
     await snap(p, 'workers-sidebar-ssh', 'light', sidebarClip, recorded)
     await waitForTheme(p, 'dark')
     await snap(p, 'workers-sidebar-ssh', 'dark', sidebarClip, recorded)
+
+    // 5. Customize Worker dialog opened on gpu-devbox with theme swatches and the searchable icon picker.
+    await waitForTheme(p, 'light')
+    const gpuRow = p.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
+    await gpuRow.locator('[data-testid="worker-row-icon-button"]').click()
+    const appearanceDialog = p.locator('[data-testid="worker-appearance-dialog"]').first()
+    await appearanceDialog.waitFor({ state: 'visible', timeout: 10_000 })
+    await appearanceDialog.locator('[data-testid="worker-icon-option-lucide:cpu"]').waitFor({ state: 'visible', timeout: 15_000 })
+    // Move focus off the search input so the dialog looks balanced without an active caret ring.
+    await appearanceDialog.locator('[data-testid="worker-color-swatch-orange"]').focus()
+    await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    const appearanceClip = padClip(await requireBox(appearanceDialog, 'Customize Worker dialog'), 40, 32)
+    await snap(p, 'worker-appearance-dialog', 'light', appearanceClip, recorded)
+    await waitForTheme(p, 'dark')
+    await snap(p, 'worker-appearance-dialog', 'dark', appearanceClip, recorded)
+    await p.keyboard.press('Escape')
+    await appearanceDialog.waitFor({ state: 'hidden', timeout: 5_000 })
   }
   finally {
     await sshCtx.close()

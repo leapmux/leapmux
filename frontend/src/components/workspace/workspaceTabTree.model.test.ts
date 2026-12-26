@@ -215,9 +215,14 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore, undefined, id => infoByWorker[id] ?? null))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'org-a/app · main (laptop)',
-      'org-a/app · main (server)',
+      'org-a/app · main',
+      'org-a/app · main',
       'org-b/app · main',
+    ])
+    expect(places.map(p => p.workerLabel)).toEqual([
+      'laptop',
+      'server',
+      '',
     ])
   })
 

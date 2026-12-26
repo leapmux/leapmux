@@ -10,6 +10,7 @@ import { AgentProviderIcon, agentProviderLabel } from '~/components/common/Agent
 import { Icon } from '~/components/common/Icon'
 import { PathTail } from '~/components/common/PathTail'
 import { Tooltip } from '~/components/common/Tooltip'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { workingTreeBranchRowLabel, WorkingTreeIcon } from '~/components/common/WorkingTree'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { useCopyButton } from '~/hooks/useCopyButton'
@@ -245,7 +246,12 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
         {workerName => (
           <div class={styles.infoRow} data-testid="info-row-worker">
             <span class={styles.infoLabel}>Worker</span>
-            <span class={styles.infoValue}>{workerName}</span>
+            <span class={`${styles.infoValueText} ${styles.infoValueWithIcon}`}>
+              <Show when={agent()?.workerId}>
+                {id => <WorkerIcon workerId={id()} size="xs" />}
+              </Show>
+              {workerName}
+            </span>
           </div>
         )}
       </Show>

@@ -1,0 +1,116 @@
+import type { MultiWorkerHarness } from './helpers/multiWorker'
+import { test as base, expect } from '@playwright/test'
+import { openAgentViaAPI } from './helpers/api'
+import { withCleanup } from './helpers/cleanup'
+import { withExtraClients } from './helpers/multiClient'
+import { startMultiWorkerHarness } from './helpers/multiWorker'
+import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader } from './helpers/ui'
+import { withTestWorkspace } from './helpers/workspace'
+
+const test = base.extend<{ multiWorker: MultiWorkerHarness }, { multiWorkerHarness: MultiWorkerHarness }>({
+  multiWorkerHarness: [
+    async ({}, use) => {
+      const harness = await startMultiWorkerHarness(2)
+      await withCleanup(() => use(harness), () => harness.stop())
+    },
+    { scope: 'worker' },
+  ],
+  multiWorker: async ({ multiWorkerHarness }, use) => {
+    await use(multiWorkerHarness)
+  },
+})
+
+test.describe('Worker visual identity and customization', () => {
+  test('assigns OS icons and theme colors, shows multi-Worker indicators without child repetition, and persists customization across reload', async ({ browser, multiWorker }) => {
+    const [workerA, workerB] = multiWorker.workers
+    if (!workerA || !workerB)
+      throw new Error('expected multiWorker harness to start two workers')
+
+    await withTestWorkspace(multiWorker, 'appearance', async ({ workspaceId }) => {
+      await openAgentViaAPI({ hubUrl: multiWorker.hubUrl, adminToken: multiWorker.adminToken, workerId: workerA.id }, workspaceId)
+      await openAgentViaAPI({ hubUrl: multiWorker.hubUrl, adminToken: multiWorker.adminToken, workerId: workerB.id }, workspaceId)
+
+      await withExtraClients(browser, multiWorker, 1, async ([page]) => {
+        await loginViaToken(page, multiWorker.adminToken)
+        await openWorkspace(page, workspaceId)
+
+        // Expand Workers section and confirm both Workers received automatic OS icons + chromatic colors.
+        const workersSection = sidebarSectionHeader(page, 'workers')
+        await expandSidebarSection(workersSection)
+
+        const rowA = workersSection.locator(`[data-testid="worker-row"][data-worker-id="${workerA.id}"]:visible`)
+        const rowB = workersSection.locator(`[data-testid="worker-row"][data-worker-id="${workerB.id}"]:visible`)
+        await expect(rowA).toBeVisible()
+        await expect(rowB).toBeVisible()
+
+        const iconA = rowA.locator('[data-testid="worker-icon"]')
+        const iconB = rowB.locator('[data-testid="worker-icon"]')
+        await expect(iconA).toHaveAttribute('data-worker-icon', /^os:(linux|macos|windows)$/)
+        await expect(iconB).toHaveAttribute('data-worker-icon', /^os:(linux|macos|windows)$/)
+        await expect(iconA).not.toHaveAttribute('data-worker-color', 'neutral')
+        await expect(iconB).not.toHaveAttribute('data-worker-color', 'neutral')
+
+        // Tab bar tabs show Worker icons alongside their TabTypeIcon in multi-Worker setups.
+        const tabs = page.locator('[data-testid="tab"]:visible')
+        await expect(tabs).toHaveCount(2)
+        await expect(tabs.nth(0).locator('[data-testid="worker-icon"]')).toBeVisible()
+        await expect(tabs.nth(1).locator('[data-testid="worker-icon"]')).toBeVisible()
+
+        // Sidebar checkout/directory group rows show Worker icons, while same-Worker child tabs omit them.
+        const workspaceTree = page.locator('[data-testid="workspace-tab-tree"]:visible')
+        const placeGroups = workspaceTree.locator('[data-testid="tab-tree-branch-group"]:visible, [data-testid="tab-tree-directory-group"]:visible, [data-testid="tab-tree-scratch-group"]:visible')
+        await expect(placeGroups.first()).toBeVisible()
+        const groupCount = await placeGroups.count()
+        expect(groupCount).toBeGreaterThanOrEqual(2)
+        for (let i = 0; i < groupCount; i++)
+          await expect(placeGroups.nth(i).locator('[data-testid="worker-icon"]')).toBeVisible()
+
+        const treeLeaves = workspaceTree.locator('[data-testid="tab-tree-leaf"]:visible')
+        await expect(treeLeaves).toHaveCount(2)
+        await expect(treeLeaves.nth(0).locator('[data-testid="worker-icon"]')).toHaveCount(0)
+        await expect(treeLeaves.nth(1).locator('[data-testid="worker-icon"]')).toHaveCount(0)
+
+        // Customize Worker A by clicking its icon button directly.
+        await rowA.locator('[data-testid="worker-row-icon-button"]').click()
+        const dialog = page.locator('[data-testid="worker-appearance-dialog"]:visible')
+        await expect(dialog).toBeVisible()
+        await dialog.getByTestId('worker-icon-search').fill('rocket')
+        await dialog.getByTestId('worker-icon-option-lucide:rocket').click()
+        await dialog.getByTestId('worker-color-swatch-blue').click()
+        await dialog.getByTestId('worker-appearance-save').click()
+        await expect(dialog).toBeHidden()
+
+        // Verify live update on Worker row and tab bar.
+        await expect(iconA).toHaveAttribute('data-worker-icon', 'lucide:rocket')
+        await expect(iconA).toHaveAttribute('data-worker-color', 'blue')
+        await expect(page.locator('[data-testid="tab"]:visible [data-testid="worker-icon"][data-worker-icon="lucide:rocket"][data-worker-color="blue"]')).toHaveCount(1)
+
+        // Customize Worker B via its context menu ("Change Icon & Color…").
+        await rowB.hover()
+        await rowB.locator('button[aria-expanded]').click()
+        await page.locator('[data-testid="worker-menu-appearance"]:visible').click()
+        await expect(dialog).toBeVisible()
+        await dialog.getByTestId('worker-icon-search').fill('gpu')
+        await dialog.getByTestId('worker-icon-option-lucide:cpu').click()
+        await dialog.getByTestId('worker-color-swatch-teal').click()
+        await dialog.getByTestId('worker-appearance-save').click()
+        await expect(dialog).toBeHidden()
+
+        await expect(iconB).toHaveAttribute('data-worker-icon', 'lucide:cpu')
+        await expect(iconB).toHaveAttribute('data-worker-color', 'teal')
+
+        // Reload and verify both customized appearances persist from Worker SQLite + sync cache.
+        await page.reload()
+        await openWorkspace(page, workspaceId)
+        await expandSidebarSection(sidebarSectionHeader(page, 'workers'))
+
+        const reloadedA = page.locator(`[data-testid="worker-row"][data-worker-id="${workerA.id}"]:visible [data-testid="worker-icon"]`)
+        const reloadedB = page.locator(`[data-testid="worker-row"][data-worker-id="${workerB.id}"]:visible [data-testid="worker-icon"]`)
+        await expect(reloadedA).toHaveAttribute('data-worker-icon', 'lucide:rocket')
+        await expect(reloadedA).toHaveAttribute('data-worker-color', 'blue')
+        await expect(reloadedB).toHaveAttribute('data-worker-icon', 'lucide:cpu')
+        await expect(reloadedB).toHaveAttribute('data-worker-color', 'teal')
+      })
+    })
+  })
+})

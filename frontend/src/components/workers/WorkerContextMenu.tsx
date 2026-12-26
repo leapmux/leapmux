@@ -38,6 +38,7 @@ export interface WorkerContextMenuWorker {
   onDeleteAllTunnels: () => void
   workerLifecycle?: WorkerLifecycleRow | undefined
   onRestartHermesGateway?: (() => void) | undefined
+  onEditAppearance?: (() => void) | undefined
   onDevtools?: () => void
   onDeregister: () => void
 }
@@ -222,10 +223,12 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   const showsMention = () => Boolean(props.workerMention) && hasComposer
   const hasInfo = () => infoRows().length > 0
   const hasBeforeRename = () => !showsMention() && hasInfo()
-  const hasBeforeDevtools = () => !props.onRename && hasBeforeRename()
+  const hasEditAppearance = () => Boolean(props.worker?.onEditAppearance)
+  const hasBeforeAppearance = () => !props.onRename && hasBeforeRename()
+  const hasBeforeDevtools = () => !props.onRename && !hasEditAppearance() && hasBeforeRename()
   const hasBeforeRetry = () => !props.worker?.onDevtools && !props.worker?.onRestartHermesGateway && hasBeforeDevtools()
   const hasPrimaryItems = () =>
-    Boolean(clientAction() || props.worker?.onRestartHermesGateway || props.worker?.onDevtools || props.onRename || showsMention() || hasInfo())
+    Boolean(clientAction() || props.worker?.onRestartHermesGateway || props.worker?.onDevtools || hasEditAppearance() || props.onRename || showsMention() || hasInfo())
   const hasTunnelItems = () =>
     Boolean(isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker)
   const lifecycle = () => props.worker?.workerLifecycle
@@ -269,6 +272,24 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             >
               Rename
             </button>
+          </>
+        )}
+      </Show>
+      <Show when={props.worker?.onEditAppearance && props.worker}>
+        {worker => (
+          <>
+            <Show when={hasBeforeAppearance()}>
+              <hr />
+            </Show>
+            <DisabledReasonMenuItem
+              reason={worker().online
+                ? undefined
+                : 'Reconnect the Worker to change its icon and color.'}
+              data-testid="worker-menu-appearance"
+              onClick={() => worker().onEditAppearance?.()}
+            >
+              Change Icon & Color…
+            </DisabledReasonMenuItem>
           </>
         )}
       </Show>

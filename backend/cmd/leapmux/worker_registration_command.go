@@ -8,9 +8,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -41,6 +43,8 @@ type workerRegisterOptions struct {
 	// this machine in the app.
 	registrationKey string
 	name            string
+	icon            string
+	color           leapmuxv1.WorkerColor
 }
 
 // workerCredentialOptions holds what every credential command takes besides
@@ -151,6 +155,8 @@ type workerRegisterFlags struct {
 	credential *workerCredentialFlags
 	hubURL     string
 	name       string
+	icon       string
+	color      string
 }
 
 func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
@@ -158,6 +164,8 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	fs.StringVar(&f.hubURL, "hub", "", "URL of the Hub to register with: http[s]://..., unix:<socket-path>, or npipe:<pipe-name>")
 	cli.MarkRequired(fs, "hub")
 	fs.StringVar(&f.name, "name", "", "Worker display name (default: hostname)")
+	fs.StringVar(&f.icon, "icon", "", "Worker icon ID (default: OS icon, e.g. os:linux, os:macos, os:windows, or lucide:rocket)")
+	fs.StringVar(&f.color, "icon-color", "", "Worker icon theme palette color (default: random chromatic color; red, orange, amber, green, teal, blue, indigo, magenta, neutral)")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
 }
@@ -174,6 +182,19 @@ func (f *workerRegisterFlags) load(fs *pflag.FlagSet) (*config.Config, workerReg
 			return nil, options, cli.Usagef("--name is empty").WithHint("give a non-empty Worker display name or omit --name to use the hostname")
 		}
 		options.name = cleaned
+	}
+	if fs.Changed("icon") {
+		if err := workerdb.ValidateWorkerIcon(f.icon); err != nil {
+			return nil, options, cli.Usagef("--icon: %v", err).WithHint("use os:linux, os:macos, os:windows, or lucide:<icon-name>")
+		}
+		options.icon = f.icon
+	}
+	if fs.Changed("icon-color") {
+		parsed, err := workerdb.ParseWorkerColor(f.color)
+		if err != nil {
+			return nil, options, cli.Usagef("--icon-color: %v", err)
+		}
+		options.color = parsed
 	}
 	cfg, credentialOptions, err := f.credential.load(fs)
 	if err != nil {

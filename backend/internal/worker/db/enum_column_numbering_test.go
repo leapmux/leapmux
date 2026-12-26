@@ -107,6 +107,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"semantic_event_entries.gap_reason", "UPDATE semantic_event_entries SET gap_reason = ?1, fact = CASE WHEN ?1 IS NULL THEN X'01' ELSE X'' END", "SELECT typeof(gap_reason), gap_reason FROM semantic_event_entries", 2, 3, nil, true},
 		{"ssh_hosts.binary_source", "UPDATE ssh_hosts SET binary_source = ?", "SELECT typeof(binary_source), binary_source FROM ssh_hosts", 1, 4, nil, false},
 		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
+		{"worker_settings.color", "UPDATE worker_settings SET color = ?", "SELECT typeof(color), color FROM worker_settings", 1, int64(leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL), nil, true},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
 		{"usage_accounts.agent_provider", "UPDATE usage_accounts SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_accounts", 1, slices.Max(providers), providers, false},
@@ -154,6 +155,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO semantic_event_entries (tab_type, tab_id, sequence, feed_sequence, observed_unix_millis, fact, gap_reason) VALUES (1, 'enum-tab', 1, 1, 1, X'', 2)",
 		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
 		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
+		"INSERT INTO worker_settings (singleton, display_name, icon, color) VALUES (1, '', 'os:linux', 1)",
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
 		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
@@ -603,6 +605,12 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			check:        "CHECK (capture_kind BETWEEN 1 AND 6)",
 			lastAccepted: int32(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ArtifactBrowserCaptureKind_name),
+		},
+		{
+			column:       "worker_settings.color",
+			check:        "CHECK (color BETWEEN 1 AND 9)",
+			lastAccepted: int32(leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.WorkerColor_name),
 		},
 		{
 			column:       "tab_attention.tab_type",

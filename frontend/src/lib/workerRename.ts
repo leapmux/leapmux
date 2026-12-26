@@ -39,7 +39,9 @@ export async function syncRemoteWorkerName(opts: SyncRemoteWorkerNameOptions): P
   const engine = metaSync.engineFor(opts.workerId)
   const outcome = await engine.commit({ kind: 'renameWorker', name: cleaned })
   if (outcome.kind === 'committed') {
-    const finalName = outcome.value || cleaned
+    const finalName = typeof outcome.value === 'string' && outcome.value
+      ? outcome.value
+      : cleaned
     if (stillSameAccount())
       workerInfoStore.applyIdentity(opts.workerId, finalName)
     return finalName

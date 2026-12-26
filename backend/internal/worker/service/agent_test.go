@@ -465,6 +465,16 @@ func TestOption1b_AgentStateLevelTriggersAndClientMetaValidation(t *testing.T) {
 			}, w)
 			require.Lenf(t, w.errors, 1, "RenameWorker %s", tc.name)
 			assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "RenameWorker %s", tc.name)
+
+			w = &testResponseWriter{}
+			dispatch(d, leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure, &leapmuxv1.UpdateWorkerAppearanceRequest{
+				Icon:      "lucide:rocket",
+				Color:     leapmuxv1.WorkerColor_WORKER_COLOR_BLUE,
+				ClientId:  tc.clientID,
+				ClientSeq: tc.clientSeq,
+			}, w)
+			require.Lenf(t, w.errors, 1, "UpdateWorkerAppearance %s", tc.name)
+			assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "UpdateWorkerAppearance %s", tc.name)
 		}
 
 		for _, tc := range []struct {

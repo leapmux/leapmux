@@ -331,6 +331,8 @@ func (d *systemInfoDispatcher) called() []string {
 func sampleWorkerSystemInfo() *leapmuxv1.GetWorkerSystemInfoResponse {
 	return &leapmuxv1.GetWorkerSystemInfoResponse{
 		Name:    "build-box",
+		Icon:    "os:linux",
+		Color:   leapmuxv1.WorkerColor_WORKER_COLOR_ORANGE,
 		Os:      "linux",
 		Arch:    "arm64",
 		HomeDir: "/home/amy",
@@ -357,6 +359,8 @@ func TestRunWorkerInfoPrintsTheWorkerReport(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"id":       "worker-A",
 		"name":     "build-box",
+		"icon":     "os:linux",
+		"color":    "orange",
 		"os":       "linux",
 		"arch":     "arm64",
 		"home_dir": "/home/amy",
@@ -400,6 +404,8 @@ func TestRunWorkerInfoPrintsAnEmptyBuildForAnAbsentOne(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"id":       "worker-A",
 		"name":     "build-box",
+		"icon":     "",
+		"color":    "",
 		"os":       "",
 		"arch":     "",
 		"home_dir": "",

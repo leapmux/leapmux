@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
@@ -43,6 +46,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -280,7 +284,9 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	hubtestutil.RequireWorkerToken(t, reopened, committed.ID, state.AuthToken)
 	assert.Equal(t, pending.KeyMaterial, state.KeyMaterial)
 	assert.NoFileExists(t, cfg.PendingPath())
-	assert.NoFileExists(t, filepath.Join(dataDir, "worker.db"), "register must exit without running the worker")
+	paths, err := lifecycle.PathsFor(dataDir)
+	require.NoError(t, err)
+	assert.NoFileExists(t, paths.RuntimeRecord, "register must exit without starting the worker")
 	page, err := reopened.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 		RegisteredBy: userid.MustNew(committed.RegisteredBy), Limit: 10,
 	})
@@ -673,8 +679,127 @@ func TestWorkerRegisterWithoutNameClearsStalePersistedName(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = sqlDB.Close() }()
 
-	_, err = workerdbqueries.New(sqlDB).GetWorkerDisplayName(t.Context())
-	require.Error(t, err)
+	row, err := workerdbqueries.New(sqlDB).GetWorkerSettings(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, row.DisplayName)
+	assert.Equal(t, workerdb.DefaultIconForOS(runtime.GOOS), row.Icon)
+	require.NotNil(t, row.Color)
+	assert.NotEqual(t, leapmuxv1.WorkerColor_WORKER_COLOR_UNSPECIFIED, *row.Color)
+}
+
+func TestRegisterWorkerPersistsDefaultAndExplicitAppearance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("default assigns OS icon and chromatic color", func(t *testing.T) {
+		t.Parallel()
+		env := startRegisterEnv(t)
+		dataDir := t.TempDir()
+		var buf bytes.Buffer
+		printer := &cli.Printer{Format: cli.FormatJSON, Out: &buf, Err: &bytes.Buffer{}}
+		cmdCfg, options, err := loadWorkerRegisterCommand([]string{
+			"--hub", env.url,
+			"--data-dir", dataDir,
+		})
+		require.NoError(t, err)
+		options.registrationKey = env.key
+
+		res, err := registerWorker(t.Context(), printer, cmdCfg, options, configuredWorkerRegistrationFiles(cmdCfg), func(string) {})
+		require.NoError(t, err)
+		assert.Equal(t, workerdb.DefaultIconForOS(runtime.GOOS), res.Icon)
+		assert.NotEmpty(t, res.Color)
+		assert.NotEqual(t, "neutral", res.Color)
+
+		sqlDB, err := workerdb.Open(cmdCfg.DBPath(), sqlitedb.Config{})
+		require.NoError(t, err)
+		defer func() { _ = sqlDB.Close() }()
+		row, err := workerdbqueries.New(sqlDB).GetWorkerSettings(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, res.Icon, row.Icon)
+		require.NotNil(t, row.Color)
+		assert.Equal(t, res.Color, contracts.WorkerColorSlug[*row.Color])
+	})
+
+	t.Run("explicit --icon and --icon-color persist verbatim", func(t *testing.T) {
+		t.Parallel()
+		env := startRegisterEnv(t)
+		dataDir := t.TempDir()
+		var buf bytes.Buffer
+		printer := &cli.Printer{Format: cli.FormatJSON, Out: &buf, Err: &bytes.Buffer{}}
+		cmdCfg, options, err := loadWorkerRegisterCommand([]string{
+			"--hub", env.url,
+			"--data-dir", dataDir,
+			"--icon", "lucide:rocket",
+			"--icon-color", "blue",
+		})
+		require.NoError(t, err)
+		options.registrationKey = env.key
+
+		res, err := registerWorker(t.Context(), printer, cmdCfg, options, configuredWorkerRegistrationFiles(cmdCfg), func(string) {})
+		require.NoError(t, err)
+		assert.Equal(t, "lucide:rocket", res.Icon)
+		assert.Equal(t, "blue", res.Color)
+
+		sqlDB, err := workerdb.Open(cmdCfg.DBPath(), sqlitedb.Config{})
+		require.NoError(t, err)
+		defer func() { _ = sqlDB.Close() }()
+		row, err := workerdbqueries.New(sqlDB).GetWorkerSettings(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "lucide:rocket", row.Icon)
+		require.NotNil(t, row.Color)
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_BLUE, *row.Color)
+	})
+
+	t.Run("root CLI accepts --icon and --icon-color alongside global --color", func(t *testing.T) {
+		env := startRegisterEnv(t)
+		dataDir := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		root := newRootCommand(defaultCLIRunners())
+		code := cli.Execute(t.Context(), root, []string{
+			"daemon", "worker", "register",
+			"--hub", env.url,
+			"--data-dir", dataDir,
+			"--registration-key-stdin",
+			"--icon", "os:linux",
+			"--icon-color", "orange",
+			"--color", "never",
+			"--json",
+		}, strings.NewReader(env.key+"\n"), &stdout, &stderr)
+		require.Equal(t, cli.ExitOK, code, stdout.String()+stderr.String())
+		assert.Contains(t, stdout.String(), `"icon":"os:linux"`)
+		assert.Contains(t, stdout.String(), `"color":"orange"`)
+	})
+
+	t.Run("explicit --icon-color neutral is accepted", func(t *testing.T) {
+		t.Parallel()
+		_, options, err := loadWorkerRegisterCommand([]string{
+			"--hub", "https://hub.example",
+			"--data-dir", t.TempDir(),
+			"--icon-color", "neutral",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL, options.color)
+	})
+
+	t.Run("invalid --icon and --icon-color fail before contacting Hub", func(t *testing.T) {
+		t.Parallel()
+		for _, badIcon := range []string{"", "rocket"} {
+			_, _, err := loadWorkerRegisterCommand([]string{
+				"--hub", "https://hub.example",
+				"--data-dir", t.TempDir(),
+				"--icon", badIcon,
+			})
+			require.ErrorContains(t, err, "--icon", "icon=%q", badIcon)
+		}
+
+		for _, badColor := range []string{"", "purple"} {
+			_, _, err := loadWorkerRegisterCommand([]string{
+				"--hub", "https://hub.example",
+				"--data-dir", t.TempDir(),
+				"--icon-color", badColor,
+			})
+			require.ErrorContains(t, err, "--icon-color", "color=%q", badColor)
+		}
+	})
 }
 
 func TestWorkerRegisterStdin(t *testing.T) {

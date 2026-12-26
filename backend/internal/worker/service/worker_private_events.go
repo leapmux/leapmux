@@ -648,14 +648,18 @@ func (b *PrivateEventsBus) PublishCommand(owner userid.UserID, cmd *leapmuxv1.Wo
 
 // --- Typed State Publishers ---
 
-func (b *PrivateEventsBus) PublishWorkerIdentity(owner userid.UserID, name, clientID string, clientSeq uint64) {
-	b.PublishStateWithAck(owner, workerIdentityStateUpdate(name), clientID, clientSeq)
+func (b *PrivateEventsBus) PublishWorkerIdentity(owner userid.UserID, name, icon string, color leapmuxv1.WorkerColor, clientID string, clientSeq uint64) {
+	b.PublishStateWithAck(owner, workerIdentityStateUpdate(name, icon, color), clientID, clientSeq)
 }
 
-func workerIdentityStateUpdate(name string) *leapmuxv1.WorkerStateUpdate {
+func workerIdentityStateUpdate(name, icon string, color leapmuxv1.WorkerColor) *leapmuxv1.WorkerStateUpdate {
 	return &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_WorkerIdentity{
-			WorkerIdentity: &leapmuxv1.WorkerIdentityState{Name: name},
+			WorkerIdentity: &leapmuxv1.WorkerIdentityState{
+				Name:  name,
+				Icon:  icon,
+				Color: color,
+			},
 		},
 	}
 }

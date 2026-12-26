@@ -252,7 +252,7 @@ func TestPrivateEventsBus_SnapshotVersionsFlushOnlyNewerEntitiesAndFreezeAck(t *
 	const clientID = "tab-1:worker-meta"
 
 	// Pre-snapshot mutation records ack=2.
-	bus.PublishWorkerIdentity(owner, "Initial", clientID, 2)
+	bus.PublishWorkerIdentity(owner, "Initial", "os:linux", leapmuxv1.WorkerColor_WORKER_COLOR_BLUE, clientID, 2)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -270,7 +270,7 @@ func TestPrivateEventsBus_SnapshotVersionsFlushOnlyNewerEntitiesAndFreezeAck(t *
 				close(snapshotStarted)
 				<-releaseSnapshot
 				return PrivateSnapshotResult{
-					Updates:  []*leapmuxv1.WorkerStateUpdate{workerIdentityStateUpdate("Initial")},
+					Updates:  []*leapmuxv1.WorkerStateUpdate{workerIdentityStateUpdate("Initial", "os:linux", leapmuxv1.WorkerColor_WORKER_COLOR_BLUE)},
 					Versions: vers,
 				}, nil
 			},
@@ -284,7 +284,7 @@ func TestPrivateEventsBus_SnapshotVersionsFlushOnlyNewerEntitiesAndFreezeAck(t *
 	<-snapshotStarted
 
 	// Concurrent rename during snapshot bumps ack to 3.
-	bus.PublishWorkerIdentity(owner, "Renamed", clientID, 3)
+	bus.PublishWorkerIdentity(owner, "Renamed", "os:linux", leapmuxv1.WorkerColor_WORKER_COLOR_BLUE, clientID, 3)
 	close(releaseSnapshot)
 
 	require.Eventually(t, func() bool {
@@ -503,7 +503,7 @@ func TestPrivateEventsBus_ClientAckLRUCap256(t *testing.T) {
 	owner := userid.MustNew("user-1")
 
 	for i := 1; i <= 260; i++ {
-		bus.PublishWorkerIdentity(owner, "W", fmt.Sprintf("client-%d", i), uint64(i))
+		bus.PublishWorkerIdentity(owner, "W", "os:linux", leapmuxv1.WorkerColor_WORKER_COLOR_RED, fmt.Sprintf("client-%d", i), uint64(i))
 	}
 	assert.Equal(t, uint64(0), bus.ClientAck(owner, "client-1"), "oldest clients past 256 must be evicted")
 	assert.Equal(t, uint64(0), bus.ClientAck(owner, "client-4"))

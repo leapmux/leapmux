@@ -945,7 +945,8 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	// 1. Worker identity.
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO) {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO)
-		appendUpdate(workerIdentityStateUpdate(svc.DisplayName()))
+		name, icon, color := svc.Identity()
+		appendUpdate(workerIdentityStateUpdate(name, icon, color))
 	}
 
 	// Determine open agent and terminal IDs once if any of AGENTS / CONTROLS /

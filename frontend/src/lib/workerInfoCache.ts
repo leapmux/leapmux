@@ -7,10 +7,13 @@
  * holds the synchronous view its reactive readers need.
  */
 
+import type { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { localStorageDrop, localStorageLoad, localStorageStore, PREFIX_WORKER_INFO } from './browserStorage'
 
 export interface WorkerInfo {
   name: string
+  icon?: string
+  color?: WorkerColor
   os: string
   arch: string
   homeDir: string

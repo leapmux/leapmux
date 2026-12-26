@@ -825,6 +825,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure:  "the owner controls the shared gateway on this Worker",
 		leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure:        "the owner controls the shared gateway on this Worker",
 		leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure:                "renames the Worker itself, not a tab or workspace",
+		leapmuxv1connect.WorkerSystemServiceUpdateWorkerAppearanceProcedure:      "configures the Worker's icon and color, not a tab or workspace",
 		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:           "TestArtifactPublicationRefusesAnArchivedTurn checks the scoped IPC caller at commit",
 		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:         "derives snapshots from saved history while leaving the archived transcript intact",
 		leapmuxv1connect.WorkerArtifactServiceStageArtifactDiscoveryProcedure:    "buffers a discovery request in memory",

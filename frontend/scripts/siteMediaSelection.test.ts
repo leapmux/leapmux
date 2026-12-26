@@ -105,6 +105,21 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(false)
   })
 
+  it('selects worker-appearance-dialog in the ssh-hosts group without main workspace or video browser', () => {
+    const plan = parseMediaSelection(['worker-appearance-dialog'])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: [],
+      needsMainWorkspace: false,
+      needsSshFixture: true,
+      needsVideoBrowser: false,
+    })
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots]).toEqual(['worker-appearance-dialog'])
+    expect([...plan.groups]).toEqual(['ssh-hosts'])
+  })
+
   it('captures the Browser tab screenshots in a workspace of their own, with no SSH fixture and no video browser', () => {
     const plan = parseMediaSelection(['browser-tab-agent-control', 'site/static/images/docs/browser-pick-popover-dark.png'])
     expect(plan.mode).toBe('run')

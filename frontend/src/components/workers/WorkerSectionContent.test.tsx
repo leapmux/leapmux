@@ -2051,7 +2051,9 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     const nameEl = screen.getByTestId('ssh-host-name')
     expect(spacer).not.toBeNull()
     expect(spacer).toHaveAttribute('aria-hidden', 'true')
-    expect(spacer!.nextElementSibling?.contains(nameEl)).toBe(true)
+    const iconEl = spacer!.nextElementSibling
+    expect(iconEl?.getAttribute('data-testid')).toBe('worker-icon')
+    expect(iconEl?.nextElementSibling?.contains(nameEl)).toBe(true)
   })
 
   it('renders inline Sign in button for AUTH_REQUIRED only on local Desktop gateways and hides it for remote gateways or browsers', () => {

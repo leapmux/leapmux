@@ -236,6 +236,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get workerLifecycle() { return props.workerLifecycle },
     get onRestartHermesGateway() { return props.onRestartHermesGateway },
     get onRenameWorker() { return props.onRenameWorker },
+    get onEditWorkerAppearance() { return props.onEditWorkerAppearance },
     get onOpenVersionMismatch() { return props.onOpenVersionMismatch },
     get resolvePendingReason() { return props.resolvePendingReason },
     isSyncConnected: props.isSyncConnected,

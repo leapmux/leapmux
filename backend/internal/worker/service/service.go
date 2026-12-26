@@ -105,6 +105,8 @@ type Service struct {
 	renameMu            sync.Mutex
 	nameMu              sync.RWMutex
 	displayName         string
+	icon                string
+	color               leapmuxv1.WorkerColor
 
 	Queries    *db.Queries
 	Watchers   *WatcherManager // Fan-out manager for event broadcasting
@@ -803,8 +805,10 @@ type Config struct {
 	DataDir string // Empty makes data-dir-relative paths resolve to CWD
 
 	// Optional.
-	WorkerID string // This worker's ID (set after registration)
-	Name     string // Worker display name (from LEAPMUX_WORKER_NAME, defaults to hostname)
+	WorkerID string                // This worker's ID (set after registration)
+	Name     string                // Worker display name (from LEAPMUX_WORKER_NAME, defaults to hostname)
+	Icon     string                // Worker icon identifier (os:<name> or lucide:<name>)
+	Color    leapmuxv1.WorkerColor // Worker theme palette color slot
 	// ControlCLI is the absolute path of the leapmux binary used for control IPC
 	// links and local-binary SSH provisioning (never falls back to os.Executable).
 	ControlCLI string
@@ -916,6 +920,8 @@ func New(cfg Config) *Service {
 	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
 		Config:          cfg,
 		displayName:     cfg.Name,
+		icon:            cfg.Icon,
+		color:           cfg.Color,
 		Queries:         queries,
 		Watchers:        watchers,
 		Output:          output,
@@ -2006,11 +2012,34 @@ func (svc *Service) DisplayName() string {
 	return svc.Name
 }
 
+// Identity returns a consistent snapshot of the Worker's current display name,
+// icon identifier, and theme palette color.
+func (svc *Service) Identity() (name, icon string, color leapmuxv1.WorkerColor) {
+	svc.nameMu.RLock()
+	name = svc.displayName
+	icon = svc.icon
+	color = svc.color
+	svc.nameMu.RUnlock()
+	if name == "" {
+		name = svc.Name
+	}
+	return name, icon, color
+}
+
 // setDisplayName updates the Worker's in-memory display name. Callers must hold
 // svc.renameMu and persist the name to worker_settings before calling this.
 func (svc *Service) setDisplayName(name string) {
 	svc.nameMu.Lock()
 	svc.displayName = name
+	svc.nameMu.Unlock()
+}
+
+// setAppearance updates the Worker's in-memory icon and color. Callers must hold
+// svc.renameMu and persist the appearance to worker_settings before calling this.
+func (svc *Service) setAppearance(icon string, color leapmuxv1.WorkerColor) {
+	svc.nameMu.Lock()
+	svc.icon = icon
+	svc.color = color
 	svc.nameMu.Unlock()
 }
 

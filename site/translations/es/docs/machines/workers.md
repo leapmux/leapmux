@@ -3,7 +3,7 @@ title: "Sus máquinas (Workers)"
 description: "Lea la lista Workers: vea qué máquina está en línea, vuelva a conectarla, deténgala, reiníciela o actualícela, y compruebe una máquina cuya clave cambió."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
 ---
 
 Esta página explica la sección **Workers** de la barra lateral izquierda. Muestra las máquinas que ejecutan sus agentes, y desde ella puede controlar cada máquina.
@@ -12,14 +12,26 @@ Un Worker es el componente de LeapMux que se ejecuta en una máquina e inicia en
 
 ## Leer la lista {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="La sección Workers con cuatro máquinas: ml-train, con un distintivo SSH, gpu-devbox y Local tienen un punto verde, y staging-box tiene un punto ámbar, el texto Unknown host key y el botón Verify Key" caption="Cada fila es una máquina. El punto muestra su estado." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="La sección Workers con cuatro máquinas: ml-train con un icono azul de CPU y un distintivo SSH, gpu-devbox con un icono naranja de Linux, Local con un icono verde azulado de macOS (cada una con un punto verde) y staging-box con un punto ámbar, el texto Unknown host key y el botón Verify Key" caption="Cada fila es una máquina. Su icono coloreado la identifica en toda la aplicación, y el punto muestra su estado." >}}
 
 - **Punto verde:** La máquina está en línea.
 - **Punto rojo:** La máquina está sin conexión. Sus pestañas muestran su último contenido, y usted no puede usarlas.
 - **Punto ámbar:** La máquina requiere su atención. La línea situada debajo del nombre indica el motivo.
 - **Distintivo SSH:** LeapMux se conecta a esta máquina [por SSH](/docs/machines/ssh-hosts/).
 
+Cada máquina recibe un icono correspondiente a su sistema operativo (Linux, macOS o Windows) y un color de la paleta del tema activo cuando se registra o se inicia por primera vez. Cuando tiene más de una máquina, LeapMux muestra el icono coloreado de la máquina en los checkouts, las carpetas y las pestañas para que pueda identificar a qué máquina pertenece cada elemento. Las pestañas situadas dentro de un checkout o una carpeta omiten el icono repetido de la máquina, salvo cuando una pestaña hija se ejecuta en una máquina diferente.
+
 Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones. Haga doble clic en el nombre para cambiarlo.
+
+### Cambiar el icono y el color de una máquina {#change-a-machines-icon-and-color}
+
+{{< screenshot src="worker-appearance-dialog" alt="El cuadro de diálogo Customize Worker para gpu-devbox con una vista previa en vivo que incluye una fila de checkout de ejemplo, nueve muestras de color del tema con el naranja seleccionado, el botón Random, pestañas de categorías de iconos, un cuadro de búsqueda y una cuadrícula de iconos" caption="Elija un color del tema y cualquier icono de sistema operativo o de Lucide para una máquina." >}}
+
+1. Haga clic en el icono de la máquina en **Workers**, o abra su menú `⋯` y seleccione **Change Icon & Color…**.
+2. Seleccione un color de la paleta del tema o haga clic en **Random** para obtener otro color.
+3. Seleccione un icono de sistema operativo o busque cualquier icono de Lucide y, después, haga clic en **Save**.
+
+La elección se guarda en la máquina y se adapta automáticamente cuando cambia de tema. También puede pasar `--icon` y `--icon-color` a `leapmux daemon worker register`.
 
 Cuando inicia un agente, una terminal o una pestaña de navegador, la máquina se selecciona en el menú **Worker** del lanzador.
 

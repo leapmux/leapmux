@@ -70,7 +70,10 @@ export function renameTab(deps: RenameTabDeps, tab: Tab, typed: string): void {
       if (storageAccountId() !== account)
         return
       if (outcome.kind === 'committed') {
-        deps.metadata.patch(tab.id, { title: outcome.value || title })
+        const finalTitle = typeof outcome.value === 'string' && outcome.value
+          ? outcome.value
+          : title
+        deps.metadata.patch(tab.id, { title: finalTitle })
         return
       }
       showWarnToast('Failed to rename agent', outcome.reason)
@@ -87,9 +90,12 @@ export function renameTab(deps: RenameTabDeps, tab: Tab, typed: string): void {
       if (storageAccountId() !== account)
         return
       if (outcome.kind === 'committed') {
+        const finalTitle = typeof outcome.value === 'string' && outcome.value
+          ? outcome.value
+          : title
         // Clearing ptyTitle lets a manual rename stick: TitleChanged only
         // patches ptyTitle, and tabDisplayLabel prefers title.
-        deps.metadata.patch(tab.id, { title: outcome.value || title, ptyTitle: '' })
+        deps.metadata.patch(tab.id, { title: finalTitle, ptyTitle: '' })
         return
       }
       showWarnToast('Failed to rename terminal', outcome.reason)

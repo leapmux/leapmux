@@ -989,5 +989,49 @@ describe('WorkerContextMenu', () => {
       expect(restart).not.toHaveAttribute('aria-describedby')
       expect(stop).not.toHaveAttribute('aria-describedby')
     })
+
+    it('offers Change Icon & Color when online and disables it with a reason when offline', () => {
+      const onEditAppearance = vi.fn()
+      const onlineView = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onEditAppearance,
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const item = screen.getByTestId('worker-menu-appearance')
+      expect(item).toHaveTextContent('Change Icon & Color…')
+      expect(item).toBeEnabled()
+      item.click()
+      expect(onEditAppearance).toHaveBeenCalledOnce()
+      onlineView.unmount()
+
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: false,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onEditAppearance: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const offlineItem = screen.getByTestId('worker-menu-appearance')
+      expect(offlineItem).toBeDisabled()
+      expect(offlineItem).toHaveAccessibleDescription('Reconnect the Worker to change its icon and color.')
+    })
   })
 })

@@ -663,13 +663,23 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onWorkerIdentity: (evt, meta) => {
           if (!isCurrent())
             return
+          const workerAppearance = evt.icon && evt.color
+            ? { icon: evt.icon, color: evt.color }
+            : undefined
           metaSync.applyAuthoritative(
             workerId,
-            { workerName: evt.name },
+            {
+              ...(evt.name ? { workerName: evt.name } : {}),
+              ...(workerAppearance ? { workerAppearance } : {}),
+            },
             meta.ackedClientSeq,
           )
-          if (evt.name)
-            workerInfoStore.applyIdentity(workerId, evt.name)
+          if (evt.name || workerAppearance) {
+            workerInfoStore.applyIdentity(workerId, {
+              ...(evt.name ? { name: evt.name } : {}),
+              ...workerAppearance,
+            })
+          }
         },
         onAgentState: (level, meta) => {
           if (!acceptsWorkerTabState(level.agentId, TabTypeEnum.AGENT))

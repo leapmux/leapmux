@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { iconSize } from '~/styles/tokens'
+import { iconButtonHover, iconSize } from '~/styles/tokens'
 
 /**
  * The workers list fills the width of its section, so a row clips its name.
@@ -27,6 +27,23 @@ export const statusWarning = style({
 export const chevronSpacer = style({
   flexShrink: 0,
   width: iconSize.sm,
+})
+
+export const workerIconButton = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '2px',
+  margin: '-2px',
+  border: 'none',
+  borderRadius: 'var(--radius-small)',
+  background: 'transparent',
+  cursor: 'pointer',
+  flexShrink: 0,
+  transition: 'background var(--transition-fast)',
+  selectors: {
+    '&:hover:not(:disabled)': iconButtonHover,
+  },
 })
 
 export const sshSubtitle = style({

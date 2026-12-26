@@ -2,7 +2,8 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
-import { KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { KEY_WORKER_APPEARANCES, KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createWorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { deferred, flush, inRoot } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -1054,6 +1055,85 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         await pending
         expect(store.getName(idA)).toBe('Alpha')
         expect(store.workerInfo(idA)?.name).toBe('Alpha')
+        metaSync.resetAll()
+        dispose()
+      })
+    })
+  })
+
+  describe('worker appearance caching and sync', () => {
+    it('hydrates appearance synchronously from KEY_WORKER_APPEARANCES on cold start and prunes deregistered workers', async () => {
+      await inRoot(async () => {
+        const idA = uniqueWorkerId()
+        const idB = uniqueWorkerId()
+        setStorageAccountForTests('user-appearance-hydrate')
+        localStorageSet(KEY_WORKER_APPEARANCES, {
+          [idA]: { icon: 'os:macos', color: WorkerColor.TEAL },
+          [idB]: { icon: 'lucide:rocket', color: WorkerColor.ORANGE },
+        })
+
+        const store = createWorkerInfoStore()
+        expect(store.getAppearance(idA)).toEqual({ icon: 'os:macos', color: WorkerColor.TEAL })
+        expect(store.getAppearance(idB)).toEqual({ icon: 'lucide:rocket', color: WorkerColor.ORANGE })
+
+        store.pruneNames(new Set([idA]))
+        expect(store.getAppearance(idA)).toEqual({ icon: 'os:macos', color: WorkerColor.TEAL })
+        expect(store.getAppearance(idB)).toBeNull()
+        expect(localStorageGet<Record<string, unknown>>(KEY_WORKER_APPEARANCES)?.[idB]).toBeUndefined()
+      })
+    })
+
+    it('blocks stale in-flight GetWorkerSystemInfo from clobbering a newer applyIdentity appearance edit', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-appearance-race')
+        const rpc = deferred<ReturnType<typeof makeRespFor>>()
+        mockGetWorkerSystemInfo.mockImplementationOnce(() => rpc.promise)
+
+        const store = createWorkerInfoStore()
+        const fetchPromise = store.fetchWorkerInfo(id, { force: true })
+
+        store.applyIdentity(id, { icon: 'lucide:cpu', color: WorkerColor.INDIGO })
+        rpc.resolve(makeRespFor(id, { name: 'GPU Box', icon: 'os:linux', color: WorkerColor.RED }))
+        await fetchPromise
+
+        expect(store.getAppearance(id)).toEqual({ icon: 'lucide:cpu', color: WorkerColor.INDIGO })
+        expect(store.workerInfo(id)?.icon).toBe('lucide:cpu')
+        expect(store.workerInfo(id)?.color).toBe(WorkerColor.INDIGO)
+        dispose()
+      })
+    })
+
+    it('overlays pending workerMetaSync appearance updates at 0 ms and rolls back on rejection', async () => {
+      await createRoot(async (dispose) => {
+        const idA = uniqueWorkerId()
+        setStorageAccountForTests('user-appearance-overlay')
+        mockGetWorkerSystemInfo.mockResolvedValueOnce(
+          makeRespFor(idA, { name: 'Alpha', icon: 'os:linux', color: WorkerColor.GREEN }),
+        )
+
+        const rpc = deferred<void>()
+        const metaSync = createWorkerMetaSyncRegistry({
+          send: async (_workerId, entries) => {
+            await rpc.promise
+            return entries.map(() => ({ kind: 'rejected' as const, reason: new Error('rejected') }))
+          },
+        })
+        const store = createWorkerInfoStore({ metaSync })
+        await store.fetchWorkerInfo(idA, { force: true })
+        expect(store.getAppearance(idA)).toEqual({ icon: 'os:linux', color: WorkerColor.GREEN })
+
+        const pending = metaSync.engineFor(idA).commit({
+          kind: 'updateWorkerAppearance',
+          icon: 'lucide:flame',
+          color: WorkerColor.RED,
+        })
+        expect(store.getAppearance(idA)).toEqual({ icon: 'lucide:flame', color: WorkerColor.RED })
+        expect(store.workerInfo(idA)?.icon).toBe('lucide:flame')
+
+        rpc.resolve()
+        await pending
+        expect(store.getAppearance(idA)).toEqual({ icon: 'os:linux', color: WorkerColor.GREEN })
         metaSync.resetAll()
         dispose()
       })

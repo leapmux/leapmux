@@ -585,7 +585,7 @@ func TestStoreQuotaPlaceholderCleanupAndOverviewFilters(t *testing.T) {
 	_, err = st.UpdateConfig(t.Context(), &leapmuxv1.UpdateUsageConfigRequest{RetentionDays: &zero}, nil)
 	require.NoError(t, err)
 	q := db.New(sqlDB)
-	require.NoError(t, q.DeleteWorkerDisplayName(t.Context()))
+	require.NoError(t, q.ClearWorkerDisplayName(t.Context()))
 	retDays, err := st.GetRetentionDays(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, int32(0), retDays, "ClearDisplayName must not wipe usage_settings.retention_days")

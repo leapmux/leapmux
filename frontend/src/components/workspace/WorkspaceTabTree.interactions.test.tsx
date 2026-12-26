@@ -1137,7 +1137,7 @@ describe('WorkspaceTabTree interactions', () => {
         const tip = hoverForTooltip(row.querySelector(`.${labelWithStats}`)!)
         const name = tip!.querySelector('[data-testid="working-tree-worker"]')!.textContent
         unhoverTooltip(row.querySelector(`.${labelWithStats}`)!)
-        expect(within(row).getByTestId('checkout-label').textContent).toBe(`r · feature (${name})`)
+        expect(within(row).getByTestId('checkout-label').textContent).toBe('r · feature')
         return name
       })
 

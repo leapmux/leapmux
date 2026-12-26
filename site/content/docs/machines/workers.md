@@ -11,14 +11,26 @@ A Worker is the part of LeapMux that runs on a machine and starts the agents, te
 
 ## Read the list
 
-{{< screenshot src="workers-sidebar-ssh" alt="The Workers section with four machines: ml-train with an SSH badge, gpu-devbox, and Local have a green dot, and staging-box has an amber dot, the text Unknown host key, and the Verify Key button" caption="Each row is one machine. The dot shows its state." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="The Workers section with four machines: ml-train with a blue CPU icon and an SSH badge, gpu-devbox with an orange Linux icon, Local with a teal macOS icon (each with a green dot), and staging-box with an amber dot, the text Unknown host key, and the Verify Key button" caption="Each row is one machine. Its colored icon identifies it across the app, and the dot shows its state." >}}
 
 - **Green dot:** The machine is online.
 - **Red dot:** The machine is offline. Its tabs show their last content, and you cannot use them.
 - **Amber dot:** The machine needs your attention. The line below the name says why.
 - **SSH badge:** LeapMux connects to this machine [over SSH](/docs/machines/ssh-hosts/).
 
+Each machine gets an icon for its operating system (Linux, macOS, or Windows) and a color from the active theme palette when it registers or starts for the first time. When you have more than one machine, LeapMux shows the machine's colored icon on checkouts, folders, and tabs so you can tell which machine owns each one. Tabs inside a checkout or folder omit the repeated machine icon unless a child tab runs on a different machine.
+
 Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open its `⋯` menu, or right-click the row, for its version, its operating system, and all actions. Double-click the name to change it.
+
+### Change a machine's icon and color
+
+{{< screenshot src="worker-appearance-dialog" alt="The Customize Worker dialog for gpu-devbox showing a live preview with a sample checkout row, nine theme color swatches with orange selected, a Random button, icon category tabs, a search box, and a grid of icons" caption="Pick a theme color and any OS or Lucide icon for a machine." >}}
+
+1. Click the machine's icon in **Workers**, or open its `⋯` menu and choose **Change Icon & Color…**.
+2. Pick a color from the theme palette, or click **Random** for another color.
+3. Choose an operating system icon or search for any Lucide icon, then click **Save**.
+
+The choice is stored on the machine and adapts automatically when you switch themes. You can also pass `--icon` and `--icon-color` to `leapmux daemon worker register`.
 
 When you start an agent, a terminal, or a browser tab, the **Worker** menu of the launcher selects the machine.
 

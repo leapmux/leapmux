@@ -25,6 +25,8 @@ import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
+import { Tooltip } from '~/components/common/Tooltip'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { openDevtools } from '~/components/shell/UserMenuState'
 import * as shared from '~/components/tree/sharedTree.css'
 import { actionSlot, actionSlotResting, sidebarActionsSlot } from '~/components/tree/sidebarActions.css'
@@ -34,6 +36,7 @@ import { useTabTunnels } from '~/context/TabTunnelContext'
 import { useTunnel } from '~/context/TunnelContext'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { SshErrorCode, SshHostStage, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { buildNoticeLabels, formatBuildLabel, workerBuildNotice } from '~/lib/buildComparison'
@@ -84,6 +87,7 @@ export interface WorkerSectionContentProps {
   onRestartHermesGateway?: ((workerId: string) => void) | undefined
   onDeregister: (worker: Worker) => void
   onRename?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
+  onEditAppearance?: ((workerId: string) => void) | undefined
   onRegisterWorker?: () => void
   onOpenVersionMismatch?: ((workerId: string) => void) | undefined
   sshHostActions?: SshHostActions | undefined
@@ -939,6 +943,27 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       ? shared.chevronExpanded
                       : ''}`}
                   />
+                  <Show
+                    when={worker().online && props.onEditAppearance}
+                    fallback={<WorkerIcon workerId={workerId} size="sm" />}
+                  >
+                    {onEdit => (
+                      <Tooltip text="Change Icon & Color" showWhen="always">
+                        <button
+                          type="button"
+                          class={styles.workerIconButton}
+                          aria-label="Change Icon & Color"
+                          data-testid="worker-row-icon-button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onEdit()(workerId)
+                          }}
+                        >
+                          <WorkerIcon workerId={workerId} size="sm" />
+                        </button>
+                      </Tooltip>
+                    )}
+                  </Show>
                   {renderTitleOrRename(renameRowKey, () => workerName() || '\u2014', 'worker-name', commitWorkerRename)}
                   <Show when={linkedSsh()}>
                     <span class="badge compact" data-variant="secondary" data-testid="worker-ssh-badge">SSH</span>
@@ -994,6 +1019,9 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId }),
                           workerLifecycle: props.workerLifecycle?.row(workerId, () => workerReviewFocus(workerId)),
                           onRestartHermesGateway: gatewayAction(),
+                          onEditAppearance: props.onEditAppearance
+                            ? () => props.onEditAppearance?.(workerId)
+                            : undefined,
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
                           onDeregister: () => props.onDeregister(worker()),
                         }}
@@ -1160,6 +1188,13 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     class={styles.chevronSpacer}
                     aria-hidden="true"
                     data-testid="ssh-host-chevron-spacer"
+                  />
+                  <WorkerIcon
+                    {...(entry().host.status?.remoteOs
+                      ? { os: entry().host.status!.remoteOs }
+                      : {})}
+                    color={WorkerColor.NEUTRAL}
+                    size="sm"
                   />
                   {renderTitleOrRename(renameRowKey, label, 'ssh-host-name', commitSshRename)}
                   <span class="badge compact" data-variant="secondary" data-testid="worker-ssh-badge">SSH</span>

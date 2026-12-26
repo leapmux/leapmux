@@ -3,7 +3,7 @@ title: "내 컴퓨터(Worker) 관리하기"
 description: "Workers 목록에서 어떤 컴퓨터가 온라인인지 보고, 다시 연결하고, 중지하고, 다시 시작하고, 업데이트하고, 키가 바뀐 컴퓨터를 확인하는 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 03a0b38ccc43f7c34735f212386f530fd67a2a1f
 ---
 
 이 페이지에서는 왼쪽 사이드바의 **Workers** 섹션을 설명합니다. 이 섹션에는 에이전트를 실행하는 컴퓨터가 표시되며, 여기에서 각 컴퓨터를 제어합니다.
@@ -12,14 +12,26 @@ Worker는 컴퓨터에서 실행되면서 그곳의 에이전트, 터미널, 브
 
 ## 목록 보는 법 {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="컴퓨터 네 대가 있는 Workers 섹션. ml-train, gpu-devbox, Local에는 초록색 점이 있고, 그중 ml-train에는 SSH 배지가 있습니다. staging-box에는 주황색 점, Unknown host key라는 텍스트, Verify Key 버튼이 있습니다." caption="행 하나가 컴퓨터 한 대입니다. 점은 컴퓨터의 상태를 나타냅니다." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="컴퓨터 네 대가 있는 Workers 섹션. ml-train에는 파란색 CPU 아이콘과 SSH 배지가 있고, gpu-devbox에는 주황색 Linux 아이콘, Local에는 청록색 macOS 아이콘이 있으며 세 컴퓨터 모두 초록색 점이 있습니다. staging-box에는 주황색 점, Unknown host key라는 텍스트, Verify Key 버튼이 있습니다." caption="행 하나가 컴퓨터 한 대입니다. 색상이 적용된 아이콘으로 앱 전체에서 컴퓨터를 구분하고, 점으로 상태를 확인합니다." >}}
 
 - **초록색 점:** 컴퓨터가 온라인입니다.
 - **빨간색 점:** 컴퓨터가 오프라인입니다. 이 컴퓨터의 탭에는 마지막 내용이 표시되며, 탭을 사용할 수는 없습니다.
 - **주황색 점:** 컴퓨터를 확인해야 합니다. 이름 아래의 줄에 이유가 나옵니다.
 - **SSH 배지:** LeapMux가 이 컴퓨터에 [SSH로](/docs/machines/ssh-hosts/) 연결합니다.
 
+각 컴퓨터에는 처음 등록되거나 시작될 때 운영체제(Linux, macOS, Windows)에 맞는 아이콘과 현재 테마 팔레트의 색상이 지정됩니다. 컴퓨터가 두 대 이상이면 LeapMux가 체크아웃, 폴더, 탭에 색상이 적용된 해당 컴퓨터 아이콘을 표시하여 각 항목이 어느 컴퓨터에 속하는지 바로 구분할 수 있습니다. 체크아웃이나 폴더 안의 탭에는 컴퓨터 아이콘이 중복 표시되지 않으며, 하위 탭이 다른 컴퓨터에서 실행되는 경우에만 표시됩니다.
+
 행을 클릭하면 그 컴퓨터로 연결된 [터널](/docs/machines/tunnels/)이 표시됩니다. 버전, 운영체제, 모든 동작을 보려면 `⋯` 메뉴를 열거나 행을 마우스 오른쪽 버튼으로 클릭하세요. 이름을 바꾸려면 이름을 두 번 클릭하세요.
+
+### 컴퓨터의 아이콘과 색상 변경하기 {#change-a-machines-icon-and-color}
+
+{{< screenshot src="worker-appearance-dialog" alt="gpu-devbox의 Customize Worker 대화 상자. 예시 체크아웃 행이 포함된 실시간 미리 보기, 주황색이 선택된 테마 색상 견본 9개, Random 버튼, 아이콘 카테고리 탭, 검색 상자, 아이콘 격자가 표시되어 있습니다." caption="컴퓨터에 사용할 테마 색상과 운영체제 또는 Lucide 아이콘을 선택하세요." >}}
+
+1. **Workers**에서 컴퓨터 아이콘을 클릭하거나, `⋯` 메뉴를 열고 **Change Icon & Color…**\ 를 선택하세요.
+2. 테마 팔레트에서 색상을 고르거나 **Random**을 클릭해 다른 색상으로 바꾸세요.
+3. 운영체제 아이콘을 고르거나 원하는 Lucide 아이콘을 검색한 다음 **Save**를 클릭하세요.
+
+선택한 아이콘과 색상은 해당 컴퓨터에 저장되며 테마를 바꿀 때 자동으로 맞춰집니다. `leapmux daemon worker register` 명령에 `--icon`과 `--icon-color` 플래그를 전달해 지정할 수도 있습니다.
 
 에이전트, 터미널, 브라우저 탭을 시작할 때는 런처의 **Worker** 메뉴에서 컴퓨터를 선택합니다.
 

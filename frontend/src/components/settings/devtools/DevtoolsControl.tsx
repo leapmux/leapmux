@@ -12,7 +12,6 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Laptop from 'lucide-solid/icons/laptop'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import Server from 'lucide-solid/icons/server'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import { batch, createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { devtoolsClient, inspectMachine, inspectMachines } from '~/api/devtools'
@@ -20,6 +19,7 @@ import { Alert } from '~/components/common/Alert'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { clearDevtoolsTarget, devtoolsTarget } from '~/components/shell/UserMenuState'
 import { useAuth } from '~/context/AuthContext'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
@@ -679,14 +679,17 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                                   class={styles.machineIcon}
                                   aria-hidden="true"
                                 />
-                                <Icon
-                                  icon={route === 'desktop'
-                                    ? Laptop
-                                    : Server}
-                                  size="xs"
-                                  class={styles.machineIcon}
-                                  aria-hidden="true"
-                                />
+                                <Show
+                                  when={route === 'desktop'}
+                                  fallback={<WorkerIcon workerId={m().workerId} os={m().os} size="xs" class={styles.machineIcon} />}
+                                >
+                                  <Icon
+                                    icon={Laptop}
+                                    size="xs"
+                                    class={styles.machineIcon}
+                                    aria-hidden="true"
+                                  />
+                                </Show>
                                 <span class={styles.machineLabel}>{m().label}</span>
                               </button>
                               <div class={styles.machineMeta}>

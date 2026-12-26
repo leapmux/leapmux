@@ -22,6 +22,7 @@ import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
@@ -29,7 +30,6 @@ import { NotificationDot } from '~/components/common/NotificationDot'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
-import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
@@ -626,7 +626,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               })}
             >
               <span class={styles.tabIcon}>
-                <TabTypeIcon tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
+                <TabRefIcons tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
               </span>
               {surface.renderLabel()}
             </button>
@@ -1175,7 +1175,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                           {progress => <TabProgressWash progress={progress()} />}
                         </Show>
                         <span class={styles.tabIcon}>
-                          <TabTypeIcon tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
+                          <TabRefIcons tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
                         </span>
                         <span class={styles.mobileClippedLabel}>{tabDisplayLabel(tab())}</span>
                         <Show when={tab().hasNotification}>

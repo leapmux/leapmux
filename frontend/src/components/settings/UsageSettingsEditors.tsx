@@ -12,6 +12,7 @@ import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Icon } from '~/components/common/Icon'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { UsagePriceOverrideDialog } from '~/components/usage/UsagePriceOverrideDialog'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
@@ -165,6 +166,7 @@ export const UsageWorkerConfigEditor: Component<UsageSettingsEditorProps> = (pro
     workers().map(w => ({
       value: w.id,
       label: w.name,
+      leading: () => <WorkerIcon workerId={w.id} size="xs" />,
       detail: {
         text: () => (w.online ? 'online' : 'offline'),
       },

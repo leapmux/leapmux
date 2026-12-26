@@ -44,6 +44,11 @@ service WorkerSystemService {
   rpc RenameWorker(RenameWorkerRequest) returns (RenameWorkerResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
+  // Persist a new icon and theme palette color for this Worker and publish
+  // WorkerIdentityState to connected clients of the owner.
+  rpc UpdateWorkerAppearance(UpdateWorkerAppearanceRequest) returns (UpdateWorkerAppearanceResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
   rpc ReviewHermesGatewayRestart(ReviewHermesGatewayRestartRequest) returns (ReviewHermesGatewayRestartResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
@@ -65,6 +70,21 @@ service WorkerSystemService {
   rpc ApplySshWorkerLifecycle(ApplySshWorkerLifecycleRequest) returns (ApplySshWorkerLifecycleResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
+}
+
+// Semantic theme-palette slot for a Worker's icon color. Ordinals 1..8 are
+// chromatic slots eligible for random assignment on registration; 9 is neutral.
+enum WorkerColor {
+  WORKER_COLOR_UNSPECIFIED = 0;
+  WORKER_COLOR_RED = 1;
+  WORKER_COLOR_ORANGE = 2;
+  WORKER_COLOR_AMBER = 3;
+  WORKER_COLOR_GREEN = 4;
+  WORKER_COLOR_TEAL = 5;
+  WORKER_COLOR_BLUE = 6;
+  WORKER_COLOR_INDIGO = 7;
+  WORKER_COLOR_MAGENTA = 8;
+  WORKER_COLOR_NEUTRAL = 9;
 }
 
 enum WorkerLaunchKind {
@@ -252,6 +272,10 @@ message GetWorkerSystemInfoResponse {
   // The caller can request these reviews on this launch. Each operation
   // still requires a fresh review and confirmation on the same channel.
   repeated WorkerLifecycleAction reviewable_lifecycle_actions = 12;
+  // Prefixed Worker icon identifier (e.g. "os:linux", "lucide:server").
+  string icon = 13;
+  // Semantic theme palette color slot for the Worker's icon.
+  WorkerColor color = 14;
 }
 
 message RenameWorkerRequest {
@@ -263,6 +287,18 @@ message RenameWorkerRequest {
 message RenameWorkerResponse {
   // The cleaned display name persisted by the Worker.
   string name = 1;
+}
+
+message UpdateWorkerAppearanceRequest {
+  string icon = 1;
+  WorkerColor color = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
+}
+
+message UpdateWorkerAppearanceResponse {
+  string icon = 1;
+  WorkerColor color = 2;
 }
 
 message GetBrowserAvailabilityRequest {}

@@ -675,6 +675,9 @@ export function buildSectionDef(
           {...(ctx.onRenameWorker !== undefined
             ? { onRename: ctx.onRenameWorker }
             : {})}
+          {...(ctx.onEditWorkerAppearance !== undefined
+            ? { onEditAppearance: ctx.onEditWorkerAppearance }
+            : {})}
           {...(ctx.onOpenVersionMismatch !== undefined
             ? { onOpenVersionMismatch: ctx.onOpenVersionMismatch }
             : {})}

@@ -11,6 +11,7 @@ import "leapmux/v1/tab_creation.proto";
 import "leapmux/v1/terminal.proto";
 import "leapmux/v1/usage.proto";
 import "leapmux/v1/watch.proto";
+import "leapmux/v1/worker_system.proto";
 import "leapmux/v1/worker_tab.proto";
 
 // WorkerPrivateService is a worker-side service whose RPCs travel
@@ -288,6 +289,8 @@ message WorkerBootstrapComplete {
 
 message WorkerIdentityState {
   string name = 1;
+  string icon = 2;
+  WorkerColor color = 3;
 }
 
 // The ordinals are the severity order, most severe first: the Worker keeps the

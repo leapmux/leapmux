@@ -2,6 +2,7 @@ import type { SetupNote, SetupShellStatus, SetupSkillDiff } from '~/generated/pr
 import type { CapabilityKey, SetupMachine } from '~/lib/devtoolsRepair'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
+import { WorkerRef } from '~/components/common/EntityRef'
 import { Spinner } from '~/components/common/Spinner'
 import { SetupCapabilityState, SetupCliCommandState, SetupNoteKind } from '~/generated/proto/leapmux/v1/setup_pb'
 import { capabilityLabels, formatMachineOS, isReplacement, repairPlan, selectionKey, skillSummary, verifiedMachine } from '~/lib/devtoolsRepair'
@@ -292,7 +293,11 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
     >
       <div class={styles.detailHeader}>
         <div class={styles.detailHeaderMain}>
-          <h3 class={styles.detailTitle}>{props.machine.label}</h3>
+          <h3 class={styles.detailTitle}>
+            <Show when={props.machine.workerId} fallback={props.machine.label}>
+              {id => <WorkerRef workerId={id()} label={props.machine.label} size="sm" />}
+            </Show>
+          </h3>
           <Show when={props.machine.os}>
             <span class={styles.mutedState}>{formatMachineOS(props.machine.os)}</span>
           </Show>

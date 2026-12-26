@@ -56,6 +56,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
     getOs: () => '',
     getHomeDir: () => undefined,
     getName: (id: string) => id,
+    getAppearance: () => null,
   },
   shouldPrefetchOnline: () => false,
   resetOnlinePrefetch: vi.fn(),

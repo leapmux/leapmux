@@ -33,6 +33,7 @@ import { ALL_VARIANTS, DARK_VARIANTS, LIGHT_VARIANTS, resolveVariant } from '~/s
 import { defaultTheme } from '~/styles/themes/default'
 import { bodyHeight, bodySafeAreaTop, breakpoints, scrollbarThumb, scrollbarThumbHover, scrollbarWidthPx } from '~/styles/tokens'
 import { darkVariantSelector, lightVariantSelector } from '~/styles/variantSelectors'
+import { workerPaletteVarsForVariant } from '~/styles/workerPalette'
 
 globalFontFace('Hack NF', {
   src: 'url("/fonts/HackNerdFont-3.003-Regular.woff2") format("woff2")',
@@ -322,6 +323,7 @@ globalStyle('html', {
     ...diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
     ...keyMaterialVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
     ...sidebarVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
+    ...workerPaletteVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
 
     // Crisp fast transition curve shared with the documentation site.
     '--transition-fast': `${DESIGN_TOKENS.motion.fastMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
@@ -385,6 +387,7 @@ for (const variant of LIGHT_VARIANTS) {
         ...diagramVarsForVariant(variant),
         ...keyMaterialVarsForVariant(variant),
         ...sidebarVarsForVariant(variant),
+        ...workerPaletteVarsForVariant(variant),
       },
     },
   )
@@ -402,6 +405,7 @@ for (const variant of DARK_VARIANTS) {
         ...diagramVarsForVariant(variant),
         ...keyMaterialVarsForVariant(variant),
         ...sidebarVarsForVariant(variant),
+        ...workerPaletteVarsForVariant(variant),
       },
     },
   )
