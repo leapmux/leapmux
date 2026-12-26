@@ -814,8 +814,8 @@ function rewriteCciAndConversationAutolinks(tokens: ProseToken[]): ProseToken[] 
     let nextText = tok.text
     if (!tok.isProtected) {
       nextText = nextText.replace(CCI_INLINE_LINK_RE, '$1$2')
-      nextText = nextText.replace(CCI_REF_DEF_RE, (match, prefix: string, scheme: string, offset: number) => {
-        if (offset === 0 && !atLineStart)
+      nextText = nextText.replace(CCI_REF_DEF_RE, (match, prefix: string, scheme: string, offset: number, source: string) => {
+        if (offset === 0 ? !atLineStart : source.charCodeAt(offset - 1) !== 0x0A)
           return match
         return `${prefix}${scheme}`
       })

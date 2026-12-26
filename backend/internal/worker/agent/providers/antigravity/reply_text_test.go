@@ -91,8 +91,8 @@ func TestAntigravityReplyTextPreprocessedPlannerMarkdown(t *testing.T) {
 		},
 		{
 			name:     "rewrites plugin-card, credential-card, automation-card, links, and strips goal marker",
-			planner:  map[string]any{"modifiedResponse": "<plugin-card catalog-id=\"antigravity-plugins-official/plugin/gdrive\"></plugin-card> [row.ts](cci:7://file:///a/row.ts:1:0-1:0) [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)\n\n<!-- GOAL_COMPLETE -->"},
-			wantText: "**Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`. [row.ts](file:///a/row.ts:1:0-1:0) Researcher (51d620af)",
+			planner:  map[string]any{"modifiedResponse": "<plugin-card catalog-id=\"antigravity-plugins-official/plugin/gdrive\"></plugin-card> <credential-card kind=\"env\" env-var=\"API_KEY\" /> <automation-card sidecar-id=\"nightly\" /> [row.ts](cci:7://file:///a/row.ts:1:0-1:0) [Researcher](conversation://51d620af-a7ad-4eeb-8103-a4f2760d3312)\n\n<!-- GOAL_COMPLETE -->"},
+			wantText: "**Plugin:** `antigravity-plugins-official/plugin/gdrive` — install via Antigravity `/plugin`. **Credential:** `API_KEY` — add this environment secret via Antigravity `/credentials`. **Automation:** `nightly` — manage in the Antigravity Automations dashboard. [row.ts](file:///a/row.ts:1:0-1:0) Researcher (51d620af)",
 			wantOK:   true,
 		},
 		{
