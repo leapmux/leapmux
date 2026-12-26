@@ -832,7 +832,10 @@ func TestWorkerChildCommitAcknowledgment(t *testing.T) {
 			defer cancel()
 			rd, wr, err := os.Pipe()
 			require.NoError(t, err)
-			defer func() { _ = rd.Close(); _ = wr.Close() }()
+			// Close the write end first, so that the pending Read of the goroutine
+			// below returns EOF. On Windows, a Close of the read end waits for that
+			// Read, and the Read never returns while the write end is open.
+			defer func() { _ = wr.Close(); _ = rd.Close() }()
 			events := make(chan workerEvent, 3)
 			go func() {
 				defer close(events)
