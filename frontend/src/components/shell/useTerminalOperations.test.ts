@@ -1,4 +1,5 @@
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { TerminalTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
@@ -170,7 +171,13 @@ function addTerminal(
   stores.metadata.patch(id, meta)
 }
 
-function setup(status?: TerminalStatus, tabOverrides: TabOverrides = {}, isMutatable = true, isQuakeTerminal: (id: string) => boolean = () => false) {
+function setup(
+  status?: TerminalStatus,
+  tabOverrides: TabOverrides = {},
+  isMutatable = true,
+  isQuakeTerminal: (id: string) => boolean = () => false,
+  onDirectInput?: (tab: TerminalTab) => void,
+) {
   const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
   publisher = createCanonicalTabPublisher(harness)
   let stores!: ReturnType<typeof createTestTabStores>
@@ -207,6 +214,7 @@ function setup(status?: TerminalStatus, tabOverrides: TabOverrides = {}, isMutat
       isWorkerStreamOnline: workerOnline.isOnline,
       isWorkerAvailableForLaunch: workerOnline.isOnline,
       onCloseExitedTab,
+      onDirectInput,
     })
     return d
   })
@@ -1126,6 +1134,32 @@ describe('useTerminalOperations.handleterminalinput', () => {
     await expect(ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))).resolves.toBeUndefined()
     expect(showWarnToastMock).toHaveBeenCalledTimes(1)
     expect(showWarnToastMock.mock.calls[0]?.[0]).toMatch(/close/i)
+  })
+
+  it('invokes onDirectInput only on accepted READY PTY input and EXITED Enter restart', async () => {
+    const onDirectInput = vi.fn()
+    const ready = setup(TerminalStatus.READY, {}, true, () => false, onDirectInput)
+    await ready.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
+
+    // Offline READY terminal does not fire onDirectInput.
+    onDirectInput.mockClear()
+    ready.workerOnline.setOnline('worker-1', false)
+    await ready.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
+    expect(onDirectInput).not.toHaveBeenCalled()
+
+    // Quake terminal input does not fire onDirectInput.
+    const quake = setup(TerminalStatus.READY, {}, true, id => id === 'tid-1', onDirectInput)
+    await quake.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
+    expect(onDirectInput).not.toHaveBeenCalled()
+
+    // EXITED: swallowed keys and Ctrl+D do not fire onDirectInput; single CR restart does.
+    const exited = setup(TerminalStatus.EXITED, {}, true, () => false, onDirectInput)
+    await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x61]))
+    await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x04]))
+    expect(onDirectInput).not.toHaveBeenCalled()
+    await exited.ops.handleTerminalInput('tid-1', new Uint8Array([0x0D]))
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
   })
 
   it('drops input while the worker is offline, and accepts it as soon as the worker reconnects', async () => {

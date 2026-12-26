@@ -27,6 +27,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
+import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
@@ -593,6 +594,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
         data-testid={surface.rowTestId}
         data-tab-type={tabTypeLabel(tab().type)}
         data-tab-id={tab().id}
+        data-attention-mode={tabAttentionModeAttr(tab().attentionMode)}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
         onClick={() => {
           if (wasDragging) {
@@ -634,6 +636,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
         >
           <TabRenameInput tab={tab} />
         </Show>
+        <TabAttentionModeIndicator mode={tab().attentionMode} class={styles.attentionModeIndicator} />
         <Show when={tab().tabStatus}>
           {status => <TabStatusBadge status={status()} />}
         </Show>

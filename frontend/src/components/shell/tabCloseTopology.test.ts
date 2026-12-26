@@ -73,6 +73,7 @@ describe('commitTabTopology', () => {
           parentTabId: '',
           parentRev: 0n,
           nativeRootAgentId: '',
+          attentionMode: 1,
         })
         const unhandled = vi.fn()
         process.on('unhandledRejection', unhandled)

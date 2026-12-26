@@ -226,6 +226,8 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 			addTabID(k.SetTabParent.GetParentTabId())
 		case *leapmuxv1.LayoutCommand_SetTabPresentation:
 			addTab(k.SetTabPresentation.GetTab())
+		case *leapmuxv1.LayoutCommand_SetTabAttentionMode:
+			addTab(k.SetTabAttentionMode.GetTab())
 		case *leapmuxv1.LayoutCommand_CloseTabs:
 			for _, t := range k.CloseTabs.GetTabs() {
 				addTab(t)
@@ -447,6 +449,8 @@ func (c *batchExecContext) executeOne(ctx context.Context, env *leapmuxv1.Layout
 		return c.execSetTabParent(ctx, k.SetTabParent)
 	case *leapmuxv1.LayoutCommand_SetTabPresentation:
 		return c.execSetTabPresentation(ctx, k.SetTabPresentation)
+	case *leapmuxv1.LayoutCommand_SetTabAttentionMode:
+		return c.execSetTabAttentionMode(ctx, k.SetTabAttentionMode)
 	case *leapmuxv1.LayoutCommand_CloseTabs:
 		return c.execCloseTabs(ctx, k.CloseTabs)
 	case *leapmuxv1.LayoutCommand_AddCheckoutPin:
@@ -1276,6 +1280,57 @@ func (c *batchExecContext) execSetTabPresentation(ctx context.Context, cmd *leap
 		FileDiffBase:     pres.fileDiffBase,
 		ArtifactViewMode: pres.artifactViewMode,
 		UpdatedRev:       c.newRev,
+	}); err != nil {
+		return cmdOutcome{}, err
+	}
+	return cmdOutcome{}, nil
+}
+
+func (c *batchExecContext) execSetTabAttentionMode(ctx context.Context, cmd *leapmuxv1.SetTabAttentionModeCommand) (cmdOutcome, error) {
+	tabIdent := cmd.GetTab()
+	if tabIdent == nil || tabIdent.GetTabId() == "" {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "tab is required"), nil
+	}
+	ls := c.tx.Layout()
+	owner := c.input.Owner
+	tabRow, err := ls.GetTab(ctx, owner, tabIdent.GetTabId())
+	if errors.Is(err, store.ErrNotFound) {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab not found"), nil
+	}
+	if err != nil {
+		return cmdOutcome{}, err
+	}
+	if tabIdent.GetTabType() != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED && tabRow.TabType != tabIdent.GetTabType() {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab type mismatch"), nil
+	}
+	if _, reason, msg, err := c.checkWorkspaceWritable(ctx, tabRow.WorkspaceID); err != nil || reason != 0 {
+		return rejectOutcome(reason, msg), err
+	}
+	allowed, err := c.canUseWorker(ctx, tabRow.WorkerID)
+	if err != nil {
+		return cmdOutcome{}, err
+	}
+	if !allowed {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF, "not authorized to modify tab attention mode"), nil
+	}
+
+	mode := cmd.GetAttentionMode()
+	switch mode {
+	case leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL,
+		leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED:
+	case leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED:
+		if !IsOrdinaryTab(*tabRow) || tabRow.ParentTabID == "" {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "delegated attention mode requires an ordinary child tab"), nil
+		}
+	default:
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "invalid attention_mode"), nil
+	}
+
+	if err := ls.UpdateTabAttentionMode(ctx, store.UpdateTabAttentionModeParams{
+		UserID:        owner,
+		TabID:         tabRow.TabID,
+		AttentionMode: mode,
+		UpdatedRev:    c.newRev,
 	}); err != nil {
 		return cmdOutcome{}, err
 	}

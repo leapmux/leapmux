@@ -244,6 +244,11 @@ export const tabIcon = style({
  */
 export const tabText = style([clippedText, {}])
 
+/** Attention mode icon beside the tab label on desktop strips and mobile sheet rows. */
+export const attentionModeIndicator = style({
+  marginTop: '2px',
+})
+
 export const tabDragging = style({
   opacity: 0.4,
 })
@@ -322,6 +327,10 @@ globalStyle(`[data-tile-size="compact"] ${tabText}`, {
   display: 'none',
 })
 
+globalStyle(`[data-tile-size="compact"] ${attentionModeIndicator}`, {
+  display: 'none',
+})
+
 globalStyle(`[data-tile-size="compact"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
   display: 'none',
 })
@@ -395,6 +404,10 @@ globalStyle(`[data-tile-size="minimal"] ${tabText}`, {
   display: 'none',
 })
 
+globalStyle(`[data-tile-size="minimal"] ${attentionModeIndicator}`, {
+  display: 'none',
+})
+
 globalStyle(`[data-tile-size="minimal"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
   display: 'none',
 })
@@ -449,6 +462,10 @@ globalStyle(`[data-tile-size="micro"] ${tab}`, {
 })
 
 globalStyle(`[data-tile-size="micro"] ${tabText}`, {
+  display: 'none',
+})
+
+globalStyle(`[data-tile-size="micro"] ${attentionModeIndicator}`, {
   display: 'none',
 })
 
@@ -696,9 +713,10 @@ globalStyle(`${sheetRow} ${tabClose}`, {
   borderRadius: 'var(--radius-medium)',
 })
 
-// `tabIcon` carries `marginTop: 2px` to offset the desktop `tab`'s 2px bottom
-// border; neither `tabChip` nor `sheetRow` has that border, so reset it there.
-globalStyle(`${tabChip} ${tabIcon}, ${sheetRow} ${tabIcon}`, {
+// `tabIcon` and `attentionModeIndicator` carry `marginTop: 2px` to offset the
+// desktop `tab`'s 2px bottom border; neither `tabChip` nor `sheetRow` has that
+// border, so reset it there.
+globalStyle(`${tabChip} ${tabIcon}, ${sheetRow} ${tabIcon}, ${sheetRow} ${attentionModeIndicator}`, {
   marginTop: 0,
 })
 

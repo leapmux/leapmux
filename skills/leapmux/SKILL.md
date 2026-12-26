@@ -67,8 +67,8 @@ A=$(leapmux agent open --child \
 - **Provider:** choose one that `leapmux agent providers` lists for the Worker. With `--json`, its `permission_presets` field lists the presets.
 - **Permissions:** pass `--prefer-permissions smart`. The agent then starts with the Smart preset of its provider: fewer approval prompts, with a safety check by the provider. A provider without this preset starts with its ordinary settings. Pass `--permissions smart` in its place only when the start must fail without Smart. Pass `--permissions bypass`, also to `agent fork` or `agent set`, only when the user explicitly authorizes Bypass for this work.
 - **Worktree:** `--worktree <branch>` gives the agent its own checkout on a new branch. Use it when more than one agent edits files. A worktree separates files, but it is no sandbox. It also does not contain files that Git ignores, such as `.env` or `node_modules`.
-- **Place:** a new tab opens at the top level. `--child` opens it under your tab, and `--parent <tab>` under another one. From a shell outside LeapMux, use `--parent id:<tab>`, because `--child` has no calling tab. `leapmux tab set-parent <tab> <parent>` moves an open tab, and `leapmux tab set-parent <tab> --top-level` detaches it.
-- **Supervision:** open a helper that you supervise with `--child`. Use `--top-level` for an agent that takes over your task.
+- **Place:** new tabs open at top level; `--child` nests under you, `--parent <tab>` under another (`--parent id:<tab>` outside LeapMux). `tab set-parent <tab> <parent|--top-level>` moves or detaches a tab.
+- **Supervision:** `--child`/`--parent` default to `--attention delegated` (quiets UI alerts; `agent requests` and `tree --attention` still report them). Pass `--attention normal` or `--top-level` for user alerts, `--attention muted` to silence, and `tab set-attention <tab> <mode>` to switch; detaching resets `delegated` to `normal`.
 
 Closing a parent closes every tab below it. Detach a tab first when it must stay open.
 

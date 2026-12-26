@@ -182,6 +182,11 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return layoutTxResult{}, err
 		}
 
+		attentionMode := captured.GetCreation().GetAttentionMode()
+		if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+			attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+
 		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 			UserID:           owner,
 			TabID:            tabID,
@@ -197,6 +202,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			FileViewMode:     pres.fileViewMode,
 			FileDiffBase:     pres.fileDiffBase,
 			ArtifactViewMode: pres.artifactViewMode,
+			AttentionMode:    attentionMode,
 		}); err != nil {
 			return layoutTxResult{}, err
 		}
@@ -213,11 +219,12 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 
 		tabIdent := &leapmuxv1.TabIdent{TabType: captured.GetTabType(), TabId: tabID}
 		published := &leapmuxv1.PublishedTab{
-			Tab:         tabIdent,
-			WorkspaceId: ws.ID,
-			TileId:      resolved.tileID,
-			Position:    resolved.position,
-			ParentTabId: parentID,
+			Tab:           tabIdent,
+			WorkspaceId:   ws.ID,
+			TileId:        resolved.tileID,
+			Position:      resolved.position,
+			ParentTabId:   parentID,
+			AttentionMode: attentionMode,
 		}
 		resp := &leapmuxv1.PublishTabResponse{
 			Outcome: &leapmuxv1.PublishTabResponse_Published{Published: published},
@@ -810,11 +817,16 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			if existing.TabType != agentType || existing.NativeRootAgentID != rootID || existing.WorkerID != workerID {
 				return layoutTxResult{}, errors.New("the transcript ID is already in use")
 			}
+			existingMode := existing.AttentionMode
+			if existingMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+				existingMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+			}
 			result = &leapmuxv1.PublishedTab{
-				Tab:         tabIdent,
-				WorkspaceId: existing.WorkspaceID,
-				TileId:      existing.TileID,
-				Position:    existing.Position,
+				Tab:           tabIdent,
+				WorkspaceId:   existing.WorkspaceID,
+				TileId:        existing.TileID,
+				Position:      existing.Position,
+				AttentionMode: existingMode,
 			}
 			return layoutTxResult{}, nil
 		} else if !errors.Is(err, store.ErrNotFound) {
@@ -847,17 +859,22 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 		}); err != nil {
 			return layoutTxResult{}, err
 		}
+		attentionMode := creation.GetAttentionMode()
+		if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+			attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
 		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID:      owner,
-			TabID:       tabID,
-			WorkspaceID: ws.ID,
-			TileID:      resolved.tileID,
-			TabType:     agentType,
-			WorkerID:    workerID,
-			Position:    resolved.position,
-			ParentTabID: "",
-			ParentRev:   0,
-			UpdatedRev:  nextRev,
+			UserID:        owner,
+			TabID:         tabID,
+			WorkspaceID:   ws.ID,
+			TileID:        resolved.tileID,
+			TabType:       agentType,
+			WorkerID:      workerID,
+			Position:      resolved.position,
+			ParentTabID:   "",
+			ParentRev:     0,
+			UpdatedRev:    nextRev,
+			AttentionMode: attentionMode,
 		}); err != nil {
 			return layoutTxResult{}, err
 		}
@@ -879,10 +896,11 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 		}
 
 		result = &leapmuxv1.PublishedTab{
-			Tab:         tabIdent,
-			WorkspaceId: ws.ID,
-			TileId:      resolved.tileID,
-			Position:    resolved.position,
+			Tab:           tabIdent,
+			WorkspaceId:   ws.ID,
+			TileId:        resolved.tileID,
+			Position:      resolved.position,
+			AttentionMode: attentionMode,
 		}
 		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})

@@ -1007,11 +1007,14 @@ func New(cfg Config) *Service {
 	})
 	cfg.WakeLock.SetWorkCheck(svc.anyAgentWorks)
 	svc.Output.SetControlRequestedFunc(func(agentID string) {
-		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
+		svc.recordInputTabAttentionIfPending(bgCtx(), agentID)
 	})
 	svc.Output.SetPrivateEventCallbacks(
 		func(agentID string) { svc.publishAgentState(bgCtx(), agentID, "", 0) },
-		func(agentID string) { svc.publishAgentControls(bgCtx(), agentID) },
+		func(agentID string) {
+			svc.publishAgentControls(bgCtx(), agentID)
+			svc.ackInputTabAttentionIfClear(bgCtx(), agentID)
+		},
 		func(agentID string) {
 			if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
 				svc.PrivateEvents.PublishAgentTurnEnd(owner, agentID)

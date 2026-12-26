@@ -2,6 +2,7 @@ import type { LayoutFloatingWindow, LayoutNode, LayoutState, LayoutTab } from '.
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type {
   TabArtifactViewMode,
+  TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
@@ -46,6 +47,7 @@ export interface RenderedTab {
   readonly parentTabId?: string | undefined
   readonly parentRev: bigint
   readonly nativeRootAgentId?: string | undefined
+  readonly attentionMode: TabAttentionMode
 }
 
 /** Immutable projected floating window. */
@@ -614,6 +616,7 @@ export function projectLayout(state: LayoutState, cache?: ProjectionCache): Proj
         : t.parentTabId,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId || undefined,
+      attentionMode: t.attentionMode,
     })
     const row = cache
       ? cache.tab(t, workspaceId, build)

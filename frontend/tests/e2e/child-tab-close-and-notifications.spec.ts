@@ -2,14 +2,16 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, sqliteTextLiteral } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { openLocalDraft } from './helpers/localDraft'
 import { withNativeWorker } from './helpers/nativeWorker'
+import { bashToolCall } from './helpers/providerToolCalls'
 import { expectToastRecorded, getRecordedToasts } from './helpers/toast'
-import { armTurnEndSound, expectDoorbellCount, observeSettledReceipts, sendToolUsingTurn, waitForIdleSoundReceipt } from './helpers/turnEndSound'
+import { armTurnEndSound, expectDoorbellCount, observeSettledReceipts, sendToolUsingTurn, soundReceiptCursor, TOOL_USING_PROMPT, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import { branchGroupRow, clickBranchMenuItem, loginViaToken, openWorkspace, tabById, workspaceChildren } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { addWorktree, branchExists, createGitRepo, git, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
@@ -82,12 +84,22 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await loginViaToken(page, adminToken)
   await openWorkspace(page, workspaceId)
   await armTurnEndSound(page, adminUserId, 'ding-dong')
-  await tabById(page, child.id).click()
-  const gate = 'finish-child'
-  const boundary = await sendToolUsingTurn(page, modelScript, { answerGate: gate })
   await tabById(page, parent.id).click()
+  const gate = 'finish-child'
+  const childAfter = await soundReceiptCursor(page)
+  const childStart = await modelScript.queue(
+    {
+      toolCalls: [bashToolCall(AgentProvider.CLAUDE_CODE, 'pwd-call', 'pwd')],
+    },
+    {
+      text: 'The working directory is above.',
+      gate,
+    },
+  )
+  await runCLI(cli, ['agent', 'send', child.id, modelScript.prompt(TOOL_USING_PROMPT)])
+  await modelScript.waitForSteps(childStart + 2)
   await modelScript.releaseGate(gate)
-  await waitForIdleSoundReceipt(page, boundary)
+  await waitForIdleSoundReceipt(page, { agentId: child.id, after: childAfter })
   await expectDoorbellCount(page, 0)
   await expect(tabById(page, child.id).getByTestId('tab-notification')).toHaveCount(0)
 

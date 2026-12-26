@@ -422,6 +422,7 @@ interface RenderRendererOptions {
   closeTabTree?: Parameters<typeof createTileRenderer>[0]['tab']['closeTabTree']
   /** The Desktop app's handler; absent, as in the web client, by default. */
   openInSystemBrowser?: NonNullable<Parameters<typeof createTileRenderer>[0]['openInSystemBrowser']>
+  onDirectInput?: NonNullable<Parameters<typeof createTileRenderer>[0]['onDirectInput']>
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -492,6 +493,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         : {}),
       ...(options.onActivateLocalLink
         ? { onActivateLocalLink: options.onActivateLocalLink }
+        : {}),
+      ...(options.onDirectInput
+        ? { onDirectInput: options.onDirectInput }
         : {}),
       ...(options.openInSystemBrowser
         ? { openInSystemBrowser: options.openInSystemBrowser }
@@ -3859,6 +3863,39 @@ describe('StartupPromptDialog', () => {
 
       expect(wrapped(...args)).toBe(sentinel)
       expect(order).toEqual(['noteReaderInput', 'handler'])
+    })
+
+    it('invokes onDirectInput from composer send, control answer, and auto-review denial approval', () => {
+      const onDirectInput = vi.fn()
+      const handleControlAnswer = vi.fn()
+      const handleApproveAutoReviewDenial = vi.fn(async () => {})
+
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      s.metadata.patch('a1', { agentStatus: AgentStatus.ACTIVE })
+      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      renderRenderer(s, tileId, {
+        withComposer: true,
+        onDirectInput,
+        handleControlAnswer,
+        handleApproveAutoReviewDenial,
+      })
+
+      void editorPanelState.props!.onSendMessage('hello', undefined, '')
+      expect(onDirectInput).toHaveBeenCalledTimes(1)
+      expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('a1')
+
+      void editorPanelState.props!.onControlAnswer?.(testControlRequest({
+        requestId: 'req-1',
+        agentId: 'a1',
+      }), { kind: 'record' })
+      expect(onDirectInput).toHaveBeenCalledTimes(2)
+
+      void chatViewState.props!.agentLifecycle?.onApproveAutoReviewDenial?.('msg-1', 'rev-1')
+      expect(onDirectInput).toHaveBeenCalledTimes(3)
     })
 
     it('does not call noteReaderInput for unwrapped handlers (onDeleteQueueItem, onInterrupt)', () => {

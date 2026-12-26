@@ -80,6 +80,10 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "TabArtifactViewMode"
               pointer: true
+          - column: "layout_tabs.attention_mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabAttentionMode"
           # The enum columns that store a proto ordinal. Retyping them here
           # deletes the int64() cast every call site wrote in both directions,
           # and it makes a mixed-up pair a COMPILE error rather than a wrong

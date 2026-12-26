@@ -7,6 +7,7 @@ import {
   LayoutCommandSchema,
   TabCloseGuardSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
 import { isPlacedTile, ownershipHolds, registeredRoots, resolveTileWorkspace } from './project'
 import { canParentTab, isOrdinaryTab } from './reducer'
 
@@ -18,7 +19,14 @@ export function canNotifyOnTabCompletion(state: LayoutState | null | undefined, 
   if (!state)
     return false
   const tab = state.tabs[agentId]
-  return ordinaryTabRecord(tab) && tab.parentTabId === '' && isPlacedTile(state, tab.tileId)
+  if (!ordinaryTabRecord(tab) || !isPlacedTile(state, tab.tileId))
+    return false
+  return resolveTabAttentionPolicy({
+    tabType: tab.tabType,
+    parentTabId: tab.parentTabId,
+    nativeRootAgentId: tab.nativeRootAgentId,
+    attentionMode: tab.attentionMode,
+  }).allowTurnEndSound
 }
 
 export function tabWorkspaceClaims(state: LayoutState): (tileId: string) => string {

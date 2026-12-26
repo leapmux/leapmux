@@ -24,11 +24,25 @@ func validateParentRow(row *leapmuxv1.LayoutTabRecord, unavailableMsg string) er
 }
 
 func validateParentFlags(inv *cli.Invocation) error {
-	if boolFlag(inv, "top-level") && (boolFlag(inv, "child") || inv.Changed("parent")) {
+	hasChild := boolFlag(inv, "child")
+	hasParent := inv.Changed("parent")
+	if boolFlag(inv, "top-level") && (hasChild || hasParent) {
 		return cli.Usagef("--top-level conflicts with --child and --parent")
 	}
-	if inv.Changed("parent") && stringFlag(inv, "parent") == "" {
+	if hasChild && hasParent {
+		return cli.Usagef("--child conflicts with --parent")
+	}
+	if hasParent && stringFlag(inv, "parent") == "" {
 		return cli.Usagef("--parent requires a tab selector")
+	}
+	if inv.Command.Flag("attention") != nil && inv.Changed("attention") {
+		mode, err := parseTabAttentionModeFlag(stringFlag(inv, "attention"))
+		if err != nil {
+			return err
+		}
+		if mode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED && !hasChild && !hasParent {
+			return cli.Usagef("--attention delegated requires --child or --parent")
+		}
 	}
 	return nil
 }
@@ -67,6 +81,11 @@ func (s *session) launchParent() (*tabTarget, error) {
 
 func (s *session) chooseParentPlacement(p placement, explicit explicitPlacement, parent *tabTarget) (placement, error) {
 	if parent == nil {
+		mode, err := resolveLaunchAttentionMode(s.inv, "")
+		if err != nil {
+			return placement{}, err
+		}
+		p.AttentionMode = mode
 		return p, nil
 	}
 	destinationSpecified := explicit.Inputs.ExplicitWorkspaceID || explicit.Inputs.ExplicitTileID || explicit.HasRefTarget
@@ -86,6 +105,11 @@ func (s *session) chooseParentPlacement(p placement, explicit explicitPlacement,
 		p.WorkspaceID, p.TileID = parent.WorkspaceID, parent.TileID
 	}
 	p.ParentTabID = parent.ID
+	mode, err := resolveLaunchAttentionMode(s.inv, p.ParentTabID)
+	if err != nil {
+		return placement{}, err
+	}
+	p.AttentionMode = mode
 	return p, nil
 }
 
@@ -159,10 +183,22 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 	if err := lc.submitCommands(cmd); err != nil {
 		return nil, err
 	}
+	resultingMode := subjectRecord.GetAttentionMode()
+	if resultingMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		resultingMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
+	if parentID == "" && resultingMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {
+		resultingMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
 	return struct {
-		ID          string `json:"id"`
-		ParentTabID string `json:"parent_tab_id"`
-	}{ID: subject.ID, ParentTabID: parentID}, nil
+		ID            string `json:"id"`
+		ParentTabID   string `json:"parent_tab_id"`
+		AttentionMode string `json:"attention_mode"`
+	}{
+		ID:            subject.ID,
+		ParentTabID:   parentID,
+		AttentionMode: formatTabAttentionMode(resultingMode),
+	}, nil
 }
 
 // countSeparatedParentLinks counts how many ordinary parent edges separate across

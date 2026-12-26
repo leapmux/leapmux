@@ -66,7 +66,9 @@ function defaultIsDocumentFocused(): boolean {
     && (typeof document.hasFocus !== 'function' || document.hasFocus())
 }
 
-export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, numToolUses?: number) => void {
+export function useAgentSettled(
+  opts: UseAgentSettledOpts,
+): (agentId: string, numToolUses?: number, callOpts?: { bypassEligibility?: boolean }) => void {
   if (!turnEndAudio)
     turnEndAudio = new Audio('/sounds/benkirb-electronic-doorbell-262895.mp3')
 
@@ -75,16 +77,19 @@ export function useAgentSettled(opts: UseAgentSettledOpts): (agentId: string, nu
   let lastSoundPlayedAt: number | undefined
   const isDocumentFocused = opts.isDocumentFocused ?? defaultIsDocumentFocused
 
-  return (agentId: string, numToolUses?: number) => {
+  return (agentId: string, numToolUses?: number, callOpts?: { bypassEligibility?: boolean }) => {
     if (opts.isAgentClosing(agentId))
       return
-    // A subagent settles for its own step of the parent's work. Before the
-    // cooldown, deliberately: a child that spent it would silence the ROOT's
-    // settle that follows within the same minute, which is the one the user
-    // waits for.
-    const subagent = opts.isSubagent(agentId)
-    if (subagent !== false)
-      return
+    // A delegated/muted tab or native subagent settles for its own step of the
+    // parent's work. Check eligibility BEFORE the cooldown: a suppressed tab
+    // that spent the cooldown would silence the user's own tab within the same
+    // minute. Fail-open alerts bypass eligibility while still respecting
+    // closing, presence, leader, cooldown, and turnEndSound preference.
+    if (!callOpts?.bypassEligibility) {
+      const subagent = opts.isSubagent(agentId)
+      if (subagent !== false)
+        return
+    }
     // Skip the audible notification for a trivial single-exchange turn.
     // UNDEFINED is not zero here: a settle that no turn end caused (a permission
     // prompt, a process exit) carries no count and must still ring, as must a

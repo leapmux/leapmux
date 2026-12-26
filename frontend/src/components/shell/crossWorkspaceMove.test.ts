@@ -11,6 +11,7 @@ import {
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { setLayoutBridge } from '~/lib/layout'
 import { isFileTab } from '~/stores/tab.types'
 import { deferred, flush } from '~/test-support/async'
@@ -55,6 +56,8 @@ function setup(activeWsId: string = ACTIVE_WS) {
   const floatingWindowStore = createTestFloatingWindowStore()
   const focusTile = vi.fn()
   const announceDetachedLinks = vi.fn()
+  const ack = vi.fn()
+  const attentionAck = { ack, pendingAckSeq: () => 0 }
 
   const { move } = useCrossWorkspaceMove({
     getActiveWorkspaceId: () => activeWsId,
@@ -64,6 +67,7 @@ function setup(activeWsId: string = ACTIVE_WS) {
     floatingWindowStore,
     focusTile,
     announceDetachedLinks,
+    attentionAck,
   })
 
   let seq = 0
@@ -74,6 +78,7 @@ function setup(activeWsId: string = ACTIVE_WS) {
     floatingWindowStore,
     focusTile,
     announceDetachedLinks,
+    ack,
     move,
     add(type: TabType, id: string, tileId: string, meta: Record<string, unknown> = {}) {
       seq += 1
@@ -419,6 +424,59 @@ describe('useCrossWorkspaceMove', () => {
 
       expect(h.view.getById(TabType.AGENT, 'a1')?.workspaceId).toBe(TARGET_WS)
       dispose()
+    })
+  })
+
+  it('defers focus, selection, and prior-attention ack until Hub confirms when a cross-workspace move detaches a DELEGATED tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const h = setup()
+        addTestTab({ type: TabType.AGENT, id: 'parent', tileId: ACTIVE_TILE, position: 'a', workerId: 'w1' })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'child',
+          tileId: ACTIVE_TILE,
+          position: 'b',
+          workerId: 'w1',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        })
+        h.metadata.patch('child', { attentionSeq: 7n, ackSeq: 2n })
+
+        const reply = deferred<LayoutCommandOutcome>()
+        h.harness.onCommit = vi.fn(async () => reply.promise)
+
+        h.move(TARGET_WS, key(TabType.AGENT, 'child'))
+
+        // Before Hub confirms: no premature focus, selection, or attention ack.
+        expect(h.focusTile).not.toHaveBeenCalled()
+        expect(h.ack).not.toHaveBeenCalled()
+
+        // Reject first: nothing updates and attention stays unacked.
+        reply.resolve({
+          kind: 'rejected',
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+          }),
+        })
+        await flush()
+        expect(h.focusTile).not.toHaveBeenCalled()
+        expect(h.ack).not.toHaveBeenCalled()
+
+        // Now commit: focus, announcement, and prior-attention ack all run.
+        h.harness.onCommit = vi.fn(async () => ({
+          kind: 'committed' as const,
+          value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+        }))
+        h.move(TARGET_WS, key(TabType.AGENT, 'child'))
+        await flush()
+        expect(h.focusTile).toHaveBeenCalledWith(TARGET_TILE, TARGET_WS)
+        expect(h.announceDetachedLinks).toHaveBeenCalledWith(1)
+        expect(h.ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w1', tabType: 'agent', tabId: 'child' }, 7)
+      }
+      finally {
+        dispose()
+      }
     })
   })
 })

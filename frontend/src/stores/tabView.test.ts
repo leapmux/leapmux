@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { KEY_TAB_TITLES, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { getLayoutBridge } from '~/lib/layout'
@@ -1885,75 +1886,63 @@ describe('tabView', () => {
       })
     })
 
-    it('suppresses Tier-3 completed and activity attentionEvents and dots on child tabs while preserving error and exit events', () => {
+    it('applies unified attentionMode policy across normal children, delegated fail-open, muted tabs, and parentAgentId-only native subagents', () => {
       withTestLayoutBridge((harness) => {
         createRoot((dispose) => {
-          const { view, metadata } = mountView()
-          addTestTab({
-            type: TabType.AGENT,
-            id: 'root-a',
-            tileId: harness.rootTileId,
-            position: 'a',
-            workerId: 'wkr-1',
+          const [failOpenIds, setFailOpenIds] = createSignal<Set<string>>(new Set())
+          const [liveReqIds] = createSignal<Set<string>>(new Set(['delegated-input', 'muted-input']))
+          const metadata = createTabMetadataStore()
+          const statuses = createTabStatusStore()
+          const { state, projection } = projectionMemo()
+          const view = createTabView({
+            projection,
+            state,
+            metadata,
+            statuses,
+            isDelegatedFailOpen: id => failOpenIds().has(id),
+            hasLiveControlRequests: id => liveReqIds().has(id),
           })
-          addTestTab({
-            type: TabType.AGENT,
-            id: 'child-done',
-            tileId: harness.rootTileId,
-            position: 'b',
-            workerId: 'wkr-1',
-          })
-          addTestTab({
-            type: TabType.AGENT,
-            id: 'child-err',
-            tileId: harness.rootTileId,
-            position: 'c',
-            workerId: 'wkr-1',
-          })
-          addTestTab({
-            type: TabType.TERMINAL,
-            id: 'child-term-bell',
-            tileId: harness.rootTileId,
-            position: 'd',
-            workerId: 'wkr-1',
-          })
-          addTestTab({
-            type: TabType.TERMINAL,
-            id: 'child-term-exit',
-            tileId: harness.rootTileId,
-            position: 'e',
-            workerId: 'wkr-1',
-          })
-          patchTab(harness, 'child-done', { parentTabId: 'root-a' })
-          patchTab(harness, 'child-err', { parentTabId: 'root-a' })
-          patchTab(harness, 'child-term-bell', { parentTabId: 'root-a' })
-          patchTab(harness, 'child-term-exit', { parentTabId: 'root-a' })
-          metadata.patch('root-a', {
-            attentionEvent: { kind: 'completed', at: 10 },
-          })
-          metadata.patch('child-done', {
-            attentionEvent: { kind: 'completed', at: 20 },
-          })
-          metadata.patch('child-err', {
-            attentionEvent: { kind: 'error', at: 30 },
-          })
-          metadata.patch('child-term-bell', {
-            attentionEvent: { kind: 'activity', at: 40 },
-          })
-          metadata.patch('child-term-exit', {
-            attentionEvent: { kind: 'exit', at: 50, exitCode: 1 },
-          })
+          addTestTab({ type: TabType.AGENT, id: 'root-a', tileId: harness.rootTileId, position: 'a', workerId: 'wkr-1' })
+          addTestTab({ type: TabType.AGENT, id: 'normal-child-done', tileId: harness.rootTileId, position: 'b', workerId: 'wkr-1', parentTabId: 'root-a', attentionMode: TabAttentionMode.NORMAL })
+          addTestTab({ type: TabType.AGENT, id: 'delegated-done', tileId: harness.rootTileId, position: 'c', workerId: 'wkr-1', parentTabId: 'root-a', attentionMode: TabAttentionMode.DELEGATED })
+          addTestTab({ type: TabType.AGENT, id: 'delegated-err', tileId: harness.rootTileId, position: 'd', workerId: 'wkr-1', parentTabId: 'root-a', attentionMode: TabAttentionMode.DELEGATED })
+          addTestTab({ type: TabType.AGENT, id: 'delegated-input', tileId: harness.rootTileId, position: 'e', workerId: 'wkr-1', parentTabId: 'root-a', attentionMode: TabAttentionMode.DELEGATED })
+          addTestTab({ type: TabType.AGENT, id: 'muted-input', tileId: harness.rootTileId, position: 'f', workerId: 'wkr-1', attentionMode: TabAttentionMode.MUTED })
+          addTestTab({ type: TabType.AGENT, id: 'native-parent-agent-only', tileId: harness.rootTileId, position: 'g', workerId: 'wkr-1' })
+          addTestTab({ type: TabType.TERMINAL, id: 'normal-child-bell', tileId: harness.rootTileId, position: 'h', workerId: 'wkr-1', parentTabId: 'root-a', attentionMode: TabAttentionMode.NORMAL })
+          addTestTab({ type: TabType.TERMINAL, id: 'delegated-term-exit', tileId: harness.rootTileId, position: 'i', workerId: 'wkr-1', parentTabId: 'root-a', attentionMode: TabAttentionMode.DELEGATED })
 
-          expect(view.getAgentTab('root-a')?.attentionEvent).toEqual({ kind: 'completed', at: 10 })
+          metadata.patch('root-a', { attentionEvent: { kind: 'completed', at: 10 } })
+          metadata.patch('normal-child-done', { attentionEvent: { kind: 'completed', at: 20 } })
+          metadata.patch('delegated-done', { attentionEvent: { kind: 'completed', at: 25 } })
+          metadata.patch('delegated-err', { attentionEvent: { kind: 'error', at: 30 } })
+          metadata.patch('delegated-input', { attentionEvent: { kind: 'input', at: 35 } })
+          metadata.patch('muted-input', { attentionEvent: { kind: 'input', at: 36 } })
+          metadata.patch('native-parent-agent-only', { parentAgentId: 'root-a', attentionEvent: { kind: 'completed', at: 38 } })
+          metadata.patch('normal-child-bell', { attentionEvent: { kind: 'activity', at: 40 } })
+          metadata.patch('delegated-term-exit', { attentionEvent: { kind: 'exit', at: 50, exitCode: 1 } })
+
           expect(view.getAgentTab('root-a')?.hasNotification).toBe(true)
-          expect(view.getAgentTab('child-done')?.attentionEvent).toBeUndefined()
-          expect(view.getAgentTab('child-done')?.hasNotification).toBe(false)
-          expect(view.getAgentTab('child-err')?.attentionEvent).toEqual({ kind: 'error', at: 30 })
-          expect(view.getAgentTab('child-err')?.hasNotification).toBe(true)
-          expect(view.getTerminalTab('child-term-bell')?.attentionEvent).toBeUndefined()
-          expect(view.getTerminalTab('child-term-bell')?.hasNotification).toBe(false)
-          expect(view.getTerminalTab('child-term-exit')?.attentionEvent).toEqual({ kind: 'exit', at: 50, exitCode: 1 })
-          expect(view.getTerminalTab('child-term-exit')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('normal-child-done')?.hasNotification).toBe(true)
+          expect(view.getTerminalTab('normal-child-bell')?.hasNotification).toBe(true)
+
+          // DELEGATED suppresses all dots without fail-open; MUTED suppresses unconditionally.
+          expect(view.getAgentTab('delegated-done')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('delegated-err')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('muted-input')?.hasNotification).toBe(false)
+          expect(view.getTerminalTab('delegated-term-exit')?.hasNotification).toBe(false)
+
+          // parentAgentId-only native subagent suppresses COMPLETED while preserving ERROR.
+          expect(view.getAgentTab('native-parent-agent-only')?.hasNotification).toBe(false)
+          metadata.patch('native-parent-agent-only', { attentionEvent: { kind: 'error', at: 39 } })
+          expect(view.getAgentTab('native-parent-agent-only')?.hasNotification).toBe(true)
+
+          // Activating fail-open surfaces dot ONLY for delegated-input (live control request), never delegated-err or muted-input.
+          setFailOpenIds(new Set(['delegated-input', 'delegated-err', 'muted-input']))
+          expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(true)
+          expect(view.getAgentTab('delegated-err')?.hasNotification).toBe(false)
+          expect(view.getAgentTab('muted-input')?.hasNotification).toBe(false)
           dispose()
         })
       })
@@ -2005,7 +1994,7 @@ describe('tabView', () => {
     })
   })
 
-  it('projects synced Worker tab_attention fields, hides hasNotification at 0 ms via pendingAckSeq, and suppresses child Tier-3 dots', () => {
+  it('projects synced Worker tab_attention fields, hides hasNotification at 0 ms via pendingAckSeq, and applies native/delegated dot suppression', () => {
     withTestLayoutBridge((harness) => {
       createRoot((dispose) => {
         const metadata = createTabMetadataStore()
@@ -2029,12 +2018,21 @@ describe('tabView', () => {
         })
         addTestTab({
           type: TabType.AGENT,
-          id: 'child-att',
+          id: 'native-att',
           tileId: harness.rootTileId,
           position: 'b',
           workerId: 'wkr-1',
+          nativeRootAgentId: 'root-att',
         })
-        patchTab(harness, 'child-att', { parentTabId: 'root-att' })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'delegated-att',
+          tileId: harness.rootTileId,
+          position: 'c',
+          workerId: 'wkr-1',
+          parentTabId: 'root-att',
+          attentionMode: TabAttentionMode.DELEGATED,
+        })
 
         metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
           tab: { tabType: TabType.AGENT, tabId: 'root-att' },
@@ -2044,7 +2042,14 @@ describe('tabView', () => {
           occurredAtMs: 5000n,
         }))
         metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
-          tab: { tabType: TabType.AGENT, tabId: 'child-att' },
+          tab: { tabType: TabType.AGENT, tabId: 'native-att' },
+          attentionSeq: 2n,
+          ackSeq: 0n,
+          kind: TabAttentionKind.COMPLETED,
+          occurredAtMs: 5000n,
+        }))
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
+          tab: { tabType: TabType.AGENT, tabId: 'delegated-att' },
           attentionSeq: 2n,
           ackSeq: 0n,
           kind: TabAttentionKind.COMPLETED,
@@ -2058,18 +2063,19 @@ describe('tabView', () => {
         expect(root.attentionOccurredAtMs).toBe(5000n)
         expect(root.hasNotification).toBe(true)
 
-        // Child Tier-3 COMPLETED stays suppressed for dot badges.
-        expect(view.getAgentTab('child-att')?.hasNotification).toBe(false)
+        // Native subagent and delegated child Tier-3 COMPLETED stay suppressed for dot badges.
+        expect(view.getAgentTab('native-att')?.hasNotification).toBe(false)
+        expect(view.getAgentTab('delegated-att')?.hasNotification).toBe(false)
 
-        // A child that asks the reader for an answer shows its dot.
+        // A native subagent that asks the reader for an answer shows its dot.
         metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
-          tab: { tabType: TabType.AGENT, tabId: 'child-att' },
+          tab: { tabType: TabType.AGENT, tabId: 'native-att' },
           attentionSeq: 3n,
           ackSeq: 2n,
           kind: TabAttentionKind.INPUT,
           occurredAtMs: 6000n,
         }))
-        expect(view.getAgentTab('child-att')?.hasNotification).toBe(true)
+        expect(view.getAgentTab('native-att')?.hasNotification).toBe(true)
 
         // Optimistic pendingAckSeq hides notification at 0 ms before ackSeq catches up.
         setPendingAck(3)

@@ -1,8 +1,9 @@
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings } from '~/lib/shortcuts/keybindings'
@@ -15,13 +16,42 @@ const captured: {
 } = {}
 
 // Mock DropdownMenu to render children directly (jsdom lacks the popover API).
+// Submenus pass a `trigger` + `onToggle` so clicking the trigger mounts the
+// submenu popover's children via `<Show when={open()}>`.
 vi.mock('~/components/common/DropdownMenu', () => ({
   DropdownMenu(props: any) {
-    // oxlint-disable-next-line solid/reactivity -- capturing the accessor itself for the assertion, not reading it
-    captured.contextMenuFor = props.contextMenuFor
-    // oxlint-disable-next-line solid/reactivity -- keep the event callback to simulate opening the menu
-    captured.onBeforeToggle = props.onBeforeToggle
-    return <>{props.children}</>
+    const [open, setOpen] = createSignal(false)
+    createEffect(() => {
+      if (!props.trigger) {
+        captured.contextMenuFor = props.contextMenuFor
+        captured.onBeforeToggle = props.onBeforeToggle
+      }
+    })
+    const toggle = () => {
+      const next = !open()
+      setOpen(next)
+      props.onToggle?.(next)
+    }
+    const triggerEl = createMemo(() => {
+      const trigger = props.trigger
+      if (typeof trigger === 'function' && trigger.length > 0) {
+        return trigger({
+          'aria-expanded': open(),
+          'ref': () => {},
+          'onPointerDown': () => {},
+          'onClick': toggle,
+        })
+      }
+      return trigger
+    })
+    return (
+      <Show when={props.trigger} fallback={<>{props.children}</>}>
+        {triggerEl()}
+        {props['data-testid']
+          ? <div data-testid={props['data-testid']}>{props.children}</div>
+          : props.children}
+      </Show>
+    )
   },
   DropdownMenuItemContent(props: any) {
     return (
@@ -31,6 +61,23 @@ vi.mock('~/components/common/DropdownMenu', () => ({
           ? <span>{props.detail}</span>
           : null}
       </>
+    )
+  },
+  DropdownMenuCheckableItem(props: any) {
+    return (
+      <button
+        type="button"
+        role={props.kind === 'checkbox'
+          ? 'menuitemcheckbox'
+          : 'menuitemradio'}
+        aria-checked={props.checked}
+        disabled={props.disabled}
+        data-testid={props['data-testid']}
+        onClick={() => props.onSelect()}
+      >
+        {props.leading}
+        <span>{props.label}</span>
+      </button>
     )
   },
 }))
@@ -293,5 +340,109 @@ describe('TabContextMenu', () => {
     finally {
       activateBindings([], 'workspace')
     }
+  })
+
+  it('offers Notifications submenu with Delegated to Parent only on ordinary child tabs and covers native subagents', () => {
+    const onSetAttentionMode = vi.fn()
+    const onNewWithSameSettings = vi.fn()
+    const onChooseParent = vi.fn()
+    const [archived, setArchived] = createSignal(false)
+    const topLevelAgent: Tab = {
+      type: TabType.AGENT,
+      id: 'top-agent',
+      workspaceId: 'ws-1',
+      parentTabId: '',
+      attentionMode: TabAttentionMode.NORMAL,
+    }
+    const childAgent: Tab = {
+      type: TabType.AGENT,
+      id: 'child-agent',
+      workspaceId: 'ws-1',
+      parentTabId: 'top-agent',
+      attentionMode: TabAttentionMode.DELEGATED,
+    }
+    const nativeSubagent: Tab = {
+      type: TabType.AGENT,
+      id: 'sub-agent',
+      workspaceId: 'ws-1',
+      nativeRootAgentId: 'top-agent',
+      attentionMode: TabAttentionMode.NORMAL,
+    }
+    const normalFile: Tab = {
+      type: TabType.FILE,
+      id: 'file-normal',
+      workspaceId: 'ws-1',
+      parentTabId: '',
+      attentionMode: TabAttentionMode.NORMAL,
+    }
+    const mutedFile: Tab = {
+      type: TabType.FILE,
+      id: 'file-muted',
+      workspaceId: 'ws-1',
+      parentTabId: '',
+      attentionMode: TabAttentionMode.MUTED,
+    }
+
+    const [tab, setTab] = createSignal<Tab>(topLevelAgent)
+    const { container } = render(() => (
+      <TabContextMenu
+        {...sharedTabMenuActions(tab(), {
+          onSetAttentionMode,
+          onNewWithSameSettings,
+          onChooseParent,
+        }, archived())}
+        onClose={() => {}}
+      />
+    ))
+
+    // Top-level agent: Normal (checked) and Muted, no Delegated to Parent.
+    fireEvent.click(screen.getByTestId('tab-menu-attention'))
+    expect(screen.getByTestId('tab-menu-attention-normal')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByTestId('tab-menu-attention-delegated')).not.toBeInTheDocument()
+    expect(screen.getByTestId('tab-menu-attention-muted')).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(screen.getByTestId('tab-menu-attention-muted'))
+    expect(onSetAttentionMode).toHaveBeenLastCalledWith(topLevelAgent, TabAttentionMode.MUTED)
+
+    // Ordinary child agent: shows Delegated to Parent (checked).
+    setTab(childAgent)
+    expect(screen.getByTestId('tab-menu-attention-delegated')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('tab-menu-attention-normal')).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(screen.getByTestId('tab-menu-attention-normal'))
+    expect(onSetAttentionMode).toHaveBeenLastCalledWith(childAgent, TabAttentionMode.NORMAL)
+
+    // Native subagent: omits ordinary-tab actions, keeps Notifications (Normal + Muted only) and separator before Close.
+    setTab(nativeSubagent)
+    expect(screen.queryByRole('menuitem', { name: 'New Tab with Same Settings' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Make Child Tab…' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('tab-menu-attention')).toBeInTheDocument()
+    expect(screen.queryByTestId('tab-menu-attention-delegated')).not.toBeInTheDocument()
+    expect(screen.getByTestId('tab-menu-attention-muted')).toBeInTheDocument()
+    expect(container.querySelector('hr')).toBeInTheDocument()
+
+    // File tab: hidden when NORMAL, shown when non-NORMAL so the user can restore it.
+    setTab(normalFile)
+    expect(screen.queryByTestId('tab-menu-attention')).not.toBeInTheDocument()
+    setTab(mutedFile)
+    expect(screen.getByTestId('tab-menu-attention')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('tab-menu-attention'))
+    expect(screen.getByTestId('tab-menu-attention-muted')).toHaveAttribute('aria-checked', 'true')
+
+    // Archived workspace hides Notifications completely.
+    setArchived(true)
+    expect(screen.queryByTestId('tab-menu-attention')).not.toBeInTheDocument()
+  })
+
+  it('renders a Notifications-only menu without requiring Close or Rename', () => {
+    const onSetAttentionMode = vi.fn()
+    render(() => (
+      <TabContextMenu
+        attentionMode={TabAttentionMode.NORMAL}
+        onSetAttentionMode={onSetAttentionMode}
+      />
+    ))
+    expect(screen.getByTestId('tab-menu-attention')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('tab-menu-attention'))
+    fireEvent.click(screen.getByTestId('tab-menu-attention-muted'))
+    expect(onSetAttentionMode).toHaveBeenCalledExactlyOnceWith(TabAttentionMode.MUTED)
   })
 })

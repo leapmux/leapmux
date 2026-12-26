@@ -45,6 +45,9 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 	if err := validateFocusFlags(inv); err != nil {
 		return nil, err
 	}
+	if err := validatePositionFlags(inv); err != nil {
+		return nil, err
+	}
 	seq, err := strconv.ParseInt(strings.TrimSpace(inv.Arg("seq")), 10, 64)
 	if err != nil || seq <= 0 {
 		return nil, cli.Usagef("<seq> must be a positive integer; got %q", inv.Arg("seq"))
@@ -106,6 +109,7 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	creation.AttentionMode = p.AttentionMode
 	payload := &leapmuxv1.TabPayload{
 		Kind: &leapmuxv1.TabPayload_Image{
 			Image: &leapmuxv1.ImageTabPayload{
@@ -127,13 +131,14 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	return openedTab{
-		ID:          creation.GetTabId(),
-		Type:        resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_IMAGE),
-		Title:       title,
-		ParentTabID: p.ParentTabID,
-		WorkspaceID: p.WorkspaceID,
-		WorkerID:    workerID,
-		TileID:      resp.GetPublication().GetTileId(),
-		Position:    resp.GetPublication().GetPosition(),
+		ID:            creation.GetTabId(),
+		Type:          resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_IMAGE),
+		Title:         title,
+		ParentTabID:   p.ParentTabID,
+		AttentionMode: formatTabAttentionMode(p.AttentionMode),
+		WorkspaceID:   p.WorkspaceID,
+		WorkerID:      workerID,
+		TileID:        resp.GetPublication().GetTileId(),
+		Position:      resp.GetPublication().GetPosition(),
 	}, nil
 }

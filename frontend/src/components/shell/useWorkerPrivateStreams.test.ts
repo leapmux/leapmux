@@ -1766,6 +1766,45 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     })
   })
 
+  it('suppresses leapmux control notify for MUTED source tabs while allowing DELEGATED source tabs', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        s.publisher.publish(TabType.AGENT, 'a-muted', { workerId: 'w1', attentionMode: 3 })
+        s.publisher.publish(TabType.AGENT, 'a-delegated', { workerId: 'w1', parentTabId: 'a1', attentionMode: 2 })
+        s.stores.metadata.patch('a-muted', { title: 'Muted Worker' })
+        s.stores.metadata.patch('a-delegated', { title: 'Delegated Worker' })
+        await flush()
+
+        s.streamOf('w1').onUserNotification({
+          id: 'notice-muted',
+          title: 'Should not appear',
+          body: 'Muted source',
+          sourceTabId: 'a-muted',
+          destination: undefined,
+        })
+        expect(showUserNotification).not.toHaveBeenCalled()
+
+        s.streamOf('w1').onUserNotification({
+          id: 'notice-delegated',
+          title: 'Explicit alert',
+          body: 'Delegated source still notifies',
+          sourceTabId: 'a-delegated',
+          destination: undefined,
+        })
+        expect(showUserNotification).toHaveBeenCalledExactlyOnceWith({
+          workerId: 'w1',
+          id: 'notice-delegated',
+          title: 'Explicit alert',
+          body: 'Delegated source still notifies',
+          sourceTabTitle: 'Delegated Worker',
+          destination: undefined,
+        })
+      }
+      finally { dispose() }
+    })
+  })
+
   it('resolves the notification destination again when it is opened', async () => {
     await createRoot(async (dispose) => {
       try {

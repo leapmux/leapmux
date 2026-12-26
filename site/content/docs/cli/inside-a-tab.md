@@ -86,7 +86,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Without `--child`, a new tab has no parent. This is also true for a tab that an agent opens.
 - `--parent <tab>` selects another parent. It also works in a shell outside LeapMux. Only an agent or a terminal can be a parent.
-- `leapmux tab set-parent <tab> <parent>` moves an open tab below another one, and `leapmux tab set-parent <tab> --top-level` takes it out again. Both tabs must be in the same workspace.
+- A tab that you open with `--child` or `--parent` starts with `--attention delegated`, which keeps its alerts out of the user's notifications while the parent supervises it. Pass `--attention normal` to notify the user directly, or `--attention muted` to silence every notification from the tab.
+- `leapmux tab set-parent <tab> <parent>` moves an open tab below another one, and `leapmux tab set-parent <tab> --top-level` takes it out again and switches a delegated tab back to `normal`. Both tabs must be in the same workspace.
+- `leapmux tab set-attention <tab> <normal|delegated|muted>` changes the notification mode of an open tab.
 
 A child can use another folder, another worktree, or another machine.
 

@@ -13,6 +13,7 @@ import type {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 
 export interface LayoutCheckoutPin {
   readonly pinId: string
@@ -60,6 +61,7 @@ export interface LayoutTab {
   readonly parentTabId: string
   readonly parentRev: bigint
   readonly nativeRootAgentId: string
+  readonly attentionMode: TabAttentionMode
   readonly displayMode?: TabDisplayMode | undefined
   readonly fileViewMode?: TabFileViewMode | undefined
   readonly fileDiffBase?: TabFileDiffBase | undefined
@@ -127,6 +129,12 @@ export function floatingWindowFromProto(rec: LayoutFloatingWindowRecord): Layout
   }
 }
 
+export function normalizeAttentionMode(mode: TabAttentionMode | undefined): TabAttentionMode {
+  if (mode === TabAttentionMode.DELEGATED || mode === TabAttentionMode.MUTED)
+    return mode
+  return TabAttentionMode.NORMAL
+}
+
 export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
   const tabId = rec.tab?.tabId ?? ''
   if (!tabId)
@@ -141,6 +149,7 @@ export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
     parentTabId: rec.parentTabId,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId,
+    attentionMode: normalizeAttentionMode(rec.attentionMode),
     displayMode: rec.displayMode,
     fileViewMode: rec.fileViewMode,
     fileDiffBase: rec.fileDiffBase,

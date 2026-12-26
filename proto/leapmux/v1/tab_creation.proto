@@ -10,6 +10,7 @@ message TabCreation {
   string tab_id = 1;
   TabPlacement placement = 2;
   TabPresentation presentation = 3;
+  TabAttentionMode attention_mode = 4;
 }
 
 // Immutable public intent shared by publication, cancellation, and resolution.
@@ -78,6 +79,13 @@ enum TabArtifactViewMode {
   TAB_ARTIFACT_VIEW_MODE_COMPARE = 4;
 }
 
+enum TabAttentionMode {
+  TAB_ATTENTION_MODE_UNSPECIFIED = 0;
+  TAB_ATTENTION_MODE_NORMAL = 1;
+  TAB_ATTENTION_MODE_DELEGATED = 2;
+  TAB_ATTENTION_MODE_MUTED = 3;
+}
+
 // TabPresentation contains only the initial registers the Hub already stores.
 // File paths, image references, and resource configuration remain on the Worker.
 // Every field is an enum, so that no private text can reach the Hub through it.
@@ -95,6 +103,7 @@ message PublishedTab {
   string tile_id = 3;
   string position = 4;
   string parent_tab_id = 5;
+  TabAttentionMode attention_mode = 6;
 }
 
 // QuakeTerminalTarget requests a directory-owned shell without a Hub tab.

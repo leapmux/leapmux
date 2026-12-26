@@ -176,6 +176,11 @@ export interface TerminalBadgeDeps {
    * stands for the terminal. A tab that is gone by then is not revealed.
    */
   revealTabById?: (tabId: string) => void
+  /**
+   * Optional attention-policy gate for OS notifications and detached-Quake
+   * badges (`true` by default when omitted).
+   */
+  allowOsNotification?: (tabId: string) => boolean
 }
 
 /**
@@ -195,6 +200,8 @@ function terminalBadgeTabId(terminalId: string, deps: TerminalBadgeDeps): string
 export function handleTerminalBell(terminalId: string, deps: TerminalBadgeDeps): void {
   const ownerTabId = deps.detachedOwnerOf?.(terminalId)
   if (!ownerTabId)
+    return
+  if (deps.allowOsNotification && !deps.allowOsNotification(ownerTabId))
     return
   if (isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft))
     return
@@ -219,6 +226,9 @@ export function handleTerminalNotification(
 ): void {
   // Skip the desktop notification when the user is already looking at this tab.
   if (isWorkspaceActiveTerminal(terminalId, deps.selection, deps.getActiveWorkspaceId, deps.view, deps.isDetachedOnScreen, deps.isTileCoveredByDraft))
+    return
+  const badgeTabId = terminalBadgeTabId(terminalId, deps)
+  if (deps.allowOsNotification && !deps.allowOsNotification(badgeTabId))
     return
   const ownerTabId = deps.detachedOwnerOf?.(terminalId)
   if (ownerTabId) {

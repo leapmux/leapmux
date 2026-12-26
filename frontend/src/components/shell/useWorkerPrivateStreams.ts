@@ -1,3 +1,4 @@
+import type { SetStoreFunction } from 'solid-js/store'
 import type { NotificationToastContent } from '~/components/common/Toast'
 import type { AgentControlRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -23,17 +24,19 @@ import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import type { UsageStore } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
-import { createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType as TabTypeEnum } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { clearPerTurnLiveState } from '~/hooks/agentEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { isKeyPinRejectedError } from '~/lib/channelError'
 import { sameKeys } from '~/lib/sameKeys'
@@ -102,6 +105,15 @@ export interface UseWorkerPrivateStreamsOpts {
   agentSessionStore?: AgentSessionStoreLike
   /** Client-local online/offline state for each Worker's private stream. */
   workerOnline?: WorkerOnlineStore
+  /**
+   * Optional lifted `[store, setStore]` pair for per-Worker stream diagnostics
+   * so earlier consumers (such as `useDelegatedFailOpen` in `AppShell.tsx`)
+   * read the exact same reactive readiness state without drift.
+   */
+  streamStatuses?: [
+    Record<string, WorkerStreamDiagnostic | undefined>,
+    SetStoreFunction<Record<string, WorkerStreamDiagnostic | undefined>>,
+  ]
   /** Repo-keyed git store receiving pushed `GitRepoStateLevel` updates and reconnect pin releases. */
   repoGit?: Pick<RepoGitStore, 'applyWorkerGitRepo' | 'releaseBranchPinsForWorker'>
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
@@ -228,7 +240,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
   const lastKnownBootIdByWorker = new Map<string, string>()
-  const [streamStatuses, setStreamStatuses] = createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
+  const [streamStatuses, setStreamStatuses] = opts.streamStatuses
+    ?? createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
   const [persistentDisconnects, setPersistentDisconnects] = createStore<Record<string, boolean | undefined>>({})
   const [reopenVersion, setReopenVersion] = createSignal(0)
 
@@ -602,13 +615,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             lastKnownBootIdByWorker.set(workerId, evt.workerBootId)
           streamEntry.workerBootId = evt.workerBootId
           streamEntry.preBootstrapFailures = 0
-          setPersistentDisconnect(workerId, false)
-          setWorkerStreamStatus(workerId, 'ready')
           if (streamEntry.needsInfoRefresh || bootChanged) {
             streamEntry.needsInfoRefresh = false
             void workerInfoStore.fetchWorkerInfo(workerId, { force: true })
           }
-          markWorkerOnline(workerId, true)
 
           metaSync.applyAuthoritative(
             workerId,
@@ -632,24 +642,32 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           streamEntry.bootstrapAgentTitles.clear()
           streamEntry.bootstrapTerminalTitles.clear()
 
-          const { removedAgentIds } = opts.metadata.reconcileWorkerSnapshot(
-            workerId,
-            streamEntry.seenAgentIds,
-            streamEntry.seenTerminalIds,
-            streamEntry.seenAttentionKeys,
-          )
-          for (const removedAgentId of removedAgentIds) {
-            streamEntry.settleSeqByAgent.delete(removedAgentId)
-            streamEntry.trackedControlAgentIds.delete(removedAgentId)
-            opts.agentActivityStore?.forget(removedAgentId)
-            dispatchControls(removedAgentId, [])
-          }
-          for (const agentId of [...streamEntry.trackedControlAgentIds]) {
-            if (!streamEntry.seenControlAgentIds.has(agentId)) {
-              streamEntry.trackedControlAgentIds.delete(agentId)
-              dispatchControls(agentId, [])
+          batch(() => {
+            setPersistentDisconnect(workerId, false)
+            markWorkerOnline(workerId, true)
+
+            const { removedAgentIds } = opts.metadata.reconcileWorkerSnapshot(
+              workerId,
+              streamEntry.seenAgentIds,
+              streamEntry.seenTerminalIds,
+              streamEntry.seenAttentionKeys,
+            )
+            for (const removedAgentId of removedAgentIds) {
+              streamEntry.settleSeqByAgent.delete(removedAgentId)
+              streamEntry.trackedControlAgentIds.delete(removedAgentId)
+              opts.agentActivityStore?.forget(removedAgentId)
+              dispatchControls(removedAgentId, [])
             }
-          }
+            for (const agentId of [...streamEntry.trackedControlAgentIds]) {
+              if (!streamEntry.seenControlAgentIds.has(agentId)) {
+                streamEntry.trackedControlAgentIds.delete(agentId)
+                dispatchControls(agentId, [])
+              }
+            }
+            // Mark stream ready AFTER snapshot/control reconciliation so no
+            // subscriber observes `ready` alongside stale pre-disconnect controls.
+            setWorkerStreamStatus(workerId, 'ready')
+          })
           const openTabKeys = new Set<string>()
           for (const agentId of streamEntry.seenAgentIds)
             openTabKeys.add(attentionStorageTabKey('agent', agentId))
@@ -1030,6 +1048,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           const source = evt.sourceTabId
             ? placedTabOnWorker(opts.view, workerId, evt.sourceTabId)
             : undefined
+          if (source !== undefined && effectiveTabAttentionMode(source) === TabAttentionMode.MUTED)
+            return
           showUserNotification({
             workerId,
             id: evt.id,

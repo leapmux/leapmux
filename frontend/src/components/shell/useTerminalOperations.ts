@@ -76,6 +76,8 @@ export interface UseTerminalOperationsProps {
   isWorkerStreamOnline: (workerId: string) => boolean
   /** Close an exited terminal tab through the normal tab-close flow (worktree guard, focus migration, undo). */
   onCloseExitedTab: (tab: TerminalTab) => Promise<boolean> | void
+  /** Optional direct-input hook for auto-promoting `DELEGATED` terminal tabs to `NORMAL`. */
+  onDirectInput?: ((tab: TerminalTab) => void) | undefined
 }
 
 export function useTerminalOperations(props: UseTerminalOperationsProps) {
@@ -244,6 +246,8 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
       return
 
     if (terminalDisplayStatus(tab, props.isWorkerStreamOnline) === TerminalStatus.READY) {
+      if (!props.isQuakeTerminal(terminalId))
+        props.onDirectInput?.(tab)
       return terminalInputQueues.enqueue(terminalId, data, terminalInputDrain)
     }
 
@@ -263,6 +267,7 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
       if (restartInflight.has(terminalId))
         return
       if (data[0] === ENTER_KEY_CR) {
+        props.onDirectInput?.(tab)
         try {
           await restartInflight.run(terminalId, async () => {
             await workerTerminal.restartTerminal(tab.workerId ?? '', {

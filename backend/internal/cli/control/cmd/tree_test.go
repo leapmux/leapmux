@@ -41,8 +41,8 @@ func TestAssembleTreeTabs_ThreeLevelSubagentChainsAndFlatTypes(t *testing.T) {
 	agCrossWSGrandchild := fullTestID("ag-cross")
 
 	tabs := []*leapmuxv1.WorkspaceTab{
-		{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
-		{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agOpenedChild, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+		{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL},
+		{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agOpenedChild, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED},
 		{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agOpenedGrandchild, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 		{WorkspaceId: "ws-2", TileId: "tile-2", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agCrossWSGrandchild, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 	}
@@ -129,9 +129,13 @@ func TestAssembleTreeTabs_ThreeLevelSubagentChainsAndFlatTypes(t *testing.T) {
 		flatByID[row.ID] = row
 	}
 	assert.Equal(t, "agent", flatByID[agRoot].Type)
+	assert.Equal(t, "normal", flatByID[agRoot].AttentionMode)
 	assert.Equal(t, "subagent", flatByID[agOpenedChild].Type)
+	assert.Equal(t, "muted", flatByID[agOpenedChild].AttentionMode)
 	assert.Equal(t, "subagent", flatByID[agOpenedGrandchild].Type)
+	assert.Equal(t, "normal", flatByID[agOpenedGrandchild].AttentionMode)
 	assert.Equal(t, "subagent", flatByID[agUnopenedMid].Type)
+	assert.Equal(t, "normal", flatByID[agUnopenedMid].AttentionMode)
 	assert.Equal(t, "ws-1", flatByID[agUnopenedMid].WorkspaceID)
 	assert.Equal(t, "subagent", flatByID[agUnopenedLeaf].Type)
 	assert.Equal(t, "ws-1", flatByID[agUnopenedLeaf].WorkspaceID)

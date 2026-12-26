@@ -135,7 +135,16 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 					FileViewMode:     tab.FileViewMode,
 					FileDiffBase:     tab.FileDiffBase,
 					ArtifactViewMode: tab.ArtifactViewMode,
+					AttentionMode:    tab.GetAttentionMode(),
 				}))
+				if tab.GetNativeRootAgentId() != "" {
+					require.NoError(t, st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+						UserID:      owner,
+						TabID:       tab.GetTab().GetTabId(),
+						WorkerID:    tab.GetWorkerId(),
+						RootAgentID: tab.GetNativeRootAgentId(),
+					}))
+				}
 			}
 
 			broadcaster := syncbus.NewMemoryBroadcaster()
@@ -198,4 +207,9 @@ func canonicalizeParitySnapshot(s *leapmuxv1.LayoutStateSnapshot) {
 	slices.SortFunc(s.Tabs, func(a, b *leapmuxv1.LayoutTabRecord) int {
 		return cmp.Compare(a.GetTab().GetTabId(), b.GetTab().GetTabId())
 	})
+	for _, tab := range s.Tabs {
+		if tab.AttentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+			tab.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+		}
+	}
 }

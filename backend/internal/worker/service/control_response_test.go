@@ -171,6 +171,55 @@ func TestDeliverControlAnswer_PersistsCodexUserInputRow(t *testing.T) {
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, workerdb.StorageEnumValue(rows[0].LandmarkKind), "a control-response answer draws a scroll-rail jump dot")
 }
 
+func TestDeliverControlAnswer_AcksInputAttentionWhenLastRequestClears(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	svc, _, _ := setupTestService(t)
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID:            "agent-1",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
+		RequestID: "jsonrpc:7",
+		Payload: []byte(`{
+			"jsonrpc":"2.0",
+			"id":7,
+			"method":"item/tool/requestUserInput",
+			"params":{"questions":[{"header":"Task","id":"task"}]}
+		}`),
+	}))
+
+	before, err := svc.SnapshotTabAttention(ctx, []string{"agent-1"}, nil)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, before[0].GetKind())
+	assert.Zero(t, before[0].GetAckSeq())
+
+	_, err = svc.Agents.StartAgentWith(ctx, agent.Options{
+		AgentID:    "agent-1",
+		Options:    map[string]string{agent.OptionIDModel: "opus"},
+		WorkingDir: t.TempDir(),
+	}, sink, claudetest.StartEcho)
+	require.NoError(t, err)
+	defer svc.Agents.StopAgent("agent-1")
+
+	pending := requireLookupControlRequest(t, ctx, svc.Output, "agent-1", "jsonrpc:7")
+	state, errText := deliverControlAnswerForTest(t, svc, "agent-1", "jsonrpc:7", workerAnswer{
+		claimToken: pending.ClaimToken,
+		content:    []byte(`{"jsonrpc":"2.0","id":"jsonrpc:7","result":{"answers":{"task":{"answers":["Done"]}}}}`),
+	})
+	require.Empty(t, errText)
+	require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, state)
+
+	after, err := svc.SnapshotTabAttention(ctx, []string{"agent-1"}, nil)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, after[0].GetAttentionSeq(), after[0].GetAckSeq())
+}
+
 func TestControlResponseRejectsAnUnansweredOlderInstance(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)

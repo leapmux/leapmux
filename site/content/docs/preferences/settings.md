@@ -86,12 +86,12 @@ LeapMux does not play the sound every time:
 
 - Only the window that you used last plays it. Your other devices stay quiet.
 - LeapMux plays it at most once per minute.
-- A turn in which the agent used no tool makes no sound. A subagent or a child tab makes no sound.
+- A turn in which the agent used no tool makes no sound. A subagent, a delegated tab, or a muted tab makes no sound (see [Tab notifications](/docs/workspace/tabs/#tab-notifications)).
 
 With **Desktop notifications** on, two things show a notification:
 
-- A terminal alert (OSC 9, 777, or 99) shows one when that terminal is not on the screen. A terminal bell does not.
-- The command `leapmux notify` shows one while the LeapMux window is hidden.
+- A terminal alert (OSC 9, 777, or 99) shows one when that terminal is not on the screen and its notification mode is **Normal**. A terminal bell does not.
+- The command `leapmux notify` shows one while the LeapMux window is hidden, unless the sending tab is **Muted**.
 
 With the setting off, LeapMux shows these messages in its own window. LeapMux sends no push notifications, so a phone shows nothing while LeapMux is closed on it.
 

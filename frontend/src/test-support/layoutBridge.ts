@@ -153,6 +153,7 @@ export function addTestTab(params: {
   workspaceId?: string
   parentTabId?: string
   nativeRootAgentId?: string
+  attentionMode?: import('~/generated/proto/leapmux/v1/tab_creation_pb').TabAttentionMode
 }): void {
   const handle = activeTestHandle
   if (!handle)
@@ -178,6 +179,7 @@ export function addTestTab(params: {
             : (params.parentTabId ?? ''),
           parentRev: 0n,
           nativeRootAgentId: params.nativeRootAgentId ?? '',
+          attentionMode: params.attentionMode ?? 1,
           displayMode: 0,
           fileViewMode: 0,
           fileDiffBase: 0,

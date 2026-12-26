@@ -18,12 +18,13 @@ import (
 // fields are set by the caller after env-default + tile→workspace
 // derivation; the helper does not consult os.Getenv itself.
 type openAgentArgs struct {
-	ParentTabID string
-	WorkspaceID string
-	WorkerID    string
-	TileID      string
-	Provider    leapmuxv1.AgentProvider
-	Title       string
+	ParentTabID   string
+	AttentionMode leapmuxv1.TabAttentionMode
+	WorkspaceID   string
+	WorkerID      string
+	TileID        string
+	Provider      leapmuxv1.AgentProvider
+	Title         string
 	// Options holds the initial provider option map (model, effort,
 	// permission mode, and provider-specific axes) applied at launch.
 	Options map[string]string
@@ -149,6 +150,7 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	if err != nil {
 		return nil, err
 	}
+	creation.AttentionMode = args.AttentionMode
 	if args.SessionID != "" && args.ForkSource != nil {
 		return nil, cli.Usagef("cannot both resume a session and fork from an agent")
 	}
@@ -202,6 +204,7 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 // pass the local TTY dimensions to avoid an initial reflow flash.
 type openTerminalArgs struct {
 	ParentTabID   string
+	AttentionMode leapmuxv1.TabAttentionMode
 	WorkspaceID   string
 	WorkerID      string
 	TileID        string
@@ -245,6 +248,7 @@ func openTerminalAndAddTab(ctx context.Context, c control.Peer, w workerCall, ar
 	if err != nil {
 		return nil, err
 	}
+	creation.AttentionMode = args.AttentionMode
 	var response leapmuxv1.OpenTerminalResponse
 	if err := w.Call(ctx, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, terminalOpenRequest(args, creation), &response); err != nil {
 		return nil, err

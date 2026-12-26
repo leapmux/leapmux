@@ -169,6 +169,8 @@ interface TileRendererOpts {
     agentOps: ReturnType<typeof useAgentOperations>
     termOps: ReturnType<typeof useTerminalOperations>
   }
+  /** Optional direct-input hook for auto-promoting `DELEGATED` tabs to `NORMAL`. */
+  onDirectInput?: (tab: Tab) => void
   /** The identity that owns this browser tab's queue edit locks. It must survive a reload. */
   queueClientId: () => string
   /** Active-workspace state and tab-context accessors. */
@@ -1592,8 +1594,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 const current = agent()
                 return current !== undefined && !isSubagentTab(current) && current.agentStatus === AgentStatus.ACTIVE
               })
-              const approveAutoReviewDenial = (messageId: string, reviewId: string) =>
-                agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
+              const approveAutoReviewDenial = (messageId: string, reviewId: string) => {
+                const currentTab = agent()
+                if (currentTab)
+                  opts.onDirectInput?.(currentTab)
+                return agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
+              }
               const savePickCrop = async (tabId: string, pickId: string) => {
                 const existing = view.getBrowserTab(tabId)
                 const targetWorkerId = existing?.workerId
@@ -2537,6 +2543,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
       handler: (...args: Args) => Result,
     ): ((...args: Args) => Result) => (...args: Args) => {
       chatHandlers.get(agentId())?.api.noteReaderInput()
+      const currentTab = focusedAgentTab()
+      if (currentTab)
+        opts.onDirectInput?.(currentTab)
       return handler(...args)
     }
     return (
@@ -2778,7 +2787,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
           {entry => (
             <AgentStartupPromptDialog
               prompt={entry.prompt}
-              onRespond={proceed => agentOps.handleRespondAgentStartupPrompt(entry.agentId, entry.prompt.promptId, proceed)}
+              onRespond={(proceed) => {
+                const currentTab = view.getAgentTab(entry.agentId)
+                if (currentTab)
+                  opts.onDirectInput?.(currentTab)
+                return agentOps.handleRespondAgentStartupPrompt(entry.agentId, entry.prompt.promptId, proceed)
+              }}
             />
           )}
         </Show>

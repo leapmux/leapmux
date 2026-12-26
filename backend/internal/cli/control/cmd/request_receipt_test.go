@@ -296,7 +296,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		}, "--wait", "--schema-retries", "3", "--", "-audit this")
 
 		frozenOpen := &launchReplayPlacement{
-			placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+			placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED},
 			dir:       "/repo",
 			provider:  "claude",
 			hash:      "deadbeef",
@@ -307,6 +307,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		assert.Contains(t, openCmd, "--worker id:worker-1")
 		assert.Contains(t, openCmd, "--tile id:tile-1")
 		assert.Contains(t, openCmd, "--top-level")
+		assert.Contains(t, openCmd, "--attention muted")
 		assert.Contains(t, openCmd, "--dir /repo")
 		assert.Contains(t, openCmd, "--"+launchReplayHashFlag+" deadbeef")
 		assert.Contains(t, openCmd, "--schema-retries 3")
@@ -450,10 +451,11 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"parent":             "emitted from the frozen resolved parent",
 				"child":              "resolved into frozen --parent or --top-level",
 				"top-level":          "emitted from the frozen resolved parent",
+				"attention":          "emitted from the frozen resolved placement",
 			},
 			build: func(inv *cli.Invocation) string {
 				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
-					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL},
 					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), provider: "claude",
 					hash: "hash-open",
 				})
@@ -479,10 +481,11 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"parent":             "emitted from the frozen resolved parent",
 				"child":              "resolved into frozen --parent or --top-level",
 				"top-level":          "emitted from the frozen resolved parent",
+				"attention":          "emitted from the frozen resolved placement",
 			},
 			build: func(inv *cli.Invocation) string {
 				return formatAgentForkRetryCmd(inv, "req-fork", &launchReplayPlacement{
-					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
+					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL},
 					sourceID:  "ag-src",
 					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), hash: "hash-fork",
 				})
@@ -1395,6 +1398,7 @@ func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
 	assert.Contains(t, failed.Receipt.RetryCommand, "--provider claude")
 	assert.Contains(t, failed.Receipt.RetryCommand, "--tile id:root-1")
 	assert.Contains(t, failed.Receipt.RetryCommand, "--before id:"+anchor)
+	assert.Contains(t, failed.Receipt.RetryCommand, "--attention normal")
 	assert.Contains(t, failed.Receipt.QueryCommand, "--worker id:worker-A")
 	socket := expectedSocketPrefix()
 	assert.True(t, strings.HasPrefix(failed.Receipt.QueryCommand, socket+"leapmux agent launch-status "))

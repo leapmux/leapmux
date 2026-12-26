@@ -9,6 +9,8 @@ export interface VisibleFocusedAttentionAutoAckOpts {
   isTabVisible: (tab: Tab) => boolean
   isWorkspaceArchived: (workspaceId: string) => boolean
   canWriteTab?: (tab: Tab) => boolean
+  /** Optional policy predicate; returns false to skip auto-acking suppressed (`MUTED` / non-fail-open `DELEGATED`) tabs. */
+  shouldAutoAck?: (tab: Tab) => boolean
 }
 
 function readWindowVisibleAndFocused(): boolean {
@@ -59,6 +61,8 @@ export function useVisibleFocusedAttentionAutoAck(opts: VisibleFocusedAttentionA
       if (opts.isWorkspaceArchived(tab.workspaceId))
         continue
       if (opts.canWriteTab && !opts.canWriteTab(tab))
+        continue
+      if (opts.shouldAutoAck && !opts.shouldAutoAck(tab))
         continue
       const ackSeq = Number(tab.ackSeq ?? 0n)
       // Read pendingAckSeq untracked so a permanent rejection pruning it back

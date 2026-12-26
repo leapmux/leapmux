@@ -4,6 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { repoKey } from '~/stores/repoGit'
@@ -231,10 +232,15 @@ describe('buildAttentionQueue', () => {
     expect(items.map(i => i.tab.id)).toEqual(['a-newer'])
   })
 
-  it('includes child and native subagent blockers/errors while excluding child completions and activity', () => {
+  it('routes child, delegated, muted, and native subagent attention through the unified policy', () => {
     const ws = makeWorkspace('ws-1', 'Core')
     const root = makeAgent({ id: 'root', title: 'Planner' })
-    const childBlocked = makeAgent({ id: 'child-blocked', title: 'Worker', parentTabId: 'root' })
+    const normalChildBlocked = makeAgent({
+      id: 'child-blocked',
+      title: 'Worker',
+      parentTabId: 'root',
+      attentionMode: TabAttentionMode.NORMAL,
+    })
     const subagentErr = makeAgent({
       id: 'sub-err',
       title: 'Reviewer',
@@ -244,50 +250,110 @@ describe('buildAttentionQueue', () => {
       attentionKind: TabAttentionKind.ERROR,
       attentionOccurredAtMs: 500n,
     })
-    const childDone = makeAgent({
+    const subagentDone = makeAgent({
+      id: 'sub-done',
+      title: 'Silent Sub',
+      parentAgentId: 'root',
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 550n,
+    })
+    const normalChildDone = makeAgent({
       id: 'child-done',
       title: 'Helper',
       parentTabId: 'root',
+      attentionMode: TabAttentionMode.NORMAL,
       attentionSeq: 1n,
       ackSeq: 0n,
       attentionKind: TabAttentionKind.COMPLETED,
       attentionOccurredAtMs: 600n,
     })
-    const childActivityTerm = makeTerminal({
+    const delegatedChildBlocked = makeAgent({
+      id: 'delegated-blocked',
+      title: 'Delegated Worker',
+      parentTabId: 'root',
+      attentionMode: TabAttentionMode.DELEGATED,
+    })
+    const delegatedChildErr = makeAgent({
+      id: 'delegated-err',
+      title: 'Delegated Err',
+      parentTabId: 'root',
+      attentionMode: TabAttentionMode.DELEGATED,
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.ERROR,
+      attentionOccurredAtMs: 700n,
+    })
+    const mutedBlocked = makeAgent({
+      id: 'muted-blocked',
+      title: 'Muted Agent',
+      attentionMode: TabAttentionMode.MUTED,
+    })
+    const delegatedTermActivity = makeTerminal({
       id: 't-child-bell',
       parentTabId: 'root',
+      attentionMode: TabAttentionMode.DELEGATED,
       attentionSeq: 1n,
       ackSeq: 0n,
       attentionKind: TabAttentionKind.ACTIVITY,
       attentionOccurredAtMs: 650n,
     })
 
+    const allTabs = [
+      root,
+      normalChildBlocked,
+      subagentErr,
+      subagentDone,
+      normalChildDone,
+      delegatedChildBlocked,
+      delegatedChildErr,
+      mutedBlocked,
+      delegatedTermActivity,
+    ]
+    const getControlRequests = (id: string) =>
+      (id === 'child-blocked' || id === 'delegated-blocked' || id === 'muted-blocked')
+        ? [
+            makeControlRequest({
+              requestId: `r-${id}`,
+              agentId: id,
+              prompt: { kind: 'plan' },
+              receivedAt: id === 'child-blocked' ? 10 : 20,
+            }),
+          ]
+        : []
+
+    // Without fail-open: NORMAL child surfaces Tier 1 & Tier 3, native subagent surfaces Tier 2 only, DELEGATED and MUTED are suppressed.
     const items = buildAttentionQueue({
       workspaces: [ws],
       isWorkspaceArchived: () => false,
-      getTabsForWorkspace: () => [
-        root,
-        childBlocked,
-        subagentErr,
-        childDone,
-        childActivityTerm,
-      ],
-      getControlRequests: id => id === 'child-blocked'
-        ? [
-            makeControlRequest({
-              requestId: 'r1',
-              agentId: id,
-              prompt: { kind: 'plan' },
-              receivedAt: 10,
-            }),
-          ]
-        : [],
+      getTabsForWorkspace: () => allTabs,
+      getControlRequests,
       repoGitStore,
+      isDelegatedFailOpen: () => false,
     })
 
     expect(items.map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
       ['child-blocked', 'Approve plan', 'Core · Planner'],
       ['sub-err', 'Error', 'Core · Planner'],
+      ['child-done', 'Ready', 'Core · Planner'],
+    ])
+
+    // With fail-open active on delegated-blocked and delegated-err: ONLY live Tier-1 surfaces; Tier-2 error stays suppressed; MUTED stays suppressed.
+    const failedOpenItems = buildAttentionQueue({
+      workspaces: [ws],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => allTabs,
+      getControlRequests,
+      repoGitStore,
+      isDelegatedFailOpen: id => id === 'delegated-blocked' || id === 'delegated-err' || id === 'muted-blocked',
+    })
+
+    expect(failedOpenItems.map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
+      ['child-blocked', 'Approve plan', 'Core · Planner'],
+      ['delegated-blocked', 'Approve plan', 'Core · Planner'],
+      ['sub-err', 'Error', 'Core · Planner'],
+      ['child-done', 'Ready', 'Core · Planner'],
     ])
   })
 

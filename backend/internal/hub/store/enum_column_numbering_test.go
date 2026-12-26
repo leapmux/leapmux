@@ -150,6 +150,12 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 			checks:       []string{"CHECK (artifact_view_mode BETWEEN 1 AND 4)"},
 		},
 		{
+			column:       "layout_tabs.attention_mode",
+			lastOrdinal:  int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionMode_name),
+			checks:       []string{"CHECK (attention_mode BETWEEN 1 AND 3)"},
+		},
+		{
 			column:       "api_tokens.issuance",
 			lastOrdinal:  int32(leapmuxv1.ApiTokenIssuance_API_TOKEN_ISSUANCE_ADMIN),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ApiTokenIssuance_name),
@@ -244,6 +250,22 @@ func TestRevocationEventKindNumbering(t *testing.T) {
 		assert.Contains(t, sql,
 			"CREATE INDEX idx_revocation_events_session_revoked ON revocation_events(subject_id) WHERE kind = 2",
 			"%s must seek SESSION_REVOKED by its ordinal", rel)
+	}
+}
+
+// TestTabAttentionModeDelegatedNumbering pins the DELEGATED ordinal (2) spelled
+// in the cross-column CHECK across all three Hub migrations.
+func TestTabAttentionModeDelegatedNumbering(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, leapmuxv1.TabAttentionMode(2),
+		"the cross-column CHECK below spells this number; renumbering it needs a migration, not just a proto edit")
+
+	for _, rel := range enumColumnMigrations {
+		sql := statementsOf(t, rel)
+		assert.Contains(t, sql,
+			"CHECK (attention_mode <> 2 OR parent_tab_id <> '')",
+			"%s must require a parent tab for DELEGATED attention mode", rel)
 	}
 }
 

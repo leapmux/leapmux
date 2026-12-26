@@ -1,10 +1,17 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
 import type { AgentRestartAction, Tab, TabItemOps } from '~/stores/tab.types'
+import Bell from 'lucide-solid/icons/bell'
+import BellOff from 'lucide-solid/icons/bell-off'
+import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import { createSignal, Show } from 'solid-js'
-import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { SubMenu } from '~/components/common/SubMenu'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
+import { isSubagentTab } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { dangerMenuItem } from '~/styles/shared.css'
 
@@ -33,6 +40,12 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'restartAction'?: AgentRestartAction
   'onFork'?: () => void
   'onJumpToSourceAgent'?: () => void
+  /** Current per-tab notification mode shown in the Notifications submenu. */
+  'attentionMode'?: TabAttentionMode
+  /** Whether the tab is an ordinary child tab eligible for `Delegated to Parent`. */
+  'canDelegateAttention'?: boolean
+  /** Change the tab's notification mode. Omit to hide the Notifications submenu. */
+  'onSetAttentionMode'?: (mode: TabAttentionMode) => void
   /** Reopen the most recently closed tab in this workspace. Omit to hide (e.g., archived workspace). */
   'onReopenClosedTab'?: () => void
   /** Whether the workspace has at least one reopenable closed tab. */
@@ -47,26 +60,39 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
 
 // Both menus act on the clicked tab, which may belong to an inactive workspace.
 export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, archived: boolean | undefined): TabContextMenuProps {
-  if (archived || !actions || tab.parentTabId === undefined)
+  if (archived || !actions)
     return {}
+  const isOrdinary = tab.parentTabId !== undefined
+  const attentionMode = effectiveTabAttentionMode(tab)
+  const showAttention = Boolean(
+    actions.onSetAttentionMode
+    && (isAgentTab(tab) || isTerminalTab(tab) || attentionMode !== TabAttentionMode.NORMAL),
+  )
   return {
-    ...optionalProp('restartAction', isAgentTab(tab)
-      ? actions.restartAction?.(tab)
-      : undefined),
-    ...(actions.onChooseParent && {
-      onChooseParent: () => actions.onChooseParent?.(tab),
+    ...(isOrdinary && {
+      ...optionalProp('restartAction', isAgentTab(tab)
+        ? actions.restartAction?.(tab)
+        : undefined),
+      ...(actions.onChooseParent && {
+        onChooseParent: () => actions.onChooseParent?.(tab),
+      }),
+      ...(tab.parentTabId && actions.onDetach && {
+        onDetach: () => actions.onDetach?.(tab),
+      }),
+      ...((isAgentTab(tab) || isTerminalTab(tab)) && actions.onNewWithSameSettings && {
+        onNewWithSameSettings: () => actions.onNewWithSameSettings?.(tab),
+      }),
+      ...(canParentTab(tab) && actions.onOpenChild && {
+        onOpenChild: () => actions.onOpenChild?.(tab),
+      }),
+      ...(isAgentTab(tab) && actions.onFork && {
+        onFork: () => actions.onFork?.(tab),
+      }),
     }),
-    ...(tab.parentTabId && actions.onDetach && {
-      onDetach: () => actions.onDetach?.(tab),
-    }),
-    ...((isAgentTab(tab) || isTerminalTab(tab)) && actions.onNewWithSameSettings && {
-      onNewWithSameSettings: () => actions.onNewWithSameSettings?.(tab),
-    }),
-    ...(canParentTab(tab) && actions.onOpenChild && {
-      onOpenChild: () => actions.onOpenChild?.(tab),
-    }),
-    ...(isAgentTab(tab) && actions.onFork && {
-      onFork: () => actions.onFork?.(tab),
+    ...(showAttention && {
+      attentionMode,
+      canDelegateAttention: Boolean(tab.parentTabId) && !isSubagentTab(tab),
+      onSetAttentionMode: (mode: TabAttentionMode) => actions.onSetAttentionMode?.(tab, mode),
     }),
   }
 }
@@ -96,7 +122,8 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || heldRestart()
     || props.onChooseParent
     || props.onDetach
-    || props.onJumpToSourceAgent,
+    || props.onJumpToSourceAgent
+    || props.onSetAttentionMode,
   )
   const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
 
@@ -161,6 +188,43 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onJumpToSourceAgent}>
           {jump => <button type="button" role="menuitem" data-testid="tab-menu-jump-source-agent" onClick={() => jump()()}>Jump to Source Agent</button>}
+        </Show>
+        <Show when={props.onSetAttentionMode}>
+          {setMode => (
+            <SubMenu
+              label="Notifications"
+              aria-label="Tab Notifications"
+              data-testid="tab-menu-attention"
+              popoverTestId="tab-menu-attention-popover"
+            >
+              <DropdownMenuCheckableItem
+                kind="radio"
+                label="Normal"
+                checked={(props.attentionMode ?? TabAttentionMode.NORMAL) === TabAttentionMode.NORMAL}
+                leading={<Bell size={12} aria-hidden="true" />}
+                data-testid="tab-menu-attention-normal"
+                onSelect={() => setMode()(TabAttentionMode.NORMAL)}
+              />
+              <Show when={props.canDelegateAttention}>
+                <DropdownMenuCheckableItem
+                  kind="radio"
+                  label="Delegated to Parent"
+                  checked={props.attentionMode === TabAttentionMode.DELEGATED}
+                  leading={<CornerUpLeft size={12} aria-hidden="true" />}
+                  data-testid="tab-menu-attention-delegated"
+                  onSelect={() => setMode()(TabAttentionMode.DELEGATED)}
+                />
+              </Show>
+              <DropdownMenuCheckableItem
+                kind="radio"
+                label="Muted"
+                checked={props.attentionMode === TabAttentionMode.MUTED}
+                leading={<BellOff size={12} aria-hidden="true" />}
+                data-testid="tab-menu-attention-muted"
+                onSelect={() => setMode()(TabAttentionMode.MUTED)}
+              />
+            </SubMenu>
+          )}
         </Show>
 
         <Show when={props.onReopenClosedTab}>

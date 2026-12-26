@@ -78,6 +78,13 @@ func Validate(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType) error {
 	default:
 		return errors.New("a valid tab insertion is required")
 	}
+	attentionMode := creation.GetAttentionMode()
+	if _, known := leapmuxv1.TabAttentionMode_name[int32(attentionMode)]; !known {
+		return errors.New("the tab attention mode is invalid")
+	}
+	if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED && placement.GetParentTabId() == "" {
+		return errors.New("delegated attention mode requires a parent tab")
+	}
 	return nil
 }
 

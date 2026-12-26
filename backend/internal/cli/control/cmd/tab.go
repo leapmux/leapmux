@@ -58,6 +58,7 @@ func newTabCommand() *cobra.Command {
 		}),
 		newTabCloseLeafFor(resolve.KindTab),
 		newTabSetParentLeaf(),
+		newTabSetAttentionLeaf(),
 		newTabRenameLeafFor(resolve.KindTab),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "move <tab>",
@@ -106,6 +107,7 @@ type tabRow struct {
 	TileID          string   `json:"tile_id"`
 	Position        string   `json:"position"`
 	ParentTabID     string   `json:"parent_tab_id"`
+	AttentionMode   string   `json:"attention_mode"`
 	AttentionReason string   `json:"attention_reason,omitempty" table:"ATTENTION"`
 	PendingRequests []string `json:"pending_requests,omitempty"`
 }
@@ -170,17 +172,18 @@ func attentionTier(reason string) int {
 
 func tabRowOf(t *leapmuxv1.WorkspaceTab, d tabDetail, workerName string) tabRow {
 	return tabRow{
-		ID:          t.GetTab().GetTabId(),
-		Type:        resolve.TabTypeWireName(t.GetTab().GetTabType()),
-		Title:       d.Title,
-		Provider:    agentlabels.CLIAlias(d.Agent.GetAgentProvider()),
-		State:       d.State,
-		Worker:      workerName,
-		WorkerID:    t.GetWorkerId(),
-		WorkspaceID: t.GetWorkspaceId(),
-		TileID:      t.GetTileId(),
-		Position:    t.GetPosition(),
-		ParentTabID: t.GetParentTabId(),
+		ID:            t.GetTab().GetTabId(),
+		Type:          resolve.TabTypeWireName(t.GetTab().GetTabType()),
+		Title:         d.Title,
+		Provider:      agentlabels.CLIAlias(d.Agent.GetAgentProvider()),
+		State:         d.State,
+		Worker:        workerName,
+		WorkerID:      t.GetWorkerId(),
+		WorkspaceID:   t.GetWorkspaceId(),
+		TileID:        t.GetTileId(),
+		Position:      t.GetPosition(),
+		ParentTabID:   t.GetParentTabId(),
+		AttentionMode: formatTabAttentionMode(t.GetAttentionMode()),
 	}
 }
 

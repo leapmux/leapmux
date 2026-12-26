@@ -19,6 +19,7 @@ import {
   ReorderTabsCommandSchema,
   ReplaceGridWithLeafCommandSchema,
   RewriteWorkspaceLayoutCommandSchema,
+  SetTabAttentionModeCommandSchema,
   SetTabParentCommandSchema,
   SetTabPresentationCommandSchema,
   SplitTileCommandSchema,
@@ -30,6 +31,7 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   TabArtifactViewMode,
+  TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
@@ -84,6 +86,7 @@ function baseState(): LayoutState {
         parentTabId: '',
         parentRev: 1n,
         nativeRootAgentId: '',
+        attentionMode: TabAttentionMode.NORMAL,
       },
     },
   }
@@ -241,6 +244,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: '',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
         't-3': {
           tabType: TabType.FILE,
@@ -252,6 +256,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: '',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
       },
     }
@@ -460,6 +465,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: '',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
         't-extra': {
           tabType: TabType.FILE,
@@ -471,6 +477,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: 't-1',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
         't-child': {
           tabType: TabType.FILE,
@@ -482,6 +489,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: 't-1',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
       },
     }
@@ -603,6 +611,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: '',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
       },
     }
@@ -736,6 +745,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: '',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
       },
     }
@@ -791,6 +801,7 @@ describe('applyLayoutCommand', () => {
           parentTabId: '',
           parentRev: 1n,
           nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
         },
       },
     }
@@ -1047,5 +1058,106 @@ describe('applyLayoutCommand', () => {
       },
     }))!
     expect(badGridClose).toBe(gridState)
+  })
+
+  it('handles setTabAttentionMode and resets delegated to normal on detach while keeping muted', () => {
+    const base = baseState()
+    let state: LayoutState = {
+      ...base,
+      tabs: {
+        ...base.tabs,
+        'c-del': {
+          tabType: TabType.AGENT,
+          tabId: 'c-del',
+          workspaceId: 'ws-1',
+          tileId: 'root-1',
+          workerId: 'w-1',
+          position: 'p',
+          parentTabId: 't-1',
+          parentRev: 1n,
+          nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.NORMAL,
+        },
+        'c-mut': {
+          tabType: TabType.TERMINAL,
+          tabId: 'c-mut',
+          workspaceId: 'ws-1',
+          tileId: 'root-1',
+          workerId: 'w-1',
+          position: 'q',
+          parentTabId: 't-1',
+          parentRev: 1n,
+          nativeRootAgentId: '',
+          attentionMode: TabAttentionMode.MUTED,
+        },
+        'n-1': {
+          tabType: TabType.AGENT,
+          tabId: 'n-1',
+          workspaceId: 'ws-1',
+          tileId: 'root-1',
+          workerId: 'w-1',
+          position: 'r',
+          parentTabId: '',
+          parentRev: 0n,
+          nativeRootAgentId: 't-1',
+          attentionMode: TabAttentionMode.NORMAL,
+        },
+      },
+    }
+
+    // Top-level and native subagent reject DELEGATED.
+    expect(applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabAttentionMode',
+        value: create(SetTabAttentionModeCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      },
+    }))).toBe(state)
+    expect(applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabAttentionMode',
+        value: create(SetTabAttentionModeCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'n-1' }),
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      },
+    }))).toBe(state)
+
+    // Ordinary child accepts DELEGATED.
+    state = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabAttentionMode',
+        value: create(SetTabAttentionModeCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'c-del' }),
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      },
+    }))!
+    expect(state.tabs['c-del']?.attentionMode).toBe(TabAttentionMode.DELEGATED)
+
+    // Detaching via setTabParent resets DELEGATED -> NORMAL and preserves MUTED.
+    state = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabParent',
+        value: create(SetTabParentCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'c-del' }),
+          parentTabId: '',
+        }),
+      },
+    }))!
+    expect(state.tabs['c-del']?.attentionMode).toBe(TabAttentionMode.NORMAL)
+
+    state = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabParent',
+        value: create(SetTabParentCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.TERMINAL, tabId: 'c-mut' }),
+          parentTabId: '',
+        }),
+      },
+    }))!
+    expect(state.tabs['c-mut']?.attentionMode).toBe(TabAttentionMode.MUTED)
   })
 })

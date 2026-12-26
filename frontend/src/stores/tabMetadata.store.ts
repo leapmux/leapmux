@@ -69,8 +69,8 @@ export interface SharedMeta {
   title?: string | undefined
   /**
    * Single source of truth for unseen tab attention and badge state.
-   * `tabView` derives `hasNotification` from this field (after suppressing
-   * Tier-3 `'completed'` and `'activity'` events on child/native tabs).
+   * `tabView` derives `hasNotification` from this field after applying
+   * `resolveTabAttentionPolicy` for the tab's `TabAttentionMode`.
    * Uses `null` as an explicit clearing value because `mergeDefined` skips `undefined`.
    */
   attentionEvent?: TabAttentionEvent | null | undefined

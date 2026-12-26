@@ -12,6 +12,7 @@ import type {
   ReorderTabsCommand,
   ReplaceGridWithLeafCommand,
   RewriteWorkspaceLayoutCommand,
+  SetTabAttentionModeCommand,
   SetTabParentCommand,
   SetTabPresentationCommand,
   SplitTileCommand,
@@ -24,6 +25,7 @@ import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   TabArtifactViewMode,
+  TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
@@ -284,6 +286,12 @@ function migrateTabsOntoTile(
   }
 }
 
+function attentionModeAfterDetach(mode: TabAttentionMode): TabAttentionMode {
+  return mode === TabAttentionMode.DELEGATED
+    ? TabAttentionMode.NORMAL
+    : mode
+}
+
 function applyTabCloseMutations(
   tabs: Record<string, LayoutTab>,
   closedIds: ReadonlySet<string>,
@@ -312,6 +320,9 @@ function applyTabCloseMutations(
       ...child,
       parentTabId: rp.parentTabId,
       parentRev: child.parentRev + 1n,
+      attentionMode: rp.parentTabId
+        ? child.attentionMode
+        : attentionModeAfterDetach(child.attentionMode),
     }
   }
   for (const tid of closedIds) {
@@ -321,7 +332,7 @@ function applyTabCloseMutations(
 }
 
 /**
- * Pure deterministic reducer mirroring all 18 Hub commands in
+ * Pure deterministic reducer mirroring all 19 Hub commands in
  * `backend/internal/hub/layout/commands.go`.
  *
  * When a target entity (`node_id`, `window_id`, `tab_id`, or `workspace_id`) is
@@ -362,6 +373,8 @@ export function applyLayoutCommand(state: LayoutState | null, cmd: LayoutCommand
       return reduceSetTabParent(state, cmd.kind.value)
     case 'setTabPresentation':
       return reduceSetTabPresentation(state, cmd.kind.value)
+    case 'setTabAttentionMode':
+      return reduceSetTabAttentionMode(state, cmd.kind.value)
     case 'closeTabs':
       return reduceCloseTabs(state, cmd.kind.value)
     case 'addCheckoutPin':
@@ -1233,6 +1246,9 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
       parentRev: clearOwnParent
         ? tab.parentRev + 1n
         : tab.parentRev,
+      attentionMode: clearOwnParent
+        ? attentionModeAfterDetach(tab.attentionMode)
+        : tab.attentionMode,
     },
   }
   for (const ch of separatedChildren) {
@@ -1240,6 +1256,7 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
       ...ch,
       parentTabId: '',
       parentRev: ch.parentRev + 1n,
+      attentionMode: attentionModeAfterDetach(ch.attentionMode),
     }
   }
   return { ...state, tabs }
@@ -1316,6 +1333,36 @@ function reduceSetTabParent(state: LayoutState, cmd: SetTabParentCommand): Layou
         ...child,
         parentTabId: parentId,
         parentRev: child.parentRev + 1n,
+        attentionMode: parentId
+          ? child.attentionMode
+          : attentionModeAfterDetach(child.attentionMode),
+      },
+    },
+  }
+}
+
+function reduceSetTabAttentionMode(state: LayoutState, cmd: SetTabAttentionModeCommand): LayoutState {
+  const tid = cmd.tab?.tabId ?? ''
+  if (!tid)
+    return state
+  const tab = state.tabs[tid]
+  if (!tab || !state.workspaces[tab.workspaceId])
+    return state
+  if (cmd.tab!.tabType !== TabType.UNSPECIFIED && tab.tabType !== cmd.tab!.tabType)
+    return state
+  const mode = cmd.attentionMode
+  if (mode !== TabAttentionMode.NORMAL && mode !== TabAttentionMode.DELEGATED && mode !== TabAttentionMode.MUTED)
+    return state
+  if (mode === TabAttentionMode.DELEGATED && (!isOrdinaryTab(tab) || !tab.parentTabId))
+    return state
+
+  return {
+    ...state,
+    tabs: {
+      ...state.tabs,
+      [tid]: {
+        ...tab,
+        attentionMode: mode,
       },
     },
   }

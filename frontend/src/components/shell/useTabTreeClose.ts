@@ -3,9 +3,10 @@ import type { TabBusyProbe } from './tabBusyProbe'
 import type { ActiveCloseTree, CommitTabTopologyDeps, StructuralClose } from './tabCloseTopology'
 import type { LayoutState, LayoutTab } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
+import type { AttentionAckLike } from '~/stores/tabOps'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createSignal } from 'solid-js'
+import { batch, createSignal } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { workerAgent, workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
@@ -17,6 +18,7 @@ import {
   LayoutCommandSchema,
   SetTabParentCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import {
   directOrdinaryChildren,
@@ -26,6 +28,7 @@ import {
   tabWorkspaces,
 } from '~/lib/layout'
 import { agentDescendants, descendantAgentTabs, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { ackTabPriorAttention } from '~/stores/tabOps'
 import { closeCheckoutKey } from './CloseTabTreeDialog'
 import {
   closeCheckoutFingerprint,
@@ -47,6 +50,7 @@ interface UseTabTreeCloseDeps extends CommitTabTopologyDeps {
   busyProbe: Pick<TabBusyProbe, 'checkMany'>
   addClosingTabKey: (key: string) => void
   removeClosingTabKey: (key: string) => void
+  attentionAck?: AttentionAckLike | undefined
 }
 
 export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
@@ -389,6 +393,19 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
                 : previous)
               return 'The tab or its direct children changed. Confirm the new review.'
             }
+            const delegatedChildren = current.children
+              .filter(child => child.attentionMode === TabAttentionMode.DELEGATED)
+              .map((child) => {
+                const live = view.getById(child.tabType, child.tabId)
+                const meta = deps.metadata?.get(child.tabId)
+                return {
+                  type: child.tabType,
+                  id: child.tabId,
+                  workerId: child.workerId,
+                  attentionSeq: live?.attentionSeq ?? meta?.attentionSeq,
+                  ackSeq: live?.ackSeq ?? meta?.ackSeq,
+                }
+              })
             const cmd = create(LayoutCommandSchema, {
               kind: {
                 case: 'closeTabs',
@@ -412,6 +429,12 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
               return result.kind === 'rejected'
                 ? `The Hub refused this layout recovery. ${rejectionLabel(result.reason)}`
                 : 'The Hub could not confirm the layout recovery. Check the current workspace tabs.'
+            }
+            if (delegatedChildren.length > 0 && deps.attentionAck) {
+              batch(() => {
+                for (const child of delegatedChildren)
+                  ackTabPriorAttention(child, deps.attentionAck, child.attentionSeq)
+              })
             }
             if (tab.type === TabType.AGENT)
               deps.retireAgentTabLocally(tab.id)

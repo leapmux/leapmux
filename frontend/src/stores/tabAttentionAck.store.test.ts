@@ -555,4 +555,42 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
       finally { dispose() }
     })
   })
+
+  it('skips visible focused tabs when shouldAutoAck returns false', async () => {
+    stubDocumentVisibilityAndFocus({ visible: true, focused: true })
+    await createRoot(async (dispose) => {
+      try {
+        const sendAck = vi.fn().mockResolvedValue(makeAckResp(TabType.AGENT, 'a-normal', 2n, 2n))
+        const attentionAck = createTestAckStore(sendAck)
+        const [tabs] = createSignal<Tab[]>([
+          makeAgentTab({
+            id: 'a-suppressed',
+            workspaceId: 'ws-1',
+            attentionSeq: 2n,
+            ackSeq: 0n,
+            attentionKind: TabAttentionKind.COMPLETED,
+          }),
+          makeAgentTab({
+            id: 'a-normal',
+            workspaceId: 'ws-1',
+            attentionSeq: 2n,
+            ackSeq: 0n,
+            attentionKind: TabAttentionKind.COMPLETED,
+          }),
+        ])
+
+        useVisibleFocusedAttentionAutoAck({
+          attentionAck,
+          activeWorkspaceTabs: tabs,
+          isTabVisible: () => true,
+          isWorkspaceArchived: () => false,
+          shouldAutoAck: tab => tab.id !== 'a-suppressed',
+        })
+
+        await flush()
+        expect(sendAck).toHaveBeenCalledExactlyOnceWith('w1', { tabType: TabType.AGENT, tabId: 'a-normal' }, 2n)
+      }
+      finally { dispose() }
+    })
+  })
 })

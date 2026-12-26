@@ -79,6 +79,7 @@ function snapshotFromLayoutState(state: LayoutState | null | undefined) {
       parentTabId: t.parentTabId,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId,
+      attentionMode: t.attentionMode,
       ...(t.displayMode !== undefined
         ? { displayMode: t.displayMode }
         : {}),

@@ -444,6 +444,9 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 	} else {
 		parts = append(parts, "--parent", shellquote.ForOS(runtime.GOOS).Arg("id:"+p.ParentTabID))
 	}
+	if p.AttentionMode != leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		parts = append(parts, "--attention", shellquote.ForOS(runtime.GOOS).Arg(formatTabAttentionMode(p.AttentionMode)))
+	}
 	if p.Position.refID != "" {
 		parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.ForOS(runtime.GOOS).Arg("id:"+p.Position.refID))
 	}

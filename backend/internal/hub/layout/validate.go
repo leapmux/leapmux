@@ -296,6 +296,10 @@ func FloatingWindowToProto(fw store.LayoutFloatingWindow) *leapmuxv1.LayoutFloat
 
 // TabToProto converts a stored LayoutTab to protobuf.
 func TabToProto(t store.LayoutTab) *leapmuxv1.LayoutTabRecord {
+	attentionMode := t.AttentionMode
+	if attentionMode == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED {
+		attentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+	}
 	rec := &leapmuxv1.LayoutTabRecord{
 		Tab:               &leapmuxv1.TabIdent{TabType: t.TabType, TabId: t.TabID},
 		WorkspaceId:       t.WorkspaceID,
@@ -305,6 +309,7 @@ func TabToProto(t store.LayoutTab) *leapmuxv1.LayoutTabRecord {
 		ParentTabId:       t.ParentTabID,
 		ParentRev:         t.ParentRev,
 		NativeRootAgentId: t.NativeRootAgentID,
+		AttentionMode:     attentionMode,
 	}
 	if t.DisplayMode != nil {
 		v := *t.DisplayMode

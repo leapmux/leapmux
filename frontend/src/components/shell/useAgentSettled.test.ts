@@ -298,4 +298,26 @@ describe('useAgentSettled', () => {
       expect(play).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('bypassEligibility', () => {
+    it('bypasses isSubagent for fail-open alerts while still honoring closing and cooldown', () => {
+      const settled = makeHandler({
+        isSubagent: () => true,
+        isAgentClosing: id => id === 'closing-1',
+      })
+
+      settled('delegated-1')
+      expect(play).not.toHaveBeenCalled()
+
+      settled('closing-1', undefined, { bypassEligibility: true })
+      expect(play).not.toHaveBeenCalled()
+
+      settled('delegated-1', undefined, { bypassEligibility: true })
+      expect(play).toHaveBeenCalledTimes(1)
+
+      // Still shares the 60s cooldown.
+      settled('delegated-2', undefined, { bypassEligibility: true })
+      expect(play).toHaveBeenCalledTimes(1)
+    })
+  })
 })

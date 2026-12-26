@@ -197,4 +197,30 @@ describe('markTerminalExited and applyTerminalStatusChange', () => {
     })
     expect(metadata.get('term-bg')?.attentionEvent).toBeUndefined()
   })
+
+  it('suppresses OS notifications and detached-Quake badges when allowOsNotification returns false', () => {
+    const d = {
+      ...deps({ detachedOwnerOf: () => 'owner-tab' }),
+      allowOsNotification: (tabId: string) => tabId !== 'owner-tab' && tabId !== 'muted-term',
+    }
+
+    handleTerminalBell(QUAKE_ID, d)
+    expect(d.metadata.get('owner-tab')?.attentionEvent).toBeUndefined()
+
+    handleTerminalNotification(QUAKE_ID, { title: 'Done', body: 'Build finished' } as TerminalNotification, d)
+    expect(d.metadata.get('owner-tab')?.attentionEvent).toBeUndefined()
+    expect(notifyOs).not.toHaveBeenCalled()
+
+    handleTerminalNotification('muted-term', { title: 'Muted', body: 'Quiet' } as TerminalNotification, {
+      ...deps(),
+      allowOsNotification: tabId => tabId !== 'muted-term',
+    })
+    expect(notifyOs).not.toHaveBeenCalled()
+
+    handleTerminalNotification('normal-term', { title: 'Normal', body: 'Alert' } as TerminalNotification, {
+      ...deps(),
+      allowOsNotification: () => true,
+    })
+    expect(notifyOs).toHaveBeenCalledTimes(1)
+  })
 })

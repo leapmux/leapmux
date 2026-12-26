@@ -1,10 +1,14 @@
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
+import type { AttentionAckLike } from '~/stores/tabOps'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { batch } from 'solid-js'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import { positionAtInsertIdx } from '~/lib/lexorank'
-import { emitMoveTabToWorkspace } from '~/stores/tabOps'
+import { ackTabPriorAttention, emitMoveTabToWorkspace } from '~/stores/tabOps'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
 
 /**
@@ -26,6 +30,7 @@ export interface UseCrossWorkspaceMoveArgs {
   floatingWindowStore: FloatingWindowStoreType
   focusTile: (tileId: string, workspaceId?: string) => void
   announceDetachedLinks: (count: number) => void
+  attentionAck?: AttentionAckLike | undefined
 }
 
 /**
@@ -61,6 +66,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     floatingWindowStore,
     focusTile,
     announceDetachedLinks,
+    attentionAck,
   } = args
 
   /**
@@ -111,28 +117,65 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     if (!resolvedTargetTileId)
       return
 
-    // Emit the canonical move. This IS the optimistic update: the batch lands
-    // in speculativeState synchronously, so the projection — and therefore
-    // both workspaces' views — reflect it immediately, whether or not the
-    // tab's worker is reachable.
+    // Capture any DELEGATED tabs whose parent links separate across workspaces
+    // so their suppressed prior attentionSeq is acked once Hub confirms the move.
+    const capturedDelegated: Array<{
+      type: Tab['type']
+      id: string
+      workerId: string | undefined
+      attentionSeq: bigint | undefined
+      ackSeq: bigint | undefined
+    }> = []
+    if (tab.parentTabId && effectiveTabAttentionMode(tab) === TabAttentionMode.DELEGATED) {
+      capturedDelegated.push({
+        type: tab.type,
+        id: tab.id,
+        workerId: tab.workerId,
+        attentionSeq: tab.attentionSeq,
+        ackSeq: tab.ackSeq,
+      })
+    }
+    for (const candidate of view.forWorkspace(resolvedSourceWsId)) {
+      if (candidate.parentTabId === tab.id && effectiveTabAttentionMode(candidate) === TabAttentionMode.DELEGATED) {
+        capturedDelegated.push({
+          type: candidate.type,
+          id: candidate.id,
+          workerId: candidate.workerId,
+          attentionSeq: candidate.attentionSeq,
+          ackSeq: candidate.ackSeq,
+        })
+      }
+    }
+
+    // Emit the canonical move. Non-DELEGATED moves land optimistically and
+    // run `finishMove` synchronously; moves detaching a DELEGATED tab wait for
+    // Hub confirmation (`submitConfirmed`) before updating focus, selection,
+    // floating windows, and Worker attention acks.
     const tileTabs = view.forTile(resolvedTargetTileId)
     const resolvedTargetPosition = positionAtInsertIdx(tileTabs.map(tabPositionView), tileTabs.length)
-    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition, announceDetachedLinks)
-
-    // Focus the destination tile in the DESTINATION workspace's slot. The
-    // user may still be looking at the source workspace (dropping a tab onto
-    // another workspace's sidebar row does not switch), and filing this under
-    // the active workspace would point it at a tile outside its own tree —
-    // which `useFocusInvariant` then resets to the first leaf, moving the
-    // user's focus for them.
-    focusTile(resolvedTargetTileId, resolvedTargetWsId)
-    selection.setActiveById(tab.type, tab.id)
-    // The source floating window may now be empty. Named with the SOURCE
-    // workspace for the same reason `focusTile` above is named with the
-    // destination: neither is necessarily the one on screen, and the focus
-    // pointer this repairs belongs to the workspace the tile left.
-    if (sourceTileId)
-      removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, sourceTileId, resolvedSourceWsId)
+    const finishMove = () => {
+      // Focus the destination tile in the DESTINATION workspace's slot. The
+      // user may still be looking at the source workspace (dropping a tab onto
+      // another workspace's sidebar row does not switch), and filing this under
+      // the active workspace would point it at a tile outside its own tree —
+      // which `useFocusInvariant` then resets to the first leaf, moving the
+      // user's focus for them.
+      focusTile(resolvedTargetTileId, resolvedTargetWsId)
+      selection.setActiveById(tab.type, tab.id)
+      // The source floating window may now be empty. Named with the SOURCE
+      // workspace for the same reason `focusTile` above is named with the
+      // destination: neither is necessarily the one on screen, and the focus
+      // pointer this repairs belongs to the workspace the tile left.
+      if (sourceTileId)
+        removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, sourceTileId, resolvedSourceWsId)
+      if (capturedDelegated.length > 0 && attentionAck) {
+        batch(() => {
+          for (const entry of capturedDelegated)
+            ackTabPriorAttention(entry, attentionAck, entry.attentionSeq)
+        })
+      }
+    }
+    emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, resolvedTargetPosition, announceDetachedLinks, finishMove)
   }
 
   return { move }

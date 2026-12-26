@@ -134,6 +134,7 @@ function snapshotFromLayoutState(state: LayoutState | null | undefined) {
       parentTabId: t.parentTabId,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId,
+      attentionMode: t.attentionMode,
       ...(t.displayMode !== undefined
         ? { displayMode: t.displayMode }
         : {}),
@@ -306,6 +307,7 @@ function setup(
     onCheckoutRemoved?: Parameters<typeof useTabOperations>[0]['onCheckoutRemoved']
     onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
     onTabsClosed?: Parameters<typeof useTabOperations>[0]['onTabsClosed']
+    attentionAck?: Parameters<typeof useTabOperations>[0]['attentionAck']
     pins?: Parameters<typeof useTabOperations>[0]['pins']
     emptyWorkspace?: boolean
     busyReason?: TabBusyReason | null
@@ -360,6 +362,7 @@ function setup(
       : {}),
     view,
     metadata,
+    attentionAck: opts.attentionAck,
     selection,
     chatStore,
     layoutStore,
@@ -6479,11 +6482,21 @@ describe('useTabOperations artifacts library tab', () => {
             reviewed: review,
           })).toBe(true)
 
-          // 7. reviewLostWorkerTab does not record.
-          const s3 = setup(undefined, () => false, { onTabsClosed })
+          // 7. reviewLostWorkerTab does not record and acks reparented DELEGATED children once Hub commits.
+          const ack = vi.fn()
+          const s3 = setup(undefined, () => false, {
+            onTabsClosed,
+            attentionAck: { ack, pendingAckSeq: () => 0 },
+          })
           s3.metadata.patch('agent-a', { agentProvider: AgentProvider.CLAUDE_CODE, title: 'Lost' })
           s3.harness.onCommit = vi.fn(async () => committedOutcome())
           publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          publisher.publish(TabType.AGENT, 'agent-del-child', {
+            workerId: 'w-2',
+            parentTabId: 'agent-a',
+            attentionMode: 2,
+          })
+          s3.metadata.patch('agent-del-child', { attentionSeq: 9n, ackSeq: 1n })
           mockGetWorker.mockRejectedValueOnce(new ConnectError('gone', Code.NotFound))
           const lostPromise = s3.ops.handleTabClose(s3.view.getAgentTab('agent-a')!)
           await settle()
@@ -6492,6 +6505,7 @@ describe('useTabOperations artifacts library tab', () => {
           if (lostDialog.kind === 'lost-worker-recovery')
             await lostDialog.confirm()
           expect(await lostPromise).toBe(true)
+          expect(ack).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-2', tabType: 'agent', tabId: 'agent-del-child' }, 9)
 
           // 8. Cancelled busy-tab dialog does not record.
           const s4 = setup(undefined, undefined, {

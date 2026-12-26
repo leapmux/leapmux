@@ -2909,3 +2909,347 @@ func TestEngine_Wave4BugReproductions(t *testing.T) {
 		assert.Equal(t, "", tracker.Active(owner))
 	})
 }
+
+func TestEngine_PublishTab_AttentionMode(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	allowReach := func(context.Context, store.Store, ...string) (bool, error) { return true, nil }
+
+	f := newLayoutFixture(t, nil)
+
+	// PublishTab with UNSPECIFIED defaults to NORMAL on both new and replay.
+	rootReq := &leapmuxv1.TabPublication{
+		TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
+		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId: "root-normal",
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}
+	resp, err := f.engine.PublishTab(ctx, f.owner, f.worker1, rootReq, allowReach)
+	require.NoError(t, err)
+	require.NotNil(t, resp.GetPublished())
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, resp.GetPublished().GetAttentionMode())
+
+	// Idempotent replay preserves AttentionMode.
+	replay, err := f.engine.PublishTab(ctx, f.owner, f.worker1, rootReq, allowReach)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, replay.GetPublished().GetAttentionMode())
+
+	// PublishTab with MUTED without parent succeeds.
+	mutedResp, err := f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
+		TabType:             leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId:         "term-muted",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED,
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}, allowReach)
+	require.NoError(t, err)
+	require.NotNil(t, mutedResp.GetPublished())
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, mutedResp.GetPublished().GetAttentionMode())
+
+	// PublishTab with DELEGATED + valid parent succeeds.
+	delResp, err := f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
+		TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
+		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId:         "child-delegated",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+				ParentTabId: "root-normal",
+			},
+		},
+	}, allowReach)
+	require.NoError(t, err)
+	require.NotNil(t, delResp.GetPublished())
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, delResp.GetPublished().GetAttentionMode())
+
+	// PublishTab rejects DELEGATED without parent and invalid ordinal 99 before tx.
+	_, err = f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
+		TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
+		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId:         "bad-delegated",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED,
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}, allowReach)
+	require.Error(t, err)
+
+	_, err = f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
+		TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
+		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId:         "bad-ordinal",
+			AttentionMode: leapmuxv1.TabAttentionMode(99),
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}, allowReach)
+	require.Error(t, err)
+
+	// PlaceNativeAgentTab with UNSPECIFIED and MUTED (new + idempotent replay).
+	nativeDefaultReq := &leapmuxv1.PlaceNativeAgentTabRequest{
+		RootAgentId:         "root-normal",
+		InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId: "native-default",
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}
+	pubNative, err := f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, nativeDefaultReq, allowReach)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, pubNative.GetAttentionMode())
+	replayNative, err := f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, nativeDefaultReq, allowReach)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, replayNative.GetAttentionMode())
+
+	nativeMutedReq := &leapmuxv1.PlaceNativeAgentTabRequest{
+		RootAgentId:         "root-normal",
+		InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId:         "native-muted",
+			AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED,
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_TileId{TileId: f.ws1Root},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}
+	pubNativeMuted, err := f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, nativeMutedReq, allowReach)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, pubNativeMuted.GetAttentionMode())
+	replayNativeMuted, err := f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, nativeMutedReq, allowReach)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, replayNativeMuted.GetAttentionMode())
+
+	// Snapshot exposes stored AttentionMode on every LayoutTabRecord.
+	snap, err := f.engine.GetSnapshot(ctx, f.owner, []string{f.ws1})
+	require.NoError(t, err)
+	modes := make(map[string]leapmuxv1.TabAttentionMode, len(snap.GetTabs()))
+	for _, tab := range snap.GetTabs() {
+		modes[tab.GetTab().GetTabId()] = tab.GetAttentionMode()
+	}
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, modes["root-normal"])
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, modes["term-muted"])
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, modes["child-delegated"])
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, modes["native-default"])
+	assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, modes["native-muted"])
+}
+
+func TestEngine_SetTabAttentionMode(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("validation, auth scope, archived workspace, and state transitions", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "root", "a0", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "child", "a1", "root")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", "a2", "")
+		require.NoError(t, f.st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: f.owner, TabID: "native-sub", WorkerID: f.worker1, RootAgentID: "root",
+		}))
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker2, leapmuxv1.TabType_TAB_TYPE_AGENT, "other-worker-tab", "a3", "")
+
+		// Archive ws2 and place a tab in it.
+		archSecID := id.Generate()
+		require.NoError(t, f.st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+			ID: archSecID, UserID: f.owner, Name: "Archived", Position: "z",
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		}))
+		require.NoError(t, f.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
+			UserID: f.owner, WorkspaceID: f.ws2, SectionID: archSecID, Position: "a",
+		}))
+		f.seedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "arch-tab", "a0", "")
+
+		setCmd := func(tabType leapmuxv1.TabType, tabID string, mode leapmuxv1.TabAttentionMode) *leapmuxv1.LayoutCommand {
+			return &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_SetTabAttentionMode{
+					SetTabAttentionMode: &leapmuxv1.SetTabAttentionModeCommand{
+						Tab:           &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID},
+						AttentionMode: mode,
+					},
+				},
+			}
+		}
+
+		// Valid transitions: top-level -> MUTED, child -> DELEGATED, native-sub -> MUTED -> NORMAL.
+		resp := f.exec(t, "c1:layout",
+			env(1, "k1", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "root", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED)),
+			env(2, "k2", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "child", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED)),
+			env(3, "k3", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED)),
+			env(4, "k4", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL)),
+		)
+		for i, res := range resp.GetResults() {
+			require.NotNil(t, res.GetCommitted(), "cmd %d rejected: %v", i, res.GetRejected())
+		}
+
+		// Rejection cases.
+		rejectCases := []struct {
+			name   string
+			cmd    *leapmuxv1.LayoutCommand
+			reason leapmuxv1.LayoutCommandRejectionReason
+		}{
+			{"empty tab_id", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN},
+			{"missing tab", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "missing", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND},
+			{"tab_type mismatch", setCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "root", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND},
+			{"archived workspace", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "arch-tab", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED},
+			{"unspecified mode", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "root", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_UNSPECIFIED), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN},
+			{"unknown mode", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "root", leapmuxv1.TabAttentionMode(99)), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN},
+			{"delegated on top-level", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "root", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN},
+			{"delegated on native subagent", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "native-sub", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED), leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN},
+		}
+		for i, tc := range rejectCases {
+			r := f.exec(t, "c-rej:layout", env(uint64(i+1), fmt.Sprintf("rej-%d", i), tc.cmd))
+			require.NotNil(t, r.GetResults()[0].GetRejected(), tc.name)
+			assert.Equal(t, tc.reason, r.GetResults()[0].GetRejected().GetReason(), tc.name)
+		}
+
+		// Delegation WorkerScope rejects modifying a tab on worker2.
+		scopedResp, err := f.engine.ExecuteCommands(ctx, layout.ExecuteInput{
+			Owner:       f.owner,
+			PrincipalID: f.owner.String(),
+			ClientID:    "deleg:layout",
+			WorkerScope: func(workerID string) bool { return workerID == f.worker1 },
+			Commands: []*leapmuxv1.LayoutCommandEnvelope{
+				env(1, "scope-rej", setCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "other-worker-tab", leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED)),
+			},
+		})
+		require.NoError(t, err)
+		require.NotNil(t, scopedResp.GetResults()[0].GetRejected())
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF, scopedResp.GetResults()[0].GetRejected().GetReason())
+	})
+
+	t.Run("CloseTabs, MoveTab clear_separated_parents, and FinishWorkerTabInventory reset DELEGATED and keep MUTED", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+
+		// Case 1: CloseTabs with reparent-to-top-level.
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p-close", "a0", "")
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "c-close-del", WorkspaceID: f.ws1, TileID: f.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker1, Position: "a1",
+			ParentTabID: "p-close", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 1,
+		}))
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "c-close-muted", WorkspaceID: f.ws1, TileID: f.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker1, Position: "a2",
+			ParentTabID: "p-close", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, UpdatedRev: 1,
+		}))
+		closeResp := f.exec(t, "c-close:layout", env(1, "close-p", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_CloseTabs{
+				CloseTabs: &leapmuxv1.CloseTabsCommand{
+					Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p-close"}},
+					Reparents: []*leapmuxv1.SetTabParentCommand{
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "c-close-del"}, ParentTabId: ""},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "c-close-muted"}, ParentTabId: ""},
+					},
+				},
+			},
+		}))
+		require.NotNil(t, closeResp.GetResults()[0].GetCommitted())
+		gotDel, err := f.st.Layout().GetTab(ctx, f.owner, "c-close-del")
+		require.NoError(t, err)
+		assert.Empty(t, gotDel.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotDel.AttentionMode)
+		gotMuted, err := f.st.Layout().GetTab(ctx, f.owner, "c-close-muted")
+		require.NoError(t, err)
+		assert.Empty(t, gotMuted.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, gotMuted.AttentionMode)
+
+		// Case 2: MoveTab across workspaces with clear_separated_parents.
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p-move", "b0", "")
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "c-move-del", WorkspaceID: f.ws1, TileID: f.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker1, Position: "b1",
+			ParentTabID: "p-move", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 1,
+		}))
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "c-move-muted", WorkspaceID: f.ws1, TileID: f.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker1, Position: "b2",
+			ParentTabID: "p-move", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, UpdatedRev: 1,
+		}))
+		moveResp := f.exec(t, "c-move:layout", env(1, "move-p", &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_MoveTab{
+				MoveTab: &leapmuxv1.MoveTabCommand{
+					Tab:                   &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p-move"},
+					TargetTileId:          f.ws2Root,
+					Position:              "a0",
+					ClearSeparatedParents: true,
+				},
+			},
+		}))
+		require.NotNil(t, moveResp.GetResults()[0].GetCommitted())
+		gotMoveDel, err := f.st.Layout().GetTab(ctx, f.owner, "c-move-del")
+		require.NoError(t, err)
+		assert.Empty(t, gotMoveDel.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotMoveDel.AttentionMode)
+		gotMoveMuted, err := f.st.Layout().GetTab(ctx, f.owner, "c-move-muted")
+		require.NoError(t, err)
+		assert.Empty(t, gotMoveMuted.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, gotMoveMuted.AttentionMode)
+
+		// Case 3: FinishWorkerTabInventory detaches mixed DELEGATED/MUTED orphans on worker2 when parent on worker1 retires.
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p-inv", "c0", "")
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "c-inv-del", WorkspaceID: f.ws1, TileID: f.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker2, Position: "c1",
+			ParentTabID: "p-inv", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED, UpdatedRev: 1,
+		}))
+		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: f.owner, TabID: "c-inv-muted", WorkspaceID: f.ws1, TileID: f.ws1Root,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker2, Position: "c2",
+			ParentTabID: "p-inv", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, UpdatedRev: 1,
+		}))
+		inv, err := f.engine.BeginWorkerTabInventory(ctx, f.owner, f.worker1)
+		require.NoError(t, err)
+		// Report all other worker1 tabs as hosted, leaving p-inv absent so it retires.
+		inv.RecordHostedTabs([]*leapmuxv1.TabIdent{
+			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "c-close-del"},
+			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "c-close-muted"},
+			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p-move"},
+			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "c-move-del"},
+			{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "c-move-muted"},
+		})
+		require.NoError(t, f.engine.FinishWorkerTabInventory(ctx, inv))
+
+		_, err = f.st.Layout().GetTab(ctx, f.owner, "p-inv")
+		assert.ErrorIs(t, err, store.ErrNotFound)
+		gotInvDel, err := f.st.Layout().GetTab(ctx, f.owner, "c-inv-del")
+		require.NoError(t, err)
+		assert.Empty(t, gotInvDel.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL, gotInvDel.AttentionMode)
+		gotInvMuted, err := f.st.Layout().GetTab(ctx, f.owner, "c-inv-muted")
+		require.NoError(t, err)
+		assert.Empty(t, gotInvMuted.ParentTabID)
+		assert.Equal(t, leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED, gotInvMuted.AttentionMode)
+	})
+}
