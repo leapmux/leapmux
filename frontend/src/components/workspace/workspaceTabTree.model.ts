@@ -16,8 +16,10 @@ import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { buildNoticeLabels } from '~/lib/buildComparison'
+import { comparePinnedFirst } from '~/lib/layout/state'
 import { cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
+import { cmpStr } from '~/lib/sync/id'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { hasDiffStats, repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
@@ -64,6 +66,13 @@ export function formatCheckoutLabel(shortRepo: string, branchName: string | null
   return shortRepo + checkoutBranchText(branchName)
 }
 
+function isViewerPlaceTab(tab: Tab): boolean {
+  return tab.type === TabType.ARTIFACT
+    || tab.type === TabType.IMAGE
+    || tab.type === TabType.ARTIFACTS
+    || tab.type === TabType.USAGE
+}
+
 /**
  * Effective directory used to place a non-git tab into a `DirectoryPlace`
  * or compare parent/child directory context.
@@ -72,13 +81,6 @@ export function formatCheckoutLabel(shortRepo: string, branchName: string | null
  * a terminal out of its folder Place. Files fall back to their parent directory.
  * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACTS`, `USAGE`) have no directory.
  */
-function isViewerPlaceTab(tab: Tab): boolean {
-  return tab.type === TabType.ARTIFACT
-    || tab.type === TabType.IMAGE
-    || tab.type === TabType.ARTIFACTS
-    || tab.type === TabType.USAGE
-}
-
 export function effectiveTabDirectory(tab: Tab): string {
   if (isViewerPlaceTab(tab))
     return ''
@@ -883,7 +885,7 @@ export function buildTree(
       const wc = aw.localeCompare(bw)
       if (wc !== 0)
         return wc
-      return a.gitToplevel.localeCompare(b.gitToplevel)
+      return a.gitToplevel.localeCompare(b.gitToplevel) || cmpStr(a.key, b.key)
     })
     .map((c) => {
       let diffAdded = 0
@@ -1008,19 +1010,13 @@ export function buildTree(
   // --- Finalize Viewers Place ---
   const viewerPlaces: ViewersPlace[] = []
   if (viewerNodes.length > 0) {
-    const orderedViewerNodes = viewerNodes.length > 1
-      ? [
-          ...viewerNodes.filter(n => Boolean(n.tab.pinned) && n.tab.type === TabType.ARTIFACTS),
-          ...viewerNodes.filter(n => Boolean(n.tab.pinned) && n.tab.type !== TabType.ARTIFACTS),
-          ...viewerNodes.filter(n => !n.tab.pinned && n.tab.type === TabType.ARTIFACTS),
-          ...viewerNodes.filter(n => !n.tab.pinned && n.tab.type !== TabType.ARTIFACTS),
-        ]
-      : viewerNodes
     viewerPlaces.push({
       kind: 'viewers',
       key: 'viewers',
       displayLabel: 'Viewers',
-      nodes: orderedViewerNodes,
+      nodes: viewerNodes.toSorted((a, b) =>
+        comparePinnedFirst(a.tab, b.tab)
+        || Number(b.tab.type === TabType.ARTIFACTS) - Number(a.tab.type === TabType.ARTIFACTS)),
     })
   }
 
@@ -1041,13 +1037,14 @@ export function buildTree(
         nodes: p.nodes,
       }
     })
-    .toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel))
+    .toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel) || cmpStr(a.key, b.key))
 
   return {
     places: [
       ...checkoutPlaces,
       ...directoryPlaces,
-      ...scratch.values(),
+      // In the order of the tabs, a pin inside one place would move that place.
+      ...[...scratch.values()].toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel) || cmpStr(a.key, b.key)),
       ...unavailable,
       ...viewerPlaces,
       ...pendingPlaces,
@@ -1070,20 +1067,13 @@ function sortTabs(tabs: Tab[], tileIndex: Map<string, number>): Tab[] {
       : idx
   }
   return tabs.toSorted((a, b) => {
-    const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    const pinDiff = comparePinnedFirst(a, b)
     if (pinDiff !== 0)
       return pinDiff
     const ra = rank(a.tileId)
     const rb = rank(b.tileId)
     if (ra !== rb)
       return ra - rb
-    const pa = a.position ?? ''
-    const pb = b.position ?? ''
-    if (pa !== pb) {
-      return pa < pb
-        ? -1
-        : 1
-    }
-    return a.id.localeCompare(b.id)
+    return cmpStr(a.position ?? '', b.position ?? '') || cmpStr(a.id, b.id)
   })
 }

@@ -49,7 +49,8 @@ service WorkspaceService {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
   // ListTabs returns the materialized tab list across one or more
-  // workspaces. Reads the live rows of `layout_tabs`.
+  // workspaces. Reads the live rows of `layout_tabs`, ordered by workspace and
+  // tile. The tabs of one tile have the order of the tab bar.
   rpc ListTabs(ListTabsRequest) returns (ListTabsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }

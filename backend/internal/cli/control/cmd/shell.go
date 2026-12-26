@@ -383,6 +383,14 @@ func closeShellTabBestEffort(c control.Peer, workspaceID, terminalID string, cal
 	if len(topology.ordinary) == 0 {
 		return
 	}
+	// A pin on the shell's own tab keeps it open on purpose, as --keep does.
+	if bs.State.Tabs[terminalID].GetPinned() {
+		return
+	}
+	if err := checkNoPinnedTabs(bs.State, topology.all()); err != nil {
+		writeShellCloseWarning(errOut, terminalID, err)
+		return
+	}
 	lc := &layoutCall{ctx: closeCtx, c: c, bs: bs}
 	if err := lc.submitCloseCommand(topology.closeTabsCommand(), topology.all()); err != nil {
 		writeShellCloseWarning(errOut, terminalID, err)

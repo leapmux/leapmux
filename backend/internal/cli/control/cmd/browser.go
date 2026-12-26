@@ -500,7 +500,7 @@ localhost is a server on that Worker's machine.`,
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("new", false, "open a new browser tab even when you have one")
 			fs.Bool("focus", false, "reveal and focus the browser tab in open LeapMux windows")
-			fs.String("after", "", "when open creates a browser tab, put it right after this tab (default: the tab that runs this command)")
+			fs.String("after", "", "when open creates a browser tab, put it right after this tab; pinned tabs stay before the unpinned tabs (default: the tab that runs this command)")
 			addTabTileFlag(fs)
 			for _, name := range []string{"new", "focus", "after"} {
 				cli.SetFlagGroup(fs, name, "Placement")

@@ -768,20 +768,22 @@ func (s *layoutStore) GetNativeAgentLineage(ctx context.Context, userID userid.U
 	return &out, nil
 }
 
-func (s *layoutStore) ListNativeAgentLineagesByRoot(ctx context.Context, userID userid.UserID, workerID, rootAgentID string) ([]store.NativeAgentTabLineage, error) {
+func (s *layoutStore) ListNativeViewsByRoots(ctx context.Context, userID userid.UserID, workerID string, rootAgentIDs []string) ([]store.LayoutTab, error) {
 	owner, ok := userid.OwnerFilter(userID)
-	if !ok || workerID == "" || rootAgentID == "" {
+	if !ok || workerID == "" || len(rootAgentIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := s.conn.q.ListNativeAgentLineagesByRoot(ctx, gendb.ListNativeAgentLineagesByRootParams{
-		UserID:      owner,
-		WorkerID:    workerID,
-		RootAgentID: rootAgentID,
+	rows, err := s.conn.q.ListNativeViewsByRoots(ctx, gendb.ListNativeViewsByRootsParams{
+		UserID:       owner,
+		WorkerID:     workerID,
+		RootAgentIds: rootAgentIDs,
 	})
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return store.MapSlice(rows, nativeAgentLineageFromDB), nil
+	return store.MapSlice(rows, func(r gendb.ListNativeViewsByRootsRow) store.LayoutTab {
+		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
+	}), nil
 }
 
 func (s *layoutStore) UpsertNativeAgentLineage(ctx context.Context, p store.UpsertNativeAgentLineageParams) error {

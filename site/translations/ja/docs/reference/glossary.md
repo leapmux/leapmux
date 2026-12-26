@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -178,7 +178,7 @@ macOS、Windows、Linux用のアプリです。すべてを自分のコンピュ
 
 ### Pin（ピン留め） {#pin}
 
-何かを今の場所にとどめておくための印です。ピン留めしたチェックアウトは、最後のタブを閉じた後もサイドバーに残ります。「[ワークスペースを管理する](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)」を参照してください。ピン留めされた鍵とは、デバイスが信頼するWorkerの鍵のことです。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
+何かを今の場所にとどめておくための印です。ピン留めしたタブは一覧の先頭に保たれ、ピン留めを解除するまで閉じられません。「[タブ](/docs/workspace/tabs/#pin-a-tab)」を参照してください。ピン留めしたチェックアウトは、最後のタブを閉じた後もサイドバーに残ります。「[ワークスペースを管理する](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)」を参照してください。ピン留めされた鍵とは、デバイスが信頼するWorkerの鍵のことです。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
 ### Primary folder（プライマリフォルダー） {#primary-folder}
 

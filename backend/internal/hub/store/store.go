@@ -445,7 +445,9 @@ type LayoutStore interface {
 
 	// Native agent tab lineages (permanent reservations until user deletion)
 	GetNativeAgentLineage(ctx context.Context, userID userid.UserID, tabID string) (*NativeAgentTabLineage, error)
-	ListNativeAgentLineagesByRoot(ctx context.Context, userID userid.UserID, workerID, rootAgentID string) ([]NativeAgentTabLineage, error)
+	// ListNativeViewsByRoots returns the live tabs on workerID that show a native
+	// subagent of one of rootAgentIDs. A lineage without a live tab gives no row.
+	ListNativeViewsByRoots(ctx context.Context, userID userid.UserID, workerID string, rootAgentIDs []string) ([]LayoutTab, error)
 	UpsertNativeAgentLineage(ctx context.Context, p UpsertNativeAgentLineageParams) error
 
 	// Workspace checkout pins

@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -178,7 +178,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Pin（固定） {#pin}
 
-将某个对象固定在原位的标记。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理工作空间](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
+将某个对象固定在原位的标记。固定的标签页会保持在列表最前面，取消固定之前无法关闭，请参阅[标签页](/docs/workspace/tabs/#pin-a-tab)。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理工作空间](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主文件夹） {#primary-folder}
 

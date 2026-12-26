@@ -278,6 +278,7 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 	inline := map[string][]string{
 		"leapmux": {
 			"worktree overlap", "worktree verify", "worker exec", "file put", "file get",
+			"never unpin a tab",
 			"[src/auth.ts:42](src/auth.ts#L42)",
 			"[src/auth.ts:42-50](src/auth.ts#L42-L50)",
 			`click Auth "src/auth/handler.ts#L42"`,

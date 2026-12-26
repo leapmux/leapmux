@@ -129,7 +129,7 @@ describe('commitTabTopology', () => {
     })
   })
 
-  it('prefers fresh Hub record.pinned in topologyTabs, fingerprints pinned flips, and exposes TAB_PINNED rejectedReason', async () => {
+  it('prefers fresh Hub record.pinned in topologyTabs, keeps pins out of the fingerprint, and reports TAB_PINNED as stale', async () => {
     await createRoot(async (dispose) => {
       const harness = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'tile-1' })
       try {
@@ -153,10 +153,12 @@ describe('commitTabTopology', () => {
         expect(tabs).toHaveLength(1)
         expect(tabs[0]?.pinned).toBe(true)
 
-        // closeTopologyFingerprint changes when pinned flips.
-        expect(closeTopologyFingerprint(pinnedTopology)).not.toBe(closeTopologyFingerprint(unpinnedTopology))
+        // An unpin after the review changes nothing that the user confirmed.
+        const native = { ...freshRecord, tabId: 'n-1', nativeRootAgentId: 'a-1' }
+        expect(closeTopologyFingerprint({ ...pinnedTopology, native: [native] }))
+          .toBe(closeTopologyFingerprint({ ...unpinnedTopology, native: [{ ...native, pinned: false }] }))
 
-        // commitTabTopology exposes rejectedReason: TAB_PINNED.
+        // The review was made before the pin, so it is out of date.
         harness.onCommit = vi.fn(async () => ({
           kind: 'rejected' as const,
           reason: create(LayoutCommandRejectedSchema, {
@@ -172,11 +174,7 @@ describe('commitTabTopology', () => {
           migrateFocusAfterTabClose: vi.fn(),
           closeTabWithAction: vi.fn(),
         }, unpinnedTopology, tabs)
-        expect(outcome.status).toBe('rejected')
-        if (outcome.status !== 'committed') {
-          expect('rejectedReason' in outcome ? outcome.rejectedReason : undefined).toBe(LayoutCommandRejectionReason.TAB_PINNED)
-          expect(outcome.error).toContain('Unpin pinned tabs before closing them.')
-        }
+        expect(outcome.status).toBe('stale')
       }
       finally {
         harness.dispose()

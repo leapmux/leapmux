@@ -1,10 +1,6 @@
 package cmd
 
 import (
-	"cmp"
-	"fmt"
-	"io"
-	"slices"
 	"sort"
 	"strings"
 
@@ -61,8 +57,8 @@ func newTabCommand() *cobra.Command {
 			Run:      runTabGet,
 		}),
 		newTabCloseLeafFor(resolve.KindTab),
-		newTabPinCmd(),
-		newTabUnpinCmd(),
+		newTabPinLeaf(true),
+		newTabPinLeaf(false),
 		newTabSetParentLeaf(),
 		newTabSetAttentionLeaf(),
 		newTabRenameLeafFor(resolve.KindTab),
@@ -272,24 +268,6 @@ func runTabList(inv *cli.Invocation) (any, error) {
 		return tabList{Tabs: rows}, nil
 	}
 	rows := s.tabRows(tabs)
-	slices.SortFunc(rows, func(a, b tabRow) int {
-		if c := cmp.Compare(a.WorkspaceID, b.WorkspaceID); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.TileID, b.TileID); c != 0 {
-			return c
-		}
-		if a.Pinned != b.Pinned {
-			if a.Pinned {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(a.Position, b.Position); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
 	if state != "" {
 		filtered := make([]tabRow, 0, len(rows))
 		for _, row := range rows {
@@ -430,52 +408,31 @@ func runTabRenameFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	}
 }
 
+// tabPinResult is the result of `tab pin` and `tab unpin`.
 type tabPinResult struct {
-	TabID  string `json:"tab_id"`
+	ID     string `json:"id"`
 	Pinned bool   `json:"pinned"`
 }
 
-func (r tabPinResult) QuietLines() []string { return []string{r.TabID} }
-
-func (r tabPinResult) RenderText(w io.Writer) error {
-	if r.Pinned {
-		_, err := fmt.Fprintf(w, "Pinned tab %s\n", r.TabID)
-		return err
+// newTabPinLeaf builds `tab pin` when pinned is true, and `tab unpin`
+// otherwise.
+func newTabPinLeaf(pinned bool) *cobra.Command {
+	verb, short := "pin", "Pin a tab so it stays first and cannot be closed"
+	if !pinned {
+		verb, short = "unpin", "Unpin a pinned tab"
 	}
-	_, err := fmt.Fprintf(w, "Unpinned tab %s\n", r.TabID)
-	return err
-}
-
-func newTabPinCmd() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
-		Use:     "pin <tab>",
-		Short:   "Pin a tab so it stays first and cannot be closed",
+		Use:     verb + " <tab>",
+		Short:   short,
 		Mutates: true,
 		Examples: []cli.Example{
-			{Command: "leapmux tab pin self"},
-			{Command: "leapmux tab pin 87a19d5f"},
+			{Command: "leapmux tab " + verb + " self"},
+			{Command: "leapmux tab " + verb + " 87a19d5f"},
 		},
 		Flags:    addTargetWorkspaceFlag,
 		Complete: completeTargets,
 		Run: func(inv *cli.Invocation) (any, error) {
-			return runTabSetPinned(inv, true)
-		},
-	})
-}
-
-func newTabUnpinCmd() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
-		Use:     "unpin <tab>",
-		Short:   "Unpin a pinned tab",
-		Mutates: true,
-		Examples: []cli.Example{
-			{Command: "leapmux tab unpin self"},
-			{Command: "leapmux tab unpin 87a19d5f"},
-		},
-		Flags:    addTargetWorkspaceFlag,
-		Complete: completeTargets,
-		Run: func(inv *cli.Invocation) (any, error) {
-			return runTabSetPinned(inv, false)
+			return runTabSetPinned(inv, pinned)
 		},
 	})
 }
@@ -493,9 +450,6 @@ func runTabSetPinned(inv *cli.Invocation, pinned bool) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if got.Type == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-		return nil, cli.Newf(cli.CodeNotFound, "the Hub reports no type for tab %s", got.ID)
-	}
 	lc, err := s.openLayout(got.WorkspaceID)
 	if err != nil {
 		return nil, err
@@ -507,5 +461,5 @@ func runTabSetPinned(inv *cli.Invocation, pinned bool) (any, error) {
 		return nil, err
 	}
 	s.invalidateLocatedTab(got.ID)
-	return tabPinResult{TabID: got.ID, Pinned: pinned}, nil
+	return tabPinResult{ID: got.ID, Pinned: pinned}, nil
 }

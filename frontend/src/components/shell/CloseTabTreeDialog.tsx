@@ -2,7 +2,6 @@ import type { Component } from 'solid-js'
 import type { BusyTab } from './tabBusyProbe'
 import type { TabCloseCheckoutReview, TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
-import { Pin } from 'lucide-solid'
 import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
@@ -24,6 +23,7 @@ import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/pro
 import { formatErrorMessage } from '~/lib/errors'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import * as styles from './CloseTabTreeDialog.css'
+import { PinnedTabsAlert } from './PinnedTabsAlert'
 import { TabBusyDetails } from './TabBusyDetails'
 
 export interface CloseCheckout {
@@ -279,22 +279,15 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
       : 'Worktrees'}`
   })
 
-  const pinnedTabs = createMemo(() => props.review.tabs.filter(tab => tab.pinned))
-  const hasPinnedTabs = () => pinnedTabs().length > 0
-  const pinnedAlertText = createMemo(() => {
-    const count = pinnedTabs().length
-    if (count === 0)
-      return ''
-    const suffix = props.onMove
-      ? ', or move all tabs to another tile.'
-      : '.'
-    return count === 1
-      ? `1 pinned tab cannot be closed. Unpin it first${suffix}`
-      : `${count} pinned tabs cannot be closed. Unpin them first${suffix}`
-  })
+  // The present pin, because the user can unpin a tab while this dialog is open. A
+  // tab that disappeared blocks nothing.
+  const isPinned = (tab: Tab) => Boolean((props.lookupTab
+    ? props.lookupTab(tab.type, tab.id)
+    : tab)?.pinned)
+  const pinnedCount = createMemo(() => props.review.tabs.filter(isPinned).length)
 
   const submit = async () => {
-    if (pending() || hasPinnedTabs())
+    if (pending() || pinnedCount() > 0)
       return
     setPending(true)
     setMessage('')
@@ -336,14 +329,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   return (
     <Dialog title="Close Tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
-        <Show when={hasPinnedTabs()}>
-          <Alert variant="warning" class={styles.pinnedAlert} data-testid="close-tab-tree-pinned-alert">
-            <span class={styles.pinnedAlertBody}>
-              <Pin size={14} class={styles.pinnedAlertIcon} aria-hidden="true" />
-              <span>{pinnedAlertText()}</span>
-            </span>
-          </Alert>
-        </Show>
+        <PinnedTabsAlert count={pinnedCount()} canMove={Boolean(props.onMove)} data-testid="close-tab-tree-pinned-alert" />
         <Show when={props.review.tabs.length > 0}>
           <section class={styles.sectionBlock}>
             <h3 class={styles.sectionHeading}>Tabs to close</h3>
@@ -353,7 +339,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                   <li class={styles.tabListItem}>
                     <span class={styles.tabRow}>
                       <span>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</span>
-                      <Show when={tab.pinned}>
+                      <Show when={isPinned(tab)}>
                         <span class="badge compact" data-variant="secondary">Pinned</span>
                       </Show>
                     </span>
@@ -422,10 +408,10 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
         <Show
           when={selectedRows().length > 0}
           fallback={(
-            <button type="button" disabled={pending() || hasPinnedTabs()} onClick={() => void submit()}>{actionText()}</button>
+            <button type="button" disabled={pending() || pinnedCount() > 0} onClick={() => void submit()}>{actionText()}</button>
           )}
         >
-          <ConfirmButton disabled={pending() || hasPinnedTabs()} confirmLabel={`Confirm ${actionText()}`} onClick={() => void submit()}>
+          <ConfirmButton disabled={pending() || pinnedCount() > 0} confirmLabel={`Confirm ${actionText()}`} onClick={() => void submit()}>
             {actionText()}
           </ConfirmButton>
         </Show>

@@ -59,6 +59,7 @@ message LayoutTabRecord {
   string workspace_id = 2;
   string tile_id = 3;
   string worker_id = 4;
+  // LexoRank among the tabs of tile_id that have the same pinned value.
   string position = 5;
   string parent_tab_id = 6;
   uint64 parent_rev = 7;
@@ -69,6 +70,7 @@ message LayoutTabRecord {
   optional TabFileDiffBase file_diff_base = 11;
   optional TabArtifactViewMode artifact_view_mode = 12;
   TabAttentionMode attention_mode = 13;
+  // On each tile, every pinned tab sorts before every unpinned tab.
   bool pinned = 14;
 }
 
@@ -140,6 +142,8 @@ message LayoutCommand {
 
 message SetTabPinnedCommand {
   TabIdent tab = 1;
+  // A change of this value also sets a new position: a pin moves the tab to the end of the
+  // pinned tabs of its tile, and an unpin moves it to the start of the unpinned tabs.
   bool pinned = 2;
 }
 
@@ -180,7 +184,8 @@ message CloseTileCommand {
   // When set, migrate physical tabs across tile_id's subtree to this surviving leaf instead of
   // closing them (may equal tile_id when recursive is true on any enclosing root LEAF/SPLIT/GRID).
   optional string migrate_tabs_to_tile_id = 6;
-  // Off-tile ordinary descendants or native subagent views closed atomically with tile_id.
+  // Off-tile ordinary descendants closed atomically with tile_id. The Hub rejects a native
+  // subagent view here, because the Worker retires that view with its root agent.
   repeated TabIdent additional_close_tabs = 7;
   // Surviving child tabs reparented atomically before deleting closed tabs.
   repeated SetTabParentCommand reparents = 8;
@@ -208,7 +213,8 @@ message ReplaceGridWithLeafCommand {
   repeated TabCloseGuard tab_guards = 4;
   repeated TabIdent expected_physical_tabs = 5;
   bool enforce_expected_physical_tabs = 6;
-  // Off-grid ordinary descendants or native subagent views closed atomically with the grid's tabs.
+  // Off-grid ordinary descendants closed atomically with the grid's tabs. The Hub rejects a
+  // native subagent view here, because the Worker retires that view with its root agent.
   repeated TabIdent additional_close_tabs = 7;
   // Surviving off-grid child tabs reparented atomically before deleting closed tabs.
   repeated SetTabParentCommand reparents = 8;
@@ -270,6 +276,7 @@ message CloseFloatingWindowCommand {
 message MoveTabCommand {
   TabIdent tab = 1;
   string target_tile_id = 2;
+  // Empty appends the tab after the tabs of target_tile_id that have the same pinned value.
   string position = 3;
   // When true, clear parent_tab_id on moved tab and its children that no longer share a workspace.
   bool clear_separated_parents = 4;

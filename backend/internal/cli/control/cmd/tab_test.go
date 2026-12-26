@@ -2042,7 +2042,7 @@ func TestTabPinUnpin(t *testing.T) {
 	// Human output for pin.
 	out := runControlText(t, "tab", "pin", tabID)
 	require.Empty(t, out.Stderr)
-	assert.Contains(t, out.Stdout, "Pinned tab "+tabID)
+	assert.Equal(t, "id:     "+tabID+"\npinned: true\n", out.Stdout)
 	require.Len(t, hub.submitted, 1)
 	require.Len(t, hub.submitted[0], 1)
 	pinCmd := hub.submitted[0][0].GetSetTabPinned()
@@ -2052,12 +2052,12 @@ func TestTabPinUnpin(t *testing.T) {
 
 	// JSON output for pin.
 	pinData := runControl(t, "tab", "pin", tabID).Data(t)
-	assert.Equal(t, tabID, pinData["tab_id"])
+	assert.Equal(t, tabID, pinData["id"])
 	assert.Equal(t, true, pinData["pinned"])
 
 	// JSON output for unpin.
 	unpinData := runControl(t, "tab", "unpin", tabID).Data(t)
-	assert.Equal(t, tabID, unpinData["tab_id"])
+	assert.Equal(t, tabID, unpinData["id"])
 	assert.Equal(t, false, unpinData["pinned"])
 	require.Len(t, hub.submitted, 3)
 	unpinCmd := hub.submitted[2][0].GetSetTabPinned()
@@ -2068,23 +2068,28 @@ func TestTabPinUnpin(t *testing.T) {
 	// Human output for unpin.
 	unpinText := runControlText(t, "tab", "unpin", tabID)
 	require.Empty(t, unpinText.Stderr)
-	assert.Contains(t, unpinText.Stdout, "Unpinned tab "+tabID)
+	assert.Equal(t, "id:     "+tabID+"\npinned: false\n", unpinText.Stdout)
+
+	quiet := runControlText(t, "tab", "pin", tabID, "-q")
+	assert.Equal(t, tabID+"\n", quiet.Stdout)
 }
 
-func TestTabListPinnedOrdering(t *testing.T) {
+// The Hub orders the tabs: pinned first on each tile, then by position. The CLI
+// must keep that order, which neither the position nor the ID gives alone.
+func TestTabListKeepsTheHubOrder(t *testing.T) {
 	unpinnedID := fullTestID("ord-unpin")
 	pinnedID := fullTestID("ord-pin")
 	hub := &recordingHub{
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{
 				WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
-				Position: "a", Pinned: false,
-				Tab: &leapmuxv1.TabIdent{TabId: unpinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+				Position: "z", Pinned: true,
+				Tab: &leapmuxv1.TabIdent{TabId: pinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
 			{
 				WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A",
-				Position: "z", Pinned: true,
-				Tab: &leapmuxv1.TabIdent{TabId: pinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+				Position: "a", Pinned: false,
+				Tab: &leapmuxv1.TabIdent{TabId: unpinnedID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
 		},
 		locateTab: &leapmuxv1.WorkspaceTab{

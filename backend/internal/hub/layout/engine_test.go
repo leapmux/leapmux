@@ -150,6 +150,28 @@ func (f *layoutFixture) seedTab(t *testing.T, wsID, tileID, workerID string, tab
 	}
 }
 
+func (f *layoutFixture) seedPinnedTab(t *testing.T, wsID, tileID, workerID string, tabType leapmuxv1.TabType, tabID, pos, parentID string) {
+	t.Helper()
+	f.seedTab(t, wsID, tileID, workerID, tabType, tabID, pos, parentID)
+	require.NoError(t, f.st.Layout().UpdateTabPinned(t.Context(), store.UpdateTabPinnedParams{
+		UserID: f.owner, TabID: tabID, Pinned: true, Position: pos, UpdatedRev: 1,
+	}))
+}
+
+// archiveWorkspace puts wsID in a new archived section.
+func (f *layoutFixture) archiveWorkspace(t *testing.T, wsID string) {
+	t.Helper()
+	sectionID := id.Generate()
+	require.NoError(t, f.st.WorkspaceSections().Create(t.Context(), store.CreateWorkspaceSectionParams{
+		ID: sectionID, UserID: f.owner, Name: "Archived", Position: "z",
+		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
+		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
+	}))
+	require.NoError(t, f.st.WorkspaceSectionItems().Set(t.Context(), store.SetWorkspaceSectionItemParams{
+		UserID: f.owner, WorkspaceID: wsID, SectionID: sectionID, Position: "a",
+	}))
+}
+
 func (f *layoutFixture) exec(t *testing.T, clientID string, cmds ...*leapmuxv1.LayoutCommandEnvelope) *leapmuxv1.ExecuteLayoutCommandsResponse {
 	t.Helper()
 	resp, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
@@ -162,6 +184,32 @@ func (f *layoutFixture) exec(t *testing.T, clientID string, cmds ...*leapmuxv1.L
 	})
 	require.NoError(t, err)
 	return resp
+}
+
+// nativeViewQueryCounter counts the queries for native views.
+type nativeViewQueryCounter struct {
+	store.Store
+	queries *atomic.Int32
+}
+
+func (s nativeViewQueryCounter) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		return fn(nativeViewQueryCounter{tx, s.queries})
+	})
+}
+
+func (s nativeViewQueryCounter) Layout() store.LayoutStore {
+	return nativeViewQueryCounterLayout{s.Store.Layout(), s.queries}
+}
+
+type nativeViewQueryCounterLayout struct {
+	store.LayoutStore
+	queries *atomic.Int32
+}
+
+func (l nativeViewQueryCounterLayout) ListNativeViewsByRoots(ctx context.Context, userID userid.UserID, workerID string, rootAgentIDs []string) ([]store.LayoutTab, error) {
+	l.queries.Add(1)
+	return l.LayoutStore.ListNativeViewsByRoots(ctx, userID, workerID, rootAgentIDs)
 }
 
 func env(seq uint64, key string, cmd *leapmuxv1.LayoutCommand) *leapmuxv1.LayoutCommandEnvelope {
@@ -1159,15 +1207,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 		assert.Equal(t, []string{pinID}, retired)
 
 		// Archive ws1 -> mutations reject with WORKSPACE_ARCHIVED.
-		secID := id.Generate()
-		require.NoError(t, f.st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID: secID, UserID: f.owner, Name: "Archived", Position: "z",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		}))
-		require.NoError(t, f.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID: f.owner, WorkspaceID: f.ws1, SectionID: secID, Position: "a",
-		}))
+		f.archiveWorkspace(t, f.ws1)
 		resp = f.exec(t, "c1:layout", env(3, "k-arch", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_SplitTile{
 				SplitTile: &leapmuxv1.SplitTileCommand{
@@ -1728,6 +1768,18 @@ func TestEngine_InventoryDeletesTheReceiptsOfFinishedCloses(t *testing.T) {
 		assert.True(t, f.receiptExists(t, f.worker1, "lost"))
 		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), f.beginInventory(t)))
 		assert.False(t, f.receiptExists(t, f.worker1, "lost"))
+	})
+
+	t.Run("the inventory retires a pinned tab that the Worker lost", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		_, tab := f.publishReceiptTab(t, f.worker1, "lost-pinned")
+		require.NoError(t, f.st.Layout().UpdateTabPinned(t.Context(), store.UpdateTabPinnedParams{
+			UserID: f.owner, TabID: tab.GetTabId(), Pinned: true, Position: "n",
+		}))
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), f.beginInventory(t)))
+		_, err := f.st.Layout().GetTab(t.Context(), f.owner, tab.GetTabId())
+		require.ErrorIs(t, err, store.ErrNotFound, "a pin refuses a close command, not the loss of the resource")
 	})
 
 	t.Run("a tab that opens and closes during the inventory keeps its receipt", func(t *testing.T) {
@@ -3330,15 +3382,20 @@ func TestEngine_TabPinning(t *testing.T) {
 		assert.True(t, tabA.Pinned)
 		assert.Equal(t, lexorank.After(tabC.Position), tabA.Position)
 
-		// Idempotent re-pin of A keeps position unchanged.
-		resp = f.exec(t, "c1:layout", env(3, "pin-a-again", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-a", true)))
+		// A command that changes nothing moves nothing. C is not the last pinned tab,
+		// and B is not the first unpinned tab, so a new calculation would move both.
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-0", "e", "")
+		resp = f.exec(t, "c1:layout",
+			env(3, "pin-c-again", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-c", true)),
+			env(4, "unpin-b-again", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-b", false)),
+		)
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
-		tabAAgain, err := f.st.Layout().GetTab(ctx, f.owner, "tab-a")
-		require.NoError(t, err)
-		assert.Equal(t, tabA.Position, tabAAgain.Position)
+		require.NotNil(t, resp.GetResults()[1].GetCommitted())
+		assert.Equal(t, []string{"tab-c", "tab-a", "tab-0", "tab-b"}, tabIDsOnTile(t, f, f.ws1Root))
+		require.NoError(t, f.st.Layout().DeleteTabsByIDs(ctx, f.owner, []string{"tab-0"}))
 
 		// Unpin C -> [A(pinned), C, B], prepended before B.
-		resp = f.exec(t, "c1:layout", env(4, "unpin-c", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-c", false)))
+		resp = f.exec(t, "c1:layout", env(5, "unpin-c", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tab-c", false)))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 		assert.Equal(t, []string{"tab-a", "tab-c", "tab-b"}, tabIDsOnTile(t, f, f.ws1Root))
 		tabC, err = f.st.Layout().GetTab(ctx, f.owner, "tab-c")
@@ -3346,35 +3403,17 @@ func TestEngine_TabPinning(t *testing.T) {
 		assert.False(t, tabC.Pinned)
 		assert.Less(t, tabC.Position, "h")
 
-		// Boundary 1: unpinning the sole tab on a tile (no other unpinned tabs) -> lexorank.First().
+		// Unpinning the sole tab on a tile (no other unpinned tabs) -> lexorank.First().
 		f.seedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "sole-tab", "z", "")
 		require.NoError(t, f.st.Layout().UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
 			UserID: f.owner, TabID: "sole-tab", Pinned: true, Position: "z", UpdatedRev: 10,
 		}))
-		resp = f.exec(t, "c1:layout", env(5, "unpin-sole", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "sole-tab", false)))
+		resp = f.exec(t, "c1:layout", env(6, "unpin-sole", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "sole-tab", false)))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 		soleTab, err := f.st.Layout().GetTab(ctx, f.owner, "sole-tab")
 		require.NoError(t, err)
 		assert.False(t, soleTab.Pinned)
 		assert.Equal(t, lexorank.First(), soleTab.Position)
-
-		// Boundary 2: unpinning when minUnpinnedPos is at lexicographic floor ("a") falls back to minUnpinnedPos.
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "floor-unpinned", WorkspaceID: f.ws2, TileID: f.ws2Root,
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1,
-			Position: "a", UpdatedRev: 11, Pinned: false,
-		}))
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "floor-pinned", WorkspaceID: f.ws2, TileID: f.ws2Root,
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1,
-			Position: "n", UpdatedRev: 11, Pinned: true,
-		}))
-		resp = f.exec(t, "c1:layout", env(6, "unpin-floor", setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "floor-pinned", false)))
-		require.NotNil(t, resp.GetResults()[0].GetCommitted())
-		floorTab, err := f.st.Layout().GetTab(ctx, f.owner, "floor-pinned")
-		require.NoError(t, err)
-		assert.False(t, floorTab.Pinned)
-		assert.Equal(t, "a", floorTab.Position)
 	})
 
 	t.Run("validation, archived workspace, and offline worker", func(t *testing.T) {
@@ -3389,15 +3428,7 @@ func TestEngine_TabPinning(t *testing.T) {
 		f.seedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "arch-tab", "a", "")
 
 		// Archive ws2.
-		archSecID := id.Generate()
-		require.NoError(t, f.st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID: archSecID, UserID: f.owner, Name: "Archived", Position: "z",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		}))
-		require.NoError(t, f.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID: f.owner, WorkspaceID: f.ws2, SectionID: archSecID, Position: "a",
-		}))
+		f.archiveWorkspace(t, f.ws2)
 
 		// Nil / empty Tab -> VALUE_DOMAIN.
 		resp := f.exec(t, "c1:layout",
@@ -3478,46 +3509,20 @@ func TestEngine_TabPinning(t *testing.T) {
 		// - fw-pinned on fw-root
 		// - retired-pinned on tile-a2 (retired worker, isolated from CloseTile on tile-a1)
 		// - arch-pinned on archived ws2
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "pinned-direct", WorkspaceID: f.ws1, TileID: "tile-a1",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, "tile-a1", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "pinned-direct", "a", "")
 		f.seedTab(t, f.ws1, "tile-a1", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "parent-u", "b", "")
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "child-p", WorkspaceID: f.ws1, TileID: "tile-a1",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "c", ParentTabID: "parent-u", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, "tile-a1", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "child-p", "c", "parent-u")
 		f.seedTab(t, f.ws1, "cell-0", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "root-agent", "a", "")
 		require.NoError(t, f.st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
 			UserID: f.owner, TabID: "native-p", WorkerID: f.worker1, RootAgentID: "root-agent",
 		}))
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "native-p", WorkspaceID: f.ws1, TileID: "cell-1",
-			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
-		}))
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "fw-pinned", WorkspaceID: f.ws1, TileID: "fw-root",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
-		}))
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "retired-pinned", WorkspaceID: f.ws1, TileID: "tile-a2",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: "retired-worker", Position: "d", UpdatedRev: 1, Pinned: true,
-		}))
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "arch-pinned", WorkspaceID: f.ws2, TileID: f.ws2Root,
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, "cell-1", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "native-p", "a", "")
+		f.seedPinnedTab(t, f.ws1, "fw-root", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "fw-pinned", "a", "")
+		f.seedPinnedTab(t, f.ws1, "tile-a2", "retired-worker", leapmuxv1.TabType_TAB_TYPE_TERMINAL, "retired-pinned", "d", "")
+		f.seedPinnedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "arch-pinned", "a", "")
 
 		// Archive ws2.
-		archSecID := id.Generate()
-		require.NoError(t, f.st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID: archSecID, UserID: f.owner, Name: "Archived", Position: "z",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		}))
-		require.NoError(t, f.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID: f.owner, WorkspaceID: f.ws2, SectionID: archSecID, Position: "a",
-		}))
+		f.archiveWorkspace(t, f.ws2)
 
 		resp = f.exec(t, "c1:layout", env(5, "split-cell0", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_SplitTile{
@@ -3614,15 +3619,28 @@ func TestEngine_TabPinning(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Len(t, closeResp.GetResults(), 9)
-		for i := range 8 {
-			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, closeResp.GetResults()[i].GetRejected().GetReason(), "case %d", i)
+		one := func(tabID string) string {
+			return fmt.Sprintf("pinned tab %s cannot be closed; unpin it first", tabID)
+		}
+		for i, message := range []string{
+			one("pinned-direct"), one("child-p"), one("native-p"), one("native-p"),
+			"2 pinned tabs cannot be closed (child-p, pinned-direct); unpin them first",
+			one("native-p"), one("fw-pinned"), one("retired-pinned"),
+		} {
+			rejected := closeResp.GetResults()[i].GetRejected()
+			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, rejected.GetReason(), "case %d", i)
+			assert.Equal(t, message, rejected.GetMessage(), "case %d", i)
 		}
 		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, closeResp.GetResults()[8].GetRejected().GetReason())
 
 		// Verify all tabs and structures remain intact.
-		for _, tid := range []string{"pinned-direct", "parent-u", "child-p", "root-agent", "native-p", "fw-pinned", "retired-pinned"} {
+		for _, tid := range []string{"pinned-direct", "parent-u", "child-p", "root-agent", "native-p", "fw-pinned", "retired-pinned", "arch-pinned"} {
 			_, err := f.st.Layout().GetTab(ctx, f.owner, tid)
 			require.NoError(t, err, "tab %s must remain live", tid)
+		}
+		for _, nodeID := range []string{"tile-a1", "tile-b", "cell-0a", "cell-1", "fw-root"} {
+			_, err := f.st.Layout().GetNode(ctx, f.owner, nodeID)
+			require.NoError(t, err, "node %s must remain live", nodeID)
 		}
 		_, err = f.st.Layout().GetFloatingWindow(ctx, f.owner, "fw-1")
 		require.NoError(t, err)
@@ -3644,22 +3662,13 @@ func TestEngine_TabPinning(t *testing.T) {
 
 		// Dest has divergent partition tails [dp1(pinned,"d"), du1(unpinned,"m")]
 		// so unpartitioned placement produces a distinct rank from partition tails.
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "dp1", WorkspaceID: f.ws1, TileID: "dest",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "d", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, "dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "dp1", "d", "")
 		f.seedTab(t, f.ws1, "dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "du1", "m", "")
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "sp1", WorkspaceID: f.ws1, TileID: "src",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "sp1", "a", "")
 		f.seedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "su1", "a", "")
 
 		// MoveTab with empty position appends within the tab's own partition.
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "move-p", WorkspaceID: f.ws1, TileID: "src",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "b", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "move-p", "b", "")
 		f.seedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "move-u", "b", "")
 
 		resp = f.exec(t, "c1:layout",
@@ -3739,15 +3748,9 @@ func TestEngine_TabPinning(t *testing.T) {
 		)
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 		require.NotNil(t, resp.GetResults()[1].GetCommitted())
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "gdp1", WorkspaceID: f.ws2, TileID: "g-dest",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "d", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws2, "g-dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "gdp1", "d", "")
 		f.seedTab(t, f.ws2, "g-dest", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "gdu1", "m", "")
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "gp1", WorkspaceID: f.ws2, TileID: "g-c0",
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "a", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws2, "g-c0", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "gp1", "a", "")
 		f.seedTab(t, f.ws2, "g-c1", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "gu1", "a", "")
 
 		resp = f.exec(t, "c1:layout", env(7, "replace-grid-migrate", &leapmuxv1.LayoutCommand{
@@ -3795,9 +3798,54 @@ func TestEngine_TabPinning(t *testing.T) {
 			},
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
-		gp1, err = f.st.Layout().GetTab(ctx, f.owner, "gp1")
+		assert.Equal(t, []string{"gdp1", "gp1", "gdu1", "gu1"}, tabIDsOnTile(t, f, f.ws2Root))
+	})
+
+	t.Run("a pinned view in an archived workspace blocks the close of its root until both are undone", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "root", "n", "")
+		require.NoError(t, f.st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: f.owner, TabID: "view", WorkerID: f.worker1, RootAgentID: "root",
+		}))
+		f.seedPinnedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "view", "n", "")
+		f.archiveWorkspace(t, f.ws2)
+		closeRoot := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: &leapmuxv1.CloseTabsCommand{
+			Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "root"}},
+		}}}
+		unpinView := setPinnedCmd(leapmuxv1.TabType_TAB_TYPE_AGENT, "view", false)
+
+		resp := f.exec(t, "c1:layout", env(1, "close-blocked", closeRoot), env(2, "unpin-refused", unpinView))
+		assert.Equal(t, "pinned tab view cannot be closed; unpin it first", resp.GetResults()[0].GetRejected().GetMessage())
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, resp.GetResults()[1].GetRejected().GetReason())
+		assert.Equal(t, fmt.Sprintf("workspace %s is archived; unarchive it first", f.ws2), resp.GetResults()[1].GetRejected().GetMessage())
+
+		require.NoError(t, f.st.WorkspaceSectionItems().Delete(ctx, store.DeleteWorkspaceSectionItemParams{UserID: f.owner, WorkspaceID: f.ws2}))
+		resp = f.exec(t, "c1:layout", env(3, "unpin", unpinView), env(4, "close", closeRoot))
+		assert.NotNil(t, resp.GetResults()[0].GetCommitted(), resp.GetResults()[0])
+		assert.NotNil(t, resp.GetResults()[1].GetCommitted(), resp.GetResults()[1])
+	})
+
+	t.Run("the pin check asks for the native views of every closed agent at once", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		for i, workerID := range []string{f.worker1, f.worker1, f.worker1, f.worker2} {
+			f.seedTab(t, f.ws1, f.ws1Root, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT, fmt.Sprintf("agent-%d", i), "n", "")
+		}
+		var queries atomic.Int32
+		engine := layout.NewEngine(nativeViewQueryCounter{f.st, &queries}, f.broadcaster, stubAuthChecker{})
+		t.Cleanup(engine.Close)
+
+		resp, err := engine.ExecuteCommands(ctx, layout.ExecuteInput{
+			Owner: f.owner, PrincipalID: f.owner.String(), ClientID: "c1:layout",
+			Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, "close-tile", &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_CloseTile{CloseTile: &leapmuxv1.CloseTileCommand{TileId: f.ws1Root, Recursive: true}},
+			})},
+		})
 		require.NoError(t, err)
-		assert.True(t, gp1.Pinned)
+		require.NotNil(t, resp.GetResults()[0].GetCommitted(), resp.GetResults()[0])
+		assert.Empty(t, tabIDsOnTile(t, f, f.ws1Root))
+		assert.EqualValues(t, 2, queries.Load(), "one query for each Worker, not for each agent")
 	})
 
 	t.Run("partitioned creation placement via PublishTab", func(t *testing.T) {
@@ -3807,21 +3855,27 @@ func TestEngine_TabPinning(t *testing.T) {
 
 		// Seed p1 ("c") strictly before u1 ("h") so unpartitioned sibling sorting
 		// would compute Mid("", "c") or Mid("c", "h") instead of Mid("", "h").
-		require.NoError(t, f.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
-			UserID: f.owner, TabID: "p1", WorkspaceID: f.ws1, TileID: f.ws1Root,
-			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: f.worker1, Position: "c", UpdatedRev: 1, Pinned: true,
-		}))
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "p1", "c", "")
 		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "u1", "h", "")
 		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "u2", "p", "")
 
+		// p2 has the highest rank on the tile, so a place that counted the pinned
+		// tabs would also put a last tab after "x".
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "p2", "x", "")
 		for _, tc := range []struct {
 			tabID     string
 			insertion leapmuxv1.TabInsertion
 			relative  string
+			position  string
+			order     []string
 		}{
-			{"new-first", leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, ""},
-			{"new-before-p1", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, "p1"},
-			{"new-after-p1", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "p1"},
+			{"new-first", leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, "", lexorank.Mid("", "h"), []string{"p1", "p2", "new-first", "u1", "u2"}},
+			{"new-last", leapmuxv1.TabInsertion_TAB_INSERTION_LAST, "", lexorank.After("p"), []string{"p1", "p2", "u1", "u2", "new-last"}},
+			{"new-before-p1", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, "p1", lexorank.Mid("", "h"), []string{"p1", "p2", "new-before-p1", "u1", "u2"}},
+			{"new-after-p1", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "p1", lexorank.Mid("", "h"), []string{"p1", "p2", "new-after-p1", "u1", "u2"}},
+			{"new-after-p2", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "p2", lexorank.Mid("", "h"), []string{"p1", "p2", "new-after-p2", "u1", "u2"}},
+			{"new-before-u2", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, "u2", lexorank.Mid("h", "p"), []string{"p1", "p2", "u1", "new-before-u2", "u2"}},
+			{"new-after-u1", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "u1", lexorank.Mid("h", "p"), []string{"p1", "p2", "u1", "new-after-u1", "u2"}},
 		} {
 			pubResp, err := f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
 				TabType:             leapmuxv1.TabType_TAB_TYPE_TERMINAL,
@@ -3842,13 +3896,10 @@ func TestEngine_TabPinning(t *testing.T) {
 			row, err := f.st.Layout().GetTab(ctx, f.owner, tc.tabID)
 			require.NoError(t, err)
 			assert.False(t, row.Pinned)
-			assert.Equal(t, lexorank.Mid("", "h"), row.Position, "%s must place before first unpinned tab u1, ignoring pinned p1", tc.tabID)
+			assert.Equal(t, tc.position, row.Position, tc.tabID)
+			assert.Equal(t, tc.order, tabIDsOnTile(t, f, f.ws1Root))
 
-			ids := tabIDsOnTile(t, f, f.ws1Root)
-			assert.Equal(t, "p1", ids[0], "pinned tab stays first after publishing %s", tc.tabID)
-			assert.Equal(t, tc.tabID, ids[1], "%s must land immediately after p1", tc.tabID)
-
-			// Remove so each sub-case tests cleanly against [p1, u1, u2].
+			// Remove so each sub-case tests cleanly against [p1, p2, u1, u2].
 			require.NoError(t, f.st.Layout().DeleteTabsByIDs(ctx, f.owner, []string{tc.tabID}))
 		}
 	})

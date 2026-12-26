@@ -758,3 +758,36 @@ func TestWorkspaceApply_PopulatesTabAttentionMode(t *testing.T) {
 		assert.Equal(t, "normal", tab["attention_mode"], "tab %d (%s) must emit attention_mode", i, wantType)
 	}
 }
+
+// The template opens its tabs in order, so the order must be that of the tab
+// bar. A pinned tab comes first there, whatever its position is.
+func TestWorkspaceExport_ListsPinnedTabsFirst(t *testing.T) {
+	first, pinned := fullTestID("export-unpinned"), fullTestID("export-pinned")
+	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabAt(first, "root-1", "g", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt(pinned, "root-1", "n", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	b.tabRecord(first).WorkerId = "worker-A"
+	b.tabRecord(pinned).WorkerId = "worker-A"
+	b.tabRecord(pinned).Pinned = true
+	hub := &recordingHub{layout: b.st, workers: workerRows("worker-A")}
+	startSpawnIPC(t, hub, funcDispatcher(func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+		switch req.GetMethod() {
+		case leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure:
+			writeProtoResponse(rw, &leapmuxv1.ListTerminalsResponse{Terminals: []*leapmuxv1.TerminalInfo{
+				{TerminalId: first, WorkingDir: "/unpinned"}, {TerminalId: pinned, WorkingDir: "/pinned"},
+			}})
+		default:
+			_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+		}
+	}))
+
+	data := runControl(t, "workspace", "export", "ws-1").Data(t)
+
+	tabs, ok := data["tabs"].([]any)
+	require.True(t, ok, data)
+	dirs := make([]any, 0, len(tabs))
+	for _, tab := range tabs {
+		dirs = append(dirs, tab.(map[string]any)["working_dir"])
+	}
+	assert.Equal(t, []any{"/pinned", "/unpinned"}, dirs)
+}

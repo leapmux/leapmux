@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -355,53 +354,38 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	}
 	result.tileID = tileID
 
-	allTileTabs, err := tx.Layout().ListTabsByTile(ctx, owner, tileID)
+	// The query lists the pinned tabs first, and each partition by position.
+	tabs, err := tx.Layout().ListTabsByTile(ctx, owner, tileID)
 	if err != nil {
 		return result, err
 	}
-	siblings := make([]store.LayoutTab, 0, len(allTileTabs))
-	pinnedOnTile := make(map[string]bool)
-	for _, tab := range allTileTabs {
-		if tab.Pinned {
-			pinnedOnTile[tab.TabID] = true
-			continue
-		}
-		siblings = append(siblings, tab)
-	}
-	slices.SortFunc(siblings, func(a, b store.LayoutTab) int {
-		if c := strings.Compare(a.Position, b.Position); c != 0 {
-			return c
-		}
-		return strings.Compare(a.TabID, b.TabID)
-	})
-
 	index := 0
 	switch placement.GetInsertion() {
 	case leapmuxv1.TabInsertion_TAB_INSERTION_FIRST:
 	case leapmuxv1.TabInsertion_TAB_INSERTION_LAST:
-		index = len(siblings)
+		index = len(tabs)
 	case leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER:
-		if pinnedOnTile[placement.GetRelativeTabId()] {
-			// New tabs are always unpinned; place immediately after the pinned partition.
-			index = 0
-		} else {
-			index = -1
-			for i, tab := range siblings {
-				if tab.TabID == placement.GetRelativeTabId() {
-					index = i
-					break
-				}
-			}
-			if index < 0 {
-				return result, errors.New("the reference tab is no longer on the destination tile")
-			}
-			if placement.GetInsertion() == leapmuxv1.TabInsertion_TAB_INSERTION_AFTER {
-				index++
-			}
+		index = slices.IndexFunc(tabs, func(tab store.LayoutTab) bool {
+			return tab.TabID == placement.GetRelativeTabId()
+		})
+		if index < 0 {
+			return result, errors.New("the reference tab is no longer on the destination tile")
+		}
+		if placement.GetInsertion() == leapmuxv1.TabInsertion_TAB_INSERTION_AFTER {
+			index++
 		}
 	default:
 		return result, fmt.Errorf("unsupported tab insertion %s", placement.GetInsertion())
 	}
+
+	// A new tab is unpinned, so a place inside the pinned partition becomes the
+	// first unpinned place.
+	pinnedCount := 0
+	for pinnedCount < len(tabs) && tabs[pinnedCount].Pinned {
+		pinnedCount++
+	}
+	siblings := tabs[pinnedCount:]
+	index = max(index-pinnedCount, 0)
 
 	lower, upper := "", ""
 	if index > 0 {
@@ -576,7 +560,7 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 		}
 
 		stale := map[string]store.LayoutTab{tabID: *current}
-		if err := retireTabsInTx(ctx, tx, owner, workerID, stale, nil, nextRev, now.UnixMilli()); err != nil {
+		if err := retireTabsInTx(ctx, tx, owner, workerID, stale, nextRev, now.UnixMilli()); err != nil {
 			return layoutTxResult{}, err
 		}
 		outcome = cancelAdmitted
@@ -919,6 +903,11 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 
 // RetireNativeAgentTabs removes live native subagent layout_tabs rows for an
 // exact retired ordinary root while preserving native_agent_tab_lineages.
+//
+// It removes a pinned view also. The root is already closed, so no agent can serve
+// the view, and a refusal would make the Worker retry without end. A close of the
+// root refuses while it has a pinned view, so this case needs another cause: the
+// user deleted the workspace of the root, or pinned the view after the root closed.
 func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID, workerID string, root *leapmuxv1.TabIdent) error {
 	if owner.IsZero() || workerID == "" || root.GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT || root.GetTabId() == "" {
 		return errors.New("native tab retirement requires an ordinary root identity")
@@ -945,33 +934,19 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 			return layoutTxResult{}, err
 		}
 
-		lineages, err := tx.Layout().ListNativeAgentLineagesByRoot(ctx, owner, workerID, root.GetTabId())
+		views, err := tx.Layout().ListNativeViewsByRoots(ctx, owner, workerID, []string{root.GetTabId()})
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		if len(lineages) == 0 {
+		if len(views) == 0 {
 			return layoutTxResult{}, nil
 		}
-		lineageIDs := make([]string, len(lineages))
-		for i, l := range lineages {
-			lineageIDs[i] = l.TabID
+		deleteIDs := make([]string, 0, len(views))
+		facts := make([]*leapmuxv1.LayoutEventFact, 0, len(views))
+		for _, view := range views {
+			deleteIDs = append(deleteIDs, view.TabID)
+			facts = append(facts, TabClosedFact(view))
 		}
-		liveTabs, err := tx.Layout().ListTabsByIDs(ctx, owner, lineageIDs)
-		if err != nil {
-			return layoutTxResult{}, err
-		}
-		var deleteIDs []string
-		var facts []*leapmuxv1.LayoutEventFact
-		for _, t := range liveTabs {
-			if t.WorkerID == workerID && t.NativeRootAgentID == root.GetTabId() {
-				deleteIDs = append(deleteIDs, t.TabID)
-				facts = append(facts, TabClosedFact(t))
-			}
-		}
-		if len(deleteIDs) == 0 {
-			return layoutTxResult{}, nil
-		}
-		slices.Sort(deleteIDs)
 		// Delete ONLY from layout_tabs; NEVER delete native_agent_tab_lineages.
 		if err := tx.Layout().DeleteTabsByIDs(ctx, owner, deleteIDs); err != nil {
 			return layoutTxResult{}, err
@@ -1264,7 +1239,7 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 		if len(stale) == 0 {
 			return layoutTxResult{}, nil
 		}
-		if err := retireTabsInTx(ctx, tx, snapshot.owner, snapshot.workerID, stale, currentRows, nextRev, now.UnixMilli()); err != nil {
+		if err := retireTabsInTx(ctx, tx, snapshot.owner, snapshot.workerID, stale, nextRev, now.UnixMilli()); err != nil {
 			return layoutTxResult{}, err
 		}
 		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
@@ -1274,50 +1249,22 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 
 // retireTabsInTx cascades same-worker native views for any ordinary roots in
 // stale, detaches ALL surviving ordinary children across every Worker, deletes
-// stale rows from layout_tabs, and appends sorted TabClosedFacts. When
-// workerRows is non-nil it contains all current tabs for (owner, workerID),
-// allowing in-memory native cascade without per-root SQL queries.
-func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, workerID string, stale map[string]store.LayoutTab, workerRows []store.OwnedTab, newRev uint64, observedMS int64) error {
+// stale rows from layout_tabs, and appends sorted TabClosedFacts.
+//
+// It retires a pinned tab also. A pin refuses a close command, but the Worker no
+// longer has the resource of this tab, so the tab could never load again.
+func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, workerID string, stale map[string]store.LayoutTab, newRev uint64, observedMS int64) error {
 	if len(stale) == 0 {
 		return nil
 	}
 	ls := tx.Layout()
 
-	// Find any live native subagent tabs under ordinary roots in stale on workerID.
-	if workerRows != nil {
-		for _, r := range workerRows {
-			if r.NativeRootAgentID != "" && r.WorkerID == workerID {
-				if root, ok := stale[r.NativeRootAgentID]; ok && IsOrdinaryTab(root) {
-					stale[r.TabID] = r.LayoutTab
-				}
-			}
-		}
-	} else {
-		for _, tab := range stale {
-			if !IsOrdinaryTab(tab) || tab.TabType != leapmuxv1.TabType_TAB_TYPE_AGENT {
-				continue
-			}
-			lineages, err := ls.ListNativeAgentLineagesByRoot(ctx, owner, workerID, tab.TabID)
-			if err != nil {
-				return err
-			}
-			if len(lineages) == 0 {
-				continue
-			}
-			lineageIDs := make([]string, len(lineages))
-			for i, l := range lineages {
-				lineageIDs[i] = l.TabID
-			}
-			nativeRows, err := ls.ListTabsByIDs(ctx, owner, lineageIDs)
-			if err != nil {
-				return err
-			}
-			for _, nr := range nativeRows {
-				if nr.WorkerID == workerID && nr.NativeRootAgentID == tab.TabID {
-					stale[nr.TabID] = nr
-				}
-			}
-		}
+	views, err := ls.ListNativeViewsByRoots(ctx, owner, workerID, slices.Collect(maps.Keys(stale)))
+	if err != nil {
+		return err
+	}
+	for _, view := range views {
+		stale[view.TabID] = view
 	}
 
 	staleIDs := make([]string, 0, len(stale))

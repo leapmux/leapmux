@@ -85,7 +85,7 @@ func layoutTabFromDB(t gendb.LayoutTab, nativeRootAgentID string) store.LayoutTa
 		FileDiffBase:      t.FileDiffBase,
 		ArtifactViewMode:  t.ArtifactViewMode,
 		AttentionMode:     t.AttentionMode,
-		Pinned:            t.Pinned != 0,
+		Pinned:            ptrconv.Int64ToBool(t.Pinned),
 	}
 }
 
@@ -592,10 +592,6 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		p.ParentRev > math.MaxInt64 || p.UpdatedRev > math.MaxInt64 {
 		return store.ErrInvalidArgument
 	}
-	var pinned int64
-	if p.Pinned {
-		pinned = 1
-	}
 	return s.conn.queryError(s.conn.q.UpsertLayoutTab(ctx, gendb.UpsertLayoutTabParams{
 		UserID:           owner,
 		TabID:            p.TabID,
@@ -612,7 +608,7 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		FileDiffBase:     p.FileDiffBase,
 		ArtifactViewMode: p.ArtifactViewMode,
 		AttentionMode:    store.NormalizeTabAttentionMode(p.AttentionMode),
-		Pinned:           pinned,
+		Pinned:           ptrconv.BoolToInt64(p.Pinned),
 	}))
 }
 
@@ -714,12 +710,8 @@ func (s *layoutStore) UpdateTabPinned(ctx context.Context, p store.UpdateTabPinn
 	if !ok || p.TabID == "" || p.UpdatedRev > math.MaxInt64 {
 		return store.ErrInvalidArgument
 	}
-	var pinned int64
-	if p.Pinned {
-		pinned = 1
-	}
 	return s.conn.queryError(s.conn.q.UpdateLayoutTabPinned(ctx, gendb.UpdateLayoutTabPinnedParams{
-		Pinned:     pinned,
+		Pinned:     ptrconv.BoolToInt64(p.Pinned),
 		Position:   p.Position,
 		UpdatedRev: int64(p.UpdatedRev),
 		UserID:     owner,
@@ -769,20 +761,22 @@ func (s *layoutStore) GetNativeAgentLineage(ctx context.Context, userID userid.U
 	return &out, nil
 }
 
-func (s *layoutStore) ListNativeAgentLineagesByRoot(ctx context.Context, userID userid.UserID, workerID, rootAgentID string) ([]store.NativeAgentTabLineage, error) {
+func (s *layoutStore) ListNativeViewsByRoots(ctx context.Context, userID userid.UserID, workerID string, rootAgentIDs []string) ([]store.LayoutTab, error) {
 	owner, ok := userid.OwnerFilter(userID)
-	if !ok || workerID == "" || rootAgentID == "" {
+	if !ok || workerID == "" || len(rootAgentIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := s.conn.q.ListNativeAgentLineagesByRoot(ctx, gendb.ListNativeAgentLineagesByRootParams{
-		UserID:      owner,
-		WorkerID:    workerID,
-		RootAgentID: rootAgentID,
+	rows, err := s.conn.q.ListNativeViewsByRoots(ctx, gendb.ListNativeViewsByRootsParams{
+		UserID:       owner,
+		WorkerID:     workerID,
+		RootAgentIds: rootAgentIDs,
 	})
 	if err != nil {
 		return nil, s.conn.queryError(err)
 	}
-	return store.MapSlice(rows, nativeAgentLineageFromDB), nil
+	return store.MapSlice(rows, func(r gendb.ListNativeViewsByRootsRow) store.LayoutTab {
+		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
+	}), nil
 }
 
 func (s *layoutStore) UpsertNativeAgentLineage(ctx context.Context, p store.UpsertNativeAgentLineageParams) error {

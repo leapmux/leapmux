@@ -11,6 +11,8 @@ import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
 import { allowsAttentionKind, effectiveTabAttentionMode, resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
+import { renderedTabFrom } from '~/lib/layout/project'
+import { comparePinnedFirst } from '~/lib/layout/state'
 import { shallowEqual, shallowEqualArraysDeep } from '~/lib/shallowEqual'
 import { cmpStr } from '~/lib/sync/id'
 import { workerMetaSync } from '~/lib/workerMetaSync'
@@ -20,37 +22,32 @@ import { decodeArtifactViewMode, decodeDisplayMode, decodeFileDiffBase, decodeFi
 /**
  * The join.
  *
- * A `Tab` is not stored anywhere — it is assembled per tick from the CRDT
- * projection (identity and placement), `tabMetadata` (everything the CRDT
- * does not carry) and the tab status store (the status a process reports).
- * Consumers get the same `Tab` shape they always did.
+ * A `Tab` is not stored anywhere — it is assembled from the layout projection
+ * (identity and placement), `tabMetadata` (everything the Hub layout does not
+ * carry) and the tab status store (the status a process reports).
  *
- * This replaces `reconcileFromProjection`: with no second copy there is nothing
- * to drop, add or sync, and a tab cannot drift from the projection because it
- * has no independent existence. Placement is read straight from the projection,
- * so a remote move shows up everywhere at once, in every workspace, with no
- * active/inactive distinction.
+ * There is no second copy of the placement, so a tab cannot drift from the
+ * projection. A remote move shows up everywhere at once, in every workspace,
+ * with no active/inactive distinction.
  */
 
 export interface CreateTabViewOpts {
   /**
-   * The shared user-wide projection; null before the CRDT bootstrap lands.
+   * The shared user-wide projection; null before the layout bootstrap arrives.
    *
    * Identity is meaningful: with a `ProjectionCache` wired (production, and
-   * `test-support/tabStores`) `project()` hands back the same `renderedTabs`
+   * `test-support/tabStores`) `projectLayout()` hands back the same `renderedTabs`
    * array whenever no tab's placement moved, which is what lets `placedTabs`
    * below skip its walk entirely.
    */
   projection: () => Projection | null
   /**
-   * Raw state, for the alive-but-unresolved check.
+   * Raw layout state, for the alive-but-unresolved check.
    *
-   * MUST notify on every CRDT tick. `PendingOpsManager` mutates
-   * `speculativeState` IN PLACE, so its object identity never changes — a
-   * `createMemo(() => bridge.speculativeState())` with default equality
-   * short-circuits on `===` and every update after the first is silently
-   * swallowed. Build it with `{ equals: false }`, or derive it from the version
-   * signal the manager bumps.
+   * MUST notify on every change of the layout state. The sync engine never
+   * mutates a `LayoutState` in place: each snapshot, and each command that
+   * changes something, produces a new object. A memo with the default equality
+   * is therefore correct here.
    */
   state: () => LayoutState | null
   metadata: TabMetadataStore
@@ -61,7 +58,7 @@ export interface CreateTabViewOpts {
    */
   statuses: TabStatusStore
   /**
-   * Terminals that exist on a WORKER but not in the CRDT: the shells behind the
+   * Terminals that exist on a WORKER but not in the Hub layout: the shells behind the
    * quake panels. They belong to a working DIRECTORY rather than to a tile, so
    * the projection has nothing to render them from.
    *
@@ -125,7 +122,7 @@ export interface CreateTabViewOpts {
 }
 
 /**
- * A worker-hosted terminal with no CRDT record. Placement fields are absent
+ * A worker-hosted terminal with no layout record. Placement fields are absent
  * because there is no placement: a tab in its working directory supplies the
  * workspace, and nothing supplies a tile.
  */
@@ -136,8 +133,8 @@ export interface DetachedTerminal {
 }
 
 /**
- * The one empty result `placedTabs` hands out, so a run before the CRDT
- * bootstrap lands returns the array Solid already retains rather than a fresh
+ * The one empty result `placedTabs` hands out, so a run before the layout
+ * bootstrap arrives returns the array Solid already retains rather than a fresh
  * equal one.
  */
 const NO_PLACEMENTS: readonly RenderedTab[] = []
@@ -181,43 +178,28 @@ export function createTabView(opts: CreateTabViewOpts) {
    * Last placement rendered for a tab, whether the projection resolved it or
    * this store held it in place.
    *
-   * A tab's `tile_id` can name a node this client does not have yet. The CRDT
-   * genuinely cannot answer where such a tab belongs — the chain to a root is
-   * broken — so we remember where it last resolved and keep rendering it there
-   * until it resolves again. Entries are replaced on every successful resolve
-   * and dropped on any of three things: the tab is tombstoned, it leaves the
-   * CRDT outright, or the projection shows it has MOVED to a tile this client
-   * can see (see `takeCandidate` — that last one is what stops a stale
-   * placement being resurrected a tick later). So this never accumulates — see
-   * `lastWalk` for why the fast path cannot skip that sweep on a tick that
-   * needs it.
+   * The `tileId` of a tab can refer to a node that this client does not have.
+   * The Hub reads the nodes and the tabs of one `LayoutStateSnapshot` with
+   * separate queries, and PostgreSQL at READ COMMITTED can show a commit to the
+   * second query only. A split that commits in between then delivers the tab
+   * without the node of its new tile, and the next snapshot repairs it. Until
+   * then, this store renders the tab where it last resolved.
    *
-   * Holds the whole `RenderedTab`, not a parallel field-by-field copy of it: a
-   * second interface restating the same fields meant a new field on
-   * `RenderedTab` had to be added in four places, two of which the compiler
-   * could not check. A HELD row is stored back here too, so the next tick that
-   * still holds the tab reuses that exact object instead of minting an equal
-   * one — `mapArray` keys by reference, so a fresh object would remount the
-   * tab's row.
+   * Every successful resolve replaces the entry. Two events drop it: the tab
+   * leaves the layout state, or the projection shows that it MOVED to a tile
+   * this client can see (see `takeCandidate`, which stops a stale placement from
+   * coming back a tick later). So this never accumulates — see `lastWalk` for
+   * why the fast path cannot skip that sweep on a tick that needs it.
    *
-   * The ROUTINE cause of the unresolved window is gone. A tile split or
-   * make-grid ships the new cell as an `EntityMaterialized` frame and the
-   * `SetTabRegister(tile_id)` in a Batch frame, and the hub used to send the
-   * batch FIRST — so every peer's split opened a gap where the tab pointed at
-   * an unknown node and vanished from the UI. `broadcastBatchToSubscriber` now
-   * emits materialized entities before the batch that references them, nodes
-   * before tabs.
+   * Holds the whole `RenderedTab`. A HELD row is stored back here too, so the
+   * next tick that still holds the tab reuses that exact object instead of
+   * minting an equal one — `mapArray` keys by reference, so a fresh object would
+   * remount the tab's row.
    *
-   * What remains is the genuinely unorderable: a tab naming a tile id this
-   * client has no record of at all, because the frame that would explain it has
-   * not arrived — frames that crossed different sockets, or a chain still
-   * mid-reparent. Holding the last placement keeps those from blanking the UI.
-   *
-   * A tile TOMBSTONED by another client is deliberately NOT covered, despite
-   * looking like the same shape: the node record still exists, so the projection
-   * dropped the tab on purpose and holding it would re-assert the tab on a tile
-   * the projection says it has left. See the `state.nodes[...] !== undefined`
-   * test below, which is what draws that line.
+   * A tile whose node this client has is deliberately NOT covered. The
+   * projection dropped such a tab on purpose, for example because the tile is a
+   * SPLIT now, and holding it would re-assert the tab on a tile it has left. The
+   * `state.nodes[tileId] !== undefined` test below draws that line.
    */
   const lastResolved = new Map<string, RenderedTab>()
 
@@ -239,8 +221,8 @@ export function createTabView(opts: CreateTabViewOpts) {
    * last known placement.
    *
    * The `equals` is load-bearing, not an optimization. `state` notifies on
-   * EVERY CRDT tick (it must — see `CreateTabViewOpts.state`), and a tile drag
-   * or floating-window move fires one batch per coalesced pointermove. Without
+   * EVERY change of the layout state (it must — see `CreateTabViewOpts.state`), and a tile drag
+   * or floating-window move enqueues one command per coalesced pointermove. Without
    * the structural comparison this memo would hand a fresh array to `assembled`
    * ~50 times a second during a drag; `mapArray` reuses each row's computation
    * by reference, so no `Tab` would be rebuilt, but its own output array is
@@ -257,7 +239,7 @@ export function createTabView(opts: CreateTabViewOpts) {
   const placedTabs = createMemo<readonly RenderedTab[]>((prev) => {
     // BOTH accessors are read before any early return, and that is load-bearing:
     // Solid re-collects a memo's dependencies on every run, so returning before
-    // reading `state` would unsubscribe this memo from the CRDT and it would
+    // reading `state` would unsubscribe this memo from the layout state and it would
     // never run again.
     const proj = opts.projection()
     const state = opts.state()
@@ -283,10 +265,10 @@ export function createTabView(opts: CreateTabViewOpts) {
     // Re-checking the candidates is still required on every tick, which is why
     // the gate is "no candidates" and not "nothing was held". A candidate whose
     // tile is currently KNOWN is not held, and it starts being held the moment
-    // that tile's record is deleted (`EntityRemoved`) — which need not touch
+    // a snapshot no longer holds that tile's node — which need not touch
     // `renderedTabs` at all, because the tab had already been dropped from it.
     // The same tick is where a held tab picks up a `worker_id` / `position`
-    // write, and where a tab that left the CRDT outright is swept from
+    // write, and where a tab that left the layout state is swept from
     // `lastResolved`.
     if (reuse && reuse.candidates.length === 0)
       return prev
@@ -309,41 +291,14 @@ export function createTabView(opts: CreateTabViewOpts) {
           lastResolved.delete(rec.tabId)
         return
       }
-      const workerId = rec.workerId
-      const position = rec.position
-      const pinned = rec.pinned
-      const displayMode = rec.displayMode
-      const fileViewMode = rec.fileViewMode
-      const fileDiffBase = rec.fileDiffBase
-      const artifactViewMode = rec.artifactViewMode
-      const parentTabId = rec.nativeRootAgentId
-        ? undefined
-        : rec.parentTabId
-      const parentRev = rec.parentRev
-      const nativeRootAgentId = rec.nativeRootAgentId || undefined
-      const attentionMode = rec.attentionMode
-      const row = workerId === previous.workerId && position === previous.position
-        && pinned === previous.pinned
-        && displayMode === previous.displayMode && fileViewMode === previous.fileViewMode
-        && fileDiffBase === previous.fileDiffBase && artifactViewMode === previous.artifactViewMode
-        && parentTabId === previous.parentTabId && parentRev === previous.parentRev
-        && nativeRootAgentId === previous.nativeRootAgentId
-        && attentionMode === previous.attentionMode
+      // The tab stays in the workspace and on the tile where it last resolved.
+      const fresh: RenderedTab = {
+        ...renderedTabFrom(rec, previous.workspaceId),
+        tileId: previous.tileId,
+      }
+      const row = shallowEqual(previous, fresh)
         ? previous
-        : {
-            ...previous,
-            workerId,
-            position,
-            pinned,
-            displayMode,
-            fileViewMode,
-            fileDiffBase,
-            artifactViewMode,
-            parentTabId,
-            parentRev,
-            nativeRootAgentId,
-            attentionMode,
-          }
+        : fresh
       lastResolved.set(rec.tabId, row)
       held.push(row)
     }
@@ -351,7 +306,7 @@ export function createTabView(opts: CreateTabViewOpts) {
     if (reuse) {
       for (const tabId of reuse.candidates) {
         const rec = state.tabs[tabId]
-        // The tab left the CRDT outright (`EntityRemoved`). On a rescan the
+        // The tab left the layout state. On a rescan the
         // sweep below catches this; here the candidate list is the only thing
         // that still names it.
         if (rec)
@@ -370,7 +325,7 @@ export function createTabView(opts: CreateTabViewOpts) {
         if (!resolved.has(rec.tabId))
           takeCandidate(rec)
       }
-      // Forget tabs the CRDT no longer has any record of at all. Only the rescan
+      // Forget tabs that the layout state no longer holds. Only the rescan
       // needs this: it is the one branch that can see a `lastResolved` entry the
       // loop above never visited, because the loop is driven by `state.tabs`.
       for (const tabId of lastResolved.keys()) {
@@ -656,9 +611,9 @@ export function createTabView(opts: CreateTabViewOpts) {
           offline: m.browserOffline === true,
         } satisfies Complete<BrowserTab>
       case TabType.UNSPECIFIED:
-        // Unreachable through a valid record: the Hub's validator and
-        // `applyOp` both refuse a tab op whose type is UNSPECIFIED
-        // (`opHasIdentity`), and the Hub's CHECK stores no 0. A kind that this
+        // Unreachable through a valid record: `tabcreation.Validate` on the Hub
+        // refuses a tab whose type is UNSPECIFIED, and the Hub's CHECK stores
+        // no 0. A kind that this
         // build does not know reaches `assertNever` below. Neither one renders
         // as a tab of some other kind.
         throw new Error(`tab ${r.tabId} has no tab type`)
@@ -678,7 +633,7 @@ export function createTabView(opts: CreateTabViewOpts) {
    * re-runs exactly one of these.
    *
    * `mapArray` keys by item REFERENCE, which is exactly right here because
-   * `project()`'s `ProjectionCache` keeps a `RenderedTab` reference stable for as
+   * `projectLayout()`'s `ProjectionCache` keeps a `RenderedTab` reference stable for as
    * long as the placement is: an untouched tab's computation survives, and a tab
    * whose placement moved gets a fresh one, which is the only case where its
    * `Tab` genuinely differs. `mapArray` also runs each mapping under its own
@@ -724,8 +679,9 @@ export function createTabView(opts: CreateTabViewOpts) {
       else
         grouped.set(tab.workspaceId, [tab])
     }
-    // `cmpStr` (bytewise), NOT `localeCompare`: both keys here are ordered by
-    // code point everywhere else in the system, and Intl collation disagrees.
+    // Pinned tabs first, then `position`, then `id`. `cmpStr` (bytewise), NOT
+    // `localeCompare`: both string keys are ordered by code point everywhere else
+    // in the system, and Intl collation disagrees.
     //
     //   - `position` is a LexoRank over `a`-`z`. Under a Lithuanian or Latvian
     //     collation `localeCompare` sorts `y` before `j`..`x`, so a rank
@@ -734,12 +690,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     //     it in EVERY locale: `'Zx7QpLm'.localeCompare('ax7QpLm')` is 1 while
     //     `'Zx7QpLm' < 'ax7QpLm'` is true.
     //
-    // `ops.ts`'s `liveTabsOnTile` sorts the same pair bytewise and its doc
-    // promises "the visible order is identical before and after" — a promise
-    // only this comparator can keep.
+    // `sortTabsDeterministically` in `reducer.ts` and the `ORDER BY` of the Hub's
+    // tab queries compare the same keys for the tabs of one tile. A different
+    // order here would show an order that a tab migration does not keep.
     for (const list of grouped.values()) {
       list.sort((a, b) =>
-        Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+        comparePinnedFirst(a, b)
         || cmpStr(a.position ?? '', b.position ?? '')
         || cmpStr(a.id, b.id),
       )
@@ -828,11 +784,11 @@ export function createTabView(opts: CreateTabViewOpts) {
   return {
     /** Account that owns the current canonical projection. */
     ownerUserId: () => opts.state()?.userId,
-    /** Tabs for one workspace, in position order. Empty for an unknown id. */
+    /** Tabs for one workspace: pinned tabs first, then by position. Empty for an unknown id. */
     forWorkspace(workspaceId: string): Tab[] {
       return byWorkspace().get(workspaceId) ?? []
     },
-    /** Tabs anchored to one tile, in position order. */
+    /** Tabs anchored to one tile: pinned tabs first, then by position. */
     forTile(tileId: string): Tab[] {
       return byTile().get(tileId) ?? []
     },
@@ -924,8 +880,9 @@ export function createTabView(opts: CreateTabViewOpts) {
      *
      * A REACHABLE tab first, then MRU order: the badge needs ONE row and the
      * user should find it on the tab they last worked in, but only among the
-     * tabs they can actually open. Ties fall back to insertion order, which is
-     * the projection's own stable order. An archived tab still wins when it is
+     * tabs they can actually open. Ties fall back to the order of
+     * `byKey`: one workspace after another, and inside each one pinned tabs first,
+     * then by position. An archived tab still wins when it is
      * the only one -- see the ranking below for why that is the point.
      *
      * Derives from `placedTabs` like every other lookup on this side, so a

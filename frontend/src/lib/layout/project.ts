@@ -539,6 +539,29 @@ function normalizeRatios(ratios: readonly number[], n: number): number[] {
   return out
 }
 
+/** Maps the record of a tab to its row in `workspaceId`. */
+export function renderedTabFrom(rec: LayoutTab, workspaceId: string): RenderedTab {
+  return {
+    workspaceId,
+    tabType: rec.tabType,
+    tabId: rec.tabId,
+    workerId: rec.workerId,
+    tileId: rec.tileId,
+    position: rec.position,
+    pinned: rec.pinned,
+    displayMode: rec.displayMode,
+    fileViewMode: rec.fileViewMode,
+    fileDiffBase: rec.fileDiffBase,
+    artifactViewMode: rec.artifactViewMode,
+    parentTabId: rec.nativeRootAgentId
+      ? undefined
+      : rec.parentTabId,
+    parentRev: rec.parentRev,
+    nativeRootAgentId: rec.nativeRootAgentId || undefined,
+    attentionMode: rec.attentionMode,
+  }
+}
+
 export function projectLayout(state: LayoutState, cache?: ProjectionCache): Projection {
   cache?.begin(state.userId)
   const roots = registeredRoots(state)
@@ -601,25 +624,7 @@ export function projectLayout(state: LayoutState, cache?: ProjectionCache): Proj
       continue
     }
     const leaf = tileIsLeaf(state, t.tileId)
-    const build = (): RenderedTab => ({
-      workspaceId,
-      tabType: t.tabType,
-      tabId: t.tabId,
-      workerId: t.workerId,
-      tileId: t.tileId,
-      position: t.position,
-      pinned: t.pinned,
-      displayMode: t.displayMode,
-      fileViewMode: t.fileViewMode,
-      fileDiffBase: t.fileDiffBase,
-      artifactViewMode: t.artifactViewMode,
-      parentTabId: t.nativeRootAgentId
-        ? undefined
-        : t.parentTabId,
-      parentRev: t.parentRev,
-      nativeRootAgentId: t.nativeRootAgentId || undefined,
-      attentionMode: t.attentionMode,
-    })
+    const build = () => renderedTabFrom(t, workspaceId)
     const row = cache
       ? cache.tab(t, workspaceId, build)
       : build()

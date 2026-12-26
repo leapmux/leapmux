@@ -2707,6 +2707,10 @@ it('renders pinned tabs with pin indicator, divider, disabled close menu item, a
   // Pinned tabs show the pin indicator without a close button, and keep the
   // notification dot beside the pin when both are present.
   expect(within(rows[0]!).getByTestId('tab-pin')).toBeInTheDocument()
+  expect(within(rows[0]!).getByRole('img', { name: 'Pinned' })).toBeInTheDocument()
+  // The focus lands on the tab button, which does not contain the marker.
+  expect(within(rows[0]!).getByRole('tab', { name: 'Pinned quiet' })).toHaveAttribute('aria-description', 'Pinned')
+  expect(within(rows[2]!).getByRole('tab', { name: 'Shell' })).not.toHaveAttribute('aria-description')
   expect(within(rows[0]!).queryByTestId('tab-close')).toBeNull()
   expect(within(rows[1]!).getByTestId('tab-pin')).toBeInTheDocument()
   expect(within(rows[1]!).getByTestId('tab-notification')).toBeInTheDocument()
@@ -2751,12 +2755,13 @@ it('renders pinned tabs with pin indicator, divider, disabled close menu item, a
   expect(screen.queryByTestId('tab-pinned-divider')).toBeNull()
 
   // Reactively toggling pinned on a mounted row swaps pin/close/divider and context menu state in place.
-  const firstRowBeforeToggle = screen.getAllByTestId('tab')[0]!
+  const [firstRowBeforeToggle, toggledRowBefore] = screen.getAllByTestId('tab')
   setTabs(prev => prev.map((t, idx) => idx === 1
     ? { ...t, pinned: false }
     : t))
   const rowsAfterToggle = screen.getAllByTestId('tab')
   expect(rowsAfterToggle[0]).toBe(firstRowBeforeToggle)
+  expect(rowsAfterToggle[1]).toBe(toggledRowBefore)
   expect(rowsAfterToggle[1]).not.toHaveAttribute('data-pinned')
   expect(within(rowsAfterToggle[1]!).queryByTestId('tab-pin')).toBeNull()
   expect(within(rowsAfterToggle[1]!).getByTestId('tab-close')).toBeInTheDocument()

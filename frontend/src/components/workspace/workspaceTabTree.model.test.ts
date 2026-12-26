@@ -1043,4 +1043,25 @@ describe('pinned places', () => {
     const viewersPlace = viewersOf(tree)[0]!
     expect(viewersPlace.nodes.map(n => n.tab.id)).toEqual(['lib-p', 'art-p', 'lib-u', 'img-u'])
   })
+
+  // The tab bar, the Hub, and the CLI compare bytes. A locale order would show the
+  // same two tabs in a different order here.
+  it('breaks a tie of the position as the tab bar does', () => {
+    const at = (id: string) => makeAgent({ id, workerId: 'w1', workingDir: '/home/dev/dir', tileId: 'tile-1', position: 'n' })
+    const tree = buildTree([at('ax7QpLm'), at('Zx7QpLm')], repoGitStore, ['tile-1'])
+    expect(directoriesOf(tree)[0]!.nodes.map(n => n.tab.id)).toEqual(['Zx7QpLm', 'ax7QpLm'])
+  })
+
+  it.each([
+    ['scratch', (id: string, workerId: string, pinned: boolean) => makeAgent({ id, workerId, workingDir: '/scratch', scratchId: `s-${id}`, position: id, pinned })],
+    ['pending', (id: string, workerId: string, pinned: boolean) => makeAgent({ id, workerId, position: id, pinned })],
+  ])('keeps the order of the %s places when a tab inside one gets pinned', (kind, makeTab) => {
+    // Both Workers show one name, so only the key of a place can order them.
+    const places = (pinned: boolean) => buildTree([makeTab('a', 'w1', false), makeTab('b', 'w2', pinned)], repoGitStore, [], () => makeWorkerInfo({ name: 'Studio' }), () => 'offline')
+      .places
+      .filter(place => place.kind === kind)
+      .map(place => place.key)
+    expect(places(false)).toHaveLength(2)
+    expect(places(true)).toEqual(places(false))
+  })
 })

@@ -111,6 +111,11 @@ export function emitRemoveTabs(type: TabType, ids: readonly string[]): number {
   }))
 }
 
+/**
+ * No coalesce key, here and in {@link emitSetTabPinned}: a pin and an unpin
+ * calculate a position from the state before them. A merge would drop an older
+ * command and move the newer one past the commands that were queued between them.
+ */
 export function emitSetTabPosition(type: TabType, id: string, position: string): number {
   const bridge = getLayoutBridge()
   if (!bridge)
@@ -132,7 +137,7 @@ export function emitSetTabPosition(type: TabType, id: string, position: string):
         ],
       }),
     },
-  }), { coalesceKey: `reorder:${tileId}:${id}` })
+  }))
 }
 
 export interface TabPresentationPatch {
@@ -250,7 +255,7 @@ export function emitSetTabPinned(type: TabType, id: string, pinned: boolean): nu
         pinned,
       }),
     },
-  }), { coalesceKey: `tab-pin:${id}` })
+  }))
 }
 function tabPositionView(tab: Tab): { position?: string } {
   return tab.position === undefined
@@ -259,46 +264,37 @@ function tabPositionView(tab: Tab): { position?: string } {
 }
 
 /**
- * Computes the LexoRank position for placing `draggedTab` on a tile holding
- * `targetTabs` (which includes `draggedTab` for intra-tile reorders and
- * excludes it for cross-tile drops), clamped to `draggedTab`'s pinned/unpinned
- * partition.
+ * Returns the LexoRank position for `draggedTab` on a tile that shows
+ * `targetTabs`. `targetTabs` must be in display order, as `TabView.forTile`
+ * returns it.
+ *
+ * - Drop from another tile (`targetTabs` omits `draggedTab`): the dragged tab
+ *   takes the slot of the near tab and moves that tab right.
+ * - Reorder inside one tile (`targetTabs` holds `draggedTab`): a leftward drag
+ *   lands before the near tab, and a rightward drag lands after it.
+ * - No near tab in `targetTabs`: the dragged tab goes to the end.
+ *
+ * The dragged tab stays in its pinned or unpinned partition. A drop on the
+ * other partition lands at the boundary between the two.
  */
 export function partitionedInsertPosition(
   targetTabs: readonly Tab[],
   draggedTab: Tab,
   nearTabKey?: string,
 ): string {
-  const draggedPinned = Boolean(draggedTab.pinned)
   const draggedKey = tabKey(draggedTab)
-  const samePartition = targetTabs.filter(t => Boolean(t.pinned) === draggedPinned)
-  const fromIdx = samePartition.findIndex(t => tabKey(t) === draggedKey)
-  const peers = fromIdx === -1
-    ? samePartition
-    : samePartition.filter((_, i) => i !== fromIdx)
-
-  let insertIdx = peers.length
-  if (nearTabKey) {
-    const nearTab = targetTabs.find(t => tabKey(t) === nearTabKey)
-    if (nearTab) {
-      if (Boolean(nearTab.pinned) !== draggedPinned) {
-        insertIdx = draggedPinned ? peers.length : 0
-      }
-      else {
-        const samePartitionNearIdx = samePartition.findIndex(t => tabKey(t) === nearTabKey)
-        if (samePartitionNearIdx === fromIdx) {
-          insertIdx = fromIdx
-        }
-        else {
-          const peerIdx = peers.findIndex(t => tabKey(t) === nearTabKey)
-          if (peerIdx !== -1)
-            insertIdx = peerIdx + (fromIdx !== -1 && fromIdx < samePartitionNearIdx ? 1 : 0)
-        }
-      }
-    }
-  }
-
-  return positionAtInsertIdx(peers.map(tabPositionView), insertIdx)
+  const others = targetTabs.filter(t => tabKey(t) !== draggedKey)
+  const nearIdx = targetTabs.findIndex(t => tabKey(t) === nearTabKey)
+  // `nearIdx` counts the dragged tab and `others` does not, so a rightward drag
+  // lands after the near tab.
+  const insertIdx = nearIdx === -1
+    ? others.length
+    : nearIdx
+  const isPeer = (t: Tab) => Boolean(t.pinned) === Boolean(draggedTab.pinned)
+  return positionAtInsertIdx(
+    others.filter(isPeer).map(tabPositionView),
+    others.slice(0, insertIdx).filter(isPeer).length,
+  )
 }
 
 export function emitMoveTabToTile(type: TabType, id: string, tileId: string, position = ''): number {
@@ -534,17 +530,4 @@ export async function setTabParent(tab: Tab, parentId: string): Promise<boolean>
   })
   const result = await bridge.commit(cmd)
   return result.kind === 'committed' && getLayoutBridge() === bridge
-}
-
-export function positionAtEnd(tabsInTile: Tab[]): string {
-  return positionAtInsertIdx(tabsInTile.map(tabPositionView), tabsInTile.length)
-}
-
-export function positionAfterKey(tabsInTile: Tab[], afterKey: string | undefined): string {
-  if (!afterKey)
-    return positionAtEnd(tabsInTile)
-  const idx = tabsInTile.findIndex(t => tabKey(t) === afterKey)
-  return positionAtInsertIdx(tabsInTile.map(tabPositionView), idx >= 0
-    ? idx + 1
-    : tabsInTile.length)
 }

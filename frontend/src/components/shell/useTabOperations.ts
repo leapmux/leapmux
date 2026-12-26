@@ -40,6 +40,7 @@ import { InspectLastTabCloseResponseSchema } from '~/generated/proto/leapmux/v1/
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { formatErrorMessage } from '~/lib/errors'
 import { getLayoutBridge, planTabClose } from '~/lib/layout'
+import { pinnedCloseBlockers } from '~/lib/layout/reducer'
 import { createLogger } from '~/lib/logger'
 import { claimSoftKeyboardTransfer, isCoarsePointerDevice, isSoftKeyboardVisible, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { browserTabPayload } from '~/lib/tabPayload'
@@ -49,7 +50,7 @@ import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/s
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, emitSetTabPinned, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
-import { closeState, commitTabTopology, refreshCloseState, tabParticipatesInCheckoutClose } from './tabCloseTopology'
+import { closeState, commitTabTopology, refreshCloseState, refusePinnedClose, tabParticipatesInCheckoutClose } from './tabCloseTopology'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
 import { usePayloadTabOpen } from './usePayloadTabOpen'
 import { useTabTreeClose } from './useTabTreeClose'
@@ -657,10 +658,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   const handleTabClose = async (tab: Tab, closeOpts?: { skipBusyConfirm?: boolean }): Promise<boolean> => {
     const bridge = getLayoutBridge()
     const state = bridge?.speculativeState() ?? undefined
-    if (tab.pinned || state?.tabs[tab.id]?.pinned) {
-      showWarnToast('Unpin this tab before closing it.')
+    if (state && refusePinnedClose(tab.id, pinnedCloseBlockers(state, new Set([tab.id]))))
       return false
-    }
     const initialAccount = closeState()?.userId
     const isStillCurrentAccount = () => getLayoutBridge() === bridge && (!bridge || closeState()?.userId === initialAccount)
     const closedItem = closedTabItemFromTab(tab, opts.metadata.get(tab.id))
@@ -671,10 +670,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       : undefined
     if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) !== true && await treeClose.workerMissing(tab.workerId))
       return treeClose.reviewLostWorkerTab(tab)
-    if (topology && (topology.ordinary.some(t => t.pinned) || topology.native.some(t => t.pinned))) {
-      showWarnToast('Unpin pinned child tabs before closing this tab.')
+    // The recovery above only detaches a pinned child, so this check follows it.
+    if (topology && refusePinnedClose(tab.id, [...topology.ordinary, ...topology.native].filter(t => t.pinned)))
       return false
-    }
     if (topology && topology.ordinary.length > 1)
       return treeClose.closeTabTree([tab])
     const key = tabKey(tab)
@@ -813,9 +811,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // it about worktree state, so skip the dialog and fall through to
         // commit. The downstream worker CloseTab RPC is already
         // fire-and-forget — it will fail the
-        // same way, get caught, and just toast. The CRDT tombstone still runs
-        // and removes the row; the worker's orphan reconciler stops the process
-        // when it next learns the tab is gone.
+        // same way, get caught, and just toast. The CloseTabs command still
+        // reaches the Hub and removes the row; the worker's orphan reconciler
+        // stops the process when it next learns the tab is gone.
         if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) === true && await treeClose.workerMissing(tab.workerId))
           return await treeClose.reviewLostWorkerTab(tab)
         workerWasUnreachable = true
@@ -866,7 +864,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           isCurrent: isStillCurrentAccount,
         })
         if (outcome.status === 'stale') {
-          retryFresh = await refreshCloseState([tab.workspaceId])
+          retryFresh = await refreshCloseState()
           if (!retryFresh) {
             showWarnToast('The Hub could not check the current tab set. Try closing the tab again.')
             return false
@@ -936,6 +934,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     if (opts.isWorkspaceArchived?.(tab.workspaceId))
       return
     emitSetTabPinned(tab.type, tab.id, !tab.pinned)
+    // The tab moves to the other end of its strip. TabBar ignores this request
+    // when the tab is not the selected one.
+    if (tab.tileId)
+      layoutStore.drafts?.revealSelectedTab(tab.tileId, tabKey(tab))
   }
 
   // Repeated clicks share the same byte array. A reload or a different Git

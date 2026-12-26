@@ -123,6 +123,7 @@ The dialog shows the reason. A forced deletion does not help in these cases:
 
 | Reason | What to do |
 | --- | --- |
+| A tab that the deletion closes is pinned. | [Unpin the tab](/docs/workspace/tabs/#pin-a-tab) first. |
 | The worktree is locked. | Run `git worktree unlock <path>`. |
 | It contains another worktree. | Delete the inner worktree first. |
 | An agent uses it as an additional folder. | Close that agent. |

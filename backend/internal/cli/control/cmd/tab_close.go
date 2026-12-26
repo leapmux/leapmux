@@ -32,7 +32,8 @@ const layoutOnlyFlag = "layout-only"
 
 // tabCloseLong follows the short text in the help of each close command.
 const tabCloseLong = `. A close of a parent
-also closes every tab below it.
+also closes every tab below it. The command refuses the whole close when one of
+the tabs to close is pinned. Unpin that tab first with "leapmux tab unpin".
 
 The last tab of a worktree, or of a branch with work that exists nowhere else,
 needs a decision about the checkout. Without --worktree, the command refuses to
@@ -224,9 +225,6 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 		if err := guardTabClose(got.ID, allowSelf); err != nil {
 			return nil, err
 		}
-		if got.Type == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			return nil, cli.Newf(cli.CodeNotFound, "the Hub reports no type for tab %s", got.ID)
-		}
 		if wt == closeWorktreeDiscard && !tabcreation.TabTypeParticipatesInGit(got.Type) {
 			return nil, cli.Usagef("cannot discard: this tab is not eligible to delete a linked worktree")
 		}
@@ -285,7 +283,7 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 	var result *tabCloseResult
 	err = withBestEffortWorkerChannel(s.ctx, s.c, target.WorkerID, func(w workerCall) error {
 		var closeErr error
-		result, closeErr = closeTabOnWorker(s.ctx, w, lc, target, topology, opts)
+		result, closeErr = closeTabOnWorker(s, w, lc, target, topology, opts)
 		return closeErr
 	})
 	if err != nil {
@@ -399,13 +397,39 @@ func closeArtifactTabInLayout(lc *layoutCall, tabID string, topology tabCloseTop
 	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
 }
 
+// checkCloseBeforePush refuses a close that the Hub would reject after the push,
+// because a push cannot be undone.
+//
+// The snapshot of the command holds only the workspace of the tab, and a pinned
+// native view of its agent can be in another one. The check reads its own
+// complete snapshot, and the close keeps the first one: a close that included an
+// off-workspace view would fail when that workspace is archived.
+func checkCloseBeforePush(s *session, got tabTarget, topology tabCloseTopology) error {
+	complete, err := layoutBootstrap(s.ctx, s.c, nil)
+	if err != nil {
+		return err
+	}
+	if err := checkNoPinnedTabs(complete.State, topology.all()); err != nil {
+		return err
+	}
+	sections, err := s.loadArchivedSectionIndex()
+	if err != nil {
+		return err
+	}
+	if sections.isArchived(got.WorkspaceID) {
+		return cli.Newf(cli.CodeConflict, "workspace %s is archived; unarchive it first", got.WorkspaceID)
+	}
+	return nil
+}
+
 // closeTabOnWorker runs the close from the inspect to the result, and it
 // makes every worker call on w.
 //
 // w is valid only inside the body of withBestEffortWorkerChannel, which closes
 // the shared channel when it returns. A parameter keeps each use inside that
 // body, where a variable outside the body would allow a call after the close.
-func closeTabOnWorker(ctx context.Context, w workerCall, lc *layoutCall, got tabTarget, topology tabCloseTopology, opts tabCloseOptions) (*tabCloseResult, error) {
+func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, topology tabCloseTopology, opts tabCloseOptions) (*tabCloseResult, error) {
+	ctx := s.ctx
 	wt, force, allowBusy := opts.worktree, opts.force, opts.allowBusy
 	tt := got.Type
 	callWorker := func(method string, in, out proto.Message) error {
@@ -493,6 +517,9 @@ func closeTabOnWorker(ctx context.Context, w workerCall, lc *layoutCall, got tab
 			push = "unavailable"
 		}
 		if checkout != nil {
+			if err := checkCloseBeforePush(s, got, topology); err != nil {
+				return nil, err
+			}
 			reviewedPush := checkout.GetReviewedPush()
 			pushDir := reviewedPush.GetWorkingDir()
 			if pushDir == "" {

@@ -3,7 +3,7 @@ title: "Die Befehlszeile verwenden"
 description: "Steuern Sie Agents, Terminals und Dateien aus einer Shell: Befehl leapmux einrichten, anmelden, Ziel angeben, Ausgabe lesen und Schutzprüfungen verstehen."
 type: docs
 weight: 1
-source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
+source_blob: 0096dd35f17d705d463101d0f29fc4d5becf8c2f
 ---
 
 Mit dem Befehl `leapmux` erledigen Sie in einer Shell, was Sie sonst in der App tun: Er startet Agents, sendet Nachrichten, öffnet Terminals und zeigt, was sie gerade tun. `lmx` ist ein Kurzname dafür.
@@ -134,12 +134,13 @@ Ein Skript kann auch den Exit-Code auswerten. Die [CLI-Referenz](/docs/reference
 
 ## Was ein Befehl verweigert {#what-a-command-refuses}
 
-Vier Prüfungen schützen Ihre Arbeit vor einem falschen Befehl. Die Fehlermeldung sagt Ihnen, welche Option Sie hinzufügen müssen:
+Fünf Prüfungen schützen Ihre Arbeit vor einem falschen Befehl. Die Fehlermeldung sagt Ihnen, welche Option Sie hinzufügen oder welchen Befehl Sie zuerst ausführen müssen:
 
 | Der Befehl würde | Exit-Code | Trotzdem ausführen |
 | --- | --- | --- |
 | Den Tab, die Kachel, das Fenster oder den Workspace schließen, in dem er läuft | 5 | `--allow-self` |
 | Einen Tab schließen oder neu starten, in dem gerade etwas läuft | 5 | `--allow-busy` |
+| Einen angehefteten Tab schließen, allein oder zusammen mit dem übergeordneten Tab, der Kachel oder dem Fenster | 1 | Zuerst `leapmux tab unpin <tab>` ausführen |
 | Den letzten Tab eines Worktrees schließen oder den letzten Tab eines Branches mit Änderungen, die es sonst nirgends gibt | 2 | `--worktree keep`, `push` oder `discard` |
 | Commits löschen, die es sonst nirgends gibt, oder einen Worktree mit nicht committeten Änderungen löschen | 5, oder 2 bei `--worktree discard` | `--force` |
 

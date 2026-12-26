@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -178,7 +178,7 @@ macOS, Windows, Linux용 앱입니다. 사용자의 컴퓨터에서 모든 구�
 
 ### Pin(고정) {#pin}
 
-무언가를 제자리에 유지하는 표시입니다. 고정한 체크아웃은 마지막 탭을 닫은 뒤에도 사이드바에 남습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)를 참고하세요. 고정된 키는 기기가 신뢰하는 Worker의 키입니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
+무언가를 제자리에 유지하는 표시입니다. 고정한 탭은 목록 맨 앞에 유지되며, 고정을 해제하기 전에는 닫을 수 없습니다. [탭](/docs/workspace/tabs/#pin-a-tab)을 참고하세요. 고정한 체크아웃은 마지막 탭을 닫은 뒤에도 사이드바에 남습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)를 참고하세요. 고정된 키는 기기가 신뢰하는 Worker의 키입니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
 ### Primary folder(주 폴더) {#primary-folder}
 

@@ -94,6 +94,14 @@ export function emptyLayoutState(userId = ''): LayoutState {
   }
 }
 
+/** Order pinned tabs before unpinned tabs. An absent `pinned` means unpinned. */
+export function comparePinnedFirst(
+  a: { readonly pinned?: boolean | undefined },
+  b: { readonly pinned?: boolean | undefined },
+): number {
+  return Number(b.pinned ?? false) - Number(a.pinned ?? false)
+}
+
 export function workspaceFromProto(rec: WorkspaceLayoutSummary): LayoutWorkspace {
   return {
     workspaceId: rec.workspaceId,

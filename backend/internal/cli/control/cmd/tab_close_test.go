@@ -1231,7 +1231,7 @@ func TestTabClose_SinglePushReportsConfirmationAfterLateChildRefusal(t *testing.
 				assert.Equal(t, parent, b.tabRecord(child).GetParentTabId())
 				assert.Empty(t, worker.closed())
 				return &leapmuxv1.LayoutCommandResult{
-					Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID}},
+					Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED}},
 				}, nil
 			}
 			startSpawnIPC(t, hub, worker)
@@ -2050,20 +2050,5 @@ func TestTabClose_BlocksPinnedTabsBeforeWorkerProbes(t *testing.T) {
 		assert.Contains(t, f.Message, nativeID)
 		assert.Empty(t, hub.submitted)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure)
-	})
-
-	t.Run("layout-only allows unpinned stale parent with pinned ordinary child to reach GetWorker recovery", func(t *testing.T) {
-		parentID := fullTestID("stale-parent-ok")
-		childID := fullTestID("healthy-child-pin")
-		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
-			tabOnWorker(parentID, "root-1", "worker-gone", leapmuxv1.TabType_TAB_TYPE_AGENT).
-			tabOnWorker(childID, "root-1", "worker-live", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
-		state.Tabs[1].ParentTabId = parentID
-		state.Tabs[1].Pinned = true
-		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state, canonicalPlacement: true}}
-		startCustomSpawnIPC(t, hub, nil)
-
-		_ = runControl(t, "tab", "close", "id:"+parentID, "--layout-only")
-		assert.Contains(t, hub.called(), leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure)
 	})
 }

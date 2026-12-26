@@ -157,6 +157,7 @@ func TestTabMove_SkipsRedundantLocateTileOnSameTile(t *testing.T) {
 }
 
 func TestResolvePositionSpec_PinnedPartitions(t *testing.T) {
+	t.Parallel()
 	// Place u1 ("e") strictly before p1 ("l") so unpartitioned placement or
 	// pinned-partition fallback produces a distinct rank from unpinned-first.
 	raw := newStateBuilder().

@@ -12,6 +12,12 @@ The CLI refuses these commands, and the message gives the flag that overrides th
 - **Work in progress:** A close needs `--allow-busy` when an agent works, when a program runs in a terminal, or when the Worker cannot check the tab. An `agent restart` needs it when the agent works.
 - **Uncommitted changes and unpushed commits:** `tile close`, `tile remove-grid`, `window close`, and `workspace delete` also need `--allow-busy` when they close the last tab of a checkout that has them. These commands keep the files and the branch. `tab close`, `agent close`, and `terminal close` take `--worktree` for this decision, and only `--worktree keep` when they close several tabs.
 
+## Pinned tabs
+
+A pin protects a tab from a close. `tab close`, `agent close`, `terminal close`, `browser close`, `tile close`, `tile remove-grid`, and `window close` fail with `conflict` (exit code `1`) when they would close a pinned tab, also when it is only a child tab of the tab that you close. No flag overrides this.
+
+The message gives the command `leapmux tab unpin`. Run it only when the user asks for it, because LeapMux does not record who pinned the tab. Otherwise, leave the pinned tab open, close the other tabs without it, and tell the user. `tile close` and `tile remove-grid` with `--with-tabs move` keep the pinned tabs.
+
 ## Commits that a deletion would lose
 
 `leapmux git branch delete`, `leapmux worktree remove`, and a close with `--worktree discard` count the commits that no other local branch, no tag, and no remote-tracking ref holds. When they find one, or when Git cannot count them, they refuse and delete nothing.

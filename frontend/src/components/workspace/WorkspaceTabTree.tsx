@@ -28,7 +28,6 @@ import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Loader from 'lucide-solid/icons/loader'
 import PanelTop from 'lucide-solid/icons/panel-top'
-import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
@@ -44,6 +43,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NotificationDot } from '~/components/common/NotificationDot'
+import { PinnedMarker } from '~/components/common/PinnedMarker'
 import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
@@ -83,7 +83,6 @@ import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
 import { FolderContextMenu } from './FolderContextMenu'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
-import { menuItem } from './workspaceMenuItem'
 import { bindNewTabActions } from './workspaceStartActions'
 import * as css from './workspaceTabTree.css'
 import {
@@ -488,7 +487,6 @@ const TabLeaf: Component<{
   onToggleChildren?: (() => void) | undefined
   onClose?: () => void
   isClosing?: boolean
-  canClose: boolean
   onEditInput: (value: string) => void
   onEditCommit: () => void
   onEditCancel: () => void
@@ -503,7 +501,7 @@ const TabLeaf: Component<{
     : undefined
   const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
   const isNativeSubagent = () => isSubagentTab(props.tab)
-  const canCloseLeaf = () => props.canClose && canCloseTab(Boolean(props.archived), props.tab)
+  const canCloseLeaf = () => canCloseTab(props.archived, props.tab)
   const hasNotificationDot = () => Boolean(props.tab.hasNotification || props.hiddenChildNotification)
   /* oxlint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
@@ -581,6 +579,7 @@ const TabLeaf: Component<{
       aria-label={becomingParent()
         ? `Make child of ${tabDisplayLabel(props.tab)}`
         : tabDisplayLabel(props.tab)}
+      aria-description={props.tab.pinned ? 'Pinned' : undefined}
     >
       <Show when={props.onToggleChildren} fallback={<div class={css.disclosureSlot} />}>
         {toggle => (
@@ -658,9 +657,7 @@ const TabLeaf: Component<{
       <TabAttentionModeIndicator mode={props.tab.attentionMode} />
       <Show when={props.tab.pinned}>
         <Tooltip text="Pinned">
-          <span class={css.pin} data-testid="sidebar-tab-pin">
-            <Pin size={12} aria-label="Pinned" />
-          </span>
+          <PinnedMarker class={css.pin} testId="sidebar-tab-pin" />
         </Tooltip>
       </Show>
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
@@ -723,12 +720,8 @@ const TabLeaf: Component<{
             {...(props.onRename !== undefined
               ? { onRename: props.onRename }
               : {})}
-            {...(props.canClose
-              ? props.tab.pinned
-                ? { closeDisabledReason: 'Unpin this tab before closing it' }
-                : props.onClose !== undefined
-                  ? { onClose: props.onClose }
-                  : {}
+            {...(!props.archived && props.onClose !== undefined
+              ? { onClose: props.onClose }
               : {})}
             {...(props.isClosing !== undefined
               ? { isClosing: props.isClosing }
@@ -753,7 +746,6 @@ interface RowSelectionContextValue {
   currentAncestor: Accessor<string | undefined>
   tabItemOps: Accessor<TabItemOps | undefined>
   onTabClick: (type: TabType, id: string) => void
-  canClose: () => boolean
   isCollapsed: (key: string) => boolean
   toggleCollapsed: (key: string) => void
   setCollapsedMany: (keys: readonly string[], collapsed: boolean) => void
@@ -863,7 +855,6 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
         : {})}
       onClose={() => sel.tabItemOps()?.onClose?.(props.tab)}
       {...isClosingProps()}
-      canClose={sel.canClose()}
       onEditInput={v => edit.setEditingValue(v)}
       onEditCommit={() => edit.commitEdit(props.tab)}
       onEditCancel={edit.cancelEdit}
@@ -1006,13 +997,10 @@ const PlaceRowShell: Component<{
         {props.label}
         <Show when={props.pinned}>
           <Tooltip text="Pinned">
-            <span
-              class={props.start
-                ? css.pin
-                : actionSlot}
-            >
-              <Pin size={13} aria-label="Pinned" class={css.pin} />
-            </span>
+            <PinnedMarker class={props.start
+              ? css.pin
+              : `${actionSlot} ${css.pin}`}
+            />
           </Tooltip>
         </Show>
         {props.trailing}
@@ -1282,28 +1270,16 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
             contextMenuFor={rowEl}
             data-testid="viewers-context-menu"
           >
-            <Show
-              when={unpinnedViewerTabs().length > 0}
-              fallback={(
-                <DisabledReasonMenuItem
-                  reason="All viewer tabs are pinned"
-                  onClick={() => {}}
-                  data-testid="viewers-close-all"
-                >
-                  <Icon icon={X} size="sm" />
-                  Close All Viewers
-                </DisabledReasonMenuItem>
-              )}
+            <DisabledReasonMenuItem
+              reason={unpinnedViewerTabs().length > 0
+                ? undefined
+                : 'All viewer tabs are pinned'}
+              onClick={closeAll}
+              data-testid="viewers-close-all"
             >
-              {menuItem(
-                <>
-                  <Icon icon={X} size="sm" />
-                  Close All Viewers
-                </>,
-                closeAll,
-                'viewers-close-all',
-              )}
-            </Show>
+              <Icon icon={X} size="sm" />
+              Close All Viewers
+            </DisabledReasonMenuItem>
           </DropdownMenu>
         </Show>
       )}
@@ -1549,7 +1525,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   // --- Tab rename editing state ---
   const [editingTabKey, setEditingTabKey] = createSignal<string | null>(null)
   const [editingValue, setEditingValue] = createSignal('')
-  const canClose = () => canCloseTab(props.archived)
   const canRename = (tab: Tab) =>
     canRenameTab(props.archived, tab) && Boolean(props.tabItemOps?.onRename)
 
@@ -1704,7 +1679,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     currentAncestor,
     tabItemOps: () => props.tabItemOps,
     onTabClick: (type, id) => props.onTabClick(type, id),
-    canClose,
     isCollapsed,
     toggleCollapsed,
     setCollapsedMany,

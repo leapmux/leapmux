@@ -56,8 +56,6 @@ func (r tileSplitResult) QuietLines() []string {
 }
 
 func runTileClose(inv *cli.Invocation) (any, error) {
-	allowSelf := boolFlag(inv, allowSelfFlag)
-	allowBusy := boolFlag(inv, "allow-busy")
 	withTabs := stringFlag(inv, "with-tabs")
 	recursive := boolFlag(inv, "recursive")
 	policy, err := parseWithTabsPolicy(withTabs)
@@ -105,22 +103,20 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 			tileID, len(tabsAffected))
 	}
 
-	topology := freezeTabClose(lc.bs.State, tabsAffected)
-
+	keepRoot := tileID == enclosingRootID
+	var topology tabCloseTopology
 	var review bulkTabCloseReview
 	if policy != withTabsMove {
-		if err := checkNoPinnedTabs(lc.bs.State, topology.all()); err != nil {
-			return nil, err
+		pinnedHint := keepTabsHint
+		if keepRoot && !recursive {
+			// No other tile can take the tabs of the only tile.
+			pinnedHint = ""
 		}
-		if err := guardLayoutClose("tile "+tileID, topology.all(), allowSelf); err != nil {
-			return nil, err
-		}
-		if review, err = guardBulkCloseTabs(inv.Printer, lc, topology.ordinary, allowBusy, false); err != nil {
+		if topology, review, err = reviewStructuralClose(inv, lc, "tile "+tileID, tabsAffected, pinnedHint); err != nil {
 			return nil, err
 		}
 	}
 
-	keepRoot := tileID == enclosingRootID
 	migrateTo := ""
 	heirID := ""
 	if policy == withTabsMove && len(tabsAffected) > 0 {
@@ -130,7 +126,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		} else {
 			migrateTo = findHeirTileID(lc.bs.State, tileID, enclosingRootID)
 			if migrateTo == "" {
-				return nil, cli.Usagef("no heir tile available for the tabs on %s; pass --with-tabs=close instead", tileID)
+				return nil, cli.Usagef("tile %s has no other tile to take its tabs, and the last tile cannot be closed", tileID)
 			}
 			heirID = migrateTo
 			if sibID, destID, collapses := findInverseSplitCollapse(lc.bs.State, tileID); collapses && heirID == sibID {
@@ -314,8 +310,6 @@ func runTileMakeGrid(inv *cli.Invocation) (any, error) {
 }
 
 func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
-	allowSelf := boolFlag(inv, allowSelfFlag)
-	allowBusy := boolFlag(inv, "allow-busy")
 	withTabs := stringFlag(inv, "with-tabs")
 	policy, err := parseWithTabsPolicy(withTabs)
 	if err != nil {
@@ -341,17 +335,10 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 			gridID, len(tabsInSub))
 	}
 
-	topology := freezeTabClose(lc.bs.State, tabsInSub)
-
+	var topology tabCloseTopology
 	var review bulkTabCloseReview
 	if policy != withTabsMove {
-		if err := checkNoPinnedTabs(lc.bs.State, topology.all()); err != nil {
-			return nil, err
-		}
-		if err := guardLayoutClose("grid "+gridID, topology.all(), allowSelf); err != nil {
-			return nil, err
-		}
-		if review, err = guardBulkCloseTabs(inv.Printer, lc, topology.ordinary, allowBusy, false); err != nil {
+		if topology, review, err = reviewStructuralClose(inv, lc, "grid "+gridID, tabsInSub, keepTabsHint); err != nil {
 			return nil, err
 		}
 	}

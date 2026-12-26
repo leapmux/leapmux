@@ -3,7 +3,7 @@ title: "Fermer et supprimer des worktrees"
 description: "Décidez du sort du travail à la fermeture du dernier onglet d’un worktree Git, supprimez un worktree sans perdre de commits et nettoyez les anciens worktrees."
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 Cette page montre ce que vous pouvez perdre lorsque vous fermez ou supprimez un [worktree](/docs/workspace/worktrees-and-branches/), et comment trouver et supprimer ceux dont vous n’avez plus besoin.
@@ -116,6 +116,7 @@ La boîte de dialogue affiche la raison. Une suppression forcée ne résout pas 
 
 | Raison | Que faire |
 | --- | --- |
+| Un onglet que la suppression fermerait est épinglé. | [Désépinglez d’abord l’onglet](/docs/workspace/tabs/#pin-a-tab). |
 | Le worktree est verrouillé. | Exécutez `git worktree unlock <path>`. |
 | Il contient un autre worktree. | Supprimez d’abord le worktree imbriqué. |
 | Un agent l’utilise comme dossier supplémentaire. | Fermez cet agent. |

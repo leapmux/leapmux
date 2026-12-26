@@ -3,7 +3,7 @@ title: "Worktrees schließen und löschen"
 description: "Entscheiden Sie, was mit der Arbeit geschieht, wenn Sie den letzten Tab eines Git-Worktrees schließen, und löschen Sie Worktrees, ohne Commits zu verlieren."
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 Diese Seite zeigt, was Sie verlieren können, wenn Sie einen [Worktree](/docs/workspace/worktrees-and-branches/) schließen oder löschen, und wie Sie die Worktrees finden und löschen, die Sie nicht mehr benötigen.
@@ -116,6 +116,7 @@ Der Dialog zeigt den Grund. In diesen Fällen hilft auch erzwungenes Löschen ni
 
 | Grund | Was zu tun ist |
 | --- | --- |
+| Ein Tab, den das Löschen schließen würde, ist angeheftet. | [Heben Sie zuerst das Anheften des Tabs auf](/docs/workspace/tabs/#pin-a-tab). |
 | Der Worktree ist gesperrt. | Führen Sie `git worktree unlock <path>` aus. |
 | Er enthält einen anderen Worktree. | Löschen Sie zuerst den inneren Worktree. |
 | Ein Agent verwendet ihn als zusätzlichen Ordner. | Schließen Sie diesen Agent. |

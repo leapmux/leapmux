@@ -1229,6 +1229,274 @@
           }
         ]
       }
+    },
+    {
+      "name": "set_tab_pinned_without_a_change_keeps_the_position",
+      "initial": {
+        "workspaces": [
+          { "workspaceId": "ws-1", "rootNodeId": "root-1" }
+        ],
+        "nodes": [
+          { "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }
+        ],
+        "tabs": [
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "a"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-2" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "b"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-3" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "c"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-4" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "d"
+          }
+        ]
+      },
+      "commands": [
+        {
+          "setTabPinned": {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-2" },
+            "pinned": true
+          }
+        },
+        {
+          "setTabPinned": {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" },
+            "pinned": true
+          }
+        },
+        {
+          "setTabPinned": {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-2" },
+            "pinned": true
+          }
+        },
+        {
+          "setTabPinned": {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-4" },
+            "pinned": false
+          }
+        }
+      ],
+      "expected": {
+        "workspaces": [
+          { "workspaceId": "ws-1", "rootNodeId": "root-1" }
+        ],
+        "nodes": [
+          { "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }
+        ],
+        "tabs": [
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "nn",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-2" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "n",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-3" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "c"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-4" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "d"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unpin_into_an_empty_unpinned_partition",
+      "initial": {
+        "workspaces": [
+          { "workspaceId": "ws-1", "rootNodeId": "root-1" }
+        ],
+        "nodes": [
+          { "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }
+        ],
+        "tabs": [
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "x",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-2" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "z",
+            "pinned": true
+          }
+        ]
+      },
+      "commands": [
+        {
+          "setTabPinned": {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" },
+            "pinned": false
+          }
+        }
+      ],
+      "expected": {
+        "workspaces": [
+          { "workspaceId": "ws-1", "rootNodeId": "root-1" }
+        ],
+        "nodes": [
+          { "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }
+        ],
+        "tabs": [
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "n"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-2" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "z",
+            "pinned": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "migrate_several_tabs_of_each_partition_onto_an_empty_tile",
+      "initial": {
+        "workspaces": [
+          { "workspaceId": "ws-1", "rootNodeId": "root-1" }
+        ],
+        "nodes": [
+          {
+            "nodeId": "root-1",
+            "workspaceId": "ws-1",
+            "kind": "NODE_KIND_SPLIT",
+            "direction": "SPLIT_DIRECTION_HORIZONTAL",
+            "ratios": [0.5, 0.5]
+          },
+          { "nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a" },
+          { "nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b" }
+        ],
+        "tabs": [
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "p-1" },
+            "workspaceId": "ws-1",
+            "tileId": "tile-a",
+            "workerId": "w-1",
+            "position": "d",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "p-2" },
+            "workspaceId": "ws-1",
+            "tileId": "tile-a",
+            "workerId": "w-1",
+            "position": "h",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "u-1" },
+            "workspaceId": "ws-1",
+            "tileId": "tile-a",
+            "workerId": "w-1",
+            "position": "c"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "u-2" },
+            "workspaceId": "ws-1",
+            "tileId": "tile-a",
+            "workerId": "w-1",
+            "position": "k"
+          }
+        ]
+      },
+      "commands": [
+        {
+          "closeTile": {
+            "tileId": "tile-a",
+            "migrateTabsToTileId": "tile-b"
+          }
+        }
+      ],
+      "expected": {
+        "workspaces": [
+          { "workspaceId": "ws-1", "rootNodeId": "root-1" }
+        ],
+        "nodes": [
+          { "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }
+        ],
+        "tabs": [
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "p-1" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "n",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "p-2" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "nn",
+            "pinned": true
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "u-1" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "n"
+          },
+          {
+            "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "u-2" },
+            "workspaceId": "ws-1",
+            "tileId": "root-1",
+            "workerId": "w-1",
+            "position": "nn"
+          }
+        ]
+      }
     }
   ]
 }

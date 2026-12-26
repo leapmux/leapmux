@@ -45,10 +45,11 @@ type rankedItem struct {
 // tab-placement command shares: --first, --last, --before <tab> and
 // --after <tab>. positionSpec reads them back.
 func addPositionFlags(fs *pflag.FlagSet, verb string) {
-	fs.Bool("first", false, fmt.Sprintf("%s first on the destination tile", verb))
-	fs.Bool("last", false, fmt.Sprintf("%s last on the destination tile (default)", verb))
-	fs.String("before", "", fmt.Sprintf("%s right before this tab", verb))
-	fs.String("after", "", fmt.Sprintf("%s right after this tab", verb))
+	const limit = "pinned tabs stay before the unpinned tabs"
+	fs.Bool("first", false, fmt.Sprintf("%s first on the destination tile; %s", verb, limit))
+	fs.Bool("last", false, fmt.Sprintf("%s last on the destination tile; %s (default)", verb, limit))
+	fs.String("before", "", fmt.Sprintf("%s right before this tab; %s", verb, limit))
+	fs.String("after", "", fmt.Sprintf("%s right after this tab; %s", verb, limit))
 }
 
 // positionSpec reads the placement flags of the invocation. A tab that

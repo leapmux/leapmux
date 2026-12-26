@@ -3,7 +3,7 @@ title: "Utiliser la ligne de commande"
 description: "Obtenez la commande leapmux, connectez-vous et contrôlez agents, terminaux et fichiers depuis un shell : cible, lecture de la sortie et actions refusées."
 type: docs
 weight: 1
-source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
+source_blob: 0096dd35f17d705d463101d0f29fc4d5becf8c2f
 ---
 
 La commande `leapmux` fait dans un shell ce que vous faites dans l’application : elle démarre des agents, envoie des messages, ouvre des terminaux et montre ce que fait chacun d’eux. `lmx` en est le nom court.
@@ -134,12 +134,13 @@ Un script peut aussi utiliser le code de sortie. La page [Référence de la CLI]
 
 ## Ce qu’une commande refuse {#what-a-command-refuses}
 
-Quatre contrôles protègent votre travail contre une commande erronée. Le message d’erreur vous indique l’option à ajouter :
+Cinq contrôles protègent votre travail contre une commande erronée. Le message d’erreur vous indique l’option à ajouter ou la commande à exécuter d’abord :
 
 | Effet de la commande | Code de sortie | Pour l’exécuter quand même |
 | --- | --- | --- |
 | Fermer l’onglet, la tuile, la fenêtre ou l’espace de travail où elle s’exécute | 5 | `--allow-self` |
 | Fermer ou redémarrer un onglet où une tâche est en cours | 5 | `--allow-busy` |
+| Fermer un onglet épinglé, seul ou avec son onglet parent, sa tuile ou sa fenêtre | 1 | Exécutez d’abord `leapmux tab unpin <tab>` |
 | Fermer le dernier onglet d’un worktree, ou d’une branche dont certaines modifications n’existent nulle part ailleurs | 2 | `--worktree keep`, `push` ou `discard` |
 | Supprimer des commits qui n’existent nulle part ailleurs, ou un worktree qui contient des modifications non validées | 5, ou 2 pour `--worktree discard` | `--force` |
 

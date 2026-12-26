@@ -152,8 +152,10 @@ func TestLayoutTree_IsolatesWorkspaceTabsSortsAndRendersTabs(t *testing.T) {
 	tabA2 := fullTestID("tab-a-second")
 	tabFloat := fullTestID("tab-a-float")
 	tabOtherWS := fullTestID("tab-b-other")
+	tabPinnedA := fullTestID("tab-a-pinned")
+	tabPinnedB := fullTestID("tab-b-pinned")
 
-	state := newStateBuilder().
+	b := newStateBuilder().
 		workspace(wsA, tileA).leafNode(tileA, "", "").
 		workspace(wsB, tileB).leafNode(tileB, "", "").
 		leafNode(floatLeaf, "", "").
@@ -162,13 +164,20 @@ func TestLayoutTree_IsolatesWorkspaceTabsSortsAndRendersTabs(t *testing.T) {
 		tabAt(tabA1, tileA, "a0", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabAt(tabFloat, floatLeaf, "a0", leapmuxv1.TabType_TAB_TYPE_FILE).
 		tabAt(tabOtherWS, tileB, "a0", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
+		tabAt(tabPinnedA, tileA, "nn", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabAt(tabPinnedB, tileA, "n", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	b.tabRecord(tabPinnedA).Pinned = true
+	b.tabRecord(tabPinnedB).Pinned = true
+	state := b.indexed()
 
 	tree := buildLayoutTreeForWorkspace(state, wsA)
 	require.NotContains(t, tree.TabsByTile, tileB, "tabs from another workspace must not leak into layout get")
-	require.Len(t, tree.TabsByTile[tileA], 2)
-	assert.Equal(t, tabA1, tree.TabsByTile[tileA][0].ID, "tabs must be ordered by LexoRank position")
-	assert.Equal(t, tabA2, tree.TabsByTile[tileA][1].ID)
+	assert.Equal(t, []layoutTab{
+		{ID: tabPinnedB, Type: "terminal", Position: "n", Pinned: true},
+		{ID: tabPinnedA, Type: "agent", Position: "nn", Pinned: true},
+		{ID: tabA1, Type: "agent", Position: "a0"},
+		{ID: tabA2, Type: "terminal", Position: "b0"},
+	}, tree.TabsByTile[tileA], "pinned tabs come first, and each partition is ordered by LexoRank position")
 	require.Len(t, tree.FloatingWindows, 1)
 	assert.Equal(t, floatWinID, tree.FloatingWindows[0].ID)
 	require.Len(t, tree.TabsByTile[floatLeaf], 1)

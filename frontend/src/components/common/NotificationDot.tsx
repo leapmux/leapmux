@@ -13,9 +13,9 @@ import * as styles from './NotificationDot.css'
  * name: the row is a tab or a group, and a nameless span appended to that name
  * would say nothing to a screen reader while breaking every `getByRole(...,
  * { name })` lookup that reads it. No surface states the unseen activity to
- * assistive technology today -- a strip tab carries `role="tab"`, `aria-selected`
- * and its label alone, and a sidebar leaf carries no role at all -- so a screen
- * reader announces nothing when the dot appears. Removing `aria-hidden` does
+ * assistive technology today -- a strip tab and a sidebar leaf state their label,
+ * their selection, and whether they are pinned -- so a screen reader announces
+ * nothing when the dot appears. Removing `aria-hidden` does
  * not repair that; an announcement needs an offscreen label or a live region,
  * which is its own change.
  *

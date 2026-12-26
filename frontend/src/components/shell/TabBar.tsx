@@ -16,7 +16,6 @@ import GitFork from 'lucide-solid/icons/git-fork'
 import Menu from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
-import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
@@ -28,6 +27,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
+import { PinnedMarker } from '~/components/common/PinnedMarker'
 import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/common/TabAttentionModeIndicator'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabProgressWash } from '~/components/common/TabProgressWash'
@@ -278,15 +278,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const rows = createKeyedRows(items, keyOf)
   const lastPinnedKey = createMemo<string | null>(() => {
     const list = items()
-    let lastIdx = -1
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i]!
-      if (item.kind === 'crdt' && item.tab.pinned)
-        lastIdx = i
-    }
-    if (lastIdx === -1 || lastIdx >= list.length - 1)
-      return null
-    return keyOf(list[lastIdx]!)
+    const lastPinned = list.findLastIndex(item => item.kind === 'crdt' && item.tab.pinned)
+    return lastPinned === -1 || lastPinned === list.length - 1
+      ? null
+      : keyOf(list[lastPinned]!)
   })
   const [roving, setRoving] = createSignal<string>()
   const selectedKey = () => {
@@ -637,6 +632,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
               aria-selected={selectedKey() === tabKey(tab())}
               aria-controls={`panel-${tab().id}`}
               aria-label={tabDisplayLabel(tab())}
+              // The marker is outside this button, so the focus alone does not reach it.
+              aria-description={tab().pinned ? 'Pinned' : undefined}
               onFocus={() => setRoving(tabKey(tab()))}
               onKeyDown={event => moveFocus(event, tabKey(tab()), () => {
                 if (canCloseTab(props.archived, tab()) && !isClosing())
@@ -666,9 +663,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             </Show>
             <Show when={tab().pinned}>
               <TabBarTooltip text="Pinned">
-                <span class={styles.tabPin} data-testid="tab-pin" aria-label="Pinned">
-                  <Pin size={12} aria-hidden="true" />
-                </span>
+                <PinnedMarker class={styles.tabPin} testId="tab-pin" />
               </TabBarTooltip>
             </Show>
             <Show when={canCloseTab(props.archived, tab())}>
@@ -712,14 +707,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 onRename: () => startEditing(tab()),
               }
             : {})}
-          {...(canCloseTab(props.archived)
-            ? tab().pinned
-              ? {
-                  closeDisabledReason: 'Unpin this tab before closing it',
-                }
-              : {
-                  onClose: () => props.onClose(tab()),
-                }
+          {...(!props.archived
+            ? {
+                onClose: () => props.onClose(tab()),
+              }
             : {})}
           {...(!props.archived && props.newTab.onReopenClosedTab
             ? {
@@ -1228,7 +1219,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                           <NotificationDot testId="tab-notification" />
                         </Show>
                         <Show when={tab().pinned}>
-                          <Pin size={12} class={styles.tabPin} data-testid="tab-chip-pin" aria-label="Pinned" />
+                          <PinnedMarker class={styles.tabPin} testId="tab-chip-pin" />
                         </Show>
                       </>
                     )}

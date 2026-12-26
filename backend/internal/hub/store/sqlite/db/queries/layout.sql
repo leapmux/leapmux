@@ -416,12 +416,15 @@ SELECT * FROM native_agent_tab_lineages
 WHERE user_id = sqlc.arg(user_id)
   AND tab_id = sqlc.arg(tab_id);
 
--- name: ListNativeAgentLineagesByRoot :many
-SELECT * FROM native_agent_tab_lineages
-WHERE user_id = sqlc.arg(user_id)
-  AND worker_id = sqlc.arg(worker_id)
-  AND root_agent_id = sqlc.arg(root_agent_id)
-ORDER BY tab_id ASC;
+-- name: ListNativeViewsByRoots :many
+SELECT sqlc.embed(t), l.root_agent_id AS native_root_agent_id
+FROM layout_tabs t
+JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id AND l.worker_id = t.worker_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.worker_id = sqlc.arg(worker_id)
+  AND l.root_agent_id IN (sqlc.slice('root_agent_ids'))
+ORDER BY t.tab_id ASC;
 
 -- name: UpsertNativeAgentLineage :exec
 INSERT INTO native_agent_tab_lineages (user_id, tab_id, worker_id, root_agent_id)

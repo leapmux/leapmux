@@ -41,7 +41,7 @@ leapmux browser open [url] [flags]
 |---|---|
 | `--new` | open a new browser tab even when you have one |
 | `--focus` | reveal and focus the browser tab in open LeapMux windows |
-| `--after string` | when open creates a browser tab, put it right after this tab (default: the tab that runs this command) |
+| `--after string` | when open creates a browser tab, put it right after this tab; pinned tabs stay before the unpinned tabs (default: the tab that runs this command) |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--network string` | open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:&lt;name&gt;", or "self" (implies `--new`; default: the Worker that runs the browser) |
 

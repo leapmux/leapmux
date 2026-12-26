@@ -5,8 +5,8 @@ import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionRespons
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { Suspense } from 'solid-js'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal, Suspense } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerTerminal } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
@@ -2229,10 +2229,35 @@ describe('DeleteBranchDialog', () => {
       })
       const alert = await screen.findByTestId('branch-delete-pinned-alert')
       expect(alert).toHaveAttribute('data-variant', 'warning')
-      expect(alert).toHaveTextContent('1 pinned tab on this worktree cannot be closed. Unpin it before closing tabs or deleting the worktree.')
+      expect(alert).toHaveTextContent('1 pinned tab cannot be closed. Unpin it first.')
+      expect(within(alert).getByRole('listitem')).toHaveTextContent('a-pin')
       await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
       await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
       expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
+    })
+
+    it('gives the title of a pinned child in another checkout, and follows its present pin', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
+      const parent = makeAgentTab('a-parent')
+      const children = ['Release notes', 'Build log'].map((title, index) => ({ ...makeTerminalTab(`t-${index}`), title, pinned: true }))
+      const [live, setLive] = createSignal<Tab[]>([parent, ...children])
+      renderDialog({
+        isWorktree: true,
+        tabs: [parent],
+        affectedTabs: [parent, ...children],
+        liveTab: tab => live().find(candidate => candidate.id === tab.id),
+      })
+      const alert = await screen.findByTestId('branch-delete-pinned-alert')
+      expect(alert).toHaveTextContent('2 pinned tabs cannot be closed. Unpin them first.')
+      expect(alert.textContent).not.toContain('worktree')
+      expect(within(alert).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Release notes', 'Build log'])
+      await screen.findByText('No uncommitted changes or commits ahead of the upstream.')
+      await waitFor(() => expect(screen.queryByText('Checking tab activity')).toBeNull())
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
+
+      setLive([parent, { ...children[0]!, pinned: false }])
+      expect(screen.queryByTestId('branch-delete-pinned-alert')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled()
     })
 
     it('blocks worktree tab close and force deletion when pinned tabs exist', async () => {

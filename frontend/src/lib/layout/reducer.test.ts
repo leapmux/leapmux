@@ -1181,6 +1181,7 @@ describe('setTabPinned', () => {
         't-1': { ...base.tabs['t-1']!, position: 'a', pinned: false },
         't-2': { ...base.tabs['t-1']!, tabId: 't-2', position: 'b', pinned: false },
         't-3': { ...base.tabs['t-1']!, tabId: 't-3', position: 'c', pinned: false },
+        't-4': { ...base.tabs['t-1']!, tabId: 't-4', position: 'd', pinned: false },
       },
     }
 
@@ -1209,24 +1210,16 @@ describe('setTabPinned', () => {
     expect(repinned).not.toBe(state)
     expect(repinned.tabs['t-1']?.pinned).toBe(true)
     expect(repinned.tabs['t-1']?.position).toBe('nn')
+    // t-3 is not the last pinned tab, and t-4 is not the first unpinned one, so a
+    // new calculation would move them.
+    expect(setPin(state, 't-3', true).tabs['t-3']?.position).toBe('n')
+    expect(setPin(state, 't-4', false).tabs['t-4']?.position).toBe(state.tabs['t-4']?.position)
     state = repinned
 
-    // Unpin t-3 when min unpinned is 'b' -> mid('', 'b') === 'an' (> 'b'? No, 'an' < 'b').
+    // Unpin t-3. The lowest unpinned position is 'b', so t-3 lands before it, at mid('', 'b') === 'an'.
     state = setPin(state, 't-3', false)
     expect(state.tabs['t-3']?.pinned).toBe(false)
     expect(state.tabs['t-3']?.position).toBe('an')
-
-    // Floor fallback: unpinning when min unpinned is 'a' falls back to 'a' (mid('', 'a') === 'an' > 'a').
-    const floorState: LayoutState = {
-      ...base,
-      tabs: {
-        'p-1': { ...base.tabs['t-1']!, tabId: 'p-1', position: 'n', pinned: true },
-        'u-1': { ...base.tabs['t-1']!, tabId: 'u-1', position: 'a', pinned: false },
-      },
-    }
-    const unpinnedFloor = setPin(floorState, 'p-1', false)
-    expect(unpinnedFloor.tabs['p-1']?.pinned).toBe(false)
-    expect(unpinnedFloor.tabs['p-1']?.position).toBe('a')
 
     // Sole tab unpin lands at lexoFirst() ('n').
     const solePinned: LayoutState = {

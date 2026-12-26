@@ -72,20 +72,15 @@ describe('TabBar.css', () => {
     expect(sheetDividerStyle).toContain(`pointerEvents: 'none'`)
     expect(sheetDividerStyle).toContain(`backgroundColor: 'var(--border)'`)
 
+    // Only a strip row: `sheetRow` sets a wider gap for the same slot.
     expect(source).toMatch(
-      /globalStyle\(`\$\{tabTrailingSlot\}:has\(\$\{tabTrailingResting\}\):has\(\$\{tabPin\}\)`[\s\S]{0,120}?width:\s*'auto'[\s\S]{0,60}?gap:\s*'4px'/,
+      /globalStyle\(`\$\{tab\} \$\{tabTrailingSlot\}:has\(\$\{tabTrailingResting\}\):has\(\$\{tabPin\}\)`[\s\S]{0,120}?width:\s*'auto'[\s\S]{0,60}?gap:\s*'var\(--space-1\)'/,
     )
     expect(source).toMatch(
-      /globalStyle\(`\$\{tab\}:not\(\[data-selected="true"\]\) \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
+      /closeOnlyTrailingSlot = `\$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
     )
-    expect(source).toMatch(
-      /globalStyle\(`\[data-tile-size="compact"\] \$\{tab\} \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
-    )
-    expect(source).toMatch(
-      /globalStyle\(`\[data-tile-size="minimal"\] \$\{tab\} \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
-    )
-    expect(source).toMatch(
-      /globalStyle\(`\[data-tile-size="micro"\] \$\{tab\} \$\{tabTrailingSlot\}:not\(:has\(\$\{tabTrailingResting\}, \$\{tabPin\}\)\)`/,
-    )
+    const rowsThatHideTheSlot = [...source.matchAll(/globalStyle\(`(.+) \$\{closeOnlyTrailingSlot\}`, \{/g)]
+      .map(([, row]) => row!.match(/data-tile-size="(\w+)"/)?.[1] ?? 'not selected')
+    expect(rowsThatHideTheSlot).toEqual(['not selected', 'compact', 'minimal', 'micro'])
   })
 })

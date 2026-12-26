@@ -3,7 +3,7 @@ title: "关闭与删除 worktree"
 description: "决定在关闭 Git worktree 的最后一个标签页时如何处理其中的工作成果，删除 worktree 而不丢失提交，并清理旧的 worktree。"
 type: docs
 weight: 6
-source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+source_blob: 1df6ae37e90f9a74d6df67af7050fd2897485831
 ---
 
 本页说明关闭或删除 [worktree](/docs/workspace/worktrees-and-branches/) 时可能丢失的内容，以及如何查找并删除不再需要的 worktree。
@@ -116,6 +116,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 | 原因 | 处理方法 |
 | --- | --- |
+| 删除时将关闭的某个标签页已固定。 | 先[取消固定该标签页](/docs/workspace/tabs/#pin-a-tab)。 |
 | Worktree 已锁定。 | 运行 `git worktree unlock <path>`。 |
 | 其中包含另一个 worktree。 | 先删除内部的 worktree。 |
 | 有智能体将其用作附加文件夹。 | 关闭该智能体。 |

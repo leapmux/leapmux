@@ -310,7 +310,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	})
 	details := fetchTabDetails(s.ctx, s.c, wsTabs)
 
-	// Emit tabs ordered by numeric leaf traversal order then LexoRank position.
+	// Emit tabs ordered by numeric leaf traversal order then in tab bar order.
 	for _, tid := range tileOrder {
 		for _, ltTab := range lt.TabsByTile[tid] {
 			rec := lc.bs.State.Tabs[ltTab.ID]

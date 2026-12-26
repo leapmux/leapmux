@@ -18,7 +18,8 @@ export function isDraftPublication(draft: DraftPlacement, tab: Tab): boolean {
   return draft.preparedTabId === tab.id && draft.preparedType === tab.type && draft.preparedWorker === tab.workerId
 }
 
-// A gap belongs to the real item on its left until that item disappears.
+// A gap belongs to the real item on its left until that item disappears. A draft
+// is never pinned, so a gap among the pinned tabs moves to the end of them.
 // A canonical publication occupies its own Hub position even before its reply.
 export function draftStrip<D extends DraftPlacement>(tabs: readonly Tab[], drafts: readonly D[]): StripItem<D>[] {
   const indices = new Map(tabs.map((tab, index) => [tab.id, index]))

@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
+source_blob: aeed7f098c17dc7ae068f9d9f284fae34aaf14b0
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -178,7 +178,7 @@ Un choix qui définit en une seule étape tous les paramètres d’autorisation 
 
 ### Pin (épinglage) {#pin}
 
-Une marque qui maintient un élément en place. Un checkout épinglé reste dans la barre latérale après la fermeture de son dernier onglet : consultez la page [Espaces de travail](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Une clé épinglée est la clé d’un Worker à laquelle votre appareil fait confiance : consultez la page [Vos machines (Workers)](/docs/machines/workers/).
+Une marque qui maintient un élément en place. Un onglet épinglé reste en tête de sa liste, et vous ne pouvez pas le fermer avant de l’avoir désépinglé : consultez la page [Onglets](/docs/workspace/tabs/#pin-a-tab). Un checkout épinglé reste dans la barre latérale après la fermeture de son dernier onglet : consultez la page [Espaces de travail](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Une clé épinglée est la clé d’un Worker à laquelle votre appareil fait confiance : consultez la page [Vos machines (Workers)](/docs/machines/workers/).
 
 ### Primary folder (dossier principal) {#primary-folder}
 

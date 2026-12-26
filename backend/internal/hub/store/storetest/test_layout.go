@@ -310,6 +310,24 @@ func (s *Suite) testLayout(t *testing.T) {
 		assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, archiveByTab[parentTab])
 		assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, archiveByTab[archTab])
 
+		// ListNativeViewsByRoots joins the live tabs of one Worker to their roots.
+		require.NoError(t, st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: uid, TabID: "retired-view", WorkerID: workerA.ID, RootAgentID: parentTab,
+		}))
+		nativeViews := func(workerID string, rootIDs ...string) []store.LayoutTab {
+			t.Helper()
+			views, err := st.Layout().ListNativeViewsByRoots(ctx, uid, workerID, rootIDs)
+			require.NoError(t, err)
+			return views
+		}
+		views := nativeViews(workerA.ID, "other-root", parentTab)
+		require.Len(t, views, 1, "a lineage without a live tab gives no row")
+		assert.Equal(t, nativeSubTab, views[0].TabID)
+		assert.Equal(t, parentTab, views[0].NativeRootAgentID)
+		assert.Empty(t, nativeViews(workerB.ID, parentTab), "the view is on another Worker")
+		assert.Empty(t, nativeViews(workerA.ID, "other-root"))
+		assert.Empty(t, nativeViews(workerA.ID))
+
 		// Deleting nativeSubTab from layout_tabs keeps native_agent_tab_lineages permanently.
 		require.NoError(t, st.Layout().DeleteTabsByIDs(ctx, uid, []string{nativeSubTab}))
 		_, err = st.Layout().GetTab(ctx, uid, nativeSubTab)

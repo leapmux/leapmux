@@ -50,7 +50,24 @@ type layoutSnapshot struct {
 	Nodes           map[string]*leapmuxv1.LayoutNodeRecord
 	FloatingWindows map[string]*leapmuxv1.LayoutFloatingWindowRecord
 	Tabs            map[string]*leapmuxv1.LayoutTabRecord
-	Children        map[string][]string
+	// TabsByTile holds the tabs of each tile in tab bar order.
+	TabsByTile map[string][]*leapmuxv1.LayoutTabRecord
+	Children   map[string][]string
+}
+
+// compareLayoutTabs orders the tabs of one tile as the tab bar does: pinned tabs
+// first, then by position. The tab ID breaks a tie.
+func compareLayoutTabs(a, b *leapmuxv1.LayoutTabRecord) int {
+	if a.GetPinned() != b.GetPinned() {
+		if a.GetPinned() {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(
+		cmp.Compare(a.GetPosition(), b.GetPosition()),
+		cmp.Compare(a.GetTab().GetTabId(), b.GetTab().GetTabId()),
+	)
 }
 
 // indexLayoutSnapshot builds an indexed layoutSnapshot from a proto snapshot.
@@ -61,6 +78,7 @@ func indexLayoutSnapshot(raw *leapmuxv1.LayoutStateSnapshot) *layoutSnapshot {
 		Nodes:           make(map[string]*leapmuxv1.LayoutNodeRecord, len(raw.GetNodes())),
 		FloatingWindows: make(map[string]*leapmuxv1.LayoutFloatingWindowRecord, len(raw.GetFloatingWindows())),
 		Tabs:            make(map[string]*leapmuxv1.LayoutTabRecord, len(raw.GetTabs())),
+		TabsByTile:      make(map[string][]*leapmuxv1.LayoutTabRecord),
 		Children:        make(map[string][]string),
 	}
 	if raw == nil {
@@ -85,6 +103,14 @@ func indexLayoutSnapshot(raw *leapmuxv1.LayoutStateSnapshot) *layoutSnapshot {
 		if tab != nil && tab.GetTab().GetTabId() != "" {
 			snap.Tabs[tab.GetTab().GetTabId()] = tab
 		}
+	}
+	for _, tab := range snap.Tabs {
+		if tileID := tab.GetTileId(); tileID != "" {
+			snap.TabsByTile[tileID] = append(snap.TabsByTile[tileID], tab)
+		}
+	}
+	for _, tabs := range snap.TabsByTile {
+		slices.SortFunc(tabs, compareLayoutTabs)
 	}
 	for _, node := range raw.GetNodes() {
 		if node == nil || node.GetParentId() == "" {
@@ -358,10 +384,15 @@ func (lc *layoutCall) submitCloseCommand(cmd *leapmuxv1.LayoutCommand, closedTab
 		return lc.unknownCloseOutcome(closedTabs, err)
 	}
 	if err := layoutCommandError(result); err != nil {
-		if result.GetRejected().GetReason() == leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED {
-			return cli.Wrap(cli.CodeConflict, err, "")
+		msg := ""
+		switch result.GetRejected().GetReason() {
+		case leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED,
+			leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND:
+			msg = "the tabs changed before the close committed; review the tabs again"
+		default:
+			// Each other reason has its own cause, and err states it.
 		}
-		return cli.Wrap(cli.CodeConflict, err, "the tabs changed before the close committed; review the tabs again")
+		return cli.Wrap(cli.CodeConflict, err, msg)
 	}
 	if result.GetCommitted() == nil {
 		return lc.unknownCloseOutcome(closedTabs, errors.New("the Hub did not confirm the layout close"))
@@ -407,14 +438,12 @@ func layoutCommandError(res *leapmuxv1.LayoutCommandResult) error {
 	if rej == nil {
 		return nil
 	}
-	if rej.GetReason() == leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED {
-		if msg := rej.GetMessage(); msg != "" {
-			return errors.New(msg)
-		}
-		return errors.New("pinned tabs cannot be closed; unpin them first")
-	}
-	if msg := rej.GetMessage(); msg != "" {
+	switch msg := rej.GetMessage(); {
+	case msg == "":
+		return fmt.Errorf("layout command rejected: %s", rej.GetReason().String())
+	case rej.GetReason() == leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED:
+		return errors.New(msg)
+	default:
 		return fmt.Errorf("layout command rejected: %s (%s)", rej.GetReason().String(), msg)
 	}
-	return fmt.Errorf("layout command rejected: %s", rej.GetReason().String())
 }

@@ -319,7 +319,7 @@ leapmux tab get 87a19d5f
 
 ### `leapmux tab close`
 
-Close one or more tabs and stop what runs in them. A close of a parent also closes every tab below it.
+Close one or more tabs and stop what runs in them. A close of a parent also closes every tab below it. The command refuses the whole close when one of the tabs to close is pinned. Unpin that tab first with `leapmux tab unpin`.
 
 The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
 
@@ -463,10 +463,10 @@ leapmux tab move <tab> [flags]
 |---|---|
 | `--tile string` | destination tile |
 | `--workspace string` | destination workspace; without `--tile`, the tab lands on its first tile |
-| `--first` | put the tab first on the destination tile |
-| `--last` | put the tab last on the destination tile (default) |
-| `--before string` | put the tab right before this tab |
-| `--after string` | put the tab right after this tab |
+| `--first` | put the tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the tab right after this tab; pinned tabs stay before the unpinned tabs |
 
 _Common: `<tab>` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -528,10 +528,10 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--first` | put the new tab first on the destination tile |
-| `--last` | put the new tab last on the destination tile (default) |
-| `--before string` | put the new tab right before this tab |
-| `--after string` | put the new tab right after this tab |
+| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |

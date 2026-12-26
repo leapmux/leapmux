@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -389,12 +390,12 @@ func TestLayoutCall_TabPinnedRejectionFormatting(t *testing.T) {
 		ClientSeq: 1,
 		Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
 			Reason:  leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED,
-			Message: "1 pinned tab cannot be closed; unpin it first",
+			Message: "pinned tab ag-1 cannot be closed; unpin it first",
 		}},
 	}
 	cmdErr := layoutCommandError(rejResult)
 	require.Error(t, cmdErr)
-	assert.Equal(t, "1 pinned tab cannot be closed; unpin it first", cmdErr.Error())
+	assert.Equal(t, "pinned tab ag-1 cannot be closed; unpin it first", cmdErr.Error())
 
 	client, _ := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
 		env := req.GetCommands()[0]
@@ -405,7 +406,7 @@ func TestLayoutCall_TabPinnedRejectionFormatting(t *testing.T) {
 				IdempotencyKey: env.GetIdempotencyKey(),
 				Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
 					Reason:  leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED,
-					Message: "1 pinned tab cannot be closed; unpin it first",
+					Message: "pinned tab ag-1 cannot be closed; unpin it first",
 				}},
 			}},
 		}, nil
@@ -426,4 +427,45 @@ func TestLayoutCall_TabPinnedRejectionFormatting(t *testing.T) {
 	assert.Equal(t, cli.CodeConflict, cli.FromError(closeErr).Code)
 	assert.Contains(t, closeErr.Error(), "unpin it first")
 	assert.NotContains(t, closeErr.Error(), "the tabs changed before the close committed")
+}
+
+// Only a rejection that a change caused may say so. Every other one keeps its own
+// cause, so that the user does not review tabs that did not change.
+func TestLayoutCall_CloseRejectionStatesItsCause(t *testing.T) {
+	const changed = "the tabs changed before the close committed"
+	const reasonPrefix = "LAYOUT_COMMAND_REJECTION_REASON_"
+	for _, tc := range []struct {
+		reason  leapmuxv1.LayoutCommandRejectionReason
+		message string
+		want    []string
+		changed bool
+	}{
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED, "duplicate tab", []string{"duplicate tab"}, true},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab not found", []string{"tab not found"}, true},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, "workspace ws is archived; unarchive it first", []string{"unarchive it first"}, false},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ROOT_NODE_PROTECTED, "", []string{reasonPrefix + "ROOT_NODE_PROTECTED"}, false},
+		{leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED, "pinned tab ag-1 cannot be closed; unpin it first", []string{"unpin it first"}, false},
+	} {
+		t.Run(tc.reason.String(), func(t *testing.T) {
+			client, _ := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+				env := req.GetCommands()[0]
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{
+					ClientSeq: env.GetClientSeq(), IdempotencyKey: env.GetIdempotencyKey(),
+					Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Reason: tc.reason, Message: tc.message}},
+				}}}, nil
+			})
+			lc := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{Rev: 2, ClientID: "cli-test:layout"}}
+
+			err := lc.submitCloseCommand(cmdCloseTabs(&leapmuxv1.CloseTabsCommand{
+				Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "ag-1"}},
+			}), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "ag-1"}})
+
+			require.Error(t, err)
+			assert.Equal(t, cli.CodeConflict, cli.FromError(err).Code)
+			for _, want := range tc.want {
+				assert.Contains(t, err.Error(), want)
+			}
+			assert.Equal(t, tc.changed, strings.Contains(err.Error(), changed), err.Error())
+		})
+	}
 }

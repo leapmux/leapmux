@@ -3,17 +3,15 @@ import type { BusyTab, TabActivityCheck } from '~/components/shell/tabBusyProbe'
 import type { InspectBranchDeletionResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
 import { Code } from '@connectrpc/connect'
-import { Pin } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
-import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { labelRow } from '~/components/common/Dialog.css'
 import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
-import { pinnedAlert, pinnedAlertBody, pinnedAlertIcon } from '~/components/shell/CloseTabTreeDialog.css'
 import { showDeletionToast } from '~/components/shell/deletionToast'
+import { PinnedTabsAlert } from '~/components/shell/PinnedTabsAlert'
 import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { statusBanner } from '~/components/shell/TabLauncher.css'
@@ -39,6 +37,7 @@ import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { randomUUID } from '~/lib/idGenerator'
 import { flavorFromOs } from '~/lib/paths'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
 
@@ -318,9 +317,21 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       ? check.message
       : undefined
   }
-  const pinnedTabs = createMemo(() => (props.affectedTabs ?? props.tabs).filter(tab => tab.pinned))
-  const hasPinnedWorktreeTabs = () => isWorktree() && pinnedTabs().length > 0
-  const canCloseWorktreeTabs = () => activityCheck().status === 'ready' && !operationPending() && !hasPinnedWorktreeTabs()
+  // The pinned tabs that block the close of the worktree. The user can unpin a tab
+  // while this dialog is open, so this reads the present tab and not the snapshot.
+  const pinnedTabs = createMemo(() => {
+    if (!isWorktree())
+      return []
+    return (props.affectedTabs ?? props.tabs).flatMap((snapshot) => {
+      const tab = props.liveTab
+        ? props.liveTab(snapshot)
+        : snapshot
+      return tab?.pinned
+        ? [tab]
+        : []
+    })
+  })
+  const canCloseWorktreeTabs = () => activityCheck().status === 'ready' && !operationPending() && pinnedTabs().length === 0
   const statusMessage = () => {
     const snapshot = info()
     if (!snapshot && !error())
@@ -580,18 +591,11 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       <Show when={info()}>
         {i => (
           <>
-            <Show when={hasPinnedWorktreeTabs()}>
-              <Alert variant="warning" class={pinnedAlert} data-testid="branch-delete-pinned-alert">
-                <span class={pinnedAlertBody}>
-                  <Pin size={14} class={pinnedAlertIcon} aria-hidden="true" />
-                  <span>
-                    {pinnedTabs().length === 1
-                      ? '1 pinned tab on this worktree cannot be closed. Unpin it before closing tabs or deleting the worktree.'
-                      : `${pinnedTabs().length} pinned tabs on this worktree cannot be closed. Unpin them before closing tabs or deleting the worktree.`}
-                  </span>
-                </span>
-              </Alert>
-            </Show>
+            <PinnedTabsAlert
+              count={pinnedTabs().length}
+              titles={pinnedTabs().map(tabDisplayLabel)}
+              data-testid="branch-delete-pinned-alert"
+            />
             {/* `isWorktree()` throughout, not `i().isWorktree`. Inside this
                 `Show` the two are equal, so the difference is invisible today
                 -- and that is the hazard: a block moved out from under the

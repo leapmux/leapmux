@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { StructuralClose } from './tabCloseTopology'
 import type { ArchivedPreviewState } from '~/components/shell/ArchivedPreviewDialog'
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import type { TabCreationCoordinator } from '~/components/shell/useTabCreation'
@@ -6,7 +7,7 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { RegisterTabPayloadRequest } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { CloseTabRequestSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
-import type { LayoutCommandOutcome, LayoutState } from '~/lib/layout'
+import type { LayoutCommandOutcome, LayoutState, TabCloseTopology } from '~/lib/layout'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create, toBinary } from '@bufbuild/protobuf'
@@ -28,7 +29,6 @@ import {
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
   LayoutCommandSchema,
-  LayoutStateSnapshotSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -39,11 +39,13 @@ import { getLayoutBridge } from '~/lib/layout'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
-import { emitRemoveTab, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
+import { tabKey } from '~/stores/tab.helpers'
+import { emitRemoveTab, emitSetTabPinned, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
 import { makeCommitLoss, makeWorktreeRemovalVerdict } from '~/test-support/gitBranchFixtures'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
+import { snapshotFromLayoutState } from '~/test-support/layoutState'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { makeMessage } from '~/test-support/messageFactory'
 import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
@@ -91,67 +93,6 @@ function committedOutcome(): LayoutCommandOutcome {
     kind: 'committed',
     value: create(LayoutCommandCommittedSchema, {}),
   }
-}
-
-function snapshotFromLayoutState(state: LayoutState | null | undefined) {
-  if (!state)
-    return undefined
-  return create(LayoutStateSnapshotSchema, {
-    userId: state.userId,
-    rev: state.rev,
-    workspaces: Object.values(state.workspaces).map(ws => ({
-      workspaceId: ws.workspaceId,
-      rootNodeId: ws.rootNodeId,
-      pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
-    })),
-    nodes: Object.values(state.nodes).map(n => ({
-      nodeId: n.nodeId,
-      workspaceId: n.workspaceId,
-      kind: n.kind,
-      parentId: n.parentId,
-      position: n.position,
-      direction: n.direction ?? 0,
-      ratios: [...n.ratios],
-      gridRows: n.gridRows,
-      gridCols: n.gridCols,
-      rowRatios: [...n.rowRatios],
-      colRatios: [...n.colRatios],
-    })),
-    floatingWindows: Object.values(state.floatingWindows).map(fw => ({
-      windowId: fw.windowId,
-      workspaceId: fw.workspaceId,
-      rootNodeId: fw.rootNodeId,
-      x: fw.x,
-      y: fw.y,
-      width: fw.width,
-      height: fw.height,
-      opacity: fw.opacity,
-    })),
-    tabs: Object.values(state.tabs).map(t => ({
-      tab: { tabType: t.tabType, tabId: t.tabId },
-      workspaceId: t.workspaceId,
-      tileId: t.tileId,
-      workerId: t.workerId,
-      position: t.position,
-      pinned: t.pinned,
-      parentTabId: t.parentTabId,
-      parentRev: t.parentRev,
-      nativeRootAgentId: t.nativeRootAgentId,
-      attentionMode: t.attentionMode,
-      ...(t.displayMode !== undefined
-        ? { displayMode: t.displayMode }
-        : {}),
-      ...(t.fileViewMode !== undefined
-        ? { fileViewMode: t.fileViewMode }
-        : {}),
-      ...(t.fileDiffBase !== undefined
-        ? { fileDiffBase: t.fileDiffBase }
-        : {}),
-      ...(t.artifactViewMode !== undefined
-        ? { artifactViewMode: t.artifactViewMode }
-        : {}),
-    })),
-  })
 }
 
 const mockGetLayoutSnapshot = vi.fn((..._args: unknown[]) => Promise.resolve({
@@ -6922,6 +6863,210 @@ describe('useTabOperations artifacts library tab', () => {
   })
 
   describe('tab pinning guards and toggle', () => {
+    const closeOfTile1 = (onBuild?: (topology: TabCloseTopology) => void): StructuralClose => ({
+      workspaceId: 'ws-test',
+      build: state => ({
+        physicalTabs: Object.values(state.tabs)
+          .filter(t => t.tileId === 'tile-1')
+          .map(t => ({ tabType: t.tabType, tabId: t.tabId })),
+        buildCommand: (topology) => {
+          onBuild?.(topology)
+          return create(LayoutCommandSchema, {
+            kind: {
+              case: 'closeTile',
+              value: create(CloseTileCommandSchema, { tileId: 'tile-1' }),
+            },
+          })
+        },
+      }),
+    })
+    const withSetup = (run: (s: ReturnType<typeof setup>) => Promise<void>, ...args: Parameters<typeof setup>) =>
+      createRoot(async (dispose) => {
+        try {
+          await run(setup(...args))
+        }
+        finally {
+          mockGetLayoutSnapshot.mockClear()
+          mockInspectTabsClose.mockReset()
+          mockListAgents.mockReset()
+          mockGetWorker.mockReset()
+          dispose()
+        }
+      })
+    const openReview = async (s: ReturnType<typeof setup>) => {
+      await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('close'))
+      const tree = s.ops.closeTree()!
+      if (tree.kind !== 'close')
+        throw new Error('expected the close review')
+      return tree
+    }
+    /** Serves only the workspaces that a request selects, as the Hub does. */
+    const serveRequestedWorkspaces = () => mockGetLayoutSnapshot.mockImplementation((...args: unknown[]) => {
+      const { workspaceIds } = args[0] as { workspaceIds: string[] }
+      const snapshot = snapshotFromLayoutState(getLayoutBridge()?.speculativeState())!
+      if (workspaceIds.length > 0)
+        snapshot.tabs = snapshot.tabs.filter(row => workspaceIds.includes(row.workspaceId))
+      return Promise.resolve({ snapshot })
+    })
+    const serveEveryWorkspace = () => mockGetLayoutSnapshot.mockImplementation(() => Promise.resolve({
+      snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),
+    }))
+    const rejection = (reason: LayoutCommandRejectionReason) => ({
+      kind: 'rejected' as const,
+      reason: create(LayoutCommandRejectedSchema, { reason, message: 'rejected' }),
+    })
+
+    // The user unpins a tab and closes it at once. The unpin is still queued, and
+    // the Hub runs it before the close.
+    describe('an unpin that the Hub did not confirm yet', () => {
+      const unpin = (s: ReturnType<typeof setup>, id: string) => {
+        s.ops.handleTogglePin(s.view.getById(TabType.AGENT, id)!)
+        expect(s.harness.confirmedState.tabs[id]?.pinned).toBe(true)
+      }
+
+      it('does not block the close of a parent', () => withSetup(async (s) => {
+        addTestTab({ type: TabType.AGENT, id: 'p', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
+        addTestTab({ type: TabType.AGENT, id: 'c', tileId: 'tile-1', position: 'd', workerId: 'w-1', parentTabId: 'p', pinned: true })
+        unpin(s, 'c')
+        const closing = s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'p')!)
+        const tree = await openReview(s)
+        expect(tree.review.tabs.map(tab => [tab.id, tab.pinned])).toEqual([['p', false], ['c', false]])
+        tree.cancel()
+        expect(await closing).toBe(false)
+      }))
+
+      it('does not block the close of a tile', () => withSetup(async (s) => {
+        addTestTab({ type: TabType.AGENT, id: 'p', tileId: 'tile-1', position: 'c', workerId: 'w-1', pinned: true })
+        unpin(s, 'p')
+        const closing = s.ops.closeTabTree([], closeOfTile1())
+        const tree = await openReview(s)
+        expect(tree.review.tabs.some(tab => tab.pinned)).toBe(false)
+        tree.cancel()
+        expect(await closing).toBe(false)
+      }, undefined, undefined, { emptyWorkspace: true }))
+
+      it('does not block the close of a native view', () => withSetup(async (s) => {
+        addTestTab({ type: TabType.AGENT, id: 'root', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
+        addTestTab({ type: TabType.AGENT, id: 'view', tileId: 'tile-1', position: 'd', workerId: 'w-1', nativeRootAgentId: 'root', pinned: true })
+        unpin(s, 'view')
+        expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'view')!)).toBe(true)
+        expect(mockShowWarnToast).not.toHaveBeenCalled()
+        expect(s.harness.submittedCommands.map(cmd => cmd.kind.case)).toEqual(['setTabPinned', 'closeTabs'])
+      }))
+
+      it('does not block the close of a worktree', () => withSetup(async (s) => {
+        addTestTab({ type: TabType.AGENT, id: 'p', tileId: 'tile-1', position: 'c', workerId: 'w-1', pinned: true })
+        unpin(s, 'p')
+        const review = s.ops.captureWorktreeTabReview([s.view.getById(TabType.AGENT, 'p')!])
+        expect(review?.tabs.map(tab => tab.pinned)).toEqual([false])
+      }))
+    })
+
+    // The Hub rejects a close that this client planned from an old state. The new
+    // review must show what blocks the close, also in another workspace.
+    describe('a rejected close that has a pinned view in another workspace', () => {
+      const pinView = () => addTestTab({ type: TabType.AGENT, id: 'view', workspaceId: 'ws-other', tileId: 'tile-other', position: 'a', workerId: 'w-1', nativeRootAgentId: 'root', pinned: true })
+
+      it.each([
+        ['the tabs changed', LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED],
+        ['a tab is pinned', LayoutCommandRejectionReason.TAB_PINNED],
+      ])('opens the review of a single tab when %s', (_, reason) => withSetup(async (s) => {
+        serveRequestedWorkspaces()
+        seedWorkspace(s.harness, 'ws-other', 'tile-other')
+        addTestTab({ type: TabType.AGENT, id: 'root', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
+        const onCommit = vi.fn(async () => {
+          pinView()
+          return rejection(reason)
+        })
+        s.harness.onCommit = onCommit
+
+        const closing = s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'root')!)
+        const tree = await openReview(s)
+
+        expect(tree.review.tabs.map(tab => [tab.id, tab.pinned])).toEqual([['root', false], ['view', true]])
+        expect(onCommit).toHaveBeenCalledOnce()
+        expect(mockShowWarnToast).not.toHaveBeenCalled()
+        tree.cancel()
+        expect(await closing).toBe(false)
+        serveEveryWorkspace()
+      }))
+
+      it('opens the review of a tile that was empty', () => withSetup(async (s) => {
+        serveRequestedWorkspaces()
+        seedWorkspace(s.harness, 'ws-other', 'tile-other')
+        s.harness.onCommit = async () => {
+          addTestTab({ type: TabType.AGENT, id: 'root', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
+          pinView()
+          return rejection(LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED)
+        }
+
+        const closing = s.ops.closeTabTree([], closeOfTile1())
+        const tree = await openReview(s)
+
+        expect(tree.review.tabs.map(tab => tab.id)).toEqual(['root', 'view'])
+        tree.cancel()
+        expect(await closing).toBe(false)
+        serveEveryWorkspace()
+      }, undefined, undefined, { emptyWorkspace: true }))
+    })
+
+    it('opens the review of a pinned tile without the Worker, and asks the Worker after the unpin', () => withSetup(async (s) => {
+      mockInspectTabsClose.mockReturnValue(new Promise(() => {}))
+      addTestTab({ type: TabType.AGENT, id: 'p', tileId: 'tile-1', position: 'c', workerId: 'w-1', pinned: true })
+      const closing = s.ops.closeTabTree([], closeOfTile1())
+      const tree = await openReview(s)
+      expect(mockInspectTabsClose).not.toHaveBeenCalled()
+      expect(tree.review.checkouts).toEqual([])
+
+      // The dialog enables its button after an unpin. The first confirmation must
+      // not close the tabs, because nobody reviewed their checkouts yet.
+      mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, {}))
+      s.ops.handleTogglePin(s.view.getById(TabType.AGENT, 'p')!)
+      s.harness.ackPending()
+      expect(await tree.confirm(new Set())).toBe('The tabs or layout changed. Confirm the new review.')
+      expect(mockInspectTabsClose).toHaveBeenCalled()
+      expect(s.harness.speculativeState.tabs.p).toBeDefined()
+
+      expect(await (await openReview(s)).confirm(new Set())).toBeUndefined()
+      expect(await closing).toBe(true)
+    }, undefined, undefined, { emptyWorkspace: true }))
+
+    it('lists an unpinned native view on another tile, which the Worker closes and the command does not', () => withSetup(async (s) => {
+      mockInspectTabsClose.mockResolvedValue(create(InspectTabsCloseResponseSchema, {}))
+      seedWorkspace(s.harness, 'ws-other', 'tile-other')
+      addTestTab({ type: TabType.AGENT, id: 'root', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
+      addTestTab({ type: TabType.AGENT, id: 'view', workspaceId: 'ws-other', tileId: 'tile-other', position: 'a', workerId: 'w-1', nativeRootAgentId: 'root' })
+      const topologies: TabCloseTopology[] = []
+      const closing = s.ops.closeTabTree([], closeOfTile1(topology => topologies.push(topology)))
+      const tree = await openReview(s)
+
+      expect(tree.review.tabs.map(tab => tab.id)).toEqual(['root', 'view'])
+      expect(await tree.confirm(new Set())).toBeUndefined()
+      expect(await closing).toBe(true)
+      expect(topologies.at(-1)?.native).toEqual([])
+      await flush()
+      expect(s.retireAgentTabLocally).not.toHaveBeenCalledWith('view')
+    }, undefined, undefined, { emptyWorkspace: true }))
+
+    it('recovers a stale parent whose healthy child has a pinned native view', () => withSetup(async (s) => {
+      mockGetWorker.mockRejectedValue(new ConnectError('worker missing', Code.NotFound))
+      addTestTab({ type: TabType.AGENT, id: 'dead', tileId: 'tile-1', position: 'c', workerId: 'w-dead' })
+      addTestTab({ type: TabType.AGENT, id: 'child', tileId: 'tile-1', position: 'd', workerId: 'w-1', parentTabId: 'dead' })
+      addTestTab({ type: TabType.AGENT, id: 'view', tileId: 'tile-1', position: 'e', workerId: 'w-1', nativeRootAgentId: 'child', pinned: true })
+      const closing = s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'dead')!)
+      await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('lost-worker-recovery'))
+      s.ops.closeTree()!.cancel()
+      expect(await closing).toBe(false)
+    }, undefined, (id: string) => id !== 'w-dead'))
+
+    it('refuses a tab that the state holds as pinned, whatever the caller passes', () => withSetup(async (s) => {
+      addTestTab({ type: TabType.AGENT, id: 'p', tileId: 'tile-1', position: 'c', workerId: 'w-1' })
+      const stale = s.view.getById(TabType.AGENT, 'p')!
+      emitSetTabPinned(TabType.AGENT, 'p', true)
+      expect(await s.ops.handleTabClose(stale)).toBe(false)
+      expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin this tab before closing it.')
+    }))
+
     it('blocks handleTabClose on a pinned tab and on unpinned parents with pinned ordinary or native children with zero Worker RPCs', async () => {
       await createRoot(async (dispose) => {
         try {
@@ -6938,6 +7083,8 @@ describe('useTabOperations artifacts library tab', () => {
           expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'parent-ord')!)).toBe(false)
           expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin pinned child tabs before closing this tab.')
 
+          // The next close shows the same text, so the old call must not count.
+          mockShowWarnToast.mockClear()
           expect(await s.ops.handleTabClose(s.view.getById(TabType.AGENT, 'parent-nat')!)).toBe(false)
           expect(mockShowWarnToast).toHaveBeenLastCalledWith('Unpin pinned child tabs before closing this tab.')
 
@@ -6957,12 +7104,24 @@ describe('useTabOperations artifacts library tab', () => {
           const s = setup(undefined, undefined, { isWorkspaceArchived: () => archived })
           addTestTab({ type: TabType.AGENT, id: 'pin-target', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
 
-          s.ops.handleTogglePin(s.view.getById(TabType.AGENT, 'pin-target')!)
+          const drafts = createDraftTabStore()
+          s.layoutStore.drafts = drafts
+          const toggle = () => s.ops.handleTogglePin(s.view.getById(TabType.AGENT, 'pin-target')!)
+
+          toggle()
           expect(s.harness.speculativeState.tabs['pin-target']?.pinned).toBe(true)
+          // The tab moves to the other end of its strip, so the strip must show it.
+          expect(drafts.stripReveal('tile-1')?.key).toBe(tabKey({ type: TabType.AGENT, id: 'pin-target' }))
+          const revision = drafts.stripReveal('tile-1')?.revision
 
           archived = true
-          s.ops.handleTogglePin(s.view.getById(TabType.AGENT, 'pin-target')!)
+          toggle()
           expect(s.harness.speculativeState.tabs['pin-target']?.pinned).toBe(true)
+          expect(drafts.stripReveal('tile-1')?.revision).toBe(revision)
+
+          archived = false
+          toggle()
+          expect(s.harness.speculativeState.tabs['pin-target']?.pinned).toBe(false)
         }
         finally {
           dispose()
@@ -7043,7 +7202,7 @@ describe('useTabOperations artifacts library tab', () => {
       })
     })
 
-    it('refreshes CloseTabTreeDialog in place on concurrent TAB_PINNED rejection and surfaces error if no pinned tab remains', async () => {
+    it('refreshes CloseTabTreeDialog in place on concurrent TAB_PINNED rejection', async () => {
       await createRoot(async (dispose) => {
         try {
           const s = setup()
@@ -7051,22 +7210,7 @@ describe('useTabOperations artifacts library tab', () => {
           addTestTab({ type: TabType.AGENT, id: 'tile-root', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
           addTestTab({ type: TabType.AGENT, id: 'tile-child', tileId: 'tile-1', position: 'b', workerId: 'w-1', parentTabId: 'tile-root', pinned: false })
 
-          const structuralClose = {
-            workspaceId: 'ws-test',
-            build: (state: LayoutState) => ({
-              physicalTabs: Object.values(state.tabs)
-                .filter(t => t.tileId === 'tile-1')
-                .map(t => ({ tabType: t.tabType, tabId: t.tabId })),
-              buildCommand: () => create(LayoutCommandSchema, {
-                kind: {
-                  case: 'closeTile',
-                  value: create(CloseTileCommandSchema, { tileId: 'tile-1' }),
-                },
-              }),
-            }),
-          }
-
-          const pendingClose = s.ops.closeTabTree([], structuralClose, true)
+          const pendingClose = s.ops.closeTabTree([], closeOfTile1(), true)
           await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('close'))
 
           // Case 1: Concurrent cross-workspace pinned native view causes TAB_PINNED rejection -> refreshes in place with undefined error.
@@ -7090,7 +7234,7 @@ describe('useTabOperations artifacts library tab', () => {
           if (refreshedTree?.kind === 'close')
             expect(refreshedTree.review.tabs.some(t => t.id === 'cross-ws-nat' && t.pinned)).toBe(true)
 
-          // Case 2: If Hub rejects TAB_PINNED but refresh finds no pinned tab, returns outcome.error instead of hiding it.
+          // Case 2: The Hub rejects with TAB_PINNED, but the refresh finds no pinned tab any more.
           s.harness.mutateConfirmed((st) => {
             const nextTabs = { ...st.tabs }
             delete nextTabs['cross-ws-nat']
@@ -7100,7 +7244,7 @@ describe('useTabOperations artifacts library tab', () => {
           if (tree2.kind !== 'close')
             throw new Error('expected close tree')
           const secondMsg = await tree2.confirm(new Set())
-          expect(secondMsg).toContain('Unpin pinned tabs before closing them.')
+          expect(secondMsg).toBe('The tabs or layout changed. Confirm the new review.')
 
           s.ops.closeTree()!.cancel()
           expect(await pendingClose).toBe(false)

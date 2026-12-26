@@ -226,9 +226,12 @@ func TestTabCloseLayoutOnlyDetachesExactlyTheStaleTabsChildren(t *testing.T) {
 		children   bool
 		registered bool
 		delegated  bool
+		// pinnedChild pins the direct child, which the recovery only detaches.
+		pinnedChild bool
 	}{
 		{name: "lost leaf"},
 		{name: "lost parent", children: true},
+		{name: "lost parent with a pinned child", children: true, pinnedChild: true},
 		{name: "registered offline parent", children: true, registered: true},
 		{name: "delegated refusal", children: true, delegated: true},
 	} {
@@ -241,6 +244,9 @@ func TestTabCloseLayoutOnlyDetachesExactlyTheStaleTabsChildren(t *testing.T) {
 			if tc.children {
 				f.publish(t, child, otherWorkerID, stale, kind)
 				f.publish(t, grandchild, otherWorkerID, child, kind)
+			}
+			if tc.pinnedChild {
+				f.commit(t, cmdSetTabPinned(kind, child, true))
 			}
 			previous := f.snapshot(t)
 			hub := &recordingHub{
@@ -307,6 +313,7 @@ func TestTabCloseLayoutOnlyDetachesExactlyTheStaleTabsChildren(t *testing.T) {
 				if tc.children {
 					require.Len(t, tabs, 2)
 					assert.Equal(t, "", tabs[child].GetParentTabId())
+					assert.Equal(t, tc.pinnedChild, tabs[child].GetPinned())
 					assert.Equal(t, child, tabs[grandchild].GetParentTabId())
 				}
 			}

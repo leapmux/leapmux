@@ -160,6 +160,36 @@ func freezeTabClose(state *layoutSnapshot, selected []layoutTabRef) tabCloseTopo
 	return topology
 }
 
+// keepTabsHint is the second remedy for a pinned tab on a closed tile.
+const keepTabsHint = "pass --with-tabs=move to keep the tabs and their pins"
+
+// reviewStructuralClose freezes the tabs that a close of target destroys, and
+// refuses the close when a pin, the calling tab, or running work blocks it.
+// physical holds the tabs on target. pinnedHint is the remedy to add to a refusal
+// for a pinned tab, or "" when unpinning is the only one.
+//
+// The Hub admits only ordinary descendants beside the physical tabs, so the
+// topology omits each native view outside physical. The Worker retires such a
+// view when it closes the root agent. checkNoPinnedTabs still finds it when it is
+// pinned.
+func reviewStructuralClose(inv *cli.Invocation, lc *layoutCall, target string, physical []layoutTabRef, pinnedHint string) (tabCloseTopology, bulkTabCloseReview, error) {
+	topology := freezeTabClose(lc.bs.State, physical)
+	topology.native = slices.DeleteFunc(topology.native, func(ref layoutTabRef) bool {
+		return !slices.Contains(physical, ref)
+	})
+	if err := checkNoPinnedTabs(lc.bs.State, topology.all()); err != nil {
+		if pinnedHint != "" {
+			err = cli.FromError(err).WithHint("%s", pinnedHint)
+		}
+		return topology, bulkTabCloseReview{}, err
+	}
+	if err := guardLayoutClose(target, topology.all(), boolFlag(inv, allowSelfFlag)); err != nil {
+		return topology, bulkTabCloseReview{}, err
+	}
+	review, err := guardBulkCloseTabs(inv.Printer, lc, topology.ordinary, boolFlag(inv, "allow-busy"), false)
+	return topology, review, err
+}
+
 func hasSelectedAncestor(tabs map[string]*leapmuxv1.LayoutTabRecord, row *leapmuxv1.LayoutTabRecord, selected, memo map[string]bool) bool {
 	path := []string{}
 	seen := map[string]bool{row.GetTab().GetTabId(): true}

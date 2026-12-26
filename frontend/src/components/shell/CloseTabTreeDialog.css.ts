@@ -41,24 +41,6 @@ export const tabRow = style({
   gap: 'var(--space-2)',
 })
 
-export const pinnedAlert = style({
-  width: '100%',
-  marginBlock: 0,
-  fontSize: 'var(--text-7)',
-  lineHeight: 'var(--leading-normal)',
-})
-
-export const pinnedAlertBody = style({
-  display: 'inline-flex',
-  alignItems: 'flex-start',
-  gap: 'var(--space-2)',
-})
-
-export const pinnedAlertIcon = style({
-  flexShrink: 0,
-  marginTop: '2px',
-})
-
 export const checkoutCard = style({
   display: 'flex',
   flexDirection: 'column',

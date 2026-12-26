@@ -3943,9 +3943,12 @@ it('renders inline pin indicator without hover close, blocks middle-click, and p
   const unpinnedRow = rows[1]!
   expect(pinnedRow).toHaveAttribute('data-pinned', 'true')
   expect(within(pinnedRow).getByTestId('sidebar-tab-pin')).toBeInTheDocument()
+  expect(within(pinnedRow).getByRole('img', { name: 'Pinned' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'Pinned Agent' })).toHaveAttribute('aria-description', 'Pinned')
   expect(within(pinnedRow).queryByTestId('workspace-tab-close')).toBeNull()
 
   expect(unpinnedRow).not.toHaveAttribute('data-pinned')
+  expect(unpinnedRow).not.toHaveAttribute('aria-description')
   expect(within(unpinnedRow).queryByTestId('sidebar-tab-pin')).toBeNull()
   expect(within(unpinnedRow).getByTestId('workspace-tab-close')).toBeInTheDocument()
 

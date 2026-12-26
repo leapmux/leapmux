@@ -30,7 +30,7 @@ export interface TabPopAction {
 
 export interface TabContextMenuProps extends ContextMenuTargetProps {
   'trigger'?: DropdownMenuProps['trigger']
-  /** Whether the tab is currently pinned. */
+  /** Whether the tab is pinned. It selects Pin Tab or Unpin Tab, and it disables Close with a reason. */
   'pinned'?: boolean
   /** Toggle pinned state on the tab. Omit to hide Pin Tab / Unpin Tab. */
   'onTogglePin'?: () => void
@@ -55,10 +55,8 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onReopenClosedTab'?: () => void
   /** Whether the workspace has at least one reopenable closed tab. */
   'canReopenClosedTab'?: boolean
-  /** Close the tab. Omit to hide the item -- a tab the surface refuses to close has no Close. */
+  /** Close the tab. Omit to hide the item, as for a tab in an archived workspace. A pinned tab keeps the item, disabled with a reason. */
   'onClose'?: () => void
-  /** Reason the Close item is disabled (for example, a pinned tab). Renders a disabled Close item with a tooltip. */
-  'closeDisabledReason'?: string
   /** A close is already in flight. The item stays visible, so the row's menu does not reshape mid-click. */
   'isClosing'?: boolean
   'pop'?: TabPopAction
@@ -67,22 +65,25 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
 
 // Both menus act on the clicked tab, which may belong to an inactive workspace.
 export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, archived: boolean | undefined): TabContextMenuProps {
-  if (archived || !actions)
+  if (archived)
     return {}
+  // The menu blocks Close from `pinned`, so a surface without the action needs it also.
+  const pinState: TabContextMenuProps = {
+    pinned: Boolean(tab.pinned),
+    ...(actions?.onTogglePin && {
+      onTogglePin: () => actions.onTogglePin?.(tab),
+    }),
+  }
+  if (!actions)
+    return pinState
   const isOrdinary = tab.parentTabId !== undefined
   const attentionMode = effectiveTabAttentionMode(tab)
   const showAttention = Boolean(
     actions.onSetAttentionMode
     && (isAgentTab(tab) || isTerminalTab(tab) || attentionMode !== TabAttentionMode.NORMAL),
   )
-  const pinAction: TabContextMenuProps = actions.onTogglePin
-    ? {
-        pinned: Boolean(tab.pinned),
-        onTogglePin: () => actions.onTogglePin?.(tab),
-      }
-    : {}
   return {
-    ...pinAction,
+    ...pinState,
     ...(isOrdinary && {
       ...optionalProp('restartAction', isAgentTab(tab)
         ? actions.restartAction?.(tab)
@@ -126,6 +127,13 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     return !!held && !!current && held.agentId === current.agentId && held.kind === current.kind
       && !props.isClosing && !held.disabled && !current.disabled
   }
+  const closeBlockedReason = () => {
+    if (props.pinned)
+      return 'Unpin this tab before closing it'
+    return props.isClosing
+      ? 'This tab is closing'
+      : undefined
+  }
   const hasPrimaryItems = () => Boolean(
     props.onTogglePin
     || props.onRename
@@ -140,7 +148,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onJumpToSourceAgent
     || props.onSetAttentionMode,
   )
-  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose || props.closeDisabledReason)
+  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
 
   return (
     <Show when={hasAnyItem()}>
@@ -276,40 +284,22 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           </button>
         </Show>
 
-        <Show when={props.closeDisabledReason || props.onClose}>
+        <Show when={props.onClose}>
           {/* Only when something precedes it, so a Close-only menu has no leading rule. */}
           <Show when={hasPrimaryItems() || Boolean(props.onReopenClosedTab)}>
             <hr />
           </Show>
-          <Show
-            when={props.closeDisabledReason}
-            fallback={(
-              <button
-                type="button"
-                role="menuitem"
-                class={dangerMenuItem}
-                data-testid="tab-menu-close"
-                disabled={props.isClosing}
-                onClick={() => {
-                  if (!props.isClosing)
-                    props.onClose!()
-                }}
-              >
-                Close
-              </button>
-            )}
+          <DisabledReasonMenuItem
+            reason={closeBlockedReason()}
+            onClick={() => {
+              if (!closeBlockedReason())
+                props.onClose!()
+            }}
+            class={dangerMenuItem}
+            data-testid="tab-menu-close"
           >
-            {reason => (
-              <DisabledReasonMenuItem
-                reason={reason()}
-                onClick={() => {}}
-                class={dangerMenuItem}
-                data-testid="tab-menu-close"
-              >
-                Close
-              </DisabledReasonMenuItem>
-            )}
-          </Show>
+            Close
+          </DisabledReasonMenuItem>
         </Show>
       </DropdownMenu>
     </Show>

@@ -1,4 +1,5 @@
 import type { LayoutFloatingWindow, LayoutNode, LayoutState, LayoutTab } from './state'
+import type { TabIdent } from '~/generated/proto/leapmux/v1/common_pb'
 import type {
   AddCheckoutPinCommand,
   AddFloatingWindowCommand,
@@ -31,8 +32,9 @@ import {
   TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { after as lexoAfter, first as lexoFirst, mid as lexoMid } from '~/lib/lexorank'
+import { after as lexoAfter, mid as lexoMid } from '~/lib/lexorank'
 import { cmpStr } from '~/lib/sync/id'
+import { comparePinnedFirst } from './state'
 
 export const MAX_GRID_DIMENSION = 20
 const RATIO_TOLERANCE = 1e-9
@@ -234,30 +236,31 @@ export function findInverseSplitCollapse(
 }
 
 function sortTabsDeterministically(tabs: LayoutTab[]): void {
-  tabs.sort((a, b) => {
-    const c1 = cmpStr(a.tileId, b.tileId)
-    if (c1 !== 0)
-      return c1
-    if (a.pinned !== b.pinned)
-      return a.pinned ? -1 : 1
-    const c2 = cmpStr(a.position, b.position)
-    if (c2 !== 0)
-      return c2
-    return cmpStr(a.tabId, b.tabId)
-  })
+  tabs.sort((a, b) =>
+    cmpStr(a.tileId, b.tileId)
+    || comparePinnedFirst(a, b)
+    || cmpStr(a.position, b.position)
+    || cmpStr(a.tabId, b.tabId))
 }
 
+/** Returns a rank after every tab of one pin partition. */
 function nextTileTabPosition(existing: readonly LayoutTab[], pinned: boolean): string {
   let maxPos = ''
   for (const t of existing) {
-    if (t.pinned !== pinned)
-      continue
-    if (cmpStr(t.position, maxPos) > 0)
+    if (t.pinned === pinned && cmpStr(t.position, maxPos) > 0)
       maxPos = t.position
   }
-  return maxPos === ''
-    ? lexoFirst()
-    : lexoAfter(maxPos)
+  return lexoMid(maxPos, '')
+}
+
+/** Returns a rank before every tab of one pin partition. */
+function firstTileTabPosition(existing: readonly LayoutTab[], pinned: boolean): string {
+  let minPos = ''
+  for (const t of existing) {
+    if (t.pinned === pinned && (minPos === '' || cmpStr(t.position, minPos) < 0))
+      minPos = t.position
+  }
+  return lexoMid('', minPos)
 }
 
 function listTabsByTile(tabs: Readonly<Record<string, LayoutTab>>, tileId: string): LayoutTab[] {
@@ -269,6 +272,10 @@ function listTabsByTile(tabs: Readonly<Record<string, LayoutTab>>, tileId: strin
   return out
 }
 
+/**
+ * Appends `moving` to `destTileId` in order. Each tab goes to the end of its own
+ * pin partition.
+ */
 function migrateTabsOntoTile(
   tabs: Record<string, LayoutTab>,
   workspaceId: string,
@@ -276,24 +283,13 @@ function migrateTabsOntoTile(
   moving: readonly LayoutTab[],
   existingOnDest: readonly LayoutTab[],
 ): void {
-  let nextPinnedPos = nextTileTabPosition(existingOnDest, true)
-  let nextUnpinnedPos = nextTileTabPosition(existingOnDest, false)
-  let placedPinned = false
-  let placedUnpinned = false
+  const nextPos = new Map([
+    [true, nextTileTabPosition(existingOnDest, true)],
+    [false, nextTileTabPosition(existingOnDest, false)],
+  ])
   for (const t of moving) {
-    let pos: string
-    if (t.pinned) {
-      if (placedPinned)
-        nextPinnedPos = lexoAfter(nextPinnedPos)
-      pos = nextPinnedPos
-      placedPinned = true
-    }
-    else {
-      if (placedUnpinned)
-        nextUnpinnedPos = lexoAfter(nextUnpinnedPos)
-      pos = nextUnpinnedPos
-      placedUnpinned = true
-    }
+    const pos = nextPos.get(t.pinned)!
+    nextPos.set(t.pinned, lexoAfter(pos))
     tabs[t.tabId] = {
       ...t,
       workspaceId,
@@ -309,12 +305,14 @@ function attentionModeAfterDetach(mode: TabAttentionMode): TabAttentionMode {
     : mode
 }
 
-function hasBlockedPinnedTab(state: LayoutState, closedIds: ReadonlySet<string>): boolean {
-  for (const t of Object.values(state.tabs)) {
-    if (t.pinned && (closedIds.has(t.tabId) || (t.nativeRootAgentId !== '' && closedIds.has(t.nativeRootAgentId))))
-      return true
-  }
-  return false
+/**
+ * Returns the pinned tabs that a close of `closedIds` would remove: a closed tab
+ * itself, or a native view of a closed agent, which the Worker retires with its
+ * root agent, also on another tile or in another workspace.
+ */
+export function pinnedCloseBlockers(state: LayoutState, closedIds: ReadonlySet<string>): LayoutTab[] {
+  return Object.values(state.tabs).filter(t =>
+    t.pinned && (closedIds.has(t.tabId) || (t.nativeRootAgentId !== '' && closedIds.has(t.nativeRootAgentId))))
 }
 function applyTabCloseMutations(
   tabs: Record<string, LayoutTab>,
@@ -808,7 +806,7 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
       physicalTabs.push(t)
   }
   const closedIds = collectStructuralClosedIds(state, physicalTabs, cmd.additionalCloseTabs)
-  if (!closedIds || hasBlockedPinnedTab(state, closedIds))
+  if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0)
     return state
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
@@ -874,7 +872,7 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
     const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
-    if (!closedIds || hasBlockedPinnedTab(state, closedIds) || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+    if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
@@ -982,7 +980,7 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
     const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
-    if (!closedIds || hasBlockedPinnedTab(state, closedIds) || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+    if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
@@ -1227,20 +1225,21 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
   }
 }
 
+/** Returns the tab that a command identifies, when a command can change it. */
+function resolveCommandTab(state: LayoutState, ident: TabIdent | undefined): LayoutTab | undefined {
+  const tab = state.tabs[ident?.tabId ?? '']
+  if (!tab || !state.workspaces[tab.workspaceId])
+    return undefined
+  if (ident!.tabType !== TabType.UNSPECIFIED && tab.tabType !== ident!.tabType)
+    return undefined
+  return tab
+}
+
 function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
-  const tid = cmd.tab?.tabId ?? ''
+  const tab = resolveCommandTab(state, cmd.tab)
   const targetTileId = cmd.targetTileId
-  if (!tid || !targetTileId)
-    return state
-  const tab = state.tabs[tid]
-  if (!tab)
-    return state
-  if (cmd.tab!.tabType !== TabType.UNSPECIFIED && tab.tabType !== cmd.tab!.tabType)
-    return state
   const targetNode = state.nodes[targetTileId]
-  if (!targetNode || targetNode.kind !== NodeKind.LEAF)
-    return state
-  if (!state.workspaces[tab.workspaceId] || !state.workspaces[targetNode.workspaceId])
+  if (!tab || !targetNode || targetNode.kind !== NodeKind.LEAF || !state.workspaces[targetNode.workspaceId])
     return state
 
   const crossWorkspace = tab.workspaceId !== targetNode.workspaceId
@@ -1263,7 +1262,7 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
   const pos = cmd.position || nextTileTabPosition(listTabsByTile(state.tabs, targetTileId), tab.pinned)
   const tabs: Record<string, LayoutTab> = {
     ...state.tabs,
-    [tid]: {
+    [tab.tabId]: {
       ...tab,
       workspaceId: targetNode.workspaceId,
       tileId: targetTileId,
@@ -1325,14 +1324,10 @@ function reduceReorderTabs(state: LayoutState, cmd: ReorderTabsCommand): LayoutS
 }
 
 function reduceSetTabParent(state: LayoutState, cmd: SetTabParentCommand): LayoutState {
-  const tid = cmd.tab?.tabId ?? ''
-  if (!tid)
+  const child = resolveCommandTab(state, cmd.tab)
+  if (!isOrdinaryTab(child))
     return state
-  const child = state.tabs[tid]
-  if (!isOrdinaryTab(child) || !state.workspaces[child.workspaceId])
-    return state
-  if (cmd.tab!.tabType !== TabType.UNSPECIFIED && child.tabType !== cmd.tab!.tabType)
-    return state
+  const tid = child.tabId
 
   const parentId = cmd.parentTabId
   if (parentId) {
@@ -1395,13 +1390,8 @@ function reduceSetTabAttentionMode(state: LayoutState, cmd: SetTabAttentionModeC
 }
 
 function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCommand): LayoutState {
-  const tid = cmd.tab?.tabId ?? ''
-  if (!tid)
-    return state
-  const tab = state.tabs[tid]
-  if (!tab || !state.workspaces[tab.workspaceId])
-    return state
-  if (cmd.tab!.tabType !== TabType.UNSPECIFIED && tab.tabType !== cmd.tab!.tabType)
+  const tab = resolveCommandTab(state, cmd.tab)
+  if (!tab)
     return state
 
   let displayMode = tab.displayMode
@@ -1460,7 +1450,7 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
     ...state,
     tabs: {
       ...state.tabs,
-      [tid]: {
+      [tab.tabId]: {
         ...tab,
         displayMode,
         fileViewMode,
@@ -1472,56 +1462,27 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
 }
 
 function reduceSetTabPinned(state: LayoutState, cmd: SetTabPinnedCommand): LayoutState {
-  const tid = cmd.tab?.tabId ?? ''
-  if (!tid)
-    return state
-  const tab = state.tabs[tid]
-  if (!tab || !state.workspaces[tab.workspaceId])
-    return state
-  if (cmd.tab!.tabType !== TabType.UNSPECIFIED && tab.tabType !== cmd.tab!.tabType)
+  const tab = resolveCommandTab(state, cmd.tab)
+  if (!tab)
     return state
 
+  const { pinned } = cmd
   let position = tab.position
-  if (tab.pinned !== cmd.pinned) {
-    if (cmd.pinned) {
-      let maxPinnedPos = ''
-      for (const t of Object.values(state.tabs)) {
-        if (t.tileId === tab.tileId && t.tabId !== tid && t.pinned && cmpStr(t.position, maxPinnedPos) > 0)
-          maxPinnedPos = t.position
-      }
-      position = maxPinnedPos === ''
-        ? lexoFirst()
-        : lexoAfter(maxPinnedPos)
-    }
-    else {
-      let minUnpinnedPos = ''
-      for (const t of Object.values(state.tabs)) {
-        if (t.tileId === tab.tileId && t.tabId !== tid && !t.pinned) {
-          if (minUnpinnedPos === '' || cmpStr(t.position, minUnpinnedPos) < 0)
-            minUnpinnedPos = t.position
-        }
-      }
-      if (minUnpinnedPos === '') {
-        position = lexoFirst()
-      }
-      else {
-        const cand = lexoMid('', minUnpinnedPos)
-        position = cand !== '' && cmpStr(cand, minUnpinnedPos) < 0
-          ? cand
-          : minUnpinnedPos
-      }
-    }
+  if (tab.pinned !== pinned) {
+    // A newly pinned tab goes last in its partition, and a newly unpinned tab
+    // goes first.
+    const tileTabs = listTabsByTile(state.tabs, tab.tileId)
+    position = pinned
+      ? nextTileTabPosition(tileTabs, true)
+      : firstTileTabPosition(tileTabs, false)
   }
-
+  // An accepted command returns a new object, also when it changes nothing. The
+  // same object means that the command was rejected.
   return {
     ...state,
     tabs: {
       ...state.tabs,
-      [tid]: {
-        ...tab,
-        pinned: cmd.pinned,
-        position,
-      },
+      [tab.tabId]: { ...tab, pinned, position },
     },
   }
 }
@@ -1542,7 +1503,7 @@ function reduceCloseTabs(state: LayoutState, cmd: CloseTabsCommand): LayoutState
     closedIds.add(tid)
   }
 
-  if (hasBlockedPinnedTab(state, closedIds))
+  if (pinnedCloseBlockers(state, closedIds).length > 0)
     return state
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }

@@ -3,7 +3,6 @@ import type { ComponentProps } from 'solid-js'
 import type { Mock } from 'vitest'
 import type { AppShellDialogStates } from './AppShellDialogs'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutState } from '~/lib/layout'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -15,7 +14,7 @@ import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
-import { LayoutCommandCommittedSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { getLayoutBridge } from '~/lib/layout'
@@ -24,6 +23,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred } from '~/test-support/async'
 import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 import { installTestLayoutBridge } from '~/test-support/layoutBridge'
+import { snapshotFromLayoutState } from '~/test-support/layoutState'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { AppShellDialogs } from './AppShellDialogs'
@@ -35,67 +35,6 @@ import { AppShellDialogs } from './AppShellDialogs'
 
 const CHECKOUT = '/reviewed'
 const TAB_ID = 'agent-a'
-
-function snapshotFromLayoutState(state: LayoutState | null | undefined) {
-  if (!state)
-    return undefined
-  return create(LayoutStateSnapshotSchema, {
-    userId: state.userId,
-    rev: state.rev,
-    workspaces: Object.values(state.workspaces).map(ws => ({
-      workspaceId: ws.workspaceId,
-      rootNodeId: ws.rootNodeId,
-      pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
-    })),
-    nodes: Object.values(state.nodes).map(n => ({
-      nodeId: n.nodeId,
-      workspaceId: n.workspaceId,
-      kind: n.kind,
-      parentId: n.parentId,
-      position: n.position,
-      direction: n.direction ?? 0,
-      ratios: [...n.ratios],
-      gridRows: n.gridRows,
-      gridCols: n.gridCols,
-      rowRatios: [...n.rowRatios],
-      colRatios: [...n.colRatios],
-    })),
-    floatingWindows: Object.values(state.floatingWindows).map(fw => ({
-      windowId: fw.windowId,
-      workspaceId: fw.workspaceId,
-      rootNodeId: fw.rootNodeId,
-      x: fw.x,
-      y: fw.y,
-      width: fw.width,
-      height: fw.height,
-      opacity: fw.opacity,
-    })),
-    tabs: Object.values(state.tabs).map(t => ({
-      tab: { tabType: t.tabType, tabId: t.tabId },
-      workspaceId: t.workspaceId,
-      tileId: t.tileId,
-      workerId: t.workerId,
-      position: t.position,
-      pinned: t.pinned,
-      parentTabId: t.parentTabId,
-      parentRev: t.parentRev,
-      nativeRootAgentId: t.nativeRootAgentId,
-      attentionMode: t.attentionMode,
-      ...(t.displayMode !== undefined
-        ? { displayMode: t.displayMode }
-        : {}),
-      ...(t.fileViewMode !== undefined
-        ? { fileViewMode: t.fileViewMode }
-        : {}),
-      ...(t.fileDiffBase !== undefined
-        ? { fileDiffBase: t.fileDiffBase }
-        : {}),
-      ...(t.artifactViewMode !== undefined
-        ? { artifactViewMode: t.artifactViewMode }
-        : {}),
-    })),
-  })
-}
 
 const mockGetLayoutSnapshot = vi.fn(() => Promise.resolve({
   snapshot: snapshotFromLayoutState(getLayoutBridge()?.speculativeState()),

@@ -97,10 +97,10 @@ leapmux terminal open [flags]
 |---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--first` | put the new tab first on the destination tile |
-| `--last` | put the new tab last on the destination tile (default) |
-| `--before string` | put the new tab right before this tab |
-| `--after string` | put the new tab right after this tab |
+| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
+| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
+| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
+| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
@@ -545,7 +545,7 @@ leapmux terminal quake send "ls -la" --key enter
 
 ### `leapmux terminal close`
 
-Close one or more terminal tabs and stop their shells. A close of a parent also closes every tab below it.
+Close one or more terminal tabs and stop their shells. A close of a parent also closes every tab below it. The command refuses the whole close when one of the tabs to close is pinned. Unpin that tab first with `leapmux tab unpin`.
 
 The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
 

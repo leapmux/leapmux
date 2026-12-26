@@ -5,7 +5,7 @@ import type { TabIdentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import type { TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { LayoutCommand, SetTabParentCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
-import type { LayoutState, TabCloseTopology } from '~/lib/layout'
+import type { LayoutState, LayoutTab, TabCloseTopology } from '~/lib/layout'
 import type { ClosedTabItem } from '~/stores/closedTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
@@ -95,25 +95,34 @@ export function sameCheckoutReview(previous: CloseTabTreeReview, next: CloseTabT
   return fingerprint(previous) === fingerprint(next)
 }
 
+/**
+ * Identifies the tabs that a review covers. It leaves out `pinned`: the dialog
+ * shows the present pin of each tab, and an unpin changes nothing that the user
+ * confirmed.
+ */
 export function closeTopologyFingerprint(topology: TabCloseTopology): string {
   return JSON.stringify([
-    topology.ordinary.map(tab => JSON.stringify([tab.tabId, tab.pinned])).sort(),
-    topology.native.map(tab => JSON.stringify([tab.tabId, tab.tileId, tab.workerId, tab.pinned])).sort(),
+    topology.native.map(tab => JSON.stringify([tab.tabId, tab.tileId, tab.workerId])).sort(),
     topology.guards.map(guard => toJsonString(TabCloseGuardSchema, guard)).sort(),
   ])
 }
 
+/**
+ * The state that a close plans from. It includes the commands that the Hub did
+ * not confirm yet, because the Hub runs them before the close.
+ */
 export function closeState(): LayoutState | null | undefined {
-  const bridge = getLayoutBridge()
-  return bridge?.confirmedState() ?? bridge?.speculativeState()
+  return getLayoutBridge()?.speculativeState()
 }
 
-export async function refreshCloseState(workspaceIds: readonly string[]): Promise<LayoutState | undefined> {
+/**
+ * Reads the present state from the Hub after a rejected close. It reads every
+ * workspace, because a native view can be in a different workspace from its root.
+ */
+export async function refreshCloseState(): Promise<LayoutState | undefined> {
   try {
     const currentUser = closeState()?.userId
-    const { snapshot } = await layoutClient.getLayoutSnapshot({
-      workspaceIds: [...workspaceIds],
-    })
+    const { snapshot } = await layoutClient.getLayoutSnapshot({ workspaceIds: [] })
     if (!snapshot || snapshot.userId !== currentUser || closeState()?.userId !== currentUser)
       return undefined
     return layoutStateFromSnapshot(snapshot)
@@ -121,6 +130,19 @@ export async function refreshCloseState(workspaceIds: readonly string[]): Promis
   catch {
     return undefined
   }
+}
+
+/**
+ * Refuses a close that `blockers` blocks, and tells the user what to unpin.
+ * Returns whether it refused.
+ */
+export function refusePinnedClose(tabId: string, blockers: readonly LayoutTab[]): boolean {
+  if (blockers.length === 0)
+    return false
+  showWarnToast(blockers.some(blocker => blocker.tabId === tabId)
+    ? 'Unpin this tab before closing it.'
+    : 'Unpin pinned child tabs before closing this tab.')
+  return true
 }
 
 export function topologyTabs(view: TabView, topology: TabCloseTopology, state: LayoutState): Tab[] {
@@ -374,10 +396,10 @@ export async function commitTabTopology(
     const stale = response.kind === 'rejected' && (
       rejectedReason === LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED
       || rejectedReason === LayoutCommandRejectionReason.NOT_FOUND
+      || rejectedReason === LayoutCommandRejectionReason.TAB_PINNED
     )
     return {
       status: stale ? 'stale' as const : response.kind,
-      rejectedReason,
       error: response.kind === 'rejected'
         ? `The Hub refused to close these tabs. ${rejectionLabel(response.reason)}`
         : 'The Hub could not confirm this close. Check the current workspace tabs.',

@@ -1,7 +1,7 @@
 /// <reference types="vitest/globals" />
 import type { Tab } from './tab.types'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutBridge, LayoutCommandOutcome, LayoutState } from '~/lib/layout'
+import type { LayoutBridge, LayoutCommandOutcome, LayoutState, LayoutTab } from '~/lib/layout'
 import type { SyncCommandEnvelope } from '~/lib/sync/syncEngine'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
@@ -17,10 +17,11 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { applyLayoutCommand, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
+import { applyLayoutCommand, cmpStr, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { tabKey } from './tab.helpers'
 import { createTabMetadataStore } from './tabMetadata.store'
 import {
@@ -37,8 +38,6 @@ import {
   emitSetTabPresentation,
   hasLiveTabRecord,
   partitionedInsertPosition,
-  positionAfterKey,
-  positionAtEnd,
   promoteTabToNormalWithAck,
   removeArtifactTabConfirmed,
   setTabParent,
@@ -65,6 +64,64 @@ function seedLeafChild(harness: TestLayoutBridgeHandle, leafId: string) {
       },
     },
   }))
+}
+
+/**
+ * Installs a bridge that runs the real sync engine on one tile, with fake timers,
+ * so that a test can queue several commands inside the 16 ms batch window.
+ */
+function installEngineBridge(tabs: readonly LayoutTab[]) {
+  vi.useFakeTimers()
+  const initial: LayoutState = {
+    ...emptyLayoutState('u-engine'),
+    workspaces: {
+      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [] },
+    },
+    nodes: {
+      'root-1': {
+        nodeId: 'root-1',
+        workspaceId: 'ws-1',
+        kind: NodeKind.LEAF,
+        parentId: '',
+        position: '',
+        direction: SplitDirection.UNSPECIFIED,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+      },
+    },
+    tabs: Object.fromEntries(tabs.map(record => [record.tabId, record])),
+  }
+  const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
+  const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
+    lane: 'layout',
+    initialState: initial,
+    reducer: applyLayoutCommand,
+    send: async (entries) => {
+      dispatched.push([...entries])
+      return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+    },
+  })
+  const bridge: LayoutBridge = {
+    workspaceId: () => 'ws-1',
+    confirmedState: engine.confirmed,
+    speculativeState: engine.speculative,
+    enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
+    commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+    submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+    flushThrough: seq => engine.flushThrough(seq),
+    flushNow: opts => engine.flushNow(opts),
+    latestSeqForTile: () => 0,
+  }
+  setLayoutBridge(bridge)
+  const dispose = () => {
+    setLayoutBridge(null)
+    engine.dispose()
+    vi.useRealTimers()
+  }
+  return { engine, dispatched, dispose }
 }
 
 function lastCommand(harness: TestLayoutBridgeHandle) {
@@ -281,65 +338,7 @@ describe('tabOps', () => {
     })
 
     it('preserves disjoint presentation field updates and coalesces same-field updates within the 16 ms SyncEngine window', async () => {
-      vi.useFakeTimers()
-      const initial: LayoutState = {
-        ...emptyLayoutState('u-pres'),
-        workspaces: {
-          'ws-test': { workspaceId: 'ws-test', rootNodeId: 'main-tile', pins: [] },
-        },
-        nodes: {
-          'main-tile': {
-            nodeId: 'main-tile',
-            workspaceId: 'ws-test',
-            kind: NodeKind.LEAF,
-            parentId: '',
-            position: '',
-            direction: SplitDirection.UNSPECIFIED,
-            ratios: [],
-            gridRows: 0,
-            gridCols: 0,
-            rowRatios: [],
-            colRatios: [],
-          },
-        },
-        tabs: {
-          f1: {
-            tabType: TabType.FILE,
-            tabId: 'f1',
-            workspaceId: 'ws-test',
-            tileId: 'main-tile',
-            workerId: 'w-1',
-            position: 'n',
-            pinned: false,
-            parentTabId: '',
-            parentRev: 0n,
-            nativeRootAgentId: '',
-            attentionMode: TabAttentionMode.NORMAL,
-          },
-        },
-      }
-      const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
-      const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
-        lane: 'layout',
-        initialState: initial,
-        reducer: applyLayoutCommand,
-        send: async (entries) => {
-          dispatched.push([...entries])
-          return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
-        },
-      })
-      const bridge: LayoutBridge = {
-        workspaceId: () => 'ws-test',
-        confirmedState: engine.confirmed,
-        speculativeState: engine.speculative,
-        enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
-        commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
-        submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
-        flushThrough: seq => engine.flushThrough(seq),
-        flushNow: opts => engine.flushNow(opts),
-        latestSeqForTile: () => 0,
-      }
-      setLayoutBridge(bridge)
+      const { engine, dispatched, dispose } = installEngineBridge([makeLayoutTab({ tabType: TabType.FILE, tabId: 'f1' })])
       try {
         emitSetTabPresentation(TabType.FILE, 'f1', { fileViewMode: 'unified-diff' })
         emitSetTabPresentation(TabType.FILE, 'f1', { fileDiffBase: 'head-vs-staged' })
@@ -364,9 +363,7 @@ describe('tabOps', () => {
         expect(sentModes.some(v => v?.displayMode === TabDisplayMode.SPLIT)).toBe(true)
       }
       finally {
-        setLayoutBridge(null)
-        engine.dispose()
-        vi.useRealTimers()
+        dispose()
       }
     })
   })
@@ -913,49 +910,6 @@ describe('tabOps', () => {
       })
     })
   })
-
-  describe('position helpers', () => {
-    it('returns a position that sorts after every existing tab from positionAtEnd', () => {
-      const tabs = [
-        tab('a1', 't', 'A'),
-        tab('a2', 't', 'B'),
-      ]
-      const pos = positionAtEnd(tabs)
-      expect(pos > 'B').toBe(true)
-    })
-
-    it('handles an empty tile in positionAtEnd', () => {
-      expect(positionAtEnd([])).toBeTruthy()
-    })
-
-    it('slots between the tab that the key identifies and its successor in positionAfterKey', () => {
-      const tabs = [
-        tab('a1', 't', 'A'),
-        tab('a2', 't', 'B'),
-        tab('a3', 't', 'C'),
-      ]
-      const pos = positionAfterKey(tabs, tabKey({ type: TabType.AGENT, id: 'a1' }))
-      expect(pos > 'A').toBe(true)
-      expect(pos < 'B').toBe(true)
-    })
-
-    it('appends when positionAfterKey receives no key', () => {
-      const tabs = [
-        tab('a1', 't', 'B'),
-        tab('a2', 't', 'C'),
-      ]
-      expect(positionAfterKey(tabs, undefined) > 'C').toBe(true)
-    })
-
-    it('falls back to the end when positionAfterKey receives an unknown key', () => {
-      const tabs = [
-        tab('a1', 't', 'A'),
-        tab('a2', 't', 'B'),
-      ]
-      const pos = positionAfterKey(tabs, 'ghost')
-      expect(pos > 'B').toBe(true)
-    })
-  })
 })
 
 describe('setTabParent', () => {
@@ -1133,7 +1087,7 @@ describe('tab pinning operations', () => {
     pinned,
   })
 
-  it('enqueues SetTabPinnedCommand with coalesceKey tab-pin:<id>', () => {
+  it('enqueues a SetTabPinnedCommand', () => {
     withTestLayoutBridge((harness) => {
       addTestTab({
         type: TabType.AGENT,
@@ -1141,7 +1095,6 @@ describe('tab pinning operations', () => {
         tileId: harness.rootTileId,
         position: 'a',
       })
-      const enqueueSpy = vi.spyOn(harness.bridge, 'enqueue')
       const seq = emitSetTabPinned(TabType.AGENT, 'a1', true)
       expect(seq).toBeGreaterThan(0)
       expect(harness.speculativeState.tabs.a1?.pinned).toBe(true)
@@ -1151,7 +1104,61 @@ describe('tab pinning operations', () => {
         expect(cmd.kind.value.tab?.tabId).toBe('a1')
         expect(cmd.kind.value.pinned).toBe(true)
       }
-      expect(enqueueSpy).toHaveBeenCalledWith(expect.anything(), { coalesceKey: 'tab-pin:a1' })
+    })
+  })
+
+  // A pin and an unpin each move the tab, from the state before them. So the engine
+  // must send every queued gesture, in order, also on a slow Hub.
+  describe('gestures that queue before the Hub answers', () => {
+    const pinnedTab = makeLayoutTab({ tabId: 'p', position: 'n', pinned: true })
+    const strip = (engine: ReturnType<typeof installEngineBridge>['engine']): Tab[] =>
+      Object.values(engine.speculative()!.tabs)
+        .toSorted((a, b) => Number(b.pinned) - Number(a.pinned) || cmpStr(a.position, b.position))
+        .map(record => makeTab(record.tabId, record.position, record.pinned, record.tileId))
+    const drag = (engine: ReturnType<typeof installEngineBridge>['engine'], from: string, to: string) =>
+      emitReorderTabs(strip(engine), tabKey({ type: TabType.AGENT, id: from }), tabKey({ type: TabType.AGENT, id: to }))
+    const sentKinds = (dispatched: SyncCommandEnvelope<LayoutCommand>[][]) => dispatched.flat().map(entry => entry.cmd.kind.case)
+
+    it('puts a tab first among the unpinned tabs after pin, drag, and unpin', async () => {
+      const { engine, dispatched, dispose } = installEngineBridge([
+        pinnedTab,
+        makeLayoutTab({ tabId: 'a', position: 'c' }),
+        makeLayoutTab({ tabId: 't', position: 'g' }),
+      ])
+      try {
+        emitSetTabPinned(TabType.AGENT, 't', true)
+        drag(engine, 't', 'p')
+        expect(strip(engine).map(tab => tab.id)).toEqual(['t', 'p', 'a'])
+        emitSetTabPinned(TabType.AGENT, 't', false)
+
+        expect(strip(engine).map(tab => tab.id)).toEqual(['p', 't', 'a'])
+        await vi.advanceTimersByTimeAsync(16)
+        expect(sentKinds(dispatched)).toEqual(['setTabPinned', 'reorderTabs', 'setTabPinned'])
+      }
+      finally {
+        dispose()
+      }
+    })
+
+    it('keeps the order of two drags of one tab around a pin', async () => {
+      const { engine, dispatched, dispose } = installEngineBridge([
+        pinnedTab,
+        makeLayoutTab({ tabId: 'q', position: 'nn', pinned: true }),
+        makeLayoutTab({ tabId: 't', position: 'g' }),
+      ])
+      try {
+        drag(engine, 'p', 'q')
+        emitSetTabPinned(TabType.AGENT, 't', true)
+        drag(engine, 'p', 't')
+        const shown = strip(engine).map(tab => tab.id)
+        expect(shown).toEqual(['q', 't', 'p'])
+        await vi.advanceTimersByTimeAsync(16)
+        expect(sentKinds(dispatched)).toEqual(['reorderTabs', 'setTabPinned', 'reorderTabs'])
+        expect(strip(engine).map(tab => tab.id)).toEqual(shown)
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

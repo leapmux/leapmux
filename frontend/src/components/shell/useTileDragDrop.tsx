@@ -47,22 +47,17 @@ export function useTileDragDrop(opts: UseTileDragDropOpts) {
       : false
     const wasActiveOnSource = activeOnSource && !coveredByDraft
 
-    // Capture the destination's occupants BEFORE the move. `moveTabToTile`
-    // applies its op to `speculativeState` synchronously, so reading afterwards
-    // would return a list that already contains the dragged tab -- at its stale
-    // SOURCE rank, since only `tile_id` changed. `positionAtInsertIdx` would
-    // then pick the tab's own rank as one of the two boundary neighbours and
-    // mint a position against itself: dropping the first tab of one tile onto
-    // the first tab of another gives `mid('n','n')` -> `'nn'`, landing it after
-    // the target and tied with the target's neighbour. `emitReorderTabs`
-    // splices the moved tab out for exactly this reason, and the
-    // `emitMergeTabsIntoTile` callers read their lists before emitting.
+    // Read the destination's tabs before the move, so that the list does not hold
+    // the dragged tab. `moveTabToTile` updates `speculativeState` synchronously, and
+    // `partitionedInsertPosition` treats a list that holds the dragged tab as a
+    // reorder inside one tile.
     const targetTabs = view.forTile(toTileId)
 
     tileMove.moveTabToTile(draggedTab, toTileId, { takeFocus: wasActiveOnSource, cleanupSource: true })
 
-    // Resolve insertion index against the pre-move tab list, clamped to the
-    // dragged tab's pinned/unpinned partition.
+    // The dragged tab takes the slot of the near tab and moves that tab right.
+    // Without a near tab, it goes to the end. Both stay inside its pinned or
+    // unpinned partition.
     emitSetTabPosition(draggedTab.type, draggedTab.id, partitionedInsertPosition(targetTabs, draggedTab, nearTabKey ?? undefined))
   }
 

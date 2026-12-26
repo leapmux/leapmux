@@ -69,8 +69,8 @@ export const tab = style({
 })
 
 /**
- * Shared trailing cell for a tab's notification dot and close button.
- * On the desktop strip (`tab`), both occupy the same 16px square so hovering
+ * Shared trailing cell for a tab's notification dot, pin marker, and close button.
+ * On the desktop strip (`tab`), the dot and the close button occupy the same 16px square so hovering
  * or focusing swaps the dot for `X` without shifting tab width. On touch
  * surfaces (`sheetRow`, and the coarse-pointer active tab), both stay in flow
  * side by side so the enlarged close button never overlaps the dot.
@@ -118,12 +118,16 @@ export const sheetPinnedDivider = style({
   pointerEvents: 'none',
 })
 
-// Pinned tabs never render `tabClose`; when a notification dot is also
-// present, expand the trailing slot so the dot and pin sit side by side.
-globalStyle(`${tabTrailingSlot}:has(${tabTrailingResting}):has(${tabPin})`, {
+// A pinned tab never renders `tabClose`. When a strip tab also has a
+// notification dot, widen the slot so that the dot and the pin sit side by
+// side. `sheetRow` sets its own width and gap for the slot below.
+globalStyle(`${tab} ${tabTrailingSlot}:has(${tabTrailingResting}):has(${tabPin})`, {
   width: 'auto',
-  gap: '4px',
+  gap: 'var(--space-1)',
 })
+
+// A trailing slot that holds only the close button, with no marker to show at rest.
+const closeOnlyTrailingSlot = `${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`
 
 export const tabClose = style({
   width: '16px',
@@ -197,7 +201,7 @@ globalStyle(`${tab}:not([data-selected="true"]) ${tabClose}`, {
   },
 })
 
-globalStyle(`${tab}:not([data-selected="true"]) ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
+globalStyle(`${tab}:not([data-selected="true"]) ${closeOnlyTrailingSlot}`, {
   '@media': {
     '(pointer: coarse)': {
       display: 'none',
@@ -365,7 +369,7 @@ globalStyle(`[data-tile-size="compact"] ${attentionModeIndicator}`, {
   display: 'none',
 })
 
-globalStyle(`[data-tile-size="compact"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
+globalStyle(`[data-tile-size="compact"] ${tab} ${closeOnlyTrailingSlot}`, {
   display: 'none',
 })
 
@@ -442,7 +446,7 @@ globalStyle(`[data-tile-size="minimal"] ${attentionModeIndicator}`, {
   display: 'none',
 })
 
-globalStyle(`[data-tile-size="minimal"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
+globalStyle(`[data-tile-size="minimal"] ${tab} ${closeOnlyTrailingSlot}`, {
   display: 'none',
 })
 
@@ -503,7 +507,7 @@ globalStyle(`[data-tile-size="micro"] ${attentionModeIndicator}`, {
   display: 'none',
 })
 
-globalStyle(`[data-tile-size="micro"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}, ${tabPin}))`, {
+globalStyle(`[data-tile-size="micro"] ${tab} ${closeOnlyTrailingSlot}`, {
   display: 'none',
 })
 

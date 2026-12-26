@@ -3,7 +3,7 @@ title: "使用命令列"
 description: "取得 leapmux 命令、登入，並從 shell 控制代理程式、終端機與檔案。說明如何指定目標、讀取輸出，以及命令會拒絕的操作。"
 type: docs
 weight: 1
-source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
+source_blob: 0096dd35f17d705d463101d0f29fc4d5becf8c2f
 ---
 
 `leapmux` 命令讓您在 shell 中完成應用程式裡的操作：啟動代理程式、傳送訊息、開啟終端機，並顯示各個代理程式與終端機正在執行的工作。`lmx` 是此命令的簡稱。
@@ -134,12 +134,13 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 
 ## 命令會拒絕的操作 {#what-a-command-refuses}
 
-有 4 項檢查可以保護您的工作，避免受到錯誤命令的影響。錯誤訊息會告訴您要加上哪個旗標：
+有 5 項檢查可以保護您的工作，避免受到錯誤命令的影響。錯誤訊息會告訴您要加上哪個旗標，或要先執行哪個命令：
 
 | 命令將執行的操作 | 結束代碼 | 仍要執行時 |
 | --- | --- | --- |
 | 關閉執行該命令的分頁、tile、視窗或工作空間 | 5 | `--allow-self` |
 | 關閉或重新啟動正在工作的分頁 | 5 | `--allow-busy` |
+| 關閉釘選的分頁，包括單獨關閉，以及隨其父分頁、tile 或視窗一起關閉 | 1 | 先執行 `leapmux tab unpin <tab>` |
 | 關閉 worktree 的最後一個分頁，或關閉某個分支的最後一個分頁，而該分支的變更沒有其他副本 | 2 | `--worktree keep`、`push` 或 `discard` |
 | 刪除沒有其他副本的提交，或刪除含有未提交的變更的 worktree | 5；使用 `--worktree discard` 時為 2 | `--force` |
 
