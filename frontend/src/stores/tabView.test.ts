@@ -6,10 +6,10 @@ import type { createTestLayoutStore } from '~/test-support/tabStores'
 /// <reference types="vitest/globals" />
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createRoot, createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutCommandSchema, NodeKind, SetTabAttentionModeCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { KEY_TAB_TITLES, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
@@ -2027,6 +2027,67 @@ describe('tabView', () => {
           expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(true)
           metadata.patch('delegated-input', { ackSeq: 5n })
           expect(view.getAgentTab('delegated-input')?.hasNotification).toBe(false)
+          dispose()
+        })
+      })
+    })
+
+    it('suppresses historical badges during unconfirmed promotions, evaluates fail-open lazily, and exposes attentionPolicyFor', () => {
+      withTestLayoutBridge((harness) => {
+        createRoot((dispose) => {
+          const isDelegatedFailOpen = vi.fn(() => false)
+          const hasLiveControlRequests = vi.fn(() => false)
+          const metadata = createTabMetadataStore()
+          const statuses = createTabStatusStore()
+          const { state, projection } = projectionMemo()
+          const view = createTabView({
+            projection,
+            state,
+            confirmedState: harness.bridge.confirmedState,
+            metadata,
+            statuses,
+            isDelegatedFailOpen,
+            hasLiveControlRequests,
+          })
+
+          addTestTab({ type: TabType.AGENT, id: 'normal-a', tileId: harness.rootTileId, position: 'a', workerId: 'w1', attentionMode: TabAttentionMode.NORMAL })
+          addTestTab({ type: TabType.AGENT, id: 'muted-a', tileId: harness.rootTileId, position: 'b', workerId: 'w1', attentionMode: TabAttentionMode.MUTED })
+          addTestTab({ type: TabType.AGENT, id: 'native-a', tileId: harness.rootTileId, position: 'c', workerId: 'w1', nativeRootAgentId: 'normal-a', attentionMode: TabAttentionMode.DELEGATED })
+          addTestTab({ type: TabType.AGENT, id: 'del-a', tileId: harness.rootTileId, position: 'd', workerId: 'w1', parentTabId: 'normal-a', attentionMode: TabAttentionMode.DELEGATED })
+
+          metadata.patch('del-a', { attentionKind: TabAttentionKind.COMPLETED, attentionSeq: 4n, ackSeq: 0n })
+          expect(view.getAgentTab('normal-a')).toBeDefined()
+          expect(view.getAgentTab('muted-a')).toBeDefined()
+          expect(view.getAgentTab('native-a')).toBeDefined()
+          expect(view.getAgentTab('del-a')?.hasNotification).toBe(false)
+
+          // Lazy evaluation: only the non-native DELEGATED agent queries control requests, and fail-open is skipped when no live requests exist.
+          expect(hasLiveControlRequests).toHaveBeenCalledWith('del-a')
+          expect(hasLiveControlRequests).not.toHaveBeenCalledWith('normal-a')
+          expect(hasLiveControlRequests).not.toHaveBeenCalledWith('muted-a')
+          expect(hasLiveControlRequests).not.toHaveBeenCalledWith('native-a')
+          expect(isDelegatedFailOpen).not.toHaveBeenCalled()
+
+          // Policy selector exposes allowUserNotification accurately.
+          expect(view.attentionPolicyFor(view.getAgentTab('muted-a')!).allowUserNotification).toBe(false)
+          expect(view.attentionPolicyFor(view.getAgentTab('del-a')!).allowUserNotification).toBe(true)
+
+          // Optimistic DELEGATED -> NORMAL does not flash historical seq 4 before Hub confirms.
+          harness.bridge.enqueue(create(LayoutCommandSchema, {
+            kind: {
+              case: 'setTabAttentionMode',
+              value: create(SetTabAttentionModeCommandSchema, {
+                tab: { tabType: TabType.AGENT, tabId: 'del-a' },
+                attentionMode: TabAttentionMode.NORMAL,
+              }),
+            },
+          }))
+          expect(view.getAgentTab('del-a')?.attentionMode).toBe(TabAttentionMode.NORMAL)
+          expect(view.getAgentTab('del-a')?.hasNotification).toBe(false)
+
+          // Once Hub confirms, new events surface normally.
+          harness.ackPending()
+          expect(view.getAgentTab('del-a')?.hasNotification).toBe(true)
           dispose()
         })
       })

@@ -575,6 +575,32 @@ describe('tabOps', () => {
           expect(ack).toHaveBeenCalledWith({ workerId: 'w1', tabType: 'terminal', tabId: 't-mut' }, 6)
           expect(metadata.get('c-del')?.attentionEvent).toBeNull()
           expect(metadata.get('t-mut')?.attentionEvent).toBeNull()
+
+          // Non-promoting transitions, already-acked tabs, and account switches do not ack; FILE clears local event only.
+          ack.mockClear()
+          addTestTab({ type: TabType.FILE, id: 'f-mut', tileId: harness.rootTileId, position: 'd', workerId: 'w1', attentionMode: TabAttentionMode.MUTED })
+          metadata.patch('f-mut', { attentionSeq: 3n, ackSeq: 0n, attentionEvent: { kind: 'activity', at: 70 } })
+          harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: {
+              ...state.tabs,
+              'c-del': { ...state.tabs['c-del']!, attentionMode: TabAttentionMode.MUTED },
+              'f-mut': { ...state.tabs['f-mut']!, attentionMode: TabAttentionMode.NORMAL },
+            },
+          }))
+          expect(ack).not.toHaveBeenCalled()
+          expect(metadata.get('f-mut')?.attentionEvent).toBeNull()
+
+          // Switching accounts (different userId) never triggers acks even if modes differ.
+          harness.setConfirmedState({
+            ...harness.confirmedState,
+            userId: 'other-user' as typeof harness.confirmedState.userId,
+            tabs: {
+              ...harness.confirmedState.tabs,
+              'c-del': { ...harness.confirmedState.tabs['c-del']!, attentionMode: TabAttentionMode.NORMAL },
+            },
+          })
+          expect(ack).not.toHaveBeenCalled()
           dispose()
         })
       })

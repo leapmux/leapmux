@@ -1,8 +1,8 @@
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabArtifactViewMode, TabCreationSchema, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { withTestLayoutBridge } from './layoutBridge'
+import { TabArtifactViewMode, TabAttentionMode, TabCreationSchema, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { addTestTab, withTestLayoutBridge } from './layoutBridge'
 import { createCanonicalTabPublisher } from './tabPublication'
 
 afterEach(() => vi.restoreAllMocks())
@@ -65,6 +65,38 @@ describe('createCanonicalTabPublisher', () => {
       expect(tab.fileViewMode).toBe(0)
       expect(tab.fileDiffBase).toBe(0)
       expect(tab.artifactViewMode).toBe(0)
+    })
+  })
+
+  it('normalizes UNSPECIFIED attentionMode to NORMAL and resets DELEGATED on detach', () => {
+    withTestLayoutBridge((harness) => {
+      const publisher = createCanonicalTabPublisher(harness)
+      const pub = publisher.publish(TabType.AGENT, 'unspec-tab', {
+        attentionMode: TabAttentionMode.UNSPECIFIED,
+      })
+      expect(pub.attentionMode).toBe(TabAttentionMode.NORMAL)
+      expect(harness.confirmedState.tabs['unspec-tab']?.attentionMode).toBe(TabAttentionMode.NORMAL)
+
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'bridge-unspec',
+        tileId: harness.rootTileId,
+        attentionMode: TabAttentionMode.UNSPECIFIED,
+      })
+      expect(harness.confirmedState.tabs['bridge-unspec']?.attentionMode).toBe(TabAttentionMode.NORMAL)
+
+      publisher.publish(TabType.AGENT, 'del-child', {
+        parentTabId: 'unspec-tab',
+        attentionMode: TabAttentionMode.DELEGATED,
+      })
+      publisher.publish(TabType.AGENT, 'mut-child', {
+        parentTabId: 'unspec-tab',
+        attentionMode: TabAttentionMode.MUTED,
+      })
+      publisher.presentation(TabType.AGENT, 'del-child', { parentTabId: '' })
+      publisher.presentation(TabType.AGENT, 'mut-child', { parentTabId: '' })
+      expect(harness.confirmedState.tabs['del-child']?.attentionMode).toBe(TabAttentionMode.NORMAL)
+      expect(harness.confirmedState.tabs['mut-child']?.attentionMode).toBe(TabAttentionMode.MUTED)
     })
   })
 })

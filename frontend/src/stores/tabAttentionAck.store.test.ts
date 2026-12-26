@@ -597,25 +597,29 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
         })
         const attentionAck = createTestAckStore(sendAck)
         const [failOpenIds, setFailOpenIds] = createSignal<ReadonlySet<string>>(new Set())
+        const shouldAutoAckSpy = vi.fn((tab: Tab) => !isTabAttentionSuppressed(resolveTabAttentionPolicy({
+          attentionMode: tab.attentionMode,
+          hasLiveControlRequest: tab.id === 'a-delegated' || tab.id === 'a-muted',
+          parentFailOpen: failOpenIds().has(tab.id),
+        })))
 
         useVisibleFocusedAttentionAutoAck({
           attentionAck,
           activeWorkspaceTabs: tabs,
           isTabVisible: () => true,
           isWorkspaceArchived: () => false,
-          shouldAutoAck: tab => !isTabAttentionSuppressed(resolveTabAttentionPolicy({
-            attentionMode: tab.attentionMode,
-            hasLiveControlRequest: tab.id === 'a-delegated' || tab.id === 'a-muted',
-            parentFailOpen: failOpenIds().has(tab.id),
-          })),
+          shouldAutoAck: shouldAutoAckSpy,
         })
 
         await flush()
         expect(sendAck).toHaveBeenCalledExactlyOnceWith('w1', { tabType: TabType.AGENT, tabId: 'a-normal' }, 2n)
 
+        // Already-acked a-normal must not invoke shouldAutoAck on subsequent runs.
+        shouldAutoAckSpy.mockClear()
         // Activating fail-open reactively auto-acks the DELEGATED tab; MUTED remains suppressed.
         setFailOpenIds(new Set(['a-delegated', 'a-muted']))
         await flush()
+        expect(shouldAutoAckSpy).not.toHaveBeenCalledWith(expect.objectContaining({ id: 'a-normal' }))
         expect(sendAck).toHaveBeenCalledTimes(2)
         expect(sendAck).toHaveBeenNthCalledWith(2, 'w1', { tabType: TabType.AGENT, tabId: 'a-delegated' }, 3n)
       }

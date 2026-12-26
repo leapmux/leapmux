@@ -9,6 +9,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
+import { createWorkerStreamStatusStore } from '~/stores/workerStreamStatus.store'
 import { useDelegatedFailOpen, useDelegatedFailOpenAlerts } from './useDelegatedFailOpen'
 
 function renderedTab(overrides: Partial<RenderedTab> & Pick<RenderedTab, 'tabId' | 'tabType'>): RenderedTab {
@@ -995,6 +996,67 @@ describe('useDelegatedFailOpen', () => {
       const readsBefore = h.getReads()
       setExternalSignal(1)
       expect(h.getReads()).toBe(readsBefore)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('still fires onFailOpenActivated when a bootstrapped Worker reconnects mid-grace', () => {
+    let dispose!: () => void
+    const streamStatus = createWorkerStreamStatusStore()
+    streamStatus.setStatus('w-1', 'ready')
+    const h = createRoot((d) => {
+      dispose = d
+      const [tabs] = createSignal<RenderedTab[]>([
+        renderedTab({ tabId: 'parent', tabType: TabType.AGENT, workerId: 'w-1' }),
+        renderedTab({
+          tabId: 'child',
+          tabType: TabType.AGENT,
+          workerId: 'w-1',
+          parentTabId: 'parent',
+          attentionMode: TabAttentionMode.DELEGATED,
+        }),
+      ])
+      const [meta] = createStore<Record<string, TabMetadata>>({
+        parent: { agentStatus: AgentStatus.ACTIVE },
+      })
+      const activity = createAgentActivityStore()
+      activity.seedPublished('parent', AgentActivityState.IDLE)
+      const onFailOpenActivated = vi.fn()
+
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: tabs,
+        metadata: { get: id => meta[id] },
+        getControlRequests: () => [{ id: 'req-1' }],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+        isWorkerStreamReady: streamStatus.isReady,
+      })
+      useDelegatedFailOpenAlerts({
+        renderedTabs: tabs,
+        failOpenTabIds: monitor.failOpenTabIds,
+        graceWaitingTabIds: monitor.graceWaitingTabIds,
+        isWorkerOnline: () => true,
+        isLayoutBootstrapped: () => true,
+        isWorkerBootstrapped: streamStatus.hasBootstrapped,
+        onFailOpenActivated,
+      })
+      return { monitor, onFailOpenActivated }
+    })
+
+    try {
+      expect(h.monitor.graceWaitingTabIds().has('child')).toBe(true)
+      // Worker starts reconnecting during the 5s grace window; monotonic hasBootstrapped remains true.
+      vi.advanceTimersByTime(2_000)
+      streamStatus.setStatus('w-1', 'connecting')
+      expect(streamStatus.isReady('w-1')).toBe(false)
+      expect(streamStatus.hasBootstrapped('w-1')).toBe(true)
+
+      streamStatus.setStatus('w-1', 'ready')
+      vi.advanceTimersByTime(3_000)
+      expect(h.monitor.isFailOpen('child')).toBe(true)
+      expect(h.onFailOpenActivated).toHaveBeenCalledExactlyOnceWith('child')
     }
     finally {
       dispose()
