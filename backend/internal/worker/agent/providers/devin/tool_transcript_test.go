@@ -112,11 +112,15 @@ func TestDevinToolTranscriptAddsTheStoredResult(t *testing.T) {
 
 func TestDevinToolTranscriptReadsTheStoreBehindTheRow(t *testing.T) {
 	t.Parallel()
-	f := newDevinStoreFixture(t)
-	f.storeMessage(devinTestSession, storedTool("call_1", "alpha"))
-	f.persist("call_1", closingUpdate(t, "call_1", "read", "completed", "1 line"))
-	f.transcript.WaitForSupplementsForTest()
-	assert.Contains(t, string(f.sink.Messages()[0].SupplementalContent), "alpha")
+	// An interim pass has a short time budget. The clock of synctest stands still
+	// while the pass reads, so a slow machine cannot use up the budget.
+	synctest.Test(t, func(t *testing.T) {
+		f := newDevinStoreFixture(t)
+		f.storeMessage(devinTestSession, storedTool("call_1", "alpha"))
+		f.persist("call_1", closingUpdate(t, "call_1", "read", "completed", "1 line"))
+		f.transcript.WaitForSupplementsForTest()
+		assert.Contains(t, string(f.sink.Messages()[0].SupplementalContent), "alpha")
+	})
 }
 
 // No event follows a call while the model thinks, so the row must not wait for one.
