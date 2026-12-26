@@ -30,6 +30,21 @@ describe('TERMINAL_KEY_BAR_KEYS', () => {
       'tilde',
     ])
   })
+
+  it('gives bare punctuation symbol keys explicit spoken ariaLabel names', () => {
+    const byId = new Map(TERMINAL_KEY_BAR_KEYS.map(spec => [spec.id, spec]))
+    for (const [id, expected] of [
+      ['pipe', 'Pipe'],
+      ['slash', 'Slash'],
+      ['dash', 'Dash'],
+      ['tilde', 'Tilde'],
+    ] as const) {
+      const spec = byId.get(id)
+      expect(spec?.kind).toBe('key')
+      if (spec?.kind === 'key')
+        expect(spec.ariaLabel).toBe(expected)
+    }
+  })
 })
 
 describe('ctrlByteForChar', () => {
@@ -123,6 +138,14 @@ describe('applyTerminalModifiers', () => {
     // 0x1F (just below 0x20) and 0x80 (just above 0x7F) pass through unchanged while consuming.
     expect(applyTerminalModifiers('\x1F', ALT)).toEqual({ data: '\x1F', consumed: true })
     expect(applyTerminalModifiers('\x80', ALT)).toEqual({ data: '\x80', consumed: true })
+  })
+
+  it('passes mouse-tracking protocol reports through without consuming armed modifiers', () => {
+    for (const report of ['\x1B[<64;10;12M', '\x1B[<0;5;8m', '\x1B[32;10;12M', '\x1B[M !!']) {
+      expect(applyTerminalModifiers(report, CTRL), report).toEqual({ data: report, consumed: false })
+      expect(applyTerminalModifiers(report, ALT), report).toEqual({ data: report, consumed: false })
+      expect(applyTerminalModifiers(report, CTRL_ALT), report).toEqual({ data: report, consumed: false })
+    }
   })
 })
 
@@ -224,20 +247,28 @@ describe('createTerminalKeyBarModifierStore', () => {
     expect(store.consume('term-1', 'c')).toBe('c')
   })
 
-  it('clears all modifiers via clear and scopes resetForTerminal while always bumping deactivation events', () => {
+  it('atomically encodes and clears owning terminal modifiers via consumeKey without touching other terminals', () => {
     const store = createTerminalKeyBarModifierStore()
-    expect(store.deactivatedTerminal()).toBeNull()
+    store.toggle('term-1', 'ctrl')
+
+    // Consuming a key on another terminal encodes without modifiers and preserves term-1's state.
+    expect(store.consumeKey('term-2', 'arrow-up', { applicationCursorKeysMode: true })).toBe('\x1BOA')
+    expect(store.modifiersFor('term-1')).toEqual(CTRL)
+
+    // Consuming on the owning terminal applies modifiers and clears them atomically.
+    expect(store.consumeKey('term-1', 'arrow-up', { applicationCursorKeysMode: true })).toBe('\x1B[1;5A')
+    expect(store.modifiersFor('term-1')).toEqual(NONE)
+  })
+
+  it('clears all modifiers via clear and scopes clearForTerminal to the owning terminal', () => {
+    const store = createTerminalKeyBarModifierStore()
 
     store.toggle('term-1', 'ctrl')
-    store.resetForTerminal('term-2')
+    store.clearForTerminal('term-2')
     expect(store.modifiersFor('term-1')).toEqual(CTRL)
-    const firstEvent = store.deactivatedTerminal()
-    expect(firstEvent).toEqual({ terminalId: 'term-2', seq: 1 })
 
-    store.resetForTerminal('term-1')
+    store.clearForTerminal('term-1')
     expect(store.modifiersFor('term-1')).toEqual(NONE)
-    const secondEvent = store.deactivatedTerminal()
-    expect(secondEvent).toEqual({ terminalId: 'term-1', seq: 2 })
 
     store.toggle('term-1', 'alt')
     store.clear()

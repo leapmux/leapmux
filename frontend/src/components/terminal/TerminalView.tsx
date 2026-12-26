@@ -17,7 +17,7 @@ import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib
 import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
 import { matchDomCellBackground } from '~/lib/terminalCellBackground'
 import { attachTerminalIme } from '~/lib/terminalIme'
-import { terminalKeyBarStore } from '~/lib/terminalKeyBar'
+import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR, terminalKeyBarStore } from '~/lib/terminalKeyBar'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
@@ -169,7 +169,8 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
   screenApplied.delete(id)
   syncedPresenceEpoch.delete(id)
   forgetTerminalInput(id)
-  terminalKeyBarStore.resetForTerminal(id)
+  terminalKeyBarStore.clearForTerminal(id)
+  notifyTerminalDeactivated(id)
 }
 
 export function getTerminalInstance(id: string): TerminalInstance | undefined {
@@ -186,10 +187,35 @@ export function getTerminalInstance(id: string): TerminalInstance | undefined {
  * layer's `terminalFocused` context is true whenever it holds focus.
  */
 export function focusedTerminalId(): string | undefined {
-  const el = document.activeElement?.closest<HTMLElement>('[data-terminal-id]')
-  if (!el || el.dataset.active === 'false' || el.closest('[inert]') !== null)
+  const el = document.activeElement?.closest<HTMLElement>(TERMINAL_HOST_SELECTOR)
+  if (!isInteractiveTerminalWrapper(el))
     return undefined
   return el.dataset.terminalId || undefined
+}
+
+/** Whether a mounted terminal instance is currently interactive on screen. */
+export function isTerminalInteractive(id: string): boolean {
+  const wrapper = instances.get(id)?.terminal.element?.closest<HTMLElement>(TERMINAL_HOST_SELECTOR)
+  return isInteractiveTerminalWrapper(wrapper)
+}
+
+/** Whether a mounted terminal currently has DECCKM application cursor keys enabled. */
+export function isTerminalApplicationCursorKeysMode(id: string): boolean {
+  return Boolean(instances.get(id)?.terminal.modes?.applicationCursorKeysMode)
+}
+
+/** Move DOM focus back to a mounted terminal's helper textarea if not already focused. */
+export function focusTerminalInstance(id: string): void {
+  const inst = instances.get(id)
+  if (inst?.terminal.textarea && document.activeElement !== inst.terminal.textarea)
+    inst.terminal.focus()
+}
+
+/** Blur a mounted terminal's helper textarea when it currently holds DOM focus. */
+export function blurTerminalInstance(id: string): void {
+  const textarea = instances.get(id)?.terminal.textarea
+  if (textarea && document.activeElement === textarea)
+    textarea.blur()
 }
 
 /**
@@ -255,6 +281,20 @@ export function addTerminalInstanceReadyListener(cb: TerminalInstanceReadyListen
 
 function notifyTerminalInstanceReady(id: string): void {
   for (const cb of terminalInstanceReadyListeners)
+    cb(id)
+}
+
+/** Called when a terminal hides off screen or disposes — used to reconcile focus-dependent chrome. */
+type TerminalDeactivatedListener = (id: string) => void
+const terminalDeactivatedListeners = new Set<TerminalDeactivatedListener>()
+
+export function addTerminalDeactivatedListener(cb: TerminalDeactivatedListener): () => void {
+  terminalDeactivatedListeners.add(cb)
+  return () => terminalDeactivatedListeners.delete(cb)
+}
+
+function notifyTerminalDeactivated(id: string): void {
+  for (const cb of terminalDeactivatedListeners)
     cb(id)
 }
 
@@ -572,14 +612,20 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   // update can replace that tab without changing which terminal should focus.
   const onScreen = createMemo(() => props.active && props.visible)
   const tileFocused = createMemo(() => props.tileFocused)
-  createEffect(on([onScreen, tileFocused], ([visible]) => {
-    if (!visible) {
-      const instance = instances.get(props.terminalId)
-      if (instance?.terminal.textarea && ref?.ownerDocument.activeElement === instance.terminal.textarea)
-        instance.terminal.textarea.blur()
-      terminalKeyBarStore.resetForTerminal(props.terminalId)
+
+  createEffect(on(onScreen, (visible, prevVisible) => {
+    if (prevVisible !== true || visible)
       return
-    }
+    const instance = instances.get(props.terminalId)
+    if (instance?.terminal.textarea && ref?.ownerDocument.activeElement === instance.terminal.textarea)
+      instance.terminal.textarea.blur()
+    terminalKeyBarStore.clearForTerminal(props.terminalId)
+    notifyTerminalDeactivated(props.terminalId)
+  }))
+
+  createEffect(on([onScreen, tileFocused], ([visible]) => {
+    if (!visible)
+      return
     const instance = instances.get(props.terminalId)
     if (instance === undefined)
       return
@@ -682,7 +728,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
         [styles.terminalWrapperHidden]: !props.active,
       }}
       data-terminal-id={props.terminalId}
-      data-active={props.active ? 'true' : 'false'}
+      data-active={onScreen() ? 'true' : 'false'}
     >
       <div ref={ref} class={styles.xtermHost} />
       <Show when={!props.contentReady}>

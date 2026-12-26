@@ -1,4 +1,22 @@
-import { batch, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
+
+export const TERMINAL_HOST_SELECTOR = '[data-terminal-id]'
+export const TERMINAL_KEY_BAR_SELECTOR = '[data-terminal-key-bar]'
+export const TERMINAL_KEY_BAR_HIDE_SELECTOR = '[data-terminal-key-bar-hide]'
+
+/**
+ * Whether a terminal wrapper element is mounted, active on screen, and outside
+ * any `inert` ancestor. Shared across `TerminalView`, `TerminalKeyBar`, and
+ * `dismissSoftKeyboardOnTap` so focus resolution and touch taps never drift.
+ */
+export function isInteractiveTerminalWrapper(wrapper: HTMLElement | null | undefined): wrapper is HTMLElement {
+  return Boolean(
+    wrapper
+    && wrapper.isConnected
+    && wrapper.dataset.active !== 'false'
+    && wrapper.closest('[inert]') === null,
+  )
+}
 
 export type TerminalModifierKey = 'ctrl' | 'alt'
 
@@ -19,8 +37,6 @@ export type TerminalActionKeyId
     | 'slash'
     | 'dash'
     | 'tilde'
-
-export type TerminalKeyId = TerminalActionKeyId | TerminalModifierKey
 
 export type TerminalKeySpec
   = | {
@@ -46,15 +62,18 @@ export const TERMINAL_KEY_BAR_KEYS: readonly TerminalKeySpec[] = [
   { kind: 'key', id: 'arrow-up', label: '↑', ariaLabel: 'Arrow Up', mono: true },
   { kind: 'key', id: 'arrow-down', label: '↓', ariaLabel: 'Arrow Down', mono: true },
   { kind: 'key', id: 'arrow-right', label: '→', ariaLabel: 'Arrow Right', mono: true },
-  { kind: 'key', id: 'pipe', label: '|', mono: true },
-  { kind: 'key', id: 'slash', label: '/', mono: true },
-  { kind: 'key', id: 'dash', label: '-', mono: true },
-  { kind: 'key', id: 'tilde', label: '~', mono: true },
+  { kind: 'key', id: 'pipe', label: '|', ariaLabel: 'Pipe', mono: true },
+  { kind: 'key', id: 'slash', label: '/', ariaLabel: 'Slash', mono: true },
+  { kind: 'key', id: 'dash', label: '-', ariaLabel: 'Dash', mono: true },
+  { kind: 'key', id: 'tilde', label: '~', ariaLabel: 'Tilde', mono: true },
 ]
 
 const ESC = '\x1B'
 const ERASE_CHAR = '\x7F'
 const NO_MODIFIERS: TerminalModifiers = { ctrl: false, alt: false }
+// SGR / SGR-pixels (`CSI < b ; x ; y M/m`), URXVT (`CSI b ; x ; y M`), and X10 (`CSI M b x y`),
+// matched on the slice after the leading ESC byte.
+const MOUSE_TRACKING_BODY_RE = /^\[(?:<\d+;\d+;\d+[Mm]|\d+;\d+;\d+M|M[\s\S]{3})$/
 
 const ARROW_FINALS: Record<'arrow-left' | 'arrow-up' | 'arrow-down' | 'arrow-right', string> = {
   'arrow-left': 'D',
@@ -112,7 +131,7 @@ export function ctrlByteForChar(char: string): string | null {
  * Single mappable ASCII characters transform into their Ctrl/Alt sequences.
  * Multi-character commits, non-ASCII text, and unmappable characters pass
  * through unchanged while still consuming the active one-shot modifiers.
- * Empty input never consumes modifiers.
+ * Empty input and terminal mouse-tracking reports never consume modifiers.
  */
 export function applyTerminalModifiers(
   data: string,
@@ -120,7 +139,7 @@ export function applyTerminalModifiers(
 ): { data: string, consumed: boolean } {
   if (!modifiers.ctrl && !modifiers.alt)
     return { data, consumed: false }
-  if (data.length === 0)
+  if (data.length === 0 || (data.startsWith(ESC) && MOUSE_TRACKING_BODY_RE.test(data.slice(1))))
     return { data, consumed: false }
 
   if (data.length === 1) {
@@ -187,18 +206,17 @@ export function encodeTerminalKeyBarKey(
   }
 }
 
-export interface TerminalDeactivationEvent {
-  readonly terminalId: string
-  readonly seq: number
-}
-
 export interface TerminalKeyBarModifierStore {
   modifiersFor: (terminalId: string | null) => TerminalModifiers
   toggle: (terminalId: string, modifier: TerminalModifierKey) => void
   consume: (terminalId: string, data: string) => string
+  consumeKey: (
+    terminalId: string,
+    keyId: TerminalActionKeyId,
+    opts?: { applicationCursorKeysMode?: boolean },
+  ) => string
   clear: () => void
-  resetForTerminal: (terminalId: string) => void
-  deactivatedTerminal: () => TerminalDeactivationEvent | null
+  clearForTerminal: (terminalId: string) => void
 }
 
 interface ModifierStoreState {
@@ -215,13 +233,10 @@ const EMPTY_STATE: ModifierStoreState = {
 
 /**
  * Create a reactive store holding one-shot key-bar modifiers scoped to a
- * single terminal instance, plus terminal deactivation notifications for focus
- * reconciliation when a terminal hides or disposes without firing `focusout`.
+ * single terminal instance.
  */
 export function createTerminalKeyBarModifierStore(): TerminalKeyBarModifierStore {
   const [state, setState] = createSignal<ModifierStoreState>(EMPTY_STATE)
-  const [deactivatedTerminal, setDeactivatedTerminal] = createSignal<TerminalDeactivationEvent | null>(null)
-  let nextSeq = 1
 
   const clear = () => {
     setState(prev => (prev.terminalId === null && !prev.ctrl && !prev.alt
@@ -229,13 +244,15 @@ export function createTerminalKeyBarModifierStore(): TerminalKeyBarModifierStore
       : EMPTY_STATE))
   }
 
+  const modifiersFor = (terminalId: string | null): TerminalModifiers => {
+    const cur = state()
+    if (terminalId === null || cur.terminalId !== terminalId)
+      return NO_MODIFIERS
+    return { ctrl: cur.ctrl, alt: cur.alt }
+  }
+
   return {
-    modifiersFor(terminalId) {
-      const cur = state()
-      if (terminalId === null || cur.terminalId !== terminalId)
-        return NO_MODIFIERS
-      return { ctrl: cur.ctrl, alt: cur.alt }
-    },
+    modifiersFor,
     toggle(terminalId, modifier) {
       setState((prev) => {
         const base = prev.terminalId === terminalId
@@ -261,15 +278,18 @@ export function createTerminalKeyBarModifierStore(): TerminalKeyBarModifierStore
         clear()
       return result.data
     },
-    clear,
-    resetForTerminal(terminalId) {
-      batch(() => {
-        if (state().terminalId === terminalId)
-          clear()
-        setDeactivatedTerminal({ terminalId, seq: nextSeq++ })
-      })
+    consumeKey(terminalId, keyId, opts) {
+      const activeModifiers = modifiersFor(terminalId)
+      const encoded = encodeTerminalKeyBarKey(keyId, activeModifiers, opts)
+      if (state().terminalId === terminalId)
+        clear()
+      return encoded
     },
-    deactivatedTerminal,
+    clear,
+    clearForTerminal(terminalId) {
+      if (state().terminalId === terminalId)
+        clear()
+    },
   }
 }
 

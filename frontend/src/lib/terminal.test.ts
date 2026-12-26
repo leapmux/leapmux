@@ -1700,4 +1700,50 @@ describe('onTerminalInput', () => {
       { data: 'b', fromUser: true },
     ])
   })
+
+  it('marks pointer- and scroll-driven xterm emissions as fromUser: false without dropping them during replay', async () => {
+    let fireUserInput: (() => void) | undefined
+    let fireData: ((data: string) => void) | undefined
+    const element = document.createElement('div')
+    const instance = {
+      replaying: false,
+      terminal: {
+        element,
+        onUserInput: (cb: () => void) => {
+          fireUserInput = cb
+        },
+        onData: (cb: (data: string) => void) => {
+          fireData = cb
+        },
+      },
+    } as never
+
+    const received: Array<{ data: string, fromUser: boolean }> = []
+    onTerminalInput(instance, (data, meta) => {
+      received.push({ data, fromUser: meta.fromUser })
+    })
+
+    // Touch-scroll in alt-screen triggers xterm onUserInput + onData during touchmove.
+    element.dispatchEvent(new Event('touchmove', { bubbles: true }))
+    fireUserInput!()
+    fireData!('\x1B[B')
+
+    // Wheel-as-keys and mouse reports during replay still pass through, marked non-keyboard.
+    ;(instance as { replaying: boolean }).replaying = true
+    element.dispatchEvent(new Event('wheel', { bubbles: true }))
+    fireUserInput!()
+    fireData!('\x1B[A')
+
+    await Promise.resolve()
+
+    // Subsequent keyboard input after pointer/scroll microtask clears is marked fromUser: true.
+    fireUserInput!()
+    fireData!('c')
+
+    expect(received).toEqual([
+      { data: '\x1B[B', fromUser: false },
+      { data: '\x1B[A', fromUser: false },
+      { data: 'c', fromUser: true },
+    ])
+  })
 })

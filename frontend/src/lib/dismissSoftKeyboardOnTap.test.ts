@@ -546,7 +546,7 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     }
   })
 
-  it('does not toggle when a touch tap lands on a control inside a terminal wrapper', () => {
+  it('does not focus the terminal when a touch tap lands on a control inside a terminal wrapper', () => {
     const { wrapper, textarea } = attachTerminal()
     const button = document.createElement('button')
     wrapper.appendChild(button)
@@ -572,5 +572,39 @@ describe('attachDismissSoftKeyboardOnTap', () => {
     tap(text)
 
     expect(document.activeElement).toBe(textarea)
+  })
+
+  it('brings focus back to a tapped terminal while the keyboard viewport is still recovering from blur', () => {
+    const { screen, textarea } = attachTerminal()
+    setSoftKeyboardVisible(true)
+    expect(document.activeElement).toBe(document.body)
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen)
+
+    expect(document.activeElement).toBe(textarea)
+  })
+
+  it('moves focus to a tapped terminal on stylus (pen) taps while another editor holds focus', () => {
+    const chatInput = focusedEditor()
+    const { screen, textarea } = attachTerminal()
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen, { pointerType: 'pen' })
+
+    expect(document.activeElement).toBe(textarea)
+    expect(document.activeElement).not.toBe(chatInput)
+  })
+
+  it('ignores an inert terminal wrapper on touch tap and still dismisses another focused editor', () => {
+    const chatInput = focusedEditor()
+    const { wrapper, screen, textarea } = attachTerminal()
+    wrapper.setAttribute('inert', '')
+    stop = attachDismissSoftKeyboardOnTap()
+
+    tap(screen)
+
+    expect(document.activeElement).not.toBe(textarea)
+    expect(document.activeElement).not.toBe(chatInput)
   })
 })

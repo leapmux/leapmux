@@ -513,7 +513,33 @@ export function onTerminalInput(
   listener: (data: string, meta: { fromUser: boolean }) => void,
 ): void {
   // xterm fires `onUserInput` and then `onData` in one synchronous call.
+  // Touch-scrolling an alternate-screen TUI, mouse-wheel scrolling, and mouse
+  // tracking reports also pass `wasUserInput = true`, so mark emissions raised
+  // synchronously inside pointer/scroll events as non-keyboard input while
+  // keeping them eligible to pass through during replay.
   let fromUser = false
+  let pointerDriven = false
+  let clearScheduled = false
+  const markPointerDriven = () => {
+    pointerDriven = true
+    if (!clearScheduled) {
+      clearScheduled = true
+      queueMicrotask(() => {
+        clearScheduled = false
+        pointerDriven = false
+      })
+    }
+  }
+  const clearPointerDriven = () => {
+    pointerDriven = false
+  }
+  const element = instance.terminal.element
+  if (element && typeof element.addEventListener === 'function') {
+    for (const type of ['touchmove', 'wheel', 'mousedown', 'mousemove', 'mouseup'])
+      element.addEventListener(type, markPointerDriven, { capture: true, passive: true })
+    for (const type of ['keydown', 'beforeinput', 'input', 'compositionend'])
+      element.addEventListener(type, clearPointerDriven, { capture: true, passive: true })
+  }
   instance.terminal.onUserInput(() => {
     fromUser = true
   })
@@ -522,7 +548,7 @@ export function onTerminalInput(
     fromUser = false
     if (automatic && instance.replaying)
       return
-    listener(data, { fromUser: !automatic })
+    listener(data, { fromUser: !automatic && !pointerDriven })
   })
 }
 

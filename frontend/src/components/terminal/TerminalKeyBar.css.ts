@@ -8,6 +8,8 @@ export const bar = style({
   alignItems: 'center',
   flexShrink: 0,
   height: '38px',
+  paddingLeft: 'env(safe-area-inset-left, 0px)',
+  paddingRight: 'env(safe-area-inset-right, 0px)',
   backgroundColor: 'var(--card)',
   borderTop: '1px solid var(--border)',
   userSelect: 'none',
@@ -83,6 +85,10 @@ export const keyButtonActive = style({
   fontWeight: 'var(--font-semibold)',
   selectors: {
     '&:hover': {
+      backgroundColor: 'var(--primary-hover)',
+      color: 'var(--primary-foreground)',
+    },
+    '&:active': {
       backgroundColor: 'var(--primary-hover)',
       color: 'var(--primary-foreground)',
     },

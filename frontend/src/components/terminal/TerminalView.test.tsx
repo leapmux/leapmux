@@ -2,7 +2,7 @@
 import type { TerminalInstance } from '~/lib/terminal'
 import type { TerminalTab } from '~/stores/tab.types'
 import { render, waitFor } from '@solidjs/testing-library'
-import { createSignal, untrack } from 'solid-js'
+import { batch, createSignal, untrack } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
@@ -60,6 +60,7 @@ vi.mock('~/lib/terminalCellBackground', async importOriginal => ({
 
 const {
   TerminalView,
+  addTerminalDeactivatedListener,
   addTerminalInstanceReadyListener,
   focusedTerminalId,
   getTerminalInstance,
@@ -1285,43 +1286,65 @@ describe('disposeTerminalInstance scrollback capture', () => {
   })
 })
 
+/** Emit `data` as xterm does: an automatic reply, or input of the user. */
+function emitFromXterm(instance: TerminalInstance, data: string, origin: 'reply' | 'user') {
+  const listeners = (event: unknown) => (event as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as (data?: string) => void)
+  if (origin === 'user')
+    listeners(instance.terminal.onUserInput).forEach(listener => listener())
+  listeners(instance.terminal.onData).forEach(listener => listener(data))
+}
+
+async function mountSingleTerminal(
+  id: string,
+  opts: {
+    onInput?: ReturnType<typeof vi.fn<(id: string, data: Uint8Array) => void>>
+    instance?: TerminalInstance
+    tileFocused?: boolean
+    disposeOnFinish?: boolean
+  } = {},
+) {
+  const onInput = opts.onInput ?? vi.fn<(id: string, data: Uint8Array) => void>()
+  const instance = opts.instance ?? makeMockTerminalInstance()
+  mockCreateTerminalInstance.mockReturnValue(instance)
+  const rendered = render(() => (
+    <PreferencesProvider>
+      <TerminalView
+        isWorkerStreamOnline={() => true}
+        terminals={[
+          {
+            id,
+            type: TabType.TERMINAL,
+            workspaceId: 'ws-1',
+            screen: new Uint8Array(),
+          } as TerminalTab,
+        ]}
+        activeTerminalId={id}
+        visible
+        tileFocused={opts.tileFocused ?? false}
+        onInput={onInput}
+        onResize={vi.fn()}
+        onContentReady={vi.fn()}
+      />
+    </PreferencesProvider>
+  ))
+  await waitFor(() => expect(getTerminalInstance(id)).toBe(instance))
+  if (opts.disposeOnFinish) {
+    onTestFinished(() => {
+      terminalKeyBarStore.clear()
+      disposeTerminalInstance(id)
+    })
+  }
+  return { instance, onInput, ...rendered }
+}
+
 describe('TerminalView IME wiring', () => {
   beforeEach(resetTerminalViewMocks)
 
-  async function mount(id: string, onInput = vi.fn(), instance = makeMockTerminalInstance()) {
-    mockCreateTerminalInstance.mockReturnValue(instance)
-    render(() => (
-      <PreferencesProvider>
-        <TerminalView
-          isWorkerStreamOnline={() => true}
-          terminals={[
-            {
-              id,
-              type: TabType.TERMINAL,
-              workspaceId: 'ws-1',
-              screen: new Uint8Array(),
-            } as TerminalTab,
-          ]}
-          activeTerminalId={id}
-          visible
-          tileFocused={false}
-          onInput={onInput}
-          onResize={vi.fn()}
-          onContentReady={vi.fn()}
-        />
-      </PreferencesProvider>
-    ))
-    await waitFor(() => expect(getTerminalInstance(id)).toBe(instance))
-    return { instance, onInput }
-  }
-
-  /** Emit `data` as xterm does: an automatic reply, or input of the user. */
-  function emitFromXterm(instance: TerminalInstance, data: string, origin: 'reply' | 'user') {
-    const listeners = (event: unknown) => (event as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as (data?: string) => void)
-    if (origin === 'user')
-      listeners(instance.terminal.onUserInput).forEach(listener => listener())
-    listeners(instance.terminal.onData).forEach(listener => listener(data))
-  }
+  const mount = (
+    id: string,
+    onInput = vi.fn<(id: string, data: Uint8Array) => void>(),
+    instance = makeMockTerminalInstance(),
+  ) => mountSingleTerminal(id, { onInput, instance, tileFocused: false })
 
   /** The handler TerminalView passed to xterm's attachCustomKeyEventHandler. */
   function keyHandler(instance: TerminalInstance): (e: KeyboardEvent) => boolean {
@@ -2532,60 +2555,25 @@ describe('TerminalView mobile key bar modifiers', () => {
     terminalKeyBarStore.clear()
   })
 
-  const emitXtermData = (instance: TerminalInstance, data: string, kind: 'user' | 'reply') => {
-    if (kind === 'user') {
-      for (const [cb] of vi.mocked(instance.terminal.onUserInput).mock.calls)
-        cb()
-    }
-    for (const [cb] of vi.mocked(instance.terminal.onData).mock.calls)
-      cb(data)
-  }
-
-  const decodedInputs = (onInput: ReturnType<typeof vi.fn>, expectedId: string) =>
+  const decodedInputs = (
+    onInput: ReturnType<typeof vi.fn<(id: string, data: Uint8Array) => void>>,
+    expectedId: string,
+  ) =>
     onInput.mock.calls.map(([id, data]) => {
       expect(id).toBe(expectedId)
-      return new TextDecoder().decode(data as Uint8Array)
+      return new TextDecoder().decode(data)
     })
 
-  const mountSingle = async (id: string, onInput = vi.fn()) => {
-    const instance = makeMockTerminalInstance()
-    mockCreateTerminalInstance.mockReturnValue(instance)
-    const rendered = render(() => (
-      <PreferencesProvider>
-        <TerminalView
-          isWorkerStreamOnline={() => true}
-          terminals={[
-            {
-              id,
-              type: TabType.TERMINAL as const,
-              workspaceId: 'ws-1',
-              screen: new Uint8Array(),
-            },
-          ]}
-          activeTerminalId={id}
-          visible
-          tileFocused
-          onInput={onInput}
-          onResize={vi.fn()}
-          onContentReady={vi.fn()}
-        />
-      </PreferencesProvider>
-    ))
-    await waitFor(() => expect(getTerminalInstance(id)).toBe(instance))
-    onTestFinished(() => {
-      terminalKeyBarStore.clear()
-      disposeTerminalInstance(id)
-    })
-    return { instance, onInput, ...rendered }
-  }
+  const mountSingle = (id: string, onInput = vi.fn<(id: string, data: Uint8Array) => void>()) =>
+    mountSingleTerminal(id, { onInput, tileFocused: true, disposeOnFinish: true })
 
   it('transforms single ASCII user input across xterm onData, insertText, and single-char compositionend under Ctrl then clears', async () => {
     const { instance, onInput } = await mountSingle('term-keybar-ctrl')
     const textarea = instance.terminal.textarea!
 
     terminalKeyBarStore.toggle('term-keybar-ctrl', 'ctrl')
-    emitXtermData(instance, 'c', 'user')
-    emitXtermData(instance, 'c', 'user')
+    emitFromXterm(instance, 'c', 'user')
+    emitFromXterm(instance, 'c', 'user')
 
     terminalKeyBarStore.toggle('term-keybar-ctrl', 'ctrl')
     textarea.dispatchEvent(new InputEvent('input', {
@@ -2622,8 +2610,8 @@ describe('TerminalView mobile key bar modifiers', () => {
     const textarea = instance.terminal.textarea!
 
     terminalKeyBarStore.toggle('term-keybar-alt', 'alt')
-    emitXtermData(instance, 'b', 'user')
-    emitXtermData(instance, 'b', 'user')
+    emitFromXterm(instance, 'b', 'user')
+    emitFromXterm(instance, 'b', 'user')
 
     terminalKeyBarStore.toggle('term-keybar-alt', 'alt')
     textarea.dispatchEvent(new CompositionEvent('compositionend', {
@@ -2658,16 +2646,22 @@ describe('TerminalView mobile key bar modifiers', () => {
     expect(decodedInputs(onInput, 'term-keybar-ime-pass')).toEqual(['hello', '안', '안녕'])
   })
 
-  it('bypasses modifiers on automatic xterm query replies without clearing active modifiers', async () => {
+  it('bypasses modifiers on automatic xterm query replies, touch-scroll, and mouse-tracking reports without clearing active modifiers', async () => {
     const { instance, onInput } = await mountSingle('term-keybar-reply')
 
     terminalKeyBarStore.toggle('term-keybar-reply', 'ctrl')
-    emitXtermData(instance, '\x1B[1;1R', 'reply')
-
+    emitFromXterm(instance, '\x1B[1;1R', 'reply')
     expect(terminalKeyBarStore.modifiersFor('term-keybar-reply')).toEqual({ ctrl: true, alt: false })
 
-    emitXtermData(instance, 'c', 'user')
-    expect(decodedInputs(onInput, 'term-keybar-reply')).toEqual(['\x1B[1;1R', '\x03'])
+    // Touch-scroll in alt-screen and SGR mouse reports do not consume the armed modifier.
+    instance.terminal.element!.dispatchEvent(new Event('touchmove', { bubbles: true }))
+    emitFromXterm(instance, '\x1B[B', 'user')
+    await Promise.resolve()
+    emitFromXterm(instance, '\x1B[<64;10;12M', 'user')
+    expect(terminalKeyBarStore.modifiersFor('term-keybar-reply')).toEqual({ ctrl: true, alt: false })
+
+    emitFromXterm(instance, 'c', 'user')
+    expect(decodedInputs(onInput, 'term-keybar-reply')).toEqual(['\x1B[1;1R', '\x1B[B', '\x1B[<64;10;12M', '\x03'])
     expect(terminalKeyBarStore.modifiersFor('term-keybar-reply')).toEqual({ ctrl: false, alt: false })
   })
 
@@ -2690,15 +2684,15 @@ describe('TerminalView mobile key bar modifiers', () => {
     expect(focusedTerminalId()).toBe('term-keybar-dispose')
 
     terminalKeyBarStore.toggle('term-keybar-dispose', 'ctrl')
-    const seqBefore = terminalKeyBarStore.deactivatedTerminal()?.seq ?? 0
+    const deactivated: string[] = []
+    const stop = addTerminalDeactivatedListener(id => deactivated.push(id))
+    onTestFinished(stop)
 
     disposeTerminalInstance('term-keybar-dispose')
 
     expect(document.activeElement).not.toBe(textarea)
     expect(terminalKeyBarStore.modifiersFor('term-keybar-dispose')).toEqual({ ctrl: false, alt: false })
-    const event = terminalKeyBarStore.deactivatedTerminal()
-    expect(event?.terminalId).toBe('term-keybar-dispose')
-    expect(event?.seq).toBeGreaterThan(seqBefore)
+    expect(deactivated).toEqual(['term-keybar-dispose'])
   })
 
   it('blurs and notifies deactivation when hiding or switching terminals, and excludes inactive or inert terminals from focusedTerminalId', async () => {
@@ -2715,6 +2709,10 @@ describe('TerminalView mobile key bar modifiers', () => {
       workspaceId: 'ws-1',
       screen: new Uint8Array(),
     }
+
+    const deactivated: string[] = []
+    const stop = addTerminalDeactivatedListener(id => deactivated.push(id))
+    onTestFinished(stop)
 
     const { container } = render(() => (
       <PreferencesProvider>
@@ -2744,26 +2742,25 @@ describe('TerminalView mobile key bar modifiers', () => {
       expect(getTerminalInstance('term-keybar-B')).toBe(instanceB)
     })
 
+    // Initial mount of inactive term-keybar-B must not fire a spurious deactivation.
+    expect(deactivated).toEqual([])
+
     // Focus terminal A, then hide TerminalView via visible={false}.
     instanceA.terminal.textarea!.focus()
     expect(focusedTerminalId()).toBe('term-keybar-A')
-    const seqBeforeHide = terminalKeyBarStore.deactivatedTerminal()?.seq ?? 0
     setVisible(false)
     expect(document.activeElement).not.toBe(instanceA.terminal.textarea)
     expect(focusedTerminalId()).toBeUndefined()
-    expect(terminalKeyBarStore.deactivatedTerminal()?.terminalId).toBe('term-keybar-A')
-    expect(terminalKeyBarStore.deactivatedTerminal()?.seq).toBeGreaterThan(seqBeforeHide)
+    expect(deactivated).toEqual(['term-keybar-A'])
 
     // Re-show, focus A, then switch activeTerminalId to B.
     setVisible(true)
     instanceA.terminal.textarea!.focus()
     expect(focusedTerminalId()).toBe('term-keybar-A')
-    const seqBeforeSwitch = terminalKeyBarStore.deactivatedTerminal()?.seq ?? 0
     setActiveId('term-keybar-B')
     expect(document.activeElement).not.toBe(instanceA.terminal.textarea)
     expect(focusedTerminalId()).toBeUndefined()
-    expect(terminalKeyBarStore.deactivatedTerminal()?.terminalId).toBe('term-keybar-A')
-    expect(terminalKeyBarStore.deactivatedTerminal()?.seq).toBeGreaterThan(seqBeforeSwitch)
+    expect(deactivated).toEqual(['term-keybar-A', 'term-keybar-A'])
 
     // Even if an inactive wrapper's textarea is focused manually, focusedTerminalId ignores data-active="false".
     instanceA.terminal.textarea!.focus()
@@ -2776,5 +2773,66 @@ describe('TerminalView mobile key bar modifiers', () => {
     expect(focusedTerminalId()).toBeUndefined()
     container.removeAttribute('inert')
     expect(focusedTerminalId()).toBe('term-keybar-B')
+
+    // Hiding TerminalView via visible={false} sets data-active="false" so manual focus is also excluded.
+    setVisible(false)
+    instanceB.terminal.textarea!.focus()
+    expect(focusedTerminalId()).toBeUndefined()
+    expect(deactivated).toEqual(['term-keybar-A', 'term-keybar-A', 'term-keybar-B'])
+  })
+
+  it('does not overwrite an active terminal deactivation when an inactive sibling updates tileFocused in the same batch', async () => {
+    const instanceA = makeMockTerminalInstance()
+    const instanceB = makeMockTerminalInstance()
+    mockCreateTerminalInstance
+      .mockReturnValueOnce(instanceA)
+      .mockReturnValueOnce(instanceB)
+
+    const [activeId, setActiveId] = createSignal<string | null>('term-batch-A')
+    const [tileFocused, setTileFocused] = createSignal(true)
+    const baseTab = { type: TabType.TERMINAL as const, workspaceId: 'ws-1', screen: new Uint8Array() }
+    const deactivated: string[] = []
+    const stop = addTerminalDeactivatedListener(id => deactivated.push(id))
+    onTestFinished(stop)
+
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            { id: 'term-batch-A', ...baseTab },
+            { id: 'term-batch-B', ...baseTab },
+          ]}
+          activeTerminalId={activeId()}
+          visible
+          tileFocused={tileFocused()}
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    onTestFinished(() => {
+      terminalKeyBarStore.clear()
+      disposeTerminalInstance('term-batch-A')
+      disposeTerminalInstance('term-batch-B')
+    })
+
+    await waitFor(() => {
+      expect(getTerminalInstance('term-batch-A')).toBe(instanceA)
+      expect(getTerminalInstance('term-batch-B')).toBe(instanceB)
+    })
+
+    // Toggling tileFocused while B is hidden must not emit a spurious deactivation for B.
+    setTileFocused(false)
+    expect(deactivated).toEqual([])
+
+    // Hide A and toggle tileFocused in one batch while B stays inactive:
+    // only A deactivates.
+    batch(() => {
+      setActiveId(null)
+      setTileFocused(true)
+    })
+    expect(deactivated).toEqual(['term-batch-A'])
   })
 })

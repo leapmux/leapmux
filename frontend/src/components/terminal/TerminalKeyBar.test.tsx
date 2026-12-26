@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { cleanup, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setSoftKeyboardVisible } from '~/lib/softKeyboard'
-import { terminalKeyBarStore } from '~/lib/terminalKeyBar'
+import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR, terminalKeyBarStore } from '~/lib/terminalKeyBar'
 
 interface MockTerminalFixture {
   id: string
@@ -16,12 +19,38 @@ interface MockTerminalFixture {
 
 const mockInstances = new Map<string, { terminal: { element: HTMLElement, textarea: HTMLTextAreaElement, modes: { applicationCursorKeysMode: boolean }, focus: () => void } }>()
 const mockWriteToTerminalInstance = vi.fn<(id: string, data: string) => void>()
+const mockDeactivatedListeners = new Set<(id: string) => void>()
+
+function emitTerminalDeactivated(id: string): void {
+  terminalKeyBarStore.clearForTerminal(id)
+  for (const cb of mockDeactivatedListeners)
+    cb(id)
+}
 
 vi.mock('~/components/terminal/TerminalView', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/components/terminal/TerminalView')>()
   return {
     ...actual,
-    getTerminalInstance: (id: string) => mockInstances.get(id),
+    addTerminalDeactivatedListener: (cb: (id: string) => void) => {
+      mockDeactivatedListeners.add(cb)
+      return () => mockDeactivatedListeners.delete(cb)
+    },
+    isTerminalInteractive: (id: string) => {
+      const wrapper = mockInstances.get(id)?.terminal.element.closest<HTMLElement>(TERMINAL_HOST_SELECTOR)
+      return isInteractiveTerminalWrapper(wrapper)
+    },
+    isTerminalApplicationCursorKeysMode: (id: string) =>
+      Boolean(mockInstances.get(id)?.terminal.modes.applicationCursorKeysMode),
+    focusTerminalInstance: (id: string) => {
+      const inst = mockInstances.get(id)
+      if (inst && document.activeElement !== inst.terminal.textarea)
+        inst.terminal.focus()
+    },
+    blurTerminalInstance: (id: string) => {
+      const textarea = mockInstances.get(id)?.terminal.textarea
+      if (textarea && document.activeElement === textarea)
+        textarea.blur()
+    },
     writeToTerminalInstance: (id: string, data: string) => mockWriteToTerminalInstance(id, data),
   }
 })
@@ -63,6 +92,7 @@ function mountTerminalFixture(
 
 beforeEach(() => {
   mockInstances.clear()
+  mockDeactivatedListeners.clear()
   mockWriteToTerminalInstance.mockReset()
   terminalKeyBarStore.clear()
   setSoftKeyboardVisible(false)
@@ -73,6 +103,7 @@ afterEach(() => {
   terminalKeyBarStore.clear()
   setSoftKeyboardVisible(false)
   mockInstances.clear()
+  mockDeactivatedListeners.clear()
   document.body.innerHTML = ''
 })
 
@@ -105,7 +136,7 @@ describe('TerminalKeyBar', () => {
     const { getByTestId } = render(() => <TerminalKeyBar visible />)
     const bar = getByTestId('terminal-key-bar')
     expect(bar.getAttribute('role')).toBe('toolbar')
-    expect(bar.getAttribute('aria-label')).toBe('Terminal Keys')
+    expect(bar.getAttribute('aria-label')).toBe('Terminal keys')
     expect(bar.hasAttribute('data-terminal-key-bar')).toBe(true)
 
     const strip = getByTestId('terminal-key-bar-scroll')
@@ -273,7 +304,7 @@ describe('TerminalKeyBar', () => {
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
 
     // Deactivation without focusout hides the bar immediately.
-    terminalKeyBarStore.resetForTerminal('term-1')
+    emitTerminalDeactivated('term-1')
     expect(queryByTestId('terminal-key-bar')).toBeNull()
 
     // Re-focusing the same terminal shows the bar again (prior deactivation does not re-hide it).
@@ -316,12 +347,19 @@ describe('TerminalKeyBar', () => {
     expect(terminalKeyBarStore.modifiersFor('term-1').ctrl).toBe(true)
 
     // Deactivating a non-focused background terminal leaves the active bar and its modifiers intact.
-    terminalKeyBarStore.resetForTerminal('term-2')
+    emitTerminalDeactivated('term-2')
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
     expect(terminalKeyBarStore.modifiersFor('term-1').ctrl).toBe(true)
 
-    // If focus already moved to term-2 before focusin reached TerminalKeyBar,
+    // Multiple synchronous deactivations in one flush never overwrite the active terminal's deactivation.
+    emitTerminalDeactivated('term-1')
+    emitTerminalDeactivated('term-2')
+    expect(queryByTestId('terminal-key-bar')).toBeNull()
+
+    // Re-focus term-1, then move focus to term-2 before focusin reaches TerminalKeyBar:
     // deactivating term-1 reconciles activeTerminalId directly to term-2.
+    term1.textarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(queryByTestId('terminal-key-bar')).not.toBeNull()
     const blockFocusIn = (e: Event) => e.stopImmediatePropagation()
     document.addEventListener('focusin', blockFocusIn, true)
     try {
@@ -330,7 +368,7 @@ describe('TerminalKeyBar', () => {
     finally {
       document.removeEventListener('focusin', blockFocusIn, true)
     }
-    terminalKeyBarStore.resetForTerminal('term-1')
+    emitTerminalDeactivated('term-1')
     expect(queryByTestId('terminal-key-bar')).not.toBeNull()
     getByTestId('terminal-key-esc').click()
     expect(mockWriteToTerminalInstance).toHaveBeenCalledWith('term-2', '\x1B')
@@ -400,5 +438,26 @@ describe('TerminalKeyBar', () => {
     expect(document.activeElement).not.toBe(hideBtn)
     expect(terminalKeyBarStore.modifiersFor('term-1').alt).toBe(false)
     expect(queryByTestId('terminal-key-bar')).toBeNull()
+  })
+
+  it('blurs the active terminal on Hide Keyboard even when softKeyboardVisible is false', () => {
+    const term = mountTerminalFixture('term-1')
+    setSoftKeyboardVisible(false)
+    term.textarea.focus()
+
+    const { getByTestId, queryByTestId } = render(() => <TerminalKeyBar visible />)
+    getByTestId('terminal-key-bar-hide').click()
+
+    expect(document.activeElement).not.toBe(term.textarea)
+    expect(queryByTestId('terminal-key-bar')).toBeNull()
+  })
+
+  it('preserves high-contrast active styling on armed modifier buttons and horizontal safe-area insets in CSS', () => {
+    const cssSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'TerminalKeyBar.css.ts'),
+      'utf8',
+    )
+    expect(cssSource).toMatch(/export const bar = style\(\{[\s\S]*?env\(safe-area-inset-left, 0px\)[\s\S]*?env\(safe-area-inset-right, 0px\)/)
+    expect(cssSource).toMatch(/export const keyButtonActive = style\(\{[\s\S]*?'&:active':\s*\{[\s\S]*?backgroundColor:\s*'var\(--primary-hover\)'[\s\S]*?color:\s*'var\(--primary-foreground\)'/)
   })
 })

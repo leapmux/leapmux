@@ -3,6 +3,7 @@ import type { DetachedTerminal } from '~/stores/tabView'
 import { cleanup, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isInteractiveTerminalWrapper, TERMINAL_HOST_SELECTOR } from '~/lib/terminalKeyBar'
 import { quakeKeyId } from '~/stores/quakeTerminal.store'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { QuakeTerminalPanel } from './QuakeTerminalPanel'
@@ -10,6 +11,12 @@ import { QuakeTerminalPanel } from './QuakeTerminalPanel'
 // The terminal itself is out of scope here: its own suite covers the xterm
 // lifecycle, and mounting one would pull the WebGL pool into a DOM test.
 vi.mock('~/components/terminal/TerminalView', () => ({
+  focusedTerminalId: () => {
+    const el = document.activeElement?.closest<HTMLElement>(TERMINAL_HOST_SELECTOR)
+    if (!isInteractiveTerminalWrapper(el))
+      return undefined
+    return el.dataset.terminalId || undefined
+  },
   TerminalView: (props: { activeTerminalId: string | null, visible: boolean, tileFocused: boolean }) => (
     <div
       data-testid="terminal-view"
@@ -211,9 +218,8 @@ describe('QuakeTerminalPanel', () => {
     expect(queryByTestId('quake-panel')!.getAttribute('data-quake-open')).toBe('true')
   })
 
-  // The hook `AppShell` reads to decide whether closing the panel should pull
-  // the caret back to the composer.
-  it('marks the panel so a focus restore can ask whether focus is inside it', () => {
+  // DOM marker identifying the Quake panel container.
+  it('marks the panel container with data-quake-panel', () => {
     const { getByTestId } = mount({ entry: OPEN })
     expect(getByTestId('quake-panel').hasAttribute('data-quake-panel')).toBe(true)
   })
@@ -361,6 +367,48 @@ describe('QuakeTerminalPanel', () => {
     }
     finally {
       keyBar.remove()
+    }
+  })
+
+  it('clears focusRequested when tapping Hide Keyboard or a key-bar button for another focused terminal', () => {
+    const { getByTestId } = mount({ entry: OPEN })
+    const terminal = getByTestId('terminal-view')
+    expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+
+    const keyBar = document.createElement('div')
+    keyBar.setAttribute('data-terminal-key-bar', '')
+    const actionBtn = document.createElement('button')
+    const hideBtn = document.createElement('button')
+    hideBtn.setAttribute('data-terminal-key-bar-hide', '')
+    keyBar.append(actionBtn, hideBtn)
+    document.body.appendChild(keyBar)
+
+    const otherWrapper = document.createElement('div')
+    otherWrapper.dataset.terminalId = 'other-term'
+    otherWrapper.dataset.active = 'true'
+    const otherTextarea = document.createElement('textarea')
+    otherWrapper.appendChild(otherTextarea)
+    document.body.appendChild(otherWrapper)
+
+    try {
+      // Tapping Hide Keyboard clears focusRequested so a deferred focus cannot reopen the keyboard.
+      hideBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+
+      // Re-request focus inside Quake, then focus another terminal and tap a key-bar button.
+      terminal.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+
+      otherTextarea.focus()
+      // Restore focusRequested to simulate Quake startup while another terminal holds focus.
+      terminal.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(terminal).toHaveAttribute('data-focus-requested', 'true')
+      actionBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      expect(terminal).toHaveAttribute('data-focus-requested', 'false')
+    }
+    finally {
+      keyBar.remove()
+      otherWrapper.remove()
     }
   })
 })

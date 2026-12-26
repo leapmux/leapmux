@@ -3,17 +3,32 @@ import type { TerminalKeySpec } from '~/lib/terminalKeyBar'
 import { KeyboardOff } from 'lucide-solid'
 import { createEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
-import { focusedTerminalId, getTerminalInstance, writeToTerminalInstance } from '~/components/terminal/TerminalView'
+import {
+  addTerminalDeactivatedListener,
+  blurTerminalInstance,
+  focusedTerminalId,
+  focusTerminalInstance,
+  isTerminalApplicationCursorKeysMode,
+  isTerminalInteractive,
+  writeToTerminalInstance,
+} from '~/components/terminal/TerminalView'
 import { dismissSoftKeyboard } from '~/lib/softKeyboard'
-import { encodeTerminalKeyBarKey, TERMINAL_KEY_BAR_KEYS, terminalKeyBarStore } from '~/lib/terminalKeyBar'
+import {
+  TERMINAL_KEY_BAR_KEYS,
+  TERMINAL_KEY_BAR_SELECTOR,
+  terminalKeyBarStore,
+} from '~/lib/terminalKeyBar'
 import * as styles from './TerminalKeyBar.css'
 
 export interface TerminalKeyBarProps {
   visible: boolean
 }
 
-function isFocusedInsideKeyBar(): boolean {
-  return document.activeElement?.closest('[data-terminal-key-bar]') != null
+function focusedElementInsideKeyBar(): HTMLElement | null {
+  const active = document.activeElement
+  if (active instanceof HTMLElement && active.closest(TERMINAL_KEY_BAR_SELECTOR) !== null)
+    return active
+  return null
 }
 
 /**
@@ -29,7 +44,6 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
 
   createEffect(() => {
     if (!props.visible) {
-      terminalKeyBarStore.clear()
       setActiveTerminalId(null)
       return
     }
@@ -39,7 +53,7 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
       const id = focusedTerminalId()
       if (id !== undefined)
         setActiveTerminalId(id)
-      else if (!isFocusedInsideKeyBar())
+      else if (focusedElementInsideKeyBar() === null)
         setActiveTerminalId(null)
     }
 
@@ -55,29 +69,25 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
         reconcileFocus()
       })
     }
+    const stopDeactivated = addTerminalDeactivatedListener((terminalId) => {
+      if (activeTerminalId() === terminalId) {
+        const next = focusedTerminalId()
+        setActiveTerminalId(next !== undefined && next !== terminalId
+          ? next
+          : null)
+      }
+    })
 
     document.addEventListener('focusin', onFocusIn)
     document.addEventListener('focusout', onFocusOut)
     onCleanup(() => {
       live = false
+      stopDeactivated()
       document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('focusout', onFocusOut)
       terminalKeyBarStore.clear()
     })
   })
-
-  createEffect(on(
-    terminalKeyBarStore.deactivatedTerminal,
-    (event) => {
-      if (event !== null && props.visible && activeTerminalId() === event.terminalId) {
-        const next = focusedTerminalId()
-        setActiveTerminalId(next !== undefined && next !== event.terminalId
-          ? next
-          : null)
-      }
-    },
-    { defer: true },
-  ))
 
   createEffect(on(activeTerminalId, () => {
     terminalKeyBarStore.clear()
@@ -98,10 +108,7 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
     if (targetId === null)
       return
 
-    const inst = getTerminalInstance(targetId)
-    const wrapper = inst?.terminal.element?.closest<HTMLElement>('[data-terminal-id]')
-    if (!wrapper || !wrapper.isConnected || wrapper.dataset.active === 'false' || wrapper.closest('[inert]') !== null) {
-      terminalKeyBarStore.clear()
+    if (!isTerminalInteractive(targetId)) {
       setActiveTerminalId(null)
       return
     }
@@ -110,22 +117,21 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
       terminalKeyBarStore.toggle(targetId, spec.id)
     }
     else {
-      const activeModifiers = terminalKeyBarStore.modifiersFor(targetId)
-      const applicationCursorKeysMode = Boolean(inst?.terminal.modes?.applicationCursorKeysMode)
-      const encoded = encodeTerminalKeyBarKey(spec.id, activeModifiers, { applicationCursorKeysMode })
-      terminalKeyBarStore.clear()
+      const applicationCursorKeysMode = isTerminalApplicationCursorKeysMode(targetId)
+      const encoded = terminalKeyBarStore.consumeKey(targetId, spec.id, { applicationCursorKeysMode })
       writeToTerminalInstance(targetId, encoded)
     }
 
-    if (inst?.terminal.textarea && document.activeElement !== inst.terminal.textarea)
-      inst.terminal.focus()
+    focusTerminalInstance(targetId)
   }
 
   const handleHideKeyboard = () => {
+    const targetId = activeTerminalId()
     terminalKeyBarStore.clear()
-    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[data-terminal-key-bar]') !== null)
-      document.activeElement.blur()
+    focusedElementInsideKeyBar()?.blur()
     dismissSoftKeyboard()
+    if (targetId !== null)
+      blurTerminalInstance(targetId)
     setActiveTerminalId(null)
   }
 
@@ -134,7 +140,7 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
       <div
         class={styles.bar}
         role="toolbar"
-        aria-label="Terminal Keys"
+        aria-label="Terminal keys"
         data-testid="terminal-key-bar"
         data-terminal-key-bar=""
         onPointerDown={preventFocusShift}
@@ -172,6 +178,7 @@ export const TerminalKeyBar: Component<TerminalKeyBarProps> = (props) => {
             title="Hide Keyboard"
             aria-label="Hide Keyboard"
             data-testid="terminal-key-bar-hide"
+            data-terminal-key-bar-hide=""
             onClick={handleHideKeyboard}
           />
         </div>
