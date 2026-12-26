@@ -708,4 +708,57 @@ describe('MarkdownFileView floating table of contents', () => {
       globalThis.ResizeObserver = originalResizeObserver
     }
   })
+
+  it('forwards custom topClearancePx to the synced split TextFileView scroll clearance', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const docText = ['# Top', '', 'Intro.', '', '## Target', '', 'Body.'].join('\n')
+    const content = new TextEncoder().encode(docText)
+    try {
+      const view = render(() => (
+        <MarkdownFileView
+          content={content}
+          filePath="GUIDE.md"
+          totalSize={content.length}
+          mode="split"
+          topClearancePx={104}
+        />
+      ))
+      await settleWorkerReplies()
+
+      const splitScrollPane = view.container.querySelector<HTMLElement>(`.${splitPane}.${splitPaneMarkdown}`)!
+      const contentWrapper = splitScrollPane.firstElementChild as HTMLElement
+      Object.defineProperty(splitScrollPane, 'clientWidth', { value: 900, configurable: true })
+      Object.defineProperty(splitScrollPane, 'clientHeight', { value: 600, configurable: true })
+      Object.defineProperty(splitScrollPane, 'scrollHeight', { value: 1200, configurable: true })
+      splitScrollPane.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600)
+      Object.defineProperty(contentWrapper, 'offsetHeight', { value: 1200, configurable: true })
+      contentWrapper.getBoundingClientRect = () => new DOMRect(0, 0, 900, 1200)
+      await triggerResizeObserverFor(contentWrapper)
+      await triggerResizeObserverFor(splitScrollPane)
+
+      const sourcePane = view.container.querySelector<HTMLElement>(`.${splitPaneSource}`)!
+      Object.defineProperty(sourcePane, 'clientHeight', { value: 600, configurable: true })
+      Object.defineProperty(sourcePane, 'scrollHeight', { value: 1400, configurable: true })
+      sourcePane.style.overflowY = 'auto'
+      sourcePane.getBoundingClientRect = () => new DOMRect(0, 0, 450, 600)
+      const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+        overflowY: el === sourcePane || el === splitScrollPane ? 'auto' : 'visible',
+      }) as CSSStyleDeclaration)
+
+      const line5 = queryComposed(sourcePane, '[data-line-num="5"]') as HTMLElement | null
+      expect(line5).not.toBeNull()
+      line5!.getBoundingClientRect = () => new DOMRect(0, 504, 400, 20)
+
+      fireEvent.click(view.getAllByTestId('markdown-toc-item')[1]!)
+      await waitFor(() => {
+        expect(sourcePane.scrollTop).toBe(400)
+      })
+      styleSpy.mockRestore()
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
 })

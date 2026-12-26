@@ -3,6 +3,7 @@ import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
+import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
 import { setMarkdownTocExpandedPreference } from '~/components/chat/markdownToc/tocPreference'
 import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { KEY_MARKDOWN_TOC_EXPANDED, localStorageGet } from '~/lib/browserStorage'
@@ -570,5 +571,79 @@ describe('MarkdownToc', () => {
     expect(focusHarness.getAllByTestId('markdown-toc-item')[0]).toBe(firstBtn)
     expect(document.activeElement).toBe(firstBtn)
     focusHarness.cleanup()
+  })
+
+  it('skips observers on under-threshold rows, skips scroll-spy while minimized, and ignores self-mutations on toggle', async () => {
+    const observeSpy = vi.fn()
+    globalThis.ResizeObserver = class {
+      observe = observeSpy
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    } as unknown as typeof ResizeObserver
+
+    // 1. A 1-heading host attaches zero ResizeObservers and zero scroll listeners.
+    const singleHeading = setupHarness({
+      mode: 'embedded',
+      headings: [{ level: 1, anchor: 'only', text: 'Only' }],
+      contentHeight: 1200,
+    })
+    expect(observeSpy).not.toHaveBeenCalled()
+    singleHeading.cleanup()
+
+    // 2. Minimized visible embedded ToC skips heading rect scans on scroll, then computes active heading on expand.
+    const minimized = setupHarness({
+      mode: 'embedded',
+      viewportWidth: 900,
+      viewportHeight: 600,
+      contentHeight: 1200,
+    })
+    const headingRectSpy = vi.spyOn(minimized.headingEls[1]!, 'getBoundingClientRect')
+    minimized.scrollEl.dispatchEvent(new Event('scroll'))
+    expect(headingRectSpy).not.toHaveBeenCalled()
+    stubBox(minimized.headingEls[0]!, { width: 400, height: 28, top: -250 })
+    stubBox(minimized.headingEls[1]!, { width: 400, height: 28, top: 10 })
+    stubBox(minimized.headingEls[2]!, { width: 400, height: 28, top: 310 })
+    fireEvent.click(minimized.getByTestId('markdown-toc-restore'))
+    expect(minimized.getAllByTestId('markdown-toc-item')[1]?.getAttribute('aria-current')).toBe('location')
+    minimized.cleanup()
+
+    // 3. Toggling expand/minimize inside MarkdownTocHost does not trigger a self-mutation heading rescan.
+    installControllableResizeObserver()
+    const scrollBox = document.createElement('div')
+    scrollBox.style.overflowY = 'auto'
+    stubBox(scrollBox, { width: 900, height: 600, top: 0, scrollHeight: 1400 })
+    document.body.appendChild(scrollBox)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(el => ({
+      overflowY: el === scrollBox ? 'auto' : 'visible',
+    }) as CSSStyleDeclaration)
+
+    const hostMounted = render(() => (
+      <MarkdownTocHost>
+        <div data-markdown-document="">
+          <h1 data-md-anchor="one">One</h1>
+          <h2 data-md-anchor="two">Two</h2>
+        </div>
+      </MarkdownTocHost>
+    ), { container: scrollBox })
+
+    try {
+      const hostEl = hostMounted.container.firstElementChild as HTMLElement
+      stubBox(hostEl, { width: 900, height: 1200, top: 0 })
+      await triggerResizeObserverFor(hostEl)
+      expect(hostMounted.getByTestId('markdown-toc').getAttribute('data-toc-state')).toBe('minimized')
+
+      const querySpy = vi.spyOn(hostEl, 'querySelectorAll')
+      fireEvent.click(hostMounted.getByTestId('markdown-toc-restore'))
+      await Promise.resolve()
+      await Promise.resolve()
+      fireEvent.click(hostMounted.getByTestId('markdown-toc-minimize'))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(querySpy).not.toHaveBeenCalled()
+    }
+    finally {
+      hostMounted.unmount()
+      scrollBox.remove()
+    }
   })
 })

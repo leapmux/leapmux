@@ -8,6 +8,7 @@ import {
   findScrollContainerForToc,
   isHeadingVisibleForScrollSpy,
   jumpToMarkdownHeading,
+  measureVisibleHeadingRect,
   normalizeHeadingDepths,
   shouldShowMarkdownToc,
   TOC_CHROME_HEIGHT_PX,
@@ -235,6 +236,19 @@ describe('findScrollContainerForToc', () => {
     overflowByEl.set(innerHorizWrapper, 'auto')
     overflowByEl.set(outerScroller, 'auto')
     expect(findScrollContainerForToc(nestedContent)).toBe(outerScroller)
+
+    // Crosses ShadowRoot boundaries to reach an outer vertical scroller.
+    const shadowOuter = document.createElement('div')
+    const shadowHost = document.createElement('div')
+    const shadowRoot = shadowHost.attachShadow({ mode: 'open' })
+    const shadowContent = document.createElement('div')
+    shadowRoot.appendChild(shadowContent)
+    shadowOuter.appendChild(shadowHost)
+    document.body.appendChild(shadowOuter)
+    Object.defineProperty(shadowOuter, 'scrollHeight', { value: 900, configurable: true })
+    Object.defineProperty(shadowOuter, 'clientHeight', { value: 300, configurable: true })
+    overflowByEl.set(shadowOuter, 'auto')
+    expect(findScrollContainerForToc(shadowContent)).toBe(shadowOuter)
   })
 })
 
@@ -325,5 +339,23 @@ describe('jumpToMarkdownHeading', () => {
     const headings = collectMarkdownHeadings(doc)
     expect(headings).toHaveLength(1)
     expect(headings[0]?.text).toBe('Diagram')
+  })
+
+  it('disambiguates repeated identical anchors sequentially and returns null rect inside closed details', () => {
+    const host = document.createElement('div')
+    host.innerHTML = Array.from({ length: 4 }, (_, i) => (
+      `<div ${MARKDOWN_DOCUMENT_ATTRIBUTE}=""><h2 ${MARKDOWN_ANCHOR_ATTRIBUTE}="dup">Section ${i + 1}</h2></div>`
+    )).join('')
+    const headings = collectMarkdownHeadings(host)
+    expect(headings.map(h => h.id)).toEqual(['dup', 'dup#2', 'dup#3', 'dup#4'])
+
+    const details = document.createElement('details')
+    const hidden = document.createElement('h2')
+    hidden.getBoundingClientRect = () => new DOMRect(0, 50, 200, 24)
+    hidden.getClientRects = () => [new DOMRect(0, 50, 200, 24)] as unknown as DOMRectList
+    details.appendChild(hidden)
+    expect(measureVisibleHeadingRect(hidden)).toBeNull()
+    details.open = true
+    expect(measureVisibleHeadingRect(hidden)?.top).toBe(50)
   })
 })

@@ -377,6 +377,35 @@ describe('FileViewer navigation — Markdown Preview & rich blocks', () => {
       globalThis.ResizeObserver = originalResizeObserver
     }
   })
+
+  it('does not attach a floatingTopBar ResizeObserver for non-Markdown file viewers', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observed: Element[] = []
+    globalThis.ResizeObserver = class {
+      observe = (el: Element) => {
+        observed.push(el)
+      }
+
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    } as unknown as typeof ResizeObserver
+    readFileImpl.mockResolvedValueOnce(textResp('export const answer = 42\n'))
+    try {
+      const view = render(() => (
+        <FileViewer
+          workerId="w1"
+          filePath="/repo/plain.ts"
+        />
+      ))
+      await settleWorkerReplies()
+      const topBar = view.getByTestId('file-viewer-top-bar')
+      expect(observed).not.toContain(topBar)
+      view.unmount()
+    }
+    finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
 })
 
 describe('FileViewer navigation — bounds & truncation', () => {
