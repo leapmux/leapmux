@@ -1,28 +1,5 @@
 import { globalStyle, style, styleVariants } from '@vanilla-extract/css'
 
-/**
- * The colour of each series, in order.
- *
- * LeapMux's own palette rather than the one the configuration carries. A colour the
- * model picked was chosen for a white canvas, and the transcript renders in both
- * themes -- a pale yellow that reads on paper disappears against the dark background.
- * The row must stay readable in both, so the spec's own `backgroundColor` and
- * `borderColor` are deliberately unread.
- *
- * Eight entries, which is more series than a readable chart carries. A ninth series
- * wraps to the first, and the legend is what tells the two apart.
- */
-export const SERIES_COLORS = [
-  'var(--primary)',
-  'var(--warning)',
-  'var(--success)',
-  'var(--danger)',
-  'oklch(from var(--primary) l c calc(h + 140))',
-  'oklch(from var(--warning) l c calc(h + 140))',
-  'oklch(from var(--success) l c calc(h + 140))',
-  'oklch(from var(--danger) l c calc(h + 140))',
-] as const
-
 export const chartBody = style({
   display: 'flex',
   flexDirection: 'column',
@@ -40,44 +17,14 @@ export const chartDescription = style({
 })
 
 /**
- * The drawing itself.
- *
- * The SVG carries a `viewBox` and no intrinsic size, so its height follows its width
- * at a fixed ratio. The transcript MEASURES every row and caches that height, and a
- * chart that sized itself from its own content after mount would commit a height the
- * offset map then has to correct.
+ * Deterministic 16:9 stage capped at 320px so virtualized chat premeasurement
+ * and live renders compute the exact same height before and after the lazy
+ * charting chunk resolves.
  */
-export const chartCanvas = style({
+export const chartStage = style({
   width: '100%',
-  height: 'auto',
+  aspectRatio: '16 / 9',
   maxHeight: '320px',
-  overflow: 'visible',
-})
-
-export const linkedChart = style({
-  cursor: 'pointer',
-})
-
-export const selectedChartCategory = style({
-  fill: 'var(--primary)',
-  fillOpacity: 0.15,
-})
-
-export const chartAxisLine = style({
-  stroke: 'var(--border)',
-  strokeWidth: 1,
-})
-
-export const chartAxisLabel = style({
-  fill: 'var(--muted-foreground)',
-  fontSize: '9px',
-})
-
-export const chartSeriesLine = style({
-  fill: 'none',
-  strokeWidth: 2,
-  strokeLinejoin: 'round',
-  strokeLinecap: 'round',
 })
 
 export const chartLegend = style({

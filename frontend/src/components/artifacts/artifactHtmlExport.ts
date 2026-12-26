@@ -8,14 +8,12 @@ import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData, chartSeriesName, seriesValues } from '~/components/chat/model/chartResult'
 import {
-  chartAngularAxesNotice,
   chartPointRows,
   chartTruncationNotice,
   chartValueBlock,
   chartValueColumns,
-  CIRCULAR_CHART_SHAPES,
-  renderChartSvgMarkup,
-} from '~/components/chat/results/chartSvgGeometry'
+  SLICE_CHART_SHAPES,
+} from '~/components/chat/results/chartTableData'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { ArtifactChartSnapshotSchema, ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { uint8ArrayToBase64 } from '~/lib/base64'
@@ -27,6 +25,7 @@ import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
 import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import { syntaxStylesUsedBy } from '~/lib/syntaxStyleClass'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
+import { chartSeriesColor, chartSeriesVarsFromDiagramVars } from '~/styles/chartPalette'
 import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '~/styles/diagramPaletteCore'
 import { defaultTheme } from '~/styles/themes/default'
 import { artifactSourceText, fencedArtifactMarkdown } from './ArtifactDocument'
@@ -35,21 +34,6 @@ import { sortTableRows } from './ArtifactTable'
 import { parseDelimitedTable } from './parseDelimitedTable'
 
 const EXPORT_CSP = 'default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src \'none\'; script-src \'none\';'
-
-const CHART_SERIES_VARS = [
-  'var(--chart-series-1)',
-  'var(--chart-series-2)',
-  'var(--chart-series-3)',
-  'var(--chart-series-4)',
-  'var(--chart-series-5)',
-  'var(--chart-series-6)',
-  'var(--chart-series-7)',
-  'var(--chart-series-8)',
-] as const
-
-function chartSeriesColor(index: number): string {
-  return CHART_SERIES_VARS[index % CHART_SERIES_VARS.length] ?? 'var(--primary)'
-}
 
 /** Guard against breaking out of `<style>` via a literal `</style` sequence. */
 function safeStyleBody(css: string): string {
@@ -72,15 +56,7 @@ function buildVariantVars(variantIndex: 0 | 1): string {
     ['--pele-surface-alt', palette['--muted']!],
     ...Object.entries(DIAGRAM_POLARITY_VARS),
     ...Object.entries(diagramVars),
-    // Concrete sRGB chart series colors (derived from the theme's palette & ANSI series).
-    ['--chart-series-1', diagramVars['--pele-accent']!],
-    ['--chart-series-2', diagramVars['--pele-series-3']!],
-    ['--chart-series-3', diagramVars['--pele-series-2']!],
-    ['--chart-series-4', diagramVars['--pele-critical']!],
-    ['--chart-series-5', diagramVars['--pele-series-5']!],
-    ['--chart-series-6', diagramVars['--pele-series-6']!],
-    ['--chart-series-7', diagramVars['--pele-series-7']!],
-    ['--chart-series-8', diagramVars['--pele-series-8']!],
+    ...Object.entries(chartSeriesVarsFromDiagramVars(diagramVars)),
   ]
   return entries.map(([key, value]) => `  ${key}: ${value};`).join('\n')
 }
@@ -281,11 +257,20 @@ table caption {
   border: 1px solid var(--border);
   overflow-x: auto;
 }
-.export-diagram svg, .export-chart-svg {
+.export-diagram svg {
   display: block;
   max-width: 100%;
   height: auto;
   margin: 0 auto;
+}
+.export-chart-svg {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: auto;
+  margin: 0 auto;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 .export-figure img, .export-section img {
   display: block;
@@ -299,9 +284,6 @@ table caption {
   font-size: 0.85rem;
   color: var(--muted-foreground);
 }
-.export-chart-axis { stroke: var(--border); stroke-width: 1; }
-.export-chart-label { fill: var(--muted-foreground); font-size: 9px; }
-.export-chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .export-chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -332,17 +314,6 @@ table caption {
   color: var(--muted-foreground);
   margin: 0 0 0.5rem;
   letter-spacing: ${DESIGN_TOKENS.typography.tracking.sectionHeader};
-}
-details {
-  border: 1px solid var(--border);
-  border-radius: ${DESIGN_TOKENS.radii.medium};
-  padding: 0.5rem 0.85rem;
-  background: var(--faint);
-}
-details summary {
-  cursor: pointer;
-  font-weight: 500;
-  color: var(--muted-foreground);
 }
 [class^="hl-"], [class*=" hl-"] {
   color: var(--hls-light);
@@ -490,12 +461,12 @@ function renderChartDataTablesHtml(source: ChartResult): string {
 }
 
 function renderChartLegendHtml(source: ChartResult): string {
-  if (CIRCULAR_CHART_SHAPES.has(source.shape)) {
+  if (SLICE_CHART_SHAPES.has(source.shape)) {
     const first = source.series[0]
     const values = first
       ? seriesValues(first)
       : []
-    if (values.length === 0 || source.labels.length === 0)
+    if (values.length === 0)
       return ''
     const items = values.flatMap((value, index) => value > 0
       ? [`<span class="export-chart-legend-entry"><span class="export-chart-swatch" style="background-color:${chartSeriesColor(index)}"></span>${escapeHtml(source.labels[index] ?? `#${index + 1}`)}</span>`]
@@ -514,7 +485,7 @@ function renderChartLegendHtml(source: ChartResult): string {
     : ''
 }
 
-function renderChartHtml(source: ChartResult, sectionTitle?: string): string {
+function renderChartHtml(source: ChartResult, sectionTitle?: string, svg?: string): string {
   const parts: string[] = []
   if (source.title && source.title !== sectionTitle)
     parts.push(`<h4>${escapeHtml(source.title)}</h4>`)
@@ -530,23 +501,14 @@ function renderChartHtml(source: ChartResult, sectionTitle?: string): string {
     parts.push('<p>The chart carries no data.</p>')
     return parts.join('')
   }
-  const svg = renderChartSvgMarkup(source, chartSeriesColor)
-  if (svg) {
+  if (svg)
     parts.push(`<div class="export-diagram">${svg}</div>`)
-    const legend = renderChartLegendHtml(source)
-    if (legend)
-      parts.push(legend)
-    const tables = renderChartDataTablesHtml(source)
-    if (tables)
-      parts.push(`<details><summary>Chart data</summary>${tables}</details>`)
-  }
-  else {
-    parts.push(`<p class="export-notice">${escapeHtml(chartAngularAxesNotice(source.shape))}</p>`)
-    parts.push(renderChartDataTablesHtml(source))
-    const legend = renderChartLegendHtml(source)
-    if (legend)
-      parts.push(legend)
-  }
+  const legend = renderChartLegendHtml(source)
+  if (legend)
+    parts.push(legend)
+  const tables = renderChartDataTablesHtml(source)
+  if (tables)
+    parts.push(`<details><summary>Chart data</summary>${tables}</details>`)
   return parts.join('')
 }
 
@@ -592,7 +554,14 @@ export async function buildPortableArtifactHtml(opts: {
     }
     case ArtifactKind.CHART: {
       const chart = readArtifactChart(fromJsonString(ArtifactChartSnapshotSchema, artifactSourceText(body.bytes)))
-      contentHtml = `<section class="export-section">${renderChartHtml(chart, revision.title)}</section>`
+      let svg: string | undefined
+      if (!chart.error && chartHasData(chart)) {
+        signal?.throwIfAborted()
+        const { renderChartResultSvg } = await import('~/components/charts/renderChartResultSvg')
+        signal?.throwIfAborted()
+        svg = renderChartResultSvg(chart, { idPrefix: 'export-chart-' })
+      }
+      contentHtml = `<section class="export-section">${renderChartHtml(chart, revision.title, svg)}</section>`
       break
     }
     case ArtifactKind.CSV:

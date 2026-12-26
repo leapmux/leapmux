@@ -358,6 +358,7 @@ export function ArtifactInline(props: {
                   body={loaded}
                   document={document()}
                   visible={visible()}
+                  premeasureMode={props.measure}
                   readiness={props.readiness}
                   inline
                 />
@@ -369,6 +370,7 @@ export function ArtifactInline(props: {
                   body={loaded}
                   document={document()}
                   visible={visible()}
+                  premeasureMode={props.measure}
                   readiness={props.readiness}
                   inline
                 />

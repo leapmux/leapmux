@@ -185,6 +185,21 @@ export default defineConfig({
       '@noble/hashes/utils.js',
       '@noble/post-quantum/ml-kem.js',
       '@noble/post-quantum/slh-dsa.js',
+      // Charts — loaded behind a lazy dynamic import boundary; pre-bundle all
+      // subpaths so Vite does not re-optimize mid-session and trigger a reload.
+      '@tanstack/charts',
+      '@tanstack/charts/adapter/renderer',
+      '@tanstack/charts/crosshair',
+      '@tanstack/charts/motion',
+      '@tanstack/charts/polar',
+      '@tanstack/charts/scales/band',
+      '@tanstack/charts/scales/linear',
+      '@tanstack/charts/scales/point',
+      '@tanstack/charts/svg',
+      '@tanstack/charts/svg/renderer',
+      '@tanstack/charts/tooltip',
+      '@tanstack/charts/tooltip/portal',
+      'd3-shape',
       // Persistence (IndexedDB). Reached through lazily-imported render-cache
       // paths, so the initial dep scan can miss it and re-optimize
       // mid-session, which costs a full page reload. Its `exports` map also

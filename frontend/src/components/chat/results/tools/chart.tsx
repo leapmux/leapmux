@@ -15,7 +15,14 @@ export const chartRenderer: ToolKindRenderer<'chart'> = {
   result(call, view) {
     return (
       <ArtifactOccurrence context={view.context?.artifact} locator="chart:v1:0" measure={view.context?.premeasureMode}>
-        <ChartResultBody source={call.result} />
+        <ChartResultBody
+          source={call.result}
+          premeasureMode={view.context?.premeasureMode}
+          visible={view.context?.artifact ? view.context.artifact.visible() : true}
+          animationKey={view.context?.artifact
+            ? `${view.context.artifact.workerId}:${view.context.artifact.messageId}:${call.id}`
+            : undefined}
+        />
       </ArtifactOccurrence>
     )
   },

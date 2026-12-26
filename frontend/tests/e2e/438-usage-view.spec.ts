@@ -3,6 +3,7 @@ import { AgentInputKind, AgentProvider } from '../../src/generated/proto/leapmux
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { readNativeInputQueue } from './helpers/nativeInputQueueIdle'
+import { gitRepositoryWorkingDir } from './helpers/providerWorkingDir'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { uniqueMarker } from './helpers/shellArguments'
 import {
@@ -67,6 +68,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     const { agentId } = await openProviderAgent(leapmuxServer, workspaceId, {
       provider: AgentProvider.CODEX,
       prefix: 'usage-view',
+      workingDir: gitRepositoryWorkingDir,
     })
     await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
 
@@ -166,6 +168,34 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await cacheReadChip.click()
     await expect(cacheReadChip).toHaveAttribute('aria-pressed', 'true')
     await expect(yMaxEl).toHaveText(yMaxBefore)
+
+    // Keyboard focus on the stacked chart renders the Warm Precision frosted tooltip popover.
+    const chartSvg = usageView.getByTestId('usage-chart-svg')
+    await chartSvg.focus()
+    await page.keyboard.press('ArrowRight')
+    const chartTooltip = visibleOnly(page.getByTestId('usage-chart-tooltip')).first()
+    await expect(chartTooltip).toBeVisible()
+    await expect(chartTooltip).toContainText('Cache read')
+    await page.keyboard.press('Escape')
+
+    // Switch metric to Est. cost -> renders cost bars and hides token legend chips, then restore Tokens.
+    const metricGroup = usageView.getByRole('radiogroup', { name: 'Primary metric' })
+    await metricGroup.getByRole('radio', { name: 'Est. cost' }).click()
+    await expect(usageView.locator('[data-series="cacheRead"]')).toHaveCount(0)
+    await expect(chartSvg.locator('g.ts-chart__bar-y path[data-ts-key*="cost"]').first()).toBeVisible()
+    await metricGroup.getByRole('radio', { name: 'Tokens' }).click()
+    await expect(cacheReadChip).toBeVisible()
+
+    // UsageHeatmap renders 56 focusable button cells with keyboard summary readout and frosted <Tooltip>.
+    const heatmap = usageView.getByTestId('usage-heatmap')
+    const heatmapButtons = heatmap.locator('button[data-heatmap-date]')
+    await expect(heatmapButtons).toHaveCount(56)
+    const activeCell = heatmap.locator('button[data-heatmap-state="active"]').first()
+    await expect(activeCell).toBeVisible()
+    await activeCell.focus()
+    await expect(heatmap.getByTestId('usage-heatmap-hover')).toBeVisible()
+    await expect(heatmap.getByTestId('usage-heatmap-hover')).toContainText('tokens')
+    await expect(visibleOnly(page.getByRole('tooltip')).first()).toBeVisible()
 
     // Toggle All Activity <-> LeapMux Only.
     const scopeToggle = usageView.getByTestId('usage-scope-toggle')

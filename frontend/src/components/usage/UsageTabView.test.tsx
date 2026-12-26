@@ -611,25 +611,23 @@ describe('UsageTabView', () => {
       expect(screen.getByTestId('usage-chart-y-max')).toBeTruthy()
     })
 
-    const yMaxEl = screen.getByTestId('usage-chart-y-max')
-    const initialYMax = yMaxEl.textContent
-    expect(initialYMax).toBe('60.0M')
+    const svgBefore = screen.getByTestId('usage-chart-svg')
+    expect(screen.getByTestId('usage-chart-y-max').textContent).toBe('60.0M')
 
-    const cacheReadRectBefore = container.querySelector('rect[data-series-rect="cacheRead"]')
-    expect(Number(cacheReadRectBefore?.getAttribute('data-height'))).toBeGreaterThan(0)
+    const survivingBarBefore = container.querySelector('g.ts-chart__bar-y path[data-ts-key*="uncachedInput"]')
+    expect(survivingBarBefore).toBeTruthy()
 
     const cacheReadChip = container.querySelector('button[data-series="cacheRead"]') as HTMLButtonElement
     fireEvent.click(cacheReadChip)
 
     await waitFor(() => {
-      expect(yMaxEl.textContent).not.toBe(initialYMax)
-      expect(yMaxEl.textContent).toBe('10.0M')
+      expect(screen.getByTestId('usage-chart-y-max').textContent).toBe('10.0M')
     })
 
-    const cacheReadRectAfter = container.querySelector('rect[data-series-rect="cacheRead"]')
-    expect(cacheReadRectAfter?.getAttribute('data-height')).toBe('0')
-    // The same element: a toggle keeps the bar's elements, so the change can transition.
-    expect(cacheReadRectAfter).toBe(cacheReadRectBefore)
+    // Surviving SVG and uncachedInput mark stay mounted across the rescale.
+    expect(screen.getByTestId('usage-chart-svg')).toBe(svgBefore)
+    const survivingBarAfter = container.querySelector('g.ts-chart__bar-y path[data-ts-key*="uncachedInput"]')
+    expect(survivingBarAfter).toBe(survivingBarBefore)
   })
 
   it('fans out first-open scan consent across every online worker with not-asked providers', async () => {
@@ -1047,10 +1045,10 @@ describe('UsageTabView', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    // SCAN-33: Est. Cost mode renders truthful aggregate cost rects without token-category legend chips.
+    // SCAN-33: Est. Cost mode renders truthful aggregate cost bars without token-category legend chips.
     fireEvent.click(screen.getByRole('radio', { name: 'Est. cost' }))
     await waitFor(() => {
-      expect(container.querySelector('rect[data-series-rect="cost"]')).toBeTruthy()
+      expect(container.querySelector('g.ts-chart__bar-y path[data-ts-key*="cost"]')).toBeTruthy()
       expect(container.querySelector('[data-series="cacheRead"]')).toBeNull()
     })
 

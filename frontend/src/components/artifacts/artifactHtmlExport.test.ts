@@ -174,7 +174,7 @@ describe('buildPortableArtifactHtml', () => {
     const chartHtml = await buildPortableArtifactHtml({
       body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(chartJson), { title: 'Split' }),
     })
-    expect(chartHtml).toContain('class="export-chart-svg"')
+    expect(chartHtml).toContain('class="ts-chart export-chart-svg"')
     expect(chartHtml).toContain('<summary>Chart data</summary>')
     expect(chartHtml).toContain('details > summary')
 
@@ -280,10 +280,95 @@ describe('buildPortableArtifactHtml', () => {
     const radarHtml = await buildPortableArtifactHtml({
       body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(radarJson), { title: 'Profile' }),
     })
-    expect(radarHtml).toContain('A radar chart draws on angular axes, which this build does not plot. Its values:')
+    expect(radarHtml).toContain('<svg class="ts-chart export-chart-svg"')
+    expect(radarHtml).toContain('var(--chart-series-1)')
+    expect(radarHtml).not.toContain('<script')
+    expect(radarHtml).not.toContain('angular axes')
     expect(radarHtml).toContain('class="export-chart-legend"')
     expect(radarHtml).toContain('Model A')
+    expect(radarHtml).toContain('<summary>Chart data</summary>')
     expect(radarHtml).toContain('<td>8</td>')
+
+    const polarJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Regions',
+      shape: ArtifactChartShape.POLAR_AREA,
+      labels: ['North', 'South'],
+      series: [
+        {
+          id: 's1',
+          label: 'Share',
+          data: {
+            case: 'values',
+            value: { values: [12, 24] },
+          },
+        },
+      ],
+    }))
+    const polarHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(polarJson), { title: 'Regions' }),
+    })
+    expect(polarHtml).toContain('<svg class="ts-chart export-chart-svg"')
+    expect(polarHtml).toContain('var(--chart-series-1)')
+    expect(polarHtml).not.toContain('<script')
+    expect(polarHtml).toContain('class="export-chart-legend"')
+    expect(polarHtml).toContain('North')
+    expect(polarHtml).toContain('<summary>Chart data</summary>')
+
+    // Empty labels still emit fallback #1 / #2 legend entries for slice charts
+    const unlabeledPieJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Unlabeled',
+      shape: ArtifactChartShape.PIE,
+      labels: [],
+      series: [
+        {
+          id: 's1',
+          data: {
+            case: 'values',
+            value: { values: [4, 6] },
+          },
+        },
+      ],
+    }))
+    const unlabeledPieHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(unlabeledPieJson), { title: 'Unlabeled' }),
+    })
+    expect(unlabeledPieHtml).toContain('class="export-chart-legend"')
+    expect(unlabeledPieHtml).toContain('#1')
+    expect(unlabeledPieHtml).toContain('#2')
+
+    // Empty and errored charts skip SVG serialization cleanly
+    const emptyChartJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Empty',
+      shape: ArtifactChartShape.BAR,
+      labels: [],
+      series: [],
+    }))
+    const emptyChartHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(emptyChartJson), { title: 'Empty' }),
+    })
+    expect(emptyChartHtml).toContain('The chart carries no data.')
+    expect(emptyChartHtml).not.toContain('<svg')
+
+    const erroredChartJson = toJsonString(ArtifactChartSnapshotSchema, create(ArtifactChartSnapshotSchema, {
+      title: 'Broken',
+      shape: ArtifactChartShape.BAR,
+      error: 'Invalid spec',
+      labels: [],
+      series: [],
+    }))
+    const erroredChartHtml = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(erroredChartJson), { title: 'Broken' }),
+    })
+    expect(erroredChartHtml).toContain('Invalid spec')
+    expect(erroredChartHtml).not.toContain('<svg')
+
+    // Already-aborted signal rejects with AbortError before exporting chart SVG
+    const controller = new AbortController()
+    controller.abort()
+    await expect(buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.CHART, new TextEncoder().encode(radarJson), { title: 'Profile' }),
+      signal: controller.signal,
+    })).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('rejects unsupported kinds (BINARY, PDF, HTML)', async () => {

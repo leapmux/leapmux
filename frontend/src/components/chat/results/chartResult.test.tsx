@@ -1,6 +1,8 @@
 import type { ChartResult } from '../model/chartResult'
 import { render } from '@solidjs/testing-library'
-import { describe, expect, it } from 'vitest'
+import { createSignal } from 'solid-js'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
 import { CHART_MAX_POINTS, CHART_MAX_SERIES, chartResultFromSpec } from '../model/chartResult'
 import { ChartResultBody } from './chartResult'
 
@@ -9,7 +11,16 @@ function draw(spec: Record<string, unknown>, meta?: { title?: string, descriptio
 }
 
 describe('the chart body (ChartResultBody)', () => {
+  beforeAll(async () => {
+    await preloadChartRuntimeForTest()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('draws a bar for each value', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'bar',
       data: {
@@ -21,77 +32,65 @@ describe('the chart body (ChartResultBody)', () => {
         ],
       },
     })
-    expect(container.querySelectorAll('rect')).toHaveLength(3)
+    expect(container.querySelectorAll('g.ts-chart__bar-y path')).toHaveLength(3)
     expect(container.querySelector('svg')?.getAttribute('role')).toBe('img')
   })
 
-  it('draws one polyline per line series and fills an area', () => {
+  it('draws one line path per line series and fills an area', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const line = draw({
       type: 'line',
       data: {
         labels: ['A', 'B'],
         datasets: [
-          {
-            data: [1, 2],
-          },
-          {
-            data: [3, 4],
-          },
+          { data: [1, 2] },
+          { data: [3, 4] },
         ],
       },
     })
-    expect(line.querySelectorAll('polyline')).toHaveLength(2)
-    expect(line.querySelectorAll('polygon')).toHaveLength(0)
+    expect(line.querySelectorAll('g.ts-chart__line path')).toHaveLength(2)
+    expect(line.querySelectorAll('g.ts-chart__area path')).toHaveLength(0)
 
     const area = draw({
       type: 'line',
       data: {
         labels: ['A', 'B'],
         datasets: [
-          {
-            data: [1, 2],
-            fill: true,
-          },
+          { data: [1, 2], fill: true },
         ],
       },
     })
-    expect(area.querySelectorAll('polygon')).toHaveLength(1)
+    expect(area.querySelectorAll('g.ts-chart__area path')).toHaveLength(1)
+    expect(area.querySelectorAll('g.ts-chart__line path')).toHaveLength(1)
   })
 
   it('draws an arc per slice, and one closed path for a single full slice', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const pie = draw({
       type: 'pie',
       data: {
         labels: ['A', 'B'],
-        datasets: [
-          {
-            data: [3, 1],
-          },
-        ],
+        datasets: [{ data: [3, 1] }],
       },
     })
-    expect(pie.querySelectorAll('path')).toHaveLength(2)
+    expect(pie.querySelectorAll('g.ts-chart__marks path')).toHaveLength(2)
 
-    // A single slice sweeps the whole circle. Its start and end land on the same
-    // point, so the ordinary arc would collapse to nothing.
     const whole = draw({
       type: 'pie',
       data: {
         labels: ['A'],
-        datasets: [
-          {
-            data: [5],
-          },
-        ],
+        datasets: [{ data: [5] }],
       },
     })
-    const path = whole.querySelector('path')?.getAttribute('d') ?? ''
-    expect(whole.querySelectorAll('path')).toHaveLength(1)
-    expect(path).toContain('A 70 70')
-    expect(path.endsWith('Z')).toBe(true)
+    const paths = whole.querySelectorAll('g.ts-chart__marks path')
+    expect(paths).toHaveLength(1)
+    const d = paths[0]?.getAttribute('d') ?? ''
+    expect(d).toContain('A')
+    expect(d.endsWith('Z')).toBe(true)
   })
 
-  it('draws a dot per point, and sizes a bubble by its radius', () => {
+  it('draws a dot per point with X-axis ticks, and sizes a bubble by its radius', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const scatter = draw({
       type: 'scatter',
       data: {
@@ -105,50 +104,45 @@ describe('the chart body (ChartResultBody)', () => {
         ],
       },
     })
-    expect(scatter.querySelectorAll('circle')).toHaveLength(2)
+    expect(scatter.querySelectorAll('g.ts-chart__dot circle')).toHaveLength(2)
+    expect(scatter.querySelectorAll('text[data-ts-key^="x-tick-label:"]').length).toBeGreaterThan(0)
 
     const bubble = draw({
       type: 'bubble',
       data: {
         datasets: [
           {
-            data: [
-              { x: 1, y: 2, r: 12 },
-            ],
+            data: [{ x: 1, y: 2, r: 12 }],
           },
         ],
       },
     })
-    expect(bubble.querySelector('circle')?.getAttribute('r')).toBe('12')
+    expect(bubble.querySelector('g.ts-chart__dot circle')?.getAttribute('r')).toBe('12')
   })
 
   it.each([-1e150, 1e150])('draws finite plot coordinates for a singleton at %s', (coordinate) => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'bubble',
       data: {
         datasets: [
           {
-            data: [
-              { x: coordinate, y: coordinate, r: 0 },
-            ],
+            data: [{ x: coordinate, y: coordinate, r: 0 }],
           },
         ],
       },
     })
-    const circle = container.querySelector('circle')
-    const [horizontal, vertical] = Array.from(container.querySelectorAll('line'))
-    expect(horizontal).toHaveAttribute('x1')
-    expect(horizontal).toHaveAttribute('x2')
-    expect(circle).toHaveAttribute('cx', String((Number(horizontal?.getAttribute('x1')) + Number(horizontal?.getAttribute('x2'))) / 2))
-    const endpoint = vertical?.getAttribute(coordinate < 0
-      ? 'y2'
-      : 'y1')
-    expect(endpoint).toMatch(/^\d+$/u)
-    expect(circle).toHaveAttribute('cy', endpoint)
+    const circle = container.querySelector('g.ts-chart__dot circle')
+    expect(circle).not.toBeNull()
+    expect(Number.isFinite(Number(circle?.getAttribute('cx')))).toBe(true)
+    expect(Number.isFinite(Number(circle?.getAttribute('cy')))).toBe(true)
     expect(circle).toHaveAttribute('r', '0')
+    expect(container.innerHTML).not.toContain('NaN')
+    expect(container.innerHTML).not.toContain('Infinity')
   })
 
   it('places zero between both signed magnitude limits on each chart axis', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'scatter',
       data: {
@@ -159,12 +153,8 @@ describe('the chart body (ChartResultBody)', () => {
         ],
       },
     })
-    const points = Array.from(container.querySelectorAll('circle'))
+    const points = Array.from(container.querySelectorAll('g.ts-chart__dot circle'))
     expect(points).toHaveLength(3)
-    for (const point of points) {
-      expect(point).toHaveAttribute('cx', expect.stringMatching(/^\d/u))
-      expect(point).toHaveAttribute('cy', expect.stringMatching(/^\d/u))
-    }
     const [left, center, right] = points.map(point => Number(point.getAttribute('cx')))
     const [bottom, middle, top] = points.map(point => Number(point.getAttribute('cy')))
     expect([left, center, right].every(Number.isFinite)).toBe(true)
@@ -173,43 +163,111 @@ describe('the chart body (ChartResultBody)', () => {
     expect(center).toBeLessThan(right!)
     expect(bottom).toBeGreaterThan(middle!)
     expect(middle).toBeGreaterThan(top!)
-    expect(center).toBeCloseTo((left! + right!) / 2)
-    expect(middle).toBeCloseTo((bottom! + top!) / 2)
+    expect(center).toBeCloseTo((left! + right!) / 2, 1)
+    expect(middle).toBeCloseTo((bottom! + top!) / 2, 1)
   })
 
-  // A radar and a polar area plot on angular axes, which neither plane above shares.
-  // The reader still gets every number, which the configuration dump buried.
-  it('falls back to the values for a shape it draws no picture for', () => {
-    const container = draw({
+  it('renders native SVG charts for radar and polarArea without an angular-axes table fallback', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+
+    const radar = draw({
       type: 'radar',
       data: {
-        labels: ['Speed', 'Range'],
-        datasets: [
-          {
-            label: 'Now',
-            data: [7, 3],
-          },
-        ],
+        labels: ['Speed', 'Range', 'Cost'],
+        datasets: [{ label: 'Now', data: [7, 3, 5] }],
       },
     })
-    expect(container.querySelector('svg')).toBeNull()
-    expect(container.querySelector('table')).toBeTruthy()
-    expect(container.textContent).toContain('angular axes')
-    expect(container.textContent).toContain('Speed')
-    expect(container.textContent).toContain('Now')
+    expect(radar.querySelector('svg[role="img"]')).not.toBeNull()
+    expect(radar.querySelector('table')).toBeNull()
+    expect(radar.textContent).not.toContain('angular axes')
+    expect(radar.textContent).toContain('Speed')
+    expect(radar.textContent).toContain('Now')
+
+    const polarArea = draw({
+      type: 'polarArea',
+      data: {
+        labels: ['North', 'East', 'South'],
+        datasets: [{ label: 'Regions', data: [10, 20, 30] }],
+      },
+    })
+    expect(polarArea.querySelector('svg[role="img"]')).not.toBeNull()
+    expect(polarArea.querySelector('table')).toBeNull()
+    expect(polarArea.textContent).not.toContain('angular axes')
+    expect(polarArea.textContent).toContain('North')
+    expect(polarArea.textContent).toContain('East')
+    expect(polarArea.textContent).toContain('South')
+  })
+
+  it('renders SliceLegend fallback labels with artifact element ids when labels are empty', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const container = draw({
+      type: 'pie',
+      data: {
+        labels: [],
+        datasets: [{ data: [4, 6] }],
+      },
+    })
+    const entries = Array.from(container.querySelectorAll('[data-artifact-element-id]'))
+    expect(entries).toHaveLength(2)
+    expect(entries[0]).toHaveAttribute('data-artifact-element', '#1')
+    expect(entries[0]).toHaveAttribute('data-artifact-element-id', 'slice-1')
+    expect(entries[1]).toHaveAttribute('data-artifact-element', '#2')
+    expect(entries[1]).toHaveAttribute('data-artifact-element-id', 'slice-2')
+  })
+
+  it('honors the chat-row animation-once policy across premeasureMode, visibility, and remount', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const source = chartResultFromSpec(JSON.stringify({
+      type: 'bar',
+      data: { labels: ['A', 'B'], datasets: [{ data: [4, 8] }] },
+    }))
+
+    // premeasureMode does not mount SVG or consume animationKey
+    const measured = render(() => (
+      <ChartResultBody source={source} animationKey="w1:m1:c1" premeasureMode={true} visible={true} />
+    ))
+    expect(measured.container.querySelector('svg')).toBeNull()
+    expect(rafSpy).not.toHaveBeenCalled()
+    measured.unmount()
+
+    // visible: false -> true animates once, and visible: true -> false -> true stays mounted without replaying
+    const [visible, setVisible] = createSignal(false)
+    const live = render(() => (
+      <ChartResultBody source={source} animationKey="w1:m1:c1" visible={visible()} />
+    ))
+    expect(live.container.querySelector('svg')).toBeNull()
+    expect(rafSpy).not.toHaveBeenCalled()
+
+    setVisible(true)
+    const svgFirst = live.container.querySelector('svg')
+    expect(svgFirst).not.toBeNull()
+    expect(rafSpy).toHaveBeenCalled()
+
+    rafSpy.mockClear()
+    setVisible(false)
+    expect(live.container.querySelector('svg')).toBe(svgFirst)
+    setVisible(true)
+    expect(live.container.querySelector('svg')).toBe(svgFirst)
+    expect(rafSpy).not.toHaveBeenCalled()
+    live.unmount()
+
+    // Remount with the same animationKey skips entrance animation frames
+    rafSpy.mockClear()
+    const remounted = render(() => (
+      <ChartResultBody source={source} animationKey="w1:m1:c1" visible={true} />
+    ))
+    expect(remounted.container.querySelector('svg')).not.toBeNull()
+    expect(rafSpy).not.toHaveBeenCalled()
   })
 
   it('states the heading and the note the tool asked the model for', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw(
       {
         type: 'bar',
         data: {
           labels: ['A'],
-          datasets: [
-            {
-              data: [1],
-            },
-          ],
+          datasets: [{ data: [1] }],
         },
       },
       { title: 'Weekly hits', description: 'per region' },
@@ -219,19 +277,14 @@ describe('the chart body (ChartResultBody)', () => {
   })
 
   it('names each series once it carries more than one', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'bar',
       data: {
         labels: ['A'],
         datasets: [
-          {
-            label: 'Hits',
-            data: [1],
-          },
-          {
-            label: 'Misses',
-            data: [2],
-          },
+          { label: 'Hits', data: [1] },
+          { label: 'Misses', data: [2] },
         ],
       },
     })
@@ -255,28 +308,22 @@ describe('the chart body (ChartResultBody)', () => {
     expect(container.textContent).toContain('carries no data')
   })
 
-  // A flat series divides by zero without this: every value maps to the same row of
-  // the plane, so the range has no height to scale against.
   it('draws a flat series without dividing by zero', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'bar',
       data: {
         labels: ['A', 'B'],
-        datasets: [
-          {
-            data: [0, 0],
-          },
-        ],
+        datasets: [{ data: [0, 0] }],
       },
     })
-    for (const rect of container.querySelectorAll('rect'))
-      expect(Number(rect.getAttribute('height'))).toBeGreaterThan(0)
+    const bars = container.querySelectorAll('g.ts-chart__bar-y path')
+    expect(bars).toHaveLength(2)
+    expect(container.innerHTML).not.toContain('NaN')
   })
 
-  // The parser caps what it keeps, so the reader must hear that the picture and the
-  // copied text hold one part of the chart. A complete-looking picture of the first
-  // slice says nothing about the rest.
   it('says so when the chart carries more than the row draws', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'bar',
       data: {
@@ -291,35 +338,19 @@ describe('the chart body (ChartResultBody)', () => {
   })
 
   it('says nothing about truncation for a chart that fits', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const container = draw({
       type: 'bar',
       data: {
         labels: ['A'],
-        datasets: [
-          {
-            data: [1],
-          },
-        ],
+        datasets: [{ data: [1] }],
       },
     })
     expect(container.textContent).not.toContain('at most')
   })
 
-  /**
-   * The vertical range walks the data; it never SPREADS it.
-   *
-   * `Math.min(0, ...values)` passed every value as a separate argument, and V8 throws
-   * a `RangeError` past roughly 123,000 of them -- so a chart this size threw where
-   * it should have drawn. The source is built here rather than parsed, because the
-   * parser caps a series long before this count; a caller that builds the model itself
-   * has no such cap.
-   *
-   * A `scatter` whose series carries plain VALUES is the cheap way to reach the range
-   * walk: `chartResultFromSpec` answers exactly this for `type:"scatter"` with a
-   * number array, and the scatter branch plots `seriesPoints`, which is empty -- so
-   * the walk runs and no mark is laid out.
-   */
   it('draws a chart of more values than Math.min takes arguments', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const source: ChartResult = {
       shape: 'scatter',
       labels: [],

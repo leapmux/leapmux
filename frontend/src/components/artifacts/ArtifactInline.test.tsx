@@ -3,8 +3,9 @@ import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_
 import { create, toBinary } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
+import { preloadChartRuntimeForTest } from '~/components/charts/chartRuntime'
 import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -46,6 +47,10 @@ function makeTableBytes(label: string, value: string) {
     ],
   }))
 }
+
+beforeAll(async () => {
+  await preloadChartRuntimeForTest()
+})
 
 afterEach(() => {
   clearArtifactBodyCache()
