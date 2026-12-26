@@ -789,13 +789,19 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 			testutil.RequireEventually(t, func() bool {
 				return stream.ctrl.(*execStreamController).stdinPending() < 32
 			}, "stdin helper did not start draining queued chunks")
-			// Wait until at least 2 chunks (> 64 KiB pipe buffer) have been popped so
-			// childStdin.Write is parked in the kernel waiting for space.
+			// Wait until childStdin.Write is parked in the kernel waiting for space.
+			// Windows anonymous pipes default to 4 KiB, so the first 32 KiB write
+			// already overflows the buffer and blocks in WriteFile. Unix pipes
+			// buffer up to 64 KiB, so the third 32 KiB write blocks in write(2).
+			blockingWrite := 3
+			if runtime.GOOS == "windows" {
+				blockingWrite = 1
+			}
 			testutil.RequireEventually(t, func() bool {
 				writeEntered.Lock()
 				n := activeWrites
 				writeEntered.Unlock()
-				return n >= 3
+				return n >= blockingWrite
 			}, "stdin helper did not enter blocking write past OS pipe buffer")
 
 			switch mode {
