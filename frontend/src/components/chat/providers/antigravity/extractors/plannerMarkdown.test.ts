@@ -14,6 +14,10 @@ interface PlannerMarkdownCase {
   why?: string
 }
 
+function countLocalLinks(html: string): number {
+  return (html.match(new RegExp(`${LOCAL_LINK_ATTRIBUTE}="`, 'g')) ?? []).length
+}
+
 function renderPreprocessedHtml(raw: string): string {
   const preprocessed = preprocessAntigravityPlannerMarkdown(raw)
   const output = renderWithPlainFallback(plainMarkdownProcessor, preprocessed)
@@ -66,29 +70,39 @@ describe('preprocessAntigravityPlannerMarkdown', () => {
 
       const trailingBacktickHtml = renderPreprocessedHtml('<credential-card kind="env" env-var="foo`" />')
       expect(trailingBacktickHtml).toContain('<code>foo`</code>')
+
+      const backslashAndEntityHtml = renderPreprocessedHtml('<credential-card kind="env" label="Trail\\" env-var="K" reason="A\\*em* &amp; &lt;b&gt;" />')
+      expect(backslashAndEntityHtml).not.toContain('<em>')
+      expect(backslashAndEntityHtml).toContain('Trail\\ (<code>K</code>)')
+      expect(backslashAndEntityHtml).toContain('A\\*em* &#x26;amp; &#x26;lt;b&#x26;gt;')
     })
 
-    it('blocks link breakout on hostile agent-embed filenames and keeps a single local-link span', () => {
+    it('blocks link breakout and HTML entity spoofing on hostile agent-embed filenames and keeps a single local-link span', () => {
       const breakoutHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/x](https:%2F%2Fevil.example)[y.html" />')
       expect(breakoutHtml).not.toContain('<a ')
-      const localMatches = breakoutHtml.match(new RegExp(`${LOCAL_LINK_ATTRIBUTE}="`, 'g')) ?? []
-      expect(localMatches).toHaveLength(1)
+      expect(countLocalLinks(breakoutHtml)).toBe(1)
 
       const encodedBracketsHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/%5Breport%5D_v1.html" />')
       expect(encodedBracketsHtml).not.toContain('<a ')
-      const bracketLocalMatches = encodedBracketsHtml.match(new RegExp(`${LOCAL_LINK_ATTRIBUTE}="`, 'g')) ?? []
-      expect(bracketLocalMatches).toHaveLength(1)
+      expect(countLocalLinks(encodedBracketsHtml)).toBe(1)
 
       const encodedUnderscoresHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/%5Breport%5D_v1_final.html" />')
       expect(encodedUnderscoresHtml).not.toContain('<a ')
       expect(encodedUnderscoresHtml).not.toContain('<em>')
       expect(encodedUnderscoresHtml).toContain('[report]_v1_final.html')
-      const underscoreLocalMatches = encodedUnderscoresHtml.match(new RegExp(`${LOCAL_LINK_ATTRIBUTE}="`, 'g')) ?? []
-      expect(underscoreLocalMatches).toHaveLength(1)
+      expect(countLocalLinks(encodedUnderscoresHtml)).toBe(1)
 
       const encodedScriptHtml = renderPreprocessedHtml('<agent-embed src="file:///tmp/%3Cscript%3E.html" />')
       expect(encodedScriptHtml).not.toContain('<script>')
       expect(encodedScriptHtml).toContain(`${LOCAL_LINK_ATTRIBUTE}="file:///tmp/%3Cscript%3E.html"`)
+
+      const entityHashHtml = renderPreprocessedHtml('<agent-embed src="file:///etc/passwd&num;.html" />')
+      expect(entityHashHtml).not.toContain('file:///etc/passwd#')
+      expect(entityHashHtml).toContain(`${LOCAL_LINK_ATTRIBUTE}="file:///etc/passwd%26num;.html"`)
+
+      const entityQueryHtml = renderPreprocessedHtml('<agent-embed src="file:///etc/passwd&quest;x=.html" />')
+      expect(entityQueryHtml).not.toContain('file:///etc/passwd?')
+      expect(entityQueryHtml).toContain(`${LOCAL_LINK_ATTRIBUTE}="file:///etc/passwd%26quest;x=.html"`)
     })
 
     it('keeps custom tags literal inside inline code and fenced code blocks', () => {

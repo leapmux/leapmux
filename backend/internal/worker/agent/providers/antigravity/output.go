@@ -25,10 +25,6 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if a.IsDiscardingOutput() {
 		return nil
 	}
-	var plannerText, plannerThinking string
-	if step.Type == contracts.AntigravityStepTypePlannerResponse {
-		plannerText, plannerThinking = step.PlannerResponse.visibleContent()
-	}
 	a.Mu.Lock()
 	if !a.cascadeCurrentLocked(state) || state.closed {
 		a.Mu.Unlock()
@@ -54,7 +50,6 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	record.status = step.Status
 	record.executionID = step.Metadata.ExecutionID
 	record.plannerResponse = step.Type == contracts.AntigravityStepTypePlannerResponse
-	record.replyText = record.plannerResponse && plannerText != ""
 	record.raw = append(json.RawMessage(nil), raw...)
 	record.modelUsage = step.Metadata.ModelUsage
 	record.toolStep = isToolStep(step)
@@ -70,7 +65,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	a.Mu.Unlock()
 
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
-		a.applyPlannerResponse(state, index, step, plannerText, plannerThinking)
+		a.applyPlannerResponse(state, index, step)
 	}
 	a.linkChildren(state, index, step)
 	if step.runsWorkflow() && !isOpenStepStatus(step.Status) {
@@ -108,7 +103,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if previousStatus == contracts.AntigravityStepStatusWaiting {
 		a.withdrawInteraction(state, index)
 	}
-	return a.persistStepWithPlannerContent(state, index, step, raw, plannerText, plannerThinking)
+	return a.persistStep(state, index, step, raw)
 }
 
 func (a *Agent) persistLiveStep(state *cascadeState, index int, raw json.RawMessage, spanID string) error {
@@ -155,25 +150,31 @@ func isToolStep(step antigravityStep) bool {
 	}
 }
 
-func (response antigravityPlannerResponse) visibleContent() (text, thinking string) {
-	rawText := response.ModifiedResponse
-	if blankPlannerText(rawText) {
-		rawText = response.Response
-		if blankPlannerText(rawText) {
-			rawText = ""
-		}
+func (response antigravityPlannerResponse) rawText() string {
+	if !blankPlannerText(response.ModifiedResponse) {
+		return response.ModifiedResponse
 	}
-	if rawText != "" {
+	if !blankPlannerText(response.Response) {
+		return response.Response
+	}
+	return ""
+}
+
+func (response antigravityPlannerResponse) thinkingText() string {
+	if blankPlannerText(response.Thinking) {
+		return ""
+	}
+	return response.Thinking
+}
+
+func (response antigravityPlannerResponse) visibleContent() (text, thinking string) {
+	if rawText := response.rawText(); rawText != "" {
 		processed := preprocessAntigravityPlannerMarkdown(rawText)
 		if !blankPlannerText(processed) {
 			text = processed
 		}
 	}
-	thinking = response.Thinking
-	if blankPlannerText(thinking) {
-		thinking = ""
-	}
-	return text, thinking
+	return text, response.thinkingText()
 }
 
 // Treat Unicode whitespace and the byte order mark as blank in both renderers.
@@ -181,10 +182,10 @@ func blankPlannerText(text string) bool {
 	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }) == ""
 }
 
-func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigravityStep, text, thinking string) {
-	hasRawPlannerText := !blankPlannerText(step.PlannerResponse.ModifiedResponse) ||
-		!blankPlannerText(step.PlannerResponse.Response)
-	recovered := hasRawPlannerText || thinking != "" ||
+func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigravityStep) {
+	text := step.PlannerResponse.rawText()
+	thinking := step.PlannerResponse.thinkingText()
+	recovered := text != "" || thinking != "" ||
 		step.Status == contracts.AntigravityStepStatusDone && len(step.PlannerResponse.ToolCalls) > 0
 	scope := stepMessageKey(state.id, index)
 	a.Mu.Lock()
@@ -220,14 +221,6 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 }
 
 func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep, raw json.RawMessage) error {
-	var plannerText, plannerThinking string
-	if step.Type == contracts.AntigravityStepTypePlannerResponse {
-		plannerText, plannerThinking = step.PlannerResponse.visibleContent()
-	}
-	return a.persistStepWithPlannerContent(state, index, step, raw, plannerText, plannerThinking)
-}
-
-func (a *Agent) persistStepWithPlannerContent(state *cascadeState, index int, step antigravityStep, raw json.RawMessage, plannerText, plannerThinking string) error {
 	if a.IsDiscardingOutput() {
 		return nil
 	}
@@ -251,6 +244,7 @@ func (a *Agent) persistStepWithPlannerContent(state *cascadeState, index int, st
 	a.Mu.Unlock()
 
 	splitPlannerResponse := false
+	hasReplyText := false
 	compactionTrigger := ""
 	landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 	switch step.Type {
@@ -260,8 +254,10 @@ func (a *Agent) persistStepWithPlannerContent(state *cascadeState, index int, st
 		if step.Metadata.ModelUsage.hasTokens() {
 			a.recordPlannerStepUsage(state, index, step)
 		}
+		plannerText, plannerThinking := step.PlannerResponse.visibleContent()
+		hasReplyText = plannerText != ""
 		if plannerText == "" && plannerThinking == "" {
-			a.finalizeStep(state, index, step, spanID)
+			a.finalizeStep(state, index, step, spanID, false)
 			return nil
 		}
 		splitPlannerResponse = plannerText != "" && plannerThinking != ""
@@ -355,7 +351,7 @@ func (a *Agent) persistStepWithPlannerContent(state *cascadeState, index int, st
 		slog.Error("antigravity persist step", "agent_id", a.AgentID(), "cascade_id", state.id, "step_index", index, "error", err)
 		return err
 	}
-	a.finalizeStep(state, index, step, spanID)
+	a.finalizeStep(state, index, step, spanID, hasReplyText)
 	if manualCheckpoint {
 		a.endManualCompaction(state, providerkit.CompactionEndCompleted)
 	}
@@ -401,8 +397,8 @@ func persistCascadeNotification(state *cascadeState, fields map[string]string) {
 	}
 }
 
-func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravityStep, spanID string) {
-	a.consumeStep(state, index)
+func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravityStep, spanID string, replyText bool) {
+	a.consumeStepWithReplyText(state, index, replyText)
 	if spanID != "" {
 		state.sink.ReportProgress(agent.CompleteOutputProgress(spanID))
 	}
@@ -425,8 +421,13 @@ func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravitySte
 // it, so no request stays visible, or appears later, for a step that the
 // provider no longer follows.
 func (a *Agent) consumeStep(state *cascadeState, index int) {
+	a.consumeStepWithReplyText(state, index, false)
+}
+
+func (a *Agent) consumeStepWithReplyText(state *cascadeState, index int, replyText bool) {
 	a.Mu.Lock()
 	if record := state.steps[index]; record != nil {
+		record.replyText = record.plannerResponse && replyText
 		record.consumed = true
 		record.raw = nil
 		record.text = ""
