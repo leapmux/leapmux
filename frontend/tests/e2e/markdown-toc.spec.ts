@@ -5,7 +5,7 @@ import { expect } from '@playwright/test'
 import { test as base } from './fixtures'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, chatScrollContainer, visibleOnly } from './helpers/ui'
+import { agentTabs, assistantBubbles, chatScrollContainer, readAttached, visibleOnly } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 async function scrollNearestVerticalAncestor(
@@ -222,11 +222,15 @@ test.describe('floating Markdown table of contents', () => {
     const targetRow = targetBubble.locator('xpath=ancestor::*[@data-chat-row-id][1]')
 
     // Verify the target row sits deep in the virtualized list (`translateY > 1000px`).
-    const rowTranslateY = await targetRow.evaluate((el) => {
-      const m = /translateY\(([-\d.]+)px\)/.exec(getComputedStyle(el).transform)
+    const rowTranslateY = await readAttached(targetRow, 'the virtualized target row transform', (matches) => {
+      const el = matches.find(node => node.isConnected)
+      if (!el)
+        return null
+      const transform = getComputedStyle(el).transform
+      const m = /translateY\(([-\d.]+)px\)/.exec(transform)
       if (m)
         return Number(m[1])
-      const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      const matrix = new DOMMatrixReadOnly(transform)
       return matrix.m42
     })
     expect(rowTranslateY).toBeGreaterThan(1000)

@@ -70,7 +70,12 @@ func TestAntigravityResumeAuthenticationPeer(t *testing.T) {
 		if index == 1 && scenario == "list-error" {
 			_, err := fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32603,\"message\":\"Native catalog unavailable\"}}\n", request.ID)
 			require.NoError(t, err)
-			return
+			// Keep the peer alive until the parent closes stdin or stops it,
+			// so process exit cannot race the JSON-RPC error reply and the
+			// test runner does not write "PASS" to stdout.
+			for input.Scan() {
+			}
+			os.Exit(0)
 		}
 		if index == 3 {
 			fmt.Fprintln(os.Stderr, "the native authentication process exited")

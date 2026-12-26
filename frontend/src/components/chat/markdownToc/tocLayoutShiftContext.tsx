@@ -1,7 +1,12 @@
 import type { Accessor, JSX } from 'solid-js'
-import { createContext, useContext } from 'solid-js'
+import { useContext } from 'solid-js'
+import { createStableContext } from '~/lib/createStableContext'
 
-const TocLayoutShiftContext = createContext<Accessor<number> | undefined>(undefined)
+type TocLayoutShiftVersion = Accessor<number>
+
+const TocLayoutShiftContext = createStableContext<TocLayoutShiftVersion>(
+  'components/chat/markdownToc/tocLayoutShiftContext',
+)
 
 /**
  * Provide a reactive layout-shift version for embedded {@link MarkdownToc}
