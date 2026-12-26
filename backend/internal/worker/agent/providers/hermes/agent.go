@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/coder/quartz"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -266,16 +266,16 @@ func (a *Agent) checkInputLocked(expected *string) error {
 }
 
 // SendInput starts a turn with one user message.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, content, attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(nil, input)
 }
 
 // SendInputForSession starts a turn when sessionID is still the current session.
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(&sessionID, input)
 }
 
-func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendInput(expected *string, input agent.Input) (agent.NativeInputReceipt, error) {
 	// A compaction holds opMu until it ends, so a busy agent refuses first.
 	a.mu.Lock()
 	err := a.checkInputLocked(expected)
@@ -294,7 +294,7 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	sessionID := a.sessionID
 	a.mu.Unlock()
 	a.PublishTurnActive()
-	receipt, err := a.deliverInput(sessionID, content, attachments)
+	receipt, err := a.deliverInput(sessionID, input)
 	a.mu.Lock()
 	a.preparing = false
 	a.mu.Unlock()
@@ -304,24 +304,42 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 
 // deliverInput sends one prompt, or runs the Hermes command that it holds. The
 // caller holds opMu.
-func (a *Agent) deliverInput(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	if len(attachments) == 0 {
+func (a *Agent) deliverInput(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	content := input.Text
+	if len(input.Attachments) == 0 {
 		text, done, err := a.runSlashCommand(sessionID, content)
 		if err != nil || done {
 			return agent.NativeInputReceipt{}, err
 		}
 		content = text
 	}
-	prompt, err := a.preparePrompt(sessionID, content, attachments)
+	prompt, err := a.preparePrompt(sessionID, content, input.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
+	}
+	if input.Memory != "" {
+		joined := providerkit.JoinMemory(agent.Input{Text: prompt.text, Memory: inertReferences(input.Memory)})
+		// Hermes writes a note about a file into the text, such as where a recording stands, and the
+		// separate text for the model replaces that note.
+		if len(prompt.attachments) == 0 && utf8.RuneCountInString(joined) <= apiTextLimit {
+			prompt.apiText = joined
+		} else {
+			prompt.text = joined
+		}
 	}
 	return a.submitPrompt(sessionID, prompt)
 }
 
+// apiTextLimit is the longest text for the model that Hermes takes beside the shown text, in
+// characters. It has no such limit for the shown text.
+const apiTextLimit = 1_000_000
+
 // promptInput is the content of one prompt, in Hermes's form.
 type promptInput struct {
-	text        string
+	text string
+	// apiText is what the model reads in place of text, and it is empty when both are the
+	// same. Hermes stores and shows only text.
+	apiText     string
 	attachments []nativeAttachment
 }
 
@@ -349,6 +367,9 @@ func (a *Agent) submitPrompt(sessionID string, prompt promptInput) (agent.Native
 		"session_id": sessionID, "submission_id": sent.id, "text": prompt.text,
 		// One request then carries every question of a clarify call.
 		"clarify_batch": true,
+	}
+	if prompt.apiText != "" {
+		params["api_text"] = prompt.apiText
 	}
 	if len(prompt.attachments) > 0 {
 		params["attachments"] = prompt.attachments
@@ -494,7 +515,7 @@ func withoutSteer(steers []sentSteer, inputID string) []sentSteer {
 // ClearContext is unsupported, so the Worker starts a new agent with a new
 // session. Hermes can also empty a session in place, but the user would then
 // lose the conversation: the ended session stays in Hermes's own history.
-func (a *Agent) ClearContext() (string, error) { return "", agent.ErrContextClearUnsupported }
+func (a *Agent) ClearContext(string) (string, error) { return "", agent.ErrContextClearUnsupported }
 
 // SendRawInput delivers the answer of a control request.
 func (a *Agent) SendRawInput(input agent.RawInput) error { return a.answerControl(input) }

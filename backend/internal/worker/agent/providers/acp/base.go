@@ -517,7 +517,7 @@ func (b *Base) HasAvailableCommand(command string) bool {
 // After the swap, close the outgoing session's rows and end that session with the agent.
 // Then reapplySettings, when present, applies the provider settings to the new session, such as the model and permission mode.
 // A failed session/new leaves the outgoing session current with its turn stopped, as Stop does.
-func (b *Base) ClearContext() (string, error) {
+func (b *Base) ClearContext(string) (string, error) {
 	if b.inputAdmissionClosed() {
 		return "", errors.New("agent is stopped")
 	}

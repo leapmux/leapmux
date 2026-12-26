@@ -4,6 +4,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
@@ -57,6 +58,9 @@ var claudeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agen
 // any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:        agent.MemorySupport{StartText: agent.MemoryStartNative},
+		OwnMemory:     agent.OwnMemory{StartsWithout: true, Notes: agent.NoteReaderFunc(readNotes)},
+		AgentDir:      &agentdir.Spec{Prefix: "claude"},
 		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
 		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,

@@ -59,7 +59,7 @@ func TestZCodeClearContextClosesBackgroundSubagentsAndShells(t *testing.T) {
 	answerZCodeRequest(t, a, stdin, MethodSessionCreate, `{"session":{"sessionId":"sess-2"},"settings":{"mode":{"current":"build"}}}`)
 	answerZCodeRequest(t, a, stdin, MethodSessionSubscribe, `{"sessionId":"sess-2","eventSeq":0,"events":[]}`)
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "sess-2", sessionID)
 

@@ -10,6 +10,7 @@ import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
+import { RpcErrorReason, RpcErrorSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { SshBinarySource, SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind, WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -887,7 +888,7 @@ describe('useWorkerSection', () => {
       host.querySelector<HTMLButtonElement>('[data-testid="deregister-confirm"]')!.click()
       await flush()
 
-      expect(mockDeregisterWorker).toHaveBeenCalledWith({ workerId: 'w1' })
+      expect(mockDeregisterWorker).toHaveBeenCalledWith({ workerId: 'w1', acceptLastCopy: false })
       expect(s.workers().map(w => w.id)).toEqual([])
 
       unmount()
@@ -972,8 +973,56 @@ describe('useWorkerSection', () => {
         workerId: 'w1',
         deregisterWorker: true,
         stopRemoteWorker: true,
+        acceptLastCopy: false,
       })
       expect(s.workers().map(w => w.id)).toEqual([])
+
+      unmount()
+      hostEl.remove()
+      dispose()
+    })
+  })
+
+  it('asks before it removes the only copy with an SSH host, and only while the Worker goes also', async () => {
+    await createRoot(async (dispose) => {
+      const s = mount(() => 'u1')
+      await flush()
+      s.sshHostActions.onRemove({ gatewayWorkerId: 'gw-1', host: create(SshHostSchema, { id: 'ssh-1', workerId: 'w1', config: { target: 'gpu-box' } }) })
+      const hostEl = document.createElement('div')
+      document.body.appendChild(hostEl)
+      const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
+      const find = <T extends HTMLElement>(testId: string) => hostEl.querySelector<T>(`[data-testid="${testId}"]`)
+      const confirm = () => find<HTMLButtonElement>('confirm-remove-ssh-host')!
+      const press = async () => {
+        confirm().click() // Arms the button.
+        confirm().click()
+        await flush()
+      }
+
+      // No machine is online, so only the Hub can say that this is the only copy.
+      mockDeleteSshHost.mockRejectedValueOnce(new ConnectError('no other machine has a copy', Code.FailedPrecondition, undefined, [
+        { desc: RpcErrorSchema, value: { reason: RpcErrorReason.LAST_ACCOUNT_COPY } },
+      ]))
+      await press()
+      expect(find('removal-only-copy')).not.toBeNull()
+      expect(find('remove-ssh-host-error'), 'the warning stands in place of the error').toBeNull()
+      expect(confirm().disabled).toBe(true)
+
+      const deregister = find<HTMLInputElement>('remove-ssh-deregister-worker')!
+      deregister.click()
+      expect(find('removal-only-copy'), 'the Worker stays, so nothing gets lost').toBeNull()
+      expect(confirm().disabled).toBe(false)
+      deregister.click()
+
+      mockDeleteSshHost.mockRejectedValueOnce(new ConnectError('no other machine has a copy', Code.FailedPrecondition, undefined, [
+        { desc: RpcErrorSchema, value: { reason: RpcErrorReason.LAST_ACCOUNT_COPY } },
+      ]))
+      await press()
+      find<HTMLInputElement>('removal-accept-only-copy')!.click()
+      expect(confirm().disabled).toBe(false)
+      mockDeleteSshHost.mockResolvedValueOnce(undefined)
+      await press()
+      expect(mockDeleteSshHost.mock.calls.map(([params]) => params.acceptLastCopy)).toEqual([false, false, true])
 
       unmount()
       hostEl.remove()

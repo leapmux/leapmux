@@ -36,6 +36,8 @@ type mysqlShared struct {
 	adminMembership ctxutil.Mutex
 	db              *sql.DB
 	migrator        store.Migrator
+	// txOptions is nil for MySQL. See tidbTxOptions.
+	txOptions *sql.TxOptions
 }
 
 type mysqlConn struct {
@@ -100,7 +102,10 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 		return nil, fmt.Errorf("ping mysql: %w", err)
 	}
 
-	enforceTiDBConstraints(context.Background(), sqlDB)
+	var txOptions *sql.TxOptions
+	if enforceTiDBConstraints(context.Background(), sqlDB) {
+		txOptions = tidbTxOptions
+	}
 
 	mig, err := newMigrator(sqlDB, dbName)
 	if err != nil {
@@ -108,8 +113,9 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 		return nil, fmt.Errorf("init mysql migrator: %w", err)
 	}
 	return &mysqlStore{conn: newPoolConn(&mysqlShared{
-		db:       sqlDB,
-		migrator: mig,
+		db:        sqlDB,
+		migrator:  mig,
+		txOptions: txOptions,
 	}, sqlDB, ks)}, nil
 }
 
@@ -173,10 +179,19 @@ type tidbServer struct {
 	scalar func(ctx context.Context, query string) (string, error)
 }
 
+// tidbTxOptions gives TiDB the isolation level that a rule behind a lock needs, such as
+// the rules in store/account_store.go. MySQL takes the snapshot of a transaction at its
+// first plain read, so a read after the lock sees what the last holder of the lock
+// committed. TiDB takes the snapshot at BEGIN, before it waits for the lock, so the same
+// read sees the state from before that commit. With READ COMMITTED, each statement reads
+// the present state, as it does on PostgreSQL. TiDB has no gap locks, so it loses nothing
+// with this level. MySQL has them, and it keeps its default.
+var tidbTxOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+
 // enforceTiDBConstraints turns the variables above ON and then READS EACH ONE
-// BACK.
-func enforceTiDBConstraints(ctx context.Context, db *sql.DB) {
-	enforceTiDBConstraintsOn(ctx, slog.Default(), tidbServer{
+// BACK. It reports whether the server is TiDB.
+func enforceTiDBConstraints(ctx context.Context, db *sql.DB) bool {
+	return enforceTiDBConstraintsOn(ctx, slog.Default(), tidbServer{
 		exec: func(ctx context.Context, statement string) error {
 			_, err := db.ExecContext(ctx, statement)
 			return err
@@ -205,15 +220,15 @@ func enforceTiDBConstraints(ctx context.Context, db *sql.DB) {
 // It runs only when the server reports itself as TiDB. Real MySQL has neither
 // variable and answers "Unknown system variable", which is expected there and
 // must stay silent.
-func enforceTiDBConstraintsOn(ctx context.Context, log *slog.Logger, server tidbServer) {
+func enforceTiDBConstraintsOn(ctx context.Context, log *slog.Logger, server tidbServer) (isTiDB bool) {
 	version, err := server.scalar(ctx, "SELECT VERSION()")
 	if err != nil {
-		log.WarnContext(ctx, "could not read the database server version, so the TiDB constraint check did not run",
+		log.WarnContext(ctx, "could not read the database server version, so the TiDB constraint check did not run, and the transactions use the isolation level of MySQL",
 			"err", err)
-		return
+		return false
 	}
 	if !strings.Contains(strings.ToLower(version), "tidb") {
-		return
+		return false
 	}
 	for _, v := range tidbEnforcementVariables {
 		// The name comes from the table above, never from configuration, and
@@ -234,6 +249,7 @@ func enforceTiDBConstraintsOn(ctx context.Context, log *slog.Logger, server tidb
 				"remedy", "grant SYSTEM_VARIABLES_ADMIN to the hub database user, or set the variable on the server")
 		}
 	}
+	return true
 }
 
 // tidbVariableIsOn reads a boolean TiDB system variable. TiDB reports one as
@@ -291,8 +307,8 @@ func (s *mysqlStore) WorkspaceSections() store.WorkspaceSectionStore {
 func (s *mysqlStore) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
 	return &workspaceSectionItemStore{conn: s.conn}
 }
-func (s *mysqlStore) AccountKeys() store.AccountKeyStore {
-	return &accountKeyStore{conn: s.conn}
+func (s *mysqlStore) AccountStore() store.AccountStoreRows {
+	return &accountStoreRows{conn: s.conn}
 }
 func (s *mysqlStore) OAuthProviders() store.OAuthProviderStore {
 	return &oauthProviderStore{conn: s.conn}
@@ -399,7 +415,7 @@ func (c *mysqlConn) withTransaction(ctx context.Context, fn func(tx *mysqlConn) 
 // runTransaction is one attempt: begin, run, commit, and roll back whatever
 // the attempt left behind.
 func (c *mysqlConn) runTransaction(ctx context.Context, adminMembershipLocked bool, fn func(tx *mysqlConn) error) error {
-	tx, err := c.shared.db.BeginTx(ctx, nil)
+	tx, err := c.shared.db.BeginTx(ctx, c.shared.txOptions)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}

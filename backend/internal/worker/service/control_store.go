@@ -28,6 +28,15 @@ type blockingControlRecord struct {
 	Plan           string // agent.RequestedPlan
 	CreatedAt      time.Time
 	publisher      any
+	// hidden marks a request that LeapMux answers in place of the user (automatic_answer.go). No list
+	// shows it, and nothing waits for the user because of it. answering is true until that answer has a
+	// result.
+	hidden, answering bool
+}
+
+// sameRequest reports whether a program announces the request of the record again.
+func (r blockingControlRecord) sameRequest(request agent.ControlRequest) bool {
+	return bytes.Equal(r.Payload, request.Payload) && r.AgentSessionID == request.AgentSessionID && r.Plan == request.Plan
 }
 
 func (r blockingControlRecord) matchesSnapshot(claimToken, sessionID string, payload []byte) bool {
@@ -117,6 +126,53 @@ func cloneBlockingControlRecord(rec blockingControlRecord) blockingControlRecord
 type controlRequestStore struct {
 	mu       sync.RWMutex
 	blocking map[string]map[string]blockingControlRecord // agentID -> requestID -> record
+	// answered holds the ID of each request that LeapMux answered in place of the user while the
+	// process of the agent runs. A program that publishes such a request again still waits, so the
+	// user answers it.
+	answered map[string]map[string]struct{} // agentID -> requestID
+}
+
+// noteAnswered records that LeapMux answers a request in place of the user. It returns false for a
+// request that it answered before.
+func (s *controlRequestStore) noteAnswered(agentID, requestID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, before := s.answered[agentID][requestID]; before {
+		return false
+	}
+	if s.answered == nil {
+		s.answered = make(map[string]map[string]struct{})
+	}
+	if s.answered[agentID] == nil {
+		s.answered[agentID] = make(map[string]struct{})
+	}
+	s.answered[agentID][requestID] = struct{}{}
+	return true
+}
+
+// endAnswer records that the answer of LeapMux to a hidden request has a result, and that nobody knows
+// whether the program got the answer. The request stays hidden.
+func (s *controlRequestStore) endAnswer(agentID, requestID, claimToken string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record, ok := s.blocking[agentID][requestID]; ok && record.ClaimToken == claimToken {
+		record.answering = false
+		s.blocking[agentID][requestID] = record
+	}
+}
+
+// reveal makes a hidden request visible, and returns it. It returns false for a request that is gone,
+// that another one replaced, or that is visible already.
+func (s *controlRequestStore) reveal(agentID, requestID, claimToken string) (blockingControlRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.blocking[agentID][requestID]
+	if !ok || !record.hidden || record.ClaimToken != claimToken {
+		return blockingControlRecord{}, false
+	}
+	record.hidden, record.answering = false, false
+	s.blocking[agentID][requestID] = record
+	return cloneBlockingControlRecord(record), true
 }
 
 func (s *controlRequestStore) getBlocking(agentID, requestID string) (blockingControlRecord, bool) {
@@ -184,7 +240,7 @@ func (s *controlRequestStore) hasBlockingControlForInput(agentID, sessionID, nat
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, rec := range s.blocking[agentID] {
-		if rec.AgentSessionID != sessionID {
+		if rec.hidden || rec.AgentSessionID != sessionID {
 			continue
 		}
 		if nativeTurnID != "" && rec.NativeTurnID == nativeTurnID {
@@ -261,10 +317,13 @@ func (s *controlRequestStore) deleteObservedBlocking(agentID, requestID, claimTo
 	})
 }
 
+// drainBlocking removes each blocking request of an agent whose process ends. The next process can use
+// the IDs of its requests again.
 func (s *controlRequestStore) drainBlocking(agentID string) []blockingControlRecord {
 	s.mu.Lock()
 	byReq := s.blocking[agentID]
 	delete(s.blocking, agentID)
+	delete(s.answered, agentID)
 	s.mu.Unlock()
 	if len(byReq) == 0 {
 		return nil
@@ -335,6 +394,7 @@ func (s *controlRequestStore) lookup(ctx context.Context, queries *db.Queries, a
 
 // list returns all pending control requests for an agent across in-memory
 // blocking requests and SQLite non-blocking requests, ordered by creation time.
+// It leaves out a hidden request.
 func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, agentID string) ([]storedControlRequest, error) {
 	rows, err := queries.ListControlRequestsByAgentID(ctx, agentID)
 	if err != nil {
@@ -344,7 +404,9 @@ func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, age
 	byReq := s.blocking[agentID]
 	out := make([]storedControlRequest, 0, len(rows)+len(byReq))
 	for _, rec := range byReq {
-		out = append(out, cloneBlockingControlRecord(rec).toStored())
+		if !rec.hidden {
+			out = append(out, cloneBlockingControlRecord(rec).toStored())
+		}
 	}
 	s.mu.RUnlock()
 	for _, row := range rows {
@@ -356,6 +418,7 @@ func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, age
 	return out, nil
 }
 
+// listByAgentIDs is list for several agents.
 func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Queries, agentIDs []string) (map[string][]storedControlRequest, error) {
 	byAgent := make(map[string][]storedControlRequest)
 	if len(agentIDs) == 0 {
@@ -374,7 +437,9 @@ func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Qu
 	s.mu.RLock()
 	for _, agentID := range agentIDs {
 		for _, rec := range s.blocking[agentID] {
-			byAgent[agentID] = append(byAgent[agentID], cloneBlockingControlRecord(rec).toStored())
+			if !rec.hidden {
+				byAgent[agentID] = append(byAgent[agentID], cloneBlockingControlRecord(rec).toStored())
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -387,17 +452,13 @@ func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Qu
 	return byAgent, nil
 }
 
-// The caller holds s.mu for reading. A new child can publish before the
-// stored tree read includes its ID.
+// hasBlockingForRestartLocked reports whether the user must answer a request of the tree. The caller
+// holds s.mu for reading. A new child can publish before the stored tree read includes its ID.
 func (s *controlRequestStore) hasBlockingForRestartLocked(tree []string, root *agentOutputSink) bool {
-	for _, id := range tree {
-		if len(s.blocking[id]) != 0 {
-			return true
-		}
-	}
-	for _, requests := range s.blocking {
+	for agentID, requests := range s.blocking {
+		inTree := slices.Contains(tree, agentID)
 		for _, request := range requests {
-			if request.publisher == root {
+			if !request.hidden && (inTree || request.publisher == root) {
 				return true
 			}
 		}

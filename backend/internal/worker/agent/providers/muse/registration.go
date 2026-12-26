@@ -48,6 +48,8 @@ func Registration() agent.Registration {
 		defaults[group.Id] = group.DefaultValue
 	}
 	return agent.Registration{
+		Memory:      agent.MemorySupport{StartText: agent.MemoryStartWithInput},
+		OwnMemory:   agent.OwnMemory{StartsWithout: true, Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:        agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		Directories: agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, ProbeCatalog: ProbeCatalog, Locator: launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE]...),

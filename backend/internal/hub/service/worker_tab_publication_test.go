@@ -85,7 +85,7 @@ func TestWorkerTabPublication_ReceiptAndSQLCommitAtomically(t *testing.T) {
 	owner := storetest.SeedUser(t, st, "publication-owner")
 	ownerUID := userid.MustNew(owner.ID)
 	worker := storetest.SeedWorker(t, st, owner.ID)
-	workspace := storetest.SeedWorkspace(t, st, owner.ID, "publication")
+	workspace := storetest.SeedWorkspace(t, st, owner.ID)
 	rootNodeID := seedPublicationRootNode(t, st, ownerUID, workspace)
 
 	var fail atomic.Bool
@@ -137,7 +137,7 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	owner := storetest.SeedUser(t, st, "first-tab-owner")
 	ownerUID := userid.MustNew(owner.ID)
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)
-	workspace := storetest.SeedWorkspace(t, st, owner.ID, "first-tab")
+	workspace := storetest.SeedWorkspace(t, st, owner.ID)
 	rootNodeID := seedPublicationRootNode(t, st, ownerUID, workspace)
 
 	engine := layout.NewEngine(st, nil, NewLayoutAuthChecker(st))
@@ -177,7 +177,7 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	assert.True(t, proto.Equal(response, replay))
 
 	other := storetest.SeedUser(t, st, "foreign-publication-owner")
-	foreignWorkspace := storetest.SeedWorkspace(t, st, other.ID, "foreign")
+	foreignWorkspace := storetest.SeedWorkspace(t, st, other.ID)
 	foreignRoot := seedPublicationRootNode(t, st, userid.MustNew(other.ID), foreignWorkspace)
 	denied, err := client.PublishTab(ctx, &leapmuxv1.PublishTabRequest{Publication: storedPublicationRequest(foreignWorkspace, foreignRoot, "foreign")})
 	require.NoError(t, err)

@@ -3,7 +3,7 @@ title: "标签页内的命令"
 description: "了解 LeapMux 的标签页为智能体或脚本提供的内容：leapmux 命令、登录信息，以及存放临时文件的文件夹，并了解标签页无法执行的操作。"
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: 46a7afbcd04342d8bc29cc20762486a9128639fa
 ---
 
 在 LeapMux 标签页中运行的智能体或脚本无需任何设置，即可使用 `leapmux` 命令。本页说明标签页为命令提供了什么、会拒绝哪些操作，以及脚本如何向您报告工作情况。
@@ -35,6 +35,7 @@ LeapMux 通过环境变量传递这些信息，例如 `LEAPMUX_CONTROL_TAB_ID`�
 - **另一个 Hub：**\ `leapmux browser`、`leapmux artifact publish` 和 `leapmux artifact revise` 会拒绝 `--hub`，因为它们代表该标签页执行操作。其他带 `--hub` 的命令使用您自己的登录信息。
 - **SSH 机器：**\ 只能使用 `leapmux ssh list` 和 `leapmux ssh get`。带 `--ssh` 的命令可以使用已经连接的机器。
 - **自己的权限：**\ 智能体无法回答自己提出的问题，也无法处理自己的审批请求。它可以更改自己的模型和推理强度，但无法更改自己的权限。除 `/clear` 和 `/compact` 外，它无法向自己发送斜杠命令。它打开的终端或智能体也无法代它执行这些受限的操作。但是，智能体可以对其他智能体执行所有这些操作，只有打开它的那个智能体除外。
+- **共享记忆的规则：**\ 智能体可以读取[共享记忆](/docs/workspace/shared-memory/)并更改其中的条目。它无法批准更改、编写指令、更改角色或设置，也无法导入笔记。
 - **标签页自身：**\ 只有使用 `--allow-self` 时，标签页才能关闭或重启自己。
 
 [信任模型](/docs/security/trust-model/)说明了该凭据可以访问的内容。

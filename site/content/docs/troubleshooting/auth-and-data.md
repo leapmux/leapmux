@@ -175,7 +175,7 @@ For the first two messages, restore the correct key file. The Hub did not change
 2. Put it into the data directory of the Hub, or at the path in `encryption_key_path`. For solo mode, this is the directory `hub/` inside the data directory.
 3. Start the Hub.
 
-**If no copy of the key exists,** nobody can read the encrypted data in this database, and the Hub does not start with it. Move the old database away, and start the Hub with an empty one. Create the accounts again. For each Worker, stop it, delete `credentials.json` in its data directory, and [register it again](/docs/machines/outbound-worker/). The old workspaces and tabs do not come back.
+**If no copy of the key exists,** nobody can read the encrypted data in this database, and the Hub does not start with it. Move the old database away, and start the Hub with an empty one. Create the accounts again. For each Worker, stop it, delete `credentials.json` in its data directory, and [register it again](/docs/machines/outbound-worker/). The old workspaces and tabs do not come back, and neither does the shared memory of the old accounts. A user who has [an exported file of the memory](/docs/workspace/shared-memory/#keep-a-backup) can import it.
 
 ## Related
 

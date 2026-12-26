@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"time"
+
 	"github.com/spf13/cobra"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -93,10 +95,13 @@ func runContextCommand(inv *cli.Invocation, command contextCommand) (any, error)
 		return nil, err
 	}
 	inputID := id.Generate()
-	if _, err := enqueueAgentInput(s.ctx, s.c, got, &leapmuxv1.EnqueueAgentInputRequest{
+	ack, err := enqueueAgentInput(s.ctx, s.c, got, &leapmuxv1.EnqueueAgentInputRequest{
 		AgentId: got.ID, InputId: inputID, Kind: command.kind, Text: command.text,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
-	return agentResult{ID: got.ID, InputID: inputID}, nil
+	delivery, hint := inputDelivery(got.ID, ack.GetSnapshot(), ack.GetAcceptedSeq(), inputID, time.Now())
+	noticeInputDelivery(inv, hint)
+	return agentResult{ID: got.ID, InputID: inputID, Delivery: delivery}, nil
 }

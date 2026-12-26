@@ -27,7 +27,7 @@ function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[])
     const x = a[i]!
     const y = b[i]!
     if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state || x.mismatch !== y.mismatch
-      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl
+      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl || x.repositoryKey !== y.repositoryKey
       || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
       return false
     }

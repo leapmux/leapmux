@@ -244,7 +244,7 @@ type treeTileKey struct {
 
 type treeSnapshot struct {
 	workspaces     []*leapmuxv1.Workspace
-	titles         map[string]string
+	titles         resolve.WorkspaceTitles
 	sections       []*leapmuxv1.Section
 	sectionIdx     *sectionIndex
 	tabs           []*leapmuxv1.WorkspaceTab
@@ -392,7 +392,7 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 		tabs          []*leapmuxv1.WorkspaceTab
 		wdata         workerTabData
 		floatingTiles map[string]bool
-		titles        map[string]string
+		titles        resolve.WorkspaceTitles
 	)
 	if len(wsIDs) > 0 {
 		g2, g2ctx := errgroup.WithContext(s.ctx)
@@ -415,9 +415,9 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 			return nil
 		})
 		if !flat {
-			g2.Go(func() (err error) {
-				titles, err = openWorkspaceTitles(g2ctx, s.c, workspaces)
-				return err
+			g2.Go(func() error {
+				titles = s.workspaceTitles(g2ctx)
+				return nil
 			})
 			g2.Go(func() error {
 				// Best-effort layout snapshot to identify floating-window tiles accurately.
@@ -755,7 +755,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 // preserving the Hub's sidebar section order from sections.
 func groupTreeSections(
 	workspaces []*leapmuxv1.Workspace,
-	titles map[string]string,
+	titles resolve.WorkspaceTitles,
 	sectionOrder []*leapmuxv1.Section,
 	secIdx *sectionIndex,
 	assembled assembledTreeTabs,
@@ -793,7 +793,7 @@ func groupTreeSections(
 		}
 		ts.Workspaces = append(ts.Workspaces, treeWorkspace{
 			ID:       ws.GetId(),
-			Title:    titleOrLocked(titles, ws.GetId()),
+			Title:    shownTitle(titles, ws.GetId()),
 			Section:  secName,
 			Archived: secArchived,
 			Tiles:    tiles,

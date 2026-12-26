@@ -46,6 +46,11 @@ func (qoderProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	return providerkit.ClaudeShapedToolPrompt(input.Payload, qoderPermissionOptions())
 }
 
+// ShellCommandOf returns the command of the Bash tool.
+func (qoderProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	return providerkit.ClaudeShapedShellCommand(input.Payload)
+}
+
 // qoderElicitation reads an MCP elicitation that Qoder relays on its control
 // channel. It reports false for a request of another subtype.
 //

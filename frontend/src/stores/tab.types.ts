@@ -221,6 +221,10 @@ export interface AgentTab extends BaseTab {
   /** Whether the running agent's runtime stores secrets that the user can list and remove (AgentInfo.supports_stored_secrets). */
   supportsStoredSecrets?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
+  /** The role of the agent. Empty without one. */
+  roleId?: string | undefined
+  /** The agent started without the entries and the instructions of its workspace. */
+  withoutWorkspaceMemory?: boolean | undefined
   /**
    * How a queued input reaches the agent while its turn runs: Steer, Preempt,
    * or neither. The worker computes it from the live provider, and the client
@@ -440,8 +444,19 @@ export interface AgentRestartAction {
   run: () => void
 }
 
+/** The submenu **Role** of an agent tab. */
+export interface TabRoleMenu {
+  /** The role of the agent. Empty without one. */
+  value: string
+  roles: readonly { id: string, name: string }[]
+  onSelect: (roleId: string) => void
+  onManage: () => void
+}
+
 export interface TabItemOps {
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
+  /** Undefined while there is no role to give. */
+  roleMenu?: (tab: AgentTab) => TabRoleMenu | undefined
   onClose?: (tab: Tab) => void
   onCloseTabs?: (tabs: readonly Tab[]) => void
   onRename?: (tab: Tab, title: string) => void

@@ -152,10 +152,10 @@ func TestManagerAcceptsANonComparableProvider(t *testing.T) {
 }
 
 func (s *stubProvider) AgentID() string { return "stub" }
-func (s *stubProvider) SendInput(string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (s *stubProvider) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, nil
 }
-func (s *stubProvider) SendInputForSession(string, string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (s *stubProvider) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
 }
 
@@ -168,7 +168,7 @@ func (s *stubProvider) SendRawInput(agent.RawInput) error { return nil }
 func (s *stubProvider) Stop()                             {}
 func (s *stubProvider) IsStopped() bool                   { return false }
 func (s *stubProvider) DiscardOutput()                    {}
-func (s *stubProvider) ClearContext() (string, error) {
+func (s *stubProvider) ClearContext(string) (string, error) {
 	if s.clearContextFn != nil {
 		return s.clearContextFn()
 	}
@@ -201,7 +201,7 @@ func TestManager_ClearContextWaitsForLifecycleLock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := m.ClearContext("locked")
+		_, err := m.ClearContext("locked", "")
 		assert.NoError(t, err)
 	}()
 
@@ -357,7 +357,7 @@ func TestManager_RetryTurnAbandonsARetryWhoseProviderChanged(t *testing.T) {
 func TestManager_SendInputUnknownAgent(t *testing.T) {
 	m := agent.NewManager(testRegistry, nil)
 
-	_, err := m.SendInput("nonexistent", "hello", nil)
+	_, err := m.SendInput("nonexistent", agent.Input{Text: "hello"})
 	assert.Error(t, err, "expected error for unknown agent")
 
 	// The error path must release the lifecycle lock. It is taken before the
@@ -368,7 +368,7 @@ func TestManager_SendInputUnknownAgent(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := m.SendInput("nonexistent", "hello again", nil)
+		_, err := m.SendInput("nonexistent", agent.Input{Text: "hello again"})
 		assert.Error(t, err, "expected error for unknown agent")
 	}()
 	select {

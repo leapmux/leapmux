@@ -2,7 +2,6 @@ import type { Component } from 'solid-js'
 import type { ReviewDebt, WorkspaceReviewDebt } from './reviewDebt'
 import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import Lock from 'lucide-solid/icons/lock'
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -100,11 +99,13 @@ export const ReviewDebtNotice: Component<{
                 onClick={() => props.onChoose(review())}
               >
                 <span class={menuItemContent}>
-                  <Show when={title().kind !== 'opening'} fallback={<TitlePlaceholder />}>
-                    <Show when={title().kind === 'locked'} fallback={<ClippedText text={workspaceTitleText(title())} />}>
-                      <Lock class={styles.lockedInMenu} size={14} aria-hidden="true" />
-                      <ClippedText class={styles.lockedInMenu} text={workspaceTitleText(title())} />
-                    </Show>
+                  <Show when={title().kind !== 'loading'} fallback={<TitlePlaceholder />}>
+                    <ClippedText
+                      text={workspaceTitleText(title())}
+                      {...(title().kind === 'unavailable'
+                        ? { class: styles.unavailableInMenu }
+                        : {})}
+                    />
                   </Show>
                   <span class={menuItemDetail}>{review().lines}</span>
                 </span>

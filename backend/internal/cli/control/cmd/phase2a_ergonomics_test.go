@@ -19,36 +19,37 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 func TestContextCommands_ShowUseClear(t *testing.T) {
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
-	require.NoError(t, control.SaveCredentials("https://hub.example.com", control.CredentialFile{AccessToken: "tok"}))
+	workspaceID := fullTestID("release")
+	h := startHubChannelHarness(t, &recordingHub{
+		workers: onlineWorkers("worker-A"), workspaces: []*leapmuxv1.Workspace{{Id: workspaceID}}, titles: map[string]string{workspaceID: "Release 1.4"},
+	}, nil)
 
 	data := runControl(t, "context", "show").Data(t)
 	assert.Empty(t, data["hub"])
 	assert.Empty(t, data["worker"])
 
 	used := runControl(t, "ctx", "use",
-		"--hub", "https://hub.example.com",
+		"--hub", h.url,
 		"--worker", "build-box",
 		"--workspace", "Release 1.4",
 		"--provider", "claude",
 	).Data(t)
-	assert.Equal(t, "https://hub.example.com", used["hub"])
+	assert.Equal(t, h.url, used["hub"])
 	assert.Equal(t, "build-box", used["worker"])
-	assert.Equal(t, "Release 1.4", used["workspace"])
+	assert.Equal(t, workspaceID, used["workspace"], "another device can rename the workspace, so the file has its id")
 	assert.Equal(t, "claude", used["provider"])
 
 	// Partial clear removes only the requested field.
 	clearedWorker := runControl(t, "context", "clear", "--field", "worker").Data(t)
-	assert.Equal(t, "https://hub.example.com", clearedWorker["hub"])
+	assert.Equal(t, h.url, clearedWorker["hub"])
 	assert.Empty(t, clearedWorker["worker"])
-	assert.Equal(t, "Release 1.4", clearedWorker["workspace"])
+	assert.Equal(t, workspaceID, clearedWorker["workspace"])
 
 	// Full clear removes everything.
 	clearedAll := runControl(t, "context", "clear").Data(t)
@@ -369,8 +370,8 @@ func TestReadAgentOpenMessage_FileStdinAndAttach(t *testing.T) {
 func TestWorkspaceList_FiltersArchivedByDefault(t *testing.T) {
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: "ws-active", SealedMeta: fakeSealedTitle("Active")},
-			{Id: "ws-old", SealedMeta: fakeSealedTitle("Old")},
+			{Id: "ws-active"},
+			{Id: "ws-old"},
 		},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{
@@ -479,10 +480,12 @@ func TestResolve_BareTitleAndNameFallback(t *testing.T) {
 		},
 		Workspaces: func(context.Context) ([]*leapmuxv1.Workspace, error) {
 			return []*leapmuxv1.Workspace{
-				{Id: "ws-1111", SealedMeta: fakeSealedTitle("Release 1.4")},
+				{Id: "ws-1111"},
 			}, nil
 		},
-		WorkspaceTitles: openFakeTitles,
+		WorkspaceTitles: func(context.Context) resolve.WorkspaceTitles {
+			return resolve.WorkspaceTitles{ByID: map[string]string{"ws-1111": "Release 1.4"}}
+		},
 		Workers: func(context.Context) ([]*leapmuxv1.Worker, error) {
 			return []*leapmuxv1.Worker{
 				{Id: "wk-1111", Online: true},

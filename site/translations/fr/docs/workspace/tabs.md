@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: a43cf15ec3121e1e00bd300f609b190bb2d5f4c1
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -90,6 +90,17 @@ Faites glisser l’onglet vers l’un des emplacements suivants :
 - **Un espace de travail dans la barre latérale gauche**, pour le déplacer vers cet espace de travail
 
 Le milieu et les bords d’une tuile n’acceptent aucun onglet. Pour placer un onglet à côté d’un autre, divisez d’abord la tuile.
+
+### Déplacer un checkout dans son propre espace de travail {#move-a-checkout-to-its-own-workspace}
+
+Attribuez à un checkout son propre espace de travail lorsqu’un même espace de travail contient deux travaux distincts. Ouvrez le menu **`⋯`** du checkout dans la barre latérale, puis choisissez l’une des commandes suivantes :
+
+- **Move Checkout to New Workspace** déplace tous les onglets du checkout dans un nouvel espace de travail et ouvre celui-ci. Le titre est le nom de la branche, ou celui du dossier du dépôt si le checkout est sur la branche par défaut ou n’est sur aucune branche.
+- **Archive Checkout Tabs…** déplace aussi les onglets, puis archive le nouvel espace de travail. Les agents et les terminaux de ces onglets s’arrêtent.
+
+Le menu ne contient ces commandes que lorsque l’espace de travail a aussi des onglets à un autre emplacement. Si LeapMux ne peut pas déplacer un onglet, un message indique combien d’onglets n’ont pas été déplacés. Le nouvel espace de travail s’ouvre alors, et LeapMux ne l’archive pas.
+
+En ligne de commande, `leapmux workspace move-checkout <workspace> <path>` déplace les onglets d’un checkout. Ajoutez `--archive` pour archiver le nouvel espace de travail.
 
 ## En cas de problème {#if-something-goes-wrong}
 

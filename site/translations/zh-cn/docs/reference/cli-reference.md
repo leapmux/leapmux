@@ -3,7 +3,7 @@ title: "CLI 参考"
 description: "查阅适用于所有 leapmux 命令的内容：简称、全局标志、退出码、查找 Hub 的方式、环境变量以及命令使用的文件。"
 type: docs
 weight: 1
-source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
+source_blob: 383fbad4fc0b9b3f307c1539c6e89fb11f695bb8
 ---
 
 本页列出适用于所有 `leapmux` 命令的内容。如需查看某个命令的参数和标志，请参阅[命令参考](/docs/reference/commands/)。如需学习如何使用该命令，请从[使用命令行](/docs/cli/cli-guide/)开始。
@@ -14,7 +14,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | 命令组 | 命令 | 参考 |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [工作空间与标签页](/docs/reference/commands/workspaces-and-tabs/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/) |
+| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role` | [工作空间与标签页](/docs/reference/commands/workspaces-and-tabs/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享记忆与角色](/docs/reference/commands/memory/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 与文件](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [布局与窗口](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [身份验证与会话](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[开发者工具](/docs/reference/commands/devtools/) |
@@ -60,6 +60,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 | `overview`、`ps` | `tree` |
 | `ls`、`mv`、`cat` | `list`、`move`、`read` |
 | `rm` | `close`、`delete` 或 `remove`，取决于命令组提供哪一个 |
+| `new` | `create` |
 | `agent req`、`agent msg`、`agent q` | `agent requests`、`agent messages`、`agent queue` |
 | `file grep`、`file find` | `file search`、`file glob` |
 | `tunnel fwd`、`tunnel nc` | `tunnel forward`、`tunnel connect` |
@@ -256,7 +257,7 @@ LeapMux 为您的操作系统账户保存的文件位于以下五个文件夹中
 | `<data>/` | 默认为您的操作系统账户的数据文件夹下的 `<mode>` 文件夹。可以使用 `--data-dir` 选择其他文件夹。 |
 | `<data>/hub.db` | 使用 SQLite 的 Hub 的数据库 |
 | `<data>/encryption.key` | Hub 的密钥文件。请妥善保密。 |
-| `<data>/worker.db` | Worker 的对话、队列和终端 |
+| `<data>/worker.db` | Worker 的对话、队列和终端，您所有工作空间的标题，以及共享记忆 |
 | `<data>/credentials.json` | Worker 的注册信息，包含其私钥。请妥善保密。 |
 | `<data>/lifecycle/` | 锁文件和正在运行的服务的状态。请勿编辑。 |
 | `<state>/<mode>/service.yaml` | 已保存的服务设置 |

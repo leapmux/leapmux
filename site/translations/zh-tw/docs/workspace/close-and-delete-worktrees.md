@@ -3,7 +3,7 @@ title: "關閉與刪除 worktree"
 description: "決定關閉 Git worktree 的最後一個分頁時如何處理工作成果、在不遺失提交的情況下刪除 worktree，以及清理舊的 worktree。"
 type: docs
 weight: 7
-source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
+source_blob: 51abeeec04cae347d4289b0966178ad29643e254
 ---
 
 本頁說明關閉或刪除 [worktree](/docs/workspace/worktrees-and-branches/) 時可能遺失的內容，以及如何尋找並刪除不再需要的 worktree。
@@ -133,5 +133,5 @@ LeapMux 無法得知 Git 是否已完成工作。再試一次之前，請先查�
 ## 相關頁面 {#related}
 
 - [Worktree 與分支](/docs/workspace/worktrees-and-branches/)：建立 worktree，並提交與推送工作成果。
-- [封存或刪除工作空間](/docs/workspace/workspaces/#archive-or-delete-a-workspace)：工作空間會在磁碟上保留哪些內容。
+- [封存或刪除工作空間](/docs/workspace/archive-and-delete/)：工作空間會在磁碟上保留哪些內容。
 - [Git 與檔案命令](/docs/reference/commands/git-and-files/)：透過指令碼檢查並移除 worktree。

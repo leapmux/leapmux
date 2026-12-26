@@ -1897,6 +1897,21 @@ describe('workspace row menu', () => {
     ])
   })
 
+  it('leaves an open menu as it is', async () => {
+    const { root, log } = fakeTree()
+    await openWorkspaceRowMenu(root, 'ws-1', 'Unarchive')
+    expect(log).toEqual([`to.be.visible ${row} >> role=menuitem[name=Unarchive exact]`])
+  })
+
+  it('opens the menu again while the item is visible only because the menu closes', async () => {
+    // The item is visible the whole time. The first read of the menu finds it closed, and each later read finds it open.
+    let reads = 0
+    const { root, log } = fakeTree(expression => expression !== 'evaluate' || ++reads > 1)
+    await openWorkspaceRowMenu(root, 'ws-1', 'Unarchive')
+    expect(log.filter(entry => entry.startsWith('click'))).toEqual([`click ${row} >> testid=workspace-row-menu-trigger`])
+    expect(reads).toBe(2)
+  })
+
   it('archives through the menu item and the dialog button, and waits for the workspace in the archived section', async () => {
     const { root, log } = fakeTree((expression, path) => expression !== 'isVisible' || !path.includes('role=menuitem'))
     await archiveWorkspaceViaUI(root, 'ws-1')

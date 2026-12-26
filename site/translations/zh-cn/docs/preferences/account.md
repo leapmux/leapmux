@@ -3,7 +3,7 @@ title: "账户与已连接的应用"
 description: "登录 LeapMux、添加通行密钥、更改密码或电子邮件地址、恢复无法登录的账户，以及控制哪些应用可以使用您的账户。"
 type: docs
 weight: 3
-source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
+source_blob: a22eaa53944657b513b1d089b0a4b5dc6ef54295
 ---
 
 本页介绍如何登录、如何保护和恢复您的账户，以及如何控制可以使用该账户的应用。
@@ -20,7 +20,7 @@ source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 
 Hub 是将您的浏览器与您的机器连接起来的服务器。
 
-在 Solo 模式下，**Preferences → Account** 只显示 **Password**、**Recovery Key** 和 **Sessions**。本页中关于电子邮件、通行密钥和恢复账户的部分适用于团队使用的 Hub。如果忘记了 `solo` 账户的密码，请参阅[恢复访问权限](/docs/self-hosting/recover/)。
+在 Solo 模式下，**Preferences → Account** 只显示 **Password** 和 **Sessions**。本页中关于电子邮件、通行密钥和恢复账户的部分适用于团队使用的 Hub。如果忘记了 `solo` 账户的密码，请参阅[恢复访问权限](/docs/self-hosting/recover/)。
 
 ## 登录 {#sign-in}
 
@@ -80,36 +80,6 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 1. 在 LeapMux Desktop 中，点击地址下方的 **Open in Browser**。在网页浏览器中，直接从第 2 步继续。
 2. 点击 **Resend Code**。Hub 会向该地址发送验证码。
 3. 如果看到 **Enter the Code**，请点击它。然后输入验证码，并点击 **Verify**。
-
-## 保存恢复密钥 {#save-your-recovery-key}
-
-您的设备会加密工作空间的标题，Hub 只存储加密后的标题。您在新设备上登录时，该设备会从您的某个 Worker 获取标题密钥，即用于解密标题的密钥。恢复密钥是标题密钥的副本，供您在没有可用的 Worker 时使用。
-
-1. 打开 **Preferences → Account**。
-2. 在 **Recovery Key** 下，点击 **Download Recovery Key**。浏览器会保存文件 `leapmux-recovery-key.txt`。
-3. 将该文件保存在安全的地方，例如密码管理器中。如果文件丢失，LeapMux 无法为您找回。
-
-恢复密钥只能解密标题。它不是密码，因此任何人都无法使用它登录，它也不能[恢复账户](#recover-your-account)。但是，任何同时持有该文件和 Hub 数据的人都可以读取您的标题。
-
-在您的账户拥有工作空间之前，**Download Recovery Key** 处于禁用状态。在没有当前标题密钥的设备上，该按钮也处于禁用状态。
-
-移除 Worker 后，如果您还有其他 Worker，您的某台设备会创建[新的标题密钥](/docs/self-hosting/managing-workers/#remove-a-worker)，使被移除的 Worker 无法读取新的标题。随后，您下载恢复密钥时使用的浏览器会在这些按钮上方显示通知。请重新下载恢复密钥，并删除旧文件。
-
-### 设备无法读取标题 {#a-device-cannot-read-the-titles}
-
-如果设备没有标题密钥，侧边栏会以 **Locked workspace** 代替标题，并在列表上方显示通知。您仍然可以打开这些工作空间，并使用其中的标签页，但无法在此设备上创建或重命名工作空间。
-
-- **启动您的某个 Worker。**\ 设备会从该 Worker 获取标题密钥，标题随即显示。
-- **没有 Worker 可以启动：**\ 点击通知中的 **Import Recovery Key…**。将文件中的整行内容复制到输入框中，然后点击 **Import**。
-- **恢复密钥也已丢失：**\ 点击 **Start Over…**。LeapMux 会创建新的标题密钥，之后您又可以创建和重命名工作空间。
-
-{{< callout type="warning" >}}
-执行 **Start Over** 后，您将无法读取现有工作空间的标题，除非仍持有旧的标题密钥的 Worker 重新连接。工作空间及其标签页都会保留，您可以重命名这些工作空间。
-{{< /callout >}}
-
-通知也可能说明您的设备使用的是旧的标题密钥。这表示另一台设备已创建新的标题密钥（例如在您移除 Worker 之后），或者您导入了旧的恢复密钥。请启动某个 Worker，或导入当前的恢复密钥。
-
-在命令行中，`leapmux workspace recovery-key export --output <file>` 会将恢复密钥写入文件，`leapmux workspace recovery-key import <file>` 会从文件中读取恢复密钥。`leapmux workspace recovery-key start-over --yes` 的作用与 **Start Over…** 相同。
 
 ## 让其他设备退出登录 {#sign-out-another-device}
 

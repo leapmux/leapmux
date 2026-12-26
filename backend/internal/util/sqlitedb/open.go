@@ -99,7 +99,24 @@ const readOnlyBusyTimeoutMs = 2000
 //
 // The caller must Close the returned handle.
 func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", buildReadOnlyDSN(path))
+	return openReadOnly(ctx, buildReadOnlyDSN(path, ""))
+}
+
+// OpenImmutable opens a database that another program owns, without a lock and without a file
+// beside it, also while that program writes. `mode=ro` alone creates the `-wal` and `-shm` files
+// of a database in the WAL mode.
+//
+// SQLite then trusts that nobody changes the file. So a query misses what stands only in the
+// `-wal` file, and it can fail while the program writes. Use it only for a value whose absence
+// does no harm.
+//
+// The caller must Close the returned handle.
+func OpenImmutable(ctx context.Context, path string) (*sql.DB, error) {
+	return openReadOnly(ctx, buildReadOnlyDSN(path, "&immutable=1"))
+}
+
+func openReadOnly(ctx context.Context, dsn string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database read-only: %w", err)
 	}
@@ -119,12 +136,12 @@ func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 // read-only connection, and `foreign_keys`, which only affects writes.
 // `query_only` makes the read-only intent enforced by SQLite rather than by
 // convention, so a query that tries to write fails here instead of at the file.
-func buildReadOnlyDSN(path string) string {
+func buildReadOnlyDSN(path, options string) string {
 	u := &url.URL{
 		Scheme:   "file",
 		OmitHost: true,
 		Path:     path,
-		RawQuery: "mode=ro&_pragma=busy_timeout(" + strconv.Itoa(readOnlyBusyTimeoutMs) + ")&_pragma=query_only(1)&_time_format=sqlite",
+		RawQuery: "mode=ro&_pragma=busy_timeout(" + strconv.Itoa(readOnlyBusyTimeoutMs) + ")&_pragma=query_only(1)&_time_format=sqlite" + options,
 	}
 	return u.String()
 }

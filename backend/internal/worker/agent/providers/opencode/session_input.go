@@ -85,14 +85,14 @@ func newOpenCodeSessionRuntime(ctx context.Context, rpc openCodeRPC, info openCo
 }
 
 func (s *openCodeSessionRuntime) SupportsSteering() bool { return true }
-func (s *openCodeSessionRuntime) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return s.submitInput(content, attachments, openCodeInputOptions{})
+func (s *openCodeSessionRuntime) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return s.submitInput(providerkit.JoinMemory(input), input.Attachments, openCodeInputOptions{})
 }
-func (s *openCodeSessionRuntime) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return s.submitInput(content, attachments, openCodeInputOptions{expected: &sessionID})
+func (s *openCodeSessionRuntime) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return s.submitInput(providerkit.JoinMemory(input), input.Attachments, openCodeInputOptions{expected: &sessionID})
 }
 func (s *openCodeSessionRuntime) steerQueuedInput(expected *string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return s.submitInput(request.Content, request.Attachments, openCodeInputOptions{expected: expected, queueSteer: &request})
+	return s.submitInput(providerkit.JoinMemory(request.Input()), request.Attachments, openCodeInputOptions{expected: expected, queueSteer: &request})
 }
 
 func (s *openCodeSessionRuntime) turnStateLocked() agent.TurnState {

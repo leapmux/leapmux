@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -195,7 +194,7 @@ func TestEventStream_ATabThatMoves(t *testing.T) {
 		assert.Equal(t, "ws-2", h.next().WorkspaceID, "the tab stays in the stream, in its new workspace")
 	})
 	t.Run("out of the watched workspace", func(t *testing.T) {
-		h := startStreamHarness(t, streamHarnessOptions{workspace: "ws-1"})
+		h := startStreamHarness(t, streamHarnessOptions{workspace: "ws-1", kinds: kindsWithoutTitles()})
 		hub := h.session()
 		hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 		a := h.worker("worker-A")
@@ -322,7 +321,7 @@ func TestEventStream_TheHubStreamThatDropsPrintsAGap(t *testing.T) {
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
 	assert.Equal(t, "hub", gap.Source)
-	assert.Equal(t, []string{kindWorkspaceRenamed}, gap.Lost)
+	assert.Empty(t, gap.Lost)
 	assert.Empty(t, gap.TabIDs)
 
 	var got []string
@@ -750,19 +749,20 @@ func TestEventStream_EarlyLiveAgentEventDoesNotSuppressOtherFieldInAgentLevel(t 
 }
 
 func TestEventStream_KindFilterSkipsUnneededWorkerFeeds(t *testing.T) {
-	t.Run("workspace-only opens no worker feed and emits ready immediately", func(t *testing.T) {
+	t.Run("workspace-only opens the feed of one worker for the titles", func(t *testing.T) {
 		h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"workspace"}})
 		h.session().send(snapshotEvent([]string{"ws-1"},
 			agentTabRecord("ag-1", "ws-1", "worker-A"),
 			terminalTabRecord("tm-1", "ws-1", "worker-B"),
 		))
-		notice := h.nextNotice()
-		assert.Contains(t, notice, " stream.ready watching 1 workspace and 2 tabs on 0 workers")
+		a := h.worker("worker-A")
+		req := receive(t, h.ctx, a.priv.opened)
+		assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE}, req.GetDomains())
+		h.bringLive(a)
+		assert.Contains(t, h.nextNotice(), " stream.ready watching 1 workspace and 2 tabs on 1 worker")
 		select {
-		case <-h.worker("worker-A").priv.opened:
-			t.Fatal("workspace-only filter opened a worker stream on worker-A")
 		case <-h.worker("worker-B").priv.opened:
-			t.Fatal("workspace-only filter opened a worker stream on worker-B")
+			t.Fatal("one worker has every title, so worker-B needs no stream")
 		default:
 		}
 	})
@@ -980,6 +980,8 @@ func TestEventStream_TabScopeReconnectWorkspaceDeletedEmitsWorkspaceDeleted(t *t
 // active in every test, and ws-old is archived before the stream starts.
 func startArchiveStream(t *testing.T, opts streamHarnessOptions) (*streamHarness, *fakeHubSession) {
 	t.Helper()
+	opts.kinds = kindsWithoutTitles()
+	opts.titles = map[string]string{"ws-1": "ws-1", "ws-2": "ws-2", "ws-old": "ws-old"}
 	h := startStreamHarness(t, opts)
 	hub := h.session()
 	hub.send(archiveSnapshotEvent([]string{"ws-1", "ws-2"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
@@ -1107,25 +1109,4 @@ func TestEventStream_AnArchiveDuringAHubOutageIsReconciled(t *testing.T) {
 		assert.Equal(t, want.workspace, ev.WorkspaceID)
 		assert.True(t, ev.Reconciled)
 	}
-}
-
-// The stream asks for the title again when nobody could open it before. That is no rename.
-func TestEventStream_ATitleThatOpensLaterPrintsNoRename(t *testing.T) {
-	d := newDirectStream(t)
-	d.workspaces = map[string]streamWorkspace{}
-	open := false
-	d.openTitles = func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
-		if !open {
-			return nil, errors.New("no key")
-		}
-		return openFakeTitles(ctx, workspaces)
-	}
-	workspace := &leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First"), Revision: 1}
-	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(workspace)))
-	open = true
-	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(workspace)))
-	assert.Equal(t, streamWorkspace{title: "First", revision: 1}, d.workspaces["ws-1"])
-	got := d.events(t)
-	require.Equal(t, []string{kindWorkspaceCreated}, kindsOf(got))
-	assert.Equal(t, lockedTitle, got[0].Title)
 }

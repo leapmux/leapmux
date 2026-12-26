@@ -448,6 +448,20 @@ export const infoValueText = style({
   wordBreak: 'break-all',
 })
 
+/** A row value that opens something. */
+export const infoValueButton = style([infoValueText, {
+  padding: 0,
+  background: 'none',
+  border: 'none',
+  textAlign: 'start',
+  fontWeight: 'var(--font-normal)',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': { textDecoration: 'underline' },
+    '&:focus-visible': { outline: '2px solid var(--ring)', outlineOffset: '2px' },
+  },
+}])
+
 /**
  * A row value that leads with an icon. Compose it with `infoValue` or
  * `infoValueText`, which keep the typography.

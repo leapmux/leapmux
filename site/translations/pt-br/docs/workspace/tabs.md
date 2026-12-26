@@ -3,7 +3,7 @@ title: "Abas"
 description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: a43cf15ec3121e1e00bd300f609b190bb2d5f4c1
 ---
 
 Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
@@ -90,6 +90,17 @@ Arraste a aba para um destes lugares:
 - **Um workspace na barra lateral esquerda**, para movê-la para esse workspace
 
 O meio e as bordas de um tile não aceitam abas. Para colocar uma aba ao lado de outra, divida o tile primeiro.
+
+### Mover um checkout para um workspace próprio {#move-a-checkout-to-its-own-workspace}
+
+Dê a um checkout um workspace próprio quando um mesmo workspace reúne dois trabalhos diferentes. Abra o menu **`⋯`** do checkout na barra lateral e escolha uma destas opções:
+
+- **Move Checkout to New Workspace** move todas as abas do checkout para um novo workspace e abre esse workspace. O título é o nome do branch, ou o nome da pasta do repositório quando o checkout está no branch padrão ou não está em nenhum branch.
+- **Archive Checkout Tabs…** também move as abas e, em seguida, arquiva o novo workspace. Os agentes e os terminais dessas abas são encerrados.
+
+O menu tem esses comandos somente quando o workspace também tem abas em outro local. Se o LeapMux não conseguir mover uma aba, uma mensagem informa quantas abas não foram movidas. Nesse caso, o novo workspace é aberto, e o LeapMux não o arquiva.
+
+Na linha de comando, `leapmux workspace move-checkout <workspace> <path>` move as abas de um checkout. Para arquivar o novo workspace, acrescente `--archive`.
 
 ## Se algo der errado {#if-something-goes-wrong}
 

@@ -163,7 +163,7 @@ func TestMuseInputReceiptRetainsATurnThatCompletedBeforeTheAcknowledgment(t *tes
 		require.NoError(t, err)
 		return agenttest.RPCReply{Result: result}
 	}})
-	receipt, err := a.SendInput("guide", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "guide"})
 	require.NoError(t, err)
 	require.NotEmpty(t, commandID)
 	assert.Equal(t, agent.NativeInputReceipt{SessionID: "session", InputID: commandID, TurnID: turnID}, receipt)
@@ -445,7 +445,7 @@ func TestPDFPathDelivery(t *testing.T) {
 					require.Empty(t, sink.NativeReplyRetirements())
 					require.Empty(t, sink.SteerResolutions())
 				}
-				receipt, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				receipt, err := a.SendInputForSession("old", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
 				checkRefusal(receipt)
 				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
@@ -454,7 +454,7 @@ func TestPDFPathDelivery(t *testing.T) {
 					if steer {
 						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
 					} else {
-						receipt, err = a.SendInputForSession("session", text, files)
+						receipt, err = a.SendInputForSession("session", agent.Input{Text: text, Attachments: files})
 					}
 					if err != nil {
 						checkRefusal(receipt)
@@ -577,7 +577,7 @@ func TestMusePDFUploadReleasesSendMuAndClearContextPrunesUncertainChildMaps(t *t
 			"child-1": {commandID: "int-1"},
 		}
 		a.sendMu.Unlock()
-		_, err := a.ClearContext()
+		_, err := a.ClearContext("")
 		require.NoError(t, err)
 		a.sendMu.Lock()
 		assert.Empty(t, a.uncertainChildCommands)

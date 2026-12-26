@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
@@ -22,13 +23,13 @@ func TestAttachments(t *testing.T) {
 		return object{"attached": true, "ref_text": "@file:`/home/u/.hermes/uploads/" + params["name"].(string) + "`"}
 	})
 	pdf := agenttest.PDFAttachment()
-	_, err := r.agent.SendInput("Look at these.", []*leapmuxv1.Attachment{
+	_, err := r.agent.SendInput(agent.Input{Text: "Look at these.", Attachments: []*leapmuxv1.Attachment{
 		{Filename: "a.png", MimeType: "image/png", Data: []byte("png")},
 		{Filename: "b.mp3", MimeType: "audio/mpeg", Data: []byte("mp3")},
 		{Filename: "c.txt", MimeType: "text/plain", Data: []byte("text")},
 		{Filename: "d.bin", Data: []byte{0xff, 0, 1}},
 		pdf,
-	})
+	}})
 	require.NoError(t, err)
 
 	prompt := r.gateway.called(methodPromptSubmit)[0]
@@ -50,7 +51,7 @@ func TestAnAttachmentWithoutAMessage(t *testing.T) {
 	r := newRig(t)
 	r.acceptPrompts()
 	r.gateway.reply(methodFileAttach, object{"attached": true, "ref_text": "@file:a.txt"})
-	_, err := r.agent.SendInput("", []*leapmuxv1.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: []byte("x")}})
+	_, err := r.agent.SendInput(agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: []byte("x")}}})
 	require.NoError(t, err)
 	assert.Equal(t, "@file:a.txt", r.gateway.called(methodPromptSubmit)[0]["text"])
 }
@@ -61,7 +62,7 @@ func TestACommandWithAnAttachmentIsAPrompt(t *testing.T) {
 	r := newRig(t)
 	r.acceptPrompts()
 	r.gateway.reply(methodFileAttach, object{"attached": true, "ref_text": "@file:a.txt"})
-	_, err := r.agent.SendInput("/status", []*leapmuxv1.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: []byte("x")}})
+	_, err := r.agent.SendInput(agent.Input{Text: "/status", Attachments: []*leapmuxv1.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: []byte("x")}}})
 	require.NoError(t, err)
 	assert.Empty(t, r.gateway.called(methodSlashExec))
 	assert.Equal(t, "@file:a.txt\n\n/status", r.gateway.called(methodPromptSubmit)[0]["text"])
@@ -89,7 +90,7 @@ func TestAnAttachmentThatHermesDoesNotStore(t *testing.T) {
 			if tc.method != "" {
 				r.gateway.reply(tc.method, tc.answer)
 			}
-			_, err := r.agent.SendInput("Look.", []*leapmuxv1.Attachment{tc.file})
+			_, err := r.agent.SendInput(agent.Input{Text: "Look.", Attachments: []*leapmuxv1.Attachment{tc.file}})
 			require.ErrorContains(t, err, tc.want)
 			assert.Empty(t, r.gateway.called(methodPromptSubmit))
 			assert.False(t, r.agent.PublishTurnActive().Active)

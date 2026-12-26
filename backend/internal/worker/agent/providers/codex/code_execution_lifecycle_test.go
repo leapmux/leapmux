@@ -59,7 +59,7 @@ func TestCodexYieldedOutputSurvivesEveryMainLifecycleExit(t *testing.T) {
 				a.SimulateExitForTest()
 				require.NoError(t, a.Wait())
 			case "clear":
-				_, err := a.ClearContext()
+				_, err := a.ClearContext("")
 				require.NoError(t, err)
 			case "eviction":
 				for index := range codexRawExecutionLimit {

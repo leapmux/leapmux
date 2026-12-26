@@ -38,7 +38,7 @@ func (s *Suite) testCleanup(t *testing.T) {
 	t.Run("hard delete workspaces before cutoff", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "cleanup-ws-user")
-		wsID := SeedWorkspace(t, st, user.ID, "Old WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		// Soft-delete the workspace.
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
@@ -310,7 +310,7 @@ func (s *Suite) testCleanup(t *testing.T) {
 		// Its workspaces.owner_user_id refers to the user with no ON DELETE, so
 		// hard deleting the user would abort on a foreign-key violation.
 		wsUser := SeedUser(t, st, "user-with-straggler-ws")
-		wsID := SeedWorkspace(t, st, wsUser.ID, "Straggler WS")
+		wsID := SeedWorkspace(t, st, wsUser.ID)
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{ID: wsID, OwnerUserID: userid.MustNew(wsUser.ID)})
 		require.NoError(t, err)
 		require.NoError(t, st.Users().Delete(ctx, wsUser.ID))
@@ -415,7 +415,7 @@ func (s *Suite) testCleanup(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "cleanup-ws-cascade-user")
 		worker := SeedWorker(t, st, user.ID)
-		wsID := SeedWorkspace(t, st, user.ID, "Cascade WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		// Create child records.
 		uid := userid.MustNew(user.ID)

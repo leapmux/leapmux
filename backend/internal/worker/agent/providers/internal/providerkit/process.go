@@ -555,7 +555,7 @@ func (p *Process) APITimeout() time.Duration {
 	return agent.DefaultAPITimeout
 }
 
-func (p *Process) ClearContext() (string, error) { return "", agent.ErrContextClearUnsupported }
+func (p *Process) ClearContext(string) (string, error) { return "", agent.ErrContextClearUnsupported }
 
 // DiscardOutput makes ReadOutput drop all remaining lines.
 // Call it before stopping an agent that will restart, including plan execution.

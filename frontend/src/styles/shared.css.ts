@@ -126,6 +126,18 @@ export const warningText = style({
   fontSize: 'var(--text-7)',
 })
 
+/** A warning that stays until its cause ends, or before an action that loses something. */
+export const warningBanner = style({
+  margin: 0,
+  padding: 'var(--space-2) var(--space-3)',
+  fontSize: 'var(--text-7)',
+  lineHeight: 1.45,
+  color: 'var(--warning-text)',
+  backgroundColor: 'var(--lm-warning-subtle)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+})
+
 export const emptyState = style({
   display: 'flex',
   alignItems: 'center',

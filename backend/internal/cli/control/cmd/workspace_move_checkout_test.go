@@ -19,8 +19,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/seal"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
@@ -32,6 +30,7 @@ type checkoutMoveEnv struct {
 	layout *stateBuilder
 	hub    *recordingHub
 	url    string
+	titles *fakeTitles
 	// checkouts maps the root of each checkout to its tabs, and branches to its branch. A checkout
 	// without tabs exists on the Worker only.
 	checkouts map[string][]string
@@ -97,10 +96,10 @@ func newCheckoutMoveEnv(t *testing.T) *checkoutMoveEnv {
 	}
 	e.hub = &recordingHub{answer: e.answer}
 	harness := startHubChannelHarness(t, e.hub, e)
-	for _, procedure := range []string{leapmuxv1connect.WorkerFileServiceStatFileProcedure, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure} {
+	for _, procedure := range []string{leapmuxv1connect.WorkerFileServiceStatFileProcedure, leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure} {
 		harness.dispatcher.Handle(procedure, channel.Registration{}, e.DispatchWith)
 	}
-	e.url = harness.url
+	e.url, e.titles = harness.url, harness.titles
 	return e
 }
 
@@ -113,7 +112,7 @@ func (e *checkoutMoveEnv) answer(procedure string, payload []byte) (proto.Messag
 	case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 		return &leapmuxv1.ListWorkspacesResponse{Workspaces: []*leapmuxv1.Workspace{{Id: moveSource}}}, nil
 	case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:
-		return &leapmuxv1.ListWorkersResponse{Workers: workerRows("worker-A", "worker-B"), Page: &leapmuxv1.PageResponse{}}, nil
+		return &leapmuxv1.ListWorkersResponse{Workers: onlineWorkers("worker-A", "worker-B"), Page: &leapmuxv1.PageResponse{}}, nil
 	case leapmuxv1connect.SectionServiceListSectionsProcedure:
 		section := "progress"
 		if e.archived {
@@ -307,9 +306,7 @@ func (e *checkoutMoveEnv) placement(workspaceID string) map[string]string {
 func (e *checkoutMoveEnv) createdTitle(t *testing.T) string {
 	t.Helper()
 	require.Len(t, e.created, 1)
-	meta := seal.OpenWorkspaceMetaWithAny([]*leapmuxv1.AccountMetadataKey{sealtest.Key()}, hubChannelUser, e.created[0].GetWorkspaceId(), e.created[0].GetSealedMeta())
-	require.NotNil(t, meta)
-	return meta.GetTitle()
+	return e.titles.title(e.created[0].GetWorkspaceId())
 }
 
 func TestWorkspaceMoveCheckout_MovesEachRootWithTheTabsBelowIt(t *testing.T) {

@@ -205,3 +205,20 @@ func TestPermissionModeOrDefault(t *testing.T) {
 		})
 	}
 }
+
+// The text at the switch of the shared memory names the programs of one list, and the import shows
+// the ones of another list. Both come from the contract, so the registrations must agree with it.
+func TestOwnMemory_TheListsOfTheContract(t *testing.T) {
+	t.Parallel()
+	var startWithout, haveNotes []leapmuxv1.AgentProvider
+	for _, registration := range Registrations() {
+		if registration.OwnMemory.StartsWithout {
+			startWithout = append(startWithout, registration.Provider)
+		}
+		if registration.OwnMemory.Notes != nil {
+			haveNotes = append(haveNotes, registration.Provider)
+		}
+	}
+	assert.ElementsMatch(t, contracts.MemoryOwnMemoryPrograms, startWithout)
+	assert.ElementsMatch(t, contracts.MemoryImportPrograms, haveNotes)
+}

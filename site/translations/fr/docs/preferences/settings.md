@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -34,7 +34,7 @@ Vous pouvez aussi donner à un paramètre du compte une autre valeur sur un seul
 
 Le paramètre affiche alors **Overridden on this device**. Pour utiliser de nouveau la valeur de votre compte, cliquez sur **Reset** sous le paramètre.
 
-Les catégories **Account**, **Apps** et **Keyboard Shortcuts** s’appliquent toujours à l’ensemble du compte. Vous ne pouvez pas leur donner une autre valeur sur un seul appareil.
+Les catégories **Account**, **Apps**, **Memory** et **Keyboard Shortcuts** s’appliquent toujours à l’ensemble du compte. Vous ne pouvez pas leur donner une autre valeur sur un seul appareil.
 
 Lorsque vous supprimez les données de site d’un navigateur, vous supprimez aussi les valeurs de cet appareil. Les valeurs de votre compte sont conservées.
 
@@ -50,6 +50,7 @@ Lorsque vous supprimez les données de site d’un navigateur, vous supprimez au
 | **Terminal theme** | Compte | **Default (Dimidium)**, **Dark** | Définit les couleurs des terminaux. **Match UI** suit le thème de l’application. |
 | **Syntax theme** | Compte | **Match UI** | Définit les couleurs du code dans les discussions, les diffs et les fichiers. |
 | **Diff view** | Compte | **Unified** | Affiche un diff sur une colonne (**Unified**) ou sur deux colonnes (**Side by side**), dans une discussion et dans un onglet de fichier que vous ouvrez. Un onglet de fichier déjà ouvert conserve sa présentation. |
+| **Compact indentation** | Compte | Désactivé | Réduit de 16 à 8 pixels le retrait de chaque niveau des arborescences dans les barres latérales, afin de laisser plus de place aux longs titres. |
 | **Custom UI fonts** | Compte | Désactivé | Utilise vos propres polices pour l’application. |
 | **UI font stack** | Compte | Vide | Répertorie ces polices. Ce paramètre apparaît lorsque **Custom UI fonts** est activé. |
 | **Custom monospace fonts** | Compte | Désactivé | Utilise vos propres polices pour les terminaux et le code. |
@@ -98,6 +99,18 @@ Vous pouvez aussi modifier ces paramètres là où vous les utilisez :
 
 - **Expand Agent Thoughts** et **Show Hidden Messages** se trouvent dans la barre d’onglets. Cliquez sur la flèche à côté des boutons d’ouverture d’onglet (**More Options**) et regardez sous **Advanced**.
 - Les trois autres se trouvent dans le menu **+** du composer. Dans ce menu, **Enter key behavior** s’appelle **Send with ⌘⏎** sous macOS et **Send with Ctrl+⏎** sous Windows et Linux, et **Composer status bar** s’appelle **Show Status Bar**.
+
+## Mémoire (Memory) {#memory}
+
+Ces paramètres contrôlent la [mémoire partagée](/docs/workspace/shared-memory/) de vos agents. Vos machines les conservent : l’une d’elles doit donc être en ligne pour que vous puissiez les modifier. Ils s’appliquent à l’ensemble du compte.
+
+| Paramètre | Valeur par défaut | Effet |
+| --- | --- | --- |
+| **Shared memory** | Désactivé | Donne une même mémoire aux agents dans LeapMux. Claude Code, Codex, GitHub Copilot et Muse Code démarrent alors dans LeapMux sans leur propre mémoire. |
+| **When an agent changes the memory** | **Smart** | Avec **Smart**, un agent demande votre accord lorsque la décision revient à une personne. Avec **Bypass**, il ne le demande jamais. |
+| **Their own memories** | | Importe les notes que les programmes des agents conservent sur vos machines, ou un fichier exporté. |
+| **Where LeapMux keeps it** | | Affiche chaque machine, et indique si sa copie est à jour. |
+| **Entries** | | Ouvre la mémoire. |
 
 ## Outils de développement (Developer Tools) {#developer-tools}
 

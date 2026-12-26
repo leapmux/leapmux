@@ -1,9 +1,12 @@
 package deepseekharness
 
 import (
+	"encoding/json"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // deepseekHarnessIntentPlanReview is the intent kind of the one question of a
@@ -59,6 +62,26 @@ func (deepseekHarnessProvider) ReadControlRequest(input agent.ControlRequestInpu
 	default:
 		return agent.UnrecognizedControlPrompt()
 	}
+}
+
+// ShellCommandOf returns the command of an approval of the bash tool. The approval states only the ID
+// of its call, so the command comes from the row of that call. Its arguments are JSON text.
+func (deepseekHarnessProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	parsed := parseWaterfallControl(input.Payload)
+	if parsed.Kind != nativeControlKindApproval || parsed.Approval.ToolName != contracts.DeepseekHarnessToolBash {
+		return "", false
+	}
+	row, found := input.SpanRequest(parsed.Approval.CallID)
+	if !found {
+		return "", false
+	}
+	event := providerkit.RawFields(row.Original)
+	call := providerkit.RawFields(event["data"])
+	if providerkit.ObjectString(event, "type") != contracts.DeepseekHarnessEventToolCall ||
+		providerkit.ObjectString(call, "callId") != parsed.Approval.CallID || providerkit.ObjectString(call, "name") != contracts.DeepseekHarnessToolBash {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(json.RawMessage(providerkit.ObjectString(call, "arguments")))
 }
 
 // deepseekHarnessQuestions converts parsed questions into the neutral prompt.

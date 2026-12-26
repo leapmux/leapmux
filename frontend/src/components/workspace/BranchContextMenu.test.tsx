@@ -124,13 +124,6 @@ describe('BranchContextMenu', () => {
       expect(screen.queryByTestId('branch-move-to-new-workspace')).toBeNull()
       expect(screen.queryByTestId('branch-archive-tabs')).toBeNull()
     })
-
-    it('stay where they are while this browser cannot create a workspace', () => {
-      const tabActions = { onMoveToNewWorkspace: vi.fn(), onArchiveTabs: vi.fn(), blockedReason: 'No key.' }
-      renderTabActions(tabActions)
-      expect(menuItem('Move Checkout to New Workspace')).toBeDisabled()
-      expect(menuItem('Archive Checkout Tabs…')).toBeDisabled()
-    })
   })
 
   it('mounts provider buttons only while the branch menu is open', async () => {

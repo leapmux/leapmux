@@ -540,7 +540,7 @@ func TestLayoutPageConsumerSkipsSourceOnNormalRecordsAndBatchesFilteredSaves(t *
 				Sequence: 1, Cursor: []byte("c1"),
 				Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{
 					Workspace: &leapmuxv1.LayoutWorkspaceChange{
-						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
+						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
 					},
 				}},
 			},
@@ -558,7 +558,7 @@ func TestLayoutPageConsumerSkipsSourceOnNormalRecordsAndBatchesFilteredSaves(t *
 				Sequence: 3, Cursor: []byte("c3"),
 				Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{
 					Workspace: &leapmuxv1.LayoutWorkspaceChange{
-						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
+						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
 					},
 				}},
 			},

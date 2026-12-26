@@ -2,10 +2,10 @@ import type { MockModelRule } from '../helpers/mockModelScript'
 
 /**
  * The start of the prompt that OpenCode's goal reviewer sends as the last user message
- * (packages/core/src/plugin/goal/judge.txt of OpenCode 2.5.1). The reviewer runs on the session's own model when the
+ * (packages/core/src/plugin/goal/judge.txt of OpenCode 2.6.6). The reviewer runs on the session's own model when the
  * session goes idle with an active goal, and it reads the whole transcript before this prompt.
  */
-const REVIEWER_PROMPT = '^Stop acting as the assistant\\. You are now the reviewer for the session\'s goal\\.'
+const REVIEWER_PROMPT = '^You are now the reviewer for the session\'s goal\\.'
 
 /** The verdicts that OpenCode's goal reviewer can give, as `packages/core/src/plugin/goal.ts` decodes them. */
 export type OpenCodeGoalVerdict = 'done' | 'continue' | 'blocked' | 'paused'

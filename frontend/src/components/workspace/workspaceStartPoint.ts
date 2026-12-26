@@ -60,7 +60,7 @@ export type WorkspaceRepoStartPoint = Extract<WorkspaceStartPoint, { kind: 'repo
  *
  * Both the menu and the launcher use the exact Worker and checkout root.
  *
- * Do NOT key on the repo key (an origin URL) on one side and a path on the
+ * Do NOT key on the key of the repository on one side and a path on the
  * other: they are different spaces and every read would miss. Do NOT key on
  * `info().repoRoot` either, which for a worktree is the main repository and
  * would merge two checkouts that deserve different answers.

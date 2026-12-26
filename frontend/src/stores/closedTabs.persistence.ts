@@ -191,6 +191,8 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
         ...(typeof raw.scratch === 'boolean'
           ? { scratch: raw.scratch }
           : {}),
+        ...(typeof raw.roleId === 'string' && raw.roleId && { roleId: raw.roleId }),
+        ...(raw.withoutWorkspaceMemory === true && { withoutWorkspaceMemory: true }),
         ...(parentTabId !== undefined
           ? { parentTabId }
           : {}),

@@ -45,6 +45,7 @@ const mockInterruptAgent = vi.fn()
 const mockUpdateAgentSettings = vi.fn()
 const mockListAvailableProviders = vi.fn<typeof workerAgent.listAvailableProviders>().mockResolvedValue(availableProvidersResponse([]))
 const mockShowWarnToast = vi.fn()
+const mockShowInfoToast = vi.fn()
 const mockUpdateAgentGoal = vi.fn()
 const mockApproveAutoReviewDenial = vi.fn()
 const mockRespondAgentStartupPrompt = vi.fn()
@@ -98,6 +99,7 @@ vi.mock('~/components/common/Toast', async () => {
   const { isDisconnectError } = await import('~/api/workerErrors')
   return {
     showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
+    showInfoToast: (...args: unknown[]) => mockShowInfoToast(...args),
     showWarnToastUnlessDisconnected: (message: string, err: unknown) => {
       if (!isDisconnectError(err))
         mockShowWarnToast(message, err)
@@ -890,6 +892,26 @@ describe('useAgentOperations', () => {
         }
       })
     })
+  })
+
+  describe('handleAgentRoleChange', () => {
+    it('sends only the role, and says when the agent gets it', () => createRoot(async (dispose) => {
+      const { ops, add } = setup()
+      add({ id: 'a-1', workerId: 'w-1', title: 'Token rotation' })
+      mockUpdateAgentSettings.mockReset()
+      await ops.handleAgentRoleChange('a-1', 'on-call')
+      expect(mockUpdateAgentSettings).toHaveBeenLastCalledWith('w-1', { agentId: 'a-1', settings: { roleId: 'on-call' } })
+      expect(mockShowInfoToast).toHaveBeenLastCalledWith('Token rotation gets the role with its next input.')
+      await ops.handleAgentRoleChange('a-1', '')
+      expect(mockUpdateAgentSettings).toHaveBeenLastCalledWith('w-1', { agentId: 'a-1', settings: { roleId: '' } })
+      expect(mockShowInfoToast).toHaveBeenLastCalledWith('Token rotation works without a role from its next input on.')
+      mockUpdateAgentSettings.mockRejectedValueOnce(new Error('This role does not exist.'))
+      await ops.handleAgentRoleChange('a-1', 'gone')
+      expect(mockShowWarnToast).toHaveBeenLastCalledWith('Failed to change the role', expect.any(Error))
+      await ops.handleAgentRoleChange('unknown', 'on-call')
+      expect(mockUpdateAgentSettings).toHaveBeenCalledTimes(3)
+      dispose()
+    }))
   })
 
   describe('handleAgentSettingChange', () => {
@@ -1746,7 +1768,7 @@ describe('useAgentOperations', () => {
           const { ops } = setup()
           vi.mocked(workerAgent.recordControlResponse).mockClear()
           const decision = approvePlanDecision({ permissionMode: '', clearContext: false })
-          await expect(ops.handleControlAnswer(request('plan', 'claim'), { kind: 'decision', decision })).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(request('plan', 'claim'), { kind: 'decision', decision })).resolves.toBe('answered')
           expect(workerAgent.answerControl).toHaveBeenCalledWith(expect.any(String), {
             agentId: 'a1',
             requestId: 'plan',
@@ -1769,7 +1791,7 @@ describe('useAgentOperations', () => {
           const { ops, controlStore, forceScrollToBottom } = setup()
           const pending = request('r1', 'claim')
           controlStore.addRequest('a1', pending)
-          await expect(ops.handleControlAnswer(pending, allow, { scrollActiveChat: false })).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(pending, allow, { scrollActiveChat: false })).resolves.toBe('answered')
           expect(controlStore.getRequests('a1')).toEqual([])
           expect(forceScrollToBottom).not.toHaveBeenCalled()
           await ops.handleControlAnswer(request('r2'), allow)
@@ -1793,7 +1815,7 @@ describe('useAgentOperations', () => {
           }))
           await expect(ops.handleControlAnswer(pending, allow)).rejects.toThrow('Could not save the answer: storage unavailable')
           expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.DELIVERED)
-          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe('answered')
           expect(workerAgent.recordControlResponse).toHaveBeenLastCalledWith(expect.any(String), {
             agentId: 'a1',
             requestId: 'r1',
@@ -1814,7 +1836,7 @@ describe('useAgentOperations', () => {
           const pending = request('r1', 'claim')
           controlStore.addRequest('a1', pending)
           vi.mocked(workerAgent.recordControlResponse).mockResolvedValueOnce(create(RecordControlResponseResponseSchema, { state: ControlResponseState.READY }))
-          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe(false)
+          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe('failed')
           expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.READY)
         }
         finally {
@@ -1830,7 +1852,7 @@ describe('useAgentOperations', () => {
           const pending = request('r1', 'claim')
           controlStore.addRequest('a1', pending)
           vi.mocked(workerAgent.answerControl).mockResolvedValueOnce(create(AnswerControlResponseSchema, { state: ControlResponseState.CANCELED }))
-          await expect(ops.handleControlAnswer(pending, allow)).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(pending, allow)).resolves.toBe('answered-before')
           expect(controlStore.getRequests('a1')).toEqual([])
         }
         finally {
@@ -1851,7 +1873,7 @@ describe('useAgentOperations', () => {
           controlStore.addRequest('a1', replaced)
           controlStore.addRequest('a1', request('r1', 'claim-2'))
           vi.mocked(workerAgent.answerControl).mockResolvedValueOnce(create(AnswerControlResponseSchema, { state: ControlResponseState.CANCELED }))
-          await expect(ops.handleControlAnswer(replaced, allow)).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(replaced, allow)).resolves.toBe('answered-before')
           expect(controlStore.getRequests('a1').map(r => r.claimToken)).toEqual(['claim-2'])
         }
         finally {
@@ -2014,7 +2036,7 @@ describe('useAgentOperations', () => {
           await expect(ops.handleControlAnswerGroup([
             { request: q1, decision },
             { request: q2, decision },
-          ])).resolves.toBe(true)
+          ])).resolves.toBe('answered')
 
           expect(workerAgent.answerControlGroup).toHaveBeenCalledWith(
             expect.any(String),

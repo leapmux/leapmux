@@ -70,7 +70,7 @@ func TestSessionParams_AdjustTheSessionNewOfAContextClear(t *testing.T) {
 		params["_meta"] = map[string]any{"vendorFlag": true}
 	}
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{MethodSessionNew}, adjusted)

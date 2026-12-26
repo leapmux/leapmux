@@ -377,7 +377,7 @@ func TestGrokChildMessageAddressReplacementAndContextClear(t *testing.T) {
 	sent := requestsFor(requests(), "_x.ai/subagent/message")
 	require.Len(t, sent, 1)
 	assert.Equal(t, "aa1.after", sent[0].Params["agentAddress"])
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, agent.TurnState{}, steerer.ActiveChildTurnState("owned"))
 	assert.ErrorIs(t, agenttest.SteerChildInput(steerer, "owned", "old address", nil), agent.ErrChildRouteNotReady)
@@ -400,7 +400,7 @@ func pauseGrokContextClearBeforeCleanup(t *testing.T, a *Agent) (func(), func())
 	done := make(chan struct{})
 	var clearErr error
 	go func() {
-		_, clearErr = a.ClearContext()
+		_, clearErr = a.ClearContext("")
 		close(done)
 	}()
 	unblock := sync.OnceFunc(func() { close(release) })
@@ -483,7 +483,7 @@ func TestGrokRepeatedSessionIDRefusesTheClearAndPreservesItsChild(t *testing.T) 
 		return openingSession(grokTestSession)(request)
 	})
 	a.HandleOutput(spawned(t, "owned", "Owned child", map[string]any{"agentAddress": "aa1.retained"}))
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.ErrorContains(t, err, "current session ID")
 	assert.Equal(t, grokTestSession, a.CurrentSessionID())
 	assert.Equal(t, agent.TurnState{Active: true, Steerable: true}, a.ActiveChildTurnState("owned"))
@@ -512,7 +512,7 @@ func TestGrokClearRejectsAnIDAnnouncedByOutgoingBufferedChildMetadata(t *testing
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	subject.Store(a)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.ErrorContains(t, err, "existing session ID")
 	assert.Equal(t, grokTestSession, a.CurrentSessionID())
 	assert.True(t, a.ServesSession("collision"), "the accepted outgoing child's native identity remains a child")
@@ -703,7 +703,7 @@ func TestGrokClearContextEndsTheRowsOfTheOutgoingSession(t *testing.T) {
 		"sessionUpdate": "workflow_updated", "run_id": "run-1", "name": "deep-research", "status": "active",
 	}))
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	for _, rowKey := range []string{"sub-background", "task:t7", "workflow:run-1"} {

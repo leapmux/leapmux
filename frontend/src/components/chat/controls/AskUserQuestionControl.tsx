@@ -321,8 +321,8 @@ export const AskUserQuestionContent: Component<{
 
 export const AskUserQuestionActions: Component<ActionsProps & {
   questions: readonly ControlQuestion[]
-  onSubmitAnswers: () => Promise<void>
-  onReject: (message: string) => Promise<void>
+  onSubmitAnswers: () => Promise<unknown>
+  onReject: (message: string) => Promise<unknown>
 }> = (props) => {
   const questions = () => props.questions
 

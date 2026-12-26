@@ -29,6 +29,7 @@ import {
   checkGenerationTrace,
   checkHeaders,
   checkListen,
+  checkMemory,
   checkPagination,
   checkProviderProtocol,
   checkProviderProtocolDependencies,
@@ -68,6 +69,7 @@ import {
   emitGoGenerationTrace,
   emitGoHeaders,
   emitGoListen,
+  emitGoMemory,
   emitGoPagination,
   emitGoProviderProtocol,
   emitGoProviders,
@@ -96,6 +98,7 @@ import {
   emitTsGenerationTrace,
   emitTsHeaders,
   emitTsListen,
+  emitTsMemory,
   emitTsPagination,
   emitTsProviderFrameKinds,
   emitTsProviderProtocol,
@@ -268,35 +271,6 @@ describe('checkWire', () => {
         framing: { ...WIRE.framing, correlationIdBytes: 4 },
       }),
       'must be 8',
-    )
-  })
-
-  it('rejects two sealed formats with one magic or one label', () => {
-    expectContractError(
-      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, magic: WIRE.hybridSeal.magic } }),
-      'magic must differ',
-    )
-    expectContractError(
-      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, fingerprintLabel: WIRE.metadataSeal.subkeyLabel } }),
-      'must be distinct',
-    )
-  })
-
-  it('rejects an envelope limit that holds no payload', () => {
-    expectContractError(
-      () => checkWire({ ...WIRE, hybridSeal: { ...WIRE.hybridSeal, maxEnvelopeBytes: 1722 } }),
-      'hybridSeal.maxEnvelopeBytes must be larger than the 1722 bytes',
-    )
-    expectContractError(
-      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, workspaceMetaEnvelopeSizes: [53, 256] } }),
-      'must be larger than the 53 bytes',
-    )
-  })
-
-  it('rejects envelope sizes that do not ascend', () => {
-    expectContractError(
-      () => checkWire({ ...WIRE, metadataSeal: { ...WIRE.metadataSeal, workspaceMetaEnvelopeSizes: [512, 256, 1024] } }),
-      'must ascend',
     )
   })
 
@@ -589,6 +563,69 @@ describe('checkBrowserFiles', () => {
   })
 })
 
+describe('checkMemory', () => {
+  const MEMORY = readContract('memory')
+  const PROVIDERS = readContract('providers')
+  const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
+  const check = memory => checkMemory(memory, agentEnum, PROVIDERS, WIRE)
+  const withLimits = limits => ({ ...MEMORY, limits: { ...MEMORY.limits, ...limits } })
+
+  it('accepts the shipped contract', () => {
+    expect(() => check(MEMORY)).not.toThrow()
+  })
+
+  it('rejects a limit that is no positive integer', () => {
+    for (const value of [0, -1, 1.5, 2 ** 53, '200', null]) {
+      for (const key of Object.keys(MEMORY.limits))
+        expectContractError(() => check(withLimits({ [key]: value })), `limits.${key} must be a positive safe integer`)
+    }
+  })
+
+  it('rejects limits that contradict each other', () => {
+    expectContractError(() => check(withLimits({ startEntriesMinBytes: MEMORY.limits.startTextMaxBytes })), 'startEntriesMinBytes must be less than startTextMaxBytes')
+    const entry = MEMORY.limits.entryTitleMaxBytes + MEMORY.limits.entryTextMaxBytes
+    expectContractError(() => check(withLimits({ updateBlockMaxBytes: entry })), 'limits.updateBlockMaxBytes must hold one entry')
+    expect(() => check(withLimits({ updateBlockMaxBytes: entry + 1 }))).not.toThrow()
+    expectContractError(() => check(withLimits({ importFileMaxBytes: WIRE.maxMessageSizeBytes })), 'limits.importFileMaxBytes must leave')
+  })
+
+  it('rejects a program that is unknown, listed twice, or without a label', () => {
+    for (const list of ['ownMemoryPrograms', 'importPrograms']) {
+      expectContractError(() => check({ ...MEMORY, [list]: [] }), `${list} must hold at least one program`)
+      expectContractError(() => check({ ...MEMORY, [list]: ['AGENT_PROVIDER_CODEX', 'AGENT_PROVIDER_CODEX'] }), `${list} holds one program twice`)
+      for (const name of ['AGENT_PROVIDER_UNSPECIFIED', 'AGENT_PROVIDER_ABSENT'])
+        expectContractError(() => check({ ...MEMORY, [list]: [name] }), `${list} holds ${name}, which is no AgentProvider value of an agent`)
+    }
+    const { AGENT_PROVIDER_CODEX: _codex, ...others } = PROVIDERS.providers
+    expectContractError(() => checkMemory(MEMORY, agentEnum, { ...PROVIDERS, providers: others }, WIRE), 'holds AGENT_PROVIDER_CODEX, which has no label')
+  })
+
+  it('rejects a text at the switch without exactly one place for the programs', () => {
+    for (const switchText of ['No programs.', '{programs} and {programs}'])
+      expectContractError(() => check({ ...MEMORY, switchText }), 'switchText must hold {programs} exactly once')
+  })
+
+  it('emits the limits, the lists and the texts for both languages', () => {
+    const go = emitGoMemory(MEMORY, PROVIDERS)
+    const ts = emitTsMemory(MEMORY, PROVIDERS)
+    expect(go).toMatch(/MemoryLimitsEntryTextMaxBytes +=\s4096\n/)
+    expect(ts).toContain('  entryTextMaxBytes: 4096,\n')
+    expect(go).toContain('leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,\n}')
+    expect(ts).toContain('AgentProvider.MUSE_CODE,\n]')
+    const text = 'While it is on, Claude Code, Codex, GitHub Copilot, and Muse Code start without their own memories in LeapMux.'
+    expect(go).toContain(text)
+    expect(ts).toContain(text)
+    expect(go).toContain('const MemoryNoImportPrograms = "GitHub Copilot"\n')
+    expect(ts).toContain('export const MEMORY_NO_IMPORT_PROGRAMS: string = "GitHub Copilot"\n')
+  })
+
+  it('emits no label when each program has an import', () => {
+    const memory = { ...MEMORY, importPrograms: MEMORY.ownMemoryPrograms }
+    expect(emitGoMemory(memory, PROVIDERS)).toContain('const MemoryNoImportPrograms = ""\n')
+    expect(emitTsMemory(memory, PROVIDERS)).toContain('MEMORY_NO_IMPORT_PROGRAMS: string = ""\n')
+  })
+})
+
 describe('checkTabClose', () => {
   it('accepts the shipped contract', () => {
     expect(() => checkTabClose(TAB_CLOSE)).not.toThrow()
@@ -831,20 +868,6 @@ describe('emitters', () => {
     expect(ts).toContain('export const AEAD_TAG_SIZE = 16 as const')
   })
 
-  it('emits the sealed formats for both languages', () => {
-    const go = emitGoWire(WIRE, deriveWire(WIRE))
-    expect(go).toContain('HybridSealMagic            = "LMXS"')
-    expect(go).toContain('HybridSealMaxEnvelopeBytes = 65536')
-    expect(go).toContain('MetadataSealMagic            = "LMXM"')
-    expect(go).toContain('MetadataSealKeySize          = 32')
-    expect(go).toContain('var WorkspaceMetaEnvelopeSizes = [...]int{256, 512, 1024}')
-    const ts = emitTsWire(WIRE, deriveWire(WIRE))
-    expect(ts).toContain('export const HYBRID_SEAL_KDF_LABEL = "leapmux-hybrid-seal-v1" as const')
-    expect(ts).toContain('export const METADATA_SEAL_NONCE_SIZE = 24 as const')
-    expect(ts).toContain('export const METADATA_SEAL_FINGERPRINT_LABEL = "leapmux-kmeta-fp-v1" as const')
-    expect(ts).toContain('export const WORKSPACE_META_ENVELOPE_SIZES = [256,512,1024] as const')
-  })
-
   it('emits every Tauri event the shell and webview spell, including the log and menu events', () => {
     // Both sides once stated `sidecar:log` and the two menu events manually.
     // A change on one side could disable a listener. Both emitters now use
@@ -878,8 +901,7 @@ describe('emitters', () => {
     expect(go).toContain('SessionKeyMaxAge      = time.Duration(3600000) * time.Millisecond')
     // This output must remain a constant. desktop/go/frame.go uses the channel
     // limits in the constant expression for maxFrameSize.
-    // The one variable is the array of envelope sizes, because Go has no constant array.
-    expect(go.match(/^var \w+/gm)).toEqual(['var WorkspaceMetaEnvelopeSizes'])
+    expect(go).not.toMatch(/^var /m)
   })
 
   it('emits the Hub session-cookie names to Go and TS', () => {
@@ -2335,6 +2357,7 @@ describe('generate', () => {
       'backend/generated/contracts/hermes-protocol.go',
       'backend/generated/contracts/listen.go',
       'backend/generated/contracts/mcp-elicitation.go',
+      'backend/generated/contracts/memory.go',
       'backend/generated/contracts/muse-protocol.go',
       'backend/generated/contracts/ohmypi-protocol.go',
       'backend/generated/contracts/opencode-native-protocol.go',
@@ -2390,6 +2413,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/hermes-protocol.ts',
       'frontend/src/generated/contracts/listen.ts',
       'frontend/src/generated/contracts/mcp-elicitation.ts',
+      'frontend/src/generated/contracts/memory.ts',
       'frontend/src/generated/contracts/muse-protocol.ts',
       'frontend/src/generated/contracts/ohmypi-protocol.ts',
       'frontend/src/generated/contracts/opencode-native-protocol.ts',
@@ -4186,6 +4210,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
   const workerVocab = overrides => ({
     backgroundTaskStatusTokens: readContract('worker-vocab').backgroundTaskStatusTokens,
     compactionEndOutcomes: readContract('worker-vocab').compactionEndOutcomes,
+    controlDecisionSources: readContract('worker-vocab').controlDecisionSources,
     notificationTypes: { AgentError: 'agent_error' },
     workerWrittenNotificationTypes: ['AgentError'],
     goalStatusTokens: { None: '', Running: 'running' },
@@ -4302,6 +4327,13 @@ describe('checkWorkerVocab / checkDesktop', () => {
     relayId: 'x-relay-id',
     requestId: 'x-request-id',
     sessionBinding: 'x-session-binding',
+  })
+
+  it('rejects two control decision sources with one token', () => {
+    expectContractError(
+      () => checkWorkerVocab(workerVocab({ controlDecisionSources: { LeapMux: 'leapmux', Other: 'leapmux' } }), backgroundTaskEnumValues),
+      'two control decision sources share one wire token',
+    )
   })
 
   it('rejects a missing IPC header table with a contract error', () => {

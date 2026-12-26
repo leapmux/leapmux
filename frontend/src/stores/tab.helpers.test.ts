@@ -1010,6 +1010,7 @@ describe('planOptimisticRepoGit', () => {
       toplevel: '/r',
       branch: 'main',
       originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
       gitStatusSeen: true,
       ...extra,
     })
@@ -1022,6 +1023,7 @@ describe('planOptimisticRepoGit', () => {
 
     expect(store.get(repoKey('w2', '/r'))?.branch).toBe('main')
     expect(store.get(repoKey('w2', '/r'))?.originUrl).toBe('git@example.com:o/r.git')
+    expect(store.get(repoKey('w2', '/r'))?.repositoryKey).toBe('example.com/o/r')
   })
 
   it('does nothing when the new tab shares the active store key', () => {

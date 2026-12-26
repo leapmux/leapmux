@@ -166,7 +166,7 @@ func TestAccountCheckpointSharesTheLimitBetweenHubAndWorker(t *testing.T) {
 		},
 	}, worker, func(r *controlipc.Router) { r.HubStreams = userEvents })
 	path := filepath.Join(t.TempDir(), "account.json")
-	run := runControlLive(t, "events", "--checkpoint", path, "--kind", "stream.ready,workspace.renamed,terminal.bell", "--limit", "2", "--json")
+	run := runControlLive(t, "events", "--checkpoint", path, "--kind", "stream.ready,workspace.created,terminal.bell", "--limit", "2", "--json")
 	assert.Equal(t, kindStreamReady, run.next(t, ctx).Kind)
 
 	// One WebSocket multiplexes BOTH workers and layout_journal topics!
@@ -184,14 +184,14 @@ func TestAccountCheckpointSharesTheLimitBetweenHubAndWorker(t *testing.T) {
 				Records: []*leapmuxv1.LayoutEventRecord{{
 					Sequence: 1, Cursor: []byte("h1"),
 					Fact: &leapmuxv1.LayoutEventFact{Event: &leapmuxv1.LayoutEventFact_Workspace{Workspace: &leapmuxv1.LayoutWorkspaceChange{
-						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
+						WorkspaceId: "ws-1", Operation: leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
 					}}},
 				}},
 			},
 		},
 	})
 
-	assert.ElementsMatch(t, []string{kindWorkspaceRenamed, kindTerminalBell}, []string{run.next(t, ctx).Kind, run.next(t, ctx).Kind})
+	assert.ElementsMatch(t, []string{kindWorkspaceCreated, kindTerminalBell}, []string{run.next(t, ctx).Kind, run.next(t, ctx).Kind})
 	assert.Equal(t, cli.ExitOK, receive(t, ctx, run.code))
 	file, err := openEventCheckpoint(path)
 	require.NoError(t, err)
@@ -399,7 +399,7 @@ func TestAccountCheckpointSnapshotWaitsForBothHubAndWorkerBacklog(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, file.save(&eventCheckpoint{
 		Version: eventCheckpointVersion, Scope: accountCheckpointScope,
-		Filter: []string{kindWorkspaceRenamed, kindTerminalBell},
+		Filter: []string{kindWorkspaceCreated, kindTerminalBell},
 		Account: &accountEventCheckpoint{
 			OwnerID: "u-spawn", EnrollmentRevision: 1,
 			Hub: &eventHistoryPosition{JournalID: "hub", Sequence: 0, Cursor: []byte("h0")},
@@ -420,7 +420,7 @@ func TestAccountCheckpointSnapshotWaitsForBothHubAndWorkerBacklog(t *testing.T) 
 		},
 	}, worker)
 
-	run := runControlLive(t, "events", "--checkpoint", path, "--kind", "stream.ready,workspace.renamed,terminal.bell", "--snapshot", "--json")
+	run := runControlLive(t, "events", "--checkpoint", path, "--kind", "stream.ready,workspace.created,terminal.bell", "--snapshot", "--json")
 	assert.Equal(t, kindStreamReady, run.next(t, ctx).Kind)
 	bell := run.next(t, ctx)
 	assert.Equal(t, kindTerminalBell, bell.Kind)

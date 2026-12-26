@@ -475,14 +475,24 @@ describe('workspace deletion cleanup', () => {
 })
 
 describe('deleteAllWorkspacesViaAPI', () => {
-  /** Answer ListWorkspaces with `ids`, and answer each DeleteWorkspace with the status that `statuses` gives its ID. */
-  function workspaceResponses(ids: string[], statuses: Record<string, number> = {}) {
+  /** Answer the two lists, the archived one in pages, and answer each DeleteWorkspace with the status that `statuses` gives its ID. */
+  function workspaceResponses(ids: string[], statuses: Record<string, number> = {}, archived: string[][] = []) {
     const deleted: string[] = []
     const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (url.endsWith('/ListWorkspaces')) {
         return Response.json({
           workspaces: ids.map(id => ({ id })),
+        })
+      }
+      if (url.endsWith('/ListArchivedWorkspaces')) {
+        const { page } = JSON.parse(String(init?.body)) as { page: { cursor: string } }
+        const at = Number(page.cursor || 0)
+        return Response.json({
+          workspaces: archived[at]?.map(id => ({ id })),
+          page: at + 1 < archived.length
+            ? { nextCursor: String(at + 1) }
+            : {},
         })
       }
       if (url.endsWith('/DeleteWorkspace')) {
@@ -505,10 +515,16 @@ describe('deleteAllWorkspacesViaAPI', () => {
     expect(deleted.toSorted()).toEqual(['ws-1', 'ws-2', 'ws-3'])
   })
 
-  it('sends no delete for an account with no workspace', async () => {
-    const { fetch } = workspaceResponses([])
+  it('deletes the archived workspaces of every page also', async () => {
+    const { deleted } = workspaceResponses(['ws-1'], {}, [['old-1', 'old-2'], ['old-3']])
     await deleteAllWorkspacesViaAPI(hubUrl, 'session')
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(deleted.toSorted()).toEqual(['old-1', 'old-2', 'old-3', 'ws-1'])
+  })
+
+  it('sends no delete for an account with no workspace', async () => {
+    const { deleted } = workspaceResponses([])
+    await deleteAllWorkspacesViaAPI(hubUrl, 'session')
+    expect(deleted).toEqual([])
   })
 
   it('tries every delete when one fails, and reports each failure with its cause', async () => {

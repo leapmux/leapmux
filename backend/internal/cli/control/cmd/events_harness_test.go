@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -223,6 +224,9 @@ type streamHarness struct {
 	errOut *lineSink
 	done   chan error
 
+	// titles are the workspace titles that every Worker gives.
+	titles *fakeTitles
+
 	mu      sync.Mutex
 	workers map[string]*fakeWorkerSide
 }
@@ -235,10 +239,17 @@ type streamHarnessOptions struct {
 	limit       int
 	heartbeat   time.Duration
 	noReconnect bool
+	titles      map[string]string
 	// beforeRun runs before the stream starts, to install traps on the
 	// clock. A trap that it installs closes before the stream stops, so a
 	// call that it holds cannot keep the stream from stopping.
 	beforeRun func(clock *quartz.Mock)
+}
+
+// kindsWithoutTitles selects every kind but workspace.renamed, whose Worker keeps its stream for the
+// titles also when it hosts no tab any more.
+func kindsWithoutTitles() []string {
+	return slices.DeleteFunc(eventKindNames(), func(kind string) bool { return kind == kindWorkspaceRenamed })
 }
 
 func startStreamHarness(t *testing.T, opts streamHarnessOptions) *streamHarness {
@@ -256,6 +267,7 @@ func startStreamHarness(t *testing.T, opts streamHarnessOptions) *streamHarness 
 		errOut:  newLineSink(),
 		done:    make(chan error, 1),
 		workers: map[string]*fakeWorkerSide{},
+		titles:  newFakeTitles(opts.titles),
 	}
 	stopped := make(chan struct{})
 	// Registered before beforeRun, so it runs after the cleanups of the
@@ -278,7 +290,7 @@ func startStreamHarness(t *testing.T, opts streamHarnessOptions) *streamHarness 
 		tabID:        opts.tabID,
 		heartbeat:    opts.heartbeat,
 		noReconnect:  opts.noReconnect,
-		openTitles:   openFakeTitles,
+		readTitles:   h.titles.readForStream,
 		hubSession:   h.hub.session,
 		workerSource: h.workerSource,
 	}
@@ -425,7 +437,7 @@ func workspacesDeltaFor(workspaces ...*leapmuxv1.Workspace) *leapmuxv1.Workspace
 func snapshotEvent(workspaceIDs []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.WatchUserEvent {
 	wsRows := make([]*leapmuxv1.Workspace, 0, len(workspaceIDs))
 	for _, ws := range workspaceIDs {
-		wsRows = append(wsRows, &leapmuxv1.Workspace{Id: ws, SealedMeta: fakeSealedTitle(ws)})
+		wsRows = append(wsRows, &leapmuxv1.Workspace{Id: ws})
 	}
 	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Bootstrap{
 		Bootstrap: &leapmuxv1.UserSyncBootstrap{

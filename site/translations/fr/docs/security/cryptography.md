@@ -1,13 +1,13 @@
 ---
 title: "Cryptographie"
-description: "Le protocole entre l’application et un Worker, pour son évaluation : handshake Noise_NK post-quantique, algorithmes, limites, remplacement et format des clés."
+description: "Pour évaluer le protocole : handshake Noise_NK post-quantique entre l’application et un Worker, algorithmes, limites, chiffrement des modifications en transit."
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-Cette page spécifie le canal chiffré entre un client et un Worker. Elle s’adresse aux personnes qui évaluent le protocole. Pour savoir ce que le canal protège en pratique, lisez d’abord la page [Modèle de confiance](/docs/security/trust-model/).
+Cette page spécifie le canal chiffré entre un client et un Worker, ainsi que le chiffrement des [modifications qu’un Worker envoie aux autres](#a-change-on-its-way). Elle s’adresse aux personnes qui évaluent le protocole. Pour savoir ce que le canal protège en pratique, lisez d’abord la page [Modèle de confiance](/docs/security/trust-model/).
 
 Un client est un navigateur, LeapMux Desktop, la commande `leapmux` ou un autre Worker. Le client est l’initiateur, et le Worker est le répondeur.
 
@@ -101,6 +101,29 @@ Le client remplace la clé sans fermer le canal : les discussions, les terminau
 
 Un client vérifie l’âge de la clé pendant l’utilisation, lorsque le canal est inactif et après la sortie de veille de l’ordinateur. La fin de validité des identifiants [ferme tout de même le canal](/docs/security/end-access/).
 
+## Une modification en transit {#a-change-on-its-way}
+
+Chaque Worker d’un utilisateur contient les titres des espaces de travail et la [mémoire partagée](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). Un Worker qui modifie l’un de ces éléments chiffre la modification, et le Hub la stocke jusqu’à ce que tous les autres Workers l’aient lue, et normalement pendant {{< duration account-store-retention >}} au maximum. Aucun canal n’existe entre le Worker émetteur et un Worker destinataire : ce chiffrement a donc son propre format. Il comporte deux parties :
+
+- **`LMXC`** contient la modification, ou une page d’une copie complète destinée à un Worker qui en attend une.
+- **`LMXS`** contient la clé d’un `LMXC` pour un seul Worker. Le Worker émetteur en crée un pour chaque Worker de l’utilisateur.
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| En-tête | `LMXC` et la version 1 | `LMXS`, la version 1, une clé P-521 éphémère et un texte chiffré ML-KEM-1024 |
+| Chiffrement | ChaCha20-Poly1305 avec une clé aléatoire de 32 octets, qui chiffre une seule modification ou une seule copie | ChaCha20-Poly1305 avec une clé que HKDF (BLAKE2b) dérive du secret P-521 et du secret ML-KEM |
+| Nonce | 8 octets nuls et le numéro de la page. Pour une modification, ce numéro est 0. | 12 octets nuls, car chaque clé chiffre un seul texte |
+| Données associées | L’en-tête, l’ID utilisateur, la finalité, l’ID de la modification ou de la copie, et le numéro de la page | L’en-tête, le condensat SHA-256 des clés publiques du destinataire, son ID de Worker, la finalité, et l’ID de la modification ou de la copie |
+| Taille | La plus petite puissance de deux qui suffit, de 1 Kio à 2 Mio. Des zéros remplissent le reste. | Toujours 1 754 octets |
+
+La finalité est `account-change` ou `account-copy` : une page d’une copie n’est donc jamais acceptée comme une modification. La taille d’un `LMXC` n’indique au Hub qu’une classe de taille.
+
+Ce chiffrement offre moins de garanties que le canal, sur trois points :
+
+- **Le premier contact n’apporte aucune preuve.** Un Worker accepte la clé d’un autre Worker lors du premier contact, telle que le Hub l’annonce. Un client qui ouvre un canal obtient au moins une signature du propriétaire de la clé et une réponse à son Ping.
+- **Il n’offre aucune confidentialité persistante.** Une personne qui conserve le trafic ou une sauvegarde du Hub, et qui obtient plus tard le fichier `credentials.json` d’un Worker, peut lire toutes les modifications et toutes les copies chiffrées pour ce Worker.
+- **Rien ne prouve quel Worker a écrit une modification.** Une personne qui possède les identifiants d’accès au Hub d’un Worker, mais pas ses clés privées, peut effectuer les actions suivantes : obtenir les modifications chiffrées et leurs ID (mais pas leur contenu), écrire des modifications qu’aucun Worker ne peut déchiffrer, envoyer des copies qu’aucun Worker ne peut utiliser et obliger les Workers à reconstituer l’ordre des modifications.
+
 ## Les clés d’un Worker {#the-keys-of-a-worker}
 
 `leapmux daemon worker register` crée les trois paires de clés statiques sur la machine du Worker. LeapMux n’envoie pas les clés privées à une autre machine. Elles se trouvent dans [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker), sans chiffrement.
@@ -113,6 +136,7 @@ Une personne qui vole à un Worker ses identifiants d’accès au Hub, sans les 
 - Remplacer la connexion active du Worker, ce qui met le Worker hors ligne.
 - Annuler l’enregistrement du Worker.
 - Lire les ID des onglets du Worker et supprimer ces onglets.
+- Perturber les [modifications en transit](#a-change-on-its-way) de l’utilisateur.
 
 Si un enregistrement est interrompu, le Worker peut le terminer plus tard. Pour cela, il doit signer un défi avec sa clé privée, puis il obtient de nouveaux identifiants d’accès au Hub.
 
@@ -136,7 +160,7 @@ Un client fait confiance aux clés d’un Worker lors du premier contact, une fo
 | --- | --- | --- |
 | Navigateur et LeapMux Desktop | La base de données `leapmux-trust` du navigateur, distincte pour chaque compte. Les entrées expirent après un an sans utilisation. | L’application affiche les deux clés et vous demande comment procéder. |
 | Commande `leapmux` | `pins.json`, un fichier par Hub, dans le répertoire d’état de la commande | La commande s’arrête et affiche le nouveau condensat. |
-| Un Worker qui se connecte à un autre Worker | `cross-worker-pins.json` dans le répertoire d’état du Worker | La connexion échoue et indique le nouveau condensat. |
+| Un Worker qui se connecte à un autre Worker, ou qui lui envoie une modification | `cross-worker-pins.json` dans le répertoire d’état du Worker | La connexion échoue et indique le nouveau condensat. L’autre Worker ne reçoit aucune modification. |
 
 Un tunnel de LeapMux Desktop utilise les clés de l’application. Il conserve la clé avec laquelle il a démarré, et il s’arrête lorsque le Hub en annonce une autre.
 

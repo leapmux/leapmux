@@ -2070,7 +2070,7 @@ export async function renameTabViaUI(page: Page, tab: Locator, newTitle: string)
  */
 export async function openRowMenu(row: Locator | null, trigger: Locator, item: Locator) {
   await expect(async () => {
-    if (!await item.isVisible()) {
+    if (!await item.isVisible() || !await isInOpenMenu(item)) {
       // A row menu's trigger is `opacity: 0` until its row is hovered. A
       // SECTION HEADER's trigger is always painted, so that caller passes
       // `null` rather than a row to hover.
@@ -2078,7 +2078,13 @@ export async function openRowMenu(row: Locator | null, trigger: Locator, item: L
       await trigger.click()
     }
     await expect(item).toBeVisible()
+    await expect.poll(() => isInOpenMenu(item)).toBe(true)
   }).toPass()
+}
+
+/** Whether the menu of a visible item is open. A menu that closes still shows its items during its transition. */
+async function isInOpenMenu(item: Locator): Promise<boolean> {
+  return item.evaluate(el => el.closest('[popover]')?.matches(':popover-open') ?? true)
 }
 
 /**

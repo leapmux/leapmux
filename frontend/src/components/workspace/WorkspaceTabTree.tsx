@@ -71,6 +71,7 @@ import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { FolderContextMenu } from './FolderContextMenu'
 import { CheckoutBranchMenu, DirectoryMenu, folderMenuActionsFor, newTabHere, NewTabHereButton, offlineReason, pinExplanation, retryPins, unpinLocation, usePlaceActions } from './placeMenus'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
+import { LEVEL_VAR } from './workspaceIndent'
 import { menuItem } from './workspaceMenuItem'
 import * as css from './workspaceTabTree.css'
 import {
@@ -307,7 +308,7 @@ const TabLeaf: Component<{
         [rowWithRestingAction]: hasNotificationDot(),
       }}
       style={{
-        'padding-left': `${4 + props.depth * 16}px`,
+        [LEVEL_VAR]: String(props.depth),
         ...dragRow.style(),
       }}
       role="group"
@@ -352,7 +353,7 @@ const TabLeaf: Component<{
         ? `Make child of ${tabDisplayLabel(props.tab)}`
         : tabDisplayLabel(props.tab)}
     >
-      <Show when={props.onToggleChildren} fallback={<div class={css.disclosureSlot} />}>
+      <Show when={props.onToggleChildren}>
         {toggle => (
           <button
             type="button"
@@ -712,7 +713,7 @@ const PlaceRowShell: Component<{
           ? 'true'
           : undefined}
       >
-        <Show when={expandable()} fallback={<span class={css.disclosureSlot} />}>
+        <Show when={expandable()}>
           <button
             type="button"
             class={css.childDisclosure}

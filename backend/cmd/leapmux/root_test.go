@@ -299,6 +299,8 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  section       List and move built-in sidebar sections\n" +
 	"  tab           List, close, rename, move, reveal and snooze tabs of every type, and set their status\n" +
 	"  agent         Start, message, watch and configure coding agents\n" +
+	"  memory        Read and change the memory that your agents share\n" +
+	"  role          Give agents a role with its own instructions and memory\n" +
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
 	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +
@@ -781,7 +783,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "agent", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
+		"tree", "agent", "memory", "role", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "usage", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -944,13 +946,23 @@ var controlReferenceGroups = []controlReferenceGroup{
 		commands:    []string{"usage"},
 	},
 	{
+		slug:        "memory",
+		title:       "Shared Memory",
+		description: "Reference for the leapmux memory and leapmux role commands: read, save, and approve what your agents share, and give them roles.",
+		icon:        "book-open",
+		subtitle:    "Read, save, and approve what your agents share, export or import it, and give your agents roles.",
+		intro:       "These commands take the output flags of the [flags of every command](/docs/reference/commands/#flags-of-every-command), but not `--hub`, `--ssh`, or `--via-worker`. In a tab, they act as this tab, so the rules for an agent hold.",
+		weight:      13,
+		commands:    []string{"memory", "role"},
+	},
+	{
 		slug:        "daemon",
 		title:       "Daemon",
 		description: "Reference for leapmux up, down, and daemon: start, stop, and configure LeapMux as a service on this computer, with every flag.",
 		icon:        "server",
 		subtitle:    "Start, stop, and configure LeapMux as a service on this computer.",
 		intro:       controlLocalIntro + " Only `daemon worker register` has a `--hub` flag, for the Hub to register with. [Run as a Service](/docs/self-hosting/services/) explains how to start LeapMux at login or at boot. The [Configuration Reference](/docs/self-hosting/configuration-reference/) gives the YAML key and the environment variable of each flag.",
-		weight:      13,
+		weight:      14,
 		commands:    []string{"up", "down", "daemon"},
 	},
 	{
@@ -960,7 +972,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		icon:        "shield-check",
 		subtitle:    "Repair a Hub that nobody can sign in to, and manage its keys and database.",
 		intro:       controlLocalIntro + " They open the database and the key file of the Hub directly. Read [Recover Access](/docs/self-hosting/recover/) first. It states which commands need a stopped Hub.",
-		weight:      14,
+		weight:      15,
 		commands:    []string{"recover"},
 	},
 }
@@ -982,6 +994,7 @@ A command that contacts a Hub also takes ` + "`--hub`, `--ssh`, and `--via-worke
 
 - ` + "`browser`" + ` commands inside a tab in LeapMux refuse ` + "`--hub`" + `. ` + "`artifact publish` and `artifact revise`" + ` refuse all three. They act as the tab that runs them.
 - The ` + "`ssh`" + ` commands take the host as an argument, so they refuse ` + "`--ssh`" + `.
+- ` + "`memory` and `role`" + ` commands refuse all three. They act as the tab that runs them, and any machine of yours can answer them.
 - ` + "`setup`" + ` selects a Worker with ` + "`--worker`" + `, so it refuses ` + "`--ssh`" + ` and ` + "`--via-worker`" + `.
 - ` + "`context use` and `ssh bridge`" + ` refuse ` + "`--via-worker`" + `.
 

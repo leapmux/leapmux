@@ -273,13 +273,15 @@ type receiptQuestionAgent struct {
 	steerReceipt agent.NativeInputReceipt
 }
 
-func (a *receiptQuestionAgent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	_, err := a.recordingQuestionAgent.SendInputForSession("", content, attachments)
+func (a *receiptQuestionAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
+	_, err := a.recordingQuestionAgent.SendInputForSession("", agent.Input{Text: content, Attachments: attachments})
 	return a.sendReceipt, err
 }
 
-func (a *receiptQuestionAgent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	_, err := a.recordingQuestionAgent.SendInputForSession(sessionID, content, attachments)
+func (a *receiptQuestionAgent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
+	_, err := a.recordingQuestionAgent.SendInputForSession(sessionID, agent.Input{Text: content, Attachments: attachments})
 	return a.sendReceipt, err
 }
 

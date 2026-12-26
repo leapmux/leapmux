@@ -35,3 +35,6 @@ func RetryableLocator(program string, probe func(context.Context) bool) launch.L
 		return shellwrap.Spec{Program: program}, launch.Found
 	})
 }
+
+// MissingLocator is the locator of a program that is not on this machine.
+func MissingLocator() launch.Locator { return AnsweringLocator(shellwrap.Spec{}, launch.Missing) }

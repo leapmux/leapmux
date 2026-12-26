@@ -3,7 +3,7 @@ title: "Resolver problemas de máquinas y red"
 description: "Soluciones para una máquina sin conexión, un Worker que no puede registrarse, una conexión SSH que falla y un Hub que no funciona detrás de un proxy inverso."
 type: docs
 weight: 3
-source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
+source_blob: 1d51752091f28ba7c8454146abee1de3d23904e3
 ---
 
 Use esta página cuando LeapMux no pueda conectarse a una de sus máquinas o cuando un Hub no funcione detrás de un proxy inverso. Cada sección empieza por el síntoma que usted observa.
@@ -61,6 +61,8 @@ Si el Hub ya no conoce el token, registre de nuevo el Worker:
 2. **En la máquina:** Ejecute `leapmux daemon worker stop`.
 3. **En la máquina:** Elimine `credentials.json` del directorio de datos, que de forma predeterminada es `~/.local/share/leapmux/worker`.
 4. [Registre la máquina](/docs/machines/outbound-worker/) de nuevo.
+
+No elimine `worker.db`. Ese archivo contiene los títulos de sus espacios de trabajo y la memoria compartida. Si en el paso 1 LeapMux le pide que acepte la eliminación de la única copia, acéptela: la máquina vuelve a aportar su copia después de que usted la registre de nuevo.
 
 ### El Worker no está registrado {#the-worker-is-unregistered}
 

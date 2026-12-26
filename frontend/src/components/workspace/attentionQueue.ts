@@ -1,10 +1,15 @@
-import type { PermissionPrompt } from '~/components/chat/model/controlPrompt'
+import type { ControlAnswerResult } from '~/components/chat/controls/types'
+import type { PermissionOption, PermissionPrompt } from '~/components/chat/model/controlPrompt'
+import type { PermissionPresetController } from '~/components/chat/providerSettings'
+import type { MemoryQuestion } from '~/components/memory/memoryQuestions'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
 import type { ControlRequest } from '~/stores/control.store'
+import type { QuestionAnswer } from '~/stores/memory.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
+import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -18,27 +23,58 @@ import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { compactDirectoryLabel, repoKeyAndLabel, shortRepoLabel, tabGitToplevelForKey } from './branchKeys'
 import { effectiveTabDirectory, NO_BRANCH_LABEL } from './workspaceTabTree.model'
 
-export type AttentionTier = 'action' | 'error' | 'ready'
+/** The rank of an entry. A question about the memory stops no agent, so it stands below every prompt. */
+export type AttentionTier = 'action' | 'question' | 'error' | 'ready'
 
-export interface AttentionItem {
-  /** Stable tab key (`${type}:${id}`). */
+/** What the section shows of every entry. */
+interface AttentionEntry {
+  /** Stays the same while the entry can change. */
   key: string
-  tab: Tab
-  workspaceId: string
-  workspaceTitle: string
+  title: string
   tier: AttentionTier
   /** Concise human-readable reason (e.g. "Needs permission", "Exited (1)", "Ready"). */
   reasonLabel: string
-  /** Compact context subtitle: `<Workspace> · <shortRepo> · <branch>` or `<Workspace> · ~/dir` or `<Workspace> · <Parent>`. */
+  /** Where the entry belongs. */
   subtitle: string
-  /** Count of pending control requests on this tab (Tier 1 only; 0 otherwise). */
-  pendingCount: number
-  /** Ordering timestamp: FIFO for Tier 1, newest-first for Tiers 2 & 3. */
+  /** Ordering timestamp: FIFO for the tiers that wait for an answer, newest-first for the others. */
   timestamp: number
-  /** False for Tier 1 (pinned until answered/canceled); true for Tiers 2 & 3. */
+  /** False for an entry that waits for an answer. */
   dismissable: boolean
-  /** The request that the entry shows (Tier 1 only). An agent can wait for more than one. */
+}
+
+/** A tab that waits for the user, failed, or finished. */
+export interface TabAttentionItem extends AttentionEntry {
+  kind: 'tab'
+  /** The subtitle is `<Workspace> · <shortRepo> · <branch>` or `<Workspace> · ~/dir` or `<Workspace> · <Parent>`. */
+  tab: Tab
+  workspaceId: string
+  workspaceTitle: string
+  /** Count of pending control requests on this tab (`action` only; 0 otherwise). */
+  pendingCount: number
+  /** The request that the entry shows (`action` only). An agent can wait for more than one. */
   request?: ControlRequest | undefined
+}
+
+/** A question about the shared memory. It belongs to no tab. */
+export interface MemoryAttentionItem extends AttentionEntry {
+  kind: 'memory'
+  question: MemoryQuestion
+}
+
+export type AttentionItem = TabAttentionItem | MemoryAttentionItem
+
+/** What the entries can do without a look at the chat or at a dialog. */
+export interface AttentionQueueActions {
+  /** The permission presets that an approval of the request can select. */
+  permissionPresets: (request: ControlRequest) => PermissionPresetController | undefined
+  /** Send one option of a permission prompt. It rejects when the Worker does not take the answer. */
+  answer: (request: ControlRequest, option: PermissionOption) => Promise<ControlAnswerResult>
+  /** Answer a question about the memory. It never rejects, because it reports a failure itself. */
+  answerQuestion: (question: MemoryQuestion, answer: Pick<QuestionAnswer, 'allow' | 'level'>) => Promise<unknown>
+  /** Let the user write the text of the entry before they allow it. */
+  editQuestion: (question: MemoryQuestion) => void
+  /** Hide an entry until a time, or until its tab needs attention for something new. */
+  snooze: (item: AttentionItem, until: Date) => Promise<unknown>
 }
 
 export interface BuildAttentionQueueOptions {
@@ -47,6 +83,8 @@ export interface BuildAttentionQueueOptions {
   isWorkspaceArchived: (workspaceId: string) => boolean
   getTabsForWorkspace: (workspaceId: string) => readonly Tab[]
   getControlRequests: (agentId: string) => readonly ControlRequest[]
+  /** The questions about the memory, also the snoozed ones. */
+  memoryQuestions?: readonly MemoryQuestion[]
   repoGitStore: RepoGitStore
   workerInfoFn?: (id: string) => WorkerInfo | null
   /** Tab keys currently visible on screen in the active workspace; excluded for Tiers 2 & 3 only. */
@@ -55,14 +93,15 @@ export interface BuildAttentionQueueOptions {
   isTabVisible?: (tab: Tab) => boolean
   /** Reactive optimistic local pending ack sequence for `tab` (`0` when none). */
   getPendingAckSeq?: (tab: Tab) => number
-  /** Epoch milliseconds. A tab whose snooze ends after this time has no entry. */
+  /** Epoch milliseconds. A tab or a question whose snooze ends after this time has no entry. */
   now?: number
 }
 
 const TIER_RANK: Record<AttentionTier, number> = {
   action: 0,
-  error: 1,
-  ready: 2,
+  question: 1,
+  error: 2,
+  ready: 3,
 }
 
 function isChildOrSubagent(tab: Tab): boolean {
@@ -181,6 +220,8 @@ function isStartupFailed(tab: Tab): boolean {
  * - Tier 3 (`ready`, newest-first, dismissable): root tabs only with an unseen
  *   turn completion or terminal activity notification.
  *
+ * The questions about the memory (`question`, FIFO, non-dismissable) stand between Tier 1 and Tier 2.
+ *
  * Excludes archived workspaces for all tiers, and excludes tabs currently visible
  * on screen (`visibleTabKeys`) for Tiers 2 & 3.
  */
@@ -297,8 +338,30 @@ function classifyAttentionTab(
   return assertNever(kind)
 }
 
+/** When the snooze of a question ends, in epoch milliseconds. 0 without a snooze. */
+export function questionSnoozedUntil({ request }: MemoryQuestion): number {
+  return request.snoozedUntil
+    ? timestampMs(request.snoozedUntil)
+    : 0
+}
+
+function questionItem(question: MemoryQuestion): MemoryAttentionItem {
+  return {
+    kind: 'memory',
+    key: `memory:${question.view.requestId}`,
+    title: question.title,
+    tier: 'question',
+    reasonLabel: question.reason,
+    subtitle: question.place,
+    timestamp: question.askedAt,
+    dismissable: false,
+    question,
+  }
+}
+
 export function buildAttentionQueue(opts: BuildAttentionQueueOptions): AttentionItem[] {
-  const items: AttentionItem[] = []
+  const now = opts.now ?? Number.POSITIVE_INFINITY
+  const items: AttentionItem[] = (opts.memoryQuestions ?? []).filter(question => questionSnoozedUntil(question) <= now).map(questionItem)
 
   for (const ws of opts.workspaces) {
     if (opts.isWorkspaceArchived(ws.id))
@@ -315,7 +378,9 @@ export function buildAttentionQueue(opts: BuildAttentionQueueOptions): Attention
       if (!classified)
         continue
       items.push({
+        kind: 'tab',
         key,
+        title: tabDisplayLabel(tab),
         tab,
         workspaceId: ws.id,
         workspaceTitle,
@@ -329,9 +394,9 @@ export function buildAttentionQueue(opts: BuildAttentionQueueOptions): Attention
     const rankDiff = TIER_RANK[a.tier] - TIER_RANK[b.tier]
     if (rankDiff !== 0)
       return rankDiff
-    if (a.tier === 'action')
-      return a.timestamp - b.timestamp
-    return b.timestamp - a.timestamp
+    return a.tier === 'action' || a.tier === 'question'
+      ? a.timestamp - b.timestamp
+      : b.timestamp - a.timestamp
   })
 
   return items

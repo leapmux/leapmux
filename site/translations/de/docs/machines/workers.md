@@ -3,7 +3,7 @@ title: "Ihre Rechner (Worker)"
 description: "Die Liste Workers zeigt, welche Rechner online sind. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 465edac8dee18279b60c8c3cad197b78d3deb8e4
 ---
 
 Diese Seite erklärt den Abschnitt **Workers** der linken Seitenleiste. Er zeigt die Rechner, auf denen Ihre Agents laufen, und Sie steuern dort jeden Rechner.
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 Wenn der Befehl `--hub` verwendet hat, übergeben Sie hier dieselbe Option `--hub`. Die nächste Verbindung speichert den neuen Schlüssel.
 
-Auch ein Worker merkt sich die Schlüssel anderer Worker, zum Beispiel für einen Tunnel, der in einem Tab gestartet wird. Entfernen Sie einen solchen Schlüssel auf dem Rechner, der die Verbindung gestartet hat:
+Auch ein Worker merkt sich die Schlüssel Ihrer anderen Worker. Er benötigt diese Schlüssel, um Änderungen an den Titeln Ihrer Workspaces und am gemeinsamen Gedächtnis zu senden, und für einen Tunnel, der in einem Tab gestartet wird. Solange der Schlüssel eines anderen Rechners vom gespeicherten Schlüssel abweicht, erhält dieser andere Rechner keine Änderung, und **Preferences → Memory** weist darauf hin. Nachdem Sie den neuen Schlüssel geprüft haben, entfernen Sie den gespeicherten Schlüssel auf dem Rechner, der den neuen ablehnt:
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -144,7 +144,9 @@ Um den SHA-256-Wert jedes Schlüssels zu sehen, dem diese App oder dieser Browse
 
 ## Einen Rechner entfernen {#remove-a-machine}
 
-**Deregister…** im Menü beendet alles, was auf dem Rechner läuft, und entfernt den Rechner aus LeapMux. Bei einem SSH-Rechner enthält das Menü stattdessen [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Um den Rechner wieder zu verwenden, fügen Sie ihn erneut hinzu. Die Seite [Worker verwalten](/docs/self-hosting/managing-workers/) erklärt, was auf seinem Datenträger bleibt.
+**Deregister…** im Menü beendet alles, was auf dem Rechner läuft, und entfernt den Rechner aus LeapMux. Bei einem SSH-Rechner enthält das Menü stattdessen [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Um den Rechner wieder zu verwenden, fügen Sie ihn erneut hinzu. Die Seite [Worker verwalten](/docs/self-hosting/managing-workers/#remove-a-worker) erklärt, was auf seinem Datenträger bleibt.
+
+Wenn dies Ihr einziger Rechner ist, verlieren Sie auch [die Titel Ihrer Workspaces und das gemeinsame Gedächtnis](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). Der Dialog bittet Sie dann, dem zuzustimmen.
 
 ## Verwandte Seiten {#related}
 

@@ -749,7 +749,7 @@ func TestGoal_DeliveredTextCommandPersistsThroughTheOutputSink(t *testing.T) {
 	startGoalAgentProcess(t, svc, agentID, claudetest.StartEchoWithGoalCommand)
 	require.Equal(t, []agent.GoalAction{agent.GoalActionSet, agent.GoalActionClear}, svc.Agents.SupportedGoalActions(agentID), "startup advertises the fixture's goal command before delivery")
 
-	_, err := svc.Agents.SendInput(agentID, "/goal ship the release", nil)
+	_, err := svc.Agents.SendInput(agentID, agent.Input{Text: "/goal ship the release"})
 	require.NoError(t, err)
 	stored, err := svc.Output.LoadGoal(t.Context(), agentID)
 	require.NoError(t, err)

@@ -185,10 +185,16 @@ message GitRepoStatus {
   bool type_changed = 9;
   bool added = 10;
   bool untracked = 11;
+  // The URL that Git fetches from, for a person to read and to copy. An HTTP URL has no user and
+  // no password here.
   string origin_url = 12;
   string toplevel = 13;
   bool is_worktree = 14;
   // Main repository root shared across linked worktrees (equal to toplevel for
   // the primary working tree, or the common bare git directory for a bare repo).
   string repo_root = 15;
+  // The normalized identity of the repository, such as "github.com/acme/api". Two
+  // clones with an SSH and an HTTPS remote have the same one. "local/<id>" stands for
+  // a repository without a remote. Empty until somebody stores something for such a one.
+  string repository_key = 16;
 }

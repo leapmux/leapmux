@@ -49,9 +49,11 @@ describe('scopeCatalogue', () => {
 
   // The user's own example, stated as a test: tick workspace:write and
   // workspace:read is implied. The disabled checkbox the form renders and
-  // the submitted closure both derive from this one rule.
+  // the submitted closure both derive from this one rule. The titles of the
+  // workspaces come from a Worker, so both need worker:read also.
   it('implies the read half of a write', () => {
-    expect(impliedScopes([Scope.WORKSPACE_WRITE])).toEqual(new Set([Scope.WORKSPACE_READ]))
+    expect(impliedScopes([Scope.WORKSPACE_WRITE])).toEqual(new Set([Scope.WORKSPACE_READ, Scope.WORKER_READ]))
+    expect(impliedScopes([Scope.WORKSPACE_READ])).toEqual(new Set([Scope.WORKER_READ]))
   })
 
   it('includes execution with terminal control while keeping both narrower grants independent', () => {
@@ -77,7 +79,7 @@ describe('scopeCatalogue', () => {
   })
 
   it('closes to the ticked set when nothing is implied', () => {
-    expect(closeScopes([Scope.WORKSPACE_READ])).toEqual([Scope.WORKSPACE_READ])
+    expect(closeScopes([Scope.ACCOUNT_READ])).toEqual([Scope.ACCOUNT_READ])
   })
 
   // Enum order is the canonical order the hub sorts a stored ceiling by, and

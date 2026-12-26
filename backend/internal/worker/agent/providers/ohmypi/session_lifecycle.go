@@ -169,7 +169,7 @@ func (a *Agent) applySessionIdentityLocked(sessionID, sessionFile string) sessio
 // omp's new_session answers with a cancellation flag alone, so a get_state
 // follows it for the new session's file. new_session also clears omp's own
 // subagent registry, so the subagents the replaced session ran end here too.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(string) (string, error) {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
 	raw, err := a.sendCommand(CommandNewSession, nil, a.APITimeout())

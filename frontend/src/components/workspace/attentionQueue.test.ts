@@ -1,5 +1,8 @@
+import type { AttentionItem } from './attentionQueue'
+import type { MemoryQuestion } from '~/components/memory/memoryQuestions'
 import type { ControlRequest } from '~/stores/control.store'
 import type { AgentTab, TerminalTab } from '~/stores/tab.types'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -58,6 +61,8 @@ function makeControlRequest(overrides: Partial<ControlRequest> & { requestId: st
     ...overrides,
   }
 }
+
+const tabsOf = (items: AttentionItem[]) => items.filter(item => item.kind === 'tab')
 
 describe('buildAttentionQueue', () => {
   it('orders Tier 1 FIFO, then Tier 2 newest-first, then Tier 3 newest-first from synced Worker attention', () => {
@@ -129,7 +134,7 @@ describe('buildAttentionQueue', () => {
       repoGitStore,
     })
 
-    expect(items.map(i => [
+    expect(tabsOf(items).map(i => [
       i.tab.id,
       i.tier,
       i.reasonLabel,
@@ -185,7 +190,7 @@ describe('buildAttentionQueue', () => {
     expect(queue([])).toEqual([])
     expect(queue([
       makeControlRequest({ requestId: 'r1', agentId: 'a-worker-input' }),
-    ]).map(item => [item.tab.id, item.tier])).toEqual([
+    ]).map(item => [item.kind === 'tab' && item.tab.id, item.tier])).toEqual([
       ['a-worker-input', 'action'],
     ])
   })
@@ -230,7 +235,7 @@ describe('buildAttentionQueue', () => {
       repoGitStore,
     })
 
-    expect(items.map(i => i.tab.id)).toEqual(['a-newer'])
+    expect(tabsOf(items).map(i => i.tab.id)).toEqual(['a-newer'])
   })
 
   it('includes child and native subagent blockers/errors while excluding child completions and activity', () => {
@@ -288,7 +293,7 @@ describe('buildAttentionQueue', () => {
       repoGitStore,
     })
 
-    expect(items.map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
+    expect(tabsOf(items).map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
       ['child-blocked', 'Approve plan', 'Core · Planner'],
       ['sub-err', 'Error', 'Core · Planner'],
     ])
@@ -344,7 +349,7 @@ describe('buildAttentionQueue', () => {
       ]),
     })
 
-    expect(items.map(i => i.tab.id)).toEqual(['a-vis-blocker', 'a-hid-done'])
+    expect(tabsOf(items).map(i => i.tab.id)).toEqual(['a-vis-blocker', 'a-hid-done'])
   })
 
   it('formats checkout and directory subtitles and labels startup failures', () => {
@@ -352,6 +357,7 @@ describe('buildAttentionQueue', () => {
       workerId: 'w1',
       toplevel: '/home/dev/app',
       originUrl: 'https://github.com/org/app.git',
+      repositoryKey: 'github.com/org/app',
       branch: 'feat/ux',
     })
     const ws = makeWorkspace('ws-1', 'Work')
@@ -394,7 +400,7 @@ describe('buildAttentionQueue', () => {
       }),
     })
 
-    expect(items.map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
+    expect(tabsOf(items).map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
       ['a-git', 'Failed to start', 'Work · app · feat/ux'],
       ['t-dir', 'New output', 'Work · ~/scripts'],
     ])
@@ -481,7 +487,7 @@ describe('buildAttentionQueue', () => {
       repoGitStore,
     })
 
-    expect(items.map(i => [
+    expect(tabsOf(items).map(i => [
       i.tab.id,
       i.tier,
       i.reasonLabel,
@@ -552,7 +558,7 @@ describe('buildAttentionQueue', () => {
       isTabVisible: tab => tab.tileId?.startsWith('fw-tile-') ?? false,
     })
 
-    expect(items.map(i => i.tab.id)).toEqual(['a-float-act'])
+    expect(tabsOf(items).map(i => i.tab.id)).toEqual(['a-float-act'])
   })
 
   it('gives the request that the entry shows, and hides a snoozed tab of each tier until its time', () => {
@@ -562,7 +568,7 @@ describe('buildAttentionQueue', () => {
       makeAgent({ id: 'ready', attentionSeq: 1n, attentionKind: TabAttentionKind.COMPLETED, attentionSnoozedUntilMs: 2000n }),
       makeAgent({ id: 'error', attentionSeq: 1n, attentionKind: TabAttentionKind.ERROR }),
     ]
-    const entriesAt = (now: number) => buildAttentionQueue({
+    const entriesAt = (now: number) => tabsOf(buildAttentionQueue({
       titleOf: fakeTitleOf,
       workspaces: [makeWorkspace('ws-1', 'Backend')],
       isWorkspaceArchived: () => false,
@@ -572,7 +578,7 @@ describe('buildAttentionQueue', () => {
         : [],
       repoGitStore,
       now,
-    }).map(({ tab, request }) => [tab.id, request?.requestId])
+    })).map(({ tab, request }) => [tab.id, request?.requestId])
     expect(entriesAt(999)).toEqual([['error', undefined]])
     expect(entriesAt(1000)).toEqual([['asks', 'r1'], ['error', undefined]])
     expect(entriesAt(2000)).toEqual([['asks', 'r1'], ['error', undefined], ['ready', undefined]])
@@ -588,5 +594,48 @@ describe('permissionSubject', () => {
     ['nothing', { input: { path: 7 } }, ''],
   ])('gives %s', (_, permission, subject) => {
     expect(permissionSubject({ options: [], ...permission })).toBe(subject)
+  })
+})
+
+describe('buildAttentionQueue with questions about the memory', () => {
+  const question = (requestId: string, askedAt: number, snoozedUntil?: number) => ({
+    view: { requestId, changeId: `${requestId}-1` },
+    request: { ...(snoozedUntil !== undefined && { snoozedUntil: timestampFromMs(snoozedUntil) }) },
+    title: `Question ${requestId}`,
+    reason: 'Codex asks',
+    place: 'acme/app',
+    askedAt,
+  }) as unknown as MemoryQuestion
+  const queueAt = (now: number, memoryQuestions: MemoryQuestion[], tabs: AgentTab[] = []) => buildAttentionQueue({
+    titleOf: fakeTitleOf,
+    workspaces: [makeWorkspace('ws-1', 'Backend')],
+    isWorkspaceArchived: () => false,
+    getTabsForWorkspace: () => tabs,
+    getControlRequests: id => id === 'asks'
+      ? [makeControlRequest({ requestId: 'r1', agentId: 'asks', receivedAt: 900 })]
+      : [],
+    memoryQuestions,
+    repoGitStore,
+    now,
+  })
+
+  it('puts them below each prompt and above each error, the oldest first', () => {
+    const items = queueAt(1000, [question('new', 500), question('old', 100)], [
+      makeAgent({ id: 'error', attentionSeq: 1n, attentionKind: TabAttentionKind.ERROR, attentionOccurredAtMs: 999n }),
+      makeAgent({ id: 'asks' }),
+    ])
+    expect(items.map(({ kind, tier, title }) => [kind, tier, title])).toEqual([
+      ['tab', 'action', 'asks'],
+      ['memory', 'question', 'Question old'],
+      ['memory', 'question', 'Question new'],
+      ['tab', 'error', 'error'],
+    ])
+    expect(items[1]).toMatchObject({ key: 'memory:old', reasonLabel: 'Codex asks', subtitle: 'acme/app', timestamp: 100, dismissable: false })
+  })
+
+  it('hides a snoozed one until its time', () => {
+    const questions = [question('q', 100, 1000)]
+    expect(queueAt(999, questions)).toEqual([])
+    expect(queueAt(1000, questions)).toHaveLength(1)
   })
 })

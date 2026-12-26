@@ -78,7 +78,7 @@ func TestGrokIgnoresAnUnreadableSessionNotification(t *testing.T) {
 func TestGrokIgnoresTheNotificationsOfARetiredSession(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGrokAgent(t, agent.Options{}, openingSession("session-2"))
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	sessionInfos := sink.SessionInfoCount()
 

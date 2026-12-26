@@ -1,0 +1,323 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "leapmux/v1/agent.proto";
+import "leapmux/v1/channel.proto";
+import "leapmux/v1/memory.proto";
+import "leapmux/v1/workspace.proto";
+
+// The account store holds what every machine of a user must know: the titles of the
+// workspaces and the shared memory. Each Worker keeps the whole store in its own database.
+// The Hub gives the order of the changes, and it passes each change on in a sealed form.
+
+// ---------------------------------------------------------------------------
+// What the Workers write and read. The Hub never sees these messages.
+// ---------------------------------------------------------------------------
+
+// StoredObject is one object after a change. A change always holds the whole object.
+message StoredObject {
+  // "workspace/<workspace ID>", or "memory/<ID>". The Hub sees it.
+  string object_id = 1;
+  uint64 revision = 2; // 1 creates the object.
+  // The body stays in the object for 30 days, so the user can restore it. After that, only
+  // this mark stays, for good.
+  bool deleted = 3;
+  ChangeActor changed_by = 4; // In agent.proto.
+  // The change that made the version that this one replaces. Empty for a new object. A
+  // change that waits goes out only while this is still the present version.
+  string replaces_change_id = 5;
+  // Only in a change that goes out again: the change that first made this version, and the
+  // time of its commit. Two versions of one object compare by this time.
+  string first_change_id = 6;
+  google.protobuf.Timestamp first_committed_at = 7;
+  oneof body {
+    WorkspaceInfo workspace = 10;
+    MemoryEntry memory_entry = 11;
+    MemoryInstructions memory_instructions = 12;
+    MemoryRole memory_role = 13;
+    MemorySettings memory_settings = 14;
+    MemoryRequest memory_request = 15;
+    MemoryRepositoryGroup memory_repository_group = 16;
+    MemoryReadState memory_read_state = 17;
+  }
+}
+
+// AccountChange is the plaintext of a sealed change.
+message AccountChange {
+  repeated StoredObject objects = 1; // 1 to 100, each object once.
+}
+
+// StoredVersion is one version of an object in a full copy.
+message StoredVersion {
+  StoredObject object = 1;
+  string change_id = 2; // The change that first made this version.
+  google.protobuf.Timestamp changed_at = 3;
+  google.protobuf.Timestamp superseded_at = 4; // Absent for the present version.
+}
+
+// AccountCopyPage is the plaintext of one page of a full copy.
+message AccountCopyPage {
+  repeated StoredVersion versions = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Between a Worker and the Hub: calls of WorkerConnectorService.
+// ---------------------------------------------------------------------------
+
+// AccountStorePosition proves which changes a Worker holds. The hash covers every change up
+// to the position, so two histories with one length differ.
+message AccountStorePosition {
+  uint64 position = 1;
+  bytes history_hash = 2; // 32 bytes. All zero at position 0.
+}
+
+message SyncAccountStoreRequest {
+  AccountStorePosition held = 1;
+  // The Worker holds this position, but it cannot continue from it.
+  bool needs_copy = 2;
+  // A full copy that did not open. The Hub deletes it, so that a machine can send another one.
+  string refused_copy_id = 3;
+  // A rebuild whose answer did not arrive.
+  AccountStorePosition proposed = 4;
+  // After an AccountRebuild with has_more: the Worker took over the changes up to here.
+  uint64 left_after = 5;
+  // Workspaces with an entry of the memory, but without a title in the store.
+  repeated string untitled_workspace_ids = 6;
+}
+
+message SyncAccountStoreResponse {
+  // The Hub knows proposed, so held is out of date.
+  bool proposal_accepted = 1;
+  oneof step {
+    AccountChanges changes = 2;
+    AccountCopyOffer copy = 3;
+    // Another Worker must send a full copy first.
+    google.protobuf.Empty wait_for_copy = 4;
+    AccountRebuild rebuild = 5;
+  }
+  // The Workers use the clock of the Hub for the 30 days, so each copy forgets at the same time.
+  google.protobuf.Timestamp hub_time = 6;
+  repeated AccountStoreWorker workers = 7; // Every registered Worker of the user.
+}
+
+message AccountChanges {
+  repeated SealedAccountChange changes = 1; // From the known position + 1, without a gap.
+  bool has_more = 2;
+  // Workspaces that the user deleted, and that have a title in the store or stand in
+  // untitled_workspace_ids. Complete when has_more is false.
+  repeated string deleted_workspace_ids = 3;
+}
+
+message SealedAccountChange {
+  uint64 position = 1;
+  string change_id = 2;
+  google.protobuf.Timestamp committed_at = 3; // In whole milliseconds.
+  bytes wrapped_key = 4; // LMXS, for the Worker that asks. Empty when the change has none for it.
+  bytes sealed = 5;      // LMXC, purpose "account-change".
+}
+
+message AccountCopyOffer {
+  string copy_id = 1;
+  AccountStorePosition held = 2; // What the copy holds.
+  uint32 pages = 3;
+  bytes wrapped_key = 4;
+}
+
+// The order must start again from the copy of this Worker.
+message AccountRebuild {
+  uint64 head_position = 1;
+  repeated SealedAccountChange left = 2; // The changes that the Hub still holds, after left_after.
+  bool has_more = 3;
+}
+
+message AccountStoreWorker {
+  string worker_id = 1;
+  WorkerPublicKeys keys = 2;
+  // It has everything, or the Hub still holds what it misses.
+  bool has_copy = 3;
+  bool up_to_date = 4;
+  // It needs a full copy, and none is on its way from another Worker than the one that asks.
+  bool wants_copy = 5;
+  google.protobuf.Timestamp last_contact_at = 6;
+  // Its removal needs accept_last_copy. The Hub uses one function for this and for the check.
+  bool only_copy = 7;
+}
+
+// What the Hub must know of an object: enough to compare the revisions.
+message AccountChangeObject {
+  string object_id = 1;
+  uint64 revision = 2; // The present revision must be one less.
+  bool deleted = 3;
+}
+
+message WrappedAccountKey {
+  string worker_id = 1;
+  bytes wrapped_key = 2;
+}
+
+message CommitAccountChangeRequest {
+  string change_id = 1;
+  // What the writer holds. The Hub refuses a writer whose history it does not know.
+  AccountStorePosition held = 2;
+  repeated AccountChangeObject objects = 3;
+  bytes sealed = 4;
+  // One key for each registered Worker of the user, also for the writer.
+  repeated WrappedAccountKey keys = 5;
+  // Workers whose public keys differ from the pin of the writer.
+  repeated string withheld_worker_ids = 6;
+}
+
+message CommitAccountChangeResponse {
+  oneof outcome {
+    CommittedAccountChange committed = 1;
+    AccountChangeConflict conflict = 2;
+    // The list of the Workers changed. Seal the change again.
+    google.protobuf.Empty workers_changed = 3;
+    // These workspaces are deleted, or they belong to another user. Leave their titles out.
+    MissingWorkspaces missing_workspaces = 4;
+    // The Hub does not know the history of the writer. Synchronize first.
+    google.protobuf.Empty unknown_position = 5;
+  }
+}
+
+message CommittedAccountChange {
+  uint64 position = 1;
+  google.protobuf.Timestamp committed_at = 2;
+}
+
+message AccountChangeConflict {
+  repeated string object_ids = 1;
+}
+
+message MissingWorkspaces {
+  repeated string workspace_ids = 1;
+}
+
+message PutAccountCopyPageRequest {
+  string for_worker_id = 1;
+  string copy_id = 2;
+  AccountStorePosition held = 3;
+  uint32 page = 4; // From 1.
+  uint32 pages = 5; // At most 128.
+  bytes sealed = 6;      // LMXC, purpose "account-copy".
+  bytes wrapped_key = 7; // With page 1.
+}
+
+message PutAccountCopyPageResponse {
+  oneof outcome {
+    google.protobuf.Empty stored = 1;
+    // The position of the copy is not known any more. Start again with the present state.
+    google.protobuf.Empty start_again = 2;
+    // The Worker does not wait any more, or the copy of another source is on its way.
+    google.protobuf.Empty stop = 3;
+  }
+}
+
+message GetAccountCopyPageRequest {
+  string copy_id = 1;
+  uint32 page = 2;
+}
+
+message GetAccountCopyPageResponse {
+  bytes sealed = 1;
+}
+
+message RebuildAccountStoreRequest {
+  AccountStorePosition held = 1;
+  AccountStorePosition proposed = 2; // Its hash is 32 random bytes.
+  uint64 seen_head_position = 3;     // Of AccountRebuild.
+  repeated AccountChangeObject objects = 4; // Every object of the Worker, also each deleted one.
+}
+
+message RebuildAccountStoreResponse {
+  bool rebuilt = 1; // False: the state changed since. Synchronize again.
+}
+
+// ---------------------------------------------------------------------------
+// Between a client and a Worker.
+// ---------------------------------------------------------------------------
+
+enum AccountStoreStatus {
+  ACCOUNT_STORE_STATUS_UNSPECIFIED = 0;
+  // The Worker did not reach the Hub since its start. It shows the copy that it has.
+  ACCOUNT_STORE_STATUS_CONNECTING = 1;
+  ACCOUNT_STORE_STATUS_READY = 2;
+  // The Worker never had a copy, so it has only what somebody added there.
+  ACCOUNT_STORE_STATUS_WAITS_FOR_FIRST_COPY = 3;
+  // The Worker has an old copy and shows it, but it cannot continue from it.
+  ACCOUNT_STORE_STATUS_WAITS_FOR_COPY = 4;
+}
+
+// AccountStoreLevel tells a client which Worker to ask, and when to ask again. It holds no
+// content.
+message AccountStoreLevel {
+  AccountStoreStatus status = 1;
+  uint64 position = 2;
+  uint64 workspace_position = 3; // Of the last change of a workspace title.
+  uint64 memory_position = 4;    // Of the last change of the shared memory.
+  uint32 waiting_changes = 5;    // Changes that did not reach the Hub yet.
+}
+
+message GetAccountStoreRequest {
+  // Ask the Hub for new changes first. A command outside a tab selects its Worker with this call,
+  // so each later call of the command sees a change of another machine.
+  bool refresh = 1;
+}
+
+message GetAccountStoreResponse {
+  AccountStoreLevel level = 1;
+  repeated AccountStoreMachine machines = 2;
+}
+
+message AccountStoreMachine {
+  string worker_id = 1;
+  bool has_copy = 2;
+  bool up_to_date = 3;
+  google.protobuf.Timestamp last_contact_at = 4;
+  bool key_changed = 5; // This Worker sends it nothing, because its keys differ from the pin.
+  bool only_copy = 6;   // See AccountStoreWorker.
+}
+
+message ListWorkspaceInfoRequest {
+  // Ask the Hub for new changes first. A command outside a tab sets it.
+  bool refresh = 1;
+}
+
+message ListWorkspaceInfoResponse {
+  AccountStoreLevel level = 1;
+  repeated WorkspaceInfoView workspaces = 2;
+}
+
+message WorkspaceInfoView {
+  string workspace_id = 1;
+  uint64 revision = 2; // 0 while the first title waits for the Hub.
+  WorkspaceInfo info = 3;
+  bool waiting = 4; // This title did not reach the Hub yet.
+  string change_id = 5; // The change that made this version.
+}
+
+message SetWorkspaceTitleRequest {
+  string workspace_id = 1;
+  string title = 2;
+  // The version that the caller saw (WorkspaceInfoView.change_id). Empty: the last writer
+  // wins. Aborted means that the title has another version.
+  string expected_change_id = 3;
+  string change_id = 4; // Chosen by the caller. A repeated call returns the first result.
+  // The caller created the workspace, and this is its first title. It replaces no title that
+  // the workspace got meanwhile. Only such a title can wait for the Hub or for a copy: a
+  // machine that lacks the present title cannot tell a rename from a first title.
+  bool new_workspace = 5;
+  // The caller saw that the workspace has no title. Aborted means that it has one now.
+  bool expected_untitled = 6;
+}
+
+message SetWorkspaceTitleResponse {
+  // The present title. Another device can have replaced the one of the request already, or
+  // before a repeated call.
+  WorkspaceInfoView workspace = 1;
+  // The level that workspace belongs to. The Worker pushes its level before this answer, so the
+  // order of the two says nothing.
+  AccountStoreLevel level = 2;
+}

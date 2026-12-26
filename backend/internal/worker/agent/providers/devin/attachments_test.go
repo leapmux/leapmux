@@ -48,7 +48,7 @@ func TestDevinPromptStatesTheNameOfEachTextFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := newDevinPeer(t, nil)
-			_, err := p.agent.SendInput(tc.content, tc.attachments)
+			_, err := p.agent.SendInput(agent.Input{Text: tc.content, Attachments: tc.attachments})
 			require.NoError(t, err)
 			request := p.await(acp.MethodSessionPrompt)
 			assert.Equal(t, tc.want, joinedText(t, request.Params["prompt"]))

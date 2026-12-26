@@ -3,7 +3,7 @@ title: "Worker 관리하기"
 description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
 type: docs
 weight: 7
-source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
+source_blob: 6e1e6ce419e69278c41fdf573188e87d11629bb7
 ---
 
 이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
@@ -53,7 +53,7 @@ Worker는 다음 파일을 데이터 디렉터리에 보관합니다. 기본 위
 | 파일 | 내용 | 보호 | 백업 |
 | --- | --- | --- | --- |
 | `credentials.json` | Hub의 주소, Worker의 토큰, Worker의 개인 키 | 필요합니다. 사본이 있으면 이 Worker로 행세할 수 있습니다. | 필요합니다. |
-| `worker.db` | 암호화되지 않은 대화와 터미널 출력 | 필요합니다. 소스 코드와 비밀번호가 들어 있을 수 있습니다. | 기록을 보존하려면 필요합니다. |
+| `worker.db` | 암호화되지 않은 대화, 터미널 출력, 모든 워크스페이스의 제목, 공유 메모리 | 필요합니다. 소스 코드와 비밀번호가 들어 있을 수 있습니다. | 기록을 보존하려면 필요합니다. 컴퓨터가 한 대뿐이면 이 파일이 제목과 공유 메모리의 유일한 사본이기도 합니다. |
 | `lifecycle/` | 잠금 파일 | 변경하지 마세요. | 필요 없습니다. |
 
 상태 디렉터리의 기본 위치는 `~/.local/state/leapmux/worker`입니다. 이곳에는 로그, 서비스의 저장된 플래그, 그리고 이 Worker가 신뢰하는 다른 Worker의 키가 있습니다. 등록이 완료되지 않은 동안에는 개인 키가 들어 있는 `pending-registration.json`도 있습니다.
@@ -75,11 +75,13 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+공유 메모리를 다른 Hub로 옮기려면 먼저 [파일로 저장](/docs/workspace/shared-memory/#keep-a-backup)한 다음 새 Hub에서 가져오세요.
+
 `deregister`를 실행하려면 이전 Hub에 접속할 수 있어야 합니다. 이전 Hub가 더는 없거나 이 Worker를 모른다면, 두 번째 명령 대신 데이터 디렉터리의 `credentials.json`을 삭제하세요. 이전 Hub에 이 Worker가 아직 표시된다면 그곳에서도 제거하세요.
 
 ## Worker 제거하기 {#remove-a-worker}
 
-Worker의 등록을 해제하면 Hub는 그 Worker에서 실행 중인 모든 것을 종료하고 접근을 즉시 차단합니다. 이 작업은 되돌릴 수 없습니다. `worker.db` 파일은 컴퓨터에 남습니다.
+Worker의 등록을 해제하면 Hub는 그 Worker에서 실행 중인 모든 것을 종료하고 접근을 즉시 차단합니다. 이 작업은 되돌릴 수 없습니다. `worker.db` 파일은 컴퓨터에 남으며, 그 안에는 워크스페이스 제목과 [공유 메모리](/docs/workspace/shared-memory/)의 사본이 있습니다. 제목이나 메모리가 그 뒤에 바뀌어도 이 컴퓨터에는 전달되지 않습니다.
 
 - **앱에서:** **Workers** 섹션에서 Worker의 메뉴를 열고 **Deregister…**\ 를 선택하세요.
 - **명령줄에서:** 자신의 Worker를 제거하려면 `leapmux worker deregister <worker>`를 실행하세요.
@@ -90,11 +92,11 @@ Worker의 등록을 해제하면 Hub는 그 Worker에서 실행 중인 모든 �
 
 백그라운드 서비스도 제거하려면 그 컴퓨터에서 `leapmux daemon worker disable`을 실행하세요.
 
-제거한 Worker에는 워크스페이스의 [제목 암호화 키](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)가 남아 있습니다. 그래서 앱, `leapmux worker deregister`, `leapmux ssh remove`는 Worker를 제거한 뒤 제목 암호화 키를 새로 만듭니다. 나머지 두 명령에는 제목 암호화 키가 없습니다. 이 두 명령을 쓴 경우에는 Worker의 소유자가 다음에 앱을 열 때 앱이 제목 암호화 키를 새로 만듭니다.
+{{< callout type="warning" >}}
+계정의 유일한 컴퓨터를 제거하면 그 계정은 워크스페이스 제목과 공유 메모리를 잃게 됩니다. 그래서 LeapMux가 이에 동의하는지 묻습니다. 명령줄에서는 `--remove-only-copy`를 추가하세요.
+{{< /callout >}}
 
-제목 암호화 키를 새로 만들려면 자신의 Worker가 하나 더 있어야 합니다. 이 Worker가 새 키를 사용자의 다른 기기에 전달합니다. 다른 Worker가 없으면, Worker를 추가할 때까지 이전에 쓰던 제목 암호화 키가 그대로 유지됩니다. Worker를 추가하면 앱이 새 키를 만듭니다.
-
-제목 암호화 키가 바뀌지 않았다고 명령이 알려 주더라도 Worker는 이미 제거된 상태입니다. `leapmux workspace recovery-key import <file>`로 Recovery Key를 가져오거나, 제목이 보이는 기기에서 앱을 여세요. 어느 쪽이든 제목 암호화 키가 새로 만들어집니다.
+`worker.db`가 남아 있으면 되살릴 수 있습니다. 같은 컴퓨터를 같은 계정으로 다시 등록하면 그 컴퓨터에 있던 사본도 함께 복원됩니다. 또한 컴퓨터에 아직 보내지 않은 변경 사항이 있으면 앱과 명령이 이를 알려 줍니다.
 
 다음 두 종류의 Worker는 제거하는 방법이 다릅니다.
 
@@ -132,6 +134,7 @@ LeapMux Desktop이 [원격 Hub를 사용하는 동안 내 컴퓨터에서 실행
 - **사용자 본인의 접근:** 앱에서는 이 Worker를 계속 사용할 수 있으며, LeapMux 밖에서 실행하는 `leapmux` 명령으로도 사용할 수 있습니다.
 - **내 로그인 정보를 사용하는 프로그램:** 이 Worker는 그런 프로그램을 사용자 본인과 구별할 수 없습니다. 따라서 이 Worker에 접근하면 안 되는 에이전트가 있는 컴퓨터에서는 `leapmux auth login`을 실행하지 마세요.
 - **탭 닫기:** 탭은 Hub가 닫으므로, 다른 Worker의 에이전트나 터미널이 여전히 이 Worker의 탭을 닫을 수 있습니다. 그러면 그 탭의 에이전트나 셸이 종료됩니다.
+- **제목과 공유 메모리:** 계정의 모든 컴퓨터가 제목과 공유 메모리를 저장하므로, 이 컴퓨터도 계속 받습니다. 따라서 다른 컴퓨터의 에이전트가 저장한 항목을 이 컴퓨터의 에이전트가 읽고 따를 수 있습니다.
 - **반대 방향의 접근:** 이 Worker의 에이전트는 여전히 내 다른 Worker를 사용할 수 있습니다. 이 접근도 막으려면 그 Worker에서도 이 옵션을 끄세요.
 
 LeapMux가 SSH로 시작한 Worker에는 이 옵션이 없습니다.

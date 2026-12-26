@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -83,17 +84,17 @@ func newWorkerCommand() *cobra.Command {
 			Short:       "Deregister one of your Workers from the Hub",
 			Mutates:     true,
 			Destructive: true,
-			Long: `Remove a Worker from your account. The removed Worker still knows the key of your
-workspace titles. So the command then creates a new key, and gives it to your
-other Workers. The removed Worker cannot read the titles that you write later.
+			Long: `Remove a Worker from your account. The removed Worker gets no later change of the
+workspace titles and of the shared memory.
 
-Without another Worker, the present key stays in use until you add one.
-
-When this computer cannot get the present key, the Worker is removed
-nevertheless, and the command fails with the reason and the next step.`,
+The command refuses the only machine that holds the workspace titles and the
+shared memory. The database stays on the machine, so its copy counts again when
+you register it again.`,
 			Examples: []cli.Example{
 				{Command: "leapmux worker deregister name:old-box"},
+				{Comment: "Remove the last machine, and lose the workspace titles and the shared memory.", Command: "leapmux worker deregister name:old-box --remove-only-copy"},
 			},
+			Flags:    func(fs *pflag.FlagSet) { cli.BindRemoveOnlyCopy(fs) },
 			Complete: completeTargets,
 			Run:      runWorkerDeregister,
 		}),
@@ -113,6 +114,7 @@ nevertheless, and the command fails with the reason and the next step.`,
 		cli.Group("key", "Create, extend, and revoke registration keys for new Workers",
 			cli.NewLeaf(cli.Leaf{
 				Use:     "create",
+				Aliases: []string{"new"},
 				Mutates: true,
 				Short:   "Create a registration key that a new Worker uses once, within five minutes",
 				Long: `Create a registration key for a new Worker, and print it. The key works once,
@@ -822,26 +824,38 @@ func runWorkerDeregister(inv *cli.Invocation) (any, error) {
 		}
 		workerID = target.ID
 	}
-	titleKey, err := c.RemoveWorker(s.ctx, workerID)
-	if err != nil {
-		return nil, err
-	}
-	if err := reportTitleKey(inv, titleKey); err != nil {
+	unsent := reportUnsentChanges(s.ctx, inv, c, workerID)
+	if err := c.DeregisterWorker(s.ctx, workerID, boolFlag(inv, "remove-only-copy")); err != nil {
 		return nil, err
 	}
 	return struct {
 		ID           string `json:"id"`
 		Deregistered bool   `json:"deregistered"`
-	}{ID: workerID, Deregistered: true}, nil
+		// Absent when nobody could ask the machine.
+		UnsentChanges *uint32 `json:"unsent_changes,omitempty"`
+	}{ID: workerID, Deregistered: true, UnsentChanges: unsent}, nil
 }
 
-// reportTitleKey tells the user why the title key stays after the removal of a Worker. The removal
-// is done, so an error is only about the key.
-func reportTitleKey(inv *cli.Invocation, result control.TitleKeyResult) error {
-	if result.Notice != "" {
-		_ = inv.Printer.Notice("%s", result.Notice)
+// unsentChangesTimeout limits the question to a machine that goes away. Its removal must not
+// wait for a machine that is broken.
+const unsentChangesTimeout = 5 * time.Second
+
+// reportUnsentChanges asks a machine, before its removal, how many changes of the workspace
+// titles and of the shared memory did not reach the Hub, and it tells the user. It returns nil
+// when nobody can ask the machine.
+func reportUnsentChanges(ctx context.Context, inv *cli.Invocation, c *control.HubClient, workerID string) *uint32 {
+	ctx, cancel := context.WithTimeout(ctx, unsentChangesTimeout)
+	defer cancel()
+	resp := &leapmuxv1.GetAccountStoreResponse{}
+	if err := callInnerRPC(ctx, c, workerID, leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, &leapmuxv1.GetAccountStoreRequest{}, resp); err != nil {
+		slog.Debug("nobody knows whether the Worker has changes that did not reach the Hub", "error", err)
+		return nil
 	}
-	return result.Err
+	count := resp.GetLevel().GetWaitingChanges()
+	if text := cli.UnsentChanges(count); text != "" {
+		_ = inv.Printer.Notice("%s", text)
+	}
+	return &count
 }
 
 func runWorkerKeyExtend(inv *cli.Invocation) (any, error) {

@@ -61,6 +61,8 @@ type Sink struct {
 	progressCount      agent.ProgressCounter
 	sessionIDs         []string
 	resumeHandles      []string
+	earlierCompactions int
+	memoryBlocksLost   int
 	sessionFact        atomic.Pointer[testSessionFact]
 	sessionObservation *sinkSessionObservationWriter
 	transcriptScope    *testTranscriptScope
@@ -1108,6 +1110,32 @@ func (s *Sink) CancelControlRequest(string)                      {}
 func (s *Sink) CancelControlRequestInstance(string, string)      {}
 func (s *Sink) UpdateSessionID(sessionID string) {
 	s.updateSessionID(sessionID, false)
+}
+
+func (s *Sink) NoteEarlierCompaction() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.earlierCompactions++
+}
+
+func (s *Sink) NoteMemoryBlocksLost() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.memoryBlocksLost++
+}
+
+// MemoryBlocksLost returns how often the provider reported that the conversation can lack a block.
+func (s *Sink) MemoryBlocksLost() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.memoryBlocksLost
+}
+
+// EarlierCompactions returns how often the provider reported a compaction that no row shows.
+func (s *Sink) EarlierCompactions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.earlierCompactions
 }
 
 func (s *Sink) UpdateSessionHandle(handle string) {

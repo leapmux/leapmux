@@ -176,16 +176,16 @@ func readPiSession(entry sessionstore.Entry, workingDir string) (agent.StoredSes
 		}
 		// The block shapes are the same as Claude's, so the same extractor
 		// reads them: a plain string, or typed blocks of which only `text`
-		// says anything about the session.
-		if text := sessionstore.ContentBlockText(rec.Message.Content); text != "" {
-			title = text
+		// says anything about the session. A message with an image alone can hold
+		// the shared memory and no word of the user.
+		if title = sessionstore.Title(sessionstore.ContentBlockText(rec.Message.Content)); title != "" {
 			break
 		}
 	}
 
 	return agent.StoredSession{
 		Handle:    handle,
-		Title:     sessionstore.TrimTitle(title),
+		Title:     title,
 		UpdatedAt: entry.ModTime,
 	}, true
 }

@@ -3,7 +3,7 @@ title: "Redémarrage, reprise et fork"
 description: "Redémarrez un agent après une mise à jour ou une nouvelle authentification, reprenez une session, créez un fork et dépannez un agent qui ne démarre pas."
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: ba25499cf47f1d1a8ebfb7cb72843bb7e517ef89
 ---
 
 Cette page explique comment charger une nouvelle version d’un agent, comment poursuivre une ancienne conversation et comment explorer une seconde piste à partir de la même conversation.
@@ -75,7 +75,7 @@ Un fork ouvre un second agent qui connaît la même conversation. Ensuite, les d
 4. Pour donner au fork ses propres fichiers, cliquez sur le bouton qui indique le mode Git et choisissez **Create New Worktree**.
 5. Saisissez le premier message et envoyez-le.
 
-Le fork conserve le contexte de l’agent et peut utiliser le cache de prompts de son service de modèle. Il ne reprend pas les dossiers que vous avez ajoutés au premier agent. Ajoutez-les de nouveau dans le lanceur.
+Le fork conserve le contexte et le [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role) de l’agent, et il peut utiliser le cache de prompts de son service de modèle. Il ne reprend pas les dossiers que vous avez ajoutés au premier agent. Ajoutez-les de nouveau dans le lanceur.
 
 Certains agents ne peuvent copier une conversation que dans le même dossier. Le lanceur l’indique lorsque vous choisissez un autre dossier ou un nouveau worktree. Pour y démarrer un agent, choisissez **Settings only**.
 

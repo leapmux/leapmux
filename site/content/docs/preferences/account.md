@@ -19,7 +19,7 @@ An account is private. Nobody else can open your workspaces, agents, or terminal
 
 A Hub is the server that connects your browsers with your machines.
 
-In solo mode, **Preferences → Account** shows only **Password**, **Recovery Key**, and **Sessions**. The sections about email, passkeys, and the recovery of an account on this page apply to a Hub for a team. If you forget the password of the `solo` account, see [Recover Access](/docs/self-hosting/recover/).
+In solo mode, **Preferences → Account** shows only **Password** and **Sessions**. The sections about email, passkeys, and the recovery of an account on this page apply to a Hub for a team. If you forget the password of the `solo` account, see [Recover Access](/docs/self-hosting/recover/).
 
 ## Sign in
 
@@ -87,40 +87,6 @@ You can recover your account only through a confirmed address. **Preferences →
 1. In LeapMux Desktop, click **Open in Browser** below the address. In a web browser, continue with step 2.
 2. Click **Resend Code**. The Hub sends a code to the address.
 3. If you see **Enter the Code**, click it. Then enter the code, and click **Verify**.
-
-## Save your Recovery Key
-
-{{< tip-of-the-day >}}
-Open Preferences → Account and click Download Recovery Key. The file opens the titles of your workspaces when no other device and no Worker can.
-{{< /tip-of-the-day >}}
-
-Your devices encrypt the titles of your workspaces, and the Hub stores only the encrypted titles. When you sign in on a new device, that device gets the title key, which opens the titles, from one of your Workers. The Recovery Key is a copy of the title key for the case that no Worker is available.
-
-1. Open **Preferences → Account**.
-2. Under **Recovery Key**, click **Download Recovery Key**. Your browser saves the file `leapmux-recovery-key.txt`.
-3. Keep the file in a safe place, for example in a password manager. LeapMux cannot restore it.
-
-The Recovery Key opens only the titles. It is not a password, so nobody can sign in with it, and it does not [recover your account](#recover-your-account). But whoever has the file and the data of the Hub can read your titles.
-
-**Download Recovery Key** is off until your account has a workspace. It is also off on a device that does not have the current title key.
-
-When you remove a Worker and another Worker remains, one of your devices creates a [new title key](/docs/self-hosting/managing-workers/#remove-a-worker), so that the removed Worker cannot read new titles. The browser with which you downloaded the Recovery Key then shows a notice above the buttons. Download the Recovery Key again, and delete the old file.
-
-### A device cannot read the titles
-
-When a device does not have the title key, the sidebar shows **Locked workspace** in place of a title, and a notice above the list. You can still open these workspaces and use their tabs. You cannot create or rename a workspace on this device.
-
-- **Start one of your Workers.** The device gets the title key from it, and the titles appear.
-- **No Worker can start:** Click **Import Recovery Key…** in the notice. Copy the whole line of your file into the box, and click **Import**.
-- **You lost the Recovery Key also:** Click **Start Over…**. LeapMux creates a new title key, and you can create and rename workspaces again.
-
-{{< callout type="warning" >}}
-After **Start Over**, you cannot read the titles of your existing workspaces, unless a Worker that still has the old title key connects again. The workspaces and their tabs stay, and you can rename them.
-{{< /callout >}}
-
-The notice can also say that your device has an older key. Another device then created a new title key, for example after you removed a Worker, or you imported an old Recovery Key. Start a Worker, or import your current Recovery Key.
-
-On the command line, `leapmux workspace recovery-key export --output <file>` writes the Recovery Key to a file, and `leapmux workspace recovery-key import <file>` reads it. `leapmux workspace recovery-key start-over --yes` does the same as **Start Over…**.
 
 ## Sign out another device
 

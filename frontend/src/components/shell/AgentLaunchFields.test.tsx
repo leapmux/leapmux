@@ -6,7 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { workerAgent, workerGit } from '~/api/workerRpc'
+import { workerAgent, workerGit, workerMemory } from '~/api/workerRpc'
 import { AgentLaunchFields } from '~/components/shell/AgentLaunchFields'
 import { RESUME_SESSION_LABEL } from '~/components/shell/resumeSession'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
@@ -15,6 +15,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import { getRecentLauncherModels } from '~/lib/mruAgentProviders'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
@@ -64,6 +65,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerSystem: {
     getWorkerSystemInfo: vi.fn(async () => ({})),
+  },
+  workerMemory: {
+    getMemoryIncorporationPrompt: vi.fn(),
   },
   workerFile: {
     statFile: vi.fn(async () => ({})),
@@ -517,6 +521,7 @@ describe('AgentLaunchFields startup options', () => {
     expect(launch.form.options).toEqual({ model: 'claude-opus-4-6' })
     expect(launch.form.startupOptions).toEqual({})
     expect(launch.form.resume).toBe('')
+    expect(getRecentLauncherModels()[0]).toEqual({ provider: AgentProvider.CLAUDE_CODE, modelId: 'claude-opus-4-6' })
 
     // Clicking the Effort OptionAxisChip must never trigger an accidental form submit.
     const effortTrigger = await screen.findByTestId('launcher-effort-trigger')
@@ -552,6 +557,47 @@ describe('AgentLaunchFields startup options', () => {
     expect(launch.form.prompt).toBe('First paragraph\n\nSecond paragraph')
     write!('')
     expect(launch.form.prompt).toBe('')
+  })
+
+  it('writes the task of the shared memory into the prompt, and launches with it', async () => {
+    const task = (id: string) => `Write facts of the shared memory of LeapMux into AGENTS.md of this repository.
+
+1. Work on a branch.
+2. For each entry that you wrote, report the passage that holds its fact:
+   leapmux memory set-file <id> --path AGENTS.md --passage "<text>" --branch <branch> --task ${id}
+
+Entries:
+
+[8f2kabcd] The integration tests need Docker
+Run \`task test-no-docker\` without it.`
+    const answer = deferred<{ prompt: string, taskId: string }>()
+    vi.mocked(workerMemory.getMemoryIncorporationPrompt).mockReturnValueOnce(answer.promise as never)
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ prompt: 'Be short.', memoryTask: { repository: 'acme/app', workerId: '', workingDir: '', taskId: '', text: '' } }, false)
+    renderDialog(undefined, launch)
+    expect(await screen.findByText('The task for AGENTS.md is not here yet.')).toBeVisible()
+    await waitFor(() => expect(workerMemory.getMemoryIncorporationPrompt).toHaveBeenCalledWith('w-1', { workingDir: '/tmp' }, expect.anything()))
+    expect(screen.getByTestId('launch-agent')).toBeDisabled()
+    answer.resolve({ prompt: `${task('task-1')}\n`, taskId: 'task-1' })
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    // What the agent gets has the command as the Worker wrote it.
+    expect(launch.form.prompt).toBe(`Be short.\n\n${task('task-1')}`)
+    expect(launch.form.memoryTask).toMatchObject({ workerId: 'w-1', workingDir: '/tmp', taskId: 'task-1', text: task('task-1') })
+    openAgentMock.mockClear()
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({ initialMessage: `Be short.\n\n${task('task-1')}` })))
+  })
+
+  it('says why the task of the shared memory did not arrive', async () => {
+    vi.mocked(workerMemory.getMemoryIncorporationPrompt).mockRejectedValueOnce(new Error('The shared memory has no entry for this repository.'))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ memoryTask: { repository: 'acme/app', workerId: '', workingDir: '', taskId: '', text: '' } }, false)
+    renderDialog(undefined, launch)
+    expect(await screen.findByTestId('launcher-memory-task-failure')).toHaveTextContent('The task for AGENTS.md did not arrive. The shared memory has no entry for this repository.')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the Task' }))
+    expect(screen.queryByTestId('launcher-memory-task-failure')).toBeNull()
+    expect(launch.form.memoryTask).toBeUndefined()
   })
 
   it('preserves typed prompt text in the editor when a foreground launch fails', async () => {

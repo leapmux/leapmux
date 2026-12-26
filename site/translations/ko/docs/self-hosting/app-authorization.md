@@ -3,7 +3,7 @@ title: "앱 권한 부여"
 description: "LeapMux Hub에 접근 권한을 요청하는 앱을 등록하고, 요청할 수 있는 권한을 정하고, 앱을 보증하고, 더는 신뢰하지 않는 앱을 폐기하는 방법을 설명합니다."
 type: docs
 weight: 10
-source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
+source_blob: d47fe15225d03110e2ccef4e7c3d143d718de73c
 ---
 
 이 페이지에서는 관리자가 Hub의 모든 사용자를 위한 앱을 등록하고, 제한하고, 폐기하는 방법을 설명합니다. 앱은 사용자가 허용한 뒤에 그 사용자의 계정을 사용하는 프로그램입니다. `leapmux` 명령과 LeapMux Desktop도 이 방식으로 작동합니다.
@@ -58,14 +58,16 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (프로필을 읽습니다: 사용자 이름, 이메일 주소, 관리자 여부.) | |
 | `account:write` | Change your profile and your account settings, including your password. (프로필과 계정 설정을 변경합니다. 비밀번호도 포함됩니다.) | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout. (워크스페이스, 탭, 레이아웃을 읽습니다.) | |
+| `workspace:read` | Read your workspaces, your tabs and your layout. (워크스페이스, 탭, 레이아웃을 읽습니다.) | `worker:read` |
 | `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (워크스페이스와 탭을 만들고, 이름을 바꾸고, 옮기고, 닫습니다. 탭을 닫으면 그 탭의 에이전트나 터미널이 중지됩니다.) | `workspace:read` |
-| `worker:read` | List your workers and connect to one. (Worker 목록을 보고 Worker에 연결합니다.) | |
+| `worker:read` | List your workers with their system information and their SSH machines, and connect to one. (Worker의 목록과 시스템 정보, SSH 컴퓨터를 보고 Worker에 연결합니다.) | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Worker의 이름을 바꾸고 등록을 해제하며, 컴퓨터를 추가할 수 있게 하는 키를 관리합니다.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Worker의 명령줄 도구, 셸 시작 파일, 에이전트 스킬을 검사하고 업데이트합니다.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (터미널을 열지 않고 컴퓨터에서 임의의 명령을 실행합니다.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (코딩 에이전트 세션을 읽습니다. 세션의 모든 메시지가 포함됩니다.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (코딩 에이전트에 프롬프트를 보내고, 에이전트의 승인 요청에 응답합니다.) | `agent:read` |
+| `memory:read` | Read the shared memory of your agents, including its instructions and roles. (에이전트의 공유 메모리를 읽습니다. 지침과 역할도 포함됩니다.) | `worker:read` |
+| `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines. (에이전트의 공유 메모리를 변경합니다. 사용자의 모든 컴퓨터에서 모든 에이전트가 따르는 지침도 포함됩니다.) | `memory:read` |
 | `artifact:read` | Read your saved artifacts and their revision history. (저장된 아티팩트와 그 버전 기록을 읽습니다.) | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (저장된 아티팩트를 게시, 수정, 연결하거나, 숨기거나 복원하고, 아티팩트를 보는 탭을 열거나 닫습니다.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (터미널 세션의 출력을 읽습니다.) | `worker:read` |
@@ -83,7 +85,7 @@ leapmux admin app register "Release board" \
 | `admin:workers` | Administer every worker on this hub. (이 Hub의 모든 Worker를 관리합니다.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (이 Hub의 앱 등록을 만들고, 편집하고, 보증하고, 폐기하고, 삭제합니다.) | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write`, `worker:setup` 권한이 있으면 앱이 Worker 계정의 권한으로 컴퓨터에서 작업할 수 있습니다. `file:write`가 여기에 속하는 이유는 셸이 실행하는 파일을 앱이 쓸 수 있기 때문입니다. 명령만 실행하는 앱에는 `worker:exec`를 선택하세요. 이 권한은 터미널에 대한 접근 권한을 주지 않습니다.
+`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write`, `worker:setup` 권한이 있으면 앱이 Worker 계정의 권한으로 컴퓨터에서 작업할 수 있습니다. `file:write`가 여기에 속하는 이유는 셸이 실행하는 파일을 앱이 쓸 수 있기 때문입니다. 명령만 실행하는 앱에는 `worker:exec`를 선택하세요. 이 권한은 터미널에 대한 접근 권한을 주지 않습니다. `memory:write`는 그 자체로는 아무것도 실행하지 않지만, 이 권한이 있는 앱이 작성한 지침을 에이전트가 따릅니다.
 
 [브라우저 탭](/docs/cli/agent-browser/)에서 하는 두 가지 작업에는 권한이 하나 더 필요합니다. Worker의 파일을 업로드하려면 `file:read`가, 다른 Worker의 네트워크를 사용하려면 `tunnel:open`이 필요합니다.
 

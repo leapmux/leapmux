@@ -158,7 +158,7 @@ func TestStore_ResolveMismatchReturnsHintWithWorkerID(t *testing.T) {
 
 	// Different P521 key for the same worker_id triggers mismatch.
 	err := resolveCommit(t.Context(), s, "w-A", workerkeystest.LabeledKeyParts("x-NEW", "m", "sl"))
-	require.Error(t, err)
+	require.ErrorIs(t, err, tofupins.ErrKeyMismatch)
 	assert.Contains(t, err.Error(), "key mismatch")
 	assert.Contains(t, err.Error(), "w-A", "error must surface worker_id so user knows what to clear")
 	assert.Contains(t, err.Error(), "test-cli pins remove --worker-id=w-A",
@@ -197,6 +197,7 @@ func TestStore_ResolveMismatchReportsAnUnreadablePinnedKey(t *testing.T) {
 	assert.ErrorContains(t, err, "Repair the pin file before retrying")
 	var cause base64.CorruptInputError
 	assert.ErrorAs(t, err, &cause)
+	assert.ErrorIs(t, err, tofupins.ErrKeyMismatch, "nobody can say that this is the known worker")
 	assert.Contains(t, err.Error(), "pinned <unreadable>")
 	assert.Contains(t, err.Error(), "presented "+workerkeys.Fingerprint(workerkeystest.LabeledKeyParts("x", "m", "sl")))
 	assert.NotContains(t, err.Error(), "pins remove")

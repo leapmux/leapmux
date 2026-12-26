@@ -27,6 +27,7 @@ import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
 import { RegisterWorkerDialog } from '~/components/workers/RegisterWorkerDialog'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import { formatSshTargetSummary, sshHostDisplayName } from '~/components/workers/sshHostFormat'
+import { createWorkerRemoval, WorkerRemovalWarnings } from '~/components/workers/workerRemoval'
 import * as workerStyles from '~/components/workers/workerSection.css'
 import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
 import { WorkerVersionMismatchDialog } from '~/components/workers/WorkerVersionDialogs'
@@ -147,6 +148,8 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [removeStopRemoteWorker, setRemoveStopRemoteWorker] = createSignal(false)
   const [removeBusy, setRemoveBusy] = createSignal(false)
   const [removeError, setRemoveError] = createSignal<string | null>(null)
+  // The Worker that the open dialog deregisters with its SSH host.
+  const sshRemoval = createWorkerRemoval(() => removeDeregisterWorker() ? removeSshTarget()?.host.workerId : undefined)
   const [versionMismatchWorkerId, setVersionMismatchWorkerId] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
 
@@ -535,6 +538,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         workerId: entry.host.workerId,
         deregisterWorker: deregister,
         stopRemoteWorker: stopRemote,
+        acceptLastCopy: sshRemoval.accepted(),
       })
       if (!isScopeLive(capturedScope))
         return
@@ -548,7 +552,8 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     catch (err) {
       if (!isScopeLive(capturedScope))
         return
-      setRemoveError(formatErrorMessage(err, 'Could not remove SSH host. Try again.'))
+      if (!sshRemoval.isRefusal(err))
+        setRemoveError(formatErrorMessage(err, 'Could not remove SSH host. Try again.'))
     }
     finally {
       if (isScopeLive(capturedScope))
@@ -783,6 +788,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
             title="Remove SSH Host"
             danger
             busy={removeBusy()}
+            confirmDisabled={sshRemoval.blocked()}
             confirmLabel="Remove Host"
             data-testid="remove-ssh-host-dialog"
             confirmTestId="confirm-remove-ssh-host"
@@ -796,7 +802,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
               {`Remove "${sshHostDisplayName(entry.host)}" (${formatSshTargetSummary(entry.host)}) from LeapMux?`}
             </p>
             <div class={workerStyles.sshRemoveOptions}>
-              <label class={workerStyles.sshRemoveCheckbox}>
+              <label class={workerStyles.removalCheckbox}>
                 <input
                   type="checkbox"
                   data-testid="remove-ssh-deregister-worker"
@@ -806,7 +812,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
                 />
                 <span>Deregister linked LeapMux Worker (ends active remote agents/shells while connected)</span>
               </label>
-              <label class={workerStyles.sshRemoveCheckbox}>
+              <label class={workerStyles.removalCheckbox}>
                 <input
                   type="checkbox"
                   data-testid="remove-ssh-stop-remote-worker"
@@ -817,6 +823,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
                 <span>Stop remote Worker daemon (ends remote agents/shells)</span>
               </label>
             </div>
+            <WorkerRemovalWarnings removal={sshRemoval} busy={removeBusy()} />
             <Show when={removeError()}>
               <p class={errorText} role="alert" data-testid="remove-ssh-host-error">{removeError()}</p>
             </Show>

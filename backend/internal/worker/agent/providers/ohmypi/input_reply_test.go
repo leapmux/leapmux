@@ -16,7 +16,7 @@ import (
 
 func TestOMPReplyStopsCollectingAtItsNativeYield(t *testing.T) {
 	r := newRig(t)
-	receipt, err := r.agent.SendInput("A reader prompt.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.NoError(t, err)
 	commands := r.commandsOfType(CommandPrompt)
 	require.Len(t, commands, 1)
@@ -58,7 +58,7 @@ func TestOMPExactInputStaysInWorkerQueueAfterNativeBusyRefusal(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput("A reader prompt.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.ErrorIs(t, err, agent.ErrAgentBusy)
 	assert.Empty(t, receipt)
 	assert.True(t, r.agent.PublishTurnActive().Active)
@@ -81,7 +81,7 @@ func TestOMPReplyRequiresEvidenceOfSuccess(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			r := newRig(t)
-			receipt, err := r.agent.SendInput("A reader prompt.", nil)
+			receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 			require.NoError(t, err)
 			r.emit(ompResultFrame(receipt.InputID, tc.status))
 			assert.Empty(t, r.sink.NativeReplyTurns())
@@ -92,7 +92,7 @@ func TestOMPReplyRequiresEvidenceOfSuccess(t *testing.T) {
 
 func TestOMPReplyFinishesAtNativePauseWhileSessionIsActive(t *testing.T) {
 	r := newRig(t)
-	receipt, err := r.agent.SendInput("A reader prompt.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
@@ -115,7 +115,7 @@ func TestOMPLocalReplyCanCompleteAtItsAcknowledgement(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput("Text handled by an input hook.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "Text handled by an input hook."})
 	require.NoError(t, err)
 	assert.Equal(t, []agent.NativeReplyTurn{{
 		SessionID: receipt.SessionID, TurnID: receipt.TurnID,
@@ -133,7 +133,7 @@ func TestOMPLateAcknowledgementCannotClaimAnotherRun(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput("A reader prompt.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_end","isTerminal":true}`,
@@ -152,7 +152,7 @@ func TestOMPQueuedSteersShareReplyAcrossToolUse(t *testing.T) {
 	r := newRig(t)
 	r.agent.steerBridge = ompSteerBridge{Capability: "steer-ready", Prefix: "steer-prefix:"}
 	r.emit(`{"type":"available_commands_update","commands":[{"name":"steer-ready","source":"extension"}]}`)
-	lead, err := r.agent.SendInput("Check the main shipment.", nil)
+	lead, err := r.agent.SendInput(agent.Input{Text: "Check the main shipment."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
@@ -234,7 +234,7 @@ func ompResultFrame(id, status string) string {
 func TestOMPReplyTextUsesJavaScriptWhitespace(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	receipt, err := r.agent.SendInput("Check whitespace.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "Check whitespace."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
@@ -268,7 +268,7 @@ func TestOMPBusyRefusalBeforeAgentStartKeepsTurnActive(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput("Prompt racing background start.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "Prompt racing background start."})
 	require.ErrorIs(t, err, agent.ErrAgentBusy)
 	assert.Empty(t, receipt)
 	assert.True(t, r.agent.PublishTurnActive().Active, "busy refusal must not publish TurnState{Active: false} before agent_start arrives")
@@ -380,7 +380,7 @@ func TestOMPNoteUncommittedReplyUsesJavaScriptWhitespaceAndIgnoresThinking(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t)
-			receipt, err := r.agent.SendInput("Check uncommitted.", nil)
+			receipt, err := r.agent.SendInput(agent.Input{Text: "Check uncommitted."})
 			require.NoError(t, err)
 			r.emit(
 				`{"type":"agent_start"}`,
@@ -427,7 +427,7 @@ func TestOMPPersistReplyTextNonRetainedErrorMarksUnproved(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.agent.sink = &ompFailingReplySink{ProviderServices: r.agent.sink, persistErr: errors.New("disk full")}
-	receipt, err := r.agent.SendInput("Persist error check.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "Persist error check."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
@@ -445,7 +445,7 @@ func TestOMPPublishReplyToNonRetainedErrorRetiresInputsAsUnproved(t *testing.T) 
 	t.Parallel()
 	r := newRig(t)
 	r.agent.sink = &ompFailingReplySink{ProviderServices: r.agent.sink, publishErr: errors.New("publish failed")}
-	receipt, err := r.agent.SendInput("Publish error check.", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "Publish error check."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,

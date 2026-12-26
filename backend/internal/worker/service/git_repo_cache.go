@@ -39,6 +39,7 @@ type gitRepoCache struct {
 	repos          map[string]*leapmuxv1.GitRepoStatus
 	dirToToplevel  map[string]string
 	onDirsResolved func(dirs []string)
+	onFlushed      func()
 }
 
 func newGitRepoCache(
@@ -101,6 +102,16 @@ func (c *gitRepoCache) SetOnDirsResolved(fn func(dirs []string)) {
 	}
 	c.mu.Lock()
 	c.onDirsResolved = fn
+	c.mu.Unlock()
+}
+
+// SetOnFlushed registers a callback invoked after each flush.
+func (c *gitRepoCache) SetOnFlushed(fn func()) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onFlushed = fn
 	c.mu.Unlock()
 }
 
@@ -253,10 +264,11 @@ func (c *gitRepoCache) runFlush() {
 	var changed []changedRepo
 	var resolvedDirs []string
 	var onDirsResolved func(dirs []string)
+	var onFlushed func()
 
 	c.mu.Lock()
 	if !c.stopped {
-		onDirsResolved = c.onDirsResolved
+		onDirsResolved, onFlushed = c.onDirsResolved, c.onFlushed
 		var evictedToplevels map[string]struct{}
 		for i, dir := range dirs {
 			if i >= len(results) {
@@ -315,6 +327,9 @@ func (c *gitRepoCache) runFlush() {
 	}
 	if onDirsResolved != nil && len(resolvedDirs) > 0 {
 		onDirsResolved(resolvedDirs)
+	}
+	if onFlushed != nil {
+		onFlushed()
 	}
 }
 

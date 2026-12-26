@@ -134,6 +134,9 @@ func (s *AdminWorkerService) DeregisterWorker(ctx context.Context, req *leapmuxv
 			if revErr != nil {
 				return revErr
 			}
+			if err := refuseLastAccountCopy(ctx, tx, ownerUID, req.GetId(), time.Now(), req.GetAcceptLastCopy()); err != nil {
+				return err
+			}
 		}
 		n, err := tx.Workers().ForceDeregister(ctx, req.GetId())
 		if err != nil {
@@ -148,6 +151,9 @@ func (s *AdminWorkerService) DeregisterWorker(ctx context.Context, req *leapmuxv
 	}); err != nil {
 		if notFound {
 			return nil, connect.Errorf(connect.CodeNotFound, "worker %s not found or not active", req.GetId())
+		}
+		if errors.Is(err, store.ErrLastAccountCopy) {
+			return nil, err
 		}
 		return nil, storeConnectError(err, "deregister worker")
 	}

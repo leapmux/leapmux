@@ -244,6 +244,7 @@ type launchReplayPlacement struct {
 	dir            string
 	provider       string
 	hash           string
+	roleID         string
 }
 
 type agentLaunchReceipt struct {
@@ -395,7 +396,7 @@ func (r *agentLaunchReceipt) freeze(inv *cli.Invocation, request *leapmuxv1.Open
 		frozen := &launchReplayPlacement{
 			placement: p, sourceID: sourceID, dir: request.GetWorkingDir(),
 			scratch: request.GetScratch(), additionalDirs: slices.Clone(request.GetAdditionalDirs()),
-			provider: agentlabels.CLIAlias(request.GetAgentProvider()), hash: encodedHash,
+			provider: agentlabels.CLIAlias(request.GetAgentProvider()), hash: encodedHash, roleID: request.GetRoleId(),
 		}
 		if sourceID == "" {
 			r.retryCommand = r.routeCommand(formatAgentOpenRetryCmd(inv, flags.requestID, frozen))
@@ -458,10 +459,13 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 		parts = append(parts, "--dir=")
 	}
 	parts = append(parts, "--"+launchReplayHashFlag, frozen.hash)
+	if inv.Changed(roleFlag) {
+		parts = append(parts, "--"+roleFlag, shellquote.ForOS(runtime.GOOS).Arg("id:"+frozen.roleID))
+	}
 	for _, opt := range inv.StringArray("option") {
 		parts = append(parts, "--option", shellquote.ForOS(runtime.GOOS).Arg(opt))
 	}
-	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
+	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all", noWorkspaceMemoryFlag} {
 		if inv.Changed(boolName) && boolFlag(inv, boolName) {
 			parts = append(parts, "--"+boolName)
 		}

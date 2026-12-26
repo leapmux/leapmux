@@ -3,7 +3,7 @@ title: "分頁內的命令"
 description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。同時說明分頁無法執行的操作。"
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: 46a7afbcd04342d8bc29cc20762486a9128639fa
 ---
 
 在 LeapMux 分頁中執行的代理程式或指令碼，不需要任何設定就能使用 `leapmux` 命令。本頁說明分頁為命令提供的內容、分頁會拒絕的操作，以及指令碼如何向您回報工作狀況。
@@ -35,6 +35,7 @@ LeapMux 會透過環境變數傳遞這些資訊，例如 `LEAPMUX_CONTROL_TAB_ID
 - **其他 Hub：**\ `leapmux browser`、`leapmux artifact publish` 與 `leapmux artifact revise` 會拒絕 `--hub`，因為這些命令代表此分頁執行。其他使用 `--hub` 的命令會使用您自己的登入資訊。
 - **SSH 機器：**\ 只能使用 `leapmux ssh list` 與 `leapmux ssh get`。使用 `--ssh` 的命令可以使用已連線的機器。
 - **自己的權限：**\ 代理程式無法回應自己提出的問題與核准要求。代理程式可以變更自己的模型與推理強度，但無法變更自己的權限。除了 `/clear` 與 `/compact` 之外，代理程式也無法傳送斜線命令給自己。由該代理程式開啟的終端機與代理程式，也無法代為執行這些操作。不過，除了開啟自己的那個代理程式以外，代理程式可以對其他代理程式執行上述所有操作。
+- **共享記憶的規則：**\ 代理程式可以讀取[共享記憶](/docs/workspace/shared-memory/)並變更其中的條目，但無法核准變更、撰寫指示、變更角色或設定，也無法匯入筆記。
 - **分頁本身：**\ 分頁只有在使用 `--allow-self` 時，才能關閉或重新啟動自己。
 
 若要了解此認證資訊的存取範圍，請參閱[信任模型](/docs/security/trust-model/)。

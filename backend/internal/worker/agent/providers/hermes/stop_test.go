@@ -49,7 +49,7 @@ func TestInterruptDuringASubmission(t *testing.T) {
 		return object{"admission_id": "late"}
 	})
 	done := make(chan error, 1)
-	go func() { _, err := r.agent.SendInput("Work.", nil); done <- err }()
+	go func() { _, err := r.agent.SendInput(agent.Input{Text: "Work."}); done <- err }()
 	<-started
 	require.NoError(t, r.agent.Interrupt(agent.StopContext{}))
 	assert.Empty(t, r.gateway.called(methodPromptCancel), "the prompt has no admission yet")
@@ -160,12 +160,12 @@ func TestStopWaitsForAnOutstandingAdmission(t *testing.T) {
 		return object{"admission_id": "late"}
 	})
 	result := make(chan error, 1)
-	go func() { _, err := r.agent.SendInput("Work.", nil); result <- err }()
+	go func() { _, err := r.agent.SendInput(agent.Input{Text: "Work."}); result <- err }()
 	<-started
 	stopped := make(chan struct{})
 	go func() { r.agent.Stop(); close(stopped) }()
 	r.eventually(r.agent.IsStopped, "shutdown did not close admission")
-	_, err := r.agent.SendInput("Too late.", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "Too late."})
 	assert.ErrorIs(t, err, errAgentStopped)
 	close(release)
 	require.NoError(t, testutil.Receive(t, result, "acknowledgement"))

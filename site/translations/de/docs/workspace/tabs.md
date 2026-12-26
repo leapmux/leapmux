@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: a43cf15ec3121e1e00bd300f609b190bb2d5f4c1
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -90,6 +90,17 @@ Ziehen Sie den Tab an eine dieser Stellen:
 - **Auf einen Workspace in der linken Seitenleiste**, um ihn in diesen Workspace zu verschieben
 
 In der Mitte und an den Rändern einer Kachel können Sie keinen Tab ablegen. Um einen Tab neben einem anderen anzuordnen, teilen Sie zuerst die Kachel.
+
+### Einen Checkout in einen eigenen Workspace verschieben {#move-a-checkout-to-its-own-workspace}
+
+Geben Sie einem Checkout einen eigenen Workspace, wenn ein Workspace zwei Aufgaben enthält. Öffnen Sie in der Seitenleiste das Menü **`⋯`** des Checkouts und wählen Sie einen dieser Befehle:
+
+- **Move Checkout to New Workspace** verschiebt alle Tabs des Checkouts in einen neuen Workspace und öffnet diesen. Der Titel ist der Name des Branches. Wenn der Checkout auf dem Standard-Branch oder auf keinem Branch steht, ist der Titel der Name des Repository-Ordners.
+- **Archive Checkout Tabs…** verschiebt die Tabs ebenfalls und archiviert danach den neuen Workspace. Die Agents und Terminals in diesen Tabs stoppen.
+
+Das Menü enthält diese Befehle nur, wenn der Workspace auch Tabs an einem anderen Ort hat. Wenn LeapMux einen Tab nicht verschieben kann, gibt eine Meldung an, wie viele Tabs nicht verschoben wurden. Der neue Workspace öffnet sich dann, und LeapMux archiviert ihn nicht.
+
+Auf der Befehlszeile verschiebt `leapmux workspace move-checkout <workspace> <path>` die Tabs eines Checkouts. Fügen Sie `--archive` hinzu, um den neuen Workspace zu archivieren.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

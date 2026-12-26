@@ -74,6 +74,15 @@ func (zcodeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: zcodePermissionPrompt(params, input.Payload, toolName)}}
 }
 
+// ShellCommandOf returns the command of the Bash tool. The Worker's header of a permission states the
+// tool and its input in the shape of Claude Code (control.go).
+func (zcodeProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	if providerkit.StringField(input.Payload, "method") != contracts.ZCodeMethodRequestPermission {
+		return "", false
+	}
+	return providerkit.ClaudeShapedShellCommand(input.Payload)
+}
+
 // zcodeQuestionRecords reads the question records of a stored user-input
 // request, in the order that the request declares. An element that is no
 // object is dropped.

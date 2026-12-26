@@ -688,7 +688,7 @@ func TestZCodeClearContext_StopsThenClosesTheRetiredSession(t *testing.T) {
 		stdin := &zcodeRecordedStdin{}
 		a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.Sink{}), stdin)
 		result := make(chan error, 1)
-		go func() { _, err := a.ClearContext(); result <- err }()
+		go func() { _, err := a.ClearContext(""); result <- err }()
 		create := waitZCodeRequest(t, stdin, MethodSessionCreate)
 		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, create), json.RawMessage(`{"session":{"sessionId":"new"},"settings":{"mode":{"current":"build"}}}`)))
 		subscribe := waitZCodeRequest(t, stdin, MethodSessionSubscribe)
@@ -721,7 +721,7 @@ func TestZCodeClearContext_EndsALiveCompaction(t *testing.T) {
 		`{"operationId":"c1","status":"started","trigger":"auto"}`))
 	answerZCodeRequest(t, a, stdin, MethodSessionCreate, `{"session":{"sessionId":"new"},"settings":{"mode":{"current":"build"}}}`)
 	answerZCodeRequest(t, a, stdin, MethodSessionSubscribe, `{"sessionId":"new","eventSeq":0,"events":[]}`)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, []any{map[string]any{"trigger": "auto"}, nil}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 }
@@ -758,7 +758,7 @@ func TestZCodeClearContext_OpensAFreshSessionAndDropsPerSessionState(t *testing.
 		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, sub), json.RawMessage(`{"sessionId":"sess-fresh","eventSeq":0,"events":[]}`)))
 	}()
 
-	sessionID, clearErr := a.ClearContext()
+	sessionID, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 	assert.Equal(t, "sess-fresh", sessionID)
 	for _, req := range stdin.Requests(t) {
@@ -810,7 +810,7 @@ func TestZCodeClearContext_KeepsPlanMode(t *testing.T) {
 		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, sub), json.RawMessage(`{"sessionId":"sess-fresh","eventSeq":0,"events":[]}`)))
 	}()
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 
 	creates := zcodeRequestsFor(t, stdin, MethodSessionCreate)
@@ -838,7 +838,7 @@ func TestZCodeClearContextKeepsTheCurrentSessionWhenCreationFails(t *testing.T) 
 		request := waitZCodeRequest(t, stdin, MethodSessionCreate)
 		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, request), json.RawMessage(`{}`)))
 	}()
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	assert.Error(t, clearErr)
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -913,7 +913,7 @@ func TestZCodeClearContext_ReportsAnInvalidSubscribeReceipt(t *testing.T) {
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.Sink{}), stdin)
 	answerZCodeRequest(t, a, stdin, MethodSessionCreate, `{"session":{"sessionId":"sess-fresh"},"runtime":{"eventSeq":0},"settings":{"mode":{"current":"build"}}}`)
 	answerZCodeRequest(t, a, stdin, MethodSessionSubscribe, `{"eventSeq":0}`)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), MethodSessionSubscribe)
 }
@@ -945,7 +945,7 @@ func TestZCodeClearContext_PreservesOutputFromTheReplacementDuringSettings(t *te
 			return nil
 		}
 	})
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "replacement", sessionID)
 	assert.True(t, a.PublishTurnActive().Active)
@@ -973,7 +973,7 @@ func TestZCodeClearContext_RetainsCapturedOutputAfterAStorageFailure(t *testing.
 			return nil
 		}
 	})
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, len("retained old output"), a.generationBuffer.RetainedTextLenForTest(zcodeTextScope("old-message")))
 	attempts := sink.MessageCount()

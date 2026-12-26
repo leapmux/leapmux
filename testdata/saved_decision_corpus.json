@@ -1,5 +1,5 @@
 {
-  "_readme": "Saved permission decisions CAPTURED from the installed runtimes, rather than written by hand (RL-001): the captures come from September 2026. Each case states the two halves that the Worker stores for one answer: request, the provider section of supplemental_content, and response, the agent's own bytes. requestId is the id under which the Worker stores the request, which the answer addresses. prompt is the control prompt that the Worker records in the row's metadata (control_prompt): agent.ReadControlPrompt of the request with no transcript row, as protojson, with a permission's input_json compact. decision is the neutral decision that the Worker records beside it (control_decision), as protojson: the answer that the reader chose, which the provider turned into response. label is what the transcript row reads. permissionModeLabels, where a case states it, holds the labels of the agent's permission modes that the browser holds when it reads the row: a plan approval names the mode that it switches to by its label. TestSavedDecisionCorpusPrompts (backend/internal/worker/agent/providers) reads each request through its provider and requires the stated prompt. TestSavedDecisionCorpusDecisions answers each request with its decision through its provider, resolves the answer as the Worker does before delivery, and requires the captured response. frontend/src/components/chat/savedDecisionCorpus.test.ts reads each prompt and decision through the shared saved-answer display and requires the label. The display reads no request and no response, so a runtime that changes its wire shape cannot change the words of a reloaded row. The worker metadata is otherwise absent: it carries a per-request claim token, which is a credential, and the displayed words never derive from it.",
+  "_readme": "Saved permission decisions CAPTURED from the installed runtimes, rather than written by hand (RL-001): the captures come from September 2026. Each case states the two halves that the Worker stores for one answer: request, the provider section of supplemental_content, and response, the agent's own bytes. requestId is the id under which the Worker stores the request, which the answer addresses. prompt is the control prompt that the Worker records in the row's metadata (control_prompt): agent.ReadControlPrompt of the request with no transcript row, as protojson, with a permission's input_json compact. decision is the neutral decision that the Worker records beside it (control_decision), as protojson: the answer that the reader chose, which the provider turned into response. label is what the transcript row reads. permissionModeLabels, where a case states it, holds the labels of the agent's permission modes that the browser holds when it reads the row: a plan approval names the mode that it switches to by its label. TestSavedDecisionCorpusPrompts (backend/internal/worker/agent/providers) reads each request through its provider and requires the stated prompt. TestSavedDecisionCorpusDecisions answers each request with its decision through its provider, resolves the answer as the Worker does before delivery, and requires the captured response. frontend/src/components/chat/savedDecisionCorpus.test.ts reads each prompt and decision through the shared saved-answer display and requires the label. decisionSource, where a case states it, is what the Worker records in control_decision_source, because no person decided. The display reads no request and no response, so a runtime that changes its wire shape cannot change the words of a reloaded row. The worker metadata is otherwise absent: it carries a per-request claim token, which is a credential, and the displayed words never derive from it.",
   "cases": [
     {
       "name": "codex Allow",
@@ -549,6 +549,61 @@
       "decision": {
         "permission": {
           "optionId": "Deny"
+        }
+      }
+    },
+    {
+      "name": "codex Allowed by LeapMux",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "requestId": "jsonrpc:1",
+      "note": "Written by hand after the shape of a captured command approval, because LeapMux answers it before a person could. The Worker records leapmux as the source of the decision, so the row does not read as a decision of the user.",
+      "label": "Allowed by LeapMux: it only uses the shared memory",
+      "decisionSource": "leapmux",
+      "request": {
+        "method": "item/commandExecution/requestApproval",
+        "id": 1,
+        "params": {
+          "threadId": "01a09eee-c9e5-7af0-821f-8263b3228ae8",
+          "turnId": "01a09f1a-6b3f-7863-857c-1983b4eaf0ef",
+          "itemId": "exec-1",
+          "startedAtMs": 1789375706740,
+          "kind": "command",
+          "command": "/bin/zsh -lc 'leapmux memory create \"The API uses port 4327\"'",
+          "cwd": "/work",
+          "networkApprovalContext": null
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "decision": "accept"
+        }
+      },
+      "prompt": {
+        "permission": {
+          "title": "Command Execution",
+          "command": "/bin/zsh -lc 'leapmux memory create \"The API uses port 4327\"'",
+          "workingDirectory": "/work",
+          "options": [
+            {
+              "optionId": "accept",
+              "kind": "PERMISSION_OPTION_KIND_ALLOW_ONCE",
+              "name": "Allow"
+            },
+            {
+              "optionId": "cancel",
+              "kind": "PERMISSION_OPTION_KIND_REJECT_ONCE",
+              "name": "Cancel",
+              "endsTurn": true
+            }
+          ]
+        },
+        "editorPurpose": "CONTROL_EDITOR_PURPOSE_FEEDBACK"
+      },
+      "decision": {
+        "permission": {
+          "optionId": "accept"
         }
       }
     }

@@ -3,7 +3,7 @@ title: "컴퓨터와 네트워크 문제 해결하기"
 description: "컴퓨터가 오프라인으로 표시되거나, Worker를 등록할 수 없거나, SSH 연결이 실패하거나, Hub가 리버스 프록시 뒤에서 작동하지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
+source_blob: 1d51752091f28ba7c8454146abee1de3d23904e3
 ---
 
 LeapMux가 컴퓨터에 연결하지 못하거나 Hub가 리버스 프록시 뒤에서 작동하지 않을 때 이 페이지를 참고하세요. 각 섹션은 겪고 있는 증상으로 시작합니다.
@@ -61,6 +61,8 @@ Hub가 토큰을 더는 알지 못하면 Worker를 다시 등록하세요.
 2. **문제가 있는 컴퓨터에서:** `leapmux daemon worker stop`을 실행하세요.
 3. **문제가 있는 컴퓨터에서:** 데이터 디렉터리에 있는 `credentials.json`을 삭제하세요. 데이터 디렉터리의 기본 위치는 `~/.local/share/leapmux/worker`입니다.
 4. 컴퓨터를 [다시 등록하세요](/docs/machines/outbound-worker/).
+
+`worker.db`는 삭제하지 마세요. 이 파일에는 워크스페이스 제목과 공유 메모리가 들어 있습니다. 1단계에서 LeapMux가 유일한 사본을 제거하는 데 동의하는지 물으면 동의하세요. 컴퓨터를 다시 등록하면 그 컴퓨터에 있는 사본이 복원됩니다.
 
 ### Worker가 등록되어 있지 않을 때 {#the-worker-is-unregistered}
 

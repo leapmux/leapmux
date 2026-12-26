@@ -184,6 +184,7 @@ function createHarness(overrides?: {
       supportsAdditionalDirsOnResume: (w, p) => (overrides?.supportsAdditionalDirsOnResume
         ? overrides.supportsAdditionalDirsOnResume(w, p)
         : false),
+      isRoleGone: roleId => roleId === 'gone',
       openSubagentDeps,
       onAccountEnd: (fn) => {
         endAccountCb = fn
@@ -398,6 +399,24 @@ describe('useClosedTabReopen', () => {
     expect(freshDraft.scratch).toBe(true)
     expect(freshDraft.forms.agent.directoryChoice).toBe('selected')
     expect(freshDraft.forms.agent.lastProvider).toBe(AgentProvider.CODEX)
+    h.dispose()
+  })
+
+  it('opens an agent again with its role, and without one that somebody deleted', async () => {
+    const h = createHarness()
+    h.openAgent.mockResolvedValue(true)
+    const item = { kind: 'agent', originalTabId: 'a-1', label: 'Agent', workerId: 'w-1', workingDir: '/repo', agentProvider: AgentProvider.CODEX, title: 'Agent' } as const
+    h.reopener.recordClosedItems('ws-1', [{ ...item, resumeSessionId: 's1', roleId: 'on-call', withoutWorkspaceMemory: true }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.openAgent.mock.calls[0]![0].request).toMatchObject({ roleId: 'on-call', withoutWorkspaceMemory: true })
+    h.reopener.recordClosedItems('ws-1', [{ ...item, resumeSessionId: 's1', roleId: 'gone' }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.openAgent.mock.calls[1]![0].request).not.toHaveProperty('roleId')
+    expect(h.openAgent.mock.calls[1]![0].request).not.toHaveProperty('withoutWorkspaceMemory')
+    // Without a session, the launcher opens with both.
+    h.reopener.recordClosedItems('ws-1', [{ ...item, roleId: 'on-call', withoutWorkspaceMemory: true }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.drafts.all().at(-1)!.forms.agent).toMatchObject({ roleId: 'on-call', withoutWorkspaceMemory: true })
     h.dispose()
   })
 

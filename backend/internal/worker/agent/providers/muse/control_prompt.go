@@ -23,6 +23,9 @@ func museMethodParams(payload []byte) (string, map[string]json.RawMessage, bool)
 	return method, params, true
 }
 
+// museSubjectShell is the kind of the subject of an approval to run a shell command.
+const museSubjectShell = "shell"
+
 // isMuseApprovalMethod reports whether method asks for an approval.
 func isMuseApprovalMethod(method string) bool {
 	switch method {
@@ -65,6 +68,43 @@ func (museProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 	}
 	return agent.UnrecognizedControlPrompt()
+}
+
+// ShellCommandOf returns the command of an approval of the shell. Muse asks about each stage of a
+// command, so an approval with several stages does not cover the whole command. It also marks the
+// approvals that its reviewer left to a person, and those that write a protected file.
+func (museProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	method, params, ok := museMethodParams(input.Payload)
+	if !ok || !isMuseApprovalMethod(method) || providerkit.StatesValue(params["judgeEscalated"]) || providerkit.StatesValue(params["protectedWrite"]) {
+		return "", false
+	}
+	subject := providerkit.RawFields(params["subject"])
+	if providerkit.ObjectString(subject, "kind") != museSubjectShell {
+		return "", false
+	}
+	stages, _ := providerkit.RawArray(subject["stages"])
+	if len(stages) > 1 {
+		return "", false
+	}
+	for _, stage := range stages {
+		if total, ok := providerkit.RawInt64(providerkit.RawFields(stage)["totalStages"]); !ok || total != 1 {
+			return "", false
+		}
+	}
+	command, ok := providerkit.ShellCommandOfCall(params["subject"])
+	if !ok {
+		return "", false
+	}
+	// The arguments of the call can state more than the subject.
+	if arguments := params["rawArgs"]; providerkit.StatesValue(arguments) {
+		if text, isText := providerkit.RawString(arguments); isText {
+			arguments = json.RawMessage(text)
+		}
+		if own, ok := providerkit.ShellCommandOfCall(arguments); !ok || own != command {
+			return "", false
+		}
+	}
+	return command, true
 }
 
 // museQuestionPrompts reads the questions of a user-input request, or nil

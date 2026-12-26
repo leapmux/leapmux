@@ -3,7 +3,7 @@ title: "Résoudre les problèmes de machines et de réseau"
 description: "Machine hors ligne, Worker impossible à enregistrer, connexion SSH qui échoue ou Hub qui ne fonctionne pas derrière un proxy inverse : trouvez la solution."
 type: docs
 weight: 3
-source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
+source_blob: 1d51752091f28ba7c8454146abee1de3d23904e3
 ---
 
 Utilisez cette page lorsque LeapMux ne parvient pas à joindre l’une de vos machines, ou lorsqu’un Hub ne fonctionne pas derrière un proxy inverse. Chaque section commence par ce que vous voyez.
@@ -61,6 +61,8 @@ Si le Hub ne connaît plus le jeton, enregistrez de nouveau le Worker :
 2. **Sur la machine :** exécutez `leapmux daemon worker stop`.
 3. **Sur la machine :** supprimez `credentials.json` dans le répertoire de données, `~/.local/share/leapmux/worker` par défaut.
 4. [Enregistrez de nouveau la machine](/docs/machines/outbound-worker/).
+
+Ne supprimez pas `worker.db`. Ce fichier contient les titres de vos espaces de travail et la mémoire partagée. Si LeapMux vous demande, à l’étape 1, d’accepter la suppression de l’unique copie, acceptez-la : une fois enregistrée de nouveau, la machine restitue sa copie.
 
 ### Le Worker n’est pas enregistré {#the-worker-is-unregistered}
 

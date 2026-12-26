@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
@@ -51,7 +50,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		}), store.ErrNotFound, "the session API must refuse a missing owner")
 
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "ws-blank-owner", OwnerUserID: userid.UserID{}, SealedMeta: sealtest.WorkspaceMeta(t, "user-1", "ws-blank-owner", "blank-owner"), RootNodeID: id.Generate(),
+			ID: "ws-blank-owner", OwnerUserID: userid.UserID{}, RootNodeID: id.Generate(),
 		}), "a workspace has no blank-id owner to reference")
 
 		keysErr := st.Workers().Create(ctx, store.CreateWorkerParams{

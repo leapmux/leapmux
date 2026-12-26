@@ -57,17 +57,21 @@ type Agent struct {
 
 	// Mu protects streamCtx, streamCancel, streamWG, and every field below.
 	// No caller holds Mu across a sink call or an HTTP request.
-	sessionID            string
-	generation           uint64
-	sessionSwitching     bool
-	root                 *cascadeState
-	cascades             map[string]*cascadeState
-	fatalStreamErr       error
-	catalog              antigravityCatalog
-	model                string
-	effort               string
-	mode                 string
-	swarm                bool
+	sessionID        string
+	generation       uint64
+	sessionSwitching bool
+	root             *cascadeState
+	cascades         map[string]*cascadeState
+	fatalStreamErr   error
+	catalog          antigravityCatalog
+	model            string
+	effort           string
+	mode             string
+	swarm            bool
+	// memoryStartText is the start text of the shared memory for the present root, and
+	// memoryUnchecked holds until checkMemorySection ran for it.
+	memoryStartText      string
+	memoryUnchecked      bool
 	autoSettingsPath     string
 	slashCommands        []listedSlashCommand
 	swarmPath            string

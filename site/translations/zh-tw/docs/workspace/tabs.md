@@ -3,7 +3,7 @@ title: "分頁"
 description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: a43cf15ec3121e1e00bd300f609b190bb2d5f4c1
 ---
 
 一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
@@ -90,6 +90,17 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - **左側邊欄中的工作空間**，可將分頁移至該工作空間
 
 您無法將分頁放在 tile 的中央或邊緣。若要將分頁放在另一個分頁旁邊，請先分割 tile。
+
+### 將 checkout 移至專屬的工作空間 {#move-a-checkout-to-its-own-workspace}
+
+如果一個工作空間包含兩項工作，可以將其中一個 checkout 移至專屬的工作空間。開啟側邊欄中該 checkout 的 **`⋯`** 選單，然後選擇下列其中一項：
+
+- **Move Checkout to New Workspace** 會將該 checkout 的所有分頁移至新的工作空間，並開啟該工作空間。新工作空間的標題為分支名稱；如果 checkout 位於預設分支，或不在任何分支上，則為儲存庫資料夾的名稱。
+- **Archive Checkout Tabs…** 也會移動這些分頁，接著封存新的工作空間。這些分頁中的代理程式與終端機會停止。
+
+只有在工作空間還包含其他位置的分頁時，選單才會提供這些命令。如果 LeapMux 無法移動某個分頁，會出現訊息，說明有多少個分頁未移動。此時新的工作空間仍會開啟，但 LeapMux 不會將其封存。
+
+在命令列中，`leapmux workspace move-checkout <workspace> <path>` 會移動 checkout 的分頁。若要封存新的工作空間，請加上 `--archive`。
 
 ## 如果發生問題 {#if-something-goes-wrong}
 

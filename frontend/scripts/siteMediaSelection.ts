@@ -57,6 +57,7 @@ export type ScreenshotGroup
     | 'launcher-view'
     | 'ssh-hosts'
     | 'browser-tab'
+    | 'memory'
     | 'usage'
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
@@ -149,6 +150,12 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'browser-tab-agent-control',
     'browser-pick-popover',
   ],
+  'memory': [
+    'memory',
+    'memory-question',
+    'memory-preferences',
+    'workspaces-by-repository',
+  ],
   'usage': [
     'usage-overview',
     'usage-limits',
@@ -177,6 +184,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'launcher-view': false,
   'ssh-hosts': false,
   'browser-tab': false,
+  'memory': false,
   'usage': true,
 }
 

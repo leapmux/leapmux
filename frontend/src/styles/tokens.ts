@@ -229,4 +229,12 @@ const sidebarRightSpace = `calc(var(--space-2) - var(${SIDEBAR_SCROLLBAR_WIDTH_V
 export const sidebarRowInsetRight = `clamp(0px, ${sidebarRightSpace}, var(--overlay-inset))`
 export const sidebarActionRight = `max(0px, ${sidebarRightSpace} - var(--overlay-inset))`
 export const sidebarHeaderChevronSizePx = iconSize.md
+
+/** How much further right a level of a tree starts than the level above it: the files, and the workspaces with their tabs. */
+export const treeIndentPx = 16
+/** The same with **Compact indentation**. */
+export const compactTreeIndentPx = 8
+/** `app.tsx` sets it on the page, so one change moves every tree, and no row renders again. */
+export const TREE_INDENT_VAR = '--tree-indent'
+export const treeIndent = `var(${TREE_INDENT_VAR}, ${treeIndentPx}px)`
 export const sidebarHeaderPaddingRight = `calc(var(--space-2) + (${iconSize.container.md} - ${sidebarHeaderChevronSizePx}px) / 2)`

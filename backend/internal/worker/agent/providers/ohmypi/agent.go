@@ -181,14 +181,14 @@ func (a *Agent) rootConversation() *conversation {
 }
 
 // SendInput starts a turn with one user message.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, content, attachments, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(nil, providerkit.JoinMemory(input), input.Attachments, nil)
 }
 
 // SendInputForSession starts a turn with one user message, when the session it
 // states is still the current one.
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, content, attachments, nil)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(&sessionID, providerkit.JoinMemory(input), input.Attachments, nil)
 }
 
 // SupportsSteering always reports true. omp accepts a steering message during any
@@ -198,7 +198,7 @@ func (a *Agent) SupportsSteering() bool { return true }
 // SteerInput adds a message to the running turn. omp checks for steering between
 // tool calls, and it moves a long `bash` call to the background to take it.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInput(nil, request.Content, request.Attachments, &request)
+	_, err := a.sendInput(nil, providerkit.JoinMemory(request.Input()), request.Attachments, &request)
 	return agent.NativeInputReceipt{}, err
 }
 

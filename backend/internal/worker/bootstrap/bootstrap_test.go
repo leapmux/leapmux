@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/leapmux/leapmux/devtools"
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -39,6 +40,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/accountstore"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
@@ -1066,21 +1068,29 @@ func TestWiring_ShutdownStopsTheResumeSweep(t *testing.T) {
 		"the composed stopper must reach the resume sweep, not only the reconciler")
 }
 
+// blockedLoop is a loop whose first pass returns only after release.
+func blockedLoop(release <-chan struct{}) func(context.Context) <-chan struct{} {
+	return func(ctx context.Context) <-chan struct{} {
+		return periodic.Start(ctx, periodic.Schedule{Interval: time.Hour}, func(context.Context) { <-release })
+	}
+}
+
 // A canceled loop finishes the pass in progress, and the caller closes the database
 // that the pass uses. So the stop must wait for that pass, not only cancel it.
-func TestStopPeriodicLoops_WaitsForThePassInProgress(t *testing.T) {
+func TestPeriodicLoops_StopWaitsForThePassInProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
+		loops := newPeriodicLoops(t.Context())
 		release := make(chan struct{})
-		stopped := periodic.Start(ctx, periodic.Schedule{Interval: time.Hour}, func(context.Context) { <-release })
-		idle := periodic.Start(ctx, periodic.Schedule{Interval: time.Hour, SkipFirstRun: true}, func(context.Context) {})
+		loops.start("idle", func(ctx context.Context) <-chan struct{} {
+			return periodic.Start(ctx, periodic.Schedule{Interval: time.Hour, SkipFirstRun: true}, func(context.Context) {})
+		})
+		loops.start("blocked", blockedLoop(release))
 		synctest.Wait()
 
 		returned := make(chan struct{})
 		go func() {
 			defer close(returned)
-			stopPeriodicLoops(cancel, []<-chan struct{}{idle, stopped}, nil)
+			loops.stop(nil)
 		}()
 		synctest.Wait()
 		select {
@@ -1099,16 +1109,38 @@ func TestStopPeriodicLoops_WaitsForThePassInProgress(t *testing.T) {
 	})
 }
 
+// A loop that nobody registers writes into the closed database. start registers each loop,
+// so the stop waits for all of them, also for one that ends some time after its context.
+func TestShutdown_WaitsForEveryLoop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loops := newPeriodicLoops(t.Context())
+		ended := 0
+		for i := range 3 {
+			loops.start("slow", func(ctx context.Context) <-chan struct{} {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					<-ctx.Done()
+					time.Sleep(time.Duration(i+1) * 100 * time.Millisecond)
+					ended++
+				}()
+				return done
+			})
+		}
+		loops.stop(nil)
+		assert.Equal(t, 3, ended)
+	})
+}
+
 // A pass that does not return holds the stop only until the shutdown
 // deadline: the stop abandons it then, so the database close starts in time.
-func TestStopPeriodicLoops_StopsWaitingAtTheDeadline(t *testing.T) {
+func TestPeriodicLoops_StopWaitsOnlyUntilTheDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const budget = time.Minute
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
+		loops := newPeriodicLoops(t.Context())
 		release := make(chan struct{})
 		defer close(release)
-		stopped := periodic.Start(ctx, periodic.Schedule{Interval: time.Hour}, func(context.Context) { <-release })
+		loops.start("blocked", blockedLoop(release))
 		synctest.Wait()
 
 		// The real clock reads the bubble's fake time.
@@ -1117,7 +1149,7 @@ func TestStopPeriodicLoops_StopsWaitingAtTheDeadline(t *testing.T) {
 		returned := make(chan struct{})
 		go func() {
 			defer close(returned)
-			stopPeriodicLoops(cancel, []<-chan struct{}{stopped}, deadline)
+			loops.stop(deadline)
 		}()
 		synctest.Wait()
 		select {
@@ -1134,7 +1166,7 @@ func TestStopPeriodicLoops_StopsWaitingAtTheDeadline(t *testing.T) {
 			require.FailNow(t, "the stop must return at the deadline")
 		}
 		select {
-		case <-stopped:
+		case <-loops.loops[0].stopped:
 			require.FailNow(t, "the pass must still run: the stop abandoned it rather than joined it")
 		default:
 		}
@@ -1865,8 +1897,9 @@ type bootRecoveryAgent struct {
 	input chan<- string
 }
 
-func (a bootRecoveryAgent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	receipt, err := a.Agent.SendInput(content, attachments)
+func (a bootRecoveryAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
+	receipt, err := a.Agent.SendInput(agent.Input{Text: content, Attachments: attachments})
 	if err == nil {
 		a.input <- content
 	}
@@ -1975,6 +2008,7 @@ func TestStartBackgroundLoops_ResumesHostedQueueWhileUnrelatedTabTeardownWaits(t
 	ipc := bootRecoveryIPC{minted: make(chan service.AgentSpawnInfo, 2)}
 	svc.ControlIPC = ipc
 	params := Params{Ctx: ctx, Client: client, DB: sqlDB, WorkerID: worker, DataDir: svc.DataDir}
+	svc.SetUpAccountStore(service.AccountStoreParams{Hub: client, Sealer: accountstore.NewSealer(keys), Connected: client.Connected})
 	startBackgroundLoops(params, svc, &triggerRelay{})
 
 	select {
@@ -2193,48 +2227,60 @@ func TestWire_LifecycleReviewDuringOwnerReconciliation(t *testing.T) {
 	require.Zero(t, publication.Load())
 }
 
-type accountKeyHub struct {
+type accountStoreHub struct {
 	leapmuxv1connect.UnimplementedWorkerConnectorServiceHandler
 	tokens chan string
 }
 
-func (h *accountKeyHub) GetMySealedAccountKey(ctx context.Context, _ *leapmuxv1.GetMySealedAccountKeyRequest) (*leapmuxv1.GetMySealedAccountKeyResponse, error) {
+func (h *accountStoreHub) SyncAccountStore(ctx context.Context, _ *leapmuxv1.SyncAccountStoreRequest) (*leapmuxv1.SyncAccountStoreResponse, error) {
 	info, _ := connect.CallInfoForServerContext(ctx)
 	h.tokens <- info.RequestHeader().Get("Authorization")
-	return &leapmuxv1.GetMySealedAccountKeyResponse{}, nil
+	return &leapmuxv1.SyncAccountStoreResponse{HubTime: timestamppb.Now(), Step: &leapmuxv1.SyncAccountStoreResponse_Changes{Changes: &leapmuxv1.AccountChanges{}}}, nil
 }
 
-// A new connection and a nudge of the Hub each make the worker read its account keys,
-// with its own token. An identity without an owner does not, because the worker then has
-// no account to store a key for.
-func TestWire_ReadsTheAccountKeysOnAConnectionAndOnANudge(t *testing.T) {
-	handler := &accountKeyHub{tokens: make(chan string, 8)}
+// A new connection and a nudge of the Hub each make the worker synchronize the account store,
+// with its own token. The level then says that the store is ready.
+func TestWire_SynchronizesTheAccountStoreOnAConnectionAndOnANudge(t *testing.T) {
+	handler := &accountStoreHub{tokens: make(chan string, 8)}
 	mux := http.NewServeMux()
 	server := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(server, handler)
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
-	client := newTestHubClient(t, hubtransporttest.NewServer(t, mux).URL)
-	t.Cleanup(client.Stop)
-	wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
-		p.Client = client
-		p.AuthToken = "worker-token"
-	})
-	read := func(what string) {
-		t.Helper()
-		select {
-		case token := <-handler.tokens:
-			assert.Equal(t, "Bearer worker-token", token, what)
-		case <-testutil.DeadlineContext(t).Done():
-			t.Fatalf("%s did not read the account keys", what)
+	nudge := make(chan struct{})
+	url := fakehubtest.StartOnMux(t, mux, "", func(ctx context.Context, stream *fakehubtest.Stream) {
+		if _, err := stream.Receive(ctx); !assert.NoError(t, err) {
+			return
 		}
-	}
-	require.False(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{}))
-	require.True(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-1"}))
-	read("a connection")
-	require.NotNil(t, client.OnAccountKeyNudge)
-	client.OnAccountKeyNudge()
-	read("a nudge")
-	require.True(t, client.OnWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-1"}))
-	read("a reconnection of the same owner")
-	assert.Empty(t, handler.tokens, "the identity without an owner started no read")
+		if err := stream.Greet(ctx, "user-1"); !assert.NoError(t, err) {
+			return
+		}
+		select {
+		case <-nudge:
+		case <-ctx.Done():
+			return
+		}
+		assert.NoError(t, stream.Send(ctx, &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_AccountStoreNudge{AccountStoreNudge: &leapmuxv1.AccountStoreNudge{}}}))
+		_ = stream.ReadUntilClosed(ctx)
+	})
+	var client *hub.Client
+	wiring, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		client = newTestHubClient(t, url)
+		p.Client = client
+	})
+	assert.False(t, client.Connected())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- client.Connect(ctx, "worker-token") }()
+	assert.Equal(t, "Bearer worker-token", testutil.Receive(t, handler.tokens, "the pass of a connection"))
+	testutil.RequireEventually(t, func() bool {
+		return wiring.Service.AccountStore.Level(t.Context()).GetStatus() == leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY
+	}, "the store must be ready")
+	assert.True(t, client.Connected())
+	close(nudge)
+	testutil.Receive(t, handler.tokens, "the pass of a nudge")
+	wiring.Shutdown()
+	cancel()
+	require.ErrorIs(t, <-result, context.Canceled)
+	assert.False(t, client.Connected())
 }

@@ -8,6 +8,7 @@ import type {
   DraftTab,
   DraftTabStore,
   LaunchMode,
+  MemoryTask,
   ParentChoice,
   TerminalDraftForm,
   TerminalWorkerState,
@@ -78,6 +79,9 @@ export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
   startupOptions: Record<string, string>
   resume: string
   history: boolean
+  memoryTask?: MemoryTask | undefined
+  roleId?: string | undefined
+  withoutWorkspaceMemory?: boolean | undefined
 }
 
 export interface PersistedTerminalForm extends PersistedCheckoutDraftBase {
@@ -331,6 +335,11 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
     startupOptions,
     resume: form.resume,
     history: form.history,
+    ...(form.memoryTask !== undefined
+      ? { memoryTask: { ...form.memoryTask } }
+      : {}),
+    ...(form.roleId !== undefined && { roleId: form.roleId }),
+    ...(form.withoutWorkspaceMemory !== undefined && { withoutWorkspaceMemory: form.withoutWorkspaceMemory }),
   }
 }
 
@@ -484,7 +493,17 @@ function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
       ? rec.resume
       : '',
     history: rec.history === true,
+    ...(isObject(rec.memoryTask)
+      ? { memoryTask: deserializeMemoryTask(rec.memoryTask) }
+      : {}),
+    ...(typeof rec.roleId === 'string' && { roleId: rec.roleId }),
+    ...(typeof rec.withoutWorkspaceMemory === 'boolean' && { withoutWorkspaceMemory: rec.withoutWorkspaceMemory }),
   }
+}
+
+function deserializeMemoryTask(raw: unknown): MemoryTask {
+  const { repository = '', workerId = '', workingDir = '', taskId = '', text = '' } = stringMap(raw)
+  return { repository, workerId, workingDir, taskId, text }
 }
 
 function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraftForm {

@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
+source_blob: 2c2c4a5157fe46aa2e854cf8e9bd6b5048083947
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -53,6 +53,7 @@ Saisissez quelques lettres, sélectionnez un résultat avec `↑` et `↓`, puis
 - Les demandes d’approbation et les questions qui attendent votre réponse, dans tous les espaces de travail. Un tel résultat ouvre l’onglet et affiche la demande, sans jamais y répondre.
 - Vos espaces de travail et vos onglets ouverts, y compris les onglets au-delà du neuvième.
 - Les fichiers que la branche active modifie.
+- Les entrées de la [mémoire partagée](/docs/workspace/shared-memory/), dès que vous avez saisi au moins un mot.
 - Les commandes de LeapMux. Le résultat affiche aussi le raccourci de la commande.
 
 Si un autre outil utilise un double appui sur `Shift`, ouvrez **Preferences → Keyboard Shortcuts** et désactivez **Open the command palette with Shift Shift**. Ce changement ne concerne que l’appareil que vous utilisez.
@@ -102,6 +103,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Ouvre le lanceur. Le premier onglet crée l’espace de travail. |
 | New Scratch Agent | Unbound | Unbound | Ouvre le lanceur avec un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Fait de même pour un terminal. |
+| Open Memory | Unbound | Unbound | Ouvre la [mémoire partagée](/docs/workspace/shared-memory/). |
 | Fermer un menu, une recherche ou une boîte de dialogue | `Esc` | `Esc` | Ferme un seul de ces éléments à la fois. Vous ne pouvez pas modifier cette touche. |
 
 ### Onglets {#tabs}

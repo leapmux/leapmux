@@ -47,6 +47,16 @@ export function setWorkspaceSortOrder(order: WorkspaceSortOrder): void {
   sort.set(order)
 }
 
+/** Whether the section of the active workspaces has one group for each repository. Reactive. */
+export function groupsByRepository(): boolean {
+  return sort.get().groupByRepository === true
+}
+
+export function setGroupsByRepository(on: boolean): void {
+  const { key, direction } = sort.get()
+  sort.set({ key, direction, ...(on && { groupByRepository: true }) })
+}
+
 /**
  * What `sectionId`'s filter input holds, or undefined while it is not shown.
  *

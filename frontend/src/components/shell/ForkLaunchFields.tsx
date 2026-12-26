@@ -143,6 +143,8 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
       onPickerClose={props.onPickerClose}
       defaultAgentProvider={info()?.agentProvider ?? props.source.agentProvider}
       initialOptions={initialOptions()}
+      initialRoleId={props.source.roleId}
+      initialWithoutWorkspaceMemory={props.source.withoutWorkspaceMemory}
       repoGitStore={props.repoGitStore}
       blockedReason={blockedReason}
       fixedWorkerId={() => copy() === 'history'

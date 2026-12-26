@@ -26,7 +26,7 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 	st, db := newSessionTestStore(t)
 	ctx := context.Background()
 	user := storetest.SeedUser(t, st, "enum-storage-user")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "enum-storage-ws")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	tileID := id.Generate()
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)

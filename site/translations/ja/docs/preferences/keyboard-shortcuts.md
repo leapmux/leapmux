@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
+source_blob: 2c2c4a5157fe46aa2e854cf8e9bd6b5048083947
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -53,6 +53,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 - 応答を待っている、すべてのワークスペースの承認リクエストと質問。項目を選択すると、タブが開いてリクエストが表示されます。コマンドパレットがリクエストに応答することはありません。
 - ワークスペースと、開いているタブ。10番目以降のタブも含みます。
 - アクティブなブランチで変更されたファイル
+- [共有メモリ](/docs/workspace/shared-memory/)のエントリー。1語以上入力すると、検索の対象になります。
 - LeapMuxのコマンド。項目には、そのコマンドのショートカットも表示されます。
 
 `Shift`を2回押す操作を別のツールで使っている場合は、**Preferences → Keyboard Shortcuts**を開き、**Open the command palette with Shift Shift**をオフにしてください。この変更は、現在使用しているデバイスにだけ適用されます。
@@ -102,6 +103,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | ランチャーを開きます。最初のタブを開くと、ワークスペースが作成されます。 |
 | New Scratch Agent | Unbound | Unbound | [スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)が選択された状態でランチャーを開きます。 |
 | New Scratch Terminal | Unbound | Unbound | ターミナル用のランチャーを、同じように開きます。 |
+| Open Memory | Unbound | Unbound | [共有メモリ](/docs/workspace/shared-memory/)を開きます。 |
 | メニュー、検索、またはダイアログを閉じる | `Esc` | `Esc` | 一度に1つずつ閉じます。このキーは変更できません。 |
 
 ### タブ {#tabs}

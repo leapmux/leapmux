@@ -31,7 +31,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/storeopen"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 )
@@ -1077,7 +1076,7 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	st := openTestStore(t, dir)
 	user := storetest.SeedUser(t, st, "rotuser")
 	sessID := createTestSession(t, st, user.ID, time.Now().UTC().Add(time.Hour))
-	wsID := storetest.SeedWorkspace(t, st, user.ID, "Encrypted Workspace")
+	wsID := storetest.SeedWorkspace(t, st, user.ID)
 	secID := id.Generate()
 	require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 		ID:          secID,
@@ -1134,9 +1133,8 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	gotSess, err := st2.Sessions().GetByID(ctx, sessID, time.Now().UTC())
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1", gotSess.IPAddress)
-	gotWs, err := st2.Workspaces().GetByID(ctx, wsID)
+	_, err = st2.Workspaces().GetByID(ctx, wsID)
 	require.NoError(t, err)
-	assert.Equal(t, "Encrypted Workspace", sealtest.Title(t, user.ID, wsID, gotWs.SealedMeta))
 	gotSec, err := st2.WorkspaceSections().GetByID(ctx, secID)
 	require.NoError(t, err)
 	assert.Equal(t, "Encrypted Section", gotSec.Name)

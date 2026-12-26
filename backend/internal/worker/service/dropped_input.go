@@ -2,7 +2,9 @@ package service
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -38,11 +40,17 @@ func (svc *Service) requeueDroppedInput(agentID string, dropped agent.SteerReque
 	if err != nil {
 		return false, fmt.Errorf("requeue dropped input %q: read the steered input: %w", dropped.InputID, err)
 	}
+	// The model read no block with this input, whether the queue accepted the input or not.
+	dropBlock := func(tx *sql.Tx) error { return inputqueue.DropMemoryBlock(bgCtx(), tx, agentID, dropped.InputID) }
 	if origin.Held {
-		return false, nil
+		return false, svc.inTransaction(bgCtx(), dropBlock)
 	}
-	_, added, err := svc.InputQueue.EnqueueReportingAdded(bgCtx(), droppedInputItem(agentID, dropped, origin))
-	return added, err
+	_, added, err := svc.InputQueue.EnqueueReportingAdded(bgCtx(), droppedInputItem(agentID, dropped, origin), dropBlock)
+	if err != nil {
+		// Also without a copy, such as in a full queue, the session did not read the block.
+		return added, errors.Join(err, svc.inTransaction(bgCtx(), dropBlock))
+	}
+	return added, nil
 }
 
 // droppedInputItem returns the queue item that takes back the dropped steer

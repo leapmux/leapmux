@@ -3479,7 +3479,7 @@ func TestHandleZCodeOutput_TurnOwnership_SessionReplacementAndTeardownClearTheOw
 				sub := waitZCodeRequest(t, stdin, MethodSessionSubscribe)
 				a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, sub), json.RawMessage(`{"sessionId":"sess-fresh","eventSeq":0,"events":[]}`)))
 			}()
-			_, err := a.ClearContext()
+			_, err := a.ClearContext("")
 			require.NoError(t, err)
 		},
 		"teardown": func(t *testing.T, a *Agent, stdin *zcodeRecordedStdin) {

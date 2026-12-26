@@ -10,7 +10,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/stretchr/testify/require"
@@ -193,13 +192,12 @@ func SeedOAuthProvider(t *testing.T, st store.Store, name string) *store.OAuthPr
 }
 
 // SeedWorkspace creates a workspace and returns its ID.
-func SeedWorkspace(t *testing.T, st store.Store, ownerID, title string) string {
+func SeedWorkspace(t *testing.T, st store.Store, ownerID string) string {
 	t.Helper()
 	wsID := id.Generate()
 	err := st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
-		SealedMeta:  sealtest.WorkspaceMeta(t, ownerID, wsID, title),
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)

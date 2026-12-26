@@ -176,7 +176,7 @@ func storedSessionFromLog(raw []byte, cwd string, updated time.Time) (agent.Stor
 			continue
 		}
 		if event.Type == "session/title" {
-			item.Title = event.Data.Title
+			item.Title = sessionstore.Title(event.Data.Title)
 		}
 		if event.Time > item.UpdatedAt.UnixMilli() {
 			item.UpdatedAt = time.UnixMilli(event.Time)

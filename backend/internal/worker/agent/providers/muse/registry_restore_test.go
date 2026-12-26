@@ -206,7 +206,7 @@ func TestRetirementPreservesFinishedOutcomesAndClosesRestoredRowsDuringClear(t *
 		require.Equal(t, methodViewUnsubscribe, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	}})
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.Len(t, sink.BackgroundTasks(), 4)
 	for _, row := range sink.BackgroundTasks() {

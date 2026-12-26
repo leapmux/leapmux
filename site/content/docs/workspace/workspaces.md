@@ -1,13 +1,13 @@
 ---
 title: "Workspaces"
-description: "Create a workspace, find a tab in the sidebar, pin work and folders, archive or delete old work, and use one workspace on several devices."
+description: "Create a workspace, find a tab in the sidebar, group your workspaces by repository, pin folders, and use one workspace on several devices."
 type: docs
 weight: 1
 ---
 
-A **workspace** holds the tabs of one piece of work, such as a feature or a bug fix. Its tabs can use any folder on any of your machines. This page shows how to create a workspace, how to find a tab in it, and how to put old work away.
+A **workspace** holds the tabs of one piece of work, such as a feature or a bug fix. Its tabs can use any folder on any of your machines. This page shows how to create a workspace, how to find a tab in it, and how to keep the sidebar in order.
 
-You look at one workspace at a time. The agents and terminals of your other workspaces continue to run. A workspace belongs to your account, and you cannot share it with another person. Only your devices and your Workers have the key of its title. [Trust Model](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) states what this protects.
+You look at one workspace at a time. The agents and terminals of your other workspaces continue to run. A workspace belongs to your account, and you cannot share it with another person. [Your machines keep its title](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles), and the Hub cannot read it.
 
 ## Create a workspace
 
@@ -29,14 +29,14 @@ The new workspace opens, and the sidebar shows its title. LeapMux takes the titl
 3. The branch of a new worktree.
 4. The name of the folder.
 
-To change the title, double-click it. If you go to another workspace before you open the tab, LeapMux creates no workspace. It keeps the text that you typed in the launcher.
+To change the title, double-click it. One of your machines must be online for this. If you go to another workspace before you open the tab, LeapMux creates no workspace. It keeps the text that you typed in the launcher.
 
 The **`⋯`** menu beside **Workspaces** has more ways to start:
 
 - **In a repository:** Choose a repository under **New Workspace In**. The launcher then starts in that folder, with the [Git mode](/docs/workspace/worktrees-and-branches/#the-five-git-modes) that you used there last. The menu lists up to eight repositories that your open tabs use.
 - **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The button with a box beside **In Progress** does the same as **New Scratch Agent**. In a wide sidebar, as on a phone, this button shows **+ Scratch**.
 
-{{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, four repositories under New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All, and Locate Active Tab" caption="The menu beside Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, four repositories under New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab, and Memory" caption="The menu beside Workspaces." >}}
 
 ## Find your way in the sidebar
 
@@ -69,10 +69,30 @@ A check mark shows the tab that you look at. The number at the end of a workspac
 | Open the menu of a row | Click **`⋯`**, or right-click the row |
 | Hide the workspaces that you do not need now | Choose **Filter Workspaces** in the menu of **Workspaces**, and type a part of the title |
 | Change the order | Choose **Sort By** in the menu of **Workspaces** |
+| Give the titles more room | Choose **Compact Indentation** in the menu of **Workspaces**. It changes **Files** also. |
+| Put a finished workspace away | [Archive or delete it](/docs/workspace/archive-and-delete/) |
 
 The list below the **Workspaces** heading holds the [tabs that need you](/docs/workspace/attention/), from every workspace.
 
 To put the workspaces in your own order, keep **Sort By → Manual** and drag a row. You cannot drag a row to another position while a filter or another sort order is active. A pinned workspace stays above the others.
+
+## Group the workspaces by repository
+
+{{< tip-of-the-day >}}
+Turn on Group by Repository in the Sort By menu of Workspaces to see the work of each repository together.
+{{< /tip-of-the-day >}}
+
+To show the workspaces of each repository together, open the **`⋯`** menu beside **Workspaces**, and choose **Sort By → Group by Repository**.
+
+{{< screenshot src="workspaces-by-repository" alt="The sidebar with one group for each repository, and the groups Several repositories and No repository below them" caption="Each workspace stands in the group of its repository." >}}
+
+The folders of its tabs decide the group of a workspace, so you cannot drag it to another group. Three more groups follow the repositories:
+
+- **Several repositories** holds the workspaces with tabs in more than one repository.
+- **No repository** holds the workspaces whose folders are not in Git.
+- **Repository not known** appears only while a machine is offline, and only when this browser never saw its folders.
+
+Click the header of a group to close it. Pinned workspaces stay under **Pinned**, and the archive has no groups. `leapmux workspace list --by-repository` prints the same groups.
 
 ## Pin a repository or a folder
 
@@ -95,54 +115,6 @@ The menu of a pinned checkout has these commands:
 
 A pinned checkout stays pinned when you switch its branch. A pin does not give your agents access to the folder.
 
-## Move a checkout to its own workspace
-
-Give a checkout its own workspace when one workspace holds two pieces of work. Open the **`⋯`** menu of the checkout in the sidebar, and choose one of these:
-
-- **Move Checkout to New Workspace** moves all tabs of the checkout to a new workspace and opens it. The title is the branch, or the name of the repository folder when the checkout is on the default branch or on no branch.
-- **Archive Checkout Tabs…** moves the tabs too, and then archives the new workspace. The agents and terminals in these tabs stop.
-
-The menu has these commands only when the workspace has tabs in another location also. If LeapMux cannot move a tab, a message says how many tabs did not move. The new workspace then opens, and LeapMux does not archive it.
-
-On the command line, `leapmux workspace move-checkout <workspace> <path>` moves the tabs of a checkout. Add `--archive` to archive the new workspace.
-
-## Archive or delete a workspace
-
-{{< tip-of-the-day >}}
-Archive a workspace to stop its agents and terminals and still read their transcripts. Unarchive it later to continue.
-{{< /tip-of-the-day >}}
-
-Archive a workspace when you want to keep its transcripts. Delete it when you do not need them.
-
-| | **Archive** | **Delete** |
-| --- | --- | --- |
-| Running agents and terminals | Stop | Stop |
-| Tabs, transcripts, and layout | Stay, read-only | Gone |
-| Files, branches, and worktrees | Stay on disk | Stay on disk, except a scratch folder that you choose to delete |
-| Way back | **Unarchive** | None |
-
-{{< callout type="warning" >}}
-You cannot undo the deletion of a workspace.
-{{< /callout >}}
-
-1. Open the **`⋯`** menu of the workspace.
-2. Choose **Archive** or **Delete**.
-3. Confirm the dialog.
-
-When you delete a workspace that uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project), the dialog has a checkbox that deletes the folder also. This deletes every file in the folder, and you cannot undo it. The checkbox is not there while the machine is offline.
-
-You can also drag the workspace onto the **Archived** section. The same dialog then opens.
-
-If a machine is offline at that moment, its agents and terminals stop when it connects again.
-
-An archived workspace moves to the **Archived** section. You can read its transcripts, but you cannot send a message, open a tab, or change a branch.
-
-To continue the work, choose **Unarchive** in the menu of the workspace. LeapMux starts its agents again and resumes their queues. The turn that the archive stopped does not continue, so tell the agent to go on. To start a new shell in a terminal, press `Enter` in it.
-
-The **`⋯`** menu beside **Archived** has two more commands. **Unarchive All** restores every archived workspace. **Empty Archive…** deletes every archived workspace.
-
-A deleted workspace leaves its worktrees on disk. To remove them, see [Clean up old worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees). For the other events that stop an agent, see [What Stops and What Keeps Running](/docs/machines/keep-agents-running/).
-
 ## Use a workspace on several devices
 
 {{< tip-of-the-day >}}
@@ -155,8 +127,9 @@ You see the same workspaces in every browser and every LeapMux Desktop that sign
 | --- | --- |
 | Workspaces, their titles, their order, and their pins | The workspace, the tile, and the tab that you look at |
 | Tabs and their titles | Text that you typed but did not send |
-| Tiles, their sizes, and floating windows | [Drafts](/docs/workspace/open-a-tab/#drafts), and the list of closed tabs |
-| Agents, terminals, and their output | The sort order, the filters, and the closed groups of the sidebar |
+| Tiles, their sizes, and floating windows | [Drafts](/docs/workspace/open-a-tab/#drafts) |
+| Agents, terminals, and their output | The sort order, the filters, and the groups of the sidebar |
+| The [shared memory](/docs/workspace/shared-memory/) | The list of closed tabs |
 
 To open the workspaces of your computer on a phone or on another computer, see [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/).
 
@@ -170,9 +143,9 @@ The connection to the Hub can fail while LeapMux creates a workspace. The launch
 
 If the workspace opens without a layout, click **Retry Load**.
 
-### A row shows "Locked workspace"
+### A workspace has no title
 
-This device does not have the key that opens the title. You can still open the workspace and use its tabs. [A device cannot read the titles](/docs/preferences/account/#a-device-cannot-read-the-titles) shows how to get the key.
+Your machines keep the titles, and none of them is online. The row shows the repository or a tab of the workspace instead, and you can still open it. Start one of your machines to see the titles again.
 
 ### A pinned location shows a warning
 
@@ -194,6 +167,7 @@ You can unpin a row also while its machine is offline. If a workspace shows the 
 
 ## Related
 
-- [Tabs](/docs/workspace/tabs/): close, reopen, and move the tabs of a workspace.
+- [Tabs](/docs/workspace/tabs/): close, reopen, and move tabs, or give a checkout a workspace of its own.
+- [Archive or Delete a Workspace](/docs/workspace/archive-and-delete/): put old work away.
 - [Worktrees and Branches](/docs/workspace/worktrees-and-branches/): give each agent its own copy of the repository.
-- [Workspace and tab commands](/docs/reference/commands/workspaces-and-tabs/): create, archive, and export workspaces from a script.
+- [Workspace and tab commands](/docs/reference/commands/workspaces-and-tabs/): create, list, and archive workspaces from a script.

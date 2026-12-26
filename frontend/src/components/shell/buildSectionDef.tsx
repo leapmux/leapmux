@@ -12,9 +12,9 @@ import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSec
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { AccountKeyringStore } from '~/stores/accountKeyring.store'
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
@@ -33,9 +33,9 @@ import { UsageSidebarFooter, UsageSidebarRailTrigger } from '~/components/usage/
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
 import { ArchiveStatus } from '~/components/workspace/ArchiveStatus'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
-import { KeyringNotice } from '~/components/workspace/KeyringNotice'
 import { NeedsAttentionPanel } from '~/components/workspace/NeedsAttentionSection'
 import { bell } from '~/components/workspace/needsAttentionSection.css'
+import { TitlesOfflineNotice } from '~/components/workspace/TitlesOfflineNotice'
 import { emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
 import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspace/workspaceListState'
 import { WorkspaceSectionContent } from '~/components/workspace/WorkspaceSectionContent'
@@ -46,7 +46,6 @@ import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { flavorFromOs } from '~/lib/paths'
 import { isWorkerKnownOnline } from '~/lib/workerLiveness'
 import { isLocalWorker } from '~/lib/workerLocality'
-import { NO_CURRENT_KEY_REASON } from '~/lib/workspaceTitle'
 import { todoProgress } from '~/models/todo'
 import { countActiveBackgroundTasks } from '~/stores/chatBackgroundTasks'
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
@@ -87,7 +86,7 @@ export interface SectionDefContext
   SidebarDerivedTabContextProps {
   wsOps: WorkspaceOperations
   archive: ArchivedWorkspacesStore
-  keyring: AccountKeyringStore
+  workspaceTitles: WorkspaceTitlesStore
   /** See `SidebarWorkspaceListProps.isSyncConnected`. */
   isSyncConnected?: (() => boolean) | undefined
   getWorkspacesForGroup: (sectionId: string) => readonly Workspace[]
@@ -185,9 +184,6 @@ export function buildSectionDef(
     // Membership must not depend on a filter that can hide the destination.
     const ownsActive = () => Boolean(ctx.activeWorkspaceId && ctx.wsOps.isWorkspaceArchived(ctx.activeWorkspaceId) === archived)
     const locate = () => ctx.tabItemOps?.onLocateTab?.()
-    const keyBlockedReason = () => (ctx.keyring.canSeal()
-      ? undefined
-      : NO_CURRENT_KEY_REASON)
     const count = () => archived ? 0 : ctx.attentionItems.length
     const activityBadge = () => (
       <RolledUpNotificationDot
@@ -276,7 +272,6 @@ export function buildSectionDef(
             onCollapseAll={() => setWorkspacesExpanded(workspaceIds(), false)}
             onExpandAll={() => setWorkspacesExpanded(workspaceIds(), true)}
             onStartWorkspace={args => ctx.onStartWorkspace({ sectionId, ...args })}
-            newWorkspaceBlockedReason={keyBlockedReason()}
             hasArchivedWorkspaces={() => ctx.wsOps.archivedWorkspaceIds().length > 0}
             onUnarchiveAll={() => void ctx.wsOps.unarchiveAll()}
             onEmptyArchive={() => void ctx.wsOps.emptyArchive()}
@@ -299,12 +294,18 @@ export function buildSectionDef(
           ),
       content: pane => (
         <>
-          <Show when={archived} fallback={<KeyringNotice keyring={ctx.keyring} />}>
+          <Show when={archived}>
             <ArchiveStatus archive={ctx.archive} visible={() => pane?.visible() ?? true} />
+          </Show>
+          {/* Once, in the section that every user has, because it speaks of every workspace. */}
+          <Show when={sectionType === SectionType.WORKSPACES_IN_PROGRESS && ctx.workspaceTitles.noneAvailable()}>
+            {missing => <TitlesOfflineNotice missing={missing()} />}
           </Show>
           <WorkspaceSectionContent
             scroller={pane?.scroller}
             isSynced={ctx.isSyncConnected?.() ?? true}
+            attentionSettled={ctx.attentionSettled}
+            repositories={ctx.workspaceRepositories}
             workspaces={ctx.getWorkspacesForGroup(sectionId)}
             // Once, in the section that every user has, because it counts every workspace.
             reviewDebt={sectionType === SectionType.WORKSPACES_IN_PROGRESS
@@ -312,8 +313,8 @@ export function buildSectionDef(
               : undefined}
             reviewDebtActions={ctx.reviewDebtActions}
             rowsLoading={archived && (ctx.archive.loading() || ctx.archive.error() !== undefined)}
-            titleOf={ctx.keyring.titleOf}
-            renameBlockedReason={keyBlockedReason()}
+            titleOf={ctx.workspaceTitles.titleOf}
+            renameBlockedReason={ctx.workspaceTitles.renameBlockedReason}
             sectionId={sectionId}
             sectionName={liveSection().name}
             activeWorkspaceId={ctx.activeWorkspaceId}
@@ -328,7 +329,6 @@ export function buildSectionDef(
               : {
                   onNewScratch: () => ctx.onStartWorkspace({ sectionId, mode: 'agent', scratch: true }),
                   onNewWorkspace: () => ctx.onStartWorkspace({ sectionId }),
-                  blockedReason: keyBlockedReason(),
                 }}
             checkoutTabActions={{
               onMoveToNewWorkspace: (id, place) => void ctx.wsOps.moveCheckoutTabs(id, place),

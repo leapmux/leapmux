@@ -3,7 +3,7 @@ title: "Befehle in einem Tab"
 description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: 46a7afbcd04342d8bc29cc20762486a9128639fa
 ---
 
 Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
@@ -35,6 +35,7 @@ Die Zugangsdaten der Tabs erlauben weniger als Ihre eigene Anmeldung:
 - **Ein anderer Hub:** `leapmux browser`, `leapmux artifact publish` und `leapmux artifact revise` lehnen `--hub` ab, weil sie für diesen Tab handeln. Andere Befehle mit `--hub` verwenden Ihre eigene Anmeldung.
 - **SSH-Rechner:** Nur `leapmux ssh list` und `leapmux ssh get` funktionieren. Ein Befehl mit `--ssh` kann die Rechner verwenden, die bereits verbunden sind.
 - **Eigene Berechtigungen:** Ein Agent kann seine eigenen Fragen und Genehmigungsanfragen nicht beantworten. Er kann sein eigenes Modell und seinen Denkaufwand ändern, aber nicht seine Berechtigungen. Er kann sich selbst keinen Slash-Befehl senden, außer `/clear` und `/compact`. Auch Terminals und Agents, die er geöffnet hat, können nichts davon für ihn tun. Ein Agent kann all das für einen anderen Agent tun, sofern dieser ihn nicht geöffnet hat.
+- **Die Regeln des gemeinsamen Gedächtnisses:** Ein Agent kann das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) lesen und dessen Einträge ändern. Er kann keine Änderung genehmigen, keine Anweisungen schreiben, keine Rollen oder Einstellungen ändern und keine Notizen importieren.
 - **Der Tab selbst:** Nur mit `--allow-self` kann ein Tab sich selbst schließen oder neu starten.
 
 Die Seite [Vertrauensmodell](/docs/security/trust-model/) erklärt, was mit diesen Zugangsdaten erreichbar ist.

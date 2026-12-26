@@ -354,12 +354,14 @@ export async function runCLIText(cfg: CLIConfigDir, args: string[], options?: {
   allowNonZero?: boolean
 }): Promise<CLITextResult> {
   const { binaryPath } = getGlobalState()
+  const hub = selectHub(cfg, args)
   const env = {
     ...scrubLeapMuxEnv(process.env),
+    ...hub.env,
     ...options?.env,
     LEAPMUX_CONTROL_CONFIG_DIR: cfg.path,
   }
-  const cliArgs = ['--hub', cfg.hubURL, ...args]
+  const cliArgs = [...hub.flags, ...args]
   return execTextCLI(binaryPath, cliArgs, env, options?.cwd, options?.allowNonZero ?? false)
 }
 
@@ -588,17 +590,28 @@ export function startControlEventStream(cli: CLIConfigDir, args: string[]) {
   return { child, finished, diagnostic, events }
 }
 
+/**
+ * Select the Hub for a command. The commands of the shared memory have no `--hub`, because it would let an agent act as
+ * its user, so they get the variable.
+ */
+function selectHub(cfg: CLIConfigDir, args: readonly string[]): { flags: string[], env: Record<string, string> } {
+  return args[0] === 'memory' || args[0] === 'role'
+    ? { flags: [], env: { LEAPMUX_HUB: cfg.hubURL } }
+    : { flags: ['--hub', cfg.hubURL], env: {} }
+}
+
 export function controlProcess(cfg: CLIConfigDir, args: string[], overrides?: Record<string, string>, json = true) {
   const { binaryPath } = getGlobalState()
+  const hub = selectHub(cfg, args)
   const env = {
     ...scrubLeapMuxEnv(process.env),
+    ...hub.env,
     ...overrides,
     LEAPMUX_CONTROL_CONFIG_DIR: cfg.path,
   }
   // The global flags precede the command so they never follow a `--` in args.
   const cliArgs = [
-    '--hub',
-    cfg.hubURL,
+    ...hub.flags,
     ...(json
       ? ['--json']
       : []),

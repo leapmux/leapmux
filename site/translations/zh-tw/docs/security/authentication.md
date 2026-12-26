@@ -3,7 +3,7 @@ title: "登入與權限提升"
 description: "誰可以登入 LeapMux Hub、Hub 為何會再次要求輸入密碼、哪些認證資訊能以您的身分執行操作，以及每一種的有效期間。"
 type: docs
 weight: 2
-source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
+source_blob: 8e526d631d93120a4bd9a811df029a7b1859cf45
 ---
 
 本頁回答 3 個問題：誰可以登入、LeapMux 為何有時會再次要求輸入密碼，以及哪些認證資訊能以您的身分執行操作、有效期間多長。
@@ -109,6 +109,8 @@ source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 具備 `admin:` 權限的應用程式會代表管理員執行操作，因此能在 Hub 上執行更多操作。例如，可以淘汰其他應用程式、刪除帳號，或移除登入提供者。
 
 您的密碼不在此清單中。具備 `account:write` 權限的應用程式，如果其註冊設定允許權限提升，而且您在瀏覽器中確認，就可以變更密碼。即使您之後終止該應用程式的存取權，新密碼仍會保留。請只對您願意託付整個帳號的應用程式，同時授予 `account:write` 與權限提升。
+
+授予 `memory:write` 權限時，也需要同樣謹慎。具備此權限的應用程式可以撰寫[指示](/docs/workspace/shared-memory/)，而您每台機器上的代理程式都會遵循這些指示。
 
 如果 Hub 能夠傳送電子郵件，且您的地址已通過驗證，每當有應用程式取得您帳號的認證資訊，或有 Worker 註冊時，Hub 都會寄信通知您。變更密碼後，Worker 仍會保有存取權，因此請[取消註冊](/docs/machines/workers/#remove-a-machine)您不認得的 Worker。
 

@@ -59,9 +59,9 @@ type usagePriceListRow struct {
 }
 
 type usagePricesResult struct {
-	Models         []usagePriceRow      `json:"models"`
-	PriceLists     []usagePriceListRow  `json:"price_lists"`
-	WorkerWarnings []usageWorkerWarning `json:"worker_warnings,omitempty"`
+	Models         []usagePriceRow     `json:"models"`
+	PriceLists     []usagePriceListRow `json:"price_lists"`
+	WorkerWarnings []workerWarning     `json:"worker_warnings,omitempty"`
 }
 
 func (r usagePricesResult) QuietLines() []string {
@@ -115,18 +115,18 @@ func runUsagePrices(inv *cli.Invocation) (any, error) {
 	}
 	defer s.Close()
 
-	plan, err := resolveUsageWorkers(s)
+	plan, err := planWorkers(s)
 	if err != nil {
 		return nil, err
 	}
-	lists, warnings, err := collectUsageWorkerResults(plan, fetchPriceLists(s, plan.workerIDs, boolFlag(inv, "refresh")))
+	lists, warnings, err := collectAnswers(plan, fetchPriceLists(s, plan.workerIDs, boolFlag(inv, "refresh")))
 	if err != nil {
 		if e := cli.FromError(err); e.Code == cli.CodePermissionDenied && boolFlag(inv, "refresh") {
 			return nil, e.WithHint("only your own sign-in can refresh the prices; inside a LeapMux tab, pass --hub <url>")
 		}
 		return nil, err
 	}
-	emitUsageWarnings(inv, warnings, len(lists))
+	warnOfSkippedWorkers(inv, warnings, len(lists))
 	catalog, err := newestPriceList(lists)
 	if err != nil {
 		return nil, err
@@ -165,7 +165,7 @@ func runUsagePrices(inv *cli.Invocation) (any, error) {
 
 // fetchPriceLists reads the price list of each Worker. A list has 1 MB, and the Workers usually have the same one. So the
 // first Worker sends its list, and each other Worker sends its own only when it has another version.
-func fetchPriceLists(s *session, workerIDs []string, refresh bool) []usageWorkerCallResult[workerPriceList] {
+func fetchPriceLists(s *session, workerIDs []string, refresh bool) []workerAnswer[workerPriceList] {
 	var known string
 	fetch := func(ctx context.Context, workerID string, w workerCall) (workerPriceList, error) {
 		if refresh {
@@ -179,11 +179,11 @@ func fetchPriceLists(s *session, workerIDs []string, refresh bool) []usageWorker
 		return workerPriceList{workerID: workerID, status: resp.GetStatus(), data: resp.GetCatalogJsonGzip()}, err
 	}
 	first := min(1, len(workerIDs))
-	results := fanOutUsageWorkers(s.ctx, s.c, workerIDs[:first], fetch)
+	results := askWorkers(s.ctx, s.c, workerIDs[:first], fetch)
 	if first > 0 && results[0].err == nil {
 		known = results[0].value.status.GetVersion()
 	}
-	return append(results, fanOutUsageWorkers(s.ctx, s.c, workerIDs[first:], fetch)...)
+	return append(results, askWorkers(s.ctx, s.c, workerIDs[first:], fetch)...)
 }
 
 // newestPriceList reads the newest list. A Worker without a connection to the server of the catalog keeps an old one.

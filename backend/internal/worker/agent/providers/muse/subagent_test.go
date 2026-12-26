@@ -1086,7 +1086,7 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 			case change == "root steer session retired":
 				_, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
 			case strings.HasPrefix(change, "root"):
-				_, err = a.SendInputForSession("session", "", files)
+				_, err = a.SendInputForSession("session", agent.Input{Text: "", Attachments: files})
 			case change == "child idle" || change == "child turn replaced":
 				_, err = a.SteerChildInput("key", agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
 			default:

@@ -84,10 +84,10 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 You see your workspaces that are not archived:
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
 
-The Hub returns the title of a workspace only [encrypted](/docs/security/trust-model/#how-leapmux-protects-workspace-titles), as `sealedMeta`. The command `leapmux workspace list` shows the title when one of your Workers is online.
+The answer has no titles, because [only the Workers keep them](/docs/security/trust-model/#how-leapmux-protects-workspace-titles). A Worker returns them through the encrypted channel, with the method `ListWorkspaceInfo`. The command `leapmux workspace list` does this for you when one of your Workers is online.
 
 Every call has this form ([Connect protocol](https://connectrpc.com/docs/protocol/)):
 
@@ -104,10 +104,11 @@ The Hub answers only the calls that it can handle itself. Agents, terminals, and
 
 | Permission | Over HTTPS | Through the encrypted channel |
 | --- | --- | --- |
-| `account:read`, `account:write` | The profile and the preferences of the account | The key that encrypts the titles of workspaces, only with `account:write` |
+| `account:read`, `account:write` | The profile and the preferences of the account | Nothing |
 | `workspace:read`, `workspace:write` | Workspaces, the layout, and which tabs exist | The titles of workspaces, notifications, and the status text of a tab |
 | `worker:read` | The list of Workers, and which are online | The name and the system of a Worker, and the channel itself |
 | `worker:admin` | Registration keys, and the removal of a Worker | A new name, a restart, and machines over SSH |
+| `memory:read`, `memory:write` | Nothing | The [shared memory](/docs/workspace/shared-memory/) and the roles |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Close a tab of this type, together with `workspace:write` and `worker:read` | Everything else |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nothing | Everything |
 | `admin:*` | Everything, except [six actions](/docs/security/authentication/#elevation-on-the-command-line) such as creating an account. The user must be an administrator, and most calls need [step-up](/docs/reference/oauth-api/#step-up). | |

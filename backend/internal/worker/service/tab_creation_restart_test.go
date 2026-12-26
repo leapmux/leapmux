@@ -19,7 +19,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
@@ -56,7 +55,6 @@ func newRecoveryPublicationHub(t *testing.T) *recoveryPublicationHub {
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 		ID:          workspace,
 		OwnerUserID: ownerUID,
-		SealedMeta:  sealtest.WorkspaceMeta(t, ownerUID.String(), workspace, "Recovery"),
 		RootNodeID:  "root",
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
@@ -121,6 +119,7 @@ func newRecoveryService(t *testing.T, cfg Config) (*Service, *channel.Dispatcher
 	cfg.Agents = agent.NewManager(testRegistry, nil)
 	cfg.Terminals = terminal.NewManager()
 	svc := New(cfg)
+	svc.SetUpAccountStore(AccountStoreParams{Connected: func() bool { return false }})
 	svc.ControlIPC = &fakeRemoteIPC{}
 	dispatcher := channel.NewDispatcher()
 	RegisterAll(dispatcher, svc)

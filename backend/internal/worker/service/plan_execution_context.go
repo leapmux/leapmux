@@ -39,7 +39,7 @@ func (svc *Service) prepareApprovedPlanContext(item inputqueue.DispatchItem, inp
 	if provider == nil {
 		err = agent.ErrAgentNotFound
 	} else {
-		sessionID, err = provider.ClearContext()
+		sessionID, err = svc.clearContextWithMemory(provider, item.AgentID)
 	}
 	restarted := errors.Is(err, agent.ErrContextClearUnsupported) || errors.Is(err, agent.ErrAgentNotFound)
 	if restarted {

@@ -48,11 +48,8 @@ func antigravityStoredSessions(ctx context.Context, query agent.StoredSessionQue
 		if rows.Scan(&id, &title, &preview, &modified) != nil {
 			continue
 		}
-		if title == "" {
-			title = preview
-		}
 		sessions = append(sessions, agent.StoredSession{
-			Handle: strings.TrimSpace(id), Title: sessionstore.TrimTitle(title), UpdatedAt: parseSQLiteTime(modified),
+			Handle: strings.TrimSpace(id), Title: sessionstore.Title(title, preview), UpdatedAt: parseSQLiteTime(modified),
 		})
 	}
 	if err := rows.Err(); err != nil {

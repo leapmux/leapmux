@@ -162,6 +162,12 @@ type Options struct {
 	ForkSourceAgentID string
 	// ForkHeldSession asks that tab to fork the native session it holds.
 	ForkHeldSession func(ctx context.Context, sessionID string) (forkedID string, held bool, err error)
+	// MemoryStartText is the text of the shared memory that the system prompt of this
+	// session gets, or empty. Only a provider with MemoryStartNative gets one.
+	MemoryStartText string
+	// SharedMemory says that the shared memory is on. A program with OwnMemory.StartsWithout then
+	// starts without its own memory, so a fact does not stand in two places.
+	SharedMemory bool
 	// Options is the COMPLETE resolved option set keyed by option-group id
 	// (model, effort, permissionMode, primaryAgent, and every provider option).
 	// It is the single source of truth -- there are no shadow scalar fields. Read

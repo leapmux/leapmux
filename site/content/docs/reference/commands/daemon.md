@@ -2,7 +2,7 @@
 title: "Daemon"
 description: "Reference for leapmux up, down, and daemon: start, stop, and configure LeapMux as a service on this computer, with every flag."
 type: docs
-weight: 13
+weight: 14
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run
@@ -946,6 +946,8 @@ Remove this Worker's registration, keeping the Worker database.
 
 The Worker must be stopped. The Hub deletes the Worker first, and only then does the command remove the saved credentials, so a failed request leaves the registration usable.
 
+The command refuses the only machine that holds the workspace titles and the shared memory. The database stays, so its copy counts again when you register this Worker again.
+
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
@@ -955,6 +957,7 @@ leapmux daemon worker deregister [flags]
 | Flag | Description |
 |---|---|
 | `--timeout duration` | maximum wait for the Hub, such as 30s, 5m, or 1d (default: 30s) |
+| `--remove-only-copy` | remove the Worker although no other machine holds the workspace titles and the shared memory; both are then lost |
 
 _Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
 

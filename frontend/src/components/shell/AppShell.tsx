@@ -11,10 +11,9 @@ import type { EditorFocusRequest } from '~/components/chat/markdownEditor/Markdo
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { BranchReviewRequest } from '~/components/tree/FilesSection'
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { AttentionItem, AttentionQueueActions } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
-import type { AttentionQueueActions } from '~/components/workspace/NeedsAttentionSection'
 import type { ReviewDebtActions, WorkspaceReviewDebt } from '~/components/workspace/reviewDebt'
 import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/workspace/workspaceStartActions'
 import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
@@ -54,12 +53,19 @@ import { Dialog } from '~/components/common/Dialog'
 import { dismissNotificationToast, showInfoToast, showNotificationToast, showStickyWarnToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
+import { createMemoryNames } from '~/components/memory/memoryNames'
+import { answerQuestion, createMemoryQuestions } from '~/components/memory/memoryQuestions'
+import { checkoutOf, repositoriesOf } from '~/components/memory/memoryRepositories'
+import { openMemory, openQuestion, provideMemoryShell } from '~/components/memory/memoryShell'
+import { isRoleGone, roleMenuOf } from '~/components/memory/roleMenu'
+import { createWorkspaceMemory } from '~/components/memory/workspaceMemory'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
-import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
+import { buildAttentionQueue, questionSnoozedUntil } from '~/components/workspace/attentionQueue'
+import { createAttentionSettled } from '~/components/workspace/attentionSettled'
 import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
 import { isWorkspaceExpanded, setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { takesPermissionPreset } from '~/components/workspace/permissionAnswers'
@@ -67,6 +73,7 @@ import { reviewDebt } from '~/components/workspace/reviewDebt'
 import { reviewScratchFolders } from '~/components/workspace/scratchFolders'
 import { createSnoozeClock } from '~/components/workspace/snoozeClock'
 import { sectionFilterQuery, setSectionFilterQuery } from '~/components/workspace/workspaceListState'
+import { createWorkspaceRepositories } from '~/components/workspace/workspaceRepositories'
 import { evictWorkspaceTreeCollapse } from '~/components/workspace/workspaceTabTreeCollapse'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -76,7 +83,6 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
-import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
@@ -112,7 +118,7 @@ import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
 import { stringParam } from '~/lib/searchParam'
 import { executeCommand } from '~/lib/shortcuts/commands'
-import { emitAccountStateChanged, emitUserSettingsPush, useAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
@@ -120,8 +126,7 @@ import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
 import { isLocalWorker } from '~/lib/workerLocality'
 import { filterWorkspaces } from '~/lib/workspaceSort'
-import { NO_CURRENT_KEY_REASON, workspaceTitleText } from '~/lib/workspaceTitle'
-import { createAccountKeyringStore, provideAccountKeyring } from '~/stores/accountKeyring.store'
+import { workspaceTitleText } from '~/lib/workspaceTitle'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -139,8 +144,9 @@ import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { endFocusRequest, endFocusRequestOfOtherTab, keepsFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
+import { createMemoryStore, provideMemory } from '~/stores/memory.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
-import { focusedRepoKeyFromTab, gitStatusProbePath, repoKey, repoKeyFromTab } from '~/stores/repoGit'
+import { focusedRepoKeyFromTab, gitStatusProbePath, repoGitView, repoKey, repoKeyFromTab } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { reviewBaseOf } from '~/stores/reviewBases'
 import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
@@ -158,6 +164,7 @@ import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
+import { createWorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { srOnly } from '~/styles/shared.css'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import { createAgentRestart } from './agentRestart'
@@ -331,22 +338,19 @@ export const AppShell: Component = () => {
     ? workspaceStore.state.workspaces
     : [...workspaceStore.state.workspaces, ...archivedWorkspaces.rows()]))
 
-  // Opens and seals the workspace titles, which the Hub cannot read.
-  const keyring = createAccountKeyringStore({
-    storageAccount: auth.storageAccount,
-    userId: hubUserId,
+  // The titles of the workspaces, which the Workers keep and the Hub never sees.
+  const workspaceTitles = createWorkspaceTitlesStore({
+    workspaces: allWorkspaces,
+    workspacesLoaded: () => workspaceStore.state.loaded,
     workers: workerSection.workers,
     workersLoaded: workerSection.workersLoaded,
-    workspaces: allWorkspaces,
   })
-  provideAccountKeyring(keyring)
-  const newWorkspaceBlock = () => (keyring.canSeal()
-    ? undefined
-    : NO_CURRENT_KEY_REASON)
-  useAccountStateChanged([AccountStateDomain.KEYRING], auth.storageAccount, () => void keyring.refresh())
+  // The shared memory, which the Workers keep also.
+  const memoryStore = createMemoryStore({ workers: workerSection.workers, workersLoaded: workerSection.workersLoaded })
+  provideMemory(memoryStore)
   const workspaceTitle = (id: string): string | undefined => {
     const row = allWorkspaces().find(w => w.id === id)
-    return row && workspaceTitleText(keyring.titleOf(row))
+    return row && workspaceTitleText(workspaceTitles.titleOf(row))
   }
 
   const layoutRuntime = useLayoutRuntime({
@@ -405,8 +409,6 @@ export const AppShell: Component = () => {
         applySyncBootstrap(msg)
         applyAccountSync(msg)
       })
-      // A key can have changed while the socket was closed, and nobody announces it again.
-      void keyring.refresh()
     },
     onSyncDelta: (msg) => {
       batch(() => {
@@ -800,6 +802,8 @@ export const AppShell: Component = () => {
   // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
   // agentActivityStore, controlStore, repoGitStore, tabStatuses, tabTunnels,
   // sshHosts, and cross-device notifications.
+  /** The Workers that sent their first state since the page loaded. */
+  const [workersWithState, setWorkersWithState] = createSignal<ReadonlySet<string>>(new Set())
   const privateStreams = useWorkerPrivateStreams({
     workers: workerSection.workers,
     pins,
@@ -864,6 +868,7 @@ export const AppShell: Component = () => {
       tabAttentionAck.pruneTab(workerId, tabType, tabId)
     },
     onWorkerBootstrapComplete: (workerId, _workerBootId, attentionSnapshot) => {
+      setWorkersWithState(prev => new Set([...prev, workerId]))
       tabAttentionAck.reconcileWorkerBootstrap(
         workerId,
         attentionSnapshot.confirmedAttention,
@@ -1080,8 +1085,8 @@ export const AppShell: Component = () => {
       : item?.kind === 'draft'
         ? draftTabLabel(item.draft)
         : undefined
-    const title = keyring.titleOf(ws)
-    if (title.kind === 'opening')
+    const title = workspaceTitles.titleOf(ws)
+    if (title.kind === 'loading')
       onCleanup(setPendingWorkspaceTitle(workspaceTitleText(title), tabTitle))
     else
       setWorkspaceTitle(workspaceTitleText(title), tabTitle)
@@ -1300,7 +1305,7 @@ export const AppShell: Component = () => {
   const expandSectionBySide = new Map<Sidebar, (sectionId: string) => void>()
   const workspaceCreation = useWorkspaceCreation({
     sectionStore,
-    titles: keyring,
+    titles: workspaceTitles,
     drafts,
     layout: layoutStore,
     loadWorkspaces,
@@ -1317,6 +1322,34 @@ export const AppShell: Component = () => {
       clear: () => setSearchParams({ newWorkspace: undefined, workerId: undefined }, { replace: true }),
     },
     draftsLoaded,
+  })
+  const liveWorkspaces = createMemo(() => allWorkspaces().filter(({ id }) => !isWorkspaceArchived(id)))
+  const repositories = createMemo(() => repositoriesOf(repoGitStore.repos()))
+  // Preferences and the memory view render beside the shell, so they read this from a module.
+  provideMemoryShell({
+    activeWorkspaces: () => workspaceStore.state.workspaces.map(row => ({ id: row.id, title: workspaceTitleText(workspaceTitles.titleOf(row)) })),
+    workspaceTitle,
+    workspacesLoaded: () => workspaceStore.state.loaded,
+    repositories,
+    incorporate: (repository, keys) => workspaceCreation.startWorkspace({
+      mode: 'agent',
+      startPoint: checkoutOf(repoGitStore.repos(), keys, id => isWorkerKnownOnline(workerSection.workers(), id)),
+      incorporateMemoryOf: repository,
+    }),
+  })
+  const memoryNames = createMemoryNames(memoryStore)
+  const workspaceRepositories = createWorkspaceRepositories({
+    workspaceIds: () => liveWorkspaces().map(({ id }) => id),
+    tabsOf: id => tabView.forWorkspace(id),
+    pinsOf: pins.forWorkspace,
+    repoGitStore,
+    linkedWith: memoryNames.linkedWith,
+  })
+  const attentionSettled = createAttentionSettled({
+    workers: workerSection.workers,
+    workersLoaded: workerSection.workersLoaded,
+    hasState: id => workersWithState().has(id),
+    memoryLoaded: () => memoryStore.status().kind !== 'loading',
   })
   onCleanup(auth.onAccountEnd(workspaceCreation.reset))
   onCleanup(onStorageAccountChange(workspaceCreation.reset))
@@ -1397,7 +1430,8 @@ export const AppShell: Component = () => {
       expandSectionBySide.get(section.sidebar)?.(section.id)
       setWorkspacesExpanded([row.id], true)
       const query = sectionFilterQuery(section.id) ?? ''
-      if (!filterWorkspaces([row], query, keyring.titleOf).length) {
+      workspaceRepositories.reveal(row.id)
+      if (!filterWorkspaces([row], query, workspaceTitles.titleOf, workspaceRepositories.searchableNames).length) {
         showInfoToast('The section filter hides the new workspace.', {
           label: 'Reveal',
           run: () => {
@@ -1646,7 +1680,6 @@ export const AppShell: Component = () => {
     }),
     browser: tabOps.submitBrowserDraft,
     ensureWorkspace: workspaceCreation.ensureWorkspaceForDraft,
-    newWorkspaceBlock,
     onDraftClosed: (draft, atts, closeOpts) => closedTabReopen.recordClosedDraft(draft, atts, closeOpts),
     closedTabs,
     onDismissUndoToast: entryId => closedTabReopen.dismissUndoToastForEntry(entryId),
@@ -1677,6 +1710,7 @@ export const AppShell: Component = () => {
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     supportsAdditionalDirsOnResume: (workerId, provider) =>
       agentOps.providerStore.records(workerId)?.find(r => r.provider === provider)?.supportsAdditionalDirsOnResume === true,
+    isRoleGone: roleId => isRoleGone(memoryStore, roleId),
     openSubagentDeps,
     onAccountEnd: auth.onAccountEnd,
   })
@@ -1925,6 +1959,7 @@ export const AppShell: Component = () => {
   useWorkspaceDraftSweep({
     drafts,
     closedTabs,
+    titles: workspaceTitles,
     sectionStore,
     layoutState,
     projection,
@@ -2115,17 +2150,20 @@ export const AppShell: Component = () => {
     return selection.activeKeyForWorkspace(activeWsId) === tabKey(tab)
   }
 
-  const liveWorkspaces = createMemo(() => allWorkspaces().filter(({ id }) => !isWorkspaceArchived(id)))
-  const attentionClock = createSnoozeClock(() => liveWorkspaces().flatMap(({ id }) =>
-    tabView.forWorkspace(id).flatMap(tab => tab.attentionSnoozedUntilMs === undefined
+  const memoryQuestions = createMemoryQuestions(memoryStore, memoryNames)
+  const attentionClock = createSnoozeClock(() => [
+    ...liveWorkspaces().flatMap(({ id }) => tabView.forWorkspace(id).flatMap(tab => tab.attentionSnoozedUntilMs === undefined
       ? []
-      : [Number(tab.attentionSnoozedUntilMs)])))
+      : [Number(tab.attentionSnoozedUntilMs)])),
+    ...memoryQuestions().map(questionSnoozedUntil),
+  ])
   const attentionItems = createMemo(() => buildAttentionQueue({
     workspaces: allWorkspaces(),
-    titleOf: keyring.titleOf,
+    titleOf: workspaceTitles.titleOf,
     isWorkspaceArchived,
     getTabsForWorkspace: wsId => tabView.forWorkspace(wsId),
     getControlRequests: agentId => controlStore.getRequests(agentId),
+    memoryQuestions: memoryQuestions(),
     repoGitStore,
     workerInfoFn: workerSection.workerInfoFn,
     isTabVisible,
@@ -2145,7 +2183,13 @@ export const AppShell: Component = () => {
       { kind: 'decision', decision: permissionDecision(option.optionId) },
       { scrollActiveChat: false },
     ),
+    answerQuestion: (question, answer) => answerQuestion(memoryStore, question, answer),
+    editQuestion: ({ view }) => openQuestion({ requestId: view.requestId, edit: true }),
     async snooze(item, until) {
+      if (item.kind === 'memory') {
+        await memoryStore.snooze(item.question.view.requestId, until)
+        return
+      }
       const { workerId, type, id, attentionSeq = 0n } = tabView.get(item.key) ?? item.tab
       if (!workerId)
         throw new Error('The Worker of this tab is not known.')
@@ -2179,6 +2223,10 @@ export const AppShell: Component = () => {
   })
 
   function handleSelectAttentionItem(item: AttentionItem, options?: TabSelectOptions) {
+    if (item.kind === 'memory') {
+      openQuestion({ requestId: item.question.view.requestId })
+      return
+    }
     const live = tabView.get(item.key) ?? item.tab
     revealTab(live, options)
     // A mobile selection closes the drawer so the user can reply immediately.
@@ -2206,12 +2254,14 @@ export const AppShell: Component = () => {
       content: paletteContent({
         attentionItems: attentionItems(),
         workspaces: liveWorkspaces(),
-        titleOf: keyring.titleOf,
+        titleOf: workspaceTitles.titleOf,
         activeWorkspaceId: workspace.activeWorkspaceId() ?? null,
         tabsOf: id => tabView.forWorkspace(id),
         pinsOf: pins.forWorkspace,
         workerInfoFn: workerSection.workerInfoFn,
         repoGitStore,
+        memoryEntries: memoryStore.entries(),
+        levelName: memoryNames.nameOf,
       }, {
         // The user can answer the prompt elsewhere while the palette is open.
         openPrompt: item => handleSelectAttentionItem(item, { focusPrompt: hasBlockingPrompt(tabView.get(item.key) ?? item.tab) }),
@@ -2226,6 +2276,7 @@ export const AppShell: Component = () => {
           const live = tabView.get(tabKey(tab)) ?? tab
           revealTab(live, { focusPrompt: hasBlockingPrompt(live) })
         },
+        openMemory,
         openFile(path) {
           const checkout = repoGitStore.focusedKey()
           if (checkout)
@@ -2244,6 +2295,8 @@ export const AppShell: Component = () => {
   }
 
   function handleDismissAttentionItem(item: AttentionItem) {
+    if (item.kind !== 'tab')
+      return
     const live = tabView.get(item.key) ?? item.tab
     const tabType = attentionTabKindFromProto(live.type)
     const seq = Number(live.attentionSeq ?? item.tab.attentionSeq ?? 0n)
@@ -2510,6 +2563,12 @@ export const AppShell: Component = () => {
     evictWorkspaceTreeCollapse(deletedId)
   }
 
+  /** The repository of each tab and each pin of a workspace. */
+  const repositoryKeysOf = (workspaceId: string): string[] => [
+    ...tabView.forWorkspace(workspaceId).map(tab => repoGitView(tab, repoGitStore).repositoryKey ?? ''),
+    ...pins.forWorkspace(workspaceId).map(pin => pin.repositoryKey ?? ''),
+  ]
+
   // Promise-based confirmation callbacks for workspace operations
   const handleConfirmDeleteWorkspace = (workspaceId: string): Promise<WorkspaceDeletion | undefined> => {
     const scratch = reviewScratchFolders({
@@ -2527,6 +2586,7 @@ export const AppShell: Component = () => {
         scratchFolders: scratch.folders,
         checking: scratch.checking,
         workerName: workerInfoStore.getName,
+        memory: createWorkspaceMemory(memoryStore, memoryNames, workspaceId, () => repositoryKeysOf(workspaceId)),
         resolve,
       })
     })
@@ -2767,7 +2827,7 @@ export const AppShell: Component = () => {
     batch(() => {
       expandSectionBySide.get(section.sidebar)?.(section.id)
       const query = sectionFilterQuery(section.id)
-      if (query && !filterWorkspaces([row], query, keyring.titleOf).length)
+      if (query && !filterWorkspaces([row], query, workspaceTitles.titleOf, workspaceRepositories.searchableNames).length)
         setSectionFilterQuery(section.id, '')
       if (tab) {
         setWorkspacesExpanded([row.id], true)
@@ -2818,7 +2878,7 @@ export const AppShell: Component = () => {
     tabLabel: tabDisplayLabel,
     workspaces: () => allWorkspaces().map(row => ({
       id: row.id,
-      title: workspaceTitleText(keyring.titleOf(row)),
+      title: workspaceTitleText(workspaceTitles.titleOf(row)),
     })),
     workerName: workerInfoStore.getName,
     wake: wakeWorkerStreams,
@@ -2883,6 +2943,7 @@ export const AppShell: Component = () => {
   onCleanup(restart.reset)
   const sharedTabActions = {
     restartAction: restart.actionFor,
+    roleMenu: tab => roleMenuOf(memoryStore, tab, roleId => void agentOps.handleAgentRoleChange(tab.id, roleId)),
     onNewWithSameSettings: (tab) => {
       if (!isWorkspaceMutatableById(tab.workspaceId) || tabOps.closingTabKeys().has(tabKey(tab)))
         return
@@ -3132,7 +3193,8 @@ export const AppShell: Component = () => {
   activeQuakeKeyIdRef = activeQuakeKeyId
 
   function handleNextAttentionTab() {
-    const items = attentionItems()
+    // The command goes to a tab, and a question about the memory has none.
+    const items = attentionItems().filter(item => item.kind === 'tab')
     if (items.length === 0)
       return
     const focused = tileRenderer.resolveFocusedTab()
@@ -3280,7 +3342,7 @@ export const AppShell: Component = () => {
   // remain reactive when accessed through the intermediate opts object.
   const sidebarOpts = (): SidebarElementsOpts => ({
     get workspaces() { return allWorkspaces() },
-    keyring,
+    workspaceTitles,
     archive: archivedWorkspaces,
     get activeWorkspaceId() { return workspace.activeWorkspaceId() },
     sectionStore,
@@ -3348,6 +3410,8 @@ export const AppShell: Component = () => {
     get attentionItems() { return attentionItems() },
     attentionActions,
     reviewDebt: reviewDebtOfWorkspaces,
+    workspaceRepositories,
+    attentionSettled,
     onSelectAttentionItem: handleSelectAttentionItem,
     onDismissAttentionItem: handleDismissAttentionItem,
     termOps,

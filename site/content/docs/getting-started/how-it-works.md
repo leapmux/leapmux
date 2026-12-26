@@ -63,15 +63,15 @@ A workspace belongs to one account. Other people on the same Hub cannot open it,
 
 ## Where your data lives
 
-- **On the Worker:** your repositories, the conversations with your agents, the output of your terminals, and your artifacts.
-- **On the Hub:** accounts, layouts, and preferences. The Hub also stores the titles of your workspaces, but only in a form that it cannot read. Your devices and your Workers keep the key.
-- **In your browser or the desktop app:** a copy of messages that you viewed, so that they open fast.
+- **On the Worker:** your repositories, the conversations with your agents, the output of your terminals, and your artifacts. Each Worker also holds the titles of all your workspaces and the [shared memory](/docs/workspace/shared-memory/) of your agents.
+- **On the Hub:** accounts, layouts, and preferences.
+- **In your browser or the desktop app:** a copy of messages that you viewed, and the last titles of your workspaces, so that they open fast.
 
 When you use LeapMux on one computer, all of this stays there. [Encryption and Data](/docs/security/encryption-and-data/) lists every file and how LeapMux protects it.
 
 ## What encryption protects
 
-The Frontend and the Worker encrypt everything that they send to each other. The Hub passes the encrypted messages on, so a Hub that only observes cannot read your chats, terminals, or files. It also cannot read the titles of your workspaces. It still sees names and times, such as your username and the time of each message. The Hub also checks who you are, so encryption does not protect you from a Hub that an attacker controls. [Trust Model](/docs/security/trust-model/) states the exact limits.
+The Frontend and the Worker encrypt everything that they send to each other. The Hub passes the encrypted messages on, so a Hub that only observes cannot read your chats, terminals, or files. It also cannot read the titles of your workspaces and your shared memory, which it passes from one Worker to the others. It still sees names and times, such as your username and the time of each message. The Hub also checks who you are, so encryption does not protect you from a Hub that an attacker controls. [Trust Model](/docs/security/trust-model/) states the exact limits.
 
 ## What survives a restart
 

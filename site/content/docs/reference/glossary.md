@@ -125,7 +125,7 @@ A tile that is divided into rows and columns, up to 20 by 20. See [Tiles and Flo
 
 ### Hub
 
-The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout. It sees your chats, your files, and the titles of your workspaces only in encrypted form. See [How LeapMux Works](/docs/getting-started/how-it-works/).
+The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout. It sees your chats, your files, the titles of your workspaces, and the shared memory only in encrypted form. See [How LeapMux Works](/docs/getting-started/how-it-works/).
 
 ## I
 
@@ -199,13 +199,13 @@ A shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. All t
 
 ## R
 
-### Recovery Key
-
-A copy of the key that opens the titles of your workspaces. A new device needs it when none of your Workers is available. It does not recover your account. See [Account and Connected Apps](/docs/preferences/account/#save-your-recovery-key).
-
 ### Registration key
 
 A key that allows one machine to join a Hub without an approval in the browser. It is for scripts. It works once, and it is valid for {{< duration registration-key-ttl >}}. See [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role
+
+A job that you define for agents, such as "Reviewer". It has instructions and entries of its own, and it can select the program, the model, the effort, and the permissions of a new agent. See [Give an agent a role](/docs/workspace/shared-memory/#give-an-agent-a-role).
 
 ## S
 
@@ -226,6 +226,10 @@ A program that the operating system starts by itself, when you log in or when th
 The saved conversation of an agent. It stays on the machine of the agent, and you can continue it after a restart. See [Restart, Resume, and Fork](/docs/agents/restart-and-fork/).
 
 For your account, a session is the sign-in of one browser or of LeapMux Desktop on one computer. See [Sign out another device](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory
+
+The facts and the instructions that all your agents read, whatever their vendor. One fact is an entry. Each of your machines holds the complete memory. See [Shared Memory and Roles](/docs/workspace/shared-memory/).
 
 ### Snapshot
 
@@ -289,7 +293,7 @@ The folder in which an agent or a terminal works. Each tab has its own, so one w
 
 ### Workspace
 
-A set of tabs for one piece of work, with a title and a layout of its own. Its tabs can use any folder on any of your machines. Only your devices and your Workers have the key of its title. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
+A set of tabs for one piece of work, with a title and a layout of its own. Its tabs can use any folder on any of your machines. Your Workers keep its title, and the Hub cannot read it. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree
 

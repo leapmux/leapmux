@@ -106,12 +106,17 @@ func (a *Agent) begin(ctx context.Context, opts agent.Options, env map[string]st
 		return err
 	}
 	a.sink.UpdateSessionID(snapshot.SessionID)
+	if !fresh {
+		// Before the first input, which brings again what the compaction removed.
+		if last, ok := a.lastCompaction(); ok {
+			a.applyCompactionRow(last)
+		}
+	}
 	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
 	a.sink.BroadcastStatusActive(snapshot.SessionID)
 	a.adoptActivity(snapshot)
 	a.work.Run("trust", a.checkWorkspaceTrust)
 	if !fresh {
-		a.work.Run(compactionReadWork, a.findCompaction)
 		a.work.Run("goal", a.readGoal)
 		a.work.Run("children", a.recoverChildren)
 		a.readProcesses()

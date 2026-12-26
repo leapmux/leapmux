@@ -313,7 +313,7 @@ func TestLayoutCheckpointOverIPCAcceptsTabFamilyAndSnapshotFinishesImmediately(t
 	path := filepath.Join(t.TempDir(), "layout-tab.json")
 	var calls atomic.Int32
 	hub := &recordingHub{
-		workspaces: []*leapmuxv1.Workspace{{Id: workspace, SealedMeta: fakeSealedTitle("Main")}},
+		workspaces: []*leapmuxv1.Workspace{{Id: workspace}},
 		readLayoutEvents: func(request *leapmuxv1.ReadLayoutEventsRequest) (*leapmuxv1.ReadLayoutEventsResponse, error) {
 			calls.Add(1)
 			return &leapmuxv1.ReadLayoutEventsResponse{
@@ -351,10 +351,11 @@ func TestLayoutCheckpointOverIPCPrintsTheCurrentTitles(t *testing.T) {
 			}}},
 		}
 	}
-	const create, rename = leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME
+	const create, remove = leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE
 	hub := &recordingHub{
+		titles: map[string]string{active: "Current title", archived: "Put away"},
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: active, SealedMeta: fakeSealedTitle("Current title")}, {Id: archived, SealedMeta: fakeSealedTitle("Put away")},
+			{Id: active}, {Id: archived},
 		},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{{Id: "sec-arch", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED}},
@@ -364,7 +365,7 @@ func TestLayoutCheckpointOverIPCPrintsTheCurrentTitles(t *testing.T) {
 			return &leapmuxv1.ReadLayoutEventsResponse{
 				JournalId: "layout", Cursor: []byte{0}, HighWaterSequence: 4, ScannedSequence: 4, ScannedCursor: []byte{4},
 				Records: []*leapmuxv1.LayoutEventRecord{
-					change(1, active, create), change(2, active, rename), change(3, archived, rename), change(4, gone, create),
+					change(1, active, create), change(2, archived, create), change(3, gone, create), change(4, gone, remove),
 				},
 			}, nil
 		},
@@ -373,7 +374,7 @@ func TestLayoutCheckpointOverIPCPrintsTheCurrentTitles(t *testing.T) {
 	checkpoint, err := openEventCheckpoint(path)
 	require.NoError(t, err)
 	require.NoError(t, checkpoint.save(&eventCheckpoint{
-		Version: eventCheckpointVersion, Scope: layoutCheckpointScope, Filter: []string{kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceDeleted},
+		Version: eventCheckpointVersion, Scope: layoutCheckpointScope, Filter: []string{kindWorkspaceCreated, kindWorkspaceDeleted},
 		Layout: &layoutEventCheckpoint{Position: &eventHistoryPosition{JournalID: "layout", Sequence: 0, Cursor: []byte{0}}},
 	}))
 	checkpoint.close()
@@ -382,9 +383,9 @@ func TestLayoutCheckpointOverIPCPrintsTheCurrentTitles(t *testing.T) {
 	require.Equal(t, kindStreamReady, run.next(t, ctx).Kind)
 	for _, want := range []streamEvent{
 		{Kind: kindWorkspaceCreated, WorkspaceID: active, Title: "Current title", Summary: `"Current title"`},
-		{Kind: kindWorkspaceRenamed, WorkspaceID: active, Title: "Current title", Summary: `now "Current title"`},
-		{Kind: kindWorkspaceRenamed, WorkspaceID: archived, Title: "Put away", Summary: `now "Put away"`},
+		{Kind: kindWorkspaceCreated, WorkspaceID: archived, Title: "Put away", Summary: `"Put away"`},
 		{Kind: kindWorkspaceCreated, WorkspaceID: gone, Summary: gone},
+		{Kind: kindWorkspaceDeleted, WorkspaceID: gone, Summary: "deleted"},
 	} {
 		got := run.next(t, ctx)
 		assert.Equal(t, want.Kind, got.Kind)
@@ -393,11 +394,4 @@ func TestLayoutCheckpointOverIPCPrintsTheCurrentTitles(t *testing.T) {
 		assert.Equal(t, want.Summary, got.Summary)
 	}
 	assert.Equal(t, cli.ExitOK, receive(t, ctx, run.code))
-	listings := 0
-	for _, procedure := range hub.called() {
-		if procedure == leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure {
-			listings++
-		}
-	}
-	assert.Equal(t, 1, listings, "one page reads its titles once")
 }

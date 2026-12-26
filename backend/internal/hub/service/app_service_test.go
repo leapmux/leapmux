@@ -1150,7 +1150,7 @@ func TestAppService_ANarrowingSucceedsWhenTheOLDCeilingIsUnreadable(t *testing.T
 
 	updated, err := env.store.OAuthClients().Get(ctx, clientID)
 	require.NoError(t, err)
-	assert.Equal(t, "workspace:read", updated.Scopes, "the repair landed")
+	assert.Equal(t, "workspace:read worker:read", updated.Scopes, "the repair landed")
 
 	// No channel was torn down, because the pair could not be compared. The
 	// credential is unaffected either way -- validation reads the repaired

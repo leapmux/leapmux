@@ -748,7 +748,7 @@ func TestACPSessionRPCs_ConcurrentWithClearContext(t *testing.T) {
 	}
 	for range 8 {
 		run(func() {
-			_, err := a.ClearContext()
+			_, err := a.ClearContext("")
 			assert.NoError(t, err)
 		})
 		run(func() { _ = a.setConfigOption(testThinkingEffort, "low") })

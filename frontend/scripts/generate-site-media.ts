@@ -58,6 +58,7 @@ import { chatScrollContainer, launcherPrompt, visibleLauncher, visibleOnly } fro
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
+import { captureMemory, memoryRules } from './site-media/memory'
 import { captureQuickStart } from './site-media/quick-start'
 import { seedSiteMediaUsageData } from './site-media/seedUsage'
 import { captureUsageViews } from './site-media/usage'
@@ -1673,6 +1674,10 @@ async function runStandaloneCaptures(
   if (plan.groups.has('interactive-artifacts') && browser) {
     await captureInteractiveArtifacts(browser, server, repos.wtRetryJitter, recordedClips)
   }
+  if (plan.groups.has('memory') && browser) {
+    console.log('Capturing the shared memory, and the workspaces by repository (light & dark) ...')
+    await captureMemory(browser, server, repos, recordedClips)
+  }
   if (plan.groups.has('browser-tab') && browser) {
     console.log('Capturing Browser tab screenshots (light & dark) ...')
     await captureBrowserTabViews(browser, server, repos, recordedClips)
@@ -1885,6 +1890,7 @@ async function main(runDir: string): Promise<void> {
         ...workspaceTabRules(),
         ...transcriptNavRules(),
         interactiveArtifactsRule,
+        ...memoryRules,
         ...browserTabRules(),
         {
           // Codex consolidates its memories after a turn, in requests of its own. The shared

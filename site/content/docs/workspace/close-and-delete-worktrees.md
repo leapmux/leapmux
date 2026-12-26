@@ -140,5 +140,5 @@ LeapMux cannot know if Git completed the work. Look at the remote branch or at t
 ## Related
 
 - [Worktrees and Branches](/docs/workspace/worktrees-and-branches/): create a worktree, and commit and push the work.
-- [Archive or delete a workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace): what a workspace keeps on the disk.
+- [Archive or Delete a Workspace](/docs/workspace/archive-and-delete/): what a workspace keeps on the disk.
 - [Git and file commands](/docs/reference/commands/git-and-files/): inspect and remove worktrees from a script.

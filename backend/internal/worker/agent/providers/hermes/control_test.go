@@ -210,6 +210,7 @@ func TestYoloApprovesWhatWaits(t *testing.T) {
 	r.emit("approval.request", "a1", approval("p3"))
 	r.settle()
 	assert.Equal(t, 3, r.sink.PublishedControlCount(), "the user must see a request that LeapMux could not answer")
+	assert.True(t, r.sink.LastPublishedControl().AutomaticAnswerFailed)
 	r.gateway.reply(methodApprovalRespond, object{})
 	require.NoError(t, r.answer("hermes:prompt:p3", object{"choice": "deny"}))
 }

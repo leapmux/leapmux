@@ -2,17 +2,20 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { AdditionalDirectoryCapability } from './LaunchDirectories'
 import type { TabParentOptions } from './TabParentPicker'
 import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
+import type { PromptAccess } from './useMemoryTask'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentProvider, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { MemoryRole } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import { createEffect, createMemo, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, providerFor } from '~/components/chat/providers/registry'
 import { resolveStartupOptionValues } from '~/components/chat/providers/startupOptions'
 import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { isRoleGone, offersRoles } from '~/components/memory/roleMenu'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
 import { BlockedReasonNotice } from '~/components/shell/BlockedReasonNotice'
 import { isAgentCreateDisabled } from '~/components/shell/dialogValidation'
@@ -29,16 +32,21 @@ import { createSessionIdState } from '~/hooks/createSessionIdState'
 import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelection'
 import { GitMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
+import { touchRecentLauncherModel } from '~/lib/mruAgentProviders'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { randomAgentTitle } from '~/lib/tabTitles'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
+import { memory } from '~/stores/memory.store'
 import { projectOptionGroups } from '~/stores/tab.helpers'
 import { canLaunchWithAdditionalDirs, LaunchDirectories } from './LaunchDirectories'
 import { findFolderCancelButton, formatLauncherSendHint, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX, useActionRef } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsPanel, LaunchOptionsToggle } from './LaunchOptionsDisclosure'
+import { RoleChip } from './RoleChip'
+import { missingModel, roleOptions } from './roleLaunch'
 import * as css from './TabLauncher.css'
 import { TabParentPicker } from './TabParentPicker'
 import { useDraftAttachments } from './useDraftAttachments'
+import { useMemoryTask } from './useMemoryTask'
 import { useWorkerLaunchFieldState } from './useWorkerLaunchFieldState'
 
 function mergeOptionValues(
@@ -136,6 +144,10 @@ export interface AgentLaunchFieldsProps {
   fixedWorkerId?: Accessor<string | undefined>
   defaultAgentProvider?: AgentProvider | undefined
   initialOptions?: Readonly<Record<string, string>> | undefined
+  /** The role of the source of a fork. Its options already stand in `initialOptions`. */
+  initialRoleId?: string | undefined
+  /** Whether the source of a fork started without the memory of its workspace. */
+  initialWithoutWorkspaceMemory?: boolean | undefined
   /**
    * When this returns a string, no tab can be placed right now (no
    * workspace, or its tree has not arrived): submit is disabled and the
@@ -195,7 +207,15 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
 
   const providerSelection = useWorkerAgentProviderSelection(worker.workerId)
   const { recordProviderUse, picker } = providerSelection
-  const requestedProvider = () => props.defaultAgentProvider ?? form.provider
+  const roles = () => memory()?.roles() ?? []
+  /** The role that the user sees and gets. A role that somebody deleted meanwhile is none. */
+  const roleId = createMemo(() => {
+    const id = form.roleId ?? props.initialRoleId ?? ''
+    return id !== '' && isRoleGone(memory(), id) ? '' : id
+  })
+  /** The role whose choices count. The options of a fork come from its source until the user chooses a role. */
+  const chosenRole = createMemo(() => form.roleId ? roles().find(role => role.roleId === roleId())?.role : undefined)
+  const requestedProvider = () => props.defaultAgentProvider ?? form.provider ?? (chosenRole()?.provider || undefined)
   const agentProvider = createMemo(() => requestedProvider() ?? providerSelection.agentProvider())
   providerSelection.setAgentProvider(form.lastProvider)
   createEffect(on(worker.workerId, () => providerSelection.setAgentProvider(form.lastProvider), { defer: true }))
@@ -250,17 +270,28 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   const catalog = createMemo(() => providerSelection.providerCatalog(agentProvider()))
   const rawOptionGroups = createMemo(() => catalog()?.optionGroups ?? [])
   const permissionPresets = createMemo(() => catalog()?.permissionPresets ?? [])
+  /** What a role sets for a program on this Worker. It follows the role, the Worker, and the catalog, so no draft keeps a copy. */
+  const optionsOfRole = (role: MemoryRole | undefined, provider: AgentProvider | undefined): Record<string, string> => provider === undefined
+    ? {}
+    : roleOptions(role, provider, providerSelection.providerCatalog(provider))
+  const givenByRole = createMemo(() => optionsOfRole(chosenRole(), agentProvider()))
+  /** The options below the ones that the user selects: those of the source of a fork, and those of the role. */
+  const initialOptions = createMemo(() => Object.keys(givenByRole()).length > 0
+    ? { ...props.initialOptions, ...givenByRole() }
+    : props.initialOptions)
   const effectiveOptionValues = createMemo<Record<string, string>>(() =>
-    mergeOptionValues(props.initialOptions, form.options),
+    mergeOptionValues(initialOptions(), form.options),
   )
   const projectedOptionGroups = createMemo(() =>
     projectOptionGroups(rawOptionGroups(), effectiveOptionValues()),
   )
 
   const handleSelectProviderModel = (provider: AgentProvider, modelId: string | undefined) => {
+    if (modelId)
+      touchRecentLauncherModel(provider, modelId)
     const switched = provider !== agentProvider()
     const targetBaseGroups = providerSelection.providerCatalog(provider)?.optionGroups ?? []
-    const baselineInitial = switched ? undefined : props.initialOptions
+    const baselineInitial = switched ? undefined : initialOptions()
     let nextOptions: Record<string, string> = switched
       ? {}
       : { ...form.options }
@@ -278,16 +309,48 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
 
   const handleOptionChange = (groupId: string, value: string) => {
     edit({
-      options: applyOptionOverride(rawOptionGroups(), form.options, props.initialOptions, groupId, value),
+      options: applyOptionOverride(rawOptionGroups(), form.options, initialOptions(), groupId, value),
     })
   }
 
   const handleApplyPermissionPreset = (preset: PermissionPreset) => {
     let next: Record<string, string> = { ...form.options }
     for (const [id, val] of Object.entries(preset.options))
-      next = applyOptionOverride(rawOptionGroups(), next, props.initialOptions, id, val)
+      next = applyOptionOverride(rawOptionGroups(), next, initialOptions(), id, val)
     edit({ options: next })
   }
+
+  const handleSelectRole = (id: string) => {
+    const role = roles().find(view => view.roleId === id)?.role
+    // A fork keeps the program of its source, and the role then gives only its instructions and its entries.
+    const provider = props.defaultAgentProvider ?? (role?.provider || agentProvider())
+    const switched = provider !== agentProvider()
+    const given = optionsOfRole(role, provider)
+    edit({
+      roleId: id,
+      ...(props.defaultAgentProvider === undefined && role?.provider && { provider, lastProvider: provider }),
+      ...(switched && { resume: '', startupOptions: {} }),
+      // The choices of the role replace what the user selected before. Another model can have other options.
+      options: switched || OPTION_ID_MODEL in given
+        ? {}
+        : Object.fromEntries(Object.entries(form.options).filter(([option]) => !(option in given))),
+    })
+  }
+
+  /** The Worker fills a choice of the role that the request leaves open, so the request states what the user sees. */
+  const requestedOptions = () => {
+    const values = effectiveOptionValues()
+    const open = Object.keys(givenByRole()).filter(id => !values[id]).flatMap((id) => {
+      const shown = optionGroup(projectedOptionGroups(), id)?.currentValue
+      return shown ? [[id, shown] as const] : []
+    })
+    return { ...values, ...Object.fromEntries(open) }
+  }
+
+  const unavailableModel = createMemo(() => missingModel(chosenRole(), agentProvider(), catalog(), effectiveOptionValues()[OPTION_ID_MODEL]))
+  /** A launcher without a workspace creates one, and that one has no memory yet. */
+  const offersWithoutMemory = () => memory()?.settings()?.enabled === true && launch.draft.workspaceId !== ''
+  const withoutMemory = () => form.withoutWorkspaceMemory ?? props.initialWithoutWorkspaceMemory ?? false
 
   const sessionId = createSessionIdState(agentProvider)
   sessionId.setValue(form.resume)
@@ -319,6 +382,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     if (draftAttachments.incompatibleAttachments().length > 0 || draftAttachments.payloadError())
       return true
     // Hoisted so the spread narrows; the state takes no explicit undefined.
+    if (unavailableModel() !== undefined)
+      return true
     const reason = blockedReason()
     return isAgentCreateDisabled({
       submitting: !worker.isWorkerOnline(),
@@ -336,7 +401,17 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     })
   }
 
-  const submitDisabled = () => pending() || submitting.loading() || formInvalid()
+  const [promptAccess, setPromptAccess] = createSignal<PromptAccess>()
+  const memoryTask = useMemoryTask({
+    form,
+    edit: patch => edit(patch, false),
+    workerId: worker.workerId,
+    workingDir: worker.workingDir,
+    isOnline: worker.isWorkerOnline,
+    prompt: promptAccess,
+  })
+
+  const submitDisabled = () => pending() || submitting.loading() || formInvalid() || memoryTask.block() !== undefined
 
   const optionsHasError = () => Boolean(parentDraft.issue() || title.error() || sessionId.error())
   const optionsHint = createMemo(() => formatOptionsHint([
@@ -357,6 +432,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     }
     if (!props.forkHeader && !launch.draft.scratch && sessionId.trimmed())
       items.push('Resuming session')
+    if (offersWithoutMemory() && withoutMemory())
+      items.push('Without workspace memory')
     return items
   })
 
@@ -447,10 +524,12 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             : {}),
           options: {
             ...openAgentRequestOptions(provider).options,
-            ...mergeOptionValues(props.initialOptions, form.options),
+            ...requestedOptions(),
             ...resolveStartupOptionValues(startupGroups(), startupValues()),
           },
           gitSetup: gitMode.toGitSetup(),
+          ...(roleId() && { roleId: roleId() }),
+          ...(withoutMemory() && { withoutWorkspaceMemory: true }),
           ...(sessionId.trimmed()
             ? {
                 sessionSource: {
@@ -503,6 +582,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   const sendHintTooltip = () => formatLauncherSendHint(enterSends())
 
   const optionsPanelId = createUniqueId()
+  const memoryAdviceId = createUniqueId()
   const showSetupFallback = () => worker.workersLoaded() && worker.workers().length === 0
 
   return (
@@ -519,7 +599,22 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         <Show when={unavailableProvider()}>
           {provider => <p class={css.alertBanner} role="alert">{`${agentProviderLabel(provider())} is unavailable on this Worker.`}</p>}
         </Show>
+        <Show when={!unavailableProvider() && unavailableModel()}>
+          {model => <p class={css.alertBanner} role="alert">{`${model()} is unavailable on this Worker.`}</p>}
+        </Show>
         <BlockedReasonNotice reason={blockedReason()} />
+        <Show
+          when={memoryTask.failure()}
+          fallback={<BlockedReasonNotice reason={memoryTask.block()} />}
+        >
+          {reason => (
+            <div class={css.alertBanner} role="alert" data-testid="launcher-memory-task-failure">
+              <span>{`The task for AGENTS.md did not arrive. ${reason()}`}</span>
+              <button type="button" class={`outline ${css.compactActionButton}`} onClick={memoryTask.drop}>Remove the Task</button>
+              <button type="button" class={`outline ${css.compactActionButton}`} onClick={memoryTask.retry}>Retry</button>
+            </div>
+          )}
+        </Show>
         <LauncherContextBar>
           <Show when={!props.fixedWorkerId?.()}>
             <WorkerSelector
@@ -554,6 +649,15 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
               {...(props.onPickerClose
                 ? { onClose: props.onPickerClose }
                 : {})}
+            />
+          </Show>
+          <Show when={offersRoles(memory())}>
+            <RoleChip
+              roles={roles()}
+              value={roleId()}
+              catalogOf={providerSelection.providerCatalog}
+              onSelect={handleSelectRole}
+              onClose={props.onPickerClose}
             />
           </Show>
           <LaunchOptionsToggle
@@ -677,6 +781,13 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             contentRef: (get, set) => {
               readPrompt = get
               writePrompt = set
+              setPromptAccess({
+                read: get,
+                write: (text) => {
+                  set(text)
+                  syncPrompt()
+                },
+              })
               props.writePromptRef?.(set)
             },
             focusRef: (focus) => {
@@ -705,6 +816,24 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                 agentProvider={agentProvider()}
                 refreshRef={(fn) => { refreshSessions = fn }}
               />
+            </Show>
+            <Show when={offersWithoutMemory()}>
+              <div>
+                <label class={css.checkOption}>
+                  <input
+                    type="checkbox"
+                    checked={withoutMemory()}
+                    disabled={submitting.loading()}
+                    aria-describedby={memoryAdviceId}
+                    data-testid="launcher-without-workspace-memory"
+                    onChange={e => edit({ withoutWorkspaceMemory: e.currentTarget.checked })}
+                  />
+                  Start without the memory of the workspace
+                </label>
+                <div id={memoryAdviceId} class={css.optionAdvice}>
+                  The agent gets an independent view. It still gets your memory, the memory of the repository, and the one of its role.
+                </div>
+              </div>
             </Show>
           </LaunchOptionsPanel>
         </form>

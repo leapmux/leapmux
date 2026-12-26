@@ -1,14 +1,14 @@
 ---
 title: "Workspaces"
-description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces und Ordner anheften, alte Arbeit archivieren oder löschen und mehrere Geräte verwenden."
+description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces nach Repository gruppieren, Ordner anheften und mehrere Geräte verwenden."
 type: docs
 weight: 1
-source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
+source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
 ---
 
-Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie alte Workspaces archivieren oder löschen.
+Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie die Seitenleiste übersichtlich halten.
 
-Sie sehen jeweils nur einen Workspace. Die Agents und Terminals Ihrer anderen Workspaces laufen weiter. Ein Workspace gehört zu Ihrem Konto, und Sie können ihn nicht für eine andere Person freigeben. Nur Ihre Geräte und Ihre Worker haben den Schlüssel für seinen Titel. Was damit geschützt ist, beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/#how-leapmux-protects-workspace-titles).
+Sie sehen jeweils nur einen Workspace. Die Agents und Terminals Ihrer anderen Workspaces laufen weiter. Ein Workspace gehört zu Ihrem Konto, und Sie können ihn nicht für eine andere Person freigeben. [Seinen Titel speichern Ihre Rechner](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles), und der Hub kann ihn nicht lesen.
 
 ## Einen Workspace erstellen {#create-a-workspace}
 
@@ -26,14 +26,14 @@ Der neue Workspace öffnet sich, und die Seitenleiste zeigt seinen Titel. Als Ti
 3. Der Branch eines neuen Worktrees.
 4. Der Name des Ordners.
 
-Um den Titel zu ändern, doppelklicken Sie darauf. Wenn Sie zu einem anderen Workspace wechseln, bevor Sie den Tab öffnen, erstellt LeapMux keinen Workspace. Den Text, den Sie im Launcher eingegeben haben, behält LeapMux.
+Um den Titel zu ändern, doppelklicken Sie darauf. Dafür muss einer Ihrer Rechner online sein. Wenn Sie zu einem anderen Workspace wechseln, bevor Sie den Tab öffnen, erstellt LeapMux keinen Workspace. Den Text, den Sie im Launcher eingegeben haben, behält LeapMux.
 
 Das Menü **`⋯`** neben **Workspaces** bietet weitere Möglichkeiten für den Start:
 
 - **In einem Repository:** Wählen Sie unter **New Workspace In** ein Repository aus. Der Launcher startet dann in diesem Ordner, mit dem [Git-Modus](/docs/workspace/worktrees-and-branches/#the-five-git-modes), den Sie dort zuletzt verwendet haben. Das Menü listet bis zu acht Repositorys auf, die Ihre geöffneten Tabs verwenden.
 - **Ohne Projekt:** Wählen Sie **New Scratch Agent** oder **New Scratch Terminal**. Der Launcher verwendet dann einen [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). Die Schaltfläche mit der Kiste neben **In Progress** bewirkt dasselbe wie **New Scratch Agent**. In einer breiten Seitenleiste, wie auf einem Smartphone, zeigt diese Schaltfläche **+ Scratch**.
 
-{{< screenshot src="workspace-section-menu" alt="Menü des Abschnitts Workspaces mit New Workspace, New Scratch Agent, New Scratch Terminal, vier Repositorys unter New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All und Locate Active Tab" caption="Das Menü öffnet sich neben Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menü des Abschnitts Workspaces mit New Workspace, New Scratch Agent, New Scratch Terminal, vier Repositorys unter New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab und Memory" caption="Das Menü öffnet sich neben Workspaces." >}}
 
 ## Sich in der Seitenleiste zurechtfinden {#find-your-way-in-the-sidebar}
 
@@ -62,10 +62,26 @@ Ein Häkchen kennzeichnet den Tab, den Sie gerade ansehen. Die Zahl am Ende eine
 | Das Menü einer Zeile öffnen | Klicken Sie auf **`⋯`** oder klicken Sie mit der rechten Maustaste auf die Zeile |
 | Die Workspaces ausblenden, die Sie gerade nicht benötigen | Wählen Sie **Filter Workspaces** im Menü von **Workspaces** und geben Sie einen Teil des Titels ein |
 | Die Reihenfolge ändern | Wählen Sie **Sort By** im Menü von **Workspaces** |
+| Mehr Platz für die Titel schaffen | Wählen Sie **Compact Indentation** im Menü von **Workspaces**. Die Einstellung wirkt sich auch auf **Files** aus. |
+| Einen abgeschlossenen Workspace aus der Liste nehmen | [Archivieren oder löschen Sie ihn](/docs/workspace/archive-and-delete/) |
 
 Die Liste unter der Überschrift **Workspaces** enthält die [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/), aus allen Workspaces.
 
 Um die Workspaces in eine eigene Reihenfolge zu bringen, lassen Sie **Sort By → Manual** ausgewählt und ziehen Sie die Zeilen an die gewünschte Stelle. Solange ein Filter oder eine andere Sortierung aktiv ist, können Sie keine Zeile an eine andere Stelle ziehen. Ein angehefteter Workspace bleibt über den anderen.
+
+## Die Workspaces nach Repository gruppieren {#group-the-workspaces-by-repository}
+
+Um die Workspaces jedes Repositorys zusammen anzuzeigen, öffnen Sie das Menü **`⋯`** neben **Workspaces** und wählen Sie **Sort By → Group by Repository**.
+
+{{< screenshot src="workspaces-by-repository" alt="Die Seitenleiste mit einer Gruppe für jedes Repository und darunter den Gruppen Several repositories und No repository" caption="Jeder Workspace steht in der Gruppe seines Repositorys." >}}
+
+Zu welcher Gruppe ein Workspace gehört, bestimmen die Ordner seiner Tabs. Sie können ihn daher nicht in eine andere Gruppe ziehen. Auf die Repositorys folgen drei weitere Gruppen:
+
+- **Several repositories** (mehrere Repositorys) enthält die Workspaces mit Tabs in mehr als einem Repository.
+- **No repository** (kein Repository) enthält die Workspaces, deren Ordner nicht zu einem Git-Repository gehören.
+- **Repository not known** (unbekanntes Repository) erscheint nur, solange ein Rechner offline ist, und nur, wenn dieser Browser dessen Ordner noch nie gesehen hat.
+
+Klicken Sie auf die Überschrift einer Gruppe, um die Gruppe zuzuklappen. Angeheftete Workspaces bleiben unter **Pinned**, und das Archiv hat keine Gruppen. `leapmux workspace list --by-repository` gibt dieselben Gruppen aus.
 
 ## Ein Repository oder einen Ordner anheften {#pin-a-repository-or-a-folder}
 
@@ -84,50 +100,6 @@ Das Menü eines angehefteten Checkouts enthält diese Befehle:
 
 Ein angehefteter Checkout bleibt angeheftet, wenn Sie seinen Branch wechseln. Das Anheften gibt Ihren Agents keinen Zugriff auf den Ordner.
 
-## Einen Checkout in einen eigenen Workspace verschieben {#move-a-checkout-to-its-own-workspace}
-
-Geben Sie einem Checkout einen eigenen Workspace, wenn ein Workspace zwei Aufgaben enthält. Öffnen Sie in der Seitenleiste das Menü **`⋯`** des Checkouts und wählen Sie einen dieser Befehle:
-
-- **Move Checkout to New Workspace** verschiebt alle Tabs des Checkouts in einen neuen Workspace und öffnet diesen. Der Titel ist der Name des Branches. Wenn der Checkout auf dem Standard-Branch oder auf keinem Branch steht, ist der Titel der Name des Repository-Ordners.
-- **Archive Checkout Tabs…** verschiebt die Tabs ebenfalls und archiviert danach den neuen Workspace. Die Agents und Terminals in diesen Tabs stoppen.
-
-Das Menü enthält diese Befehle nur, wenn der Workspace auch Tabs an einem anderen Ort hat. Wenn LeapMux einen Tab nicht verschieben kann, gibt eine Meldung an, wie viele Tabs nicht verschoben wurden. Der neue Workspace öffnet sich dann, und LeapMux archiviert ihn nicht.
-
-Auf der Befehlszeile verschiebt `leapmux workspace move-checkout <workspace> <path>` die Tabs eines Checkouts. Fügen Sie `--archive` hinzu, um den neuen Workspace zu archivieren.
-
-## Einen Workspace archivieren oder löschen {#archive-or-delete-a-workspace}
-
-Archivieren Sie einen Workspace, wenn Sie seine Chatverläufe behalten möchten. Löschen Sie ihn, wenn Sie die Chatverläufe nicht benötigen.
-
-| | **Archive** (Archivieren) | **Delete** (Löschen) |
-| --- | --- | --- |
-| Laufende Agents und Terminals | Stoppen | Stoppen |
-| Tabs, Chatverläufe und Layout | Bleiben erhalten, schreibgeschützt | Gehen verloren |
-| Dateien, Branches und Worktrees | Bleiben auf dem Datenträger | Bleiben auf dem Datenträger, außer einem Scratch-Ordner, den Sie zum Löschen auswählen |
-| Wiederherstellung | **Unarchive** | Nicht möglich |
-
-{{< callout type="warning" >}}
-Das Löschen eines Workspaces können Sie nicht rückgängig machen.
-{{< /callout >}}
-
-1. Öffnen Sie das Menü **`⋯`** des Workspaces.
-2. Wählen Sie **Archive** oder **Delete**.
-3. Bestätigen Sie den Dialog.
-
-Wenn Sie einen Workspace löschen, der einen [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project) verwendet, enthält der Dialog ein Kontrollkästchen, mit dem Sie auch den Ordner löschen. Das löscht jede Datei in dem Ordner, und Sie können es nicht rückgängig machen. Solange der Rechner offline ist, fehlt das Kontrollkästchen.
-
-Sie können den Workspace auch auf den Abschnitt **Archived** ziehen. Dann öffnet sich derselbe Dialog.
-
-Wenn ein Rechner in diesem Moment offline ist, stoppen seine Agents und Terminals, sobald er sich wieder verbindet.
-
-Ein archivierter Workspace wird in den Abschnitt **Archived** verschoben. Sie können seine Chatverläufe lesen, aber keine Nachricht senden, keinen Tab öffnen und keinen Branch wechseln.
-
-Um die Arbeit fortzusetzen, wählen Sie im Menü des Workspaces **Unarchive**. LeapMux startet die Agents des Workspaces wieder und setzt ihre Warteschlangen fort. Der Durchgang, den das Archivieren gestoppt hat, läuft nicht weiter. Fordern Sie den Agent daher auf, weiterzumachen. Um in einem Terminal eine neue Shell zu starten, drücken Sie darin `Enter`.
-
-Das Menü **`⋯`** neben **Archived** enthält zwei weitere Befehle. **Unarchive All** holt jeden archivierten Workspace zurück. **Empty Archive…** löscht jeden archivierten Workspace.
-
-Die Worktrees eines gelöschten Workspaces bleiben auf dem Datenträger. Wie Sie sie entfernen, beschreibt der Abschnitt [Alte Worktrees aufräumen](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees). Welche anderen Ereignisse einen Agent stoppen, beschreibt die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/).
-
 ## Einen Workspace auf mehreren Geräten verwenden {#use-a-workspace-on-several-devices}
 
 Sie sehen dieselben Workspaces in jedem Browser und jeder LeapMux-Desktop-Instanz, wenn Sie sich dort mit Ihrem Konto beim selben Hub anmelden. Eine Änderung auf einem Gerät erscheint sofort auf den anderen. Wenn zwei Geräte im selben Moment dasselbe ändern, bleibt die spätere Änderung erhalten.
@@ -136,8 +108,9 @@ Sie sehen dieselben Workspaces in jedem Browser und jeder LeapMux-Desktop-Instan
 | --- | --- |
 | Workspaces, ihre Titel, ihre Reihenfolge und die angehefteten Elemente | Der Workspace, die Kachel und der Tab, die Sie ansehen |
 | Tabs und ihre Titel | Text, den Sie eingegeben, aber nicht gesendet haben |
-| Kacheln, ihre Größen und schwebende Fenster | [Entwürfe](/docs/workspace/open-a-tab/#drafts) und die Liste der geschlossenen Tabs |
-| Agents, Terminals und ihre Ausgabe | Die Sortierung, die Filter und die zugeklappten Gruppen der Seitenleiste |
+| Kacheln, ihre Größen und schwebende Fenster | [Entwürfe](/docs/workspace/open-a-tab/#drafts) |
+| Agents, Terminals und ihre Ausgabe | Die Sortierung, die Filter und die Gruppen der Seitenleiste |
+| Das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) | Die Liste der geschlossenen Tabs |
 
 Wie Sie die Workspaces Ihres Computers auf einem Smartphone oder auf einem anderen Computer öffnen, beschreibt die Seite [Ein Smartphone oder einen anderen Computer verwenden](/docs/machines/phone-and-other-devices/).
 
@@ -151,9 +124,9 @@ Die Verbindung zum Hub kann abbrechen, während LeapMux einen Workspace erstellt
 
 Wenn sich der Workspace ohne Layout öffnet, klicken Sie auf **Retry Load**.
 
-### Eine Zeile zeigt „Locked workspace“ {#a-row-shows-locked-workspace}
+### Ein Workspace hat keinen Titel {#a-workspace-has-no-title}
 
-Diesem Gerät fehlt der Schlüssel, der den Titel entschlüsselt. Sie können den Workspace trotzdem öffnen und seine Tabs verwenden. Der Abschnitt [Ein Gerät kann die Titel nicht lesen](/docs/preferences/account/#a-device-cannot-read-the-titles) zeigt, wie Sie den Schlüssel erhalten.
+Die Titel liegen auf Ihren Rechnern, und keiner davon ist online. Die Zeile zeigt stattdessen das Repository oder einen Tab des Workspaces, und Sie können den Workspace trotzdem öffnen. Starten Sie einen Ihrer Rechner, um die Titel wieder zu sehen.
 
 ### Ein angehefteter Ort zeigt eine Warnung {#a-pinned-location-shows-a-warning}
 
@@ -175,6 +148,7 @@ Sie können das Anheften einer Zeile auch aufheben, während ihr Rechner offline
 
 ## Verwandte Seiten {#related}
 
-- [Tabs](/docs/workspace/tabs/): Schließen und verschieben Sie die Tabs eines Workspaces und öffnen Sie geschlossene Tabs wieder.
+- [Tabs](/docs/workspace/tabs/): Schließen und verschieben Sie Tabs, öffnen Sie geschlossene Tabs wieder oder geben Sie einem Checkout einen eigenen Workspace.
+- [Einen Workspace archivieren oder löschen](/docs/workspace/archive-and-delete/): Räumen Sie alte Workspaces auf.
 - [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): Geben Sie jedem Agent eine eigene Kopie des Repositorys.
-- [Workspace- und Tab-Befehle](/docs/reference/commands/workspaces-and-tabs/): Erstellen, archivieren und exportieren Sie Workspaces mit einem Skript.
+- [Workspace- und Tab-Befehle](/docs/reference/commands/workspaces-and-tabs/): Nutzen Sie ein Skript, um Workspaces zu erstellen, aufzulisten und zu archivieren.

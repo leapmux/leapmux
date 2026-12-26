@@ -3,7 +3,7 @@ title: "Cómo funciona LeapMux"
 description: "Los tres componentes de LeapMux, los términos de la documentación (Hub, Worker, Frontend, espacio de trabajo, tile, pestaña y checkout) y dónde están sus datos."
 type: docs
 weight: 4
-source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
+source_blob: b312247284aacc4755245e3857f878c6bb6e7236
 ---
 
 Esta página explica los componentes de LeapMux y los términos que usa el resto de la documentación. No necesita leerla para empezar: en un solo equipo, LeapMux ejecuta todos los componentes por usted.
@@ -60,15 +60,15 @@ Un espacio de trabajo pertenece a una sola cuenta. Los demás usuarios del mismo
 
 ## Dónde se guardan sus datos {#where-your-data-lives}
 
-- **En el Worker:** sus repositorios, las conversaciones con sus agentes, la salida de sus terminales y sus artefactos.
-- **En el Hub:** las cuentas, las disposiciones y las preferencias. El Hub también almacena los títulos de sus espacios de trabajo, pero solo cifrados, por lo que no puede leerlos. Los dispositivos y los Workers de usted guardan la clave de los títulos.
-- **En el navegador o en la aplicación de escritorio:** una copia de los mensajes ya vistos, para que se abran con rapidez.
+- **En el Worker:** sus repositorios, las conversaciones con sus agentes, la salida de sus terminales y sus artefactos. Cada Worker contiene también los títulos de todos los espacios de trabajo de usted y la [memoria compartida](/docs/workspace/shared-memory/) de sus agentes.
+- **En el Hub:** las cuentas, las disposiciones y las preferencias.
+- **En el navegador o en la aplicación de escritorio:** una copia de los mensajes ya vistos y los últimos títulos de sus espacios de trabajo, para que todo se abra con rapidez.
 
 Si usa LeapMux en un solo equipo, todos estos datos permanecen en él. La página [Cifrado y datos](/docs/security/encryption-and-data/) enumera todos los archivos y explica cómo los protege LeapMux.
 
 ## Qué protege el cifrado {#what-encryption-protects}
 
-El Frontend y el Worker cifran todo lo que se envían entre sí. El Hub retransmite los mensajes cifrados, por lo que un Hub que solo observa no puede leer sus chats, terminales ni archivos. Tampoco puede leer los títulos de sus espacios de trabajo. Sin embargo, sí ve nombres y horas, como su nombre de usuario y la hora de cada mensaje. El Hub también comprueba quién es usted, de modo que el cifrado no ofrece protección frente a un Hub controlado por un atacante. La página [Modelo de confianza](/docs/security/trust-model/) indica los límites exactos.
+El Frontend y el Worker cifran todo lo que se envían entre sí. El Hub retransmite los mensajes cifrados, por lo que un Hub que solo observa no puede leer sus chats, terminales ni archivos. Tampoco puede leer los títulos de sus espacios de trabajo ni la memoria compartida, aunque transmite ambas cosas de un Worker a los demás. Sin embargo, sí ve nombres y horas, como su nombre de usuario y la hora de cada mensaje. El Hub también comprueba quién es usted, de modo que el cifrado no ofrece protección frente a un Hub controlado por un atacante. La página [Modelo de confianza](/docs/security/trust-model/) indica los límites exactos.
 
 ## Qué se conserva tras un reinicio {#what-survives-a-restart}
 

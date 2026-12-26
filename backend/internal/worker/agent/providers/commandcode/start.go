@@ -87,15 +87,23 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		return nil, err
 	}
-	directory, secret, err := createRuntimeDirectory()
+	if opts.AgentDirs == nil {
+		return nil, errors.New("Command Code requires the Worker's private agent directories") //nolint:staticcheck // The name of a product.
+	}
+	private, err := opts.AgentDirs.New(ctx, agentDirSpec())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create the Command Code runtime directory: %w", err)
+	}
+	directory := private.Path()
+	secret, err := createRuntimeDirectory(directory, opts.MemoryStartText)
+	if err != nil {
+		return nil, errors.Join(err, private.Close())
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	args, err := launchArgs(opts, directory)
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, os.RemoveAll(directory))
+		return nil, errors.Join(err, private.Close())
 	}
 	pinnedEnv := []string{
 		"TMPDIR=" + directory, "TMP=" + directory, "TEMP=" + directory,
@@ -104,19 +112,19 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: args, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, os.RemoveAll(directory))
+		return nil, errors.Join(err, private.Close())
 	}
 	cmd := prepared.Cmd
 	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pinnedEnv...)
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, errors.Join(err, os.RemoveAll(directory))
+		return nil, errors.Join(err, private.Close())
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := &Agent{
 		resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		Process:      providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
-		runtimeDir:   directory, bridgeSecret: secret, outputDone: make(chan struct{}),
+		directory:    private, bridgeSecret: secret, outputDone: make(chan struct{}),
 		workingDir: opts.WorkingDir, homeDir: opts.HomeDir, clock: quartz.NewReal(),
 		permissionMode: opts.PermissionMode(), effortChosen: launchEffort(opts) != "", children: make(map[string]*childState),
 		replyProcessID: id.Generate(),

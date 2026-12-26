@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "让编程智能体学会使用 LeapMux：将任务拆分给多个智能体、听取其他智能体的意见、移交工作，以及发布 artifact。本页还介绍技能的安装与更新。"
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: 0672a0ef136f6b5917d08e8b3f1a815874796207
 ---
 
 借助 Agent Skills，一个智能体可以在 LeapMux 中完成您手动进行的操作：启动其他智能体、等待它们、回答它们的问题，并合并它们的工作成果。技能是包含指令的文本文件，编程智能体会在需要时读取它。LeapMux 包含七个技能。
@@ -83,7 +83,7 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 该技能的其他页面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[命令详情](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[共享记忆](/skills/leapmux/references/memory.md)、[命令详情](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式与限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [审查的 schema](/skills/leapmux-review/references/review-schemas.md) |

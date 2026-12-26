@@ -58,6 +58,7 @@ var allowedProviderImports = map[string][]string{
 	"zcode/cmd/version":          {"zcode"},
 	"zcode/zcodetest":            nil,
 
+	"internal/notefiles":                         nil,
 	"internal/providerkit":                       nil,
 	"internal/providerkit/providerkittest":       nil,
 	"internal/sessionstore":                      nil,

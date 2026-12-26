@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { split } from '~/components/common/splitButton.css'
 import { clippedText } from '~/styles/shared.css'
 import { SLIDE_PANEL_DURATION_MS, SLIDE_PANEL_EASING, slidePanelTransition } from '~/styles/slidePanel'
 import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
@@ -104,6 +105,12 @@ export const subject = style({
   lineHeight: 1.45,
 })
 
+/** A question is prose, and not a command. */
+export const prose = style({
+  fontFamily: 'inherit',
+  lineHeight: 'inherit',
+})
+
 globalStyle(`${row}:hover ${subject}`, {
   '@media': {
     // The colour of the box would be the one of the hovered row.
@@ -126,8 +133,6 @@ export const action = style({
   },
 })
 
-/** A button and the menu of its other forms read as one button. */
-export const split = style({ display: 'inline-flex', flexShrink: 0 })
 /** The snooze is no answer, so it stands at the other end of the row. */
 export const splitStart = style([split, { marginInlineEnd: 'auto' }])
 /** A button that shows an icon and no words. */
@@ -137,20 +142,6 @@ export const iconAction = style({
   justifyContent: 'center',
   paddingInline: 'var(--space-1)',
   minWidth: '28px',
-})
-export const splitLabel = style({
-  borderStartEndRadius: 0,
-  borderEndEndRadius: 0,
-})
-export const splitChevron = style({
-  borderStartStartRadius: 0,
-  borderEndStartRadius: 0,
-  paddingInline: 'var(--space-1)',
-  selectors: {
-    // The border of an outlined label already divides the two parts. A filled button has none.
-    '&.outline': { borderInlineStart: 'none' },
-    '&:not(.outline)': { borderInlineStart: '1px solid color-mix(in srgb, var(--primary-foreground) 35%, transparent)' },
-  },
 })
 
 export const open = style({
@@ -230,7 +221,7 @@ export const subtitle = style({
   color: 'var(--sidebar-meta)',
 })
 
-for (const [tier, color] of Object.entries({ action: 'var(--warning-text)', error: 'var(--danger-text)', ready: 'var(--success-text)' })) {
+for (const [tier, color] of Object.entries({ action: 'var(--warning-text)', question: 'var(--warning-text)', error: 'var(--danger-text)', ready: 'var(--success-text)' })) {
   globalStyle(`${row}[data-tier="${tier}"] ${symbol}, ${row}[data-tier="${tier}"] ${reason}`, { color })
 }
 

@@ -111,6 +111,7 @@ the next run shows a new code.`,
 // newWorkerDeregisterCommand builds `leapmux daemon worker deregister`.
 func newWorkerDeregisterCommand(deps modeDependencies) *cobra.Command {
 	var flags *workerCredentialFlags
+	var acceptLastCopy *bool
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "deregister",
 		Short: workerDeregisterSummary,
@@ -118,7 +119,11 @@ func newWorkerDeregisterCommand(deps modeDependencies) *cobra.Command {
 
 The Worker must be stopped. The Hub deletes the Worker first, and only then
 does the command remove the saved credentials, so a failed request leaves the
-registration usable.`,
+registration usable.
+
+The command refuses the only machine that holds the workspace titles and the
+shared memory. The database stays, so its copy counts again when you register
+this Worker again.`,
 		Mutates:          true,
 		Destructive:      true,
 		QuietUnsupported: true,
@@ -126,13 +131,16 @@ registration usable.`,
 			{Command: "leapmux daemon worker deregister"},
 			{Comment: "Deregister an instance in a data directory of its own.", Command: "leapmux daemon worker deregister --data-dir /srv/leapmux-worker"},
 		},
-		Flags: func(fs *pflag.FlagSet) { flags = registerWorkerCredentialFlags(fs, defaultDeregisterTimeout) },
+		Flags: func(fs *pflag.FlagSet) {
+			flags = registerWorkerCredentialFlags(fs, defaultDeregisterTimeout)
+			acceptLastCopy = cli.BindRemoveOnlyCopy(fs)
+		},
 		Run: func(inv *cli.Invocation) (any, error) {
 			cfg, options, err := flags.load(inv.Command.Flags())
 			if err != nil {
 				return nil, err
 			}
-			res, err := deregisterWorker(inv.Context, inv.Printer, cfg, options, deps.registrationFiles(cfg), deps.banner)
+			res, err := deregisterWorker(inv.Context, inv.Printer, cfg, options, *acceptLastCopy, deps.registrationFiles(cfg), deps.banner)
 			if err != nil {
 				return nil, err
 			}

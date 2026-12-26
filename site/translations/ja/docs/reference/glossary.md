@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -126,7 +126,7 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 
 ### Hub {#hub}
 
-ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持します。チャット、ファイル、ワークスペースのタイトルは、Hubからは暗号化された状態でしか見えません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
+ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持します。チャット、ファイル、ワークスペースのタイトル、共有メモリは、Hubからは暗号化された状態でしか見えません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ## R {#r}
 
-### Recovery Key（回復キー） {#recovery-key}
-
-ワークスペースのタイトルを読み取るための鍵のコピーです。使えるWorkerがないときに、新しいデバイスで必要になります。アカウントの回復には使えません。「[アカウントと接続済みアプリ](/docs/preferences/account/#save-your-recovery-key)」を参照してください。
-
 ### Registration key（登録キー） {#registration-key}
 
 ブラウザーでの承認なしで、1台のマシンがHubに参加することを許可するキーです。スクリプトで使います。使えるのは1回だけで、有効期間は{{< duration registration-key-ttl >}}間です。「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
+
+### Role（ロール） {#role}
+
+「Reviewer」（レビュー担当）のような、エージェントに任せる役割です。自分で定義し、専用の指示とエントリーを持たせます。新しいエージェントのプログラム、モデル、推論強度、権限も、ロールで指定できます。「[エージェントにロールを割り当てる](/docs/workspace/shared-memory/#give-an-agent-a-role)」を参照してください。
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 エージェントとの保存済みの会話です。エージェントのマシンに保存され、再起動した後も続けられます。「[再起動、再開、フォーク](/docs/agents/restart-and-fork/)」を参照してください。
 
 アカウントについては、1つのブラウザー、または1台のコンピューターのLeapMux Desktopのサインインをセッションといいます。「[別のデバイスをサインアウトさせる](/docs/preferences/account/#sign-out-another-device)」を参照してください。
+
+### Shared memory（共有メモリ） {#shared-memory}
+
+プロバイダーを問わず、自分のすべてのエージェントが読み取る情報と指示です。1件の情報を、エントリーといいます。共有メモリ全体が、自分の各マシンに保存されます。「[共有メモリとロール](/docs/workspace/shared-memory/)」を参照してください。
 
 ### Snapshot（スナップショット） {#snapshot}
 
@@ -290,7 +294,7 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 ### Workspace（ワークスペース） {#workspace}
 
-1つの作業で使うタブの集まりで、独自のタイトルとレイアウトがあります。タブごとに、自分のどのマシンのどのフォルダーでも使えます。タイトルの鍵を持っているのは、自分のデバイスとWorkerだけです。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
+1つの作業で使うタブの集まりで、独自のタイトルとレイアウトがあります。タブごとに、自分のどのマシンのどのフォルダーでも使えます。タイトルは自分のWorkerに保存され、Hubからは読み取れません。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
 
 ### Worktree {#worktree}
 

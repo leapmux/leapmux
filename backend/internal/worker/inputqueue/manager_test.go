@@ -623,13 +623,13 @@ func TestManagerEnqueueReportingAddedReportsOnlyTheCallThatAddsTheItem(t *testin
 	require.NoError(t, err)
 	input := NewItem{ID: "dropped", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "dropped"}
 
-	snapshot, added, err := manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err := manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.True(t, added)
 	require.Len(t, snapshot.Items, 1)
 	assert.Equal(t, "dropped", snapshot.Items[0].ID)
 
-	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.False(t, added, "the queue holds the item already")
 	assert.Len(t, snapshot.Items, 1)
@@ -642,19 +642,19 @@ func TestManagerEnqueueReportingAddedReportsOnlyTheCallThatAddsTheItem(t *testin
 		return err == nil && len(snapshot.Items) == 0
 	}, eventuallyWait, 10*time.Millisecond)
 
-	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err = manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.False(t, added, "the queue delivered the item already")
 	assert.Empty(t, snapshot.Items)
 
 	conflicting := input
 	conflicting.Text = "different"
-	_, added, err = manager.EnqueueReportingAdded(ctx, conflicting)
+	_, added, err = manager.EnqueueReportingAdded(ctx, conflicting, nil)
 	require.ErrorIs(t, err, ErrConflict)
 	assert.False(t, added)
 
 	manager.StopAndWait()
-	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{ID: "late", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "late"})
+	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{ID: "late", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "late"}, nil)
 	require.ErrorIs(t, err, ErrManagerStopped)
 	assert.False(t, added)
 }
@@ -676,13 +676,13 @@ func TestManagerEnqueueReportingAddedReportsNothingForARefusal(t *testing.T) {
 
 	_, added, err := manager.EnqueueReportingAdded(ctx, NewItem{
 		ID: "clear", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, Text: "/clear",
-	})
+	}, nil)
 	require.ErrorIs(t, err, ErrInvalidInput, "the agent does not accept the kind")
 	assert.False(t, added)
 
 	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{
 		AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "no id",
-	})
+	}, nil)
 	require.ErrorIs(t, err, ErrInvalidInput, "an input with no id")
 	assert.False(t, added)
 
@@ -694,7 +694,7 @@ func TestManagerEnqueueReportingAddedReportsNothingForARefusal(t *testing.T) {
 	}
 	_, added, err = manager.EnqueueReportingAdded(ctx, NewItem{
 		ID: "overflow", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "overflow",
-	})
+	}, nil)
 	require.ErrorIs(t, err, ErrQueueFull)
 	assert.False(t, added)
 	snapshot, err := manager.Snapshot(ctx, "agent-1")
@@ -720,7 +720,7 @@ func TestManagerEnqueueReportingAddedReportsOneAddAcrossConcurrentCalls(t *testi
 	results := make(chan bool, callers)
 	for range callers {
 		wg.Go(func() {
-			_, added, err := manager.EnqueueReportingAdded(ctx, input)
+			_, added, err := manager.EnqueueReportingAdded(ctx, input, nil)
 			assert.NoError(t, err)
 			results <- added
 		})

@@ -1,10 +1,13 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
-import type { AgentRestartAction, Tab, TabItemOps } from '~/stores/tab.types'
-import { createSignal, Show } from 'solid-js'
-import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import type { AgentRestartAction, Tab, TabItemOps, TabRoleMenu } from '~/stores/tab.types'
+import { createSignal, For, Show } from 'solid-js'
+import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuDivider, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { SubMenu } from '~/components/common/SubMenu'
+import { NO_ROLE } from '~/components/memory/roleMenu'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
+import { isSubagentTab } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { dangerMenuItem } from '~/styles/shared.css'
 
@@ -31,6 +34,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onNewWithSameSettings'?: () => void
   'onOpenChild'?: () => void
   'restartAction'?: AgentRestartAction
+  'role'?: TabRoleMenu
   'onFork'?: () => void
   'onJumpToSourceAgent'?: () => void
   /** Reopen the most recently closed tab in this workspace. Omit to hide (e.g., archived workspace). */
@@ -53,6 +57,10 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
     ...optionalProp('restartAction', isAgentTab(tab)
       ? actions.restartAction?.(tab)
       : undefined),
+    // A subagent has no settings of its own.
+    ...optionalProp('role', isAgentTab(tab) && !isSubagentTab(tab)
+      ? actions.roleMenu?.(tab)
+      : undefined),
     ...(actions.onChooseParent && {
       onChooseParent: () => actions.onChooseParent?.(tab),
     }),
@@ -69,6 +77,34 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
       onFork: () => actions.onFork?.(tab),
     }),
   }
+}
+
+/** The role of an agent. The agent gets another one with its next input. */
+const RoleSubMenu: Component<{ role: TabRoleMenu, disabled: boolean }> = (props) => {
+  const current = () => props.role.roles.find(({ id }) => id === props.role.value)?.name ?? NO_ROLE
+  const item = (id: string, name: string) => (
+    <DropdownMenuCheckableItem
+      kind="radio"
+      label={name}
+      checked={id === props.role.value}
+      disabled={props.disabled}
+      onSelect={() => {
+        if (id !== props.role.value)
+          props.role.onSelect(id)
+      }}
+    />
+  )
+  return (
+    <SubMenu label={<DropdownMenuItemContent label="Role" detail={current()} />} aria-label="Role" data-testid="tab-menu-role" popoverTestId="tab-menu-roles">
+      {item('', NO_ROLE)}
+      <Show when={props.role.roles.length > 0}>
+        <DropdownMenuDivider />
+        <For each={props.role.roles}>{({ id, name }) => item(id, name)}</For>
+      </Show>
+      <DropdownMenuDivider />
+      <button type="button" role="menuitem" onClick={() => props.role.onManage()}>Manage Roles…</button>
+    </SubMenu>
+  )
 }
 
 /**
@@ -93,6 +129,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onNewWithSameSettings
     || props.onOpenChild
     || props.onFork
+    || props.role
     || heldRestart()
     || props.onChooseParent
     || props.onDetach
@@ -137,6 +174,9 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onFork}>
           {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
+        </Show>
+        <Show when={props.role}>
+          {role => <RoleSubMenu role={role()} disabled={props.isClosing === true} />}
         </Show>
         <Show when={heldRestart()}>
           {action => (

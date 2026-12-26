@@ -3,7 +3,6 @@ package storetest
 import (
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"testing"
 
@@ -12,25 +11,9 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
-
-// workspaceMeta seals a title for the workspace of a fixture.
-func workspaceMeta(t *testing.T, st store.Store, workspaceID, title string) []byte {
-	t.Helper()
-	workspace, err := st.Workspaces().GetByIDIncludeDeleted(ctx, workspaceID)
-	require.NoError(t, err)
-	return sealtest.WorkspaceMeta(t, workspace.OwnerUserID, workspaceID, title)
-}
-
-// workspaceTitle opens the metadata of a workspace that SeedWorkspace or workspaceMeta
-// sealed.
-func workspaceTitle(t *testing.T, workspace *store.Workspace) string {
-	t.Helper()
-	return sealtest.Title(t, workspace.OwnerUserID, workspace.ID, workspace.SealedMeta)
-}
 
 // seedWorkspaceSection returns the ID of the one section of sectionType that userID has.
 func seedWorkspaceSection(t *testing.T, st store.Store, userID string, sectionType leapmuxv1.SectionType) string {
@@ -47,10 +30,10 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("an ID belongs to one workspace, whoever asks", func(t *testing.T) {
 		st := s.NewStore(t)
 		owner, other := SeedUser(t, st, "workspace-id-owner"), SeedUser(t, st, "workspace-id-other")
-		workspaceID := SeedWorkspace(t, st, owner.ID, "First")
+		workspaceID := SeedWorkspace(t, st, owner.ID)
 		create := func(ownerID string) error {
 			return st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-				ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), SealedMeta: sealtest.WorkspaceMeta(t, ownerID, workspaceID, "Second"), RootNodeID: id.Generate(),
+				ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), RootNodeID: id.Generate(),
 			})
 		}
 		require.ErrorIs(t, create(owner.ID), store.ErrConflict)
@@ -59,57 +42,16 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		workspace, err := st.Workspaces().GetByID(ctx, workspaceID)
 		require.NoError(t, err)
 		assert.Equal(t, owner.ID, workspace.OwnerUserID)
-		assert.Equal(t, "First", workspaceTitle(t, workspace), "a refused create changes nothing")
 
 		_, err = st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{ID: workspaceID, OwnerUserID: userid.MustNew(owner.ID)})
 		require.NoError(t, err)
 		require.ErrorIs(t, create(owner.ID), store.ErrConflict, "a deleted workspace keeps its ID")
 	})
 
-	t.Run("the schema refuses metadata of any other size", func(t *testing.T) {
-		st := s.NewStore(t)
-		owner := SeedUser(t, st, "workspace-size-owner")
-		for _, size := range []int{0, 9, 255, 257, 300, 1025} {
-			require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-				ID: id.Generate(), OwnerUserID: userid.MustNew(owner.ID), SealedMeta: make([]byte, size), RootNodeID: id.Generate(),
-			}), "%d bytes", size)
-		}
-		for _, size := range []int{256, 512, 1024} {
-			require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-				ID: id.Generate(), OwnerUserID: userid.MustNew(owner.ID), SealedMeta: make([]byte, size), RootNodeID: id.Generate(),
-			}), "%d bytes", size)
-		}
-	})
-
-	t.Run("an update needs the current revision", func(t *testing.T) {
-		st := s.NewStore(t)
-		owner := SeedUser(t, st, "workspace-revision-owner")
-		workspaceID := SeedWorkspace(t, st, owner.ID, "Old")
-		update := func(title string, revision uint64) int64 {
-			t.Helper()
-			n, err := st.Workspaces().UpdateMeta(ctx, store.UpdateWorkspaceMetaParams{
-				ID: workspaceID, OwnerUserID: userid.MustNew(owner.ID), SealedMeta: workspaceMeta(t, st, workspaceID, title), ExpectedRevision: revision,
-			})
-			require.NoError(t, err)
-			return n
-		}
-		workspace, err := st.Workspaces().GetByID(ctx, workspaceID)
-		require.NoError(t, err)
-		require.EqualValues(t, 1, workspace.Revision)
-		assert.EqualValues(t, 1, update("New", 1))
-		for _, stale := range []uint64{0, 1, 3, math.MaxInt64, math.MaxUint64} {
-			assert.Zero(t, update("Stale", stale), "revision %d", stale)
-		}
-		workspace, err = st.Workspaces().GetByID(ctx, workspaceID)
-		require.NoError(t, err)
-		assert.EqualValues(t, 2, workspace.Revision)
-		assert.Equal(t, "New", workspaceTitle(t, workspace))
-	})
-
 	t.Run("a pin persists and needs the owner", func(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "workspace-pin-owner")
-		workspaceID := SeedWorkspace(t, st, owner.ID, "Pinned")
+		workspaceID := SeedWorkspace(t, st, owner.ID)
 		pin := func(ownerID string, pinned bool) {
 			t.Helper()
 			_, err := st.Workspaces().SetPinned(ctx, store.SetWorkspacePinnedParams{ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), Pinned: pinned})
@@ -119,7 +61,6 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 			t.Helper()
 			workspace, err := st.Workspaces().GetByID(ctx, workspaceID)
 			require.NoError(t, err)
-			assert.EqualValues(t, 1, workspace.Revision, "a pin does not change the metadata")
 			return workspace.Pinned
 		}
 		require.False(t, pinned())
@@ -135,7 +76,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 
 		createdPinned := id.Generate()
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: createdPinned, OwnerUserID: userid.MustNew(owner.ID), SealedMeta: sealtest.WorkspaceMeta(t, owner.ID, createdPinned, "x"), Pinned: true, RootNodeID: id.Generate(),
+			ID: createdPinned, OwnerUserID: userid.MustNew(owner.ID), Pinned: true, RootNodeID: id.Generate(),
 		}))
 		workspace, err := st.Workspaces().GetByID(ctx, createdPinned)
 		require.NoError(t, err)
@@ -161,7 +102,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		var want []string
 		byPosition := map[string][]string{}
 		for i := range 50 {
-			workspaceID := SeedWorkspace(t, st, owner.ID, fmt.Sprintf("Archived %d", i))
+			workspaceID := SeedWorkspace(t, st, owner.ID)
 			position := fmt.Sprintf("b%02d", i/4)
 			place(owner.ID, workspaceID, archive, position)
 			byPosition[position] = append(byPosition[position], workspaceID)
@@ -169,12 +110,12 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		for _, position := range slices.Sorted(maps.Keys(byPosition)) {
 			want = append(want, slices.Sorted(slices.Values(byPosition[position]))...)
 		}
-		inSection := SeedWorkspace(t, st, owner.ID, "In a section")
+		inSection := SeedWorkspace(t, st, owner.ID)
 		place(owner.ID, inSection, active, "a")
-		unplaced := SeedWorkspace(t, st, owner.ID, "Without a section")
-		foreign := SeedWorkspace(t, st, other.ID, "Foreign")
+		unplaced := SeedWorkspace(t, st, owner.ID)
+		foreign := SeedWorkspace(t, st, other.ID)
 		place(other.ID, foreign, otherArchive, "a")
-		deleted := SeedWorkspace(t, st, owner.ID, "Deleted")
+		deleted := SeedWorkspace(t, st, owner.ID)
 		place(owner.ID, deleted, archive, "a")
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{ID: deleted, OwnerUserID: uid})
 		require.NoError(t, err)
@@ -227,7 +168,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		prefix := id.Generate()[:id.GeneratedLength-1]
 		for _, last := range []string{"b", "c", "a"} {
 			require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-				ID: prefix + last, OwnerUserID: uid, SealedMeta: sealtest.WorkspaceMeta(t, uid.String(), prefix+last, last), RootNodeID: id.Generate(),
+				ID: prefix + last, OwnerUserID: uid, RootNodeID: id.Generate(),
 			}))
 		}
 		rows, err = st.Workspaces().ListActive(ctx, store.ListAccessibleWorkspacesParams{UserID: uid, IDPrefix: prefix})
@@ -322,7 +263,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("a blank workspace owner is unrepresentable and a zero caller reaches nothing", func(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "ws-zeroid-owner")
-		realWS := SeedWorkspace(t, st, owner.ID, "Real")
+		realWS := SeedWorkspace(t, st, owner.ID)
 
 		// The seam, closed at its source.
 		require.ErrorIs(t, st.Users().Create(ctx, store.CreateUserParams{
@@ -334,13 +275,13 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		// And therefore closed for the child row too: with no blank-id parent,
 		// the FK has nothing to point at.
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "ws-blank-owner-gate", OwnerUserID: userid.UserID{}, SealedMeta: sealtest.WorkspaceMeta(t, "user-1", "ws-blank-owner-gate", "blank-owner"), RootNodeID: "root-blank",
+			ID: "ws-blank-owner-gate", OwnerUserID: userid.UserID{}, RootNodeID: "root-blank",
 		}), "a blank-owner workspace has no parent user row to reference")
 		// Empty workspace IDs must be rejected by the schema CHECK constraint
 		// so child tables (layout_nodes, layout_tabs, etc.) cannot hold empty
 		// workspace_id values via foreign keys.
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "", OwnerUserID: userid.MustNew(owner.ID), SealedMeta: sealtest.WorkspaceMeta(t, owner.ID, "workspace-1", "blank-id"), RootNodeID: "root-blank",
+			ID: "", OwnerUserID: userid.MustNew(owner.ID), RootNodeID: "root-blank",
 		}), "a blank workspace id must be rejected by the schema")
 
 		// The gate assertions below target the REAL owner's workspace, not a
@@ -353,21 +294,14 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, list, "a zero caller id must list nothing, not every workspace")
 
-		n, err := st.Workspaces().UpdateMeta(ctx, store.UpdateWorkspaceMetaParams{
-			ID: realWS, OwnerUserID: userid.UserID{}, SealedMeta: workspaceMeta(t, st, realWS, "hijacked"), ExpectedRevision: 1,
-		})
-		require.NoError(t, err)
-		assert.Zero(t, n, "a zero caller id must not rename someone else's workspace")
-
-		n, err = st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
+		n, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 			ID: realWS, OwnerUserID: userid.UserID{},
 		})
 		require.NoError(t, err)
 		assert.Zero(t, n, "a zero caller id must not delete someone else's workspace")
 
-		after, err := st.Workspaces().GetByID(ctx, realWS)
-		require.NoError(t, err)
-		assert.Equal(t, "Real", workspaceTitle(t, after), "neither refused mutation may have landed")
+		_, err = st.Workspaces().GetByID(ctx, realWS)
+		require.NoError(t, err, "the refused deletion must not have landed")
 
 		// Control: the gate still WORKS for a real owner, so the refusals above
 		// are not the gate simply denying everything.
@@ -382,13 +316,12 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("create and get by id", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-user")
-		wsID := SeedWorkspace(t, st, user.ID, "My Workspace")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		ws, err := st.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, wsID, ws.ID)
 		assert.Equal(t, user.ID, ws.OwnerUserID)
-		assert.Equal(t, "My Workspace", workspaceTitle(t, ws))
 		assert.False(t, ws.CreatedAt.IsZero())
 		assert.Nil(t, ws.DeletedAt)
 	})
@@ -402,9 +335,9 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("list by ids", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-byid-user")
-		wsA := SeedWorkspace(t, st, user.ID, "A")
-		wsB := SeedWorkspace(t, st, user.ID, "B")
-		wsDeleted := SeedWorkspace(t, st, user.ID, "Deleted")
+		wsA := SeedWorkspace(t, st, user.ID)
+		wsB := SeedWorkspace(t, st, user.ID)
+		wsDeleted := SeedWorkspace(t, st, user.ID)
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 			ID:          wsDeleted,
 			OwnerUserID: userid.MustNew(user.ID),
@@ -430,8 +363,8 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("list accessible", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-list-user")
-		SeedWorkspace(t, st, user.ID, "WS 1")
-		SeedWorkspace(t, st, user.ID, "WS 2")
+		SeedWorkspace(t, st, user.ID)
+		SeedWorkspace(t, st, user.ID)
 
 		workspaces, err := st.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
 			UserID: userid.MustNew(user.ID),
@@ -457,7 +390,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		const N = 8
 		seeded := make([]string, 0, N)
 		for range N {
-			seeded = append(seeded, SeedWorkspace(t, st, user.ID, "WS"))
+			seeded = append(seeded, SeedWorkspace(t, st, user.ID))
 		}
 
 		first, err := st.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
@@ -504,44 +437,10 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		}
 	})
 
-	t.Run("rename", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "ws-rename-user")
-		wsID := SeedWorkspace(t, st, user.ID, "Old Title")
-
-		n, err := st.Workspaces().UpdateMeta(ctx, store.UpdateWorkspaceMetaParams{
-			ID:               wsID,
-			OwnerUserID:      userid.MustNew(user.ID),
-			SealedMeta:       workspaceMeta(t, st, wsID, "New Title"),
-			ExpectedRevision: 1,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(1), n)
-
-		ws, err := st.Workspaces().GetByID(ctx, wsID)
-		require.NoError(t, err)
-		assert.Equal(t, "New Title", workspaceTitle(t, ws))
-	})
-
-	t.Run("rename wrong owner", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "ws-rename-wrong")
-		wsID := SeedWorkspace(t, st, user.ID, "Title")
-
-		n, err := st.Workspaces().UpdateMeta(ctx, store.UpdateWorkspaceMetaParams{
-			ID:               wsID,
-			OwnerUserID:      userid.MustNew("other-user"),
-			SealedMeta:       workspaceMeta(t, st, wsID, "Hacked"),
-			ExpectedRevision: 1,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(0), n)
-	})
-
 	t.Run("soft delete", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-del-user")
-		wsID := SeedWorkspace(t, st, user.ID, "Delete Me")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		n, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 			ID:          wsID,
@@ -563,8 +462,8 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("soft delete all by user", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-delall-user")
-		ws1 := SeedWorkspace(t, st, user.ID, "WS A")
-		ws2 := SeedWorkspace(t, st, user.ID, "WS B")
+		ws1 := SeedWorkspace(t, st, user.ID)
+		ws2 := SeedWorkspace(t, st, user.ID)
 
 		err := st.Workspaces().SoftDeleteAllByUser(ctx, userid.MustNew(user.ID))
 		require.NoError(t, err)
@@ -580,7 +479,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "ws-own-owner")
 		other := SeedUser(t, st, "ws-own-other")
-		wsID := SeedWorkspace(t, st, owner.ID, "Owner Only WS")
+		wsID := SeedWorkspace(t, st, owner.ID)
 
 		// Workspace access is owner-only: another user
 		// never sees someone else's workspace.
@@ -602,8 +501,8 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("soft deleted not in accessible list", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-acclist-user")
-		SeedWorkspace(t, st, user.ID, "Alive")
-		delID := SeedWorkspace(t, st, user.ID, "Dead")
+		aliveID := SeedWorkspace(t, st, user.ID)
+		delID := SeedWorkspace(t, st, user.ID)
 
 		_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 			ID:          delID,
@@ -615,8 +514,8 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 			UserID: userid.MustNew(user.ID),
 		})
 		require.NoError(t, err)
-		assert.Len(t, workspaces, 1)
-		assert.Equal(t, "Alive", workspaceTitle(t, &workspaces[0]))
+		require.Len(t, workspaces, 1)
+		assert.Equal(t, aliveID, workspaces[0].ID)
 	})
 
 	t.Run("list accessible empty", func(t *testing.T) {
@@ -631,23 +530,10 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		assert.Empty(t, workspaces)
 	})
 
-	t.Run("rename non-existent", func(t *testing.T) {
-		st := s.NewStore(t)
-
-		n, err := st.Workspaces().UpdateMeta(ctx, store.UpdateWorkspaceMetaParams{
-			ID:               "nonexistent",
-			OwnerUserID:      userid.MustNew("nonexistent"),
-			SealedMeta:       sealtest.WorkspaceMeta(t, "nonexistent", "nonexistent", "New"),
-			ExpectedRevision: 1,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(0), n)
-	})
-
 	t.Run("soft delete already deleted", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-deldel-user")
-		wsID := SeedWorkspace(t, st, user.ID, "Double Delete")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		n, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 			ID:          wsID,
@@ -686,7 +572,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 	t.Run("get by id include deleted returns non-deleted workspace", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "ws-incl-nondel-user")
-		wsID := SeedWorkspace(t, st, user.ID, "Live WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 
 		ws, err := st.Workspaces().GetByIDIncludeDeleted(ctx, wsID)
 		require.NoError(t, err)
@@ -698,8 +584,8 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		st := s.NewStore(t)
 		userA := SeedUser(t, st, "ws-sdabu-userA")
 		userB := SeedUser(t, st, "ws-sdabu-userB")
-		SeedWorkspace(t, st, userA.ID, "A's WS")
-		bWS := SeedWorkspace(t, st, userB.ID, "B's WS")
+		SeedWorkspace(t, st, userA.ID)
+		bWS := SeedWorkspace(t, st, userB.ID)
 
 		err := st.Workspaces().SoftDeleteAllByUser(ctx, userid.MustNew(userA.ID))
 		require.NoError(t, err)
@@ -714,8 +600,8 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "iso-owner")
 		other := SeedUser(t, st, "iso-other")
-		wsOwned := SeedWorkspace(t, st, owner.ID, "Owned")
-		SeedWorkspace(t, st, other.ID, "Other")
+		wsOwned := SeedWorkspace(t, st, owner.ID)
+		SeedWorkspace(t, st, other.ID)
 
 		workspaces, err := st.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
 			UserID: userid.MustNew(owner.ID),

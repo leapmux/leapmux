@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +21,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/seal"
+	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -325,7 +322,7 @@ func workerTabsFor(workerIDs ...string) []*leapmuxv1.WorkerTabs {
 // and omit it when the hub sends none.
 func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 	created := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
-	titles := map[string]string{"ws-1": "First"}
+	titles := resolve.WorkspaceTitles{ByID: map[string]string{"ws-1": "First"}}
 	row := jsonMap(t, workspaceRowOf(&leapmuxv1.Workspace{
 		Id: "ws-1", CreatedBy: "u-1", CreatedAt: timestamppb.New(created),
 	}, titles))
@@ -345,11 +342,9 @@ func TestWorkspaceRowOf_PrintsCreatedAtAsAString(t *testing.T) {
 // workspaceRowOf prints it, and an operator's script then reads an absent
 // key, not an error.
 func TestWorkspaceRowOf_CarriesEveryFieldOfWorkspace(t *testing.T) {
-	// The key that prints each field. The Hub needs the revision only to refuse
-	// a rename that is based on an old title, so no command prints it.
+	// The key that prints each field.
 	keys := map[string]string{
-		"id": "id", "created_by": "created_by", "sealed_meta": "title", "pinned": "pinned",
-		"archive_state": "archived", "created_at": "created_at", "revision": "",
+		"id": "id", "created_by": "created_by", "pinned": "pinned", "archive_state": "archived", "created_at": "created_at",
 	}
 	fields := (&leapmuxv1.Workspace{}).ProtoReflect().Descriptor().Fields()
 	for i := range fields.Len() {
@@ -359,22 +354,22 @@ func TestWorkspaceRowOf_CarriesEveryFieldOfWorkspace(t *testing.T) {
 
 	created := time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC)
 	workspace := &leapmuxv1.Workspace{
-		Id: "ws-1", CreatedBy: "u-1", SealedMeta: []byte("sealed"), Pinned: true, CreatedAt: timestamppb.New(created), Revision: 7,
+		Id: "ws-1", CreatedBy: "u-1", Pinned: true, CreatedAt: timestamppb.New(created),
 		ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
 	}
 	want := map[string]any{
 		"id": "ws-1", "created_by": "u-1", "title": "First", "pinned": true, "archived": true, "created_at": timefmt.Format(created),
 	}
-	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, map[string]string{"ws-1": "First"})))
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, resolve.WorkspaceTitles{ByID: map[string]string{"ws-1": "First"}})))
 
-	want["title"], want["locked"] = "(locked)", true
-	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, nil)), "a title that nobody opened reads as locked")
+	want["title"], want["title_available"] = "(title unavailable)", false
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, resolve.WorkspaceTitles{})))
 
 	workspace.Pinned = false
 	workspace.ArchiveState = leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE
 	delete(want, "pinned")
 	delete(want, "archived")
-	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, nil)))
+	assert.Equal(t, want, jsonMap(t, workspaceRowOf(workspace, resolve.WorkspaceTitles{})))
 }
 
 func TestLiveTabsOfWorkspace_SortedDeterministicallyAndIncludesFloatingWindows(t *testing.T) {
@@ -437,12 +432,12 @@ func TestWorkspaceGet_ExplicitIDCallsGetWorkspaceOnce(t *testing.T) {
 		mu.Unlock()
 		if procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure {
 			return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-				Workspace: &leapmuxv1.Workspace{Id: wsID, SealedMeta: fakeSealedTitle("Alpha")},
+				Workspace: &leapmuxv1.Workspace{Id: wsID},
 			})
 		}
 		return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+procedure)
 	})
-	startSpawnIPC(t, &recordingHub{}, nil, func(r *controlipc.Router) {
+	startSpawnIPC(t, &recordingHub{titles: map[string]string{wsID: "Alpha"}}, nil, func(r *controlipc.Router) {
 		r.Hub = customHub
 	})
 
@@ -851,174 +846,17 @@ func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
 	})
 }
 
-// The Hub stores only sealed titles, so each command that shows, selects, or changes a
-// title does it on this computer.
-func TestWorkspaceCommands_SealAndOpenTheTitles(t *testing.T) {
-	hub, userID := signInToAccountHub(t)
-	created := runControl(t, "workspace", "create", " Alpha ").Data(t)
-	alpha := created["id"].(string)
-	assert.Equal(t, "Alpha", created["title"])
-	beta := runControl(t, "workspace", "create", "Beta").Data(t)["id"].(string)
-
-	stored, err := hub.Store.Workspaces().GetByID(t.Context(), alpha)
-	require.NoError(t, err)
-	assert.Equal(t, userID, stored.OwnerUserID)
-	assert.NotContains(t, string(stored.SealedMeta), "Alpha", "the Hub must not learn the title")
-
-	rows := func(args ...string) map[string]map[string]any {
-		t.Helper()
-		byID := map[string]map[string]any{}
-		for _, row := range runControl(t, append([]string{"workspace", "list"}, args...)...).Data(t)["workspaces"].([]any) {
-			byID[row.(map[string]any)["id"].(string)] = row.(map[string]any)
-		}
-		return byID
-	}
-
-	renamed := runControl(t, "workspace", "rename", "title:Alpha", "Gamma").Data(t)
-	assert.Equal(t, map[string]any{"id": alpha, "title": "Gamma"}, renamed)
-	runControl(t, "workspace", "rename", "title:Alpha", "Delta").requireFailure(t, cli.CodeNotFound)
-	runControl(t, "workspace", "rename", "id:"+alpha, "Gamma 2").ok(t)
-	runControl(t, "workspace", "rename", "title:Gamma 2", "Gamma").ok(t)
-
-	assert.Equal(t, map[string]any{"id": beta, "pinned": true}, runControl(t, "workspace", "pin", "title:Beta").Data(t))
-	assert.Equal(t, true, rows()[beta]["pinned"])
-	runControl(t, "workspace", "unpin", "Beta").ok(t)
-	assert.NotContains(t, rows()[beta], "pinned")
-
-	runControl(t, "workspace", "archive", "title:Gamma").ok(t)
-	assert.NotContains(t, rows(), alpha)
-	all := rows("--archived")
-	require.Len(t, all, 2)
-	assert.Equal(t, "Gamma", all[alpha]["title"])
-	assert.Equal(t, true, all[alpha]["archived"])
-	assert.NotContains(t, all[beta], "archived")
-
-	assert.Equal(t, alpha, runControl(t, "workspace", "unarchive", "title:Gamma").Data(t)["id"], "a title also selects an archived workspace")
-	assert.Equal(t, "Gamma", rows()[alpha]["title"])
-
-	for _, invalid := range []string{" ", "\u0000", strings.Repeat("x", 2000)} {
-		runControl(t, "workspace", "rename", "id:"+alpha, invalid).requireFailure(t, cli.CodeUsage)
-		runControl(t, "workspace", "create", invalid).requireFailure(t, cli.CodeUsage)
-	}
-	assert.Len(t, rows("--archived"), 2)
-}
-
-func TestWorkspaceCommands_WithoutTheKeyTitlesAreLocked(t *testing.T) {
-	hub, _ := signInToAccountHub(t)
-	id := runControl(t, "workspace", "create", "Alpha").Data(t)["id"].(string)
-	recoveryKey := runControl(t, "workspace", "recovery-key", "export").Data(t)["recovery_key"].(string)
-	file := filepath.Join(t.TempDir(), "recovery-key.txt")
-	assert.Equal(t, map[string]any{"output": file}, runControl(t, "workspace", "recovery-key", "export", "--output", file).Data(t))
-	content, err := os.ReadFile(file)
-	require.NoError(t, err)
-	assert.Equal(t, recoveryKey+"\n", string(content))
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(file)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	}
-	assert.Equal(t, recoveryKey+"\n", runControlText(t, "workspace", "recovery-key", "export").Stdout, "the text form is the key alone")
-
-	require.NoError(t, control.DeleteAccountKeys(hub.URL))
-	row := runControl(t, "workspace", "list").Data(t)["workspaces"].([]any)[0].(map[string]any)
-	assert.Equal(t, "(locked)", row["title"])
-	assert.Equal(t, true, row["locked"])
-	assert.Equal(t, "(locked)", runControl(t, "workspace", "get", "id:"+id).Data(t)["title"])
-
-	locked := runControl(t, "workspace", "archive", "title:Alpha").requireFailure(t, cli.CodeNotFound)
-	assert.Contains(t, strings.Join(locked.Hints, "\n"), "cannot open the title of 1 of your workspaces")
-	for _, args := range [][]string{{"rename", "id:" + id, "Beta"}, {"create", "Beta"}, {"recovery-key", "export"}} {
-		failure := runControl(t, append([]string{"workspace"}, args...)...).requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, strings.Join(failure.Hints, "\n"), "recovery-key import", args)
-	}
-
-	runControlIn(t, "no key", "workspace", "recovery-key", "import", "-", "--json").requireFailure(t, cli.CodeUsage)
-	runControl(t, "workspace", "recovery-key", "import", filepath.Join(t.TempDir(), "absent")).requireFailure(t, cli.CodeUsage)
-	imported := runControlIn(t, recoveryKey+"\n", "workspace", "recovery-key", "import", "-", "--json").Data(t)
-	assert.Equal(t, map[string]any{"imported": true, "older": false}, imported)
-	assert.Equal(t, "Alpha", runControl(t, "workspace", "get", "id:"+id).Data(t)["title"])
-
-	require.NoError(t, control.DeleteAccountKeys(hub.URL))
-	runControl(t, "workspace", "recovery-key", "import", file).ok(t)
-	assert.Equal(t, "Alpha", runControl(t, "workspace", "get", "id:"+id).Data(t)["title"])
-}
-
-func TestWorkspaceRecoveryKeyImport_SaysThatAnOlderKeyHelpsOnlyInPart(t *testing.T) {
-	hub, userID := signInToAccountHub(t)
-	old := runControl(t, "workspace", "create", "Old").Data(t)["id"].(string)
-	recoveryKey := runControl(t, "workspace", "recovery-key", "export").Data(t)["recovery_key"].(string)
-
-	// Another device replaces the key, and it renames nothing.
-	first, err := seal.ParseRecoveryKey(recoveryKey)
-	require.NoError(t, err)
-	second, err := seal.NewMetadataKey(2)
-	require.NoError(t, err)
-	client, err := control.NewClientOrAnonymous(hub.URL)
-	require.NoError(t, err)
-	_, err = client.AccountKeyService().AdvanceAccountKeyEpoch(t.Context(), &leapmuxv1.AdvanceAccountKeyEpochRequest{
-		ExpectedEpoch: 1, ExpectedKeyFingerprint: seal.KeyFingerprint(first.GetKeys()[0]), KeyFingerprint: seal.KeyFingerprint(second), StartOver: true,
-	})
-	require.NoError(t, err)
-	envelope, err := seal.SealWorkspaceMeta(second, userID, fullTestID("new"), &leapmuxv1.WorkspacePrivateMeta{Title: "New"})
-	require.NoError(t, err)
-	_, err = client.WorkspaceService().CreateWorkspace(t.Context(), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: fullTestID("new"), SealedMeta: envelope})
-	require.NoError(t, err)
-
-	out := runControlIn(t, recoveryKey, "workspace", "recovery-key", "import", "-")
-	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-	const notice = "This Recovery Key is older than your current key. Titles that a newer key sealed stay locked."
-	assert.Contains(t, out.Stdout, notice)
-	titles := map[string]any{}
-	for _, row := range runControl(t, "workspace", "list").Data(t)["workspaces"].([]any) {
-		titles[row.(map[string]any)["id"].(string)] = row.(map[string]any)["title"]
-	}
-	assert.Equal(t, map[string]any{old: "Old", fullTestID("new"): "(locked)"}, titles)
-	runControl(t, "workspace", "rename", "id:"+old, "Renamed").requireFailure(t, cli.CodeConflict)
-}
-
-func TestWorkspaceRecoveryKeyStartOver(t *testing.T) {
-	hub, _ := signInToAccountHub(t)
-	runControl(t, "workspace", "recovery-key", "start-over", "--yes").requireFailure(t, cli.CodeNotFound)
-	old := runControl(t, "workspace", "create", "Old").Data(t)["id"].(string)
-
-	f := runControl(t, "workspace", "recovery-key", "start-over").requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, "starting over requires --yes. After it, you cannot read the titles of your existing workspaces, unless a Worker that still has the old key connects again. The workspaces and their tabs stay", f.Message)
-	assert.Equal(t, []string{"leapmux workspace recovery-key import"}, f.Hints)
-	f = runControl(t, "workspace", "recovery-key", "start-over", "--yes").requireFailure(t, cli.CodeConflict)
-	assert.Contains(t, f.Message, "this computer has the current key")
-
-	require.NoError(t, control.DeleteAccountKeys(hub.URL))
-	runControl(t, "workspace", "create", "New").requireFailure(t, cli.CodeConflict)
-	assert.Equal(t, map[string]any{"started_over": true}, runControl(t, "workspace", "recovery-key", "start-over", "--yes").Data(t))
-	runControl(t, "workspace", "create", "New").ok(t)
-	assert.Equal(t, "(locked)", runControl(t, "workspace", "get", "id:"+old).Data(t)["title"])
-	runControl(t, "workspace", "rename", "id:"+old, "Old again").ok(t)
-	assert.Equal(t, "Old again", runControl(t, "workspace", "get", "id:"+old).Data(t)["title"], "a rename seals the title with the new key")
-}
-
-// An agent runs in a tab. An explicit --hub would use the sign-in of the user, so the command
-// refuses it there also.
-func TestWorkspaceRecoveryKeyStartOver_RefusesATab(t *testing.T) {
-	hub, _ := signInToAccountHub(t)
-	t.Setenv("LEAPMUX_CONTROL_SOCK", "unix:/nonexistent")
-	f := runControl(t, "workspace", "recovery-key", "start-over", "--yes", "--hub", hub.URL).requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, "this command does not run inside a LeapMux tab", f.Message)
-	assert.Zero(t, hub.Calls(leapmuxv1connect.AccountKeyServiceGetAccountKeyHeadProcedure))
-}
-
-// A process in a tab has no key, and the Hub refuses its change of a workspace also. The
-// command says so before it calls the Hub.
-func TestWorkspaceCommands_AProcessInATabCannotUseTheKey(t *testing.T) {
+// The Hub and each Worker refuse a change of a workspace from a process in a tab. The command
+// says so before it calls one of them.
+func TestWorkspaceCommands_AProcessInATabCreatesAndRenamesNoWorkspace(t *testing.T) {
 	for _, args := range [][]string{
 		{"workspace", "create", "Alpha"},
 		{"workspace", "rename", "id:ws-1", "Alpha"},
-		{"workspace", "recovery-key", "export"},
-		{"workspace", "recovery-key", "import", "-"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			hub := &recordingHub{}
 			startSpawnIPC(t, hub, nil)
-			failure := runControlIn(t, "LMXR1-x", append(args, "--json")...).requireFailure(t, cli.CodePermissionDenied)
+			failure := runControl(t, args...).requireFailure(t, cli.CodePermissionDenied)
 			assert.Contains(t, failure.Message, "a process in a LeapMux tab cannot")
 			assert.Contains(t, strings.Join(failure.Hints, "\n"), "--hub")
 			for _, procedure := range hub.called() {
@@ -1196,30 +1034,4 @@ func TestWorkspaceScratch_ListAndDelete(t *testing.T) {
 	runControl(t, "workspace", "scratch", "delete", "nothing").requireFailure(t, cli.CodeNotFound)
 	runControl(t, "workspace", "scratch", "delete", "a").requireFailure(t, cli.CodeUsage)
 	assert.Len(t, worker.calls, 1)
-}
-
-// The text form and the quiet form of the Recovery Key are for a person and for a script.
-func TestWorkspaceRecoveryKey_TextAndQuietOutput(t *testing.T) {
-	hub, _ := signInToAccountHub(t)
-	runControl(t, "workspace", "create", "Alpha").ok(t)
-	recoveryKey := runControl(t, "workspace", "recovery-key", "export").Data(t)["recovery_key"].(string)
-	dir := t.TempDir()
-	file := filepath.Join(dir, "recovery-key.txt")
-	stdout := func(args ...string) string {
-		out := runControlText(t, append([]string{"workspace", "recovery-key"}, args...)...)
-		require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
-		return out.Stdout
-	}
-	assert.Equal(t, recoveryKey+"\n", stdout("export", "-q"))
-	assert.Equal(t, "Wrote the Recovery Key to "+file+"\n", stdout("export", "--output", file))
-	assert.Equal(t, file+"\n", stdout("export", "--output", file, "-q"))
-	assert.Equal(t, "Imported the Recovery Key.\n", stdout("import", file))
-
-	f := runControl(t, "workspace", "recovery-key", "export", "--output", " ").requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, "--output is empty", f.Message)
-	f = runControl(t, "workspace", "recovery-key", "export", "--output", filepath.Join(dir, "absent", "key.txt")).requireFailure(t, cli.CodeInternal)
-	assert.NotContains(t, f.Message, recoveryKey, "a failure must not show the key")
-
-	require.NoError(t, control.DeleteAccountKeys(hub.URL))
-	assert.Equal(t, "Created a new key. Save the new Recovery Key with \"leapmux workspace recovery-key export\".\n", stdout("start-over", "--yes"))
 }

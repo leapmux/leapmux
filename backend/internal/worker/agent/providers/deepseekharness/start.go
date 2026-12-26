@@ -132,8 +132,13 @@ func connectDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.
 		cancel()
 		return nil, nil, nil, nil, errors.Join(err, directory.Close())
 	}
+	sessionOverlay, err := prepareSessionPlugins(directory.Path(), opts.MemoryStartText)
+	if err != nil {
+		cancel()
+		return nil, nil, nil, nil, errors.Join(err, directory.Close())
+	}
 	pinnedEnv := []string{"TMPDIR=" + imageReceipts.Temporary, "TMP=" + imageReceipts.Temporary, "TEMP=" + imageReceipts.Temporary}
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", policyOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", policyOverlay, "--patch", sessionOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
 	if err != nil {
 		cancel()
 		return nil, nil, nil, nil, errors.Join(err, directory.Close())

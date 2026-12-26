@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
-	"github.com/leapmux/leapmux/internal/seal"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -35,6 +34,7 @@ type WorkspaceService struct {
 }
 
 type workspaceReconcileNudger interface {
+	accountStoreNudger
 	NudgeReconcile(workerID string)
 }
 
@@ -73,11 +73,9 @@ func workspaceToProto(w *store.Workspace, archived bool) *leapmuxv1.Workspace {
 	return &leapmuxv1.Workspace{
 		Id:           w.ID,
 		CreatedBy:    w.OwnerUserID,
-		SealedMeta:   w.SealedMeta,
 		Pinned:       w.Pinned,
 		ArchiveState: state,
 		CreatedAt:    timestamppb.New(w.CreatedAt),
-		Revision:     w.Revision,
 	}
 }
 
@@ -225,8 +223,8 @@ func createWorkspaceInSection(ctx context.Context, tx store.Store, p store.Creat
 }
 
 // CreateWorkspace creates the workspace that the client identified. The client
-// generates the ID, because the seal of the title binds it. A repeated call with the ID
-// returns the workspace of the first call and changes nothing.
+// generates the ID, so it can repeat the call after a lost answer. A repeated call with
+// the ID returns the workspace of the first call and changes nothing.
 func (s *WorkspaceService) CreateWorkspace(
 	ctx context.Context,
 	req *leapmuxv1.CreateWorkspaceRequest,
@@ -238,9 +236,6 @@ func (s *WorkspaceService) CreateWorkspace(
 	workspaceID := req.GetWorkspaceId()
 	if !id.IsGenerated(workspaceID) {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid workspace ID")
-	}
-	if err := seal.ValidateWorkspaceMetaHeader(req.GetSealedMeta()); err != nil {
-		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
 	clientID := req.GetClientId()
 	clientSeq := req.GetClientSeq()
@@ -263,7 +258,6 @@ func (s *WorkspaceService) CreateWorkspace(
 	params := store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: user.ID,
-		SealedMeta:  req.GetSealedMeta(),
 		Pinned:      req.GetPinned(),
 		RootNodeID:  id.Generate(),
 	}
@@ -308,7 +302,7 @@ func (s *WorkspaceService) CreateWorkspace(
 		Rev:     rev,
 		Domains: syncbus.DomainWorkspaces | syncbus.DomainLayout | syncbus.DomainLayoutJournal | syncbus.DomainSections,
 	})
-	return &leapmuxv1.CreateWorkspaceResponse{Workspace: created}, nil
+	return &leapmuxv1.CreateWorkspaceResponse{Workspace: created, Created: true}, nil
 }
 
 // ListWorkspaces returns the active workspaces, newest first.
@@ -393,122 +387,7 @@ func lockOwnedWorkspace(ctx context.Context, tx store.Store, workspaceID string,
 
 const denyWorkspaceStateChange = "only workspace owner can modify workspace state"
 
-// workspaceChange is one change of an active workspace that its owner makes.
-type workspaceChange struct {
-	workspaceID string
-	clientID    string
-	clientSeq   uint64
-	// verb completes "cannot <verb> an archived workspace".
-	verb string
-	// facts are the layout journal entries of the change.
-	facts   []*leapmuxv1.LayoutEventFact
-	domains syncbus.DomainMask
-	apply   func(ctx context.Context, tx store.Store) error
-}
-
-// changeActiveWorkspace applies one change under the lock of the user and of the
-// workspace, and returns the workspace after it. An archived workspace refuses each
-// change.
-func (s *WorkspaceService) changeActiveWorkspace(ctx context.Context, user *auth.UserInfo, c workspaceChange) (*leapmuxv1.Workspace, error) {
-	if err := validateSyncClientMeta(c.clientID, c.clientSeq); err != nil {
-		return nil, err
-	}
-	if user.ID.String() == "" {
-		if _, err := loadOwnedWorkspaceOr403(ctx, s.store, c.workspaceID, user.ID, denyWorkspaceStateChange); err != nil {
-			return nil, err
-		}
-	}
-	factPayloads, err := layout.MarshalLayoutFacts(c.facts)
-	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
-	}
-
-	var rev uint64
-	var changed *leapmuxv1.Workspace
-	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
-		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
-		if err != nil {
-			return wrappedConnectError(connect.CodeInternal, err)
-		}
-		if _, err := lockOwnedWorkspace(ctx, tx, c.workspaceID, user.ID, denyWorkspaceStateChange); err != nil {
-			return err
-		}
-		if err := refuseArchivedWorkspace(ctx, tx, c.workspaceID, user.ID, c.verb); err != nil {
-			return err
-		}
-		if err := c.apply(ctx, tx); err != nil {
-			return err
-		}
-		if len(factPayloads) > 0 {
-			if err := layout.AppendLayoutEvents(ctx, tx.LayoutEvents(), user.ID, s.nowMillis(), factPayloads, ""); err != nil {
-				return wrappedConnectError(connect.CodeInternal, err)
-			}
-		}
-		if err := upsertSyncClientAck(ctx, tx, user.ID, c.clientID, c.clientSeq); err != nil {
-			return wrappedConnectError(connect.CodeInternal, err)
-		}
-		row, err := tx.Workspaces().GetByID(ctx, c.workspaceID)
-		if err != nil {
-			return wrappedConnectError(connect.CodeInternal, err)
-		}
-		changed = workspaceToProto(row, false)
-		rev = nextRev
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	publishSync(s.broadcaster, user.ID, syncbus.Notification{Rev: rev, Domains: c.domains})
-	return changed, nil
-}
-
-// UpdateWorkspaceMeta replaces the sealed metadata of a workspace. Two clients can seal
-// at the same time, and the Hub cannot merge two envelopes, so the client states the
-// revision that it saw.
-func (s *WorkspaceService) UpdateWorkspaceMeta(
-	ctx context.Context,
-	req *leapmuxv1.UpdateWorkspaceMetaRequest,
-) (*leapmuxv1.UpdateWorkspaceMetaResponse, error) {
-	user, err := workspaceLifecycleCaller(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := seal.ValidateWorkspaceMetaHeader(req.GetSealedMeta()); err != nil {
-		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
-	}
-	workspace, err := s.changeActiveWorkspace(ctx, user, workspaceChange{
-		workspaceID: req.GetWorkspaceId(),
-		clientID:    req.GetClientId(),
-		clientSeq:   req.GetClientSeq(),
-		verb:        "rename",
-		facts: []*leapmuxv1.LayoutEventFact{
-			layout.WorkspaceLayoutFact(req.GetWorkspaceId(), leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME),
-		},
-		domains: syncbus.DomainWorkspaces | syncbus.DomainLayoutJournal,
-		apply: func(ctx context.Context, tx store.Store) error {
-			rows, err := tx.Workspaces().UpdateMeta(ctx, store.UpdateWorkspaceMetaParams{
-				ID:               req.GetWorkspaceId(),
-				OwnerUserID:      user.ID,
-				SealedMeta:       req.GetSealedMeta(),
-				ExpectedRevision: req.GetExpectedRevision(),
-			})
-			if err != nil {
-				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("update workspace metadata: %w", err))
-			}
-			// The caller holds the lock of the live workspace, so only the revision can
-			// differ.
-			if rows == 0 {
-				return connect.Errorf(connect.CodeAborted, "the workspace was renamed elsewhere; reload it and try again")
-			}
-			return nil
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &leapmuxv1.UpdateWorkspaceMetaResponse{Workspace: workspace}, nil
-}
-
+// SetWorkspacePinned pins or unpins an active workspace.
 func (s *WorkspaceService) SetWorkspacePinned(
 	ctx context.Context,
 	req *leapmuxv1.SetWorkspacePinnedRequest,
@@ -517,28 +396,47 @@ func (s *WorkspaceService) SetWorkspacePinned(
 	if err != nil {
 		return nil, err
 	}
+	workspaceID := req.GetWorkspaceId()
+	if err := validateSyncClientMeta(req.GetClientId(), req.GetClientSeq()); err != nil {
+		return nil, err
+	}
+	if user.ID.String() == "" {
+		if _, err := loadOwnedWorkspaceOr403(ctx, s.store, workspaceID, user.ID, denyWorkspaceStateChange); err != nil {
+			return nil, err
+		}
+	}
 	verb := "unpin"
 	if req.GetPinned() {
 		verb = "pin"
 	}
-	if _, err := s.changeActiveWorkspace(ctx, user, workspaceChange{
-		workspaceID: req.GetWorkspaceId(),
-		clientID:    req.GetClientId(),
-		clientSeq:   req.GetClientSeq(),
-		verb:        verb,
-		domains:     syncbus.DomainWorkspaces,
-		apply: func(ctx context.Context, tx store.Store) error {
-			// The number of rows says nothing new: changeActiveWorkspace found the workspace.
-			if _, err := tx.Workspaces().SetPinned(ctx, store.SetWorkspacePinnedParams{
-				ID: req.GetWorkspaceId(), OwnerUserID: user.ID, Pinned: req.GetPinned(),
-			}); err != nil {
-				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("%s workspace: %w", verb, err))
-			}
-			return nil
-		},
-	}); err != nil {
+	var rev uint64
+	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
+		if err != nil {
+			return wrappedConnectError(connect.CodeInternal, err)
+		}
+		if _, err := lockOwnedWorkspace(ctx, tx, workspaceID, user.ID, denyWorkspaceStateChange); err != nil {
+			return err
+		}
+		if err := refuseArchivedWorkspace(ctx, tx, workspaceID, user.ID, verb); err != nil {
+			return err
+		}
+		// The number of rows says nothing new, because the lock found the workspace.
+		if _, err := tx.Workspaces().SetPinned(ctx, store.SetWorkspacePinnedParams{
+			ID: workspaceID, OwnerUserID: user.ID, Pinned: req.GetPinned(),
+		}); err != nil {
+			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("%s workspace: %w", verb, err))
+		}
+		if err := upsertSyncClientAck(ctx, tx, user.ID, req.GetClientId(), req.GetClientSeq()); err != nil {
+			return wrappedConnectError(connect.CodeInternal, err)
+		}
+		rev = nextRev
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
+	publishSync(s.broadcaster, user.ID, syncbus.Notification{Rev: rev, Domains: syncbus.DomainWorkspaces})
 	return &leapmuxv1.SetWorkspacePinnedResponse{}, nil
 }
 
@@ -837,6 +735,8 @@ func (s *WorkspaceService) DeleteWorkspace(
 				s.reconcileNudger.NudgeReconcile(wt.GetWorkerId())
 			}
 		}
+		// Each machine can delete the title and the entries of the workspace now.
+		nudgeAccountStores(ctx, s.store, s.reconcileNudger, user.ID)
 	}
 	return &leapmuxv1.DeleteWorkspaceResponse{
 		WorkerTabs: workerTabs,

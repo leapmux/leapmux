@@ -410,7 +410,7 @@ func TestACPEffortClearContextStatesNoEffortThatNobodyChose(t *testing.T) {
 	ag.refreshFromSession = ag.applySessionRefresh
 	seedThinkingEffort(ag, "high")
 
-	_, err := ag.ClearContext()
+	_, err := ag.ClearContext("")
 	require.NoError(t, err)
 
 	for _, r := range requests() {

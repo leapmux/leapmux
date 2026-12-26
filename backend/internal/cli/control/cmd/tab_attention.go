@@ -23,7 +23,8 @@ func newTabSnoozeLeaf() *cobra.Command {
 		Mutates: true,
 		Long: `Hide a tab from the list of tabs that need attention, in the app and in
 "leapmux tab list --attention". The tab returns after the time, or earlier when
-something new happens in it. The agent or the terminal does not notice the snooze.`,
+something new happens in it. The agent or the terminal does not notice the snooze.
+An agent cannot snooze its own tab, or the tab of an agent that opened it.`,
 		Examples: []cli.Example{
 			{Command: "leapmux tab snooze 87a19d5f"},
 			{Command: "leapmux tab snooze 87a19d5f --duration 2h"},
@@ -44,7 +45,8 @@ func newTabDismissLeaf() *cobra.Command {
 		Mutates: true,
 		Long: `Remove tabs from the list of tabs that need attention, as the dismiss button of the
 app does. A tab returns to the list when something new happens in it. A tab that
-waits for an answer cannot be dismissed.`,
+waits for an answer cannot be dismissed. An agent cannot dismiss its own tab, or the
+tab of an agent that opened it.`,
 		Examples: []cli.Example{
 			{Command: "leapmux tab dismiss 87a19d5f 4cbb3f34"},
 		},

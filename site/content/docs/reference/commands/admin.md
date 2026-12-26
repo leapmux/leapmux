@@ -154,7 +154,7 @@ leapmux admin user get id:Ab3dE9
 
 Create a user.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux admin user create <username> [flags]
@@ -395,7 +395,7 @@ leapmux admin worker get 5f2c9a1d
 
 #### `leapmux admin worker deregister`
 
-Deregister a Worker of any user.
+Remove a Worker from the account of its user. The command refuses the only machine that holds the workspace titles and the shared memory of this user.
 
 _Mutates state._
 
@@ -406,6 +406,10 @@ leapmux admin worker deregister <worker> [flags]
 | Argument | Description |
 |---|---|
 | `<worker>` | A Worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
+
+| Flag | Description |
+|---|---|
+| `--remove-only-copy` | remove the Worker although no other machine holds the workspace titles and the shared memory; both are then lost |
 
 ```sh
 leapmux admin worker deregister 5f2c9a1d
@@ -505,7 +509,7 @@ leapmux admin app register <name> [flags]
 |---|---|
 | `--uri string` | the app's home page |
 | `--redirect-uri string` | comma-separated addresses the authorization may return to (required for the authorization_code grant) |
-| `--scope string` | space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, artifact:read, artifact:write, browser:read, browser:write, file:read, file:write, git:read, git:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:exec, worker:read, worker:setup, workspace:read, workspace:write (required) |
+| `--scope string` | space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, artifact:read, artifact:write, browser:read, browser:write, file:read, file:write, git:read, git:write, memory:read, memory:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:exec, worker:read, worker:setup, workspace:read, workspace:write (required) |
 | `--grant-type string` | comma-separated OAuth grant types; empty takes the RFC 7591 default of authorization_code and refresh_token |
 | `--type string` | public (a binary a user holds; PKCE protects it) or confidential (a server that can keep a secret) (one of: public, confidential; default: public) |
 | `--visibility string` | hub-wide (every account may authorize it; administrators only) or private (yours alone) (one of: hub-wide, private; default: hub-wide) |
@@ -530,7 +534,7 @@ leapmux admin app update <app> [flags]
 | `--name string` | new app name |
 | `--uri string` | new home page |
 | `--redirect-uri string` | replace the redirect list (comma-separated) |
-| `--scope string` | replace the permission ceiling; space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, artifact:read, artifact:write, browser:read, browser:write, file:read, file:write, git:read, git:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:exec, worker:read, worker:setup, workspace:read, workspace:write |
+| `--scope string` | replace the permission ceiling; space-separated permissions this app may ask for, from: account:read, account:write, admin:apps, admin:read, admin:settings, admin:users, admin:workers, agent:read, agent:write, artifact:read, artifact:write, browser:read, browser:write, file:read, file:write, git:read, git:write, memory:read, memory:write, terminal:read, terminal:write, tunnel:open, worker:admin, worker:exec, worker:read, worker:setup, workspace:read, workspace:write |
 | `--grant-type string` | replace the grant-type list (comma-separated) |
 
 _Common: `<app>` (see [common arguments and flags](#common-arguments-and-flags))._

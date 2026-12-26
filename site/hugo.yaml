@@ -472,3 +472,8 @@ params:
     registration-key-ttl:
       words: five minutes
       digits: 5 minutes
+    # How long the machines keep deleted entries and earlier versions, and how long the Hub keeps a sealed change.
+    # `recoverDays` of contracts/memory.json is the source, and scripts/scope-docs.test.mjs compares both.
+    account-store-retention:
+      words: 30 days
+      digits: 30 days

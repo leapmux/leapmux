@@ -3,7 +3,7 @@ title: "撤销访问权限"
 description: "装有 LeapMux 的设备被盗后应采取的措施，以及如何撤销应用、浏览器、Worker、用户的访问权限，或使 Hub 的所有凭据失效。"
 type: docs
 weight: 3
-source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
+source_blob: cb1be3be7e0c03a817c68245a6cfd17a365d8e6b
 ---
 
 本页介绍设备被盗后应采取的措施，以及如何撤销对您的账户或 Hub 的其他任何访问权限。
@@ -13,7 +13,7 @@ source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
 请在另一台设备上按以下顺序操作。如果被盗设备仅以 Solo 模式使用 LeapMux，则其 Hub 也在该设备上，此时只有第 5 步有用。
 
 1. **移除该设备的通行密钥。**\ 打开 **Preferences → Account**。在 **Passkeys** 下，点击该通行密钥旁边的 **Remove**。请先执行此步骤，因为更改密码后，通行密钥仍然有效。如果这是您唯一的通行密钥，且您没有密码，LeapMux 会在此处要求您设置新密码。
-2. **取消注册该设备上的 Worker**（如果该设备运行了 Worker）。在侧边栏的 **Workers** 分区中，打开该机器的菜单，然后选择 **Deregister…**。如果不执行此步骤，持有该设备文件的人仍然可以获取能以您的身份执行操作的凭据。如果您有其他 Worker，应用会在此步骤之后创建[新的标题密钥](/docs/self-hosting/managing-workers/#remove-a-worker)，因此该设备无法读取您此后设置的工作空间标题。如果没有其他 Worker，则会继续使用旧的标题密钥，直到您添加 Worker。应用创建新密钥后，按照[保存恢复密钥](/docs/preferences/account/#save-your-recovery-key)中的说明，重新下载恢复密钥。
+2. **取消注册该设备上的 Worker**（如果该设备运行了 Worker）。在侧边栏的 **Workers** 分区中，打开该机器的菜单，然后选择 **Deregister…**。如果不执行此步骤，持有该设备文件的人仍然可以获取能以您的身份执行操作的凭据。执行此步骤后，该设备不会再收到工作空间标题和[共享记忆](/docs/workspace/shared-memory/)的后续更改，但会保留已有的副本。如果它是您唯一的机器，[标题和共享记忆都会丢失](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)，因此应用会再次向您确认。
 3. **更改密码。**\ 在 **Password** 下输入新密码，然后点击 **Change Password**。此操作会使所有其他会话、所有应用凭据和所有服务令牌失效，包括窃贼在此期间创建的会话、凭据和令牌。
 4. **检查您的账户。**\ 确认电子邮件地址、通行密钥和已关联的账户都属于您，**Sessions** 中只显示带有 **This session** 标记的会话，并且 **Workers** 下的每台机器您都认识。
 5. **撤销不受 LeapMux 控制的访问权限。**\ 该设备上还保存着编程智能体的登录信息、SSH 密钥和 Git 令牌。请在相应的提供方处逐一撤销，并从您的其他机器上移除该设备的 SSH 密钥。
@@ -28,9 +28,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password` 会要求输入新密码，删除该用户的所有通行密钥，并使该用户的所有会话、应用凭据、服务令牌和委派令牌失效。`admin worker deregister` 无法更换该用户的[标题密钥](/docs/self-hosting/managing-workers/#remove-a-worker)。如果该用户有其他 Worker，应用会在该用户下次打开应用时更换该密钥。
+`reset-password` 会要求输入新密码，删除该用户的所有通行密钥，并使该用户的所有会话、应用凭据、服务令牌和委派令牌失效。如果该设备是该用户唯一的机器，请为 `admin worker deregister` 添加 `--remove-only-copy`。命令执行后，该用户在 LeapMux 中不再有工作空间标题和共享记忆。
 
-被盗 Worker 的磁盘上保存着未加密的对话和终端输出。请在每个 Worker 上使用操作系统的磁盘加密功能。
+被盗 Worker 的磁盘上保存着对话、终端输出、您所有工作空间的标题，以及共享记忆，这些内容均未加密。请在每个 Worker 上使用操作系统的磁盘加密功能。
 
 ## 撤销某一类访问权限 {#end-one-kind-of-access}
 

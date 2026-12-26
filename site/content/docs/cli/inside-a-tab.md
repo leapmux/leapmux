@@ -34,6 +34,7 @@ The credential of the tabs allows less than your own sign-in:
 - **Another Hub:** `leapmux browser`, `leapmux artifact publish`, and `leapmux artifact revise` refuse `--hub`, because they act for this tab. Other commands with `--hub` use your own sign-in.
 - **SSH machines:** Only `leapmux ssh list` and `leapmux ssh get` work. A command with `--ssh` can use the machines that are connected already.
 - **Its own permissions:** An agent cannot answer its own questions and approval prompts. It can change its own model and effort, but not its permissions. It cannot send itself a slash command, except `/clear` and `/compact`. A terminal or an agent that it opened cannot do any of this for it either. An agent can do all of this for another agent that did not open it.
+- **The rules of the shared memory:** An agent can read the [shared memory](/docs/workspace/shared-memory/) and change its entries. It cannot approve a change, write instructions, change roles or settings, or import notes.
 - **Itself:** A tab closes or restarts itself only with `--allow-self`.
 
 [Trust Model](/docs/security/trust-model/) explains what this credential can reach.

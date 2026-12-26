@@ -64,7 +64,7 @@ function sent(onDecide: ReturnType<typeof vi.fn<ControlDecisionSender>>): Array<
 
 /** The actions of one dialog, with a sender that records each decision. */
 function renderActions(dialog: DialogPrompt, answerState = createControlAnswerState()) {
-  const onDecide = vi.fn<ControlDecisionSender>(async () => {})
+  const onDecide = vi.fn<ControlDecisionSender>(async () => 'answered')
   const view = render(() => (
     <DialogRequestActions
       request={request}
@@ -293,7 +293,7 @@ describe('ControlRequestActions', () => {
   // The Worker answers a dialog for every provider, so the banner draws the dialog's
   // own field and buttons whatever the provider is.
   it('draws the dialog\'s own field and sends its decision for any provider', async () => {
-    const onDecide = vi.fn<ControlDecisionSender>(async () => {})
+    const onDecide = vi.fn<ControlDecisionSender>(async () => 'answered')
     const { getByTestId } = render(() => (
       <ControlRequestActions
         request={request}

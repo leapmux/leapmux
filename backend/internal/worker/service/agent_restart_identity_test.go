@@ -543,14 +543,15 @@ type uncertainResumeInput struct {
 	sent  chan string
 }
 
-func (p *uncertainResumeInput) SendInput(text string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (p *uncertainResumeInput) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	text := input.Text
 	p.sent <- text
 	<-p.proof.Done()
 	return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
 }
 
-func (p *uncertainResumeInput) SendInputForSession(_ string, text string, a []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return p.SendInput(text, a)
+func (p *uncertainResumeInput) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return p.SendInput(agent.Input{Text: input.Text, Attachments: input.Attachments})
 }
 
 func TestRestartAgentContinuityDoesNotReplayUncertainFirstInput(t *testing.T) {

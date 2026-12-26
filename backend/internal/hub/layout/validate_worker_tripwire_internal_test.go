@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -54,7 +53,6 @@ func TestLayoutCommandWorkerIDTripwire(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: owner,
-		SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), wsID, "Tripwire WS"),
 		RootNodeID:  wsRoot,
 	}))
 	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{

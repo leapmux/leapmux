@@ -91,6 +91,8 @@ func integerEnumColumns() []integerEnumColumn {
 		// and NULL needs neither, so the update writes all three from ?1.
 		{"agent_input_queue_items.sender_provider", fmt.Sprintf("UPDATE agent_input_queue_items SET sender_provider = ?1, sender_tab_id = CASE WHEN ?1 IS NULL THEN '' ELSE 'enum-sender' END, kind = CASE WHEN ?1 IS NULL THEN 1 ELSE %d END", agentMessageOrdinal), "SELECT typeof(sender_provider), sender_provider FROM agent_input_queue_items", 1, slices.Max(providers), providers, true},
 		{"agent_input_queue_items.state", "UPDATE agent_input_queue_items SET state = ?", "SELECT typeof(state), state FROM agent_input_queue_items", 1, 5, nil, false},
+		// The tie CHECK demands a change exactly for HOLDS, so the update writes both from ?1.
+		{"agent_memory_objects.block_state", "UPDATE agent_memory_objects SET block_state = ?1, block_change_id = CASE WHEN ?1 = 1 THEN 'change' ELSE NULL END", "SELECT typeof(block_state), block_state FROM agent_memory_objects", 1, 3, nil, true},
 		{"control_deliveries.state", "UPDATE control_deliveries SET state = ?", "SELECT typeof(state), state FROM control_deliveries", 1, 4, nil, false},
 		{"control_deliveries.kind", "UPDATE control_deliveries SET kind = ? WHERE id = 'enum-unattached'", "SELECT typeof(kind), kind FROM control_deliveries WHERE id = 'enum-unattached'", 1, 2, nil, false},
 		// The tie CHECK demands follow_up text exactly when the kind is non-zero,
@@ -156,6 +158,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
 		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO agent_memory_objects (agent_id, object_id, start_change_id) VALUES ('enum-owner', 'memory/enum', 'start')",
 		"INSERT INTO review_draft_comments (id, user_id, repo_root, branch_name, file_path, start_line, end_line, side, body, created_at) VALUES ('enum-draft', 'enum-user', '/repo', 'main', 'a.go', 1, 1, 1, 'body', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
 		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
@@ -619,6 +622,12 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			check:        "CHECK (attention_kind BETWEEN 1 AND 5)",
 			lastAccepted: int32(leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionKind_name),
+		},
+		{
+			column:       "agent_memory_objects.block_state",
+			check:        "CHECK (block_state BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.MemoryBlockState_MEMORY_BLOCK_STATE_UNKNOWN),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.MemoryBlockState_name),
 		},
 		{
 			column:       "review_draft_comments.side",

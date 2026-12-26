@@ -3,7 +3,7 @@ title: "應用程式授權"
 description: "註冊會向使用者要求 LeapMux Hub 存取權的程式、選擇該程式可以要求的權限、為其擔保，並在不再信任時將其淘汰。"
 type: docs
 weight: 10
-source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
+source_blob: d47fe15225d03110e2ccef4e7c3d143d718de73c
 ---
 
 本頁說明管理員如何為 Hub 上的所有人註冊應用程式、如何限制應用程式，以及如何終止應用程式的存取權。應用程式是在使用者允許後，使用該使用者帳號的程式。`leapmux` 命令與 LeapMux Desktop 也以這種方式運作。
@@ -58,14 +58,16 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator.（讀取您的個人資料：使用者名稱、電子郵件地址，以及您是否為管理員。） | |
 | `account:write` | Change your profile and your account settings, including your password.（變更您的個人資料與帳號設定，包括密碼。） | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout.（讀取您的工作空間、分頁與版面配置。） | |
+| `workspace:read` | Read your workspaces, your tabs and your layout.（讀取您的工作空間、分頁與版面配置。） | `worker:read` |
 | `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（建立、重新命名、移動與關閉您的工作空間與分頁。關閉分頁會停止其代理程式或終端機。） | `workspace:read` |
-| `worker:read` | List your workers and connect to one.（列出您的 Worker 並連線至其中一個。） | |
+| `worker:read` | List your workers with their system information and their SSH machines, and connect to one.（列出您的 Worker 及其系統資訊與 SSH 機器，並連線至其中一個 Worker。） | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（重新命名與取消註冊您的 Worker，並管理讓機器加入的金鑰。） | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（檢查並更新您 Worker 上的命令列工具、shell 設定檔與代理程式技能。） | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal.（不開啟終端機，直接在您的機器上執行任意命令。） | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them.（讀取您的程式開發代理程式工作階段，包括其中的每則訊息。） | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests.（傳送提示詞給您的程式開發代理程式，並回應其權限要求。） | `agent:read` |
+| `memory:read` | Read the shared memory of your agents, including its instructions and roles.（讀取您代理程式的共享記憶，包括其中的指示與角色。） | `worker:read` |
+| `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines.（變更您代理程式的共享記憶，包括您所有機器上每個代理程式都會遵循的指示。） | `memory:read` |
 | `artifact:read` | Read your saved artifacts and their revision history.（讀取您儲存的 artifact 及其修訂歷程記錄。） | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（發布、修訂、連結、隱藏或還原您儲存的 artifact，以及開啟或關閉 artifact 檢視器分頁。） | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions.（讀取您的終端機工作階段輸出。） | `worker:read` |
@@ -83,7 +85,7 @@ leapmux admin app register "Release board" \
 | `admin:workers` | Administer every worker on this hub.（管理此 Hub 上的所有 Worker。） | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations.（註冊、編輯、擔保、淘汰與刪除此 Hub 的應用程式註冊。） | `admin:read` |
 
-`worker:exec`、`terminal:write`、`agent:write`、`file:write`、`browser:write` 與 `worker:setup` 可讓應用程式以 Worker 帳號所擁有的權限在機器上執行操作。`file:write` 也是其中之一，因為應用程式可以寫入您的 shell 會執行的檔案。如果應用程式只需要執行命令，請選擇 `worker:exec`，因為此權限不會提供終端機的存取權。
+`worker:exec`、`terminal:write`、`agent:write`、`file:write`、`browser:write` 與 `worker:setup` 可讓應用程式以 Worker 帳號所擁有的權限在機器上執行操作。`file:write` 也是其中之一，因為應用程式可以寫入您的 shell 會執行的檔案。如果應用程式只需要執行命令，請選擇 `worker:exec`，因為此權限不會提供終端機的存取權。`memory:write` 本身不會執行任何內容，但您的代理程式會遵循這類應用程式所撰寫的指示。
 
 [瀏覽器分頁](/docs/cli/agent-browser/)中的兩種操作需要第二個權限：上傳 Worker 的檔案需要 `file:read`，使用其他 Worker 的網路則需要 `tunnel:open`。
 

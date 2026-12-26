@@ -33,6 +33,7 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerDevelopmentServiceName+"/") ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
+		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerMemoryServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
@@ -50,8 +51,8 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure ||
-		procedure == leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure ||
-		procedure == leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
 }
 

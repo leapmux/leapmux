@@ -1,13 +1,13 @@
 ---
 title: "Criptografia"
-description: "O protocolo entre o aplicativo e um Worker, para quem o avalia: handshake pós-quântico Noise_NK, algoritmos, substituição de chaves, limites e formatos."
+description: "Para quem avalia o protocolo: o handshake pós-quântico Noise_NK entre o aplicativo e um Worker, algoritmos, limites e criptografia das alterações em trânsito."
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-Esta página especifica o canal criptografado entre um cliente e um Worker. Ela se destina a quem avalia o protocolo. Para saber o que o canal protege na prática, leia primeiro a página [Modelo de confiança](/docs/security/trust-model/).
+Esta página especifica o canal criptografado entre um cliente e um Worker e a criptografia das [alterações que um Worker envia aos outros](#a-change-on-its-way). Ela se destina a quem avalia o protocolo. Para saber o que o canal protege na prática, leia primeiro a página [Modelo de confiança](/docs/security/trust-model/).
 
 Um cliente é um navegador, o LeapMux Desktop, o comando `leapmux` ou outro Worker. O cliente é o iniciador, e o Worker é o respondedor.
 
@@ -101,6 +101,29 @@ O cliente substitui a chave sem fechar o canal, portanto os chats, os terminais 
 
 O cliente verifica a idade da chave durante o uso, enquanto o canal está ocioso e depois que o computador sai da suspensão. Mesmo assim, o fim de uma credencial [fecha o canal](/docs/security/end-access/).
 
+## Uma alteração em trânsito {#a-change-on-its-way}
+
+Cada Worker de um usuário contém os títulos dos workspaces e a [memória compartilhada](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). Um Worker que altera um desses dados criptografa a alteração, e o Hub a armazena até que todos os outros Workers a tenham lido, normalmente por no máximo {{< duration account-store-retention >}}. Não existe um canal entre o Worker que envia e o que recebe; por isso, essa criptografia tem um formato próprio. Ele tem duas partes:
+
+- **`LMXC`** contém a alteração ou uma página de uma cópia completa para um Worker que aguarda essa cópia.
+- **`LMXS`** contém a chave de um `LMXC` para um único Worker. O Worker que escreve cria uma dessas chaves criptografadas para cada Worker do usuário.
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| Cabeçalho | `LMXC` e a versão 1 | `LMXS`, a versão 1, uma chave P-521 efêmera e um texto cifrado ML-KEM-1024 |
+| Criptografia | ChaCha20-Poly1305 com uma chave aleatória de 32 bytes, que criptografa uma única alteração ou uma única cópia | ChaCha20-Poly1305 com uma chave que o HKDF (BLAKE2b) deriva do segredo P-521 e do segredo ML-KEM |
+| Nonce | 8 bytes nulos e o número da página. No caso de uma alteração, esse número é 0. | 12 bytes nulos, porque cada chave criptografa um único texto |
+| Dados associados | O cabeçalho, o ID de usuário, a finalidade, o ID da alteração ou da cópia e o número da página | O cabeçalho, o digest SHA-256 das chaves públicas do destinatário, o ID de Worker dele, a finalidade e o ID da alteração ou da cópia |
+| Tamanho | A menor potência de dois, de 1 KiB a 2 MiB, em que o conteúdo cabe. Zeros preenchem o restante. | Sempre 1.754 bytes |
+
+A finalidade é `account-change` ou `account-copy`; por isso, uma página de uma cópia nunca pode ser aberta como uma alteração. O tamanho de um `LMXC` informa ao Hub somente uma classe de tamanho.
+
+Esse formato oferece menos proteção do que o canal em três pontos:
+
+- **O primeiro contato não tem comprovação.** Um Worker aceita a chave de outro Worker no primeiro contato, tal como o Hub a anuncia. Um cliente que abre um canal recebe pelo menos uma assinatura de quem possui a chave e uma resposta ao Ping que enviou.
+- **Ele não tem sigilo de encaminhamento (forward secrecy).** Quem guarda o tráfego ou um backup do Hub e, mais tarde, obtém o arquivo `credentials.json` de um Worker pode ler todas as alterações e todas as cópias que alguém criptografou para esse Worker.
+- **Nada comprova qual Worker escreveu uma alteração.** Quem tem a credencial do Hub que pertence a um Worker, mas não as chaves privadas dele, pode fazer o seguinte: obter as alterações criptografadas e os IDs delas (mas não o conteúdo), escrever alterações que nenhum Worker consegue abrir, enviar cópias que nenhum Worker consegue usar e forçar os Workers a reconstruir a ordem das alterações.
+
 ## As chaves de um Worker {#the-keys-of-a-worker}
 
 `leapmux daemon worker register` cria os três pares de chaves estáticas na máquina do Worker. O LeapMux não envia as chaves privadas para outra máquina. Elas ficam em [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker), sem criptografia.
@@ -113,6 +136,7 @@ Uma credencial do Hub roubada de um Worker, sem as chaves privadas, não consegu
 - Substituir a conexão ativa do Worker, o que o deixa offline.
 - Cancelar o registro do Worker.
 - Ler os IDs das abas do Worker e remover essas abas.
+- Interferir nas [alterações em trânsito](#a-change-on-its-way) do usuário.
 
 Se um registro for interrompido, o Worker poderá concluí-lo mais tarde. Para isso, ele precisa assinar um desafio com a chave privada e, em seguida, recebe uma nova credencial do Hub.
 
@@ -136,7 +160,7 @@ Um cliente confia nas chaves de um Worker no primeiro contato, depois que a assi
 | --- | --- | --- |
 | Navegador e LeapMux Desktop | O banco de dados `leapmux-trust` do navegador, separado para cada conta. As entradas expiram após um ano sem uso. | O aplicativo mostra as duas chaves e pergunta o que você quer fazer. |
 | Comando `leapmux` | `pins.json`, um para cada Hub, no diretório de estado do comando | O comando para e exibe o novo digest. |
-| Um Worker que se conecta a outro Worker | `cross-worker-pins.json` no diretório de estado do Worker | A conexão falha e informa o novo digest. |
+| Um Worker que se conecta a outro Worker ou que envia uma alteração a ele | `cross-worker-pins.json` no diretório de estado do Worker | A conexão falha e informa o novo digest. O outro Worker não recebe nenhuma alteração. |
 
 Um túnel do LeapMux Desktop usa as chaves do aplicativo. Ele mantém a chave com a qual foi iniciado e é encerrado quando o Hub anuncia outra.
 

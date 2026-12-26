@@ -3,7 +3,7 @@ title: "SSH로 컴퓨터 추가하기"
 description: "ssh로 접속할 수 있는 Linux 또는 Mac 컴퓨터에서 에이전트와 터미널을 실행합니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로 미리 설치할 것이 없습니다."
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 `ssh`로 접속할 수 있는 컴퓨터를 연결하고, 그곳에서 에이전트와 터미널을 실행하는 방법입니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로, 미리 LeapMux를 설치할 필요가 없습니다.
@@ -92,6 +92,8 @@ LeapMux는 시스템이나 비밀번호 관리자의 SSH 에이전트도 사용�
 
 {{< callout type="warning" >}}
 **Remove SSH Host…**\ 는 연결된 컴퓨터의 에이전트와 터미널을 종료합니다. 에이전트와 터미널이 계속 실행되게 두려면 대화 상자에서 **Deregister linked LeapMux Worker**의 선택을 해제하세요. 컴퓨터가 연결되어 있지 않으면 에이전트가 보이지 않는 곳에서 계속 실행됩니다. 이 에이전트를 종료하려면 **Stop remote Worker daemon**을 선택하세요.
+
+이 컴퓨터가 사용자의 유일한 컴퓨터라면, 제거할 때 [워크스페이스 제목과 공유 메모리](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)도 잃게 됩니다.
 {{< /callout >}}
 
 ## 컴퓨터의 LeapMux 업데이트하기 {#update-leapmux-on-the-machine}

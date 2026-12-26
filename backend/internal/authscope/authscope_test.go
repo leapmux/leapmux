@@ -172,6 +172,11 @@ func TestCloseAddsWorkerReadToEveryWorkerSurfaceScope(t *testing.T) {
 		leapmuxv1.Scope_SCOPE_GIT_READ,
 		leapmuxv1.Scope_SCOPE_GIT_WRITE,
 		leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
+		leapmuxv1.Scope_SCOPE_BROWSER_READ,
+		leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
+		leapmuxv1.Scope_SCOPE_WORKER_SETUP,
+		leapmuxv1.Scope_SCOPE_MEMORY_READ,
+		leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
 	}
 	for _, scope := range workerSurface {
 		closed := authscope.MustNew(scope).Close()
@@ -190,6 +195,8 @@ func TestCloseAddsTheReadHalfOfEachWritePair(t *testing.T) {
 		{leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE, leapmuxv1.Scope_SCOPE_ARTIFACT_READ},
 		{leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, leapmuxv1.Scope_SCOPE_TERMINAL_READ},
 		{leapmuxv1.Scope_SCOPE_GIT_WRITE, leapmuxv1.Scope_SCOPE_GIT_READ},
+		{leapmuxv1.Scope_SCOPE_BROWSER_WRITE, leapmuxv1.Scope_SCOPE_BROWSER_READ},
+		{leapmuxv1.Scope_SCOPE_MEMORY_WRITE, leapmuxv1.Scope_SCOPE_MEMORY_READ},
 		{leapmuxv1.Scope_SCOPE_ADMIN_USERS, leapmuxv1.Scope_SCOPE_ADMIN_READ},
 		{leapmuxv1.Scope_SCOPE_ADMIN_SETTINGS, leapmuxv1.Scope_SCOPE_ADMIN_READ},
 		{leapmuxv1.Scope_SCOPE_ADMIN_WORKERS, leapmuxv1.Scope_SCOPE_ADMIN_READ},
@@ -201,7 +208,7 @@ func TestCloseAddsTheReadHalfOfEachWritePair(t *testing.T) {
 }
 
 func TestCloseIsIdempotentAndLeavesUnrelatedScopesAlone(t *testing.T) {
-	set := authscope.MustNew(leapmuxv1.Scope_SCOPE_ACCOUNT_READ, leapmuxv1.Scope_SCOPE_WORKSPACE_READ)
+	set := authscope.MustNew(leapmuxv1.Scope_SCOPE_ACCOUNT_READ)
 	closed := set.Close()
 	assert.Equal(t, set, closed, "no worker-surface member, so nothing to add")
 	assert.Equal(t, closed, closed.Close())
@@ -209,6 +216,15 @@ func TestCloseIsIdempotentAndLeavesUnrelatedScopesAlone(t *testing.T) {
 	worker := authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ).Close()
 	assert.Equal(t, worker, worker.Close())
 	assert.Equal(t, authscope.UnscopedGrant(), authscope.UnscopedGrant().Close())
+}
+
+// Only a Worker has the workspace titles, so a grant that reads the workspaces must reach one.
+func TestCloseLetsAWorkspaceScopeReachAWorker(t *testing.T) {
+	for _, scope := range []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ, leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE} {
+		closed := authscope.MustNew(scope).Close()
+		assert.True(t, closed.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ), scope.String())
+		assert.Equal(t, closed, closed.Close(), scope.String())
+	}
 }
 
 // TestCloseNeverAddsAdminOrWrite pins the direction of the implication graph:
@@ -223,6 +239,7 @@ func TestCloseNeverAddsAdminOrWrite(t *testing.T) {
 		leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
 		leapmuxv1.Scope_SCOPE_GIT_WRITE,
 		leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
+		leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
 		leapmuxv1.Scope_SCOPE_ADMIN_USERS,
 		leapmuxv1.Scope_SCOPE_ADMIN_SETTINGS,
 		leapmuxv1.Scope_SCOPE_ADMIN_WORKERS,
@@ -422,6 +439,12 @@ func TestDelegationCeilingIncludesBrowserReadAndWrite(t *testing.T) {
 	ceiling := authscope.DelegationCeiling()
 	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ))
 	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE))
+}
+
+func TestDelegationCeilingIncludesTheMemory(t *testing.T) {
+	ceiling := authscope.DelegationCeiling()
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_MEMORY_READ), "an agent reads the memory with its own credential")
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_MEMORY_WRITE), "an agent saves an entry with its own credential")
 }
 
 func TestDevelopmentScopes(t *testing.T) {

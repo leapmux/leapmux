@@ -17,18 +17,18 @@ import (
 )
 
 // SendInput starts one prompt. The worker queue holds later input until this prompt ends.
-func (b *Base) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return b.sendPreparedPromptForSession(nil, content, attachments, nil, id.Generate())
+func (b *Base) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return b.sendPreparedPromptForSession(nil, input, nil, id.Generate())
 }
 
 // SendPreparedPrompt keeps preparation and the prompt write in one session.
 func (b *Base) SendPreparedPrompt(content string, attachments []*leapmuxv1.Attachment, prepare func(string) error) error {
-	_, err := b.sendPreparedPromptForSession(nil, content, attachments, prepare, "")
+	_, err := b.sendPreparedPromptForSession(nil, agent.Input{Text: content, Attachments: attachments}, prepare, "")
 	return err
 }
 
 // The response wait runs separately and does not hold sessionMu.
-func (b *Base) sendPreparedPromptForSession(expected *string, content string, attachments []*leapmuxv1.Attachment, prepare func(string) error, inputID string) (agent.NativeInputReceipt, error) {
+func (b *Base) sendPreparedPromptForSession(expected *string, input agent.Input, prepare func(string) error, inputID string) (agent.NativeInputReceipt, error) {
 	if b.inputAdmissionClosed() {
 		return agent.NativeInputReceipt{}, errors.New("agent is stopped")
 	}
@@ -86,7 +86,7 @@ func (b *Base) sendPreparedPromptForSession(expected *string, content string, at
 			return agent.NativeInputReceipt{}, err
 		}
 	}
-	submitNative, err := b.sendOwnedPromptDetachedLocked(sessionID, target, content, attachments, releaseOperation)
+	submitNative, err := b.sendOwnedPromptDetachedLocked(sessionID, target, input, releaseOperation)
 	if err != nil {
 		if b.ownsUnsentPrompt(sessionID, target) {
 			b.finishUnsentPrompt(sessionID)
@@ -273,13 +273,13 @@ func (b *Base) detachedPromptSender(handle func(json.RawMessage, error)) func(Pr
 
 // SendPromptDetached keeps validation and the write in the captured root session.
 func (b *Base) SendPromptDetached(sessionID, content string, attachments []*leapmuxv1.Attachment, handle func(json.RawMessage, error)) error {
-	return b.SendPromptDetachedUsing(sessionID, content, attachments, b.detachedPromptSender(handle))
+	return b.SendPromptDetachedUsing(sessionID, agent.Input{Text: content, Attachments: attachments}, b.detachedPromptSender(handle))
 }
 
 // SendPromptDetachedUsing prepares a root prompt for a caller-owned transport.
 // The sender receives the prepared prompt under the session lease. It submits
 // the prompt and returns before waiting for the turn to complete.
-func (b *Base) SendPromptDetachedUsing(sessionID, content string, attachments []*leapmuxv1.Attachment, send func(PreparedPrompt) error) error {
+func (b *Base) SendPromptDetachedUsing(sessionID string, input agent.Input, send func(PreparedPrompt) error) error {
 	if b.inputAdmissionClosed() {
 		return errors.New("agent is stopped")
 	}
@@ -295,7 +295,7 @@ func (b *Base) SendPromptDetachedUsing(sessionID, content string, attachments []
 	if stopped {
 		return fmt.Errorf("agent is stopped")
 	}
-	prepared, plan, err := b.prepareDetachedPromptLocked(sessionID, content, attachments, nil)
+	prepared, plan, err := b.prepareDetachedPromptLocked(sessionID, input, nil)
 	if err != nil {
 		return err
 	}
@@ -323,8 +323,8 @@ func (b *Base) SendPromptDetachedUsing(sessionID, content string, attachments []
 	return send(prepared)
 }
 
-func (b *Base) prepareDetachedPromptLocked(sessionID, content string, attachments []*leapmuxv1.Attachment, target *acpTranscriptTarget) (PreparedPrompt, providerkit.PDFInput, error) {
-	plan, blocks, err := b.preparePromptBlocks(sessionID, content, attachments)
+func (b *Base) prepareDetachedPromptLocked(sessionID string, input agent.Input, target *acpTranscriptTarget) (PreparedPrompt, providerkit.PDFInput, error) {
+	plan, blocks, err := b.preparePromptBlocks(sessionID, input)
 	if err != nil {
 		return PreparedPrompt{}, providerkit.PDFInput{}, err
 	}
@@ -425,8 +425,12 @@ func (b *Base) PlanPDFPromptBlocks(content string, attachments []*leapmuxv1.Atta
 // preparePromptBlocks keeps the provider's validation on the original bytes.
 // The hook can rewrite the standard ACP blocks without decoding their blobs.
 // Callers write any planned PDF files after releasing sessionMu.
-func (b *Base) preparePromptBlocks(sessionID, content string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, []map[string]any, error) {
-	classified := agent.ClassifyAttachments(attachments)
+func (b *Base) preparePromptBlocks(sessionID string, input agent.Input) (providerkit.PDFInput, []map[string]any, error) {
+	classified := agent.ClassifyAttachments(input.Attachments)
+	content := input.Text
+	if b.hooks.MemoryBlock == nil {
+		content = providerkit.JoinMemory(input)
+	}
 	native := classified
 	var plan providerkit.PDFInput
 	if validate := b.hooks.PDFPathPolicy; validate != nil {
@@ -448,6 +452,9 @@ func (b *Base) preparePromptBlocks(sessionID, content string, attachments []*lea
 		if err := b.hooks.PreparePrompt(sessionID, classified, blocks); err != nil {
 			return providerkit.PDFInput{}, nil, err
 		}
+	}
+	if b.hooks.MemoryBlock != nil && input.Memory != "" {
+		blocks = append([]map[string]any{b.hooks.MemoryBlock(input.Memory)}, blocks...)
 	}
 	return plan, blocks, nil
 }
@@ -482,7 +489,7 @@ func (b *Base) SendChildPromptDetachedUsing(target ChildSessionTarget, content s
 	if !childCurrent() {
 		return agent.ErrChildRouteNotReady
 	}
-	plan, blocks, err := b.preparePromptBlocks(target.SessionID, content, attachments)
+	plan, blocks, err := b.preparePromptBlocks(target.SessionID, agent.Input{Text: content, Attachments: attachments})
 	if err != nil {
 		return err
 	}
@@ -500,8 +507,8 @@ func (b *Base) SendChildPromptDetachedUsing(target ChildSessionTarget, content s
 	return send(PreparedPrompt{SessionID: target.SessionID, Blocks: blocks})
 }
 
-func (a *Base) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendPreparedPromptForSession(&sessionID, content, attachments, nil, id.Generate())
+func (a *Base) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendPreparedPromptForSession(&sessionID, input, nil, id.Generate())
 }
 
 // BuildPromptBlocks converts text + classified attachments into ACP prompt

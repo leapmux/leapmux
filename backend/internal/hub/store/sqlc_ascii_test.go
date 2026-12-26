@@ -19,9 +19,9 @@ import (
 // a file the author did not edit. Four em-dashes reached the migrations
 // before this test existed, because documentation was the only enforcement.
 //
-// BOTH inputs are covered, not just `queries/`: each dialect's sqlc.yaml
-// declares `schema: "db/migrations"`, so the parser reads a migration for
-// every generate.
+// BOTH inputs are covered, not just `queries/`: the sqlc.yaml of each dialect
+// and the one of the Worker declare `schema: "db/migrations"`, so the parser
+// reads a migration for every generate.
 func TestSQLCInputsAreASCII(t *testing.T) {
 	t.Parallel()
 
@@ -29,6 +29,8 @@ func TestSQLCInputsAreASCII(t *testing.T) {
 		filepath.Join("sqlite", "db"),
 		filepath.Join("postgres", "db"),
 		filepath.Join("mysql", "db"),
+		// The Worker has a sqlc.yaml of its own, with the same two inputs.
+		filepath.Join("..", "..", "worker", "db"),
 	}
 
 	scanned := 0

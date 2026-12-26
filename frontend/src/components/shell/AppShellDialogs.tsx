@@ -9,6 +9,7 @@ import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
 import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
+import type { WorkspaceMemory } from '~/components/memory/workspaceMemory'
 import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
 import type { ScratchFolderRef } from '~/components/workspace/scratchFolders'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -124,6 +125,7 @@ export interface DeleteWorkspacePayload {
   scratchFolders: () => readonly ScratchFolderRef[]
   checking: () => boolean
   workerName: (workerId: string) => string
+  memory: WorkspaceMemory
   resolve: (deletion: WorkspaceDeletion | undefined) => void
 }
 
@@ -280,6 +282,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             scratchFolders={state.scratchFolders()}
             checking={state.checking()}
             workerName={state.workerName}
+            memory={state.memory}
             onAnswer={(deletion) => {
               state.resolve(deletion)
               props.dialogs.confirmDeleteWs.close()

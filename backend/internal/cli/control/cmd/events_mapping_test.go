@@ -25,6 +25,7 @@ type directStream struct {
 	*eventStream
 	cliPrinter *cli.Printer
 	feed       *workerFeed
+	titles     *fakeTitles
 	out        bytes.Buffer
 	errOut     bytes.Buffer
 }
@@ -41,12 +42,12 @@ func newDirectStream(t *testing.T, kinds ...string) *directStream {
 	t.Helper()
 	filter, err := parseKindFilter(kinds)
 	require.NoError(t, err)
-	d := &directStream{feed: &workerFeed{workerID: "worker-A"}}
+	d := &directStream{feed: &workerFeed{workerID: "worker-A"}, titles: newFakeTitles(map[string]string{"ws-1": "First", "ws-2": "Backend"})}
 	d.cliPrinter = &cli.Printer{Out: &d.out, Err: &d.errOut, Format: cli.FormatJSON}
 	d.eventStream = newEventStream(eventStreamConfig{
 		printer:    newEventPrinter(d.cliPrinter, filter, 0),
 		clock:      testutil.NewQuartzMock(t),
-		openTitles: openFakeTitles,
+		readTitles: d.titles.readForStream,
 	})
 	d.layout = indexLayoutSnapshot(layoutSnapshotFor([]string{"ws-1"},
 		agentTabRecord(directAgent, "ws-1", "worker-A"),
@@ -54,6 +55,8 @@ func newDirectStream(t *testing.T, kinds ...string) *directStream {
 	))
 	d.ready = true
 	d.hub = sourceHealth{live: true, everLive: true}
+	d.refreshTitles("")
+	d.titleWorkerID = "worker-A"
 	d.workspaces = map[string]streamWorkspace{"ws-1": {title: "First"}}
 	d.tabs = map[string]scopedTab{
 		directAgent:    {ID: directAgent, Type: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkspaceID: "ws-1", WorkerID: "worker-A"},
@@ -76,6 +79,12 @@ func (d *directStream) stateUpdate(t *testing.T, u *leapmuxv1.WorkerStateUpdate)
 func (d *directStream) liveCommand(t *testing.T, c *leapmuxv1.WorkerLiveCommand) {
 	t.Helper()
 	require.NoError(t, d.onFeed(feedOutput{feed: d.feed, kind: feedEvent, event: privateCommandEvent(c)}))
+}
+
+// rename gives a workspace another title on the Worker, whose stream then reports the new level.
+func (d *directStream) rename(t *testing.T, workspaceID, title string) {
+	t.Helper()
+	d.stateUpdate(t, d.titles.rename(workspaceID, title))
 }
 
 // agentState feeds one AgentStateLevel frame of the agent tab.
@@ -270,6 +279,9 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 			"usage_live_activity": {
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{}}},
 			},
+			"account_store": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AccountStore{AccountStore: &leapmuxv1.AccountStoreLevel{Position: 3}}},
+			},
 		}
 		assert.ElementsMatch(t, oneofFields(&leapmuxv1.WorkerStateUpdate{}, "update"), slices.Collect(maps.Keys(cases)),
 			"every branch of WorkerStateUpdate needs a decision here")
@@ -398,15 +410,12 @@ func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 	d := newDirectStream(t)
 	d.workspace = ""
 	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
-		&leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Backend")},
+		&leapmuxv1.Workspace{Id: "ws-1"},
+		&leapmuxv1.Workspace{Id: "ws-2"},
 	)))
+	d.rename(t, "ws-2", "Backend API")
 	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
-		&leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Backend API"), Revision: 2},
-	)))
-	require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-		&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
+		&leapmuxv1.Workspace{Id: "ws-1"},
 	)))
 	require.NoError(t, d.onHubEvent(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Presence{Presence: &leapmuxv1.PresenceUpdate{ActiveClientId: "client-1"}}}))
 	require.NoError(t, d.onHubEvent(workersChangedEvent()))
@@ -421,7 +430,7 @@ func TestEventMapping_EveryHubFrameHasADecision(t *testing.T) {
 
 	t.Run("a repeated workspace list announces nothing new", func(t *testing.T) {
 		require.NoError(t, d.onHubEvent(workspacesDeltaEvent(
-			&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")},
+			&leapmuxv1.Workspace{Id: "ws-1"},
 		)))
 		assert.Empty(t, d.events(t))
 	})
@@ -434,20 +443,20 @@ func TestEventMapping_AWatchedWorkspaceHidesTheLifecycleOfTheOthers(t *testing.T
 	d := newDirectStream(t)
 	d.workspace = "ws-1"
 	for _, evt := range []*leapmuxv1.WatchUserEvent{
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}, &leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Other")}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}, &leapmuxv1.Workspace{Id: "ws-2", SealedMeta: fakeSealedTitle("Other API"), Revision: 2}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("First")}, &leapmuxv1.Workspace{Id: "", SealedMeta: fakeSealedTitle("No id")}),
-		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("Watched"), Revision: 2}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1"}, &leapmuxv1.Workspace{Id: "ws-2"}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1"}),
+		workspacesDeltaEvent(&leapmuxv1.Workspace{Id: "ws-1"}, &leapmuxv1.Workspace{Id: ""}),
 	} {
 		require.NoError(t, d.onHubEvent(evt))
 	}
+	d.rename(t, "ws-2", "Other API")
+	d.rename(t, "ws-1", "Watched")
 
 	got := d.events(t)
 	require.Equal(t, []string{kindWorkspaceRenamed}, kindsOf(got))
 	assert.Equal(t, "ws-1", got[0].WorkspaceID)
 	assert.Equal(t, "Watched", got[0].Title)
-	assert.Equal(t, map[string]streamWorkspace{"ws-1": {title: "Watched", revision: 2}}, d.workspaces, "a workspace outside the scope never joins it")
+	assert.Equal(t, map[string]streamWorkspace{"ws-1": {title: "Watched"}}, d.workspaces, "a workspace outside the scope never joins it")
 }
 
 // The fields of each agent event, and the repeats that the stream drops.
@@ -781,6 +790,10 @@ func TestEventMapping_FeedRefusedAndDomainFilter(t *testing.T) {
 			{"notification family", []string{"notification"}, []leapmuxv1.WorkerStateDomain{
 				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS,
 			}},
+			{"workspace.renamed only", []string{"workspace"}, []leapmuxv1.WorkerStateDomain{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE,
+			}},
+			{"workspace.renamed and a kind of a tab", []string{"workspace.renamed", "agent.request"}, nil},
 			{"tab.renamed spans multiple domains", []string{"tab.renamed"}, nil},
 			{"mixed agent and terminal", []string{"agent", "terminal"}, nil},
 		} {

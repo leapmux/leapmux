@@ -91,7 +91,7 @@ func TestChildReadCannotSubscribeAfterContextClear(t *testing.T) {
 					require.Equal(t, methodViewPage, held.Method)
 				}
 				cleared := make(chan error, 1)
-				go func() { _, err := a.ClearContext(); cleared <- err }()
+				go func() { _, err := a.ClearContext(""); cleared <- err }()
 				var events []museSubscriptionEvent
 			clearing:
 				for {
@@ -169,7 +169,7 @@ func TestContextClearWaitsForAdmittedChildSubscription(t *testing.T) {
 					assert.JSONEq(t, `{"sessionId":"child","after":"prefix"}`, string(held.Params))
 				}
 				cleared := make(chan error, 1)
-				go func() { _, err := a.ClearContext(); cleared <- err }()
+				go func() { _, err := a.ClearContext(""); cleared <- err }()
 				var events []museSubscriptionEvent
 				request := <-peer.requests
 				require.Equal(t, methodSessionStart, request.Method)
@@ -267,7 +267,7 @@ func TestDetachedNativeLogSubscriptionIDCanBeReused(t *testing.T) {
 					return agenttest.RPCReply{Error: json.RawMessage("{\"code\":-32000,\"message\":\"unexpected method\"}")}
 				}
 			}})
-			_, err := a.ClearContext()
+			_, err := a.ClearContext("")
 			require.NoError(t, err)
 			a.handshake.GrantedCapabilities = []string{"rawLog"}
 			require.NoError(t, a.subscribeLog("replacement", a.APITimeout()))

@@ -123,6 +123,7 @@ func TestUnpublishedControlApprovalFailurePublishesTheRequest(t *testing.T) {
 	require.True(t, base.ApproveUnpublishedControlRequest(sink, ControlRequestPublication{Content: raw, ApproveAnswer: map[string]any{}}))
 	require.Eventually(t, func() bool { return sink.PublishedControlCount() == 1 }, 30*time.Second, time.Millisecond)
 	assert.Equal(t, raw, sink.LastPublishedControl().Payload)
+	assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
 	assert.True(t, base.OutstandingControlForTest("jsonrpc:1"))
 	assert.Empty(t, sink.CanceledControls())
 }

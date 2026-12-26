@@ -31,7 +31,7 @@ export class ReportedControlResponseError extends Error {
 }
 
 /** Catch errors at the action boundary without changing response promise semantics. */
-export function invokeControlAction(action: () => void | Promise<void>): void {
+export function invokeControlAction(action: () => void | Promise<unknown>): void {
   const report = (error: unknown) => {
     if (!(error instanceof ReportedControlResponseError))
       showWarnToast('Could not complete the action', error)

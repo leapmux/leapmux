@@ -93,9 +93,9 @@ export const DialogRequestContent: Component<ContentProps & { dialog: DialogProm
 /** The two buttons of one dialog variant, and the decision that each one sends. */
 interface DialogButtons {
   negativeLabel: string
-  negative: () => Promise<void>
+  negative: () => Promise<unknown>
   positiveLabel: string
-  positive: () => Promise<void>
+  positive: () => Promise<unknown>
 }
 
 /**

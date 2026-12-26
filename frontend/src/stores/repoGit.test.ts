@@ -82,6 +82,7 @@ describe('hasPreservableRepoGitState', () => {
       branch: 'main',
       repoRoot: '',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 0,
       behind: 0,
@@ -110,6 +111,7 @@ describe('hasPreservableRepoGitState', () => {
       branchPinnedUntilRefresh: true,
       repoRoot: '',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 0,
       behind: 0,
@@ -270,6 +272,7 @@ describe('protoToRepoGitPatch', () => {
       toplevel: '/repo',
       branch: 'feature',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 2,
       behind: 0,
@@ -416,12 +419,14 @@ describe('upsertRepoGitFromProtoStatus', () => {
       toplevel: '/repo',
       branch: 'main',
       originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
       ahead: 2,
     }), { migrateErrorHintFrom: orphanKey })
 
     const key = repoKey('w1', '/repo')
     expect(store.get(key)?.errorHint).toBe('')
     expect(store.get(key)?.originUrl).toBe('git@example.com:o/r.git')
+    expect(store.get(key)?.repositoryKey).toBe('example.com/o/r')
 
     upsertRepoGitFromProtoStatus(store, 'w1', create(GitRepoStatusSchema, {
       toplevel: '/repo',
@@ -488,6 +493,7 @@ describe('repoGitView', () => {
       toplevel: '/repo',
       branch: 'main',
       originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
       isWorktree: true,
       ahead: 2,
       behind: 1,
@@ -502,6 +508,7 @@ describe('repoGitView', () => {
     expect(view.key).toBe('w1\x00/repo')
     expect(view.branchLabel).toBe('main')
     expect(view.originUrl).toBe('git@example.com:o/r.git')
+    expect(view.repositoryKey).toBe('example.com/o/r')
     expect(view.isWorktree).toBe(true)
     expect(view.ahead).toBe(2)
     expect(view.behind).toBe(1)
@@ -531,6 +538,7 @@ describe('repoGitView', () => {
     expect(view.toplevel).toBe('/repo')
     expect(view.branchLabel).toBeUndefined()
     expect(view.originUrl).toBeUndefined()
+    expect(view.repositoryKey).toBeUndefined()
     expect(view.isGitRepo).toBe(false)
     expect(view.diffStats).toEqual({ added: 0, deleted: 0, untracked: 0 })
   })

@@ -834,6 +834,18 @@ const (
 	sendDeliveryPreempt
 )
 
+// deliveredInput is what a steer or a preemption knows about its input at the end.
+type deliveredInput struct {
+	// queue is the last snapshot that the Worker answered.
+	queue *leapmuxv1.AgentInputQueueSnapshot
+	// accepted: the agent has the input, so the queue does not hold it any more.
+	accepted bool
+	// comesNext: the Worker interrupts the turn, or it waits for the end of a
+	// compaction, and the agent reads the input next. The caller asked for this, so
+	// a hint that the input waits for the turn would only confuse.
+	comesNext bool
+}
+
 // deliverQueuedInput applies mode to the input inputID, which the Worker that
 // call reaches queued for the agent agentID: it asks that Worker to steer the
 // input into the running turn, or to preempt that turn for the input.
@@ -844,7 +856,9 @@ const (
 //
 // notice reports a preemption that waits for a compaction (see
 // noticeCompactionWait).
-func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode, notice func(format string, args ...any)) error {
+//
+// After a success, the result says what the Worker answered last about the input.
+func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode, notice func(format string, args ...any)) (deliveredInput, error) {
 	var snapshot *leapmuxv1.AgentInputQueueSnapshot
 	var interruptRequested bool
 	var err error
@@ -861,57 +875,57 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 		snapshot = response.GetSnapshot()
 		interruptRequested = response.GetInterruptRequested()
 	default:
-		return nil
+		return deliveredInput{}, nil
 	}
 	if err == nil {
 		item := findQueuedInput(snapshot, inputID)
 		if failure := queuedInputDeliveryFailure(item); failure != nil {
-			return failure
+			return deliveredInput{}, failure
 		}
 		if noticeCompactionWait(notice, agentID, item) {
-			return nil
+			return deliveredInput{queue: snapshot, comesNext: true}, nil
 		}
 		if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED && snapshot.GetActiveTurn() && !interruptRequested {
-			return &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
+			return deliveredInput{}, &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
 		}
 		// A steer reserves its input until the Worker accepts it or records its
 		// queue state. During a preemption, the user can still remove a queued input.
 		if item != nil || mode == sendDeliverySteer {
-			return nil
+			return deliveredInput{queue: snapshot, accepted: item == nil, comesNext: interruptRequested}, nil
 		}
 		err = &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
 	} else if code := connect.CodeOf(err); code != connect.CodeFailedPrecondition && code != connect.CodeNotFound {
 		// NotFound states that the input left the queue before the request
 		// reached it. The drain may have accepted it, so the receipt below
 		// decides.
-		return err
+		return deliveredInput{}, err
 	}
 	var queue leapmuxv1.ListAgentInputQueueResponse
 	if call(leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 		&leapmuxv1.ListAgentInputQueueRequest{AgentId: agentID, ReplyInputId: inputID}, &queue) != nil {
-		return err
+		return deliveredInput{}, err
 	}
 	if queue.GetAcceptedSeq() > 0 {
-		return nil
+		return deliveredInput{queue: queue.GetSnapshot(), accepted: true}, nil
 	}
 	snapshot = queue.GetSnapshot()
 	item := findQueuedInput(snapshot, inputID)
 	if item == nil {
-		return &unknownInputDeliveryError{err}
+		return deliveredInput{}, &unknownInputDeliveryError{err}
 	}
 	if failure := queuedInputDeliveryFailure(item); failure != nil {
-		return failure
+		return deliveredInput{}, failure
 	}
 	switch item.GetState() {
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO:
-		return nil
+		return deliveredInput{queue: snapshot}, nil
 	case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED:
 		if !snapshot.GetActiveTurn() || interruptRequested {
-			return nil
+			return deliveredInput{queue: snapshot, comesNext: interruptRequested}, nil
 		}
-		return &heldBackInputError{err: err, agentID: agentID}
+		return deliveredInput{}, &heldBackInputError{err: err, agentID: agentID}
 	default:
-		return err
+		return deliveredInput{}, err
 	}
 }
 
@@ -1092,7 +1106,7 @@ func (ws *replyWaitSession) sendAndWaitOne(
 	}
 	if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
 		call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ws.ctx, method, in, out) }
-		if err := deliverQueuedInput(call, t.ID, inputID, delivery, printerNotice(s.inv)); err != nil {
+		if _, err := deliverQueuedInput(call, t.ID, inputID, delivery, printerNotice(s.inv)); err != nil {
 			return agentReplyResult{}, 0, retryStageDuringWait, err
 		}
 	}

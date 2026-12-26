@@ -14,14 +14,16 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
-import { createMemo, createSelector, createSignal, createUniqueId, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
+import { RowSelectionBar } from '~/components/common/RowSelectionBar'
 import { showWarnToast } from '~/components/common/Toast'
+import { useRowSelection } from '~/components/common/useRowSelection'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
@@ -46,7 +48,7 @@ import {
 } from './artifactCatalog'
 import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './ArtifactCatalogStates'
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
-import { artifactActionOutline, artifactTableSortButton } from './artifacts.css'
+import { artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
 import { createLibraryPosition } from './libraryPosition'
 
@@ -85,19 +87,7 @@ function sourceLabel(entry: ArtifactCatalogEntry): string {
 export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JSX.Element {
   const [sortColumn, setSortColumn] = createSignal<SortColumn>('updated')
   const [sortDirection, setSortDirection] = createSignal<'ascending' | 'descending'>('descending')
-  const [selectedKeys, setSelectedKeys] = createSignal<Set<string>>(new Set())
-  const [lastClickedKey, setLastClickedKey] = createSignal<string>()
   const [mutating, setMutating] = createSignal(false)
-
-  const isSelectedKey = createSelector(
-    selectedKeys,
-    (key: string, set: ReadonlySet<string>) => set.has(key),
-  )
-
-  const clearSelection = () => {
-    setSelectedKeys(new Set<string>())
-    setLastClickedKey(undefined)
-  }
 
   const pageVisible = useDocumentVisibility()
   const visible = createMemo(() => pageVisible() && props.visible)
@@ -159,6 +149,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     })
   })
 
+  const selection = useRowSelection(() => sortedEntries().map(entryKey).filter(Boolean))
+
   let body: HTMLDivElement | undefined
   const position = createLibraryPosition({
     body: () => body,
@@ -171,17 +163,13 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
 
   function resetPage() {
     position.reset()
-    clearSelection()
+    selection.clear()
   }
 
   function beforeEntriesChange() {
     position.capture()
     return () => {
-      const keys = new Set(catalog.entries().map(entryKey))
-      setSelectedKeys(previous => new Set([...previous].filter(key => keys.has(key))))
-      setLastClickedKey(key => key && keys.has(key)
-        ? key
-        : undefined)
+      selection.prune()
       position.restore()
     }
   }
@@ -201,56 +189,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     }
   }
 
-  function handleRowSelect(key: string, event: MouseEvent) {
-    const ordered = sortedEntries()
-      .map(entryKey)
-      .filter(Boolean)
-    const next = new Set(selectedKeys())
-    if (event.shiftKey && lastClickedKey()) {
-      const start = ordered.indexOf(lastClickedKey()!)
-      const end = ordered.indexOf(key)
-      if (start >= 0 && end >= 0) {
-        const [lo, hi] = start <= end
-          ? [start, end]
-          : [end, start]
-        for (let i = lo; i <= hi; i++)
-          next.add(ordered[i]!)
-      }
-      else {
-        next.add(key)
-      }
-    }
-    else if (event.metaKey || event.ctrlKey) {
-      if (next.has(key))
-        next.delete(key)
-      else
-        next.add(key)
-    }
-    else {
-      if (next.size === 1 && next.has(key)) {
-        next.clear()
-      }
-      else {
-        next.clear()
-        next.add(key)
-      }
-    }
-    setLastClickedKey(key)
-    setSelectedKeys(next)
-  }
-
-  function toggleCheckbox(key: string, checked: boolean) {
-    const next = new Set(selectedKeys())
-    if (checked)
-      next.add(key)
-    else
-      next.delete(key)
-    setLastClickedKey(key)
-    setSelectedKeys(next)
-  }
-
   const selectedEntries = createMemo(() => {
-    const keys = selectedKeys()
+    const keys = selection.selected()
     return sortedEntries().filter(e => keys.has(entryKey(e)))
   })
 
@@ -290,7 +230,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       const failure = results.find(result => result.status === 'rejected')
       if (failure)
         throw failure.reason
-      clearSelection()
+      selection.clear()
     }, failureMessage)
   }
 
@@ -476,24 +416,18 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </div>
       </header>
 
-      <Show when={selectedEntries().length > 0}>
-        <div class={styles.libraryBatchBar} role="region" aria-label="Selection actions">
-          <span>{`${selectedEntries().length} selected`}</span>
-          <Show when={!props.workspaceArchived && selectedEntries().some(e => !e.summary.hidden)}>
-            <button type="button" class={artifactActionOutline} disabled={mutating()} onClick={() => void hideSelected()}>
-              Hide Selected
-            </button>
-          </Show>
-          <Show when={!props.workspaceArchived && selectedEntries().some(e => e.summary.hidden)}>
-            <button type="button" class={artifactActionOutline} disabled={mutating()} onClick={() => void restoreSelected()}>
-              Restore Selected
-            </button>
-          </Show>
-          <button type="button" class={artifactActionOutline} onClick={clearSelection}>
-            Clear
+      <RowSelectionBar class={styles.librarySelectionBar} count={selectedEntries().length} onClear={selection.clear}>
+        <Show when={!props.workspaceArchived && selectedEntries().some(e => e.summary.hidden)}>
+          <button type="button" class="outline small" disabled={mutating()} onClick={() => void restoreSelected()}>
+            Restore Selected
           </button>
-        </div>
-      </Show>
+        </Show>
+        <Show when={!props.workspaceArchived && selectedEntries().some(e => !e.summary.hidden)}>
+          <button type="button" class="outline small" disabled={mutating()} onClick={() => void hideSelected()}>
+            Hide Selected
+          </button>
+        </Show>
+      </RowSelectionBar>
 
       <div ref={body} class={styles.libraryBody}>
         <ArtifactCatalogStatus
@@ -513,7 +447,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 <For each={sortedEntries()}>
                   {(entry) => {
                     const info = () => catalogEntryInfo(entry, props.openArtifacts)
-                    const isSelected = () => isSelectedKey(info().key)
+                    const isSelected = () => selection.isSelected(info().key)
                     const selectionId = createUniqueId()
                     const selectionStatus = (
                       <Show when={isSelected()}>
@@ -602,7 +536,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 <For each={sortedEntries()}>
                   {(entry) => {
                     const info = () => catalogEntryInfo(entry, props.openArtifacts)
-                    const isSelected = () => isSelectedKey(info().key)
+                    const isSelected = () => selection.isSelected(info().key)
                     return (
                       <tr
                         class={[
@@ -622,7 +556,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                         onClick={(e) => {
                           if ((e.target as HTMLElement).closest('button, input'))
                             return
-                          handleRowSelect(info().key, e)
+                          selection.click(info().key, e)
                         }}
                       >
                         <td class={styles.libraryTd}>
@@ -631,7 +565,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                             aria-label={`Select ${info().title}`}
                             data-artifact-row-action="select"
                             checked={isSelected()}
-                            onChange={e => toggleCheckbox(info().key, e.currentTarget.checked)}
+                            onChange={e => selection.check(info().key, e.currentTarget.checked)}
                           />
                         </td>
                         <td class={styles.libraryTd}>

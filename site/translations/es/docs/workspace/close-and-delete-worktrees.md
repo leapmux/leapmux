@@ -3,7 +3,7 @@ title: "Cerrar y eliminar worktrees"
 description: "Decida qué ocurre con el trabajo al cerrar la última pestaña de un worktree de Git, elimine un worktree sin perder commits y limpie los worktrees antiguos."
 type: docs
 weight: 7
-source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
+source_blob: 51abeeec04cae347d4289b0966178ad29643e254
 ---
 
 Esta página muestra qué puede perder al cerrar o eliminar un [worktree](/docs/workspace/worktrees-and-branches/), y cómo encontrar y eliminar los que ya no necesita.
@@ -133,5 +133,5 @@ LeapMux no puede saber si Git completó el trabajo. Compruebe la rama remota o l
 ## Páginas relacionadas {#related}
 
 - [Worktrees y ramas](/docs/workspace/worktrees-and-branches/): cree un worktree, confirme los cambios y envíe el trabajo al repositorio remoto.
-- [Archivar o eliminar un espacio de trabajo](/docs/workspace/workspaces/#archive-or-delete-a-workspace): qué conserva un espacio de trabajo en el disco.
+- [Archivar o eliminar un espacio de trabajo](/docs/workspace/archive-and-delete/): qué conserva un espacio de trabajo en el disco.
 - [Comandos de Git y de archivos](/docs/reference/commands/git-and-files/): inspeccione y elimine worktrees desde un script.

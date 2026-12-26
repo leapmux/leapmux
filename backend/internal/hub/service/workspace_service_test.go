@@ -21,14 +21,20 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 type nudgeRecorder struct {
-	mu  sync.Mutex
-	ids []string
+	mu       sync.Mutex
+	ids      []string
+	accounts []string
+}
+
+func (r *nudgeRecorder) NudgeAccountStore(workerID string) {
+	r.mu.Lock()
+	r.accounts = append(r.accounts, workerID)
+	r.mu.Unlock()
 }
 
 func (r *nudgeRecorder) NudgeReconcile(workerID string) {
@@ -52,10 +58,10 @@ func TestWorkspaceServiceDeleteWorkspaceFansOutToOwnersWorkersOnly(t *testing.T)
 	stranger := storetest.SeedUser(t, st, "fanout-stranger")
 	ownerWorker := storetest.SeedWorker(t, st, owner.ID)
 	strangerWorker := storetest.SeedWorker(t, st, stranger.ID)
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "deleted")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	// The stranger's tab sits in the stranger's own workspace: the composite
 	// workspace key refuses a row whose user does not own its workspace.
-	strangerWorkspaceID := storetest.SeedWorkspace(t, st, stranger.ID, "stranger's")
+	strangerWorkspaceID := storetest.SeedWorkspace(t, st, stranger.ID)
 
 	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
 		UserID: userid.MustNew(owner.ID), NodeID: "tile-owner", WorkspaceID: workspaceID,
@@ -90,6 +96,29 @@ func TestWorkspaceServiceDeleteWorkspaceFansOutToOwnersWorkersOnly(t *testing.T)
 	assert.Equal(t, "tab-owner", tabs[0].GetTabId(), "the stranger's tab is not the owner's worker's to tear down")
 }
 
+// Each machine keeps the title of a workspace, also one without a tab there, so each one
+// must hear of the deletion.
+func TestWorkspaceServiceDeleteWorkspaceNudgesTheAccountStoreOfEachWorker(t *testing.T) {
+	t.Parallel()
+
+	st := hubtestutil.OpenTestStore(t)
+	owner, stranger := storetest.SeedUser(t, st, "nudge-owner"), storetest.SeedUser(t, st, "nudge-stranger")
+	first, second := storetest.SeedWorker(t, st, owner.ID), storetest.SeedWorker(t, st, owner.ID)
+	removed := storetest.SeedWorker(t, st, owner.ID)
+	require.NoError(t, st.Workers().MarkDeleted(t.Context(), removed.ID))
+	storetest.SeedWorker(t, st, stranger.ID)
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
+	nudges := &nudgeRecorder{}
+	svc := service.NewWorkspaceService(st, nudges)
+
+	_, err := svc.DeleteWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(stranger.ID)}), &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspaceID})
+	require.Error(t, err)
+	assert.Empty(t, nudges.accounts, "a refused deletion")
+	_, err = svc.DeleteWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(owner.ID)}), &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspaceID})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{first.ID, second.ID}, nudges.accounts)
+}
+
 // A workspace reports its creation time as an instant, read from the stored
 // row, so a client never parses a formatted string.
 func TestWorkspaceService_GetWorkspace_ReportsCreatedAtAsAnInstant(t *testing.T) {
@@ -97,7 +126,7 @@ func TestWorkspaceService_GetWorkspace_ReportsCreatedAtAsAnInstant(t *testing.T)
 
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "created-at-owner")
-	wsID := storetest.SeedWorkspace(t, st, owner.ID, "Dated")
+	wsID := storetest.SeedWorkspace(t, st, owner.ID)
 	row, err := st.Workspaces().GetByID(context.Background(), wsID)
 	require.NoError(t, err)
 
@@ -125,11 +154,11 @@ func TestWorkspaceService_ListWorkspaces_DelegationSeesTheOwnersWorkspaces(t *te
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
-	wsA := storetest.SeedWorkspace(t, st, user.ID, "A")
-	wsB := storetest.SeedWorkspace(t, st, user.ID, "B")
+	wsA := storetest.SeedWorkspace(t, st, user.ID)
+	wsB := storetest.SeedWorkspace(t, st, user.ID)
 	// Another user's workspace, to prove the listing is still owner-scoped.
 	other := storetest.SeedUser(t, st, "bob")
-	storetest.SeedWorkspace(t, st, other.ID, "Other")
+	storetest.SeedWorkspace(t, st, other.ID)
 
 	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{
@@ -153,7 +182,7 @@ func TestWorkspaceService_GetWorkspace_NonOwnerIsDenied(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "owner")
 	other := storetest.SeedUser(t, st, "other")
-	wsID := storetest.SeedWorkspace(t, st, owner.ID, "Owned")
+	wsID := storetest.SeedWorkspace(t, st, owner.ID)
 
 	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(other.ID)})
@@ -179,7 +208,7 @@ func TestWorkspaceService_LocateTile_FindsByWorkspaceRoot(t *testing.T) {
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
-	ws := storetest.SeedWorkspace(t, st, user.ID, "WS")
+	ws := storetest.SeedWorkspace(t, st, user.ID)
 	uid := userid.MustNew(user.ID)
 	require.NoError(t, st.Layout().UpsertNode(context.Background(), store.UpsertLayoutNodeParams{
 		UserID: uid, NodeID: "root-1", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
@@ -198,7 +227,7 @@ func TestWorkspaceService_LocateTile_FindsNestedNodeByWorkspaceID(t *testing.T) 
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
-	ws := storetest.SeedWorkspace(t, st, user.ID, "WS")
+	ws := storetest.SeedWorkspace(t, st, user.ID)
 	uid := userid.MustNew(user.ID)
 	for _, n := range []store.UpsertLayoutNodeParams{
 		{UserID: uid, NodeID: "root-1", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT},
@@ -257,11 +286,11 @@ func TestWorkspaceService_LocateTile_TransientStoreErrorIsRetryable(t *testing.T
 		"a transient layout store failure must be retryable Internal, not NotFound")
 }
 
-// --- UpdateWorkspaceMeta ---
+// --- SetWorkspacePinned ---
 //
 // An archived workspace is read-only everywhere in the app: the tab bar's `+`
 // disappears, the branch menu is hidden, and `isWorkspaceMutatable` states the
-// rule. Hiding the menu item is not enforcement, though -- UpdateWorkspaceMeta is
+// rule. Hiding the menu item is not enforcement, though -- SetWorkspacePinned is
 // reachable from the CLI and from any client -- so the hub refuses it too.
 //
 // The user goes through service.CreateUser rather than storetest.SeedUser:
@@ -331,7 +360,7 @@ func newMoveWorkspaceEnv(t *testing.T, username string) moveWorkspaceEnv {
 	env := moveWorkspaceEnv{
 		st:           st,
 		owner:        owner,
-		workspaceID:  storetest.SeedWorkspace(t, st, user.ID, "target"),
+		workspaceID:  storetest.SeedWorkspace(t, st, user.ID),
 		inProgressID: sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS),
 		archivedID:   sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED),
 		nudges:       &nudgeRecorder{},
@@ -418,9 +447,9 @@ func TestWorkspaceService_MoveWorkspace_SharedOrder(t *testing.T) {
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "shared-order")
 	ctx := env.ownerCtx()
-	first, err := env.svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, env.owner.String(), "First"))
+	first, err := env.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	last, err := env.svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, env.owner.String(), "Last"))
+	last, err := env.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	req := &leapmuxv1.MoveWorkspaceRequest{
 		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
@@ -463,7 +492,7 @@ func TestWorkspaceService_MoveWorkspace_SpacesTiedRanks(t *testing.T) {
 	env := newMoveWorkspaceEnv(t, "tied-rank")
 	ctx := env.ownerCtx()
 	for _, section := range []string{env.inProgressID, ""} {
-		ws := storetest.SeedWorkspace(t, env.st, env.owner.String(), "peer")
+		ws := storetest.SeedWorkspace(t, env.st, env.owner.String())
 		require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: env.owner, WorkspaceID: ws, SectionID: section, Position: "n",
 		}))
@@ -513,11 +542,11 @@ func TestWorkspaceService_MoveWorkspace_ArchivesAndUnarchivesByTheSectionTypeAnd
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "move-archive")
 	ctx := context.Background()
-	existingArchived := storetest.SeedWorkspace(t, env.st, env.owner.String(), "existing archived")
+	existingArchived := storetest.SeedWorkspace(t, env.st, env.owner.String())
 	require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 		UserID: env.owner, WorkspaceID: existingArchived, SectionID: env.archivedID, Position: "x",
 	}))
-	existingActive := storetest.SeedWorkspace(t, env.st, env.owner.String(), "existing active")
+	existingActive := storetest.SeedWorkspace(t, env.st, env.owner.String())
 	require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 		UserID: env.owner, WorkspaceID: existingActive, SectionID: env.inProgressID, Position: "y",
 	}))
@@ -716,7 +745,7 @@ func TestWorkspaceService_MoveWorkspace_ConcurrentMovesGetDistinctRanks(t *testi
 	// concurrency to reproduce it.
 	positions := make(map[string]string)
 	for _, name := range []string{"ws-one", "ws-two", "ws-three"} {
-		workspaceID := storetest.SeedWorkspace(t, st, user.ID, name)
+		workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: owner, WorkspaceID: workspaceID, SectionID: inProgressID, Position: "n",
 		}))
@@ -750,7 +779,7 @@ func TestWorkspaceService_MoveWorkspace_RefusesForeignWorkspace(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	owner := seedUserWithSections(t, st, "archive-owner")
 	stranger := seedUserWithSections(t, st, "archive-stranger")
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "owned")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(stranger.ID)})
 
@@ -830,7 +859,7 @@ func TestWorkspaceService_MoveWorkspace_RollsBackTransactionFailures(t *testing.
 			base := hubtestutil.OpenTestStore(t)
 			user := seedUserWithSections(t, base, "archive-failure-"+testCase.username)
 			owner := userid.MustNew(user.ID)
-			workspaceID := storetest.SeedWorkspace(t, base, user.ID, "target")
+			workspaceID := storetest.SeedWorkspace(t, base, user.ID)
 			inProgressID := sectionIDOfType(t, base, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 			placeWorkspaceInSection(t, base, user.ID, workspaceID, inProgressID)
 			nudges := &nudgeRecorder{}
@@ -856,83 +885,37 @@ func TestWorkspaceService_MoveWorkspace_RollsBackTransactionFailures(t *testing.
 	}
 }
 
-func TestWorkspaceService_UpdateWorkspaceMeta_RenamesALiveWorkspace(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	ctx := context.Background()
-	user := seedUserWithSections(t, st, "rename-live")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "before")
-	placeWorkspaceInSection(t, st, user.ID, workspaceID,
-		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS))
-
-	svc := service.NewWorkspaceService(st, nil)
-	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
-	_, err := svc.UpdateWorkspaceMeta(authCtx, sealtest.NewTitleRequest(t, user.ID, workspaceID, "after", 1))
-	require.NoError(t, err)
-
-	ws, err := st.Workspaces().GetByID(ctx, workspaceID)
-	require.NoError(t, err)
-	assert.Equal(t, "after", sealtest.Title(t, user.ID, workspaceID, ws.SealedMeta))
-}
-
 // An UNPLACED workspace is not archived. A workspace created by the CLI has no
 // section item until the client files it, and the sidebar shows it under In
-// progress; refusing the rename there would break the ordinary case.
-func TestWorkspaceService_UpdateWorkspaceMeta_RenamesAnUnplacedWorkspace(t *testing.T) {
+// progress; refusing the pin there would break the ordinary case.
+func TestWorkspaceService_SetWorkspacePinned_ChangesAnUnplacedWorkspace(t *testing.T) {
 	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	ctx := context.Background()
 	user := seedUserWithSections(t, st, "rename-unplaced")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "before")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 
 	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
-	_, err := svc.UpdateWorkspaceMeta(authCtx, sealtest.NewTitleRequest(t, user.ID, workspaceID, "after", 1))
+	_, err := svc.SetWorkspacePinned(authCtx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: workspaceID, Pinned: true})
 	require.NoError(t, err)
 
 	ws, err := st.Workspaces().GetByID(ctx, workspaceID)
 	require.NoError(t, err)
-	assert.Equal(t, "after", sealtest.Title(t, user.ID, workspaceID, ws.SealedMeta))
-}
-
-func TestWorkspaceService_UpdateWorkspaceMeta_RefusesArchived(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	ctx := context.Background()
-	user := seedUserWithSections(t, st, "rename-archived")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "before")
-	placeWorkspaceInSection(t, st, user.ID, workspaceID,
-		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED))
-
-	svc := service.NewWorkspaceService(st, nil)
-	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
-	_, err := svc.UpdateWorkspaceMeta(authCtx, sealtest.NewTitleRequest(t, user.ID, workspaceID, "after", 1))
-	require.Error(t, err)
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
-		"the workspace is well-formed and owned; only its state forbids the write")
-	// The VERB, not just "archived": the guard takes it as a parameter so the
-	// next mutation that adopts it cannot report a rename that never ran.
-	assert.Contains(t, err.Error(), "cannot rename an archived workspace")
-
-	// The guard aborts the transaction, so the title is untouched.
-	ws, getErr := st.Workspaces().GetByID(ctx, workspaceID)
-	require.NoError(t, getErr)
-	assert.Equal(t, "before", sealtest.Title(t, user.ID, workspaceID, ws.SealedMeta))
+	assert.True(t, ws.Pinned)
 }
 
 // Unarchiving is a MoveWorkspace, which stays unguarded by design -- archive
 // and unarchive are the same call, distinguished only by the section id. A
-// workspace moved back out becomes renamable again.
-func TestWorkspaceService_UpdateWorkspaceMeta_AllowedAgainAfterUnarchive(t *testing.T) {
+// workspace moved back out accepts a pin again.
+func TestWorkspaceService_SetWorkspacePinned_AllowedAgainAfterUnarchive(t *testing.T) {
 	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	ctx := context.Background()
 	user := seedUserWithSections(t, st, "rename-unarchived")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "before")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
 		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED))
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
@@ -940,25 +923,25 @@ func TestWorkspaceService_UpdateWorkspaceMeta_AllowedAgainAfterUnarchive(t *test
 
 	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
-	_, err := svc.UpdateWorkspaceMeta(authCtx, sealtest.NewTitleRequest(t, user.ID, workspaceID, "after", 1))
+	_, err := svc.SetWorkspacePinned(authCtx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: workspaceID, Pinned: true})
 	require.NoError(t, err)
 
 	ws, err := st.Workspaces().GetByID(ctx, workspaceID)
 	require.NoError(t, err)
-	assert.Equal(t, "after", sealtest.Title(t, user.ID, workspaceID, ws.SealedMeta))
+	assert.True(t, ws.Pinned)
 }
 
 // Another user cannot archive the caller's workspace, so the caller's own
-// workspace stays renamable: the composite placement key refuses a second
+// workspace still accepts a pin: the composite placement key refuses a second
 // user's placement of it outright.
-func TestWorkspaceService_UpdateWorkspaceMeta_AnotherUserCannotArchiveTheWorkspace(t *testing.T) {
+func TestWorkspaceService_SetWorkspacePinned_AnotherUserCannotArchiveTheWorkspace(t *testing.T) {
 	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	ctx := context.Background()
 	owner := seedUserWithSections(t, st, "rename-owner")
 	other := seedUserWithSections(t, st, "rename-other")
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "before")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	placeWorkspaceInSection(t, st, owner.ID, workspaceID,
 		sectionIDOfType(t, st, owner.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS))
 	// The OTHER user tries to file the same workspace id into THEIR archive.
@@ -971,12 +954,12 @@ func TestWorkspaceService_UpdateWorkspaceMeta_AnotherUserCannotArchiveTheWorkspa
 
 	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(owner.ID)})
-	_, err := svc.UpdateWorkspaceMeta(authCtx, sealtest.NewTitleRequest(t, owner.ID, workspaceID, "after", 1))
+	_, err := svc.SetWorkspacePinned(authCtx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: workspaceID, Pinned: true})
 	require.NoError(t, err)
 
 	ws, err := st.Workspaces().GetByID(ctx, workspaceID)
 	require.NoError(t, err)
-	assert.Equal(t, "after", sealtest.Title(t, owner.ID, workspaceID, ws.SealedMeta))
+	assert.True(t, ws.Pinned)
 }
 
 // Archive then delete is a normal flow, and Delete stays unguarded.
@@ -986,7 +969,7 @@ func TestWorkspaceService_DeleteWorkspace_StillWorksOnAnArchivedWorkspace(t *tes
 	st := hubtestutil.OpenTestStore(t)
 	ctx := context.Background()
 	user := seedUserWithSections(t, st, "delete-archived")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "doomed")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
 		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED))
 
@@ -1017,7 +1000,7 @@ func TestWorkspaceDeletionRevokesAViewerOmittedFromTheTabIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := userid.MustNew(storetest.SeedUser(t, st, "persisted-viewer-owner").ID)
 	worker := storetest.SeedWorker(t, st, owner.String())
-	workspace := storetest.SeedWorkspace(t, st, owner.String(), "Deleted workspace")
+	workspace := storetest.SeedWorkspace(t, st, owner.String())
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 		_, err := store.LockArtifactViewerWorkspaces(ctx, tx, owner, []string{workspace})
 		if err != nil {
@@ -1048,7 +1031,7 @@ func TestDeleteWorkspaceRefusesZeroAndForeignCallers(t *testing.T) {
 	ctx := t.Context()
 	owner := storetest.SeedUser(t, st, "delete-guard-owner")
 	stranger := storetest.SeedUser(t, st, "delete-guard-stranger")
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "guarded")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	svc := service.NewWorkspaceService(st, nil)
 
 	for _, caller := range []userid.UserID{{}, userid.MustNew(stranger.ID)} {
@@ -1079,7 +1062,7 @@ func TestCreateWorkspaceRepeatsReturnTheSameWorkspace(t *testing.T) {
 	notes, unsubscribe := broadcaster.Subscribe(t.Context(), e.owner, false)
 	t.Cleanup(unsubscribe)
 	svc := service.NewWorkspaceService(e.st, nil).WithBroadcaster(broadcaster)
-	req := sealtest.CreateWorkspaceRequest(t, e.owner.String(), "First")
+	req := &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()}
 	req.SectionId, req.Pinned = e.inProgressID, true
 
 	type result struct {
@@ -1103,9 +1086,8 @@ func TestCreateWorkspaceRepeatsReturnTheSameWorkspace(t *testing.T) {
 	require.True(t, proto.Equal(workspace, second.response.GetWorkspace()), "both calls return the one workspace")
 	assert.Equal(t, req.GetWorkspaceId(), workspace.GetId())
 	assert.Equal(t, e.owner.String(), workspace.GetCreatedBy())
-	assert.Equal(t, "First", sealtest.Title(t, e.owner.String(), workspace.GetId(), workspace.GetSealedMeta()))
+	assert.NotEqual(t, first.response.GetCreated(), second.response.GetCreated(), "only one of the calls created it")
 	assert.True(t, workspace.GetPinned())
-	assert.EqualValues(t, 1, workspace.GetRevision())
 	assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, workspace.GetArchiveState())
 	<-notes
 	select {
@@ -1132,13 +1114,10 @@ func TestCreateWorkspaceRepeatsReturnTheSameWorkspace(t *testing.T) {
 
 	// The answer of a late repeat shows what happened since, so the client can tell
 	// that the user already works in the workspace.
-	_, err = svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, e.owner.String(), workspace.GetId(), "Later", 1))
-	require.NoError(t, err)
 	placeWorkspaceInSection(t, e.st, e.owner.String(), workspace.GetId(), e.archivedID)
 	late, err := svc.CreateWorkspace(ctx, req)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, late.GetWorkspace().GetRevision())
-	assert.Equal(t, "Later", sealtest.Title(t, e.owner.String(), workspace.GetId(), late.GetWorkspace().GetSealedMeta()))
+	assert.False(t, late.GetCreated())
 	assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, late.GetWorkspace().GetArchiveState())
 
 	_, err = svc.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspace.GetId()})
@@ -1156,29 +1135,12 @@ func TestCreateWorkspaceRefusesTheIDOfAnotherUser(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	owner, other := storetest.SeedUser(t, st, "id-owner"), storetest.SeedUser(t, st, "id-other")
 	svc := service.NewWorkspaceService(st, nil)
-	req := sealtest.CreateWorkspaceRequest(t, owner.ID, "Mine")
+	req := &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()}
 	_, err := svc.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(owner.ID)}), req)
 	require.NoError(t, err)
 	response, err := svc.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(other.ID)}), req)
 	require.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 	require.Nil(t, response, "the refusal shows nothing of the workspace")
-}
-
-func TestWorkspaceMetadataMustBeSealed(t *testing.T) {
-	t.Parallel()
-	e := newMoveWorkspaceEnv(t, "sealed")
-	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
-	sealed := sealtest.WorkspaceMeta(t, e.owner.String(), e.workspaceID, "ok")
-	version2 := slices.Clone(sealed)
-	version2[4] = 2
-	for name, meta := range map[string][]byte{
-		"nothing": nil, "a plain title": []byte("Auth PKCE"), "300 bytes": make([]byte, 300), "256 zeros": make([]byte, 256), "version 2": version2,
-	} {
-		_, err := e.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate(), SealedMeta: meta})
-		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "create with %s", name)
-		_, err = e.svc.UpdateWorkspaceMeta(ctx, &leapmuxv1.UpdateWorkspaceMetaRequest{WorkspaceId: e.workspaceID, SealedMeta: meta, ExpectedRevision: 1})
-		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "update with %s", name)
-	}
 }
 
 func TestWorkspaceCreationRefusalAndAtomicRootCreation(t *testing.T) {
@@ -1196,12 +1158,12 @@ func TestWorkspaceCreationRefusalAndAtomicRootCreation(t *testing.T) {
 		{foreign, id.Generate(), connect.CodeNotFound}, {"missing", id.Generate(), connect.CodeNotFound},
 		{files, id.Generate(), connect.CodeInvalidArgument}, {e.archivedID, id.Generate(), connect.CodeFailedPrecondition},
 	} {
-		req := sealtest.CreateWorkspaceRequest(t, e.owner.String(), "OK")
+		req := &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()}
 		req.WorkspaceId, req.SectionId = tc.workspaceID, tc.section
 		_, err := e.svc.CreateWorkspace(ctx, req)
 		require.Equal(t, tc.code, connect.CodeOf(err), "%+v", tc)
 	}
-	req := sealtest.CreateWorkspaceRequest(t, e.owner.String(), "Atomic")
+	req := &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()}
 	req.SectionId = e.inProgressID
 	failed := service.NewWorkspaceService(archiveFailureStore{Store: e.st, failMove: true}, nil)
 	_, err := failed.CreateWorkspace(ctx, req)
@@ -1217,23 +1179,6 @@ func TestWorkspaceCreationRefusalAndAtomicRootCreation(t *testing.T) {
 	row, err := e.st.Workspaces().GetByID(ctx, created.GetWorkspace().GetId())
 	require.NoError(t, err)
 	require.NotEmpty(t, row.RootNodeID)
-}
-
-func TestUpdateWorkspaceMetaNeedsTheCurrentRevision(t *testing.T) {
-	t.Parallel()
-	e := newMoveWorkspaceEnv(t, "revision")
-	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
-	first, err := e.svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, e.owner.String(), e.workspaceID, "First", 1))
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, first.GetWorkspace().GetRevision())
-	assert.Equal(t, "First", sealtest.Title(t, e.owner.String(), e.workspaceID, first.GetWorkspace().GetSealedMeta()))
-	for _, stale := range []uint64{0, 1, 3} {
-		_, err = e.svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, e.owner.String(), e.workspaceID, "Stale", stale))
-		require.Equal(t, connect.CodeAborted, connect.CodeOf(err), "revision %d", stale)
-	}
-	got, err := e.svc.GetWorkspace(ctx, &leapmuxv1.GetWorkspaceRequest{WorkspaceId: e.workspaceID})
-	require.NoError(t, err)
-	assert.Equal(t, "First", sealtest.Title(t, e.owner.String(), e.workspaceID, got.GetWorkspace().GetSealedMeta()))
 }
 
 func TestSetWorkspacePinned(t *testing.T) {
@@ -1268,11 +1213,7 @@ func TestWorkspaceLifecycleRefusesADelegationToken(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner, Credential: auth.DelegationCredential("test-delegation", "worker-mint")})
 	for name, call := range map[string]func() error{
 		"CreateWorkspace": func() error {
-			_, err := e.svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, e.owner.String(), "x"))
-			return err
-		},
-		"UpdateWorkspaceMeta": func() error {
-			_, err := e.svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, e.owner.String(), e.workspaceID, "x", 1))
+			_, err := e.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 			return err
 		},
 		"SetWorkspacePinned": func() error {
@@ -1295,7 +1236,7 @@ func TestArchivedWorkspacesHaveTheirOwnList(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
 	var archived []string
 	for range 3 {
-		workspaceID := storetest.SeedWorkspace(t, e.st, e.owner.String(), "archived")
+		workspaceID := storetest.SeedWorkspace(t, e.st, e.owner.String())
 		require.NoError(t, e.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: e.owner, WorkspaceID: workspaceID, SectionID: e.archivedID, Position: string(rune('a' + len(archived))),
 		}))
@@ -1333,7 +1274,7 @@ func TestWorkspaceArchiveEvent(t *testing.T) {
 	t.Parallel()
 	e := newMoveWorkspaceEnv(t, "event")
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
-	e.workspaceID = storetest.SeedWorkspace(t, e.st, e.owner.String(), "no tabs")
+	e.workspaceID = storetest.SeedWorkspace(t, e.st, e.owner.String())
 	broadcaster := syncbus.NewMemoryBroadcaster()
 	t.Cleanup(broadcaster.Close)
 	ownerCh, ownerUnsub := broadcaster.Subscribe(ctx, e.owner, false)
@@ -1397,7 +1338,7 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 
 	// CreateWorkspace is idempotent by its workspace_id, and it seeds the root LEAF
 	// atomically.
-	createReq := sealtest.CreateWorkspaceRequest(t, user.ID, "Primary")
+	createReq := &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()}
 	createReq.SectionId = inProgressID
 	created, err := svc.CreateWorkspace(ownerCtx, createReq)
 	require.NoError(t, err)
@@ -1421,12 +1362,10 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 	assert.NotZero(t, createNote.Domains&syncbus.DomainLayout)
 	assert.NotZero(t, createNote.Domains&syncbus.DomainLayoutJournal)
 
-	// UpdateWorkspaceMeta succeeds on an active workspace and emits DomainLayoutJournal.
-	_, err = svc.UpdateWorkspaceMeta(ownerCtx, sealtest.NewTitleRequest(t, user.ID, wsID, "Primary Renamed", 1))
+	// SetWorkspacePinned succeeds on an active workspace.
+	_, err = svc.SetWorkspacePinned(ownerCtx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: wsID, Pinned: true})
 	require.NoError(t, err)
-	renameNote := <-ownerCh
-	assert.NotZero(t, renameNote.Domains&syncbus.DomainWorkspaces)
-	assert.NotZero(t, renameNote.Domains&syncbus.DomainLayoutJournal)
+	assert.Equal(t, syncbus.DomainWorkspaces, (<-ownerCh).Domains)
 
 	// MoveWorkspace rejects stale expected_archive_state, succeeds with matching state.
 	_, err = svc.MoveWorkspace(ownerCtx, &leapmuxv1.MoveWorkspaceRequest{
@@ -1444,13 +1383,13 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 	require.NoError(t, err)
 	<-ownerCh
 
-	// UpdateWorkspaceMeta refuses an archived workspace.
-	_, err = svc.UpdateWorkspaceMeta(ownerCtx, sealtest.NewTitleRequest(t, user.ID, wsID, "Should Fail", 1))
+	// SetWorkspacePinned refuses an archived workspace.
+	_, err = svc.SetWorkspacePinned(ownerCtx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: wsID})
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 
 	// Create a sibling workspace with rows in all four layout tables to verify
 	// DeleteWorkspace does not delete rows belonging to other workspaces.
-	siblingReq := sealtest.CreateWorkspaceRequest(t, user.ID, "Sibling")
+	siblingReq := &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()}
 	siblingReq.SectionId = inProgressID
 	siblingResp, err := svc.CreateWorkspace(ownerCtx, siblingReq)
 	require.NoError(t, err)

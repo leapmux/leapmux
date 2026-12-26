@@ -24,7 +24,7 @@ export interface ControlRequestSwitch {
 export interface ControlDecisionAction {
   label: string
   testId: string
-  onSelect: () => void | Promise<void>
+  onSelect: () => void | Promise<unknown>
   /**
    * The action REFUSES the request. The overflow menu draws it in the danger
    * colour, so "Reject always" does not read as one more way to allow.

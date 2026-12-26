@@ -577,8 +577,21 @@ func TestRegisterRequiresTheRuleForAgents(t *testing.T) {
 	nothing := func(context.Context, channel.Caller, *leapmuxv1.AnswerControlRequest, channel.ResponseWriter) {}
 	for _, procedure := range []string{"ProbeAgentWrite", "ProbeTerminalWrite"} {
 		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
-		assert.PanicsWithValue(t, "worker method "+procedure+" needs an entry in agentRules exactly when its scope changes an agent or a terminal", func() {
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs an entry in agentRules or in userOnlyProcedures when its scope changes an agent, a terminal, or the memory, and none in agentRules otherwise", func() {
 			registerOwnerGuarded(o, procedure, dispatchPlain, nothing)
+		})
+	}
+	for procedure := range userOnlyProcedures {
+		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs registerUserOnly exactly when it stands in userOnlyProcedures", func() {
+			registerOwnerGuarded(o, procedure, dispatchPlain, nothing)
+		})
+		assert.NotContains(t, agentRules, procedure)
+	}
+	for _, procedure := range []string{"ProbeAgent", "ProbeAgentWrite", leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure} {
+		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs registerUserOnly exactly when it stands in userOnlyProcedures", func() {
+			registerUserOnly(o, procedure, dispatchPlain, nothing)
 		})
 	}
 	const restricted = leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure

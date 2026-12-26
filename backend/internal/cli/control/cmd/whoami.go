@@ -107,77 +107,56 @@ func whoamiOverIPC(inv *cli.Invocation, c *control.WorkerIPCClient) (whoamiResul
 // best-effort basis so an agent inside a tab gets full orientation in one call.
 func enrichWhoamiTab(ctx context.Context, c *control.WorkerIPCClient, resp *leapmuxv1.WhoamiResponse, out *whoamiResult) {
 	var (
-		workspaceID    string
-		tileID         string
-		workspaceTitle string
-		details        map[string]tabDetail
-		workerNames    map[string]string
-		workerID       = resp.GetWorkerId()
+		workspaceID string
+		tileID      string
+		titles      resolve.WorkspaceTitles
+		details     map[string]tabDetail
+		workerNames map[string]string
+		workerID    = resp.GetWorkerId()
 	)
-	fetchWorkspaceTitle := func(wsID string) string {
-		if wsID == "" {
-			return ""
-		}
-		var wsResp leapmuxv1.GetWorkspaceResponse
-		if err := hubCallUnary(ctx, c, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure,
-			&leapmuxv1.GetWorkspaceRequest{WorkspaceId: wsID}, &wsResp); err == nil {
-			workspace := wsResp.GetWorkspace()
-			if titles, err := openWorkspaceTitles(ctx, c, []*leapmuxv1.Workspace{workspace}); err == nil {
-				return titleOrLocked(titles, workspace.GetId())
-			}
-		}
-		return ""
-	}
+	var wg sync.WaitGroup
+	wg.Go(func() { titles = currentWorkspaceTitles(ctx, c) })
 
 	if workerID != "" {
 		lightTab := &leapmuxv1.WorkspaceTab{
 			Tab:      &leapmuxv1.TabIdent{TabId: resp.GetTabId(), TabType: resp.GetTabType()},
 			WorkerId: workerID,
 		}
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			var loc leapmuxv1.LocateTabResponse
 			if err := hubCallUnary(ctx, c, leapmuxv1connect.WorkspaceServiceLocateTabProcedure,
 				&leapmuxv1.LocateTabRequest{TabId: resp.GetTabId(), TabType: resp.GetTabType()}, &loc); err == nil && loc.GetTab() != nil {
 				row := loc.GetTab()
 				workspaceID = row.GetWorkspaceId()
 				tileID = row.GetTileId()
-				workspaceTitle = fetchWorkspaceTitle(workspaceID)
 			}
-		}()
-		go func() {
-			defer wg.Done()
+		})
+		wg.Go(func() {
 			details, workerNames = fetchTabDetailsAndWorkers(ctx, c, []*leapmuxv1.WorkspaceTab{lightTab}, true)
-		}()
+		})
 		wg.Wait()
 	} else {
 		var loc leapmuxv1.LocateTabResponse
 		if err := hubCallUnary(ctx, c, leapmuxv1connect.WorkspaceServiceLocateTabProcedure,
 			&leapmuxv1.LocateTabRequest{TabId: resp.GetTabId(), TabType: resp.GetTabType()}, &loc); err != nil || loc.GetTab() == nil {
+			wg.Wait()
 			return
 		}
 		row := loc.GetTab()
 		workspaceID = row.GetWorkspaceId()
 		tileID = row.GetTileId()
 		workerID = row.GetWorkerId()
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			workspaceTitle = fetchWorkspaceTitle(workspaceID)
-		}()
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			details, workerNames = fetchTabDetailsAndWorkers(ctx, c, []*leapmuxv1.WorkspaceTab{row}, true)
-		}()
+		})
 		wg.Wait()
 	}
 
 	out.WorkspaceID = workspaceID
 	out.TileID = tileID
-	out.WorkspaceTitle = workspaceTitle
+	if workspaceID != "" {
+		out.WorkspaceTitle = shownTitle(titles, workspaceID)
+	}
 	if name := workerNames[workerID]; name != "" {
 		out.WorkerName = name
 	}

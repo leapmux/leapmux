@@ -3,7 +3,7 @@ title: "Mise à niveau, sauvegarde et désinstallation"
 description: "Sauvegardez et restaurez un Hub LeapMux et ses Workers, installez une nouvelle version dans le bon ordre, revenez à l’ancienne et désinstallez une instance."
 type: docs
 weight: 12
-source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
+source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
 ---
 
 Cette page indique comment sauvegarder les données d’un Hub, comment installer une nouvelle version et comment désinstaller LeapMux d’un serveur. Pour LeapMux sur votre propre ordinateur, consultez les sections [Mettre à jour](/docs/getting-started/installation/#update) et [Désinstaller](/docs/getting-started/installation/#remove) de la page d’installation.
@@ -46,7 +46,7 @@ Le Hub ne stocke pas les conversations de vos agents. Elles se trouvent sur chaq
 | Fichier | Sans sauvegarde |
 | --- | --- |
 | `credentials.json` | Vous devez [enregistrer de nouveau la machine](/docs/machines/outbound-worker/), et elle devient un nouveau Worker |
-| `worker.db` | Les conversations, la sortie des terminaux et les hôtes SSH enregistrés sont perdus |
+| `worker.db` | Les conversations, la sortie des terminaux et les hôtes SSH enregistrés sont perdus. Si le compte n’a aucune autre machine, les titres de ses espaces de travail et sa mémoire partagée sont perdus eux aussi. |
 
 ```bash
 umask 077
@@ -90,13 +90,15 @@ Vous pouvez effectuer la restauration sur le même serveur ou sur un nouveau. Su
 
 4. Connectez-vous à votre compte. Si le Hub a la même adresse qu’auparavant, ses Workers se reconnectent d’eux-mêmes en quelques minutes.
 
+La sauvegarde d’un Hub ne contient ni les titres des espaces de travail ni la [mémoire partagée](/docs/workspace/shared-memory/). Ces données se trouvent sur les Workers. Après la restauration, ils se mettent mutuellement à jour par l’intermédiaire du Hub, et vous n’avez rien à faire. Si deux machines ont modifié la même entrée auparavant, la modification la plus récente l’emporte. Un espace de travail créé après la sauvegarde n’existe plus. Ses entrées restent dans la mémoire partagée, où vous pouvez les déplacer ou les supprimer.
+
 Ne copiez que ces fichiers, et non le répertoire de données complet d’un autre compte. Le répertoire `lifecycle/` appartient au compte qui l’a créé, et un autre compte ne peut pas l’utiliser.
 
 - **PostgreSQL ou MySQL :** chargez votre export avec l’outil de la base de données, et restaurez `encryption.key`.
 - **Un Worker que vous avez enregistré après la sauvegarde :** le Hub restauré ne le connaît pas, et le refuse avec `HTTP 401`. [Supprimez son ancien enregistrement, puis enregistrez-le de nouveau](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 - **`another Hub is already running` :** la sauvegarde date de moins de 30 secondes. Attendez, puis démarrez de nouveau le Hub.
 
-Pour restaurer un Worker, arrêtez-le, mettez de côté les anciens fichiers `worker.db*`, copiez `credentials.json` et `worker.db` dans son répertoire de données, puis démarrez-le. N’utilisez jamais le même fichier `credentials.json` sur deux machines.
+Pour restaurer un Worker, arrêtez-le, mettez de côté les anciens fichiers `worker.db*`, copiez `credentials.json` et `worker.db` dans son répertoire de données, puis démarrez-le. N’utilisez jamais le même fichier `credentials.json` sur deux machines. Une autre machine du même compte met à jour les titres et la mémoire partagée : gardez-en donc une en ligne. Sans autre machine, c’est l’état de la sauvegarde qui fait foi.
 
 ## Mettre à niveau {#upgrade}
 

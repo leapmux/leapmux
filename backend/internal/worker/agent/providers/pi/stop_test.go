@@ -215,7 +215,7 @@ func TestPiIdleInterruptAndStopWaitClearContextResetSpansAndProgress(t *testing.
 		rig.agent.HandleOutput([]byte(`{"type":"agent_settled"}`))
 		require.Empty(t, sink.ClosedSpans())
 
-		id, err := rig.agent.ClearContext()
+		id, err := rig.agent.ClearContext("")
 		require.NoError(t, err)
 		assert.Equal(t, "new-sess", id)
 		assert.Equal(t, "/tmp/pi-clear.jsonl", sink.LastResumeHandle())

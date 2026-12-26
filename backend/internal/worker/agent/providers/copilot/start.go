@@ -65,7 +65,7 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 	}
 	a := &Agent{
 		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
-		sink: agent.NewModelProgressResetSink(sink), opts: opts,
+		sink: agent.NewModelProgressResetSink(sink), opts: opts, memoryStartText: opts.MemoryStartText,
 		options: optionmap.Map{copilotOptionFleet: strconv.FormatBool(fleet)},
 	}
 	// The open states a chosen level (newCopilotSessionConfig), so the level is the chosen

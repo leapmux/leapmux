@@ -333,7 +333,6 @@ func TestRunGitStatus_RunsBothRPCsConcurrentlyOnOneChannel(t *testing.T) {
 	}
 	hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}
 	h := startHubChannelHarness(t, hub, disp)
-	h.dispatcher.Handle(leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, channel.Registration{}, disp.DispatchWith)
 	h.dispatcher.Handle(leapmuxv1connect.WorkerGitServiceGetGitFileStatusProcedure, channel.Registration{}, disp.DispatchWith)
 
 	data := runControl(t, "git", "status", "--hub", h.url, "--worker", "worker-A", "--dir", "/repo").Data(t)

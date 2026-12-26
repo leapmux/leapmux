@@ -527,7 +527,7 @@ func TestGitReview_KeepsTheReasonOfARefusalOutsideATab(t *testing.T) {
 	w.callerIsAgent = true
 	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows("worker-A")}, w)
 	for _, procedure := range []string{
-		leapmuxv1connect.WorkerFileServiceStatFileProcedure, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure,
+		leapmuxv1connect.WorkerFileServiceStatFileProcedure, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure,
 	} {
 		harness.dispatcher.Handle(procedure, channel.Registration{}, w.DispatchWith)
 	}

@@ -42,6 +42,8 @@ function makeAllVariantItems(workspaceId: string): ClosedTabItem[] {
       resumeSessionId: 'sess-1',
       options: { model: 'claude-opus-4-6' },
       additionalDirs: ['/extra'],
+      roleId: 'on-call',
+      withoutWorkspaceMemory: true,
       scratch: true,
       parentTabId: 'p-1',
       tileId: 'tile-1',

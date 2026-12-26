@@ -35,6 +35,8 @@ type pendingControl struct {
 	// value marks a gateway request whose answer is one string.
 	value     bool
 	answering bool
+	// automaticFailed marks an approval that Hermes did not take from the YOLO mode.
+	automaticFailed bool
 	// payload is the stored request, while the user does not see it.
 	payload []byte
 }
@@ -57,6 +59,13 @@ type nativePrompt struct {
 	Description string   `json:"description"`
 	Question    string   `json:"question"`
 	MultiSelect bool     `json:"multi_select"`
+	// RunsOn is the machine that the command of an approval runs on. An approval of another part of
+	// Hermes than the command gate states none, such as the consent of an MCP server.
+	RunsOn string `json:"runs_on"`
+	// ApprovalKind is the kind of an approval that is no command, such as a schedule card.
+	ApprovalKind string `json:"approval_kind"`
+	// Edit is the change of a file that an approval asks about.
+	Edit json.RawMessage `json:"edit"`
 }
 
 const (
@@ -162,7 +171,7 @@ func (a *Agent) publishControl(key string, control *pendingControl, payload []by
 // holds dispatchMu.
 func (a *Agent) showControl(key string, control *pendingControl) {
 	a.mu.Lock()
-	payload, sessionID := control.payload, a.sessionID
+	payload, sessionID, automaticFailed := control.payload, a.sessionID, control.automaticFailed
 	control.payload = nil
 	waits := a.controls[key] == control
 	a.mu.Unlock()
@@ -171,6 +180,7 @@ func (a *Agent) showControl(key string, control *pendingControl) {
 	}
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: sessionID, NativeTurnID: a.out.admissionID, RequestID: key, InstanceID: control.instanceID, Payload: payload,
+		AutomaticAnswerFailed: automaticFailed,
 	})
 	if err != nil {
 		slog.Error("hermes could not publish a request", "agent_id", a.agentID, "request_id", key, "error", err)
@@ -343,7 +353,7 @@ func (a *Agent) approveInBackground(key string) {
 			}
 			slog.Warn("hermes did not take an automatic approval", "agent_id", a.agentID, "error", err)
 			a.mu.Lock()
-			control.answering = false
+			control.answering, control.automaticFailed = false, true
 			a.mu.Unlock()
 		}
 		a.opMu.Unlock()

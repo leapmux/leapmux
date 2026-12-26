@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -126,7 +126,7 @@ Um tile dividido em linhas e colunas, até o máximo de 20 por 20. Consulte [Til
 
 ### Hub {#hub}
 
-O servidor que conecta os seus navegadores aos seus Workers. Ele armazena as contas, os workspaces e o layout. O Hub vê os seus chats, os seus arquivos e os títulos dos seus workspaces somente em formato criptografado. Consulte [Como o LeapMux funciona](/docs/getting-started/how-it-works/).
+O servidor que conecta os seus navegadores aos seus Workers. Ele armazena as contas, os workspaces e o layout. O Hub vê os seus chats, os seus arquivos, os títulos dos seus workspaces e a memória compartilhada somente em formato criptografado. Consulte [Como o LeapMux funciona](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ Um shell que você abre e fecha sobre qualquer aba com ``⌃` `` / ``Ctrl+` ``. 
 
 ## R {#r}
 
-### Recovery Key (chave de recuperação) {#recovery-key}
-
-Uma cópia da chave que abre os títulos dos seus workspaces. Um novo dispositivo precisa dela quando nenhum dos seus Workers está disponível. A Recovery Key não recupera a sua conta. Consulte [Conta e aplicativos conectados](/docs/preferences/account/#save-your-recovery-key).
-
 ### Registration key (chave de registro) {#registration-key}
 
 Uma chave que permite que uma única máquina ingresse em um Hub sem aprovação no navegador. Ela se destina a scripts, funciona uma única vez e é válida por {{< duration registration-key-ttl >}}. Consulte [Registrar a partir de um script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role (função) {#role}
+
+Um papel que você define para agentes, como “Reviewer” (revisor). Uma função tem instruções e entradas próprias e pode selecionar o programa, o modelo, o nível de esforço e as permissões de um novo agente. Consulte [Dar uma função a um agente](/docs/workspace/shared-memory/#give-an-agent-a-role).
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ Um programa que o sistema operacional inicia automaticamente, quando você faz l
 A conversa salva de um agente. Ela permanece na máquina do agente, e você pode continuá-la após uma reinicialização. Consulte [Reiniciar, retomar e bifurcar](/docs/agents/restart-and-fork/).
 
 No caso da sua conta, uma sessão é o login de um navegador ou do LeapMux Desktop em um computador. Consulte [Encerrar a sessão de outro dispositivo](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory (memória compartilhada) {#shared-memory}
+
+Os fatos e as instruções que todos os seus agentes leem, qualquer que seja o fornecedor deles. Cada fato é uma entrada. Cada uma das suas máquinas contém a memória completa. Consulte [Memória compartilhada e funções](/docs/workspace/shared-memory/).
 
 ### Snapshot {#snapshot}
 
@@ -290,7 +294,7 @@ A pasta em que um agente ou um terminal trabalha. Cada aba tem a própria pasta,
 
 ### Workspace {#workspace}
 
-Um conjunto de abas de um mesmo trabalho, com título e layout próprios. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Somente os seus dispositivos e os seus Workers têm a chave do título dele. Seus workspaces têm a mesma aparência em cada dispositivo em que você faz login. Consulte [Workspaces](/docs/workspace/workspaces/).
+Um conjunto de abas de um mesmo trabalho, com título e layout próprios. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Os seus Workers guardam o título dele, e o Hub não consegue lê-lo. Seus workspaces têm a mesma aparência em cada dispositivo em que você faz login. Consulte [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

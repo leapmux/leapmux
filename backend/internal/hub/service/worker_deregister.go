@@ -57,6 +57,9 @@ type WorkerDeregisterEffects struct {
 	scopeCache  *auth.DelegationScopeCache
 	notifier    *notifier.Notifier
 	broadcaster syncbus.SyncBroadcaster
+	// store and accountNudger tell the other machines of the owner that their list changed.
+	store         store.Store
+	accountNudger accountStoreNudger
 }
 
 // NewWorkerDeregisterEffects binds the three collaborators: the delegation
@@ -66,6 +69,14 @@ type WorkerDeregisterEffects struct {
 // auth.CredentialLifecycleEffects holds.
 func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifier.Notifier, broadcaster syncbus.SyncBroadcaster) *WorkerDeregisterEffects {
 	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, broadcaster: broadcaster}
+}
+
+// WithAccountStore makes each removal tell the other machines of the owner. The next change
+// needs no key for the removed one, and a machine that waits for a copy can perhaps start
+// the order again.
+func (e *WorkerDeregisterEffects) WithAccountStore(st store.Store, nudger accountStoreNudger) *WorkerDeregisterEffects {
+	e.store, e.accountNudger = st, nudger
+	return e
 }
 
 // Apply runs the effects for one deregistered worker. ownerID is the
@@ -98,14 +109,16 @@ func (e *WorkerDeregisterEffects) ApplyWithRev(ctx context.Context, workerID, ow
 		e.notifier.SendDeregister(ctx, workerID)
 	}
 
+	ownerUID, hasOwner := userid.New(ownerID)
+	if hasOwner && e.accountNudger != nil {
+		nudgeAccountStores(ctx, e.store, e.accountNudger, ownerUID)
+	}
+
 	if e.broadcaster != nil {
-		if ownerUID, ok := userid.New(ownerID); ok {
+		if hasOwner {
 			e.broadcaster.Publish(ownerUID, syncbus.Notification{
 				Rev:     rev,
 				Domains: syncbus.DomainWorkers,
-				// The store requires a new account key with every removal, and a client
-				// of the owner creates it.
-				AccountDomains: syncbus.AccountDomainKeyring,
 			})
 		}
 	}

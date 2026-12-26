@@ -40,7 +40,7 @@ func TestControlHonorsTheLastExplicitOutputFlagValue(t *testing.T) {
 }
 
 func TestWorkspaceCreatePrintsAlignedKeyValueLines(t *testing.T) {
-	hub := &recordingHub{createWorkspace: func(*leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
+	hub := &recordingHub{workers: onlineWorkers("worker-A"), createWorkspace: func(*leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
 		return &leapmuxv1.CreateWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: "created-workspace"}}, nil
 	}}
 	h := startHubChannelHarness(t, hub, &rpcDispatcher{})

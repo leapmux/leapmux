@@ -1,7 +1,7 @@
 import type { Component, JSX } from 'solid-js'
 import { children, Show } from 'solid-js'
+import { BusyLabel } from '~/components/common/BusyLabel'
 import { compactControl } from '~/components/common/CompactControl.css'
-import { Spinner } from '~/components/common/Spinner'
 import * as styles from '../ControlRequestBanner.css'
 
 /** Providers supply their native actions to one shared, wrapping row. */
@@ -35,24 +35,18 @@ export interface ControlActionButtonProps {
   onMouseDown?: JSX.EventHandler<HTMLButtonElement, MouseEvent> | undefined
 }
 
-/**
- * An action button that shows only a circle while its action runs. The hidden label keeps its place, so the button
- * keeps its width and no button of the row moves.
- */
+/** An action button that shows only a circle while its action runs. */
 export const ControlActionButton: Component<ControlActionButtonProps> = props => (
   <button
     type="button"
-    class={`${actionButtonClass(props.outline)} ${styles.controlActionButton}`}
+    class={actionButtonClass(props.outline)}
     aria-label={props.busy ? props.busyLabel : undefined}
     disabled={props.disabled === true || props.busy}
     onMouseDown={event => props.onMouseDown?.(event)}
     onClick={() => props.onClick()}
     data-testid={props.testId}
   >
-    <span style={{ visibility: props.busy ? 'hidden' : undefined }}>{props.label}</span>
-    <Show when={props.busy}>
-      <span class={styles.controlActionBusy}><Spinner /></span>
-    </Show>
+    <BusyLabel busy={props.busy}>{props.label}</BusyLabel>
   </button>
 )
 

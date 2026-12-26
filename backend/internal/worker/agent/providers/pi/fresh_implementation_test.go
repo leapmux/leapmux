@@ -160,7 +160,7 @@ func TestPiClearContextDropsFreshImplementationMark(t *testing.T) {
 	})
 
 	approvePiFreshImplementation(t, rig.agent)
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err)
 
 	rig.agent.Mu.Lock()

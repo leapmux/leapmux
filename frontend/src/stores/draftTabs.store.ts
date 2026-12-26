@@ -120,6 +120,18 @@ export interface CheckoutDraftBase {
   error: string
 }
 
+/** The task that writes entries of the shared memory into the AGENTS.md of a repository. See `useMemoryTask`. */
+export interface MemoryTask {
+  /** The name of the repository. */
+  repository: string
+  /** The machine and the folder that the task in the prompt is for. Empty until the first task is here. */
+  workerId: string
+  workingDir: string
+  taskId: string
+  /** The task as it stands in the prompt. Empty after a change of the user. */
+  text: string
+}
+
 export interface AgentDraftForm extends CheckoutDraftBase {
   stateByWorker: Record<string, AgentWorkerState | undefined>
   additionalDirs: string[]
@@ -134,6 +146,11 @@ export interface AgentDraftForm extends CheckoutDraftBase {
   attachments: DraftAttachmentMeta[]
   resume: string
   history: boolean
+  memoryTask?: MemoryTask | undefined
+  /** The role of the new agent. Empty for **No Role**, and undefined before a choice, when a fork has the role of its source. */
+  roleId?: string | undefined
+  /** Undefined before a choice, when a fork has the choice of its source. */
+  withoutWorkspaceMemory?: boolean | undefined
 }
 
 export interface TerminalDraftForm extends CheckoutDraftBase {
@@ -311,6 +328,9 @@ export function hasMeaningfulFormContent(forms: DraftForms, origin: DraftSeed, m
         || f.additionalDirs.length > 0
         || Object.keys(f.options).length > 0
         || Object.keys(f.startupOptions).length > 0
+        || f.memoryTask !== undefined
+        || Boolean(f.roleId)
+        || f.withoutWorkspaceMemory === true
         || hasMeaningfulCheckoutBase(f, origin)
     }
     case 'terminal': {

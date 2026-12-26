@@ -43,7 +43,7 @@ func TestSendInputSubmitsThePromptAndReturnsItsIdentity(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.acceptPrompts()
-	receipt, err := r.agent.SendInputForSession(testSession, "Read the file.", nil)
+	receipt, err := r.agent.SendInputForSession(testSession, agent.Input{Text: "Read the file."})
 	require.NoError(t, err)
 
 	calls := r.gateway.called(methodPromptSubmit)
@@ -83,7 +83,7 @@ func TestATurnThatRunsBeforeItsSubmissionIsAnswered(t *testing.T) {
 				}
 				return object{"admission_id": "early", "status": "queued"}
 			})
-			receipt, err := r.agent.SendInput("Hi", nil)
+			receipt, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 			require.NoError(t, err)
 			assert.Equal(t, "early", receipt.TurnID)
 			assert.Equal(t, !ended, r.agent.PublishTurnActive().Active)
@@ -98,7 +98,7 @@ func TestSendInputReturnsARefusal(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.gateway.refuse(methodPromptSubmit, "queue_full")
-	_, err := r.agent.SendInput("Hi", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 	require.ErrorContains(t, err, "queue_full")
 	assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain, "a refused prompt reached no model")
 	assert.False(t, r.agent.PublishTurnActive().Active)
@@ -108,7 +108,7 @@ func TestSendInputRejectsAnAcceptanceWithoutAnAdmission(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.gateway.reply(methodPromptSubmit, object{"status": "queued"})
-	_, err := r.agent.SendInput("Hi", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 	require.ErrorContains(t, err, "has no admission")
 	assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 }
@@ -128,7 +128,7 @@ func TestALostSubmissionIsUncertainUntilTheGatewayListsIt(t *testing.T) {
 				r.gateway.drop()
 				return noReply{}
 			})
-			receipt, err := r.agent.SendInput("Hi", nil)
+			receipt, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 			if !listed {
 				require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 				assert.Empty(t, receipt)
@@ -329,7 +329,7 @@ func TestAStoppedTurnReportsAMessageThatCannotBeQueuedAgain(t *testing.T) {
 func TestClearContextStartsANewAgent(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	_, err := r.agent.ClearContext()
+	_, err := r.agent.ClearContext("")
 	assert.ErrorIs(t, err, agent.ErrContextClearUnsupported)
 	assert.Empty(t, r.gateway.called(methodSessionMutate), "the conversation stays in the history of Hermes")
 }
@@ -343,7 +343,7 @@ func TestAnAgentOwnsNoProcess(t *testing.T) {
 	assert.True(t, r.agent.SupportsSteering())
 	r.agent.Stop()
 	assert.False(t, r.agent.SupportsSteering())
-	_, err := r.agent.SendInput("Hi", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 	assert.ErrorIs(t, err, errAgentStopped)
 	_, err = r.agent.SteerInput(agent.SteerRequest{InputID: "input-1", Content: "x"})
 	assert.ErrorIs(t, err, errAgentStopped)

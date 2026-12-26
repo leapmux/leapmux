@@ -32,8 +32,8 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/service.(*Service).ReconcileCheckoutPins": "TestPrivateLocationRefusesZeroOwner",
 	// Recovery accepts only a nonzero row owner matching the delivered Worker identity.
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
-	// The Worker keeps the account keys only for the owner whose token read them.
-	"internal/worker/service.(*Service).syncAccountKeyring": "TestAccountKeyringRefusesAnOwnerChangeDuringTheRead",
+	// The account store shows and sends only the objects of the present owner.
+	"internal/worker/accountstore.sameOwner": "TestStore_BeforeItKnowsItsOwner",
 	// Browser call cancellation requires a matching, nonzero owner.
 	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
 	// The interactive-input fast path validates the cached row owner before it

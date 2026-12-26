@@ -12,6 +12,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, onCleanup } from 'solid-js'
+import { openMemory } from '~/components/memory/memoryShell'
 import { focusTabBarAfterClose } from '~/components/shell/tileLifecycle'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
@@ -280,6 +281,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   cmd('app.splitTileHorizontal', 'Split Tile Horizontally', () => withFocusedTile(() => splitFocusedTile('horizontal')), 'Layout')
   cmd('app.splitTileVertical', 'Split Tile Vertically', () => withFocusedTile(() => splitFocusedTile('vertical')), 'Layout')
+  cmd('app.openMemory', 'Open Memory', () => openMemory(), 'App')
   cmd('app.openPreferences', 'Open Preferences', () => {
     openPreferences()
   }, 'App')

@@ -39,7 +39,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -2152,7 +2151,6 @@ func seedDelegationFixtures(t *testing.T, env *apiAuthEnv) (workerID, workspaceI
 	require.NoError(t, env.store.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
-		SealedMeta:  sealtest.WorkspaceMeta(t, env.userID, workspaceID, "ws"),
 		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID
@@ -2390,7 +2388,7 @@ func TestAPIAuth_DeviceCode_ASecondApprovalChangesNothing(t *testing.T) {
 
 	row, ok := env.deviceAuths.Get(hubtestutil.TestSecretHasher().Hash(deviceCode))
 	require.True(t, ok)
-	assert.Equal(t, "workspace:read", row.GrantedScopes,
+	assert.Equal(t, "workspace:read worker:read", row.GrantedScopes,
 		"the refused submit must not change what the first approval bound")
 
 	// The credential the CLI collects carries what the FIRST approval granted.
@@ -2404,7 +2402,7 @@ func TestAPIAuth_DeviceCode_ASecondApprovalChangesNothing(t *testing.T) {
 	require.Equal(t, http.StatusOK, token.StatusCode)
 	var minted map[string]any
 	require.NoError(t, json.NewDecoder(token.Body).Decode(&minted))
-	assert.Equal(t, "workspace:read", minted["scope"],
+	assert.Equal(t, "workspace:read worker:read", minted["scope"],
 		"the minted credential carries the first consent, not the second")
 }
 

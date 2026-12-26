@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -188,7 +189,55 @@ func (a *Agent) cascadeConfigLocked(auto *autoPermissionSettings) (map[string]an
 	if a.mode == contracts.AntigravityModeAuto && auto == nil {
 		return nil, "", errors.New("the Antigravity Auto permission settings are unavailable")
 	}
-	return cascadeConfigForToken(variant.token, a.workspaces, auto), variant.modelID, nil
+	return withMemoryStartText(cascadeConfigForToken(variant.token, a.workspaces, auto), a.memoryStartText), variant.modelID, nil
+}
+
+// antigravityMemorySection is the title of the prompt section with the shared memory.
+const antigravityMemorySection = "leapmux-memory"
+
+// withMemoryStartText adds the start text of the shared memory to the system prompt. The language
+// server stores no prompt section, so every message states it again. It ignores a field that it does
+// not know, so checkMemorySection reads the section back.
+func withMemoryStartText(config map[string]any, text string) map[string]any {
+	if text != "" {
+		config["plannerConfig"].(map[string]any)["promptSectionCustomizationConfig"] = map[string]any{
+			"appendPromptSections": []any{map[string]any{"title": antigravityMemorySection, "content": text}},
+		}
+	}
+	return config
+}
+
+// checkMemorySection reads one time after the first turn whether the language server took the
+// section.
+func (a *Agent) checkMemorySection(cascadeID string) {
+	a.Mu.Lock()
+	text, unchecked := a.memoryStartText, a.memoryUnchecked
+	a.memoryUnchecked = false
+	a.Mu.Unlock()
+	if !unchecked {
+		return
+	}
+	var reply struct {
+		GeneratorMetadata []struct {
+			ChatModel struct {
+				SystemPrompt string `json:"systemPrompt"`
+			} `json:"chatModel"`
+		} `json:"generatorMetadata"`
+	}
+	if err := a.rpc.do(a.Context(), "GetCascadeTrajectoryGeneratorMetadata", map[string]any{"cascadeId": cascadeID}, &reply); err != nil {
+		slog.Debug("antigravity did not give the system prompt of its session", "agent_id", a.AgentID(), "error", err)
+		return
+	}
+	prompted := false
+	for _, metadata := range reply.GeneratorMetadata {
+		if strings.Contains(metadata.ChatModel.SystemPrompt, text) {
+			return
+		}
+		prompted = prompted || metadata.ChatModel.SystemPrompt != ""
+	}
+	if prompted {
+		slog.Warn("antigravity did not take the shared memory into its system prompt, so the agent works without it", "agent_id", a.AgentID())
+	}
 }
 
 func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissionSettings) map[string]any {

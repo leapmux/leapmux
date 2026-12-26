@@ -667,8 +667,9 @@ func TestShortestUniquePrefixes_AndCompletionIDToken(t *testing.T) {
 	// End-to-end check on completeTargetsWithOptions with a typed prefix longer than 8 chars.
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: fullID, SealedMeta: fakeSealedTitle("Main")},
+			{Id: fullID},
 		},
+		titles: map[string]string{fullID: "Main"},
 	}
 	startSpawnIPC(t, hub, parentCompletionDispatcher{})
 	out := runTree(t, NewCommand(), "", "__complete", "workspace", "get", "0123456789ab")
@@ -888,6 +889,24 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		assert.Contains(t, out, "title:Title tab-beta-1\t"+cli.ShortID("tab-beta-1")+"\n")
 		assert.NotContains(t, out, "title:Title tab-alpha-1")
 		assert.NotContains(t, out, "self\n")
+	})
+
+	t.Run("workspaces filter by ID prefix before the titles", func(t *testing.T) {
+		hub := &recordingHub{
+			workers:    []*leapmuxv1.Worker{{Id: "worker-alpha", Online: true}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-one"}, {Id: "ws-two"}},
+			titles:     map[string]string{"ws-one": "One"},
+		}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{})
+
+		assert.Empty(t, strings.TrimSpace(completeSignedMetadata(t, harness.url, resolve.KindWorkspace, "zzz-none", true)))
+		assert.Zero(t, harness.channelOpens())
+
+		out := completeSignedMetadata(t, harness.url, resolve.KindWorkspace, "ws-", true)
+		assert.Contains(t, out, "ws-one\tOne\n")
+		assert.Contains(t, out, "ws-two\n", "a workspace without a title completes by its ID")
+		assert.Equal(t, 1, harness.channelOpens())
+		assert.Contains(t, completeSignedMetadata(t, harness.url, resolve.KindWorkspace, "title:", true), "title:One\t")
 	})
 
 	t.Run("workers filter by ID prefix before WorkerNames", func(t *testing.T) {

@@ -3,7 +3,7 @@ title: "登录与权限提升"
 description: "谁可以登录 LeapMux Hub、Hub 为什么会再次要求输入密码、哪些凭据能以您的身份执行操作，以及每种凭据的有效期。"
 type: docs
 weight: 2
-source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
+source_blob: 8e526d631d93120a4bd9a811df029a7b1859cf45
 ---
 
 本页回答三个问题：谁可以登录，LeapMux 为什么有时会再次要求输入密码，以及哪些凭据能以您的身份执行操作、有效期多长。
@@ -109,6 +109,8 @@ source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 具有 `admin:` 权限的应用代表管理员执行操作，因此可以在 Hub 上执行更多操作。例如，它可以停用其他应用、删除账户或移除登录提供方。
 
 密码不在上述列表中。如果应用具有 `account:write` 权限，其注册信息允许权限提升，并且您在浏览器中进行了确认，该应用就可以更改您的密码。撤销该应用的访问权限后，新密码仍然有效。只有当您愿意将整个账户托付给某个应用时，才应同时授予该应用 `account:write` 和权限提升。
+
+对于 `memory:write` 权限，也需要同样谨慎。拥有该权限的应用可以编写[指令](/docs/workspace/shared-memory/)，而您每台机器上的智能体都会遵循这些指令。
 
 如果 Hub 能够发送电子邮件，且您的地址已通过验证，则每当有应用获得您账户的凭据，或有 Worker 注册时，Hub 都会向您发送邮件。更改密码后，Worker 仍会保留其访问权限，因此请[取消注册](/docs/machines/workers/#remove-a-machine)您不认识的 Worker。
 

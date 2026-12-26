@@ -31,10 +31,9 @@ import {
   directoryPlaceKey,
   directorySegmentCount,
   disambiguateTrailingSegments,
-  formatGitOriginUrl,
   isLocalRepoKey,
+  repoIdentity,
   repoKeyAndLabel,
-  repoKeyForLocal,
   shortRepoLabel,
   tabBranchKey,
   tabGitToplevelForKey,
@@ -146,6 +145,7 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
     git.repoRoot ?? '',
     git.isWorktree ? '1' : '0',
     git.originUrl ?? '',
+    git.repositoryKey ?? '',
     git.diffStats.added,
     git.diffStats.deleted,
     git.diffStats.untracked,
@@ -235,6 +235,8 @@ export interface CheckoutDescriptor {
   gitToplevel: string
   repoKey: string
   repoLabel: string
+  /** The URL of `origin`, or empty for a repository without one. */
+  originUrl: string
   branchName: string | null
   isWorktree: boolean
   /** Formatted label: `<shortRepo> · <branch>` (with disambiguation if needed). */
@@ -343,7 +345,8 @@ export function mergedPlace(tree: TabTree): MergeablePlace | undefined {
 
 /**
  * What a workspace shows beside its title: the branch, the folder, or "Scratch". Undefined when
- * the workspace has no single place, and when the title says the same.
+ * the workspace has no single place, and when the title says the same, also when only the name of the
+ * folder is the title. The tooltip of the row has the whole path.
  */
 export function workspacePlaceText(tree: TabTree, title: string): string | undefined {
   const place = mergedPlace(tree)
@@ -354,7 +357,7 @@ export function workspacePlaceText(tree: TabTree, title: string): string | undef
     : place.kind === 'scratch'
       ? 'Scratch'
       : place.displayLabel
-  return text === title
+  return text === title || (place.kind === 'directory' && basename(place.dir) === title)
     ? undefined
     : text
 }
@@ -517,7 +520,7 @@ export function sumDiffStatsFromTabs(tabs: Tab[], store: RepoGitStore): { added:
   let untracked = 0
   for (const t of tabs) {
     const git = repoGitView(t, store)
-    if (!git.originUrl && !git.toplevel && !t.gitToplevel)
+    if (!git.toplevel && !t.gitToplevel)
       continue
     if (!hasDiffStats(git.diffStats))
       continue
@@ -577,6 +580,7 @@ export function childContextFor(
       gitToplevel: tabToplevel,
       repoKey: tabRepo.key,
       repoLabel: tabRepo.label,
+      originUrl: tabGit.originUrl ?? '',
       branchName: branch,
       isWorktree: tabGit.isWorktree ?? false,
       displayLabel,
@@ -676,6 +680,7 @@ export function buildTree(
     key: string
     repoKey: string
     repoLabel: string
+    originUrl: string
     branchName: string | null
     workerId: string
     gitToplevel: string
@@ -744,6 +749,7 @@ export function buildTree(
           key,
           repoKey: rk.key,
           repoLabel: rk.label,
+          originUrl: git.originUrl ?? '',
           branchName: git.branchLabel || null,
           workerId,
           gitToplevel,
@@ -839,15 +845,21 @@ export function buildTree(
     ids.push(pinId)
     pinIds.set(key, ids)
     if (gitToplevel && !checkouts.has(key)) {
+      const repo = repoIdentity({
+        workerId,
+        repositoryKey: pin.repositoryKey,
+        originUrl: pin.originUrl,
+        root: pin.repoRoot || path,
+        name: pin.repoLabel || path,
+      })
       checkouts.set(key, {
         key,
         workerId,
         gitToplevel,
         nodes: [],
-        repoKey: pin.originUrl || repoKeyForLocal(pin.repoRoot || path),
-        repoLabel: pin.originUrl
-          ? formatGitOriginUrl(pin.originUrl)
-          : pin.repoLabel || path,
+        repoKey: repo.key,
+        repoLabel: repo.label,
+        originUrl: pin.originUrl ?? '',
         isWorktree: !!pin.isWorktree,
         branchName: pin.branchName || null,
       })
@@ -969,6 +981,7 @@ export function buildTree(
         key: c.key,
         repoKey: c.repoKey,
         repoLabel: c.repoLabel,
+        originUrl: c.originUrl,
         shortRepo,
         ...(qualifier
           ? { qualifier }

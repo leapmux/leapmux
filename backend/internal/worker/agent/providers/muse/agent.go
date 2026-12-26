@@ -72,6 +72,10 @@ type museUncertainInput struct {
 	sessionID  string
 	digest     string
 	commandID  string
+	// payload is what the first delivery sent, and memory is its block. Muse refuses another
+	// payload under the same command ID, so a retry repeats the bytes.
+	payload map[string]any
+	memory  string
 }
 
 // A native completion can precede transcript projection. The observed state
@@ -254,16 +258,16 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 	return providerkit.PublishTurnStateTo(a.sink, agent.TurnState{Active: active, Steerable: active}, seq)
 }
 
-func (a *Agent) SendInput(text string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, text, attachments, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(nil, input, nil)
 }
 
-func (a *Agent) SendInputForSession(id, text string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&id, text, attachments, nil)
+func (a *Agent) SendInputForSession(id string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(&id, input, nil)
 }
 
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, request.Content, request.Attachments, &request)
+	return a.sendInput(nil, request.Input(), &request)
 }
 func (a *Agent) SupportsSteering() bool { return true }
 
@@ -330,7 +334,10 @@ func (a *Agent) planMuseInput(prior *museUncertainInput, target []string, text s
 	return plan, digest, plan.HasPDFs(), nil
 }
 
-func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv1.Attachment, steerRequest *agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendInput(expected *string, message agent.Input, steerRequest *agent.SteerRequest) (agent.NativeInputReceipt, error) {
+	// The identity of a retry has the text of the user only. The Worker gives the retry the present
+	// block, which can be another one.
+	text, attachments := message.Text, message.Attachments
 	steer := steerRequest != nil
 	var priorCopy *museUncertainInput
 	if !steer {
@@ -370,16 +377,22 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	parts, err := inputParts(plan.Content, plan.Attachments)
+	parts, err := inputParts(providerkit.JoinMemory(agent.Input{Text: plan.Content, Memory: message.Memory}), plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	params := map[string]any{"sessionId": id, "input": parts}
 	if steer {
 		params["expectedTurnId"] = turn
-	} else if a.opts.WorkingDir != "" {
-		// MSP replaces roots on turn/start. Resume and fork cannot take them.
-		params["workspaceRoots"] = a.workspaceRoots()
+	} else {
+		if message.Memory != "" {
+			// Muse shows this text and takes the title of a session from it. A steer has no such field.
+			params["displayText"] = text
+		}
+		if a.opts.WorkingDir != "" {
+			// MSP replaces roots on turn/start. Resume and fork cannot take them.
+			params["workspaceRoots"] = a.workspaceRoots()
+		}
 	}
 	var pdfContent string
 	if hasPDFContent {
@@ -429,6 +442,7 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 			return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 		}
 	}
+	sentMemory := message.Memory
 	if !steer {
 		if prior := a.uncertainInput; prior != nil && prior.sessionID == id {
 			if digest == "" {
@@ -436,6 +450,9 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 			}
 			if prior.digest == digest {
 				commandID = prior.commandID
+				if prior.payload != nil {
+					payload, sentMemory = prior.payload, prior.memory
+				}
 			}
 		}
 	}
@@ -458,7 +475,7 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 		if json.Unmarshal(rawResult, &reply) != nil || reply.TurnID == "" {
 			err = fmt.Errorf("%w: Muse did not identify the turn for the input", agent.ErrDeliveryUncertain)
 		} else {
-			receipt = agent.NativeInputReceipt{SessionID: id, InputID: commandID, TurnID: reply.TurnID}
+			receipt = agent.NativeInputReceipt{SessionID: id, InputID: commandID, TurnID: reply.TurnID, WithoutMemory: sentMemory != message.Memory}
 		}
 	}
 	steerEchoed := false
@@ -482,7 +499,7 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 			if digest == "" {
 				digest = museInputIdentity(target, text, attachments)
 			}
-			a.uncertainInput = &museUncertainInput{sessionID: id, digest: digest, commandID: commandID, pdfContent: pdfContent}
+			a.uncertainInput = &museUncertainInput{sessionID: id, digest: digest, commandID: commandID, pdfContent: pdfContent, payload: payload, memory: sentMemory}
 		}
 		return agent.NativeInputReceipt{}, err
 	}

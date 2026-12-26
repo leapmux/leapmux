@@ -2,10 +2,10 @@ import { createContainer, globalStyle, style } from '@vanilla-extract/css'
 import { sidebarContent } from '~/components/shell/CollapsibleSidebar.css'
 import { childrenWrapper, node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
-import { clippedText } from '~/styles/shared.css'
+import { clippedText, warningBanner } from '~/styles/shared.css'
 import { iconSize, sidebarRowSurface } from '~/styles/tokens'
-import { warningBanner } from './KeyringNotice.css'
-import { childDisclosure, disclosureSlot, leafNode, placeRow } from './workspaceTabTree.css'
+import { CONTENT_START_VAR, contentStart, GROUP_LEVEL_VAR } from './workspaceIndent'
+import { childDisclosure, leafNode, placeRow } from './workspaceTabTree.css'
 
 export const list = style({
   display: 'flex',
@@ -48,6 +48,23 @@ export const item = style([
     paddingLeft: 'var(--space-1)',
   },
 ])
+
+/** The row of a workspace. It has no indent, also below the header of its repository. A Worker has the plain row. */
+export const workspaceItem = style([
+  item,
+  {
+    vars: { [CONTENT_START_VAR]: contentStart('0') },
+    paddingLeft: `var(${CONTENT_START_VAR})`,
+  },
+])
+
+/**
+ * What stands below a workspace that stands below the header of its repository. Each row adds the indent to its own left
+ * padding, so the highlight of a row still covers the whole width.
+ */
+export const inRepositoryGroup = style({
+  vars: { [GROUP_LEVEL_VAR]: '1' },
+})
 
 export const itemActive = style({
   backgroundColor: 'var(--card)',
@@ -107,13 +124,14 @@ export const itemTitle = style([
   },
 ])
 
-/** A title that no key of this browser opens. It is a label, and not the name of the workspace. */
-export const lockedTitle = style({
+/** The tabs in the place of a title that nobody can give. They describe the workspace, and they are not its name. */
+export const unavailableTitle = style({
   fontWeight: 'var(--font-normal)',
   color: 'var(--sidebar-meta)',
 })
 
-export const lockedIcon = style({ flexShrink: 0, color: 'var(--sidebar-meta)' })
+/** The notice above the rows, on the line of their selection. */
+export const titlesNotice = style({ padding: 'var(--space-2)' })
 
 /**
  * The title of a workspace, and its only place after it.
@@ -179,6 +197,47 @@ globalStyle(`${sidebarContent}:has(${groupHeader})`, {
   },
 })
 
+/** The row above the workspaces of one repository. It scrolls with them, so only one header covers the top of the list. */
+export const repositoryGroup = style([node, {
+  paddingLeft: 'var(--space-1)',
+  // It looks like the heading of the list. In the bold type of a workspace, it would look like one, in the same column.
+  color: 'var(--sidebar-meta)',
+}])
+
+/** The closed group that holds the current workspace looks like a selected row. */
+export const repositoryGroupCurrent = style({})
+globalStyle(`${repositoryGroupCurrent}`, sidebarRowSurface('var(--sidebar-selected)'))
+
+export const repositoryGroupToggle = style({
+  'display': 'flex',
+  'alignItems': 'center',
+  // A button centers its content otherwise.
+  'justifyContent': 'flex-start',
+  'gap': 'var(--space-1)',
+  'flex': 1,
+  'minWidth': 0,
+  'minHeight': 0,
+  'alignSelf': 'stretch',
+  'padding': 0,
+  'background': 'transparent',
+  'border': 'none',
+  'color': 'inherit',
+  'textAlign': 'start',
+  'cursor': 'pointer',
+  ':focus-visible': { outline: '2px solid var(--sidebar-focus)', outlineOffset: '-2px' },
+})
+
+export const repositoryGroupName = style({
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+})
+
+globalStyle(`${repositoryGroup} > .badge`, {
+  minWidth: iconSize.container.md,
+  textAlign: 'center',
+  flexShrink: 0,
+})
+
 export const groupTitle = style({ marginInlineEnd: 'auto' })
 
 export const groupButton = style({
@@ -232,8 +291,8 @@ export const reviewDebt = style([warningBanner, {
   ':focus-visible': { outline: '2px solid var(--sidebar-focus)', outlineOffset: '1px' },
 }])
 
-/** A locked title in a menu. It has no colour of its own, because the selected entry has another background. */
-export const lockedInMenu = style({ flexShrink: 1, opacity: 0.7 })
+/** The tabs in the place of a title, in a menu. They have no colour of their own, because the selected entry has another background. */
+export const unavailableInMenu = style({ opacity: 0.7 })
 
 export const itemRenameInput = style({
   'flex': 1,
@@ -338,18 +397,7 @@ export const dragOverlay = style([
   },
 ])
 
-// The workspace title starts 2px before a checkout icon. Keep the glyph
-// centers aligned even though the workspace gives the title those 2px.
-export const disclosureSpace = style([
-  disclosureSlot,
-  { marginLeft: 'calc(-1 * var(--space-1) - 2px)' },
-])
-export const disclosure = style([
-  childDisclosure,
-  disclosureSpace,
-  { paddingLeft: 'var(--space-1)' },
-])
-globalStyle(`${itemActive} > ${disclosure} svg`, {
+globalStyle(`${itemActive} > ${childDisclosure} svg`, {
   color: 'var(--sidebar-icon)',
   strokeWidth: 3,
 })
@@ -411,4 +459,10 @@ globalStyle(`${item}[data-located="true"], ${leafNode}[data-located="true"]`, {
   ...sidebarRowSurface('color-mix(in srgb, var(--primary) 16%, var(--card))'),
   boxShadow: 'inset 0 0 0 1.5px var(--primary)',
   scrollMarginBlock: 'var(--space-2)',
+})
+
+globalStyle(`${repositoryGroup}`, {
+  '@media': {
+    '(pointer: coarse)': { minHeight: '36px' },
+  },
 })

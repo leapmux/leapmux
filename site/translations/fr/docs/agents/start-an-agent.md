@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
+source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -47,7 +47,9 @@ Les réglages situés sous la zone de saisie déterminent la façon dont l’age
 - **Mode :** la façon dont l’agent travaille, par exemple un mode Plan. Pour la plupart des agents, le mode détermine aussi ce que l’agent fait sans demander votre accord. Consultez [le mode d’un nouvel agent](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (le bouton **…**) : **Smart permissions**, **Bypass permissions** et les autres paramètres de l’agent. Dans une tuile étroite, et pour certains agents, le mode s’y trouve aussi.
 
-Vous pouvez modifier tous ces éléments plus tard dans la discussion, sauf l’agent lui-même.
+Le bouton **No Role**, au-dessus de la zone de saisie, attribue à l’agent un [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role), comme « Reviewer ». Un rôle contient des instructions pour l’agent, et il peut définir les réglages ci-dessus.
+
+Vous pouvez modifier tous ces éléments plus tard, sauf l’agent lui-même. Le rôle se trouve dans le menu de l’onglet, et les autres paramètres dans la discussion.
 
 ## Démarrer plusieurs agents à partir d’un même brouillon {#start-several-agents-from-one-draft}
 
@@ -80,7 +82,7 @@ Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul ag
 
 Les fichiers restent sur cette machine après la fermeture de l’onglet. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’onglet, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. La liste affiche l’ancienneté de chaque dossier.
 
-LeapMux ne supprime un dossier Scratch que lorsque vous le demandez. Cliquez sur **Delete** à côté du dossier dans **Previous Scratch Folders**, ou cochez la case prévue à cet effet lorsque vous [supprimez l’espace de travail](/docs/workspace/workspaces/#archive-or-delete-a-workspace). Dans les deux cas, tous les fichiers du dossier sont supprimés, et vous ne pouvez pas annuler cette suppression.
+LeapMux ne supprime un dossier Scratch que lorsque vous le demandez. Cliquez sur **Delete** à côté du dossier dans **Previous Scratch Folders**, ou cochez la case prévue à cet effet lorsque vous [supprimez l’espace de travail](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it). Dans les deux cas, tous les fichiers du dossier sont supprimés, et vous ne pouvez pas annuler cette suppression.
 
 Un dossier Scratch n’a pas de mode Git, et vous ne pouvez pas y reprendre une conversation ni y créer un fork.
 
@@ -91,6 +93,7 @@ Cliquez sur **Options** dans la rangée au-dessus de la zone de saisie pour acc�
 - **Placement :** **Top-level**, ou **Child tab** pour ouvrir l’agent sous un autre onglet.
 - **Title :** le nom de l’onglet. LeapMux en propose un.
 - **Resume an existing session :** poursuivre une conversation antérieure. Consultez la section [Reprendre une ancienne session](/docs/agents/restart-and-fork/#resume-an-old-session).
+- **Start without the memory of the workspace :** l’agent ne reçoit pas les entrées que les autres agents de cet espace de travail ont enregistrées. Utilisez cette option pour obtenir un avis indépendant. L’agent reçoit tout de même les entrées du dépôt, de son rôle et de la portée **You**, et il peut lire les autres avec une commande. La case à cocher apparaît lorsque la [mémoire partagée](/docs/workspace/shared-memory/) est activée.
 
 Muse Code ajoute ici **Folder trust**, qui détermine s’il charge la configuration du projet.
 
@@ -102,7 +105,7 @@ Cette commande crée un worktree du dépôt `~/src/shop` pour la branche `fix-lo
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-Le résultat affiche l’ID de l’agent. D’autres commandes, comme `leapmux agent send`, acceptent cet ID. Consultez [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) pour connaître toutes les options.
+Ajoutez `--role <role>` pour attribuer un rôle à l’agent. Le résultat affiche l’ID de l’agent. D’autres commandes, comme `leapmux agent send`, acceptent cet ID. Consultez [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) pour connaître toutes les options.
 
 ## Pages associées {#related}
 

@@ -893,6 +893,32 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendFailedPrecondition(sender, err.Error())
 				return
 			}
+			settings := r.GetSettings()
+			changesRole, err := svc.changesRole(bgCtx(), dbAgent, settings)
+			if err != nil {
+				sendMemoryError(sender, "change the role of an agent", err)
+				return
+			}
+			saveRole := func() bool {
+				if !changesRole {
+					return true
+				}
+				if err := svc.Queries.SetAgentRole(bgCtx(), db.SetAgentRoleParams{RoleID: settings.GetRoleId(), ID: agentID}); err != nil {
+					slog.Error("failed to save the role of an agent", "agent_id", agentID, "error", err)
+					sendInternalError(sender, "failed to save the role of the agent")
+					return false
+				}
+				return true
+			}
+			if settings.RoleId != nil && len(settings.GetOptions()) == 0 && settings.GetPermissionPreset() == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+				if !saveRole() {
+					return
+				}
+				unlock()
+				svc.publishAgentState(bgCtx(), agentID, "", 0)
+				sendProtoResponse(sender, &leapmuxv1.UpdateAgentSettingsResponse{})
+				return
+			}
 			provider := dbAgent.AgentProvider
 			// A permission preset is the provider's settings change under a standard
 			// name, so it joins the requested options before anything reads them.
@@ -961,13 +987,16 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// otherwise its first compare-and-swap is guaranteed to miss (the row already moved)
 			// and burns an extra re-read before converging.
 			pendingChanged := pending != dbAgent.PendingPermissionPreset
+			if !saveRole() {
+				return
+			}
 			dbAgent.Options = optimistic.options
 			dbAgent.PendingPermissionPreset = pending
 			unlock()
 
 			if !live {
 				svc.broadcastSettingsStatusChange(dbAgent)
-			} else if pendingChanged {
+			} else if pendingChanged || changesRole {
 				svc.publishAgentState(bgCtx(), agentID, "", 0)
 			}
 
@@ -1365,7 +1394,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerCheckoutPinHandlers(d, svc)
 	registerScratchHandlers(d, svc)
-	registerAccountKeyringHandlers(d, svc)
+	registerAccountStoreHandlers(d, svc)
+	registerWorkspaceInfoHandlers(d, svc)
+	registerMemoryHandlers(d, svc)
 
 	// GetTabPayload is a synchronous read-only handler: the response is
 	// the only side effect, so the inbound dispatcher ctx is threaded
@@ -1876,6 +1907,9 @@ func (svc *Service) agentToProtoWithTurns(a *db.Agent, live agentLiveness, gs *l
 		ForkCapabilities:      fork,
 		SupportsAgentRestart:  svc.supportsAgentRestart(a),
 		SupportsStoredSecrets: svc.agentStoresSecrets(a),
+
+		RoleId:                 a.RoleID,
+		WithoutWorkspaceMemory: a.WithoutWorkspaceMemory,
 	}
 
 	if a.PendingPermissionPreset.Valid {

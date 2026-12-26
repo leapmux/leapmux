@@ -1,5 +1,5 @@
 import type { WorkspaceReviewDebt } from './reviewDebt'
-import type { WorkspaceTitle } from '~/stores/accountKeyring.store'
+import type { WorkspaceTitle } from '~/lib/workspaceTitle'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -70,13 +70,12 @@ describe('ReviewDebtNotice', () => {
     expect(entries()).toEqual(['one10', 'two10', 'three1'])
   })
 
-  it('shows a locked and a pending title as the sidebar does', () => {
-    const { open } = setup({ locked: 3, opening: 2, known: 1 }, { titles: { locked: { kind: 'locked' }, opening: { kind: 'opening' } } })
+  it('shows an unavailable and a pending title as the sidebar does', () => {
+    const { open } = setup({ unavailable: 3, loading: 2, known: 1 }, { titles: { unavailable: { kind: 'unavailable' }, loading: { kind: 'loading' } } })
     open()
-    const locked = screen.getByRole('menuitem', { name: 'Locked workspace: 3 unreviewed lines' })
-    expect(locked.querySelector('svg.lucide-lock')).not.toBeNull()
-    const opening = screen.getByRole('menuitem', { name: 'Loading title…: 2 unreviewed lines' })
-    expect(opening).toHaveTextContent(/^2$/)
+    expect(screen.getByRole('menuitem', { name: 'Title unavailable: 3 unreviewed lines' })).toHaveTextContent('Title unavailable3')
+    const loading = screen.getByRole('menuitem', { name: 'Loading title…: 2 unreviewed lines' })
+    expect(loading).toHaveTextContent(/^2$/)
   })
 
   it('moves no entry while the menu is open, and sorts again after it', () => {

@@ -3,7 +3,7 @@ title: "アップグレード、バックアップ、削除"
 description: "LeapMux HubとWorkerのバックアップと復元、正しい順序での新しいバージョンのインストール、古いバージョンへの戻し方、インスタンスの完全な削除について説明します。"
 type: docs
 weight: 12
-source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
+source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
 ---
 
 このページでは、Hubのデータを保存する方法、新しいバージョンをインストールする方法、サーバーからLeapMuxを削除する方法を説明します。自分のコンピューターで使うLeapMuxについては、インストールページの「[更新する](/docs/getting-started/installation/#update)」と「[削除する](/docs/getting-started/installation/#remove)」を参照してください。
@@ -46,7 +46,7 @@ Hubには、エージェントとの会話は保存されていません。会�
 | ファイル | バックアップがない場合 |
 | --- | --- |
 | `credentials.json` | [マシンを登録し直す](/docs/machines/outbound-worker/)必要があり、新しいWorkerになります。 |
-| `worker.db` | 会話、ターミナルの出力、保存したSSHホストが失われます。 |
+| `worker.db` | 会話、ターミナルの出力、保存したSSHホストが失われます。アカウントにほかのマシンがない場合は、ワークスペースのタイトルと共有メモリも失われます。 |
 
 ```bash
 umask 077
@@ -90,13 +90,15 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 
 4. サインインします。Hubのアドレスが以前と同じ場合、Workerは数分以内に自動的に再接続します。
 
+Hubのバックアップには、ワークスペースのタイトルと[共有メモリ](/docs/workspace/shared-memory/)は含まれません。これらはWorkerにあります。復元の後、WorkerはHubを介して互いに同期し、最新の状態になるため、特別な操作は必要ありません。それより前に2台のマシンが同じエントリーを変更していた場合は、後の変更が有効になります。バックアップの後に作成したワークスペースは失われます。そのエントリーは共有メモリに残り、移動または削除できます。
+
 コピーするのはこれらのファイルだけにし、別のアカウントのデータディレクトリ全体はコピーしないでください。`lifecycle/`ディレクトリは作成したアカウントのもので、別のアカウントでは使えません。
 
 - **PostgreSQLまたはMySQLの場合:** データベースのツールでダンプを読み込み、`encryption.key`を復元してください。
 - **バックアップの後に登録したWorkerがある場合:** 復元したHubはそのWorkerを認識せず、`HTTP 401`で拒否します。[古い登録を削除し、もう一度登録](/docs/troubleshooting/workers-and-network/#http-401-or-http-403)してください。
 - **`another Hub is already running`と表示された場合:** バックアップの作成から30秒経過していません。しばらく待ってから、Hubをもう一度起動してください。
 
-Workerを復元するには、Workerを停止し、古い`worker.db*`ファイルを別の場所に移動し、`credentials.json`と`worker.db`をデータディレクトリにコピーして、Workerを起動します。同じ`credentials.json`を、2台のマシンで絶対に使わないでください。
+Workerを復元するには、Workerを停止し、古い`worker.db*`ファイルを別の場所に移動し、`credentials.json`と`worker.db`をデータディレクトリにコピーして、Workerを起動します。同じ`credentials.json`を、2台のマシンで絶対に使わないでください。タイトルと共有メモリは、同じアカウントの別のマシンから届く変更によって最新の状態になるため、ほかのマシンを1台オンラインにしておいてください。ほかのマシンがない場合は、バックアップの時点の状態になります。
 
 ## アップグレードする {#upgrade}
 

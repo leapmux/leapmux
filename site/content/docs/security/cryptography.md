@@ -1,12 +1,12 @@
 ---
 title: "Cryptography"
-description: "The protocol between the app and a Worker for a reviewer: the post-quantum Noise_NK handshake, its algorithms, rekeying, limits, and key formats."
+description: "For a reviewer: the post-quantum Noise_NK handshake between the app and a Worker, its algorithms and limits, and the seal of a change on its way."
 type: docs
 weight: 5
 llms_full: false
 ---
 
-This page specifies the encrypted channel between a client and a Worker. It is for a person who reviews the protocol. To know what the channel protects in practice, read [Trust Model](/docs/security/trust-model/) first.
+This page specifies the encrypted channel between a client and a Worker, and the seal of the [changes that one Worker sends to the others](#a-change-on-its-way). It is for a person who reviews the protocol. To know what the channel protects in practice, read [Trust Model](/docs/security/trust-model/) first.
 
 A client is a browser, LeapMux Desktop, the `leapmux` command, or another Worker. The client is the initiator, and the Worker is the responder.
 
@@ -100,6 +100,29 @@ The client replaces the key without closing the channel, so chats, terminals, an
 
 A client checks the age of the key during use, while the channel is idle, and after the computer wakes up. The end of a credential still [closes the channel](/docs/security/end-access/).
 
+## A change on its way
+
+Each Worker of a user holds the titles of the workspaces and the [shared memory](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). A Worker that changes one of them seals the change, and the Hub stores it until each other Worker has read it, and normally for at most {{< duration account-store-retention >}}. No channel exists between these Workers, so this seal is a format of its own. It has two parts:
+
+- **`LMXC`** holds the change, or one page of a complete copy for a Worker that waits for one.
+- **`LMXS`** holds the key of an `LMXC` for one Worker. The Worker that writes makes one for each Worker of the user.
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| Header | `LMXC` and the version 1 | `LMXS`, the version 1, an ephemeral P-521 key, and an ML-KEM-1024 ciphertext |
+| Encryption | ChaCha20-Poly1305 with a random key of 32 bytes, which seals one change or one copy | ChaCha20-Poly1305 with a key that HKDF (BLAKE2b) derives from the P-521 secret and the ML-KEM secret |
+| Nonce | 8 zero bytes and the number of the page. For a change, this number is 0. | 12 zero bytes, because each key seals one text |
+| Associated data | The header, the user ID, the purpose, the ID of the change or of the copy, and the number of the page | The header, the SHA-256 digest of the public keys of the receiver, its Worker ID, the purpose, and the ID of the change or of the copy |
+| Size | The smallest power of two from 1 KiB to 2 MiB that fits. Zeros fill the rest. | Always 1,754 bytes |
+
+The purpose is `account-change` or `account-copy`, so a page of a copy never opens as a change. The size of an `LMXC` tells the Hub only a size class.
+
+This seal protects less than the channel, in three points:
+
+- **The first contact has no proof.** A Worker accepts the key of another Worker at the first contact, as the Hub announces it. A client that opens a channel at least gets a signature from the owner of the key, and an answer to its Ping.
+- **It has no forward secrecy.** Somebody who keeps the traffic or a backup of the Hub, and later gets the file `credentials.json` of one Worker, can read every change and every copy that somebody sealed for this Worker.
+- **Nothing proves which Worker wrote a change.** Somebody who has the Hub credential of a Worker, but not its private keys, can do these things: get the sealed changes and their IDs, but not their content, write changes that no Worker can open, send copies that no Worker can use, and force the Workers to build the order of the changes again.
+
 ## The keys of a Worker
 
 `leapmux daemon worker register` creates the three static key pairs on the Worker machine. LeapMux does not send the private keys to another machine. They are in [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker), without encryption.
@@ -112,6 +135,7 @@ A stolen Hub credential of a Worker, without the private keys, cannot answer a h
 - Replace the live connection of the Worker, which takes the Worker offline.
 - Deregister the Worker.
 - Read the IDs of the tabs of the Worker, and remove these tabs.
+- Disturb the [changes on their way](#a-change-on-its-way) of the user.
 
 If a registration breaks off, the Worker can complete it later. For this, it must sign a challenge with its private key, and then it gets a new Hub credential.
 
@@ -135,7 +159,7 @@ A client trusts the keys of a Worker at the first contact, after the signature a
 | --- | --- | --- |
 | Browser and LeapMux Desktop | The browser database `leapmux-trust`, separate for each account. The entries end after one year without use. | The app shows both keys and asks you. |
 | `leapmux` command | `pins.json`, one for each Hub, in the state directory of the command | The command stops and prints the new digest. |
-| A Worker that connects to another Worker | `cross-worker-pins.json` in the state directory of the Worker | The connection fails with the new digest. |
+| A Worker that connects to another Worker, or that sends it a change | `cross-worker-pins.json` in the state directory of the Worker | The connection fails with the new digest. The other Worker gets no change. |
 
 A desktop tunnel uses the keys of the app. It keeps the key that it started with, and it stops when the Hub announces another one.
 

@@ -300,7 +300,7 @@ func (svc *Service) handleGetGitFileStatus(
 		files     []*leapmuxv1.GitFileStatusEntry
 		filesErr  error
 		gitStatus *leapmuxv1.GitRepoStatus
-		originURL string
+		remote    gitutil.RemoteIdentity
 	)
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
@@ -316,7 +316,7 @@ func (svc *Service) handleGetGitFileStatus(
 		return nil
 	})
 	g.Go(func() error {
-		originURL = gitutil.GetOriginURL(gctx, dirPath)
+		remote = gitutil.ReadRemoteIdentity(gctx, dirPath)
 		return nil
 	})
 	_ = g.Wait()
@@ -343,7 +343,7 @@ func (svc *Service) handleGetGitFileStatus(
 	// worktree / toplevel from path-info so a partial probe cannot wipe
 	// good frontend store state. Always canonicalize toplevel the same
 	// way as repo_root so repo keys do not split on /var vs /private/var.
-	status := mergeGitFileStatusFromPathInfo(gitStatus, info, originURL)
+	status := mergeGitFileStatusFromPathInfo(gitStatus, info, remote)
 	resp := &leapmuxv1.GetGitFileStatusResponse{
 		RepoRoot: pathutil.NormalizeNative(info.RepoRoot),
 		Files:    files,
@@ -390,7 +390,8 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return nil
 		})
 		g.Go(func() error {
-			resp.OriginUrl = gitutil.GetOriginURL(gctx, dirPath)
+			remote := gitutil.ReadRemoteIdentity(gctx, dirPath)
+			resp.OriginUrl, resp.RepositoryKey = remote.OriginURL, remote.RepositoryKey
 			return nil
 		})
 		_ = g.Wait()
@@ -974,12 +975,12 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure, dispatchPlain, svc.handleListGitBranchChanges)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, dispatchPlain, svc.handleListReviewMarks)
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, dispatchTracked, svc.handleMarkFileReviewed)
+	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, dispatchTracked, svc.handleMarkFileReviewed)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, dispatchPlain, svc.handleListReviewDraftComments)
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, dispatchTracked, svc.handleSaveReviewDraftComment)
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, dispatchTracked, svc.handleClaimReviewDraftComments)
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, dispatchTracked, svc.handleReleaseReviewDraftComments)
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, dispatchTracked, svc.handleDeleteReviewDraftComments)
+	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, dispatchTracked, svc.handleSaveReviewDraftComment)
+	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, dispatchTracked, svc.handleClaimReviewDraftComments)
+	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, dispatchTracked, svc.handleReleaseReviewDraftComments)
+	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, dispatchTracked, svc.handleDeleteReviewDraftComments)
 
 	registerGitOpsHandlers(d, svc)
 }
@@ -3770,7 +3771,7 @@ func verifiedMainWorktreeRoot(ctx context.Context, selected gitutil.WorktreePath
 func mergeGitFileStatusFromPathInfo(
 	status *leapmuxv1.GitRepoStatus,
 	info *gitPathInfo,
-	originURL string,
+	remote gitutil.RemoteIdentity,
 ) *leapmuxv1.GitRepoStatus {
 	if status == nil {
 		status = &leapmuxv1.GitRepoStatus{}
@@ -3780,7 +3781,7 @@ func mergeGitFileStatusFromPathInfo(
 	status.Toplevel = pathutil.NormalizeNative(pathutil.Canonicalize(info.TopLevel))
 	status.RepoRoot = pathutil.NormalizeNative(info.RepoRoot)
 	status.Branch = branchOrShortSHA(info)
-	status.OriginUrl = strings.TrimSpace(originURL)
+	status.OriginUrl, status.RepositoryKey = remote.OriginURL, remote.RepositoryKey
 	status.IsWorktree = info.IsWorktree
 	return status
 }

@@ -60,6 +60,7 @@ Type a few letters, select an entry with `↑` and `↓`, and press `Enter`. The
 - The approval prompts and the questions that wait for you, in every workspace. An entry opens the tab and shows the prompt. It never answers the prompt.
 - Your workspaces and open tabs, also the tabs after the ninth one.
 - The files that the active branch changes.
+- The entries of the [shared memory](/docs/workspace/shared-memory/), after you type at least one word.
 - The commands of LeapMux. An entry also shows the shortcut of its command.
 
 If another tool uses two presses of `Shift`, open **Preferences → Keyboard Shortcuts**, and turn off **Open the command palette with Shift Shift**. This changes only the device that you use now.
@@ -117,6 +118,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Opens the launcher. The first tab creates the workspace. |
 | New Scratch Agent | Unbound | Unbound | Opens the launcher with a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Does the same for a terminal. |
+| Open Memory | Unbound | Unbound | Opens the [shared memory](/docs/workspace/shared-memory/). |
 | Close a menu, a search, or a dialog | `Esc` | `Esc` | Closes one of them at a time. You cannot change this key. |
 
 ### Tabs

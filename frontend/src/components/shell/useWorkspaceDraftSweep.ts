@@ -4,6 +4,7 @@ import type { DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createSectionStore } from '~/stores/section.store'
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createEffect, createMemo, untrack } from 'solid-js'
 import { getLayoutBridge } from '~/lib/layout'
 import { sameKeys } from '~/lib/sameKeys'
@@ -11,6 +12,7 @@ import { sameKeys } from '~/lib/sameKeys'
 interface WorkspaceDraftSweepDeps {
   drafts: DraftTabStore
   closedTabs: ClosedTabStore
+  titles: Pick<WorkspaceTitlesStore, 'sweep'>
   sectionStore: ReturnType<typeof createSectionStore>
   layoutState: () => LayoutState | null
   projection: () => Projection | null
@@ -20,8 +22,8 @@ interface WorkspaceDraftSweepDeps {
 }
 
 /**
- * Deletes the drafts and the closed tabs of a deleted workspace, and moves the drafts whose
- * tile is gone.
+ * Deletes the drafts, the closed tabs, and the stored title of a deleted workspace, and moves
+ * the drafts whose tile is gone.
  *
  * A layout that ends does not mean a deletion, because the Hub pushes no layout for an
  * archived workspace. A section item places each workspace that exists, active or archived,
@@ -90,5 +92,14 @@ export function useWorkspaceDraftSweep(deps: WorkspaceDraftSweepDeps): void {
       if (!state.confirmed.workspaces[id] && !state.current.workspaces[id])
         untrack(() => closedTabs.deleteWorkspace(id))
     }
+  })
+  createEffect(() => {
+    // Without the items, `isPlaced` says nothing about the workspaces that exist.
+    if (!deps.isBootstrapped() || !sectionStore.state.loaded || sectionStore.state.error !== null)
+      return
+    projectedWorkspaceIds()
+    const state = untrack(layouts)
+    if (state)
+      deps.titles.sweep(id => isPlaced(id) || Boolean(state.confirmed.workspaces[id] ?? state.current.workspaces[id]))
   })
 }

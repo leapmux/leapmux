@@ -1136,7 +1136,7 @@ describe('validateCodingAgentMatrix', () => {
         'qoder-cli',
         'zcode',
       ])
-      expect(counts).toEqual({ 'supported': 727, 'agent-limit': 173, 'leapmux-limit': 0 })
+      expect(counts).toEqual({ 'supported': 742, 'agent-limit': 173, 'leapmux-limit': 0 })
       const singleRoot = new Set(['grok-build', 'hermes', 'pi'])
       for (const { id } of checklist.providerGroups.flat()) {
         expect(checklist.cells['agent-directories'][id]).toMatchObject({
@@ -1186,7 +1186,7 @@ describe('validateCodingAgentMatrix', () => {
     it('records the complete Devin audit and its native limits', () => {
       const { checklist } = readCodingAgentMatrix()
       const cells = Object.entries(checklist.cells).map(([feature, row]) => [feature, row.devin])
-      expect(cells).toHaveLength(60)
+      expect(cells).toHaveLength(61)
       for (const [feature, cell] of cells) {
         expect(cell).toMatchObject({ verified: true, testStatus: 'passed', spec: `frontend/tests/e2e/devin/${feature}.spec.ts` })
         expect(cell.detailNote).toMatch(/Devin CLI \d+\.\d+\.\d+/)
@@ -1416,6 +1416,7 @@ describe('validateCodingAgentMatrix', () => {
       ['context', 'model-context-on-resume'],
       ['context', 'session-fork'],
       ['context', 'rate-limit-state'],
+      ['context', 'shared-memory'],
       ['models', 'model'],
       ['models', 'reasoning-effort'],
       ['models', 'mode'],
@@ -1682,7 +1683,8 @@ describe('native verification evidence', () => {
   it('selects only the affected provider and versions', () => {
     const { checklist } = readCodingAgentMatrix()
     const version = checklist.cells['session-fork'].codex.evidence.version
-    expect(changedProviderSpecs(checklist, { codex: version })).toEqual([])
+    // Another feature can have a check with a newer version.
+    expect(changedProviderSpecs(checklist, { codex: version })).not.toContain('tests/e2e/codex/session-fork.spec.ts')
     const specs = changedProviderSpecs(checklist, { codex: '0.0.0' })
     expect(specs).toContain('tests/e2e/codex/session-fork.spec.ts')
     expect(specs.every(spec => spec.startsWith('tests/e2e/codex/'))).toBe(true)

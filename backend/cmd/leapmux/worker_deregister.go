@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/config"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 )
@@ -26,9 +30,12 @@ type workerDeregisterResult struct {
 	WorkerID  string `json:"worker_id,omitempty"`
 	HubURL    string `json:"hub_url,omitempty"`
 	StatePath string `json:"state_path"`
+	// UnsentChanges is how many changes of the workspace titles and of the shared memory did
+	// not reach the Hub. It is absent when the database is out of reach.
+	UnsentChanges *uint32 `json:"unsent_changes,omitempty"`
 }
 
-func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerCredentialOptions, files workerRegistrationFiles, printBanner func(string)) (*workerDeregisterResult, error) {
+func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerCredentialOptions, acceptLastCopy bool, files workerRegistrationFiles, printBanner func(string)) (*workerDeregisterResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -106,8 +113,12 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 	// An error here keeps the credentials. The hub's retained deleted
 	// row accepts a repeat call, so a retry completes rather than wedges.
 	defer endpoint.CloseIdleConnections()
-	if err := hub.Deregister(ctx, endpoint, state.AuthToken); err != nil {
-		failure := cli.FromError(err)
+	unsent := unsentChanges(ctx, cfg.DBPath())
+	if unsent != nil && *unsent > 0 {
+		_, _ = fmt.Fprintln(out, cli.UnsentChanges(*unsent))
+	}
+	if err := hub.Deregister(ctx, endpoint, state.AuthToken, acceptLastCopy); err != nil {
+		failure := cli.FromError(cli.ExplainOnlyCopy(err))
 		if failure.Code == cli.CodeNotLoggedIn {
 			// The Hub refused the saved token, so it cannot delete this
 			// Worker on the Worker's own request.
@@ -128,9 +139,31 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 	_, _ = fmt.Fprintf(out, "To register this Worker again, run `leapmux daemon worker register --hub %s`.\n", state.HubURL)
 	printWorkerNextCommands(out, cfg, commandOptions.configFile, nil, []string{"disable"})
 	return &workerDeregisterResult{
-		Status:    "deregistered",
-		WorkerID:  state.WorkerID,
-		HubURL:    state.HubURL,
-		StatePath: cfg.StatePath(),
+		Status:        "deregistered",
+		WorkerID:      state.WorkerID,
+		HubURL:        state.HubURL,
+		StatePath:     cfg.StatePath(),
+		UnsentChanges: unsent,
 	}, nil
+}
+
+// unsentChanges reads the number from the database of the stopped Worker. It returns nil when
+// nobody can read it, because this must not stop the removal.
+func unsentChanges(ctx context.Context, path string) *uint32 {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	database, err := sqlitedb.OpenReadOnly(ctx, path)
+	if err != nil {
+		slog.Debug("cannot read the database of the Worker", "error", err)
+		return nil
+	}
+	defer func() { _ = database.Close() }()
+	count, err := db.New(database).CountUnsentAccountChanges(ctx)
+	if err != nil {
+		slog.Debug("cannot count the changes that did not reach the Hub", "error", err)
+		return nil
+	}
+	n := uint32(count)
+	return &n
 }

@@ -424,7 +424,7 @@ func TestWorkerStream_InterruptedInventoryDoesNotDeleteTabs(t *testing.T) {
 	env := setupRegKeyEnv(t)
 	worker := registerStreamWorker(t, env)
 	ownerUID := userid.MustNew(worker.RegisteredBy)
-	wsID := storetest.SeedWorkspace(t, env.store, worker.RegisteredBy, "stream-ws")
+	wsID := storetest.SeedWorkspace(t, env.store, worker.RegisteredBy)
 	require.NoError(t, env.store.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
 		UserID: ownerUID, NodeID: "root", WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
 	}))

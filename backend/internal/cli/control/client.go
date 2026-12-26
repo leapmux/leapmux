@@ -81,8 +81,6 @@ type HubClient struct {
 	pins             *PinStore
 	pinsOnce         sync.Once
 	pinsErr          error
-	accountKeys      *AccountKeys
-	accountKeysOnce  sync.Once
 	UserID           string
 	Username         string
 	connectURL       string
@@ -94,6 +92,14 @@ type HubClient struct {
 }
 
 func (*HubClient) controlPeer() {}
+
+// DeregisterWorker removes a Worker of the signed-in user. The Hub refuses the only machine with
+// the workspace titles and the shared memory, unless acceptLastCopy says that the user accepts the
+// loss.
+func (c *HubClient) DeregisterWorker(ctx context.Context, workerID string, acceptLastCopy bool) error {
+	_, err := c.WorkerManagementService().DeregisterWorker(ctx, &leapmuxv1.DeregisterWorkerRequest{WorkerId: workerID, AcceptLastCopy: acceptLastCopy})
+	return cli.ExplainOnlyCopy(err)
+}
 
 // WorkerIPCClient is the CLI's connection to the worker-local per-agent IPC
 // socket spawned inside a LeapMux tab. It authenticates with X-LeapMux-Token

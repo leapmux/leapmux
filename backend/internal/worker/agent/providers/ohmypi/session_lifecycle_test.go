@@ -50,7 +50,7 @@ func TestClearContext(t *testing.T) {
 		})
 		r.emit(`{"type":"tool_execution_start","toolCallId":"call_1","toolName":"bash","args":{"command":"sleep 9"}}`)
 
-		sessionID, err := r.agent.ClearContext()
+		sessionID, err := r.agent.ClearContext("")
 		require.NoError(t, err)
 		assert.Equal(t, "new-id", sessionID)
 		assert.Equal(t, "new-id", r.sink.LastSessionID())
@@ -78,7 +78,7 @@ func TestClearContext(t *testing.T) {
 			return nil
 		})
 
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		require.NoError(t, err)
 		assert.Empty(t, r.commandsOfType(CommandSetThinkingLevel))
 		assert.Equal(t, agent.EffortAuto, r.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
@@ -92,7 +92,7 @@ func TestClearContext(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		assert.ErrorIs(t, err, agent.ErrContextClearCancelled)
 		assert.Empty(t, r.commandsOfType(CommandGetState))
 	})
@@ -105,7 +105,7 @@ func TestClearContext(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		assert.ErrorContains(t, err, "no cancellation status")
 	})
 
@@ -125,7 +125,7 @@ func TestClearContext(t *testing.T) {
 		r.emit(`{"type":"agent_start"}`, frameTaskStart, frameStarted, frameBackgroundBashStart, frameBackgroundBashEnd,
 			assistantWithUsage(`{"input":1000,"output":20,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.25}}`))
 
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		require.NoError(t, err)
 
 		subagent, ok := r.sink.BackgroundTask(subagentKey)
@@ -152,7 +152,7 @@ func TestClearContext(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		var refused *commandError
 		require.ErrorAs(t, err, &refused)
 		assert.Empty(t, r.commandsOfType(CommandGetState))
@@ -170,7 +170,7 @@ func TestClearContext(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		assert.ErrorContains(t, err, "read the new omp session")
 		assert.Zero(t, r.sink.SessionIDCount())
 	})
@@ -186,7 +186,7 @@ func TestClearContext(t *testing.T) {
 			}
 			return nil
 		})
-		_, err := r.agent.ClearContext()
+		_, err := r.agent.ClearContext("")
 		assert.ErrorContains(t, err, "has no handle")
 		assert.Zero(t, r.sink.SessionIDCount(), "no empty handle is stored")
 	})
@@ -308,7 +308,7 @@ func TestClearContextEndsAnOpenCompactionEvenIfStateReadFails(t *testing.T) {
 		}
 		return nil
 	})
-	_, err := r.agent.ClearContext()
+	_, err := r.agent.ClearContext("")
 	require.ErrorContains(t, err, "state unavailable")
 	assert.Nil(t, r.agent.rootConversation().compaction)
 	assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: nil})

@@ -255,13 +255,11 @@ CREATE INDEX idx_workspace_sections_user_id ON workspace_sections(user_id);
 CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
     ON workspace_sections(user_id, section_type);
 
--- Workspaces (hub-owned registry) -- must come before workspace_section_items
+-- Workspaces (hub-owned registry) -- must come before workspace_section_items.
+-- No column has the title. Only the Workers of the owner know it.
 CREATE TABLE workspaces (
     id            TEXT COLLATE "C" PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id),
-    -- LMXM. The Hub cannot open it.
-    sealed_meta   BYTEA NOT NULL CHECK (octet_length(sealed_meta) IN (256, 512, 1024)),
-    revision      BIGINT NOT NULL DEFAULT 1 CHECK (revision >= 1),
     pinned        BOOLEAN NOT NULL DEFAULT FALSE,
     root_node_id  TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -274,28 +272,92 @@ CREATE INDEX idx_workspaces_owner_live ON workspaces(owner_user_id) WHERE delete
 CREATE INDEX idx_workspaces_owner_user_id ON workspaces(owner_user_id);
 CREATE INDEX idx_workspaces_deleted_at ON workspaces(deleted_at) WHERE deleted_at IS NOT NULL;
 
--- The head of the account metadata key of each user. The Hub holds only the
--- fingerprint of a key. rotation_required is set when a Worker is removed.
--- first_epoch is the first epoch since the last Start Over.
-CREATE TABLE account_key_heads (
-    user_id           TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    current_epoch     INTEGER NOT NULL CHECK (current_epoch >= 1),
-    key_fingerprint   TEXT COLLATE "C" NOT NULL CHECK (octet_length(key_fingerprint) = 64),
-    first_epoch       INTEGER NOT NULL CHECK (first_epoch BETWEEN 1 AND current_epoch),
-    rotation_required BOOLEAN NOT NULL DEFAULT FALSE
+-- The order of the changes of each user. Each Worker holds the data itself, and the Hub
+-- cannot read it. history_hash covers every change up to change_position. The dropped_
+-- columns belong to the last change that the Hub deleted.
+CREATE TABLE account_store_heads (
+    user_id TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    change_position BIGINT NOT NULL CHECK (change_position >= 0),
+    history_hash BYTEA NOT NULL CHECK (octet_length(history_hash) = 32),
+    dropped_position BIGINT NOT NULL,
+    dropped_hash BYTEA NOT NULL CHECK (octet_length(dropped_hash) = 32),
+    CHECK (dropped_position BETWEEN 0 AND change_position)
 );
 
--- One sealed keyring for each Worker and epoch. An offline Worker still gets the
--- envelope of an earlier line of keys after a Start Over.
-CREATE TABLE worker_sealed_account_keys (
-    user_id        TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    worker_id      TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
-    epoch          INTEGER NOT NULL CHECK (epoch >= 1),
-    -- LMXS. The Hub cannot open it.
-    sealed_keyring BYTEA NOT NULL CHECK (octet_length(sealed_keyring) BETWEEN 1722 AND 65536),
-    PRIMARY KEY (user_id, worker_id, epoch)
+-- The present revision of each object. A deleted one stays for good, so that a machine that
+-- returns late cannot bring the object back.
+CREATE TABLE account_store_revisions (
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    object_id TEXT COLLATE "C" NOT NULL CHECK (object_id <> ''),
+    revision BIGINT NOT NULL CHECK (revision >= 1),
+    deleted BOOLEAN NOT NULL,
+    PRIMARY KEY (user_id, object_id)
 );
-CREATE INDEX idx_worker_sealed_account_keys_worker ON worker_sealed_account_keys(worker_id);
+
+-- The changes that some Worker does not have yet.
+CREATE TABLE account_store_changes (
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    change_position BIGINT NOT NULL CHECK (change_position >= 1),
+    change_id TEXT COLLATE "C" NOT NULL CHECK (change_id <> ''),
+    history_hash BYTEA NOT NULL CHECK (octet_length(history_hash) = 32),
+    committed_ms BIGINT NOT NULL CHECK (committed_ms > 0),
+    sealed BYTEA NOT NULL CHECK (octet_length(sealed) IN (1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152)),
+    PRIMARY KEY (user_id, change_position),
+    UNIQUE (user_id, change_id)
+);
+
+CREATE INDEX idx_account_store_changes_committed ON account_store_changes(committed_ms);
+
+-- The key of a change, wrapped for each registered Worker (LMXS).
+CREATE TABLE account_store_change_keys (
+    user_id TEXT COLLATE "C" NOT NULL,
+    change_position BIGINT NOT NULL,
+    worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    wrapped_key BYTEA NOT NULL CHECK (octet_length(wrapped_key) = 1754),
+    PRIMARY KEY (user_id, change_position, worker_id),
+    FOREIGN KEY (user_id, change_position) REFERENCES account_store_changes(user_id, change_position) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_account_store_change_keys_worker ON account_store_change_keys(worker_id);
+
+-- How far each Worker is. A Worker without a row never asked. stated_position decides which
+-- Worker starts the order again when nobody can send a full copy.
+CREATE TABLE account_store_workers (
+    worker_id TEXT COLLATE "C" PRIMARY KEY REFERENCES workers(id) ON DELETE CASCADE,
+    user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    confirmed_position BIGINT NOT NULL CHECK (confirmed_position >= 0),
+    stated_position BIGINT NOT NULL CHECK (stated_position >= 0),
+    needs_copy BOOLEAN NOT NULL,
+    contact_ms BIGINT NOT NULL CHECK (contact_ms > 0)
+);
+
+CREATE INDEX idx_account_store_workers_user ON account_store_workers(user_id);
+
+-- A full copy on its way to one Worker. Only a complete one counts. An unfinished one is a
+-- claim of its source for 10 minutes. source_worker_id has no foreign key, because a
+-- complete copy outlives the removal of its source.
+CREATE TABLE account_store_copies (
+    for_worker_id TEXT COLLATE "C" PRIMARY KEY REFERENCES workers(id) ON DELETE CASCADE,
+    source_worker_id TEXT COLLATE "C" NOT NULL,
+    copy_id TEXT COLLATE "C" NOT NULL CHECK (copy_id <> ''),
+    change_position BIGINT NOT NULL CHECK (change_position >= 0),
+    history_hash BYTEA NOT NULL CHECK (octet_length(history_hash) = 32),
+    pages BIGINT NOT NULL CHECK (pages BETWEEN 1 AND 128),
+    complete BOOLEAN NOT NULL,
+    started_ms BIGINT NOT NULL CHECK (started_ms > 0),
+    wrapped_key BYTEA NOT NULL CHECK (octet_length(wrapped_key) = 1754)
+);
+
+CREATE INDEX idx_account_store_copies_source ON account_store_copies(source_worker_id);
+CREATE INDEX idx_account_store_copies_started ON account_store_copies(started_ms);
+
+CREATE TABLE account_store_copy_pages (
+    for_worker_id TEXT COLLATE "C" NOT NULL,
+    page BIGINT NOT NULL CHECK (page >= 1),
+    sealed BYTEA NOT NULL CHECK (octet_length(sealed) IN (1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152)),
+    PRIMARY KEY (for_worker_id, page),
+    FOREIGN KEY (for_worker_id) REFERENCES account_store_copies(for_worker_id) ON DELETE CASCADE
+);
 
 CREATE TABLE checkout_pin_reservations (
     pin_id TEXT COLLATE "C" PRIMARY KEY,
@@ -796,8 +858,13 @@ DROP TABLE IF EXISTS user_command_receipts;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS checkout_pin_reservations;
-DROP TABLE IF EXISTS worker_sealed_account_keys;
-DROP TABLE IF EXISTS account_key_heads;
+DROP TABLE IF EXISTS account_store_copy_pages;
+DROP TABLE IF EXISTS account_store_copies;
+DROP TABLE IF EXISTS account_store_workers;
+DROP TABLE IF EXISTS account_store_change_keys;
+DROP TABLE IF EXISTS account_store_changes;
+DROP TABLE IF EXISTS account_store_revisions;
+DROP TABLE IF EXISTS account_store_heads;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;

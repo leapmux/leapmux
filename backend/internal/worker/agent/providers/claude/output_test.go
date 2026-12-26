@@ -4114,7 +4114,7 @@ func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 			}
 			reply := make(chan response, 1)
 			go func() {
-				receipt, err := a.SendInput("first", nil)
+				receipt, err := a.SendInput(agent.Input{Text: "first"})
 				reply <- response{receipt, err}
 			}()
 			// Do not wait for ctx here: the agent ends it after a partial write,
@@ -4131,7 +4131,7 @@ func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 				}
 				return
 			}
-			_, err := a.SendInputForSession("saved", "second", nil)
+			_, err := a.SendInputForSession("saved", agent.Input{Text: "second"})
 			require.ErrorIs(t, err, agent.ErrAgentBusy)
 			_, err = a.SteerInput(agent.SteerRequest{})
 			require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
@@ -4244,7 +4244,7 @@ func TestRestartClaudeInitDrainsBeforeDeliveryAndEOF(t *testing.T) {
 					a.Stop()
 				}()
 				delivery := make(chan error, 1)
-				go func() { _, err := a.SendInput("first", nil); delivery <- err }()
+				go func() { _, err := a.SendInput(agent.Input{Text: "first"}); delivery <- err }()
 				<-input
 				_, err = io.WriteString(peer, `{"type":"result","subtype":"success","session_id":"saved"}`+"\n"+
 					`{"type":"system","subtype":"init","session_id":"saved"}`+"\n")

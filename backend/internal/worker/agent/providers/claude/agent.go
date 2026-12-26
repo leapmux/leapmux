@@ -11,8 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -96,7 +96,9 @@ type Agent struct {
 	availableOutputStyles []string
 	fastMode              string // "on" / "off"
 	alwaysThinking        string // "on" / "off"
-	autoModeAvailable     bool
+	// directory has the start text of the shared memory. It is nil without one.
+	directory         *agentdir.Dir
+	autoModeAvailable bool
 	// chosenEffort is the effort that someone chose: a level, Ultracode or Auto,
 	// from the stored options at launch or from an UpdateSettings request. It is
 	// "" when nobody chose one, and Claude Code then runs the effortLevel of its
@@ -342,6 +344,7 @@ func (a *Agent) Stop() {
 func (a *Agent) Wait() error {
 	err := a.Process.Wait()
 	a.finishClaudeProcessExit()
+	providerkit.RemoveAgentDir("claude", a.AgentID(), a.directory)
 	return err
 }
 
@@ -515,8 +518,8 @@ func (a *Agent) noteInterruptRequested() bool {
 }
 
 // SendInput writes a user message to the agent's stdin.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendClaudeInput(nil, content, attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendClaudeInput(nil, input)
 }
 
 // PublishTurnActive republishes the Worker-visible turn state from turnActive,
@@ -655,7 +658,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	return agent.NativeInputReceipt{}, a.steerClaudeInput(request, classified)
 }
 
-func marshalClaudeUserInput(inputID, priority, content string, classified []agent.ClassifiedAttachment) ([]byte, error) {
+func marshalClaudeUserInput(inputID, priority string, input agent.Input, classified []agent.ClassifiedAttachment) ([]byte, error) {
 	msg := UserInputMessage{
 		Type:     MessageTypeUser,
 		UUID:     inputID,
@@ -664,12 +667,12 @@ func marshalClaudeUserInput(inputID, priority, content string, classified []agen
 			Role: "user",
 		},
 	}
-	if len(classified) == 0 {
+	if len(classified) == 0 && input.Memory == "" {
 		// Plain text uses the protocol's string content. A list that holds only
 		// nil entries carries no attachment, so it is plain text too.
-		msg.Message.Content = content
+		msg.Message.Content = input.Text
 	} else {
-		msg.Message.Content = buildClaudeContentBlocks(content, classified)
+		msg.Message.Content = buildClaudeContentBlocks(input, classified)
 	}
 	data, err := json.Marshal(msg)
 	if err != nil {
@@ -678,10 +681,10 @@ func marshalClaudeUserInput(inputID, priority, content string, classified []agen
 	return append(data, '\n'), nil
 }
 
-func (a *Agent) sendClaudeInput(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendClaudeInput(expected *string, input agent.Input) (agent.NativeInputReceipt, error) {
 	defer a.PublishTurnActive()
 	inputID := uuid.NewString()
-	data, err := marshalClaudeUserInput(inputID, "", content, agent.ClassifyAttachments(attachments))
+	data, err := marshalClaudeUserInput(inputID, "", input, agent.ClassifyAttachments(input.Attachments))
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -843,7 +846,7 @@ func (a *Agent) steerClaudeInput(request agent.SteerRequest, classified []agent.
 	a.Mu.Unlock()
 
 	inputID := uuid.NewString()
-	data, err := marshalClaudeUserInput(inputID, "next", request.Content, classified)
+	data, err := marshalClaudeUserInput(inputID, "next", request.Input(), classified)
 	if err != nil {
 		return err
 	}
@@ -909,10 +912,13 @@ func (a *Agent) steerClaudeInput(request agent.SteerRequest, classified []agent.
 	return nil
 }
 
-// buildClaudeContentBlocks converts the prompt text and the classified
-// attachments into Claude Code's content block array.
+// buildClaudeContentBlocks converts the input and its classified attachments
+// into Claude Code's content block array.
 //
-// Every attachment comes first, in the order that the user attached it, and the
+// The shared memory comes first, in a block of its own: Claude Code's title
+// readers skip a block that opens with a tag (see claudeContextMarkup).
+//
+// Then comes every attachment, in the order that the user attached it, and the
 // prompt text comes last. Claude Code reads the prompt of an array message from
 // its LAST block, and only when that block is text (processUserInputBase). The
 // prompt controls this per-prompt work:
@@ -932,17 +938,21 @@ func (a *Agent) steerClaudeInput(request agent.SteerRequest, classified []agent.
 //
 // An empty prompt adds no text block. The CLI sends the blocks to the Messages
 // API, and that API refuses an empty text block.
-func buildClaudeContentBlocks(content string, classified []agent.ClassifiedAttachment) []any {
-	blocks := make([]any, 0, len(classified)+1)
+func buildClaudeContentBlocks(input agent.Input, classified []agent.ClassifiedAttachment) []any {
+	blocks := make([]any, 0, len(classified)+2)
+	text := func(content string) {
+		if content != "" {
+			blocks = append(blocks, map[string]any{
+				"type": "text",
+				"text": content,
+			})
+		}
+	}
+	text(input.Memory)
 	for _, attachment := range classified {
 		blocks = append(blocks, claudeAttachmentBlock(attachment))
 	}
-	if content != "" {
-		blocks = append(blocks, map[string]any{
-			"type": "text",
-			"text": content,
-		})
-	}
+	text(input.Text)
 	return blocks
 }
 
@@ -976,6 +986,6 @@ func claudeBase64Block(blockType string, attachment agent.ClassifiedAttachment) 
 	}
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendClaudeInput(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendClaudeInput(&sessionID, input)
 }

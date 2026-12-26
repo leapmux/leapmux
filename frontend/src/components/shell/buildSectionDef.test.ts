@@ -2,7 +2,7 @@ import type { SectionDefContext } from './buildSectionDef'
 import type { ArtifactsSectionProps } from '~/components/artifacts/ArtifactsSection'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { FilesSectionProps } from '~/components/tree/FilesSection'
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { AttentionItem, TabAttentionItem } from '~/components/workspace/attentionQueue'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
@@ -20,13 +20,14 @@ import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { ChannelError } from '~/lib/channelError'
 import { settle } from '~/test-support/async'
-import { fakeKeyring } from '~/test-support/workspaceTitles'
+import { fakeWorkspaceTitles } from '~/test-support/workspaceTitles'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 import { CollapsibleSidebar } from './CollapsibleSidebar'
 
 const sound = vi.hoisted(() => ({
   turnEndSound: vi.fn(() => 'ding-dong'),
   turnEndSoundVolume: vi.fn(() => 100),
+  compactIndentation: () => false,
 }))
 vi.mock('~/context/PreferencesContext', async importOriginal => ({
   ...await importOriginal<typeof import('~/context/PreferencesContext')>(),
@@ -103,11 +104,11 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     activeBackgroundTasks: [],
     activeBackgroundTasksFailed: false,
     attentionItems: [],
-    attentionActions: { permissionPresets: () => undefined, answer: async () => {}, snooze: async () => {} },
+    attentionActions: { permissionPresets: () => undefined, answer: async () => 'answered', answerQuestion: async () => {}, editQuestion: () => {}, snooze: async () => {} },
     reviewDebt: () => ({ workspaces: [], lines: 0 }),
     showArtifacts: true,
     showUsage: true,
-    keyring: fakeKeyring(),
+    workspaceTitles: fakeWorkspaceTitles(),
   }
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(over)) as unknown as SectionDefContext
 }
@@ -171,8 +172,10 @@ describe('section default sizes', () => {
   })
 
   it('keeps the bell, rail count and locate action reactive in Workspaces', async () => {
-    const makeAttention = (id: string, dismissable: boolean): AttentionItem => ({
+    const makeAttention = (id: string, dismissable: boolean): TabAttentionItem => ({
+      kind: 'tab',
       key: `${TabType.AGENT}:${id}`,
+      title: `Agent ${id}`,
       tab: {
         type: TabType.AGENT,
         id,

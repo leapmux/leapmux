@@ -297,7 +297,8 @@ export const header = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 0,
-  padding: 'var(--space-4) var(--space-6) 0',
+  // The close button stands above the header, so a long title needs this room.
+  padding: 'var(--space-4) calc(var(--space-6) + var(--space-8)) 0 var(--space-6)',
 })
 
 export const closeButton = style({

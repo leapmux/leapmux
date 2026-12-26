@@ -1,5 +1,7 @@
 import type { PaletteActions } from './commandPalette'
+import type { MemoryQuestion } from '~/components/memory/memoryQuestions'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { MemoryEntryView, MemoryLevel } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { ControlRequest } from '~/stores/control.store'
 import type { RepoGitStore } from '~/stores/repoGit'
@@ -9,11 +11,13 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitFileStatusEntrySchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { MemoryEntryViewSchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import { registerCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { resetContext, setContext } from '~/lib/shortcuts/context'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { levels } from '~/test-support/fakeMemoryWorker'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { paletteContent } from './commandPalette'
 import { CommandPaletteDialog } from './CommandPaletteDialog'
@@ -24,7 +28,9 @@ function agent(id: string, title: string, workspaceId = 'ws-1', fields: Partial<
 
 function waiting(tab: AgentTab, prompt: ControlRequest['prompt'], workspaceTitle = 'Auth PKCE'): AttentionItem {
   return {
+    kind: 'tab',
     key: `${tab.type}:${tab.id}`,
+    title: tab.title ?? '',
     tab,
     workspaceId: tab.workspaceId,
     workspaceTitle,
@@ -36,6 +42,10 @@ function waiting(tab: AgentTab, prompt: ControlRequest['prompt'], workspaceTitle
     dismissable: false,
     request: { requestId: 'r', agentId: tab.id, prompt, editorRole: 'none', payload: {} },
   }
+}
+
+function memoryQuestionItem(): AttentionItem {
+  return { kind: 'memory', key: 'memory:q', title: 'Change an entry', tier: 'question', reasonLabel: 'Codex asks', subtitle: '', timestamp: 0, dismissable: false, question: {} as MemoryQuestion }
 }
 
 const BASH: ControlRequest['prompt'] = { kind: 'permission', permission: { title: 'Bash', command: 'task  test-backend-fast\n-- -short', options: [] } }
@@ -59,14 +69,14 @@ beforeEach(() => {
     { key: '$mod+Shift+a', command: 'app.nextAttentionTab' },
     { key: 'Control+a', command: 'terminal.lineStart', when: 'terminalFocused' },
   ], 'workspace')
-  actions = { openPrompt: vi.fn(), openWorkspace: vi.fn(), openTab: vi.fn(), openFile: vi.fn(), runCommand: vi.fn() }
+  actions = { openPrompt: vi.fn(), openWorkspace: vi.fn(), openTab: vi.fn(), openMemory: vi.fn(), openFile: vi.fn(), runCommand: vi.fn() }
 })
 afterEach(() => {
   unbindAll()
   fireEvent(window, new Event('blur'))
 })
 
-function content(sources: { approvals?: AttentionItem[], workspaces?: Record<string, Tab[]>, pins?: Record<string, ResolvedPin[]>, files?: string[] } = {}) {
+function content(sources: { approvals?: AttentionItem[], workspaces?: Record<string, Tab[]>, pins?: Record<string, ResolvedPin[]>, files?: string[], memory?: MemoryEntryView[] } = {}) {
   const workspaces = sources.workspaces ?? {}
   const repoGitStore = createRepoGitStore()
   repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce' })
@@ -85,6 +95,8 @@ function content(sources: { approvals?: AttentionItem[], workspaces?: Record<str
       branches: { get: () => ({}) },
       getChangedFiles: () => files,
     } as unknown as RepoGitStore,
+    memoryEntries: sources.memory ?? [],
+    levelName: key => key === 'user:' ? 'You' : key.replace('repository:github.com/', ''),
   }, actions)
 }
 
@@ -236,6 +248,31 @@ describe('Enter in the palette', () => {
     check()
     expect(onClose).toHaveBeenCalledOnce()
     expect(screen.queryByTestId('command-palette')).toBeNull()
+  })
+
+  it('find an entry of the memory only in a search, between the workspaces and the files', () => {
+    const entry = (entryId: string, title: string, level: MemoryLevel) => create(MemoryEntryViewSchema, { entryId, entry: { title, text: 'Never shown here.', level } })
+    const shown = content({
+      workspaces: { Docker: [] },
+      files: ['docker/Dockerfile'],
+      memory: [entry('e1', 'The tests need Docker', levels.repository('github.com/acme/app')), entry('e2', 'Docker for the user', levels.user()), entry('e3', 'Something else', levels.user())],
+      approvals: [memoryQuestionItem()],
+    })
+    const palette = open(shown)
+    expect(screen.queryByText('Memory')).toBeNull()
+    expect(screen.queryByText(/Docker for the user/)).toBeNull()
+    palette.type('docker')
+    expect(rows()).toEqual([expect.stringContaining('Workspace'), 'The tests need Dockeracme/app', 'Docker for the userYou', expect.stringContaining('docker/Dockerfile')])
+    expect(screen.getByText('Memory')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('menuitemradio')[1]!)
+    expect(actions.openMemory).toHaveBeenCalledExactlyOnceWith({ level: 'repository:github.com/acme/app', entryId: 'e1' })
+    expect(actions.openPrompt).not.toHaveBeenCalled()
+  })
+
+  it('show no question about the memory, because no entry answers one', () => {
+    open(content({ approvals: [memoryQuestionItem()] }))
+    expect(screen.queryByText('Needs attention')).toBeNull()
+    expect(screen.queryByText(/Change an entry/)).toBeNull()
   })
 
   it('opens the prompt of an approval and closes first, and it answers nothing', () => {

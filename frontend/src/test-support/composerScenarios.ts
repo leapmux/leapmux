@@ -114,6 +114,10 @@ export const FORMATS: ComposerScenario[] = [
   { keys: '`find -name **a**` x', outline: 'p(c(find -name **a**) x)', sent: '`find -name **a**` x' },
   { keys: '`cp ~~a~~ [b](c)` x', outline: 'p(c(cp ~~a~~ [b](c)) x)', sent: '`cp ~~a~~ [b](c)` x' },
   { keys: '[docs](http://x.test) y', outline: 'p(a(docs) y)', sent: '[docs](http://x.test) y' },
+  // Markdown makes a link of a URL by itself, but not of a path or of a name.
+  { keys: '[a.md](a.md) y', outline: 'p(a(a.md) y)', sent: '[a.md](a.md) y' },
+  { keys: '[docs/가이드.md](docs/가이드.md) y', outline: 'p(a(docs/가이드.md) y)', sent: '[docs/가이드.md](docs/가이드.md) y' },
+  { keys: '[x.test](http://x.test) y', outline: 'p(a(x.test) y)', sent: '[x.test](http://x.test) y' },
 ]
 
 /** Pairs that overlap, nest, or meet code. Only what Markdown reads as a pair formats. */

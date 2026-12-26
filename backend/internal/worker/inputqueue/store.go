@@ -1954,7 +1954,7 @@ func (q *queueTx) reservePreparedItem(
 	}
 	result, err := q.tx.ExecContext(ctx, `
 		UPDATE agent_input_queue_items
-		SET state = ?, steer_attempt_id = ?, error = '', updated_at = ?
+		SET state = ?, steer_attempt_id = ?, memory_block = NULL, error = '', updated_at = ?
 		WHERE agent_id = ? AND id = ? AND state = ?`,
 		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, steerAttemptID, timefmt.Format(q.now), q.agentID, item.ID,
 		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)
@@ -2298,6 +2298,11 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 		// The schema requires the key on every queue row, so only an item that
 		// no queue row supplied lacks it.
 		return AcceptedTranscript{}, fmt.Errorf("the input %s holds no idempotency key", item.ID)
+	}
+	if !result.NativeReceipt.WithoutMemory {
+		if err := recordMemoryBlock(ctx, tx, item.AgentID, item.ID); err != nil {
+			return AcceptedTranscript{}, err
+		}
 	}
 	content, err := transcriptContent(item, attachments)
 	if err != nil {

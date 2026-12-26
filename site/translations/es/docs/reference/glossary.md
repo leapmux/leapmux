@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -126,7 +126,7 @@ Un tile dividido en filas y columnas, hasta un máximo de 20 por 20. Consulte [T
 
 ### Hub {#hub}
 
-El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición. El Hub ve sus chats, sus archivos y los títulos de sus espacios de trabajo solo en forma cifrada. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
+El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición. El Hub ve sus chats, sus archivos, los títulos de sus espacios de trabajo y la memoria compartida solo en forma cifrada. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ Un shell que se abre y se cierra sobre cualquier pestaña con ``⌃` `` / ``Ctrl
 
 ## R {#r}
 
-### Recovery Key (clave de recuperación) {#recovery-key}
-
-Una copia de la clave que descifra los títulos de sus espacios de trabajo. Un dispositivo nuevo la necesita cuando ninguno de sus Workers está disponible. No sirve para recuperar su cuenta. Consulte [Cuenta y aplicaciones conectadas](/docs/preferences/account/#save-your-recovery-key).
-
 ### Registration key (clave de registro) {#registration-key}
 
 Una clave que permite que una máquina se una a un Hub sin una aprobación en el navegador. Está destinada a los scripts. Funciona una sola vez y es válida durante {{< duration registration-key-ttl >}}. Consulte [Registrar un Worker desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role (rol) {#role}
+
+Un trabajo que usted define para los agentes, como “Reviewer” (revisor). Tiene sus propias instrucciones y entradas, y puede determinar el programa, el modelo, el nivel de esfuerzo y los permisos de un agente nuevo. Consulte [Asignar un rol a un agente](/docs/workspace/shared-memory/#give-an-agent-a-role).
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ Un programa que el sistema operativo inicia automáticamente, cuando usted inici
 La conversación guardada de un agente. Permanece en la máquina del agente, y usted puede continuarla después de un reinicio. Consulte [Reiniciar, reanudar y bifurcar](/docs/agents/restart-and-fork/).
 
 En su cuenta, una sesión es el inicio de sesión de un navegador, o el de LeapMux Desktop en un equipo. Consulte [Cerrar la sesión de otro dispositivo](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory (memoria compartida) {#shared-memory}
+
+Los datos y las instrucciones que leen todos sus agentes, sea cual sea su proveedor. Cada dato es una entrada. Cada una de sus máquinas contiene la memoria completa. Consulte [Memoria compartida y roles](/docs/workspace/shared-memory/).
 
 ### Snapshot (instantánea) {#snapshot}
 
@@ -290,7 +294,7 @@ La carpeta en la que trabaja un agente o una terminal. Cada pestaña tiene la su
 
 ### Workspace (espacio de trabajo) {#workspace}
 
-Un conjunto de pestañas para un trabajo concreto, con un título y una disposición propios. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Solo sus dispositivos y sus Workers tienen la clave que descifra el título. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
+Un conjunto de pestañas para un trabajo concreto, con un título y una disposición propios. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. El título se guarda en sus Workers, y el Hub no puede leerlo. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

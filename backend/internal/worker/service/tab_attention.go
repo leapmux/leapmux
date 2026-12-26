@@ -269,8 +269,14 @@ func (svc *Service) mayChangeTabAttention(
 		sendInternalError(sender, "failed to look up "+kind)
 		return false
 	}
-	return !refuseArchivedWrite(sender, scope, archived, kind)
+	if refuseArchivedWrite(sender, scope, archived, kind) {
+		return false
+	}
+	// An agent that hides its own tab hides its questions from the user.
+	return tabType != leapmuxv1.TabType_TAB_TYPE_AGENT || !svc.refuseAgentCall(caller, ownAttention, nil, tabID, sender)
 }
+
+var ownAttention = agentRule{callers: notItself, refusal: msgAttention}
 
 // handleAckTabAttention acknowledges Needs Attention through through_seq for an
 // open, non-archived agent or terminal tab and broadcasts the updated

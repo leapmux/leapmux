@@ -25,8 +25,8 @@ const getWorkspace = vi.mocked(workspaceClient.getWorkspace)
 const getLayout = vi.mocked(layoutClient.getLayoutSnapshot)
 const locateTab = vi.mocked(workspaceClient.locateTab)
 
-function row(id: string, revision = 1n): Workspace {
-  return create(WorkspaceSchema, { id, revision })
+function row(id: string, pinned = false): Workspace {
+  return create(WorkspaceSchema, { id, pinned })
 }
 
 function page(ids: readonly string[], nextCursor = '') {
@@ -244,16 +244,16 @@ describe('a workspace that enters the archive', () => {
     h.dispose()
   })
 
-  it('keeps the newer row when an older page arrives after it', async () => {
+  it('keeps the last live row when an older page arrives after it', async () => {
     const first = deferred<ReturnType<typeof page>>()
     listPage.mockReturnValueOnce(first.promise)
     const h = setup({ active: ['b'], archived: [] })
-    h.setLiveRows([row('b', 5n)])
+    h.setLiveRows([row('b', true)])
     const loading = h.archive.load()
     h.deliver({ active: [], archived: ['b'] })
     first.resolve(page(['b']))
     await loading
-    expect(h.archive.rows()[0]!.revision).toBe(5n)
+    expect(h.archive.rows()[0]!.pinned).toBe(true)
     h.dispose()
   })
 })

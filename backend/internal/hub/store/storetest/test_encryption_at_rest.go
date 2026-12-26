@@ -14,7 +14,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -520,7 +519,6 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, stV1.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          wsID,
 			OwnerUserID: uid,
-			SealedMeta:  sealtest.WorkspaceMeta(t, uid.String(), wsID, "rot-workspace"),
 			RootNodeID:  id.Generate(),
 		}))
 
@@ -691,10 +689,6 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Equal(t, "rot-ua", sess.UserAgent)
 		assert.Equal(t, "10.0.0.1", sess.IPAddress)
 
-		ws, err := stV2.Workspaces().GetByID(ctx, wsID)
-		require.NoError(t, err)
-		assert.Equal(t, "rot-workspace", workspaceTitle(t, ws), "a client sealed the title, so no key of the Hub touches it")
-
 		sec, err := stV2.WorkspaceSections().GetByID(ctx, secID)
 		require.NoError(t, err)
 		assert.Equal(t, "rot-section", sec.Name)
@@ -820,7 +814,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, stV1.Close())
 
 		u := SeedUser(t, stV1, "intx-km-user")
-		wsID := SeedWorkspace(t, stV1, u.ID, "InTx Workspace")
+		wsID := SeedWorkspace(t, stV1, u.ID)
 
 		stV12 := st.TestHelper().WithKeystore(ksV12)
 		require.NoError(t, stV12.RunInTransaction(ctx, func(tx store.Store) error {
@@ -845,9 +839,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		}))
 
 		stV2 := st.TestHelper().WithKeystore(ksV2)
-		gotWS, err := stV2.Workspaces().GetByID(ctx, wsID)
+		_, err := stV2.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
-		assert.Equal(t, "InTx Workspace", workspaceTitle(t, gotWS))
 	})
 
 	t.Run("plaintext user mutations succeed when encrypted columns cannot decrypt", func(t *testing.T) {

@@ -3,7 +3,7 @@ title: "Zugriff beenden"
 description: "Was beim Diebstahl eines Geräts zu tun ist und wie Sie den Zugriff von Apps, Browsern, Workern und Benutzern beenden oder alle Zugangsdaten des Hubs widerrufen."
 type: docs
 weight: 3
-source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
+source_blob: cb1be3be7e0c03a817c68245a6cfd17a365d8e6b
 ---
 
 Diese Seite zeigt, was zu tun ist, wenn ein Gerät gestohlen wurde, und wie Sie jeden anderen Zugriff auf Ihr Konto oder auf einen Hub beenden.
@@ -13,7 +13,7 @@ Diese Seite zeigt, was zu tun ist, wenn ein Gerät gestohlen wurde, und wie Sie 
 Führen Sie diese Schritte auf einem anderen Gerät und in dieser Reihenfolge aus. Wenn LeapMux auf dem Gerät nur im Solo-Modus lief, befand sich auch der Hub auf dem Gerät. Dann hilft nur Schritt 5.
 
 1. **Entfernen Sie den Passkey des Geräts.** Öffnen Sie **Preferences → Account**. Klicken Sie unter **Passkeys** neben dem Passkey auf **Remove**. Tun Sie dies zuerst, weil ein Passkey auch nach einer Änderung des Passworts funktioniert. Wenn es Ihr einziger Passkey ist und Sie kein Passwort haben, fragt LeapMux hier nach einem neuen Passwort.
-2. **Melden Sie den Worker des Geräts ab,** falls dort einer lief. Öffnen Sie im Abschnitt **Workers** der Seitenleiste das Menü des Rechners und wählen Sie **Deregister…**. Ohne diesen Schritt kann jemand mit den Dateien des Geräts weiterhin Zugangsdaten erhalten und damit in Ihrem Namen handeln. Wenn Sie einen weiteren Worker haben, erstellt die App nach diesem Schritt einen [neuen Titelschlüssel](/docs/self-hosting/managing-workers/#remove-a-worker), sodass das Gerät die Workspace-Titel, die Sie von da an schreiben, nicht lesen kann. Ohne einen weiteren Worker bleibt der alte Titelschlüssel in Verwendung, bis Sie einen Worker hinzufügen. Sobald die App den neuen Schlüssel erstellt hat, laden Sie Ihren Recovery Key erneut herunter, wie unter [Ihren Recovery Key speichern](/docs/preferences/account/#save-your-recovery-key) beschrieben.
+2. **Melden Sie den Worker des Geräts ab,** falls dort einer lief. Öffnen Sie im Abschnitt **Workers** der Seitenleiste das Menü des Rechners und wählen Sie **Deregister…**. Ohne diesen Schritt kann jemand mit den Dateien des Geräts weiterhin Zugangsdaten erhalten und damit in Ihrem Namen handeln. Nach dem Abmelden erhält das Gerät keine späteren Änderungen an den Titeln Ihrer Workspaces und am [gemeinsamen Gedächtnis](/docs/workspace/shared-memory/) mehr. Die Kopie, die es bereits hat, behält es. Wenn es Ihr einziger Rechner war, [verlieren Sie beides](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). Die App fragt deshalb noch einmal nach.
 3. **Ändern Sie Ihr Passwort.** Geben Sie unter **Password** ein neues Passwort ein und klicken Sie auf **Change Password**. Das beendet jede andere Sitzung und macht alle Zugangsdaten von Apps und jedes Diensttoken ungültig, auch jene, die der Dieb in der Zwischenzeit erstellt hat.
 4. **Überprüfen Sie Ihr Konto.** Stellen Sie sicher, dass die E-Mail-Adresse, die Passkeys und die verknüpften Konten Ihnen gehören, dass **Sessions** nur die Sitzung mit der Markierung **This session** zeigt und dass Sie jeden Rechner unter **Workers** kennen.
 5. **Beenden Sie den Zugriff, den LeapMux nicht kontrolliert.** Auf dem Gerät befanden sich auch SSH-Schlüssel, Git-Token und die Anmeldungen Ihrer Coding-Agents. Widerrufen Sie alle diese Zugangsdaten beim jeweiligen Anbieter und entfernen Sie den SSH-Schlüssel des Geräts von Ihren anderen Rechnern.
@@ -28,9 +28,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password` fragt nach einem neuen Passwort, löscht alle Passkeys des Benutzers und beendet alle seine Sitzungen. Außerdem macht der Befehl alle Zugangsdaten von Apps, alle Diensttoken und alle Delegierungstoken des Benutzers ungültig. `admin worker deregister` kann den [Titelschlüssel](/docs/self-hosting/managing-workers/#remove-a-worker) des Benutzers nicht ersetzen. Wenn der Benutzer einen weiteren Worker hat, ersetzt die App den Schlüssel, sobald der Benutzer die App das nächste Mal öffnet.
+`reset-password` fragt nach einem neuen Passwort, löscht alle Passkeys des Benutzers und beendet alle seine Sitzungen. Außerdem macht der Befehl alle Zugangsdaten von Apps, alle Diensttoken und alle Delegierungstoken des Benutzers ungültig. Fügen Sie bei `admin worker deregister` die Option `--remove-only-copy` hinzu, wenn das Gerät der einzige Rechner des Benutzers war. Der Benutzer hat danach in LeapMux keine Workspace-Titel und kein gemeinsames Gedächtnis mehr.
 
-Die Festplatte eines gestohlenen Workers enthält Unterhaltungen und Terminalausgaben ohne Verschlüsselung. Verwenden Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems.
+Die Festplatte eines gestohlenen Workers enthält Unterhaltungen, Terminalausgaben, die Titel aller Ihrer Workspaces und das gemeinsame Gedächtnis, alles ohne Verschlüsselung. Verwenden Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems.
 
 ## Eine einzelne Art von Zugriff beenden {#end-one-kind-of-access}
 

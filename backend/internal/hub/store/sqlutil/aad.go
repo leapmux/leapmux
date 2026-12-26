@@ -7,7 +7,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 )
 
-// Persistent table AAD constructors (15 tables, 33 columns).
+// Persistent table AAD constructors (13 tables, 31 columns).
 
 // LayoutEventHeadCursorKeyAAD returns the AAD for layout_event_heads.cursor_key.
 func LayoutEventHeadCursorKeyAAD(userID string) []byte {

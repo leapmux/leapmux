@@ -106,7 +106,7 @@ const reencryptPageSize = 200
 
 // CountKeyVersionRefs counts rows in each table of PersistentEncryptedTables
 // that contain at least one non-NULL encrypted column prefixed with version.
-// All 15 tables are queried in a single UNION ALL round trip against the
+// All of these tables are queried in a single UNION ALL round trip against the
 // 4-byte version header so blob payloads are never transferred to Go.
 // When isRetryable is non-nil (non-transactional Postgres/MySQL), transient
 // serialization conflicts retry the query automatically.

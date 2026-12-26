@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { formatGitOriginUrl } from './branchKeys'
 import { listRepoStartPoints } from './repoStartPoints'
 
 interface RepoSeed {
@@ -23,6 +24,7 @@ function storeWith(seeds: readonly RepoSeed[]) {
       toplevel: seed.gitToplevel,
       branch: seed.branch ?? '',
       originUrl: seed.originUrl ?? '',
+      repositoryKey: formatGitOriginUrl(seed.originUrl ?? '').toLowerCase(),
       isWorktree: seed.isWorktree ?? false,
     })
   }

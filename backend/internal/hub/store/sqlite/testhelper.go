@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -96,6 +97,16 @@ func (h *sqliteTestHelper) setEntityTime(ctx context.Context, entity store.TestE
 // never caller input.
 func (h *sqliteTestHelper) setEntityColumn(ctx context.Context, entity store.TestEntity, column, id string, value any) error {
 	return sqlutil.SetEntityColumnValue(ctx, h.exec, sqlutil.DialectSQLite, entity, column, id, value)
+}
+
+// TestDB returns the database of a testable store. A test of another package uses it to put
+// back the rows of a backup, which no method of the store can do.
+func TestDB(st store.TestableStore) (*sql.DB, error) {
+	ts, ok := st.(*testableSQLiteStore)
+	if !ok {
+		return nil, fmt.Errorf("TestDB: not a sqlite testable store: %T", st)
+	}
+	return ts.conn.shared.db, nil
 }
 
 // CheckCanonicalTimestamps asserts every DATETIME column of every table

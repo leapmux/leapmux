@@ -857,6 +857,51 @@ func tabPayloadsByUser(t *testing.T, q *db.Queries, ctx context.Context) map[str
 	return out
 }
 
+// A move of a tab sends only a nudge, so the pass is what tells the Worker the new workspace. It
+// must do so before it starts an agent, which starts with the shared memory of its workspace.
+func TestOrphanReconciler_FollowsTheWorkspaceOfAnAgent(t *testing.T) {
+	t.Parallel()
+	var q *db.Queries
+	workspaceOf := func(id string) string {
+		row, err := q.GetAgentByID(t.Context(), id)
+		require.NoError(t, err)
+		return row.WorkspaceID
+	}
+	atStart := map[string]string{}
+	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
+		ResumeAgents: func(ids []string) {
+			for _, id := range ids {
+				atStart[id] = workspaceOf(id)
+			}
+		},
+	}, func(_ context.Context, _ leapmuxv1.WorkspaceArchiveState, _ userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {
+		return []string{tabs[0].GetTabId()}, nil
+	})
+	for _, id := range []string{"moved", "stays"} {
+		require.NoError(t, q.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID: id, WorkspaceID: "ws-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+	}
+	require.NoError(t, q.CreateChildAgent(t.Context(), db.CreateChildAgentParams{
+		ID: "child", ParentAgentID: sql.NullString{String: "moved", Valid: true}, SpawnSpanID: "span",
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	state := func(id, workspaceID string) *leapmuxv1.WorkerTabState {
+		return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: id}, WorkspaceId: workspaceID}
+	}
+	setFake("user-1", []*leapmuxv1.WorkerTabState{state("moved", "ws-2"), state("stays", "ws-1"), state("child", "ws-2")}, nil)
+
+	require.True(t, runOnce(t.Context(), rec))
+	assert.Equal(t, map[string]string{"moved": "ws-2"}, atStart)
+	assert.Equal(t, "ws-2", workspaceOf("moved"))
+	assert.Equal(t, "ws-1", workspaceOf("stays"))
+	assert.Empty(t, workspaceOf("child"), "a native transcript uses the workspace of its root agent")
+
+	setFake("user-1", []*leapmuxv1.WorkerTabState{state("moved", ""), state("stays", "ws-1")}, nil)
+	require.True(t, runOnce(t.Context(), rec))
+	assert.Equal(t, "ws-2", workspaceOf("moved"), "a Hub that states no workspace changes nothing")
+}
+
 // TestReconcileAgentsSkipsChildAgents pins that the orphan reconciler never
 // reaps a child agent. reconcileAgents iterates ListAllOpenRootAgentIDs (roots
 // only; parent_agent_id IS NULL), so a tabless child -- which is its DEFAULT

@@ -238,6 +238,8 @@ func runEvents(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	channels := newSharedWorkerChannels(s.c)
+	titles := newTitleSource(s.c)
+	defer titles.close()
 	stream := newEventStream(eventStreamConfig{
 		printer:     newEventPrinter(inv.Printer, opts.filter, opts.limit),
 		clock:       quartz.NewReal(),
@@ -250,10 +252,9 @@ func runEvents(inv *cli.Invocation) (any, error) {
 		// Keep the full layout snapshot from Hub even when scoped to one
 		// workspace so tabs moved out of the workspace emit tab.moved instead
 		// of tab.closed; eventStream.inScope filters output locally.
-		hubSession: hubUserEvents(s.c, nil),
-		openTitles: func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
-			return openWorkspaceTitles(ctx, s.c, workspaces)
-		},
+		hubSession:  hubUserEvents(s.c, nil),
+		readTitles:  titles.read,
+		ownWorkerID: titles.ownWorkerID,
 		workerSource: func(workerID string) workerFeedSource {
 			return workerFeedSourceWithChannels(s.c, workerID, channels)
 		},

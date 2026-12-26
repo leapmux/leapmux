@@ -3,7 +3,7 @@ title: "SSHでマシンを追加する"
 description: "sshで接続できるLinuxマシンまたはMacで、エージェントとターミナルを実行します。LeapMuxのプログラムは自動的にそのマシンにコピーされるため、事前に何もインストールする必要はありません。"
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 `ssh`で接続できるマシンを追加し、そのマシンでエージェントとターミナルを実行します。LeapMuxのプログラムは自動的にマシンにコピーされるため、事前にLeapMuxをインストールする必要はありません。
@@ -92,6 +92,8 @@ LeapMuxは、システムまたはパスワードマネージャーのSSHエー�
 
 {{< callout type="warning" >}}
 **Remove SSH Host…**\ を実行すると、接続中のマシンのエージェントとターミナルは終了します。残すには、ダイアログで**Deregister linked LeapMux Worker**の選択を解除してください。マシンが接続されていない場合、そのエージェントは、LeapMuxに表示されないまま動き続けます。終了するには、**Stop remote Worker daemon**を選択してください。
+
+これが唯一のマシンの場合は、削除すると、[ワークスペースのタイトルと共有メモリ](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)も失われます。
 {{< /callout >}}
 
 ## マシンのLeapMuxを更新する {#update-leapmux-on-the-machine}

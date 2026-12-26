@@ -68,3 +68,12 @@ func TestProvidersRegisterSafeCatalogProbes(t *testing.T) {
 			"provider %v must declare exactly one of StaticCatalogOnly or ProbeCatalog", provider)
 	}
 }
+
+// TestProvidersDecideHowTheMemoryArrives requires a decision of each provider: LeapMux cannot know
+// whether the system prompt of a program has a place for the shared memory.
+func TestProvidersDecideHowTheMemoryArrives(t *testing.T) {
+	t.Parallel()
+	for _, reg := range Registrations() {
+		assert.Contains(t, []agent.MemoryStart{agent.MemoryStartWithInput, agent.MemoryStartNative}, reg.Memory.StartText, reg.Provider.String())
+	}
+}

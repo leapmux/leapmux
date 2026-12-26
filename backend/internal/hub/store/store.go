@@ -30,7 +30,7 @@ type Store interface {
 	WorkerTabPublications() WorkerTabPublicationStore
 	WorkspaceSections() WorkspaceSectionStore
 	WorkspaceSectionItems() WorkspaceSectionItemStore
-	AccountKeys() AccountKeyStore
+	AccountStore() AccountStoreRows
 	OAuthProviders() OAuthProviderStore
 	OAuthUserLinks() OAuthUserLinkStore
 	PasskeyCredentials() PasskeyCredentialStore
@@ -298,10 +298,9 @@ type WorkerStore interface {
 	// them for status=WORKER_STATUS_DELETED.
 	GetAdmin(ctx context.Context, id string) (*WorkerWithOwner, error)
 	UpdateLastSeen(ctx context.Context, id string) error
-	// Deregister, ForceDeregister and MarkDeleted remove one worker. Each of them
-	// also deletes the sealed account keys of that worker, and requires a new account
-	// key when the owner has one, in the same transaction: a removed worker can hold
-	// the current key.
+	// Deregister, ForceDeregister and MarkDeleted remove one worker. Each of them also
+	// runs ForgetAccountStoreWorker, in the same transaction. A caller that can lose the
+	// only copy of the account store asks IsOnlyAccountCopy first.
 	//
 	// Deregister soft-deletes (sets deleted_at on) an ACTIVE worker the caller
 	// registered and reports the rows it changed: 0 for a worker that is
@@ -315,7 +314,7 @@ type WorkerStore interface {
 	// registeredBy. A zero id is ErrInvalidArgument, never a silent no-op:
 	// binding "" would address every blank-registrant row for deletion, and
 	// reporting success when it deleted nothing is the worse half of the same
-	// mistake.
+	// mistake. The same transaction deletes the account store of the user at the Hub.
 	MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error
 }
 
@@ -400,10 +399,6 @@ type WorkspaceStore interface {
 	ListActive(ctx context.Context, p ListAccessibleWorkspacesParams) ([]Workspace, error)
 	// ListArchived pages the archived workspaces in the order of the sidebar.
 	ListArchived(ctx context.Context, p ListArchivedWorkspacesParams) (ArchivedWorkspacePage, error)
-	// UpdateMeta replaces the sealed metadata of a live workspace, and increases its
-	// revision. It reports 0 rows when the stored revision differs from
-	// ExpectedRevision.
-	UpdateMeta(ctx context.Context, p UpdateWorkspaceMetaParams) (int64, error)
 	SetPinned(ctx context.Context, p SetWorkspacePinnedParams) (int64, error)
 	SoftDelete(ctx context.Context, p SoftDeleteWorkspaceParams) (int64, error)
 	SoftDeleteAllByUser(ctx context.Context, ownerUserID userid.UserID) error
@@ -896,26 +891,6 @@ type WorkspaceSectionItemStore interface {
 	ListByUser(ctx context.Context, userID userid.UserID) ([]WorkspaceSectionItem, error)
 	Delete(ctx context.Context, p DeleteWorkspaceSectionItemParams) error
 	IsInArchivedSection(ctx context.Context, p IsWorkspaceInArchivedSectionParams) (bool, error)
-}
-
-// AccountKeyStore holds the head of the account metadata key of each user, and the
-// sealed keyrings of their Workers. Write through AdvanceAccountKey and
-// PutWorkerAccountKeys, which take the lock of the user and check each Worker.
-type AccountKeyStore interface {
-	// GetHead returns ErrNotFound until a client creates the first key.
-	GetHead(ctx context.Context, userID userid.UserID) (*AccountKeyHead, error)
-	CreateHead(ctx context.Context, head AccountKeyHead) error
-	// AdvanceHead reports 0 rows when the stored head differs from the expected one.
-	AdvanceHead(ctx context.Context, p AdvanceAccountKeyHeadParams) (int64, error)
-	// PutEnvelope replaces the envelope of the same Worker and epoch.
-	PutEnvelope(ctx context.Context, userID userid.UserID, envelope WorkerSealedAccountKey) error
-	// DeleteEnvelopesFrom deletes the envelopes of a Worker from firstEpoch on.
-	DeleteEnvelopesFrom(ctx context.Context, userID userid.UserID, workerID string, firstEpoch uint32) error
-	// ListEnvelopes returns every envelope of a Worker, the oldest epoch first.
-	ListEnvelopes(ctx context.Context, userID userid.UserID, workerID string) ([]WorkerSealedAccountKey, error)
-	// ListWorkerIDsWithoutKey returns the active Workers of the user that have no
-	// envelope of epoch.
-	ListWorkerIDsWithoutKey(ctx context.Context, userID userid.UserID, epoch uint32) ([]string, error)
 }
 
 type OAuthProviderStore interface {

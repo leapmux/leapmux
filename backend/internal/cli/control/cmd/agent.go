@@ -148,6 +148,7 @@ repeat its launch.`,
 				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
+				addRoleFlags(fs)
 				fs.StringP("message", "m", "", `queue a first message with the agent creation ("-" reads stdin)`)
 				fs.String("file", "", `read the first message from this file ("-" reads stdin)`)
 				fs.StringArray("attach", nil, "attach this file to the first message; repeat it for more than one")
@@ -173,7 +174,7 @@ repeat its launch.`,
 			// agent open has no target agent, so --model, --effort, and
 			// --permission-mode intentionally register no option completer.
 			FlagComplete: mergeFlagCompletions(
-				map[string]cobra.CompletionFunc{"provider": completeProviderFlag},
+				map[string]cobra.CompletionFunc{"provider": completeProviderFlag, roleFlag: completeRoleFlag},
 				gitSetupFlagCompletions(),
 				tabPositionFlagCompletions(),
 			),
@@ -514,17 +515,22 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 		cli.SetCommandGroup(newAgentCompactCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:     "set <agent>",
-			Short:   "Change an agent's model, effort, permission mode or another option",
+			Short:   "Change an agent's model, effort, permission mode, role or another option",
 			Mutates: true,
-			Long: `Change an agent's model, effort, permission mode or another option.
+			Long: `Change an agent's model, effort, permission mode, role or another option.
 
-An agent cannot change its own permissions or other options, or those of an
+A running agent gets the instructions and the entries of a new role with its next
+input. The model and the other choices of the role count only at the start of an
+agent. "--role none" removes the role.
+
+An agent cannot change its own permissions, role or other options, or those of an
 agent that opened it. It can change its own model and effort, and every setting
 of another agent. A terminal that an agent opened has the same limits.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
 				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option permission_profile=:workspace"},
 				{Comment: "Select the agent's Bypass permission preset.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
+				{Command: "leapmux agent set 87a19d5f --role Reviewer"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("model", "", "model id")
@@ -532,9 +538,10 @@ of another agent. A terminal that an agent opened has the same limits.`,
 				fs.String("permission-mode", "", "permission mode")
 				addPermissionsFlag(fs)
 				fs.StringArray("option", nil, `provider option as key=value. Repeat this flag to set multiple options. Run "agent get --options" to list options`)
+				fs.String(roleFlag, "", `the role: its name, its id, or a unique prefix of its id; "none" removes the role`)
 				addTargetWorkspaceFlag(fs)
 			},
-			FlagComplete: agentOptionFlagCompletions(),
+			FlagComplete: mergeFlagCompletions(agentOptionFlagCompletions(), map[string]cobra.CompletionFunc{roleFlag: completeRoleFlag}),
 			Complete:     completeTargets,
 			Run:          runAgentSet,
 		}), "Prompts & Control"),
@@ -708,6 +715,8 @@ type agentResult struct {
 	// ScheduledAt is the UTC time before which the agent does not read the
 	// input, for a message that --at holds.
 	ScheduledAt string `json:"scheduled_at,omitempty"`
+	// Delivery says whether the agent has the input, or why the input waits.
+	Delivery inputDeliveryState `json:"delivery,omitempty"`
 }
 
 // QuietLines prints the newly queued input ID when present (for agent send,
@@ -779,6 +788,8 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 	}
 	if !wait {
 		stage := retryStageDuringSend
+		result := agentResult{ID: got.ID, InputID: inputID, RequestID: spec.requestID, ScheduledAt: spec.message.scheduledAt}
+		var hint string
 		if err := withWorkerChannel(reqSession.ctx, s.c, got.WorkerID, func(w workerCall) error {
 			var ack leapmuxv1.EnqueueAgentInputResponse
 			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, spec.message.request(got.ID, inputID), &ack); err != nil {
@@ -787,13 +798,27 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 && queueHolds(ack.GetSnapshot(), inputID) {
 				stage = retryStageDuringWait
 				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
-				return deliverQueuedInput(call, got.ID, inputID, delivery, printerNotice(inv))
+				delivered, err := deliverQueuedInput(call, got.ID, inputID, delivery, printerNotice(inv))
+				if err != nil {
+					return err
+				}
+				if delivered.accepted {
+					result.Delivery = inputDelivered
+					return nil
+				}
+				result.Delivery, hint = inputDelivery(got.ID, delivered.queue, 0, inputID, time.Now())
+				if delivered.comesNext {
+					hint = ""
+				}
+				return nil
 			}
+			result.Delivery, hint = inputDelivery(got.ID, ack.GetSnapshot(), ack.GetAcceptedSeq(), inputID, time.Now())
 			return nil
 		}); err != nil {
 			return nil, wrapRetryReceipt(err, stage, receipt)
 		}
-		return agentResult{ID: got.ID, InputID: inputID, RequestID: spec.requestID, ScheduledAt: spec.message.scheduledAt}, nil
+		noticeInputDelivery(inv, hint)
+		return result, nil
 	}
 	result, outcome, stage, err := sendAndWait(s, sendAndWaitRequest{
 		target:    got,
@@ -897,9 +922,10 @@ func runAgentGet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	withOptions := boolFlag(inv, "options")
-	result := agentRowOf(info, withOptions)
-	result.Settings = additionalAgentSettings(info.GetOptionGroups())
-	return result, nil
+	rows := []agentRow{agentRowOf(info, withOptions)}
+	s.nameRoles(rows)
+	rows[0].Settings = additionalAgentSettings(info.GetOptionGroups())
+	return rows[0], nil
 }
 
 // agentInfo reads the Worker's record of the agent t.
@@ -920,6 +946,9 @@ func (l agentList) DefaultHiddenColumns() []string {
 	var hidden []string
 	if l.hideStatus {
 		hidden = append(hidden, "status")
+	}
+	if !slices.ContainsFunc(l.Agents, func(r agentRow) bool { return r.Role != "" }) {
+		hidden = append(hidden, "role")
 	}
 	if !l.wide {
 		hidden = append(hidden, "working_dir", "additional_dirs", "scratch_id")
@@ -1040,6 +1069,7 @@ func runAgentList(inv *cli.Invocation) (any, error) {
 			}
 		}
 	}
+	s.nameRoles(rows)
 	return agentList{Agents: rows, hideStatus: !showStatus, wide: inv.Printer.Wide}, nil
 }
 

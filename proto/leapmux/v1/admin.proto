@@ -623,6 +623,8 @@ message AdminWorkerServiceGetWorkerResponse {
 
 message AdminWorkerServiceDeregisterWorkerRequest {
   string id = 1;
+  // The user knows that no other machine holds the titles and the shared memory.
+  bool accept_last_copy = 2;
 }
 
 message AdminWorkerServiceDeregisterWorkerResponse {}

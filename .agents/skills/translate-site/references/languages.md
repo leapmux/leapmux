@@ -36,6 +36,8 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Give 계속하다 an object ("작업을 계속하다"), and put the reason for an event directly before its verb: "에이전트가 작업하는 동안 업데이트로 다시 시작되었습니다".
 - The parts of LeapMux are 구성 요소, the bar at the top of a tab or a section is 헤더, and to verify an email address is 인증하다.
 - "Exits with 6" is "종료 코드 6으로 종료됩니다". A lead-in before a colon ends in "~는 경우:", and not in 습니다.
+- Repeat the owner for an English "its": "Codex의 샌드박스에서 네트워크가 꺼져 있는 동안", and not "네트워크가 꺼져 있는 동안", which is the network of the computer. The same holds for "in its settings".
+- A confirmed entry of the shared memory is "확인된 항목", and to look at something is "보다" there, because 확인하다 has both meanings.
 
 ## Japanese (`ja`)
 
@@ -108,6 +110,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - One reads documentation (閱讀) and looks at a log, a status, or a reason (查看). 長篇 is only for prose, so tool output is 較長的輸出.
 - 如需 takes a noun. Before a question clause, write 若要了解: "若要了解哪些機器…，請參閱…".
 - "From a script" is 使用指令碼, and not 從指令碼. The measure word of 裝置 is 部. The lifetime of a token is 有效期間. A note that a user adds to a line or an element is 備註. The requirements of an installation are 系統需求.
+- **Undo** is 復原. 取消 means "cancel".
 
 ## Spanish (`es`)
 
@@ -135,6 +138,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - The message box of a chat is "campo de mensaje", because "cuadro de mensaje" is a dialog. "Even when" is "incluso cuando", and not "también cuando".
 - "Hasta que" with an event in the future takes the subjunctive: "hasta que usted presione…". To leave a value in a form as it is is "mantener" or "dejar", and not "conservar".
 - "Exits with 6" is "termina con el código 6". "Here" before the value of an example is "en este ejemplo", and not "aquí".
+- A role of the shared memory is a "trabajo" that an agent has, and no "función", which is a feature here and a function in code.
 
 ## Brazilian Portuguese (`pt-br`)
 
@@ -158,6 +162,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Do not start two sentences in a row with Ele. Repeat the noun, or join the sentences.
 - "Interromper" is only for a turn. An agent, a terminal, or a service that stops is "parar" or "encerrar".
 - A token or a code "é válido por" a time, and not "funciona por". A live page is "página da web real" or "interativa", because "ao vivo" is a broadcast. A request for a secret is "solicitação de segredo".
+- Do not end a phrase with a bare "uma" or "um" for "one", and do not write "dele", "eles", or "-lo" when two nouns fit. Repeat the noun.
 
 ## French (`fr`)
 
@@ -180,6 +185,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - "Signaler" is for an event or a problem. An agent that reports a value, such as its tokens, "l’indique". To reach a host or a resource is "joindre" or "accéder à", and not "atteindre".
 - "Touche" is one physical key, and a combination such as `⌘Enter` is a "raccourci".
 - A general statement takes the plural: "enregistre les longues sorties", and not "enregistre une longue sortie".
+- A role of the shared memory is "un type de mission", and no "fonction", which is a function in code. An agent that changes "its entries" is "en modifier les entrées", because "ses" has two readings.
 
 ## German (`de`)
 
@@ -205,3 +211,4 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - One pins a key ("pinnen", "gepinnter Schlüssel"), and "anheften" is for a folder or a checkout.
 - A Taste is one physical key, and a combination is a Tastenkombination or a Tastenkürzel. The text behind a rendered view is the Quelltext. A remote machine is a Remote-Rechner, because "entfernt" also means "removed".
 - No article stands before the product name: "die LeapMux-Instanz auf Ihrem Computer", and not "das LeapMux". "Exits with 6" is "endet mit Exit-Code 6". The plural of the token of a model is Tokens.
+- "Old work" is "abgeschlossene Arbeit" or "alte Workspaces", and not "alte Arbeit". Put no plural object before "können" with a plural subject ("Die Rollen können Agents nie ändern"), because the reader can swap the two.

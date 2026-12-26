@@ -129,7 +129,7 @@ func runShell(inv *cli.Invocation) (any, error) {
 	}
 	var workspaceID, tileID string
 	if err == nil {
-		workspaceID, tileID, err = resolveShellPlacement(callSession, inv)
+		workspaceID, tileID, err = resolveShellPlacement(callSession, inv, workerID)
 	}
 	callSession.Close()
 	if err != nil {
@@ -190,8 +190,8 @@ func runShell(inv *cli.Invocation) (any, error) {
 //  4. Configured CLI context workspace (context.json).
 //  5. First active (non-archived) workspace from ListWorkspaces (deterministic).
 //  6. A new workspace with the title shellWorkspaceTitle, when no active workspace
-//     exists.
-func resolveShellPlacement(s *session, inv *cli.Invocation) (workspaceID, tileID string, err error) {
+//     exists. The Worker of the shell saves the title.
+func resolveShellPlacement(s *session, inv *cli.Invocation, workerID string) (workspaceID, tileID string, err error) {
 	hasTile := inv.Changed("tile")
 	hasWS := inv.Changed("workspace")
 	if hasTile || hasWS {
@@ -246,12 +246,12 @@ func resolveShellPlacement(s *session, inv *cli.Invocation) (workspaceID, tileID
 	if len(active) > 0 {
 		return active[0].GetId(), "", nil
 	}
-	hub, err := workspaceOwnerClient(s.c)
+	created, err := s.createWorkspace(shellWorkspaceTitle(stringFlag(inv, "dir")), "", workerID)
 	if err != nil {
 		return "", "", err
 	}
-	workspace, _, err := hub.CreateWorkspace(s.ctx, shellWorkspaceTitle(stringFlag(inv, "dir")), "")
-	return workspace.GetId(), "", err
+	reportMissingTitle(inv.Printer, created)
+	return created.id, "", nil
 }
 
 // shellWorkspaceTitle is the title of a workspace that a shell creates: the base name of its

@@ -3,7 +3,7 @@ title: "Sus máquinas (Workers)"
 description: "Lea la lista Workers: vea qué máquina está en línea, vuelva a conectarla, deténgala, reiníciela o actualícela, y compruebe una máquina cuya clave cambió."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 465edac8dee18279b60c8c3cad197b78d3deb8e4
 ---
 
 Esta página explica la sección **Workers** de la barra lateral izquierda. Muestra las máquinas que ejecutan sus agentes, y desde ella puede controlar cada máquina.
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 Si el comando usó `--hub`, indique aquí el mismo `--hub`. La siguiente conexión guarda la clave nueva.
 
-Un Worker también recuerda las claves de otros Workers, por ejemplo, para un túnel que se inicia en una pestaña. Elimine una clave de este tipo en la máquina que inició la conexión:
+Un Worker también recuerda las claves de los demás Workers de usted. Las necesita para enviar los cambios de los títulos de sus espacios de trabajo y de la memoria compartida, y para un túnel que se inicia en una pestaña. Mientras la clave de una máquina sea distinta de la guardada, esa máquina no recibe ningún cambio, y **Preferences → Memory** lo indica. Después de comprobar la clave nueva, elimine la guardada. Hágalo en la máquina que rechaza la clave nueva:
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -144,7 +144,9 @@ Para ver el valor SHA-256 de cada clave en la que confía esta aplicación o est
 
 ## Eliminar una máquina {#remove-a-machine}
 
-En el menú, **Deregister…** finaliza todo lo que se ejecuta en la máquina y elimina la máquina de LeapMux. Para una máquina SSH, el menú incluye en su lugar [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Para volver a usar la máquina, añádala de nuevo. La página [Administrar los Workers](/docs/self-hosting/managing-workers/) explica qué permanece en el disco de la máquina.
+En el menú, **Deregister…** finaliza todo lo que se ejecuta en la máquina y elimina la máquina de LeapMux. Para una máquina SSH, el menú incluye en su lugar [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Para volver a usar la máquina, añádala de nuevo. La página [Administrar los Workers](/docs/self-hosting/managing-workers/#remove-a-worker) explica qué permanece en el disco de la máquina.
+
+Si es su única máquina, pierde también [los títulos de sus espacios de trabajo y la memoria compartida](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). En ese caso, el cuadro de diálogo le pide que lo acepte.
 
 ## Páginas relacionadas {#related}
 

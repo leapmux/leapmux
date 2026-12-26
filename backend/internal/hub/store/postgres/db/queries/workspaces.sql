@@ -1,6 +1,6 @@
 -- name: CreateWorkspace :exec
-INSERT INTO workspaces (id, owner_user_id, sealed_meta, pinned, root_node_id)
-VALUES ($1, $2, $3, $4, $5);
+INSERT INTO workspaces (id, owner_user_id, pinned, root_node_id)
+VALUES ($1, $2, $3, $4);
 
 -- name: ReservePin :exec
 INSERT INTO checkout_pin_reservations (owner_user_id, worker_id, pin_id, expires_ms)
@@ -86,13 +86,6 @@ WHERE wsi.user_id = sqlc.arg(user_id)
 ORDER BY wsi.position, wsi.workspace_id
 LIMIT sqlc.arg('limit');
 
--- name: UpdateWorkspaceMeta :execresult
--- The revision guard refuses a write from a client that did not see the latest
--- metadata. The Hub cannot merge two envelopes.
-UPDATE workspaces SET sealed_meta = sqlc.arg(sealed_meta), revision = revision + 1
-WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id)
-  AND revision = sqlc.arg(expected_revision) AND deleted_at IS NULL;
-
 -- name: SetWorkspacePinned :execresult
 UPDATE workspaces SET pinned = sqlc.arg(pinned)
 WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
@@ -109,9 +102,12 @@ UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND own
 UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: HardDeleteWorkspacesBefore :execresult
+-- The row of a deleted workspace stays while its title in the account store is not deleted,
+-- because SyncAccountStore reads from it which titles the Workers must delete.
 -- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
 WITH to_delete AS (
-    SELECT w.id FROM workspaces w WHERE w.deleted_at IS NOT NULL AND w.deleted_at < $1 LIMIT 1000
+    SELECT w.id FROM workspaces w WHERE w.deleted_at IS NOT NULL AND w.deleted_at < $1
+      AND NOT EXISTS (SELECT 1 FROM account_store_revisions r WHERE r.user_id = w.owner_user_id AND r.object_id = 'workspace/' || w.id AND NOT r.deleted) LIMIT 1000
 )
 DELETE FROM workspaces WHERE id IN (SELECT id FROM to_delete);
 

@@ -30,12 +30,16 @@ leapmux workspace list [flags]
 | Flag | Description |
 |---|---|
 | `--archived` | include archived workspaces |
+| `--by-repository` | group the workspaces by the repositories of their tabs, which each online Worker reports |
 
 ```sh
 leapmux workspace list
 
 # Include archived workspaces.
 leapmux workspace list --archived
+
+# Print the groups that the sidebar shows for each repository.
+leapmux workspace list --by-repository
 
 # Print only the ids.
 leapmux workspace list -q
@@ -60,7 +64,7 @@ leapmux workspace get "title:Release 1.4"
 
 Create a workspace.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux workspace create <title> [flags]
@@ -183,7 +187,7 @@ leapmux workspace move 9f3kQ2aB --first
 
 ### `leapmux workspace delete`
 
-Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. Hub retirement and Worker teardown may still be pending after the workspace is deleted.
+Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. Hub retirement and Worker teardown may still be pending after the workspace is deleted. The entries of the shared memory that belong to the workspace go to the deleted ones, where LeapMux keeps them for 30 days. To keep an entry, move it first with `leapmux memory move <entry> --to repository`.
 
 _Aliases: `rm` · Mutates state._
 
@@ -334,67 +338,6 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 
 ```sh
 leapmux workspace scratch delete 7Hq2mX4d
-```
-
-### `leapmux workspace recovery-key`
-
-Export or import the Recovery Key of your workspace titles, or start over.
-
-#### `leapmux workspace recovery-key export`
-
-Print the Recovery Key of your account. The Hub stores only sealed titles, and it cannot help when every device and every Worker that has the key is gone. Keep the Recovery Key in a safe place, such as a password manager.
-
-The key changes when you remove a Worker. Export it again after that.
-
-```text
-leapmux workspace recovery-key export [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `-o, --output string` | write the key to this file (mode 0600) and do not print it |
-
-```sh
-# Write the key to a file that only you can read.
-leapmux workspace recovery-key export --output leapmux-recovery-key.txt
-```
-
-#### `leapmux workspace recovery-key import`
-
-Add the keys of a Recovery Key to this computer, so that it opens the titles of your workspaces. The command reads the key from a file or from standard input. A key in the command line would stay in the history of your shell.
-
-_Mutates state._
-
-```text
-leapmux workspace recovery-key import <file> [flags]
-```
-
-| Argument | Description |
-|---|---|
-| `<file>` | The file that holds the Recovery Key, or "-" to read standard input. |
-
-```sh
-leapmux workspace recovery-key import leapmux-recovery-key.txt
-```
-
-#### `leapmux workspace recovery-key start-over`
-
-Create a new key for the titles of your workspaces. Use it only when no device and no Worker holds the current key, and you have no Recovery Key. You can then create and rename workspaces again.
-
-After it, you cannot read the titles of your existing workspaces, unless a Worker that still has the old key connects again. The workspaces and their tabs stay.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux workspace recovery-key start-over [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--yes` | confirm that you give up the titles of your existing workspaces |
-
-```sh
-leapmux workspace recovery-key start-over --yes
 ```
 
 ## `leapmux section`
@@ -747,7 +690,7 @@ leapmux tab status list 87a19d5f
 
 ### `leapmux tab snooze`
 
-Hide a tab from the list of tabs that need attention, in the app and in `leapmux tab list --attention`. The tab returns after the time, or earlier when something new happens in it. The agent or the terminal does not notice the snooze.
+Hide a tab from the list of tabs that need attention, in the app and in `leapmux tab list --attention`. The tab returns after the time, or earlier when something new happens in it. The agent or the terminal does not notice the snooze. An agent cannot snooze its own tab, or the tab of an agent that opened it.
 
 _Mutates state._
 
@@ -768,7 +711,7 @@ leapmux tab snooze 87a19d5f --duration 2h
 
 ### `leapmux tab dismiss`
 
-Remove tabs from the list of tabs that need attention, as the dismiss button of the app does. A tab returns to the list when something new happens in it. A tab that waits for an answer cannot be dismissed.
+Remove tabs from the list of tabs that need attention, as the dismiss button of the app does. A tab returns to the list when something new happens in it. A tab that waits for an answer cannot be dismissed. An agent cannot dismiss its own tab, or the tab of an agent that opened it.
 
 _Mutates state._
 

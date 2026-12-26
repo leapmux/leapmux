@@ -109,6 +109,8 @@ An app with an `admin:` permission acts for an administrator, so it can do more 
 
 Your password is not on this list. An app with the permission `account:write` can change it if its registration allows elevation and you confirm in the browser. When you end the access of the app, the new password stays. Give `account:write` and elevation together only to an app that you trust with your whole account.
 
+The permission `memory:write` needs the same care. An app with it can write the [instructions](/docs/workspace/shared-memory/) that your agents follow on every machine.
+
 When the Hub can send email and your address is verified, it writes to you each time an app gets a credential for your account, and each time a Worker registers. A Worker keeps its access when you change your password, so [deregister](/docs/machines/workers/#remove-a-machine) one that you do not know.
 
 ## Protection against guessing

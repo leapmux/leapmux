@@ -312,7 +312,13 @@ func (a *Agent) controlSink(pending *copilotPendingControl) agent.ProviderServic
 // keeps its card.
 func (a *Agent) publishNativeControl(identifier string, pending *copilotPendingControl) error {
 	sink := a.controlSink(pending)
-	err := sink.PublishControlRequest(agent.ControlRequest{RequestID: identifier, InstanceID: pending.instanceID, Payload: pending.payload, AgentSessionID: pending.sessionID, SpanID: pending.spanID})
+	a.controlMu.Lock()
+	automaticFailed := pending.automaticFailed
+	a.controlMu.Unlock()
+	err := sink.PublishControlRequest(agent.ControlRequest{
+		RequestID: identifier, InstanceID: pending.instanceID, Payload: pending.payload, AgentSessionID: pending.sessionID, SpanID: pending.spanID,
+		AutomaticAnswerFailed: automaticFailed,
+	})
 	if err != nil {
 		return err
 	}

@@ -41,7 +41,7 @@ You can also give an account setting a different value on one device:
 
 The setting now shows **Overridden on this device**. To use the value of your account again, click **Reset** below the setting.
 
-The categories **Account**, **Apps**, and **Keyboard Shortcuts** always apply to the whole account. You cannot override them on one device.
+The categories **Account**, **Apps**, **Memory**, and **Keyboard Shortcuts** always apply to the whole account. You cannot override them on one device.
 
 When you delete the site data of a browser, you also delete the values of that device. The values of your account stay.
 
@@ -61,6 +61,7 @@ The app, terminals, and code can each use a different color theme. Set all three
 | **Terminal theme** | Account | **Default (Dimidium)**, **Dark** | Sets the colors of terminals. **Match UI** follows the theme of the app. |
 | **Syntax theme** | Account | **Match UI** | Sets the colors of code in chats, diffs, and files. |
 | **Diff view** | Account | **Unified** | Shows a diff as one column (**Unified**) or two columns (**Side by side**), in a chat and in a file tab that you open. A file tab that is already open keeps its layout. |
+| **Compact indentation** | Account | Off | Indents each level of the trees in the sidebars by 8 pixels instead of 16, so that long titles get more room. |
 | **Custom UI fonts** | Account | Off | Uses your own fonts for the app. |
 | **UI font stack** | Account | Empty | Lists those fonts. It appears when **Custom UI fonts** is on. |
 | **Custom monospace fonts** | Account | Off | Uses your own fonts for terminals and code. |
@@ -117,6 +118,18 @@ You can also change these settings where you use them:
 
 - **Expand Agent Thoughts** and **Show Hidden Messages** are in the tab bar. Click the arrow beside the new-tab buttons (**More Options**) and look under **Advanced**.
 - The other three are in the **+** menu of the composer. There, **Enter key behavior** is **Send with ⌘⏎** on macOS and **Send with Ctrl+⏎** on Windows and Linux, and **Composer status bar** is **Show Status Bar**.
+
+## Memory
+
+These settings control the [shared memory](/docs/workspace/shared-memory/) of your agents. Your machines keep them, so one machine must be online to change them. They apply to the whole account.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Shared memory** | Off | Gives the agents in LeapMux one memory. Claude Code, Codex, GitHub Copilot, and Muse Code then start without their own memories in LeapMux. |
+| **When an agent changes the memory** | **Smart** | With **Smart**, an agent asks you when a person must decide. With **Bypass**, it never asks. |
+| **Their own memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
+| **Where LeapMux keeps it** | | Shows each machine, and whether its copy is up to date. |
+| **Entries** | | Opens the memory. |
 
 ## Developer Tools
 

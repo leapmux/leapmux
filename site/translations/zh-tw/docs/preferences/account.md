@@ -3,7 +3,7 @@ title: "帳號與已連結的應用程式"
 description: "登入 LeapMux、新增密碼金鑰、變更密碼或電子郵件地址、復原無法登入的帳號，以及控制哪些應用程式可以使用您的帳號。"
 type: docs
 weight: 3
-source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
+source_blob: a22eaa53944657b513b1d089b0a4b5dc6ef54295
 ---
 
 本頁說明如何登入、如何保護與復原您的帳號，以及如何控制可以使用該帳號的應用程式。
@@ -20,7 +20,7 @@ source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 
 Hub 是連接您的瀏覽器與機器的伺服器。
 
-在 Solo 模式中，**Preferences → Account** 只會顯示 **Password**、**Recovery Key** 與 **Sessions**。本頁中關於電子郵件、密碼金鑰與帳號復原的區段，適用於供團隊使用的 Hub。如果您忘記 `solo` 帳號的密碼，請參閱[復原存取權](/docs/self-hosting/recover/)。
+在 Solo 模式中，**Preferences → Account** 只會顯示 **Password** 與 **Sessions**。本頁中關於電子郵件、密碼金鑰與帳號復原的區段，適用於供團隊使用的 Hub。如果您忘記 `solo` 帳號的密碼，請參閱[復原存取權](/docs/self-hosting/recover/)。
 
 ## 登入 {#sign-in}
 
@@ -80,36 +80,6 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 1. 在 LeapMux Desktop 中，按一下地址下方的 **Open in Browser**。在網頁瀏覽器中，請從步驟 2 繼續。
 2. 按一下 **Resend Code**。Hub 會將驗證碼傳送到該地址。
 3. 如果您看到 **Enter the Code**，請按一下該按鈕。然後輸入驗證碼，並按一下 **Verify**。
-
-## 儲存復原金鑰 {#save-your-recovery-key}
-
-您的裝置會加密工作空間的標題，Hub 只會儲存加密後的標題。當您在新裝置上登入時，該裝置會從您的其中一個 Worker 取得標題金鑰，也就是用來解密標題的金鑰。復原金鑰（Recovery Key）是標題金鑰的副本，以備沒有任何 Worker 可用時使用。
-
-1. 開啟 **Preferences → Account**。
-2. 在 **Recovery Key** 下方，按一下 **Download Recovery Key**。瀏覽器會儲存檔案 `leapmux-recovery-key.txt`。
-3. 將檔案存放在安全的地方，例如密碼管理工具。LeapMux 無法還原此檔案。
-
-復原金鑰只能用來解密標題。復原金鑰並不是密碼，因此任何人都無法用來登入，也無法用來[復原您的帳號](#recover-your-account)。但是，任何同時擁有此檔案與 Hub 資料的人，都可以讀取您的標題。
-
-如果您的帳號還沒有工作空間，**Download Recovery Key** 會停用。如果裝置沒有目前使用中的標題金鑰，此按鈕也會停用。
-
-移除 Worker 後，如果您還有其他 Worker，您的其中一部裝置會建立[新的標題金鑰](/docs/self-hosting/managing-workers/#remove-a-worker)，讓已移除的 Worker 無法讀取新的標題。您先前用來下載復原金鑰的瀏覽器隨後會在按鈕上方顯示通知。請重新下載復原金鑰，並刪除舊檔案。
-
-### 裝置無法讀取標題 {#a-device-cannot-read-the-titles}
-
-當裝置沒有標題金鑰時，側邊欄會以 **Locked workspace** 取代標題，並在清單上方顯示通知。您仍然可以開啟這些工作空間並使用其分頁，但無法在此裝置上建立或重新命名工作空間。
-
-- **啟動您的其中一個 Worker。**\ 裝置會從該 Worker 取得標題金鑰，標題隨即顯示。
-- **沒有任何 Worker 能啟動：**\ 在通知中按一下 **Import Recovery Key…**。將檔案中的整行文字複製到輸入框，然後按一下 **Import**。
-- **復原金鑰也遺失了：**\ 按一下 **Start Over…**。LeapMux 會建立新的標題金鑰，您就能再次建立與重新命名工作空間。
-
-{{< callout type="warning" >}}
-執行 **Start Over** 之後，您將無法讀取現有工作空間的標題，除非仍保有舊標題金鑰的 Worker 再次連線。工作空間及其分頁都會保留，您也可以重新命名這些工作空間。
-{{< /callout >}}
-
-通知也可能指出您的裝置使用較舊的標題金鑰。這表示其他裝置已建立新的標題金鑰（例如在您移除 Worker 之後），或您匯入了舊的復原金鑰。請啟動 Worker，或匯入您目前的復原金鑰。
-
-在命令列中，`leapmux workspace recovery-key export --output <file>` 會將復原金鑰寫入檔案，`leapmux workspace recovery-key import <file>` 則會讀取該檔案。`leapmux workspace recovery-key start-over --yes` 的作用與 **Start Over…** 相同。
 
 ## 登出其他裝置 {#sign-out-another-device}
 

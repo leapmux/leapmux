@@ -4,6 +4,7 @@ import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
+import { ListWithDetails } from '~/components/common/ListWithDetails'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
@@ -254,121 +255,122 @@ export const PreferencesDialog: Component<PreferencesDialogProps> = (props) => {
 
   return (
     <Dialog title="Preferences" huge onClose={props.onClose}>
-      <div class={styles.layout}>
-        <div class={styles.navColumn}>
-          <PreferencesSearch query={query()} onQuery={setQuery} />
-          {/* `activeGroup()` is undefined only while the group list is
-            empty — a non-admin whose registry somehow yields no visible
-            row. The nav takes the RESOLVED group, so the guard is what
-            makes that prop non-optional. */}
-          <Show when={!searching() && activeGroup()}>
-            {group => (
-              <PreferencesNav
-                devtoolsAttention={devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0}
-                groups={visibleGroups()}
-                active={group()}
-                onSelect={props.onCategory}
-                restartGroups={restartGroups}
-                compact={narrow()}
-                onUnlockAdmin={
-                  isAdmin() && !adminUnlocked() && !adminStore.state.loading
-                    ? handleUnlockAdmin
-                    : undefined
-                }
-              />
-            )}
-          </Show>
-        </div>
-        <div class={styles.panelColumn}>
+      <ListWithDetails
+        list={(
+          <>
+            <PreferencesSearch query={query()} onQuery={setQuery} />
+            {/* `activeGroup()` is undefined only while the group list is
+              empty — a non-admin whose registry somehow yields no visible
+              row. The nav takes the RESOLVED group, so the guard is what
+              makes that prop non-optional. */}
+            <Show when={!searching() && activeGroup()}>
+              {group => (
+                <PreferencesNav
+                  devtoolsAttention={devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0}
+                  groups={visibleGroups()}
+                  active={group()}
+                  onSelect={props.onCategory}
+                  restartGroups={restartGroups}
+                  compact={narrow()}
+                  onUnlockAdmin={
+                    isAdmin() && !adminUnlocked() && !adminStore.state.loading
+                      ? handleUnlockAdmin
+                      : undefined
+                  }
+                />
+              )}
+            </Show>
+          </>
+        )}
+      >
+        {/*
+          The two scopes state their failures APART, because the rows each
+          one loses differ and a merged banner could specify only one of
+          them. Both are silent otherwise, and indistinguishable from a
+          legitimate absence: a failed `ListSettings` leaves zero admin
+          descriptors, `occupiedNavGroups` drops every ADMINISTRATION
+          group, and the dialog reads exactly like a non-admin session.
+        */}
+        <Show when={adminStore.state.error}>
+          {message => <Alert variant="error">{message()}</Alert>}
+        </Show>
+        {/*
+          The hub declares every account key's shape, so a load that fails
+          leaves this dialog with no account row to build — not a row at a
+          default this client invented. Say which rows are missing and how
+          to get them back, because "Theme" simply not being there reads
+          as a broken app rather than a failed request.
+        */}
+        <Show when={prefs.accountLoadError()}>
+          {message => (
+            <Alert variant="error">
+              {message()}
+              <div>Settings saved to your account are not listed. Reload the page to try again.</div>
+            </Alert>
+          )}
+        </Show>
+        <Show
+          when={!searching()}
+          fallback={(
+            <div class={styles.searchResults} data-testid="preferences-search-results">
+              <For each={results()}>
+                {group => (
+                  <>
+                    <div class={styles.searchGroupTitle}>{group.groupTitle}</div>
+                    <For each={group.entries}>
+                      {entry => (
+                        <button
+                          type="button"
+                          class={styles.searchResultButton}
+                          onClick={() => {
+                            props.onCategory(entry.navId)
+                            setQuery('')
+                          }}
+                        >
+                          {breadcrumb(entry)}
+                          <Show when={entry.help}>
+                            <span class={styles.searchResultHelp}>{entry.help}</span>
+                          </Show>
+                        </button>
+                      )}
+                    </For>
+                  </>
+                )}
+              </For>
+              <Show when={results().length === 0}>
+                <div class={styles.searchResultHelp}>
+                  No settings match “
+                  {query().trim()}
+                  ”.
+                </div>
+              </Show>
+            </div>
+          )}
+        >
           {/*
-            The two scopes state their failures APART, because the rows each
-            one loses differ and a merged banner could specify only one of
-            them. Both are silent otherwise, and indistinguishable from a
-            legitimate absence: a failed `ListSettings` leaves zero admin
-            descriptors, `occupiedNavGroups` drops every ADMINISTRATION
-            group, and the dialog reads exactly like a non-admin session.
-          */}
-          <Show when={adminStore.state.error}>
-            {message => <Alert variant="error">{message()}</Alert>}
-          </Show>
-          {/*
-            The hub declares every account key's shape, so a load that fails
-            leaves this dialog with no account row to build — not a row at a
-            default this client invented. Say which rows are missing and how
-            to get them back, because "Theme" simply not being there reads
-            as a broken app rather than a failed request.
-          */}
-          <Show when={prefs.accountLoadError()}>
-            {message => (
-              <Alert variant="error">
-                {message()}
-                <div>Settings saved to your account are not listed. Reload the page to try again.</div>
-              </Alert>
-            )}
-          </Show>
-          <Show
-            when={!searching()}
-            fallback={(
-              <div class={styles.searchResults} data-testid="preferences-search-results">
-                <For each={results()}>
-                  {group => (
-                    <>
-                      <div class={styles.searchGroupTitle}>{group.groupTitle}</div>
-                      <For each={group.entries}>
-                        {entry => (
-                          <button
-                            type="button"
-                            class={styles.searchResultButton}
-                            onClick={() => {
-                              props.onCategory(entry.navId)
-                              setQuery('')
-                            }}
-                          >
-                            {breadcrumb(entry)}
-                            <Show when={entry.help}>
-                              <span class={styles.searchResultHelp}>{entry.help}</span>
-                            </Show>
-                          </button>
-                        )}
-                      </For>
-                    </>
-                  )}
-                </For>
-                <Show when={results().length === 0}>
-                  <div class={styles.searchResultHelp}>
-                    No settings match “
-                    {query().trim()}
-                    ”.
-                  </div>
-                </Show>
-              </div>
-            )}
-          >
-            {/*
-              `writeErrors` has two sources, and they cannot both apply: an
-              admin group's rows come from the hub store, a user group's from
-              the registry. The desktop shell's refusals are the only errors a
-              USER group carries, because they are the one write whose failure
-              happens after the preference is already stored -- the tray icon
-              and the login item belong to the operating system, which can
-              decline what the account accepted, and it can decline BOTH.
+            `writeErrors` has two sources, and they cannot both apply: an
+            admin group's rows come from the hub store, a user group's from
+            the registry. The desktop shell's refusals are the only errors a
+            USER group carries, because they are the one write whose failure
+            happens after the preference is already stored -- the tray icon
+            and the login item belong to the operating system, which can
+            decline what the account accepted, and it can decline BOTH.
 
-              The admin store holds at most one failed write, so that side
-              wraps its single error rather than the panel taking two shapes.
-            */}
-            <SettingsPanel
-              rows={activeRows()}
-              restartGroup={restartGroups().has(activeGroup()?.id ?? '')}
-              elevationGroup={elevationGroups().has(activeGroup()?.id ?? '')}
-              writeErrors={activeGroup()?.admin
-                ? (adminStore.state.writeError
-                    ? [adminStore.state.writeError]
-                    : [])
-                : desktopShellRefusals()}
-            />
-          </Show>
-        </div>
-      </div>
+            The admin store holds at most one failed write, so that side
+            wraps its single error rather than the panel taking two shapes.
+          */}
+          <SettingsPanel
+            rows={activeRows()}
+            restartGroup={restartGroups().has(activeGroup()?.id ?? '')}
+            elevationGroup={elevationGroups().has(activeGroup()?.id ?? '')}
+            writeErrors={activeGroup()?.admin
+              ? (adminStore.state.writeError
+                  ? [adminStore.state.writeError]
+                  : [])
+              : desktopShellRefusals()}
+          />
+        </Show>
+      </ListWithDetails>
     </Dialog>
   )
 }

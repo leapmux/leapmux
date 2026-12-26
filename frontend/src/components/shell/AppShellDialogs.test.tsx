@@ -27,6 +27,7 @@ import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge
 import { pickMenuValue } from '~/test-support/menu'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { workspaceMemory } from '~/test-support/workspaceMemory'
 import { AppShellDialogs } from './AppShellDialogs'
 
 // Replace the module wholesale, like the sibling DeleteBranchDialog suite.
@@ -468,6 +469,7 @@ describe('AppShellDialogs branch dialogs', () => {
       scratchFolders: () => [],
       checking: () => false,
       workerName: id => id,
+      memory: workspaceMemory(),
       resolve,
     })
     if (answer) {

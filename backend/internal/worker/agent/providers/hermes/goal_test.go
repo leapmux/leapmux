@@ -128,7 +128,7 @@ func TestAGoalPromptNeverRunsAsACommand(t *testing.T) {
 			outcome, err := r.agent.PerformGoalAction(agent.GoalActionSet, tc.objective)
 			require.NoError(t, err)
 
-			_, err = r.agent.SendInput(outcome.QueuedInput, nil)
+			_, err = r.agent.SendInput(agent.Input{Text: outcome.QueuedInput})
 			require.NoError(t, err)
 			commands := r.gateway.called(methodSlashExec)
 			require.Len(t, commands, 1, "only the goal command ran")

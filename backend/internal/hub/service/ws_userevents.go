@@ -990,11 +990,6 @@ func (h *UserEventsHandler) handleSyncNotification(
 				domain:  leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS,
 				allowed: user.IsAdmin && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_ADMIN_READ),
 			},
-			{
-				bit:     syncbus.AccountDomainKeyring,
-				domain:  leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_KEYRING,
-				allowed: user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ),
-			},
 		}
 		for _, chk := range checks {
 			if note.AccountDomains&chk.bit == 0 || !chk.allowed {

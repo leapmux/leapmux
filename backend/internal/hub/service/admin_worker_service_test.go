@@ -491,17 +491,6 @@ func TestAdminWorkerService_ListWorkersCapsAnOversizedPageLimit(t *testing.T) {
 	assert.Empty(t, next.GetPage().GetNextCursor())
 }
 
-func TestAdminWorkerService_DeregistrationRequiresANewAccountKey(t *testing.T) {
-	t.Parallel()
-	env := setupAdminWorkerTest(t)
-	owner := storetest.SeedUser(t, env.st, "rotation-owner")
-	worker := storetest.SeedWorker(t, env.st, owner.ID)
-	requireRotationAfter(t, env.st, userid.MustNew(owner.ID), worker.ID, func() {
-		_, err := env.client.DeregisterWorker(authedReq(t.Context(), &leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{Id: worker.ID}, env.token))
-		require.NoError(t, err)
-	})
-}
-
 // An administrator cannot deregister a CONNECTED bundled Worker: the app would
 // run with no local Worker until its next launch, which would then register a
 // fresh one anyway. An OFFLINE one is removable -- that is the only cleanup for

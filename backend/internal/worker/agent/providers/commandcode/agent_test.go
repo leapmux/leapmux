@@ -279,7 +279,7 @@ func TestInputSessionRejectsEmptyAndReplacedHandles(t *testing.T) {
 
 func TestClearContextRequiresANewNativeProcess(t *testing.T) {
 	a, _ := testAgent(t)
-	id, err := a.ClearContext()
+	id, err := a.ClearContext("")
 	assert.Empty(t, id)
 	assert.ErrorIs(t, err, agent.ErrContextClearUnsupported)
 }
@@ -324,7 +324,7 @@ func TestCommandCodeUntrackedSteerSkipsResolutionAndBoundaryWhileTrackingQueueCo
 		feedMethod(t, a, contracts.CommandCodeMethodTurnCompleted, map[string]any{"turnId": "turn_1", "stopReason": "end_turn"})
 		queued = 0
 		a.finishedTurns = nil
-		receipt, err := a.SendInput("Initial prompt.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Initial prompt."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 

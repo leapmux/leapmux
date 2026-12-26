@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
+source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -47,7 +47,9 @@ source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 - **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。请参阅[新智能体的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
 - **More Agent Options**（**…** 按钮）：**Smart permissions**、**Bypass permissions** 以及智能体的其他设置。在较窄的 tile 中，以及对于某些智能体，模式也位于此处。
 
-以上设置都可以稍后在聊天中更改，但智能体本身除外。
+消息输入框上方的 **No Role** 按钮用于为智能体分配[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如“Reviewer”（审查者）。角色包含给智能体的指令，还可以自动填入上述选项。
+
+以上所有设置都可以稍后更改，但智能体本身除外。角色在标签页的菜单中更改，其他设置在聊天中更改。
 
 ## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
 
@@ -80,7 +82,7 @@ Scratch 文件夹是 LeapMux 为一个智能体或一个终端新建的空文件
 
 关闭标签页后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭标签页时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。该列表会显示每个文件夹是多久以前创建的。
 
-只有在您要求时，LeapMux 才会删除 Scratch 文件夹。在 **Previous Scratch Folders** 中点击文件夹旁边的 **Delete**，或在[删除工作空间](/docs/workspace/workspaces/#archive-or-delete-a-workspace)时选中相应的复选框。这两种方式都会删除该文件夹中的所有文件，且无法撤销。
+只有在您要求时，LeapMux 才会删除 Scratch 文件夹。在 **Previous Scratch Folders** 中点击文件夹旁边的 **Delete**，或在[删除工作空间](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it)时选中相应的复选框。这两种方式都会删除该文件夹中的所有文件，且无法撤销。
 
 Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中。
 
@@ -91,6 +93,7 @@ Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中�
 - **Placement：**\ 选择 **Top-level**，或选择 **Child tab** 以在另一个标签页下打开智能体。
 - **Title：**\ 标签页的名称。LeapMux 会建议一个名称。
 - **Resume an existing session：**\ 继续之前的对话。请参阅[恢复旧会话](/docs/agents/restart-and-fork/#resume-an-old-session)。
+- **Start without the memory of the workspace：**\ 智能体不会收到该工作空间中其他智能体保存的条目。如果需要独立的意见，请使用此选项。智能体仍会收到仓库、自身角色和 **You** 层级的条目，并且可以通过命令读取其他条目。该复选框仅在[共享记忆](/docs/workspace/shared-memory/)开启时显示。
 
 Muse Code 还会在此处添加 **Folder trust**，它决定是否加载项目的配置。
 
@@ -102,7 +105,7 @@ Muse Code 还会在此处添加 **Folder trust**，它决定是否加载项目�
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-结果会显示智能体的 ID。其他命令（例如 `leapmux agent send`）会使用该 ID。所有标志请参阅 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
+添加 `--role <role>` 可以为智能体分配角色。结果会显示智能体的 ID。其他命令（例如 `leapmux agent send`）会使用该 ID。所有标志请参阅 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
 
 ## 相关页面 {#related}
 

@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: a43cf15ec3121e1e00bd300f609b190bb2d5f4c1
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -90,6 +90,17 @@ Arrastre la pestaña a uno de estos lugares:
 - **Un espacio de trabajo de la barra lateral izquierda**, para moverla a ese espacio de trabajo
 
 El centro y los bordes de un tile no aceptan ninguna pestaña. Para colocar una pestaña junto a otra, divida primero el tile.
+
+### Mover un checkout a su propio espacio de trabajo {#move-a-checkout-to-its-own-workspace}
+
+Asigne a un checkout su propio espacio de trabajo cuando un mismo espacio de trabajo contenga dos trabajos distintos. Abra el menú **`⋯`** del checkout en la barra lateral y seleccione una de estas opciones:
+
+- **Move Checkout to New Workspace** mueve todas las pestañas del checkout a un espacio de trabajo nuevo y lo abre. El título es el nombre de la rama, o el de la carpeta del repositorio si el checkout está en la rama predeterminada o no está en ninguna rama.
+- **Archive Checkout Tabs…** también mueve las pestañas y, después, archiva el espacio de trabajo nuevo. Los agentes y las terminales de esas pestañas se detienen.
+
+El menú tiene estos comandos solo cuando el espacio de trabajo tiene también pestañas en otra ubicación. Si LeapMux no puede mover una pestaña, un mensaje indica cuántas pestañas no se movieron. En ese caso, el espacio de trabajo nuevo se abre, y LeapMux no lo archiva.
+
+En la línea de comandos, `leapmux workspace move-checkout <workspace> <path>` mueve las pestañas de un checkout. Añada `--archive` para archivar el espacio de trabajo nuevo.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

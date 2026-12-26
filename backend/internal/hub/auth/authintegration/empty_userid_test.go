@@ -71,7 +71,7 @@ func TestZeroUserIDDenies(t *testing.T) {
 
 	owner := storetest.SeedUser(t, st, "owner")
 	ownerID := userid.MustNew(owner.ID)
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "ws")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	worker := storetest.SeedWorker(t, st, owner.ID)
 
 	// The blank-owner fixture these cases used to build is gone, and what that

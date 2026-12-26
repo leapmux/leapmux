@@ -42,6 +42,7 @@ import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { emptyState, warningText } from '~/styles/shared.css'
+import { treeIndent } from '~/styles/tokens'
 import { createDirectoryListings } from './directoryListings'
 import { createDirectoryReveal, scrollRowIntoView } from './directoryReveal'
 import * as styles from './DirectoryTree.css'
@@ -77,6 +78,11 @@ const PERSIST_IDLE_TIMEOUT_MS = 1000
  * example inside a `display: none` ancestor.
  */
 const TRANSITION_FALLBACK_MS = CHILDREN_TRANSITION_MS + 100
+
+/** The left padding of a row on a level. The root has the level 0. */
+function indentAt(depth: number): string {
+  return `calc(8px + ${depth} * ${treeIndent})`
+}
 
 export interface DirectoryTreeHandle {
   collapseAll: () => void
@@ -698,7 +704,7 @@ const TreeNode: Component<{
     tree.consumeRevealCue(props.node.path, nodeRef)
   })
 
-  const indent = () => `${8 + props.depth * 16}px`
+  const indent = () => indentAt(props.depth)
   const gitIcon = createMemo<GitIconInfo>(() => {
     if (!tree.showGitStatus)
       return NO_GIT_ICON
@@ -814,7 +820,7 @@ const TreeNode: Component<{
         </div>
       </div>
       <Show when={loading()}>
-        <div class={styles.loadingInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
+        <div class={styles.loadingInline} style={{ 'padding-left': indentAt(props.depth + 1) }}>
           Loading…
         </div>
       </Show>
@@ -829,7 +835,7 @@ const TreeNode: Component<{
         {reason => (
           <div
             class={`${styles.emptyInline} ${warningText}`}
-            style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}
+            style={{ 'padding-left': indentAt(props.depth + 1) }}
             data-testid="tree-node-error"
           >
             {reason()}
@@ -853,12 +859,12 @@ const TreeNode: Component<{
             )}
           </For>
           <Show when={children().length === 0}>
-            <div class={styles.emptyInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
+            <div class={styles.emptyInline} style={{ 'padding-left': indentAt(props.depth + 1) }}>
               Empty
             </div>
           </Show>
           <Show when={tree.isTruncated(props.node.path) && !tree.isVisible()}>
-            <div class={styles.emptyInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
+            <div class={styles.emptyInline} style={{ 'padding-left': indentAt(props.depth + 1) }}>
               {tree.truncationNotice(props.node.path, children().length)}
             </div>
           </Show>
@@ -1661,7 +1667,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
                 data-reveal-cue={isRootRevealCued()
                   ? 'true'
                   : undefined}
-                style={{ 'padding-left': '8px' }}
+                style={{ 'padding-left': indentAt(0) }}
                 data-testid="tree-root-node"
                 role="treeitem"
                 // Always open: this row has no chevron, and it renders its
@@ -1707,7 +1713,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
                         )}
                       </For>
                       <Show when={isTruncated(rootPath()) && !props.isVisible}>
-                        <div class={styles.emptyInline} style={{ 'padding-left': '24px' }}>
+                        <div class={styles.emptyInline} style={{ 'padding-left': indentAt(1) }}>
                           {truncationNotice(rootPath(), rootChildren()!.length)}
                         </div>
                       </Show>

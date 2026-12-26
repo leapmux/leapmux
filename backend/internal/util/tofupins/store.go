@@ -49,6 +49,22 @@ type pinFields[Key, Timestamp any] struct {
 // standard Base64.
 type Entry pinFields[string, time.Time]
 
+// ErrKeyMismatch matches every error that says that the keys of a Worker differ from its
+// pin, or that nobody can read its pin. Such a Worker is not the known one, while any other
+// error says nothing about the Worker.
+var ErrKeyMismatch = errors.New("the keys of the worker differ from its pin")
+
+// keyMismatchError keeps its own text, which states both fingerprints. cause is set when
+// nobody can read the pin.
+type keyMismatchError struct {
+	message string
+	cause   error
+}
+
+func (e *keyMismatchError) Error() string        { return e.message }
+func (e *keyMismatchError) Is(target error) bool { return target == ErrKeyMismatch }
+func (e *keyMismatchError) Unwrap() error        { return e.cause }
+
 // defaultLastUsedPersistMinGap throttles `LastUsedAt` rewrites. The
 // field is telemetry-only (surfaced by `pins list`); 10-minute
 // staleness across CLI invocations is acceptable.
@@ -332,8 +348,8 @@ func (s *Store) Resolve(ctx context.Context, workerID string, keys *leapmuxv1.Wo
 	if err != nil {
 		var unreadable *unreadablePinError
 		if errors.As(err, &unreadable) && unreadable.workerID == workerID {
-			return nil, fmt.Errorf("%w. Repair the pin file before retrying. worker %s key mismatch (pinned <unreadable>, presented %s)",
-				err, workerID, presented.fingerprint())
+			return nil, &keyMismatchError{message: fmt.Sprintf("%v. Repair the pin file before retrying. worker %s key mismatch (pinned <unreadable>, presented %s)",
+				err, workerID, presented.fingerprint()), cause: err}
 		}
 		return nil, err
 	}
@@ -348,7 +364,7 @@ func (s *Store) keyMismatchError(workerID, detail, pinnedFingerprint string, pre
 	if s.opts.MismatchHintTmpl != "" {
 		message += " — " + fmt.Sprintf(s.opts.MismatchHintTmpl, workerID)
 	}
-	return errors.New(message)
+	return &keyMismatchError{message: message}
 }
 
 func (e *Entry) fingerprint() string {

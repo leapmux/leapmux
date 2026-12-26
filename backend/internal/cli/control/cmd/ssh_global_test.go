@@ -40,7 +40,7 @@ func TestGlobalSsh_FlagConflictsAndPrecedence(t *testing.T) {
 			Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		},
 	}
-	h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+	h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 	hubURL := h.url
 
 	t.Run("rejects empty --ssh and conflicting --ssh with --worker", func(t *testing.T) {
@@ -187,7 +187,7 @@ func TestGlobalSsh_StandaloneRefusalsAndDistributedFailFast(t *testing.T) {
 				Tab:         &leapmuxv1.TabIdent{TabId: "tab-dist", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
 		}
-		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 
 		st, err := control.DefaultLocalSshHostStore()
 		require.NoError(t, err)
@@ -300,7 +300,7 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 				Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
 		}
-		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 		hubURL := h.url
 		t.Setenv("LEAPMUX_SSH", "gpu-box")
 
@@ -546,7 +546,7 @@ func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery
 					Worker: &leapmuxv1.Worker{Id: req.GetWorkerId(), Online: true},
 				}, nil
 			}
-			h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+			h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 			h.tabs = []*leapmuxv1.WorkspaceTab{
 				{
 					WorkspaceId: "ws-1",
@@ -590,7 +590,7 @@ func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery
 		}
 		gw := newDefaultGateway("gw-direct-2", "Direct GW 2", true, saved)
 		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-direct-live", Online: true})
-		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 		h.tabs = []*leapmuxv1.WorkspaceTab{
 			{
 				WorkspaceId: "ws-1",
@@ -668,7 +668,7 @@ func TestGlobalSsh_ReviewRegressionTests(t *testing.T) {
 			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
 		}
 		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-oneoff", Online: true})
-		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 
 		_ = runControl(t, "tab", "list", "--ssh", "oneoff-box", "--hub", h.url).Data(t)
 		gw.mu.Lock()
@@ -767,7 +767,7 @@ func TestGlobalSsh_ReviewRegressionTests(t *testing.T) {
 				Worker: &leapmuxv1.Worker{Id: req.GetWorkerId(), Online: reconnected},
 			}, nil
 		}
-		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", SealedMeta: fakeSealedTitle("Main")}}
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1"}}
 
 		_ = runControl(t, "tab", "list", "--ssh", "dead-direct-box", "--hub", h.url).Data(t)
 		gw.mu.Lock()

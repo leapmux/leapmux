@@ -5,7 +5,7 @@ import type { CodeLangHandlers } from '~/lib/editor/codeLangPlugin'
 import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import type { PluginRefs } from '~/lib/editor/keyboardPlugins'
 import type { LinkClickHandlers } from '~/lib/editor/linkPlugin'
-import { defaultValueCtx, Editor, editorViewOptionsCtx, remarkStringifyOptionsCtx, rootCtx } from '@milkdown/core'
+import { defaultValueCtx, Editor, editorViewOptionsCtx, preserveSourceCtx, remarkStringifyOptionsCtx, rootCtx } from '@milkdown/core'
 import { clipboard } from '@milkdown/plugin-clipboard'
 import { history } from '@milkdown/plugin-history'
 import { listener, listenerCtx } from '@milkdown/plugin-listener'
@@ -37,6 +37,7 @@ import {
   createCodeBlockEnterPlugin,
   createCodeSpanEscapePlugin,
   createFormatResetPlugin,
+  createLeaveEscapePlugin,
   createListDeleteFixPlugin,
   createPlaceholderPlugin,
   createSelectAllPlugin,
@@ -139,6 +140,13 @@ export interface EditorSetupOptions {
   editorRoot: HTMLElement
   /** Initial markdown content for the editor. */
   initialContent: string
+  /**
+   * Whether `initialContent` is a text for a reader, so that each block that the user does not edit leaves the editor as
+   * it came (see `exportEditedSource`). A draft is none: it has escapes that only the editor needs.
+   */
+  keepSource?: boolean
+  /** Whether Escape belongs to the form or the dialog around the editor (see `createLeaveEscapePlugin`). */
+  leavesEscape?: boolean
   /** Mutable-ref accessors used by keyboard/placeholder plugins. */
   pluginRefs: PluginRefs
   /** Called when Shift+Tab is pressed. An editor without a plan mode returns nothing. */
@@ -157,6 +165,10 @@ export interface EditorSetupOptions {
   ariaLabelledBy?: string
   /** Accessible name placed directly on the contenteditable when no external label element exists. */
   ariaLabel?: string
+  /** The `id` of the element that describes this editor. */
+  ariaDescribedBy?: string
+  /** Whether the host refuses the present text. The next transaction shows a change. */
+  getInvalid?: () => boolean
   /**
    * Reports the document (called on every document change): its markdown, and
    * -- through the same call -- whether it holds anything. One callback,
@@ -275,6 +287,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     .config((ctx: Ctx) => {
       ctx.set(rootCtx, opts.editorRoot)
       ctx.set(defaultValueCtx, opts.initialContent)
+      ctx.set(preserveSourceCtx, opts.keepSource === true)
       makeInlineCodeInclusive(ctx)
       ctx.set(remarkGFMPlugin.options.key, STRIKETHROUGH_OPTIONS)
       ctx.update(remarkStringifyOptionsCtx, options => ({
@@ -293,7 +306,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
       }))
       ctx.update(editorViewOptionsCtx, prev => ({
         ...prev,
-        attributes: {
+        attributes: () => ({
           spellcheck: 'false',
           autocorrect: 'off',
           autocapitalize: 'off',
@@ -304,9 +317,19 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
             ? { 'aria-labelledby': opts.ariaLabelledBy }
             : {}),
           ...(opts.ariaLabel
-            ? { 'aria-label': opts.ariaLabel, 'role': 'textbox', 'aria-multiline': 'true' }
+            ? { 'aria-label': opts.ariaLabel }
             : {}),
-        },
+          // A name counts only on an element with a role.
+          ...(opts.ariaLabel || opts.ariaLabelledBy
+            ? { 'role': 'textbox', 'aria-multiline': 'true' }
+            : {}),
+          ...(opts.ariaDescribedBy
+            ? { 'aria-describedby': opts.ariaDescribedBy }
+            : {}),
+          ...(opts.getInvalid?.()
+            ? { 'aria-invalid': 'true' }
+            : {}),
+        }),
       }))
       // The save reads the LIVE document and the LIVE key when it comes due. It
       // never carries a snapshot from the moment that it was scheduled, because
@@ -403,6 +426,8 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
 
   if (createDocTransactionPlugin)
     editor.use(createDocTransactionPlugin)
+  if (opts.leavesEscape)
+    editor.use(createLeaveEscapePlugin())
 
   return editor.create()
 }

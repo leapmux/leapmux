@@ -783,6 +783,9 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		"usage_live_activity": {Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
 			UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{},
 		}},
+		"account_store": {Update: &leapmuxv1.WorkerStateUpdate_AccountStore{
+			AccountStore: &leapmuxv1.AccountStoreLevel{Position: 1},
+		}},
 	}
 
 	updateOneof := (&leapmuxv1.WorkerStateUpdate{}).ProtoReflect().Descriptor().Oneofs().ByName("update")

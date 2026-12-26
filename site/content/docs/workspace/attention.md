@@ -1,6 +1,6 @@
 ---
 title: "Tabs That Need You"
-description: "Find the agent that waits for you in any workspace, answer it from the sidebar, hide it for some time, and hear a sound when a turn ends."
+description: "Find the agent that waits for you in any workspace, answer it from the sidebar, decide about the shared memory, and hear when a turn ends."
 type: docs
 weight: 4
 ---
@@ -16,8 +16,9 @@ Press [[cmd:app.nextAttentionTab]] to go to the next tab that needs you, in any 
 The list covers all your workspaces that are not archived. It shows the most urgent items first:
 
 1. Agents that wait for a permission, an answer, or the approval of a plan.
-2. Errors, and terminals that ended.
-3. Completed turns, and new activity in terminals. A turn is the work of an agent from your message to its last reply.
+2. Questions about the [shared memory](#answer-a-question-about-the-memory). The agents continue to work while these wait.
+3. Errors, and terminals that ended.
+4. Completed turns, and new activity in terminals. A turn is the work of an agent from your message to its last reply.
 
 Click an item to go to its tab, or press `⇧⌘A` / `Ctrl+Shift+A` for the next one. The list shows at most four items. Click **Show N More** to see the rest.
 
@@ -31,6 +32,16 @@ An item for a permission shows the command or the file. Click **Allow** or **Den
 
 For a question or a plan, click the item, and answer in the chat.
 
+## Answer a question about the memory
+
+In the mode **Smart** of the memory, an agent asks you before it adds an entry for every agent or for a role, and before it changes an entry that you confirmed. The item shows the new text, and for a change also the present one.
+
+- **Allow** saves the change, and **Deny** refuses it.
+- The arrow beside **Allow** has two more choices. **Edit Before Allowing…** lets you correct the text first. **Allow for This Workspace Only** saves the text for the agents of this workspace, and every other agent keeps what it has.
+- To see why the agent asks, or to deny with a reason, click the item.
+
+LeapMux itself asks about two more things: whether to keep a confirmed entry that `AGENTS.md` holds now, and whether to keep the memory of a repository whose remote changed. [Decide what agents may change](/docs/workspace/shared-memory/#decide-what-agents-may-change) shows how to get fewer of these questions.
+
 ## Hide or remove an item
 
 {{< tip-of-the-day >}}
@@ -38,8 +49,8 @@ Click the alarm clock on an approval prompt that you cannot answer now. The item
 {{< /tip-of-the-day >}}
 
 - The alarm clock, **Snooze for 30 Minutes**, hides a request for 30 minutes. The arrow beside it offers **2 Hours** and **Until Tomorrow at 9:00** also. The item returns earlier when something new happens in the tab. The agent does not notice the snooze, and it still waits for your answer.
-- **×** removes an item that is no request. A request stays in the list until you answer it or the agent cancels it.
-- **Clear Done** removes all completed turns and all new activity. The button appears when the list has more than four items.
+- **×** removes an item that asks nothing. A request or a question stays in the list until somebody answers it, or until the agent cancels it.
+- **Clear Done** removes the completed turns and the new activity from the list. An item that you hid with **Snooze** still returns. The button appears when the list has more than four items.
 
 ## See what you did not review
 
@@ -69,10 +80,12 @@ leapmux tab snooze <tab> --duration 2h
 leapmux tab dismiss <tab>
 ```
 
+The questions about the memory have commands of their own: `leapmux memory requests` lists them, and `leapmux memory approve <change>`, `deny`, and `snooze` answer or hide one.
+
 `leapmux tab list --attention` also lists the completed turns of child tabs. The sidebar does not show these turns.
 
 ## Related
 
 - [Permissions and Approvals](/docs/agents/permissions/): decide how often an agent asks you.
-- [Workspaces](/docs/workspace/workspaces/): find a tab in the sidebar, and archive old work.
+- [Workspaces](/docs/workspace/workspaces/): find a tab in the sidebar, and group your workspaces by repository.
 - [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette): find an approval prompt, a tab, or a file with the command palette.

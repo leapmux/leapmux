@@ -46,13 +46,13 @@ export { clearDraft }
  * two props can change the id and forget the marker, and the symptom is Cmd+J
  * inside a dialog sending a chat message.
  */
-export type MarkdownEditorSurface = 'chat' | 'goal' | 'launcher'
+export type MarkdownEditorSurface = 'chat' | 'goal' | 'launcher' | 'memory'
 
 /**
  * Every surface's markers.
  *
  * A `Record` over the union, so a new surface fails to compile until it states
- * both. An array of pairs type-checked with any subset, which is how a new
+ * all of them. An array of pairs type-checked with any subset, which is how a new
  * surface would ship with the composer's own test id.
  *
  * ONE prefix per surface, from which `testIds` derives every id this component
@@ -65,10 +65,18 @@ const SURFACE_MARKERS: Record<MarkdownEditorSurface, {
   testIdPrefix: string
   /** Whether `chatInputFocused` treats focus here as the message composer. */
   chatInput: boolean
+  /**
+   * What Enter does. A message goes out with the key that the user chose in the preferences. A text that the user writes
+   * for later is no message, so Enter always starts a new line there, and Cmd/Ctrl+Enter saves.
+   */
+  enter: 'preference' | 'new-line'
+  /** Whether the form or the dialog around the editor acts on Escape. The editor itself cancels the key otherwise. */
+  leavesEscape: boolean
 }> = {
-  chat: { testIdPrefix: 'composer', chatInput: true },
-  goal: { testIdPrefix: 'goal', chatInput: false },
-  launcher: { testIdPrefix: 'launcher', chatInput: false },
+  chat: { testIdPrefix: 'composer', chatInput: true, enter: 'preference', leavesEscape: false },
+  goal: { testIdPrefix: 'goal', chatInput: false, enter: 'preference', leavesEscape: true },
+  launcher: { testIdPrefix: 'launcher', chatInput: false, enter: 'preference', leavesEscape: false },
+  memory: { testIdPrefix: 'memory-text', chatInput: false, enter: 'new-line', leavesEscape: true },
 }
 
 /**
@@ -132,6 +140,11 @@ export interface MarkdownEditorImperative {
   sendRef?: (send: () => void | Promise<void>) => void
   focusRef?: (focus: EditorFocusRequest) => void
   contentRef?: (get: () => string, set: (text: string) => boolean) => void
+  /**
+   * Read the live document as `onMarkdownChange` reports it, with the empty lines around the text, which `contentRef`
+   * drops. A host can call it from `onDocChange`.
+   */
+  readRef?: (read: () => string) => void
   insertRef?: (insert: (text: string) => void) => void
   /** Called once the editor is fully initialized with draft content. */
   onReady?: () => void
@@ -201,6 +214,10 @@ interface MarkdownEditorProps {
   ariaLabelledBy?: string
   /** Direct accessible name on the ProseMirror element when no external label element exists. */
   ariaLabel?: string
+  /** The `id` of the element that describes this editor, such as a count of its bytes. */
+  ariaDescribedBy?: string
+  /** Whether the host refuses the present text. */
+  ariaInvalid?: boolean
   /**
    * The text the editor OPENS with.
    *
@@ -212,6 +229,9 @@ interface MarkdownEditorProps {
    *
    * It WINS over a stored draft. A host that states the starting text is editing
    * a specific document, and a draft is the text it abandoned last time.
+   *
+   * Each block of it that the user does not edit leaves the editor as it came: see
+   * `exportEditedSource`.
    */
   initialMarkdown?: string
   onContentHeightChange?: (height: number) => void
@@ -606,9 +626,12 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   // Enter key mode reference for ProseMirror plugin (closures capture signal)
   let enterModeRef: EnterKeyMode = 'cmd-enter-sends'
   createEffect(() => {
-    enterModeRef = enterMode()
+    enterModeRef = SURFACE_MARKERS[props.surface].enter === 'preference'
+      ? enterMode()
+      : 'cmd-enter-sends'
   })
   let disabledRef = false
+  let invalidRef = false
   let placeholderRef = 'Send a message…'
   let disabledPlaceholderRef = ''
   let onTogglePlanModeRef: (() => void) | undefined
@@ -638,7 +661,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     }
   }
 
-  // ONE effect for the three decoration-visible props, so a change that moves
+  // ONE effect for the props that a transaction shows, so a change that moves
   // two of them -- switching to a read-only subagent flips `disabled` and
   // `disabledPlaceholder` together -- dispatches one empty transaction instead
   // of three. Each dispatch re-applies every plugin's state and re-diffs the
@@ -648,6 +671,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     disabledRef = editorDisabled()
     placeholderRef = props.placeholder ?? 'Send a message…'
     disabledPlaceholderRef = props.disabledPlaceholder ?? ''
+    invalidRef = props.ariaInvalid === true
     forceDecorationUpdate()
   })
 
@@ -734,6 +758,12 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       ...(props.ariaLabel === undefined
         ? {}
         : { ariaLabel: props.ariaLabel }),
+      ...(props.ariaDescribedBy === undefined
+        ? {}
+        : { ariaDescribedBy: props.ariaDescribedBy }),
+      getInvalid: () => invalidRef,
+      keepSource: props.initialMarkdown != null,
+      leavesEscape: SURFACE_MARKERS[props.surface].leavesEscape,
       pluginRefs: {
         getDisabled: () => disabledRef,
         getEnterMode: () => enterModeRef,
@@ -933,6 +963,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       handleSend,
     })
 
+    props.imperative?.readRef?.(() => editor.action(exportMarkdown))
     props.imperative?.persistDraftRef?.((key, updateMetadata) => {
       if (disposed || !editorInstance || prevDraftKey !== key)
         return false

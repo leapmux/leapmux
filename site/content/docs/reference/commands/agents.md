@@ -106,6 +106,8 @@ leapmux agent open [prompt] [flags]
 | `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
 | `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
 | `--title string` | tab title (default: the Worker picks one) |
+| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
+| `--no-workspace-memory` | start without the instructions and the entries of the workspace |
 
 **Session &amp; Input**
 
@@ -570,9 +572,11 @@ leapmux agent compact 87a19d5f
 
 ### `leapmux agent set`
 
-Change an agent's model, effort, permission mode or another option.
+Change an agent's model, effort, permission mode, role or another option.
 
-An agent cannot change its own permissions or other options, or those of an agent that opened it. It can change its own model and effort, and every setting of another agent. A terminal that an agent opened has the same limits.
+A running agent gets the instructions and the entries of a new role with its next input. The model and the other choices of the role count only at the start of an agent. "`--role` none" removes the role.
+
+An agent cannot change its own permissions, role or other options, or those of an agent that opened it. It can change its own model and effort, and every setting of another agent. A terminal that an agent opened has the same limits.
 
 _Mutates state._
 
@@ -586,6 +590,7 @@ leapmux agent set <agent> [flags]
 | `--effort string` | effort id |
 | `--permission-mode string` | permission mode |
 | `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
+| `--role string` | the role: its name, its id, or a unique prefix of its id; "none" removes the role |
 
 _Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -597,6 +602,7 @@ leapmux agent set 87a19d5f --option permission_profile=:workspace
 
 # Select the agent's Bypass permission preset.
 leapmux agent set 87a19d5f --permissions bypass
+leapmux agent set 87a19d5f --role Reviewer
 ```
 
 ### `leapmux agent messages`
@@ -1424,6 +1430,8 @@ Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git wor
 
 `--permissions` selects a standard permission preset in place of the source agent's settings for the axes that the preset sets.
 
+The fork keeps the role of the source agent. `--role` gives it another one, and the choices of that role replace the settings of the source agent.
+
 _Mutates state._
 
 ```text
@@ -1443,6 +1451,8 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--permission-mode string` | override permission mode |
 | `--option string` | override provider option as key=value; repeat for more than one (repeatable) |
 | `--title string` | tab title (default: "&lt;source title&gt; (fork)") |
+| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
+| `--no-workspace-memory` | start without the instructions and the entries of the workspace |
 
 **Session &amp; Input**
 

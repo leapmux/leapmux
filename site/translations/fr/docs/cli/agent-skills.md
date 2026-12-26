@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Apprenez à vos agents à répartir une tâche, à demander un deuxième avis, à transmettre un travail et à publier des artefacts. Installation et mises à jour."
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: 0672a0ef136f6b5917d08e8b3f1a815874796207
 ---
 
 Avec les Agent Skills, un agent peut faire dans LeapMux ce que vous faites vous-même : démarrer d’autres agents, les attendre, répondre à leurs questions et combiner leur travail. Un skill est un fichier texte qui contient des instructions, qu’un agent de programmation lit lorsqu’il en a besoin. LeapMux en contient sept.
@@ -83,7 +83,7 @@ Vous pouvez modifier les fichiers installés. LeapMux ne remplace pas les fichie
 
 | Skill | Autres pages du skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [vérifications du travail combiné](/skills/leapmux/references/integration-verification.md), [commandes à distance](/skills/leapmux/references/remote-execution.md), [commandes du navigateur](/skills/leapmux/references/browser.md), [détails des commandes](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [vérifications du travail combiné](/skills/leapmux/references/integration-verification.md), [commandes à distance](/skills/leapmux/references/remote-execution.md), [commandes du navigateur](/skills/leapmux/references/browser.md), [mémoire partagée](/skills/leapmux/references/memory.md), [détails des commandes](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats et limites](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schémas pour une relecture](/skills/leapmux-review/references/review-schemas.md) |

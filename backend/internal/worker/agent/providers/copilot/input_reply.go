@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 type copilotReplyFields struct {
@@ -69,7 +70,7 @@ func (a *Agent) beginNativeReplyCapture(session string) *copilotReplyCapture {
 func (a *Agent) beginNativeSteerCapture(session string, request agent.SteerRequest) *copilotReplyCapture {
 	return a.registerNativeReplyCapture(&copilotReplyCapture{
 		receipt: agent.NativeInputReceipt{SessionID: session},
-		steer: &copilotQueuedSteer{prompt: request.Content, resolution: agent.SteerResolution{
+		steer: &copilotQueuedSteer{prompt: providerkit.JoinMemory(request.Input()), resolution: agent.SteerResolution{
 			InputID: request.InputID, AttemptID: request.AttemptID,
 		}},
 	})

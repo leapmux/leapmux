@@ -102,6 +102,10 @@ type agentActivity struct {
 	// sweep marks every active row interrupted and no process is running yet, so
 	// the agent derives idle either way.
 	pendingControl map[string]ownedControlRequest
+	// hiddenControl holds the requests that LeapMux answers in place of the user (automatic_answer.go).
+	// The agent does not wait for the user then, so no activity reads this map. A stop, an exit, and a
+	// cancellation end such a request as they end every other one.
+	hiddenControl map[string]ownedControlRequest
 
 	// settledToolUses carries the tool-call count of the turn that most recently
 	// ended, waiting for the busy->false edge that turn leads to. A turn that
@@ -1358,7 +1362,7 @@ func (h *OutputHandler) enqueueActivity(st *agentActivity, agentID, rootAgentID 
 // A child with native turns retains its turn flag and publication token for its queue.
 // Recreating that entry would reset the token and admit an older turn publication.
 func (st *agentActivity) retirableLocked() bool {
-	return !st.turnActive && !st.wakeupPending && st.turnSeq == 0 && len(st.pendingControl) == 0 &&
+	return !st.turnActive && !st.wakeupPending && st.turnSeq == 0 && len(st.pendingControl) == 0 && len(st.hiddenControl) == 0 &&
 		st.settledToolUses == nil && !st.acceptedTurnEnd && !st.settlePending && st.settleTimer == nil && !st.stopRequestedLocked() && st.controlMutations == 0
 }
 
@@ -1726,7 +1730,7 @@ func (h *OutputHandler) recordControlRequestsRemoved(agentID, rootAgentID string
 	changed := false
 	if len(requests) == 0 {
 		changed = len(st.pendingControl) > 0
-		st.pendingControl = nil
+		st.pendingControl, st.hiddenControl = nil, nil
 	} else {
 		for _, request := range requests {
 			if control, ok := st.pendingControl[request.RequestID]; ok && control.claimToken == request.ClaimToken {
@@ -1855,7 +1859,7 @@ func (h *OutputHandler) resetProcessActivity(rootAgentID string, output agent.Ou
 	st.setTurnActiveLocked(false)
 	st.wakeupPending = false
 	st.turnSteerable = false
-	st.pendingControl = nil
+	st.pendingControl, st.hiddenControl = nil, nil
 	// The exact exiting process can finish before its held settle reaches the
 	// client. Preserve the accepted completion for that transition.
 	st.exitedBeforeSettle = exited

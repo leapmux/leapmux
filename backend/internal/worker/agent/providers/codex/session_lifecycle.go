@@ -46,7 +46,7 @@ var errCodexTurnRetryTurnEnded = errors.New("the turn ended before the retry cou
 // would start serves the stale login, and the flag must survive on this
 // process. ErrContextClearUnsupported routes the caller through the existing
 // restart fallback, which replaces the process.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(memoryStartText string) (string, error) {
 	a.turnDispatchMu.Lock()
 	defer a.turnDispatchMu.Unlock()
 	a.Mu.Lock()
@@ -60,7 +60,7 @@ func (a *Agent) ClearContext() (string, error) {
 	workingDir := a.workingDir
 	a.Mu.Unlock()
 
-	threadParams := codexThreadParams(model, workingDir, permissions, serviceTier)
+	threadParams := codexThreadParams(model, workingDir, permissions, serviceTier, a.developerInstructions(workingDir, memoryStartText, a.APITimeout()))
 	// Codex uses this source to distinguish a deliberate context clear from an
 	// unrelated new conversation. Both sources start with empty model history.
 	threadParams["sessionStartSource"] = "clear"
@@ -217,6 +217,8 @@ type codexTurnRetry struct {
 	// input is the retained input of the stopped turn: the first input, then
 	// each steer after its separator.
 	input []map[string]any
+	// memory is the shared memory of the stopped turn.
+	memory string
 	// ended closes when the stopped turn's turn/completed arrives.
 	ended <-chan struct{}
 	// Agent.Mu protects cancellation and the pending start.
@@ -301,6 +303,7 @@ func (a *Agent) BeginTurnRetry(turnID, model string) (agent.TurnRetry, error) {
 		threadID:    a.threadID,
 		model:       model,
 		input:       slices.Clone(a.mainTurn.input),
+		memory:      a.mainTurn.memory,
 		ended:       ended,
 		invalidated: make(chan struct{}),
 	}
@@ -380,6 +383,11 @@ func (r *codexTurnRetry) Replace() error {
 	if err != nil {
 		r.abandon()
 		return err
+	}
+	if r.memory != "" {
+		// The revert removes each block of the turn. Start sends the last one again, but the retry can
+		// end before, and an earlier block of the turn can hold the answer to a question.
+		a.sink.NoteMemoryBlocksLost()
 	}
 	r.revertReply = make(chan error, 1)
 	err = a.SendDetachedRequest("thread/revert", params, providerkit.DetachedRequestOptions{}, func(raw json.RawMessage, err error) {

@@ -3,7 +3,7 @@ title: "Fonctionnement de LeapMux"
 description: "Les trois composants de LeapMux, les termes de la documentation (Hub, Worker, Frontend, espace de travail, tuile, onglet, checkout) et où vont vos données."
 type: docs
 weight: 4
-source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
+source_blob: b312247284aacc4755245e3857f878c6bb6e7236
 ---
 
 Cette page présente les composants de LeapMux et les termes employés dans le reste de la documentation. Vous n’en avez pas besoin pour commencer : sur un seul ordinateur, LeapMux se charge d’exécuter tous les composants.
@@ -60,15 +60,15 @@ Un espace de travail appartient à un seul compte. Les autres utilisateurs du m�
 
 ## Emplacement de vos données {#where-your-data-lives}
 
-- **Sur le Worker :** vos dépôts, vos conversations avec les agents, la sortie de vos terminaux et vos artefacts.
-- **Sur le Hub :** les comptes, les dispositions et les préférences. Le Hub stocke aussi les titres de vos espaces de travail, mais uniquement sous une forme qu’il ne peut pas lire. Vos appareils et vos Workers conservent la clé.
-- **Dans votre navigateur ou dans l’application de bureau :** une copie des messages que vous avez consultés, afin qu’ils s’ouvrent rapidement.
+- **Sur le Worker :** vos dépôts, vos conversations avec les agents, la sortie de vos terminaux et vos artefacts. Chaque Worker contient aussi les titres de tous vos espaces de travail et la [mémoire partagée](/docs/workspace/shared-memory/) de vos agents.
+- **Sur le Hub :** les comptes, les dispositions et les préférences.
+- **Dans votre navigateur ou dans l’application de bureau :** une copie des messages que vous avez consultés et les derniers titres de vos espaces de travail, afin qu’ils s’affichent rapidement.
 
 Lorsque vous utilisez LeapMux sur un seul ordinateur, toutes ces données y restent. La page [Chiffrement et données](/docs/security/encryption-and-data/) répertorie chaque fichier et décrit comment LeapMux le protège.
 
 ## Ce que le chiffrement protège {#what-encryption-protects}
 
-Le Frontend et le Worker chiffrent tout ce qu’ils s’envoient. Le Hub transmet les messages chiffrés : un Hub qui se contente d’observer ne peut donc lire ni vos discussions, ni vos terminaux, ni vos fichiers. Il ne peut pas non plus lire les titres de vos espaces de travail. Il voit tout de même des noms et des horodatages, comme votre nom d’utilisateur et l’heure de chaque message. Le Hub vérifie aussi votre identité : le chiffrement ne vous protège donc pas contre un Hub contrôlé par un attaquant. La page [Modèle de confiance](/docs/security/trust-model/) indique les limites exactes.
+Le Frontend et le Worker chiffrent tout ce qu’ils s’envoient. Le Hub transmet les messages chiffrés : un Hub qui se contente d’observer ne peut donc lire ni vos discussions, ni vos terminaux, ni vos fichiers. Il transmet aussi d’un Worker aux autres les titres de vos espaces de travail et votre mémoire partagée, sans pouvoir les lire. Il voit tout de même des noms et des horodatages, comme votre nom d’utilisateur et l’heure de chaque message. Le Hub vérifie aussi votre identité : le chiffrement ne vous protège donc pas contre un Hub contrôlé par un attaquant. La page [Modèle de confiance](/docs/security/trust-model/) indique les limites exactes.
 
 ## Ce qui est conservé après un redémarrage {#what-survives-a-restart}
 

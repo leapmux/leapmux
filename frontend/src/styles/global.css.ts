@@ -1077,6 +1077,37 @@ globalStyle('*::-webkit-scrollbar-corner', {
   background: 'transparent',
 })
 
+// Oat has no look for a box whose rows are only partly checked: a dash takes the place of the check mark.
+globalStyle('input[type="checkbox"]:not([role="switch"]):indeterminate', {
+  '@layer': {
+    [oatOverride]: {
+      backgroundColor: 'var(--primary)',
+      borderColor: 'var(--primary)',
+    },
+  },
+})
+globalStyle('input[type="checkbox"]:not([role="switch"]):indeterminate::after', {
+  '@layer': {
+    [oatOverride]: {
+      content: '',
+      position: 'absolute',
+      inset: 0,
+      backgroundColor: 'var(--primary-foreground)',
+      maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='currentColor' stroke-width='4'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E")`,
+      maskPosition: 'center',
+      maskRepeat: 'no-repeat',
+      maskSize: '100%',
+    },
+  },
+})
+
+// A switch whose value nobody knows shows no position.
+globalStyle('input[type="checkbox"][role="switch"]:indeterminate::before', {
+  '@layer': {
+    [oatOverride]: { visibility: 'hidden' },
+  },
+})
+
 // Prevent radio/checkbox inputs from shrinking inside flex containers.
 globalStyle('input[type="radio"], input[type="checkbox"]', {
   flexShrink: 0,

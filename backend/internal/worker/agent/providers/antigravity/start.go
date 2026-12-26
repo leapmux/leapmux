@@ -93,6 +93,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	hasHistory := opts.Session.IsResume() || opts.Session.IsFork()
 	a.Mu.Lock()
 	root := a.installRoot(sessionID, hasHistory)
+	a.memoryStartText, a.memoryUnchecked = opts.MemoryStartText, opts.MemoryStartText != ""
 	a.Mu.Unlock()
 	if hasHistory {
 		if err := a.seedStepCount(ctx, root); err != nil {

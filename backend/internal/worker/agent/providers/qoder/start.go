@@ -142,6 +142,9 @@ func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServ
 	for _, dir := range opts.AdditionalDirs {
 		workerArgs = append(workerArgs, "--add-dir", dir)
 	}
+	if opts.MemoryStartText != "" {
+		workerArgs = append(workerArgs, "--append-system-prompt", opts.MemoryStartText)
+	}
 	workerArgs = append(workerArgs, sessionArgs...)
 	if opts.Session.IsFork() {
 		workerArgs = append(workerArgs, "--fork-session")

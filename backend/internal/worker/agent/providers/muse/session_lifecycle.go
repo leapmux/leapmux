@@ -201,7 +201,7 @@ func (a *Agent) retireSessionTreeLocked(root string) map[string]*sessionState {
 	return states
 }
 
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(string) (string, error) {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
 	a.stateMu.Lock()

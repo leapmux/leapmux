@@ -7,9 +7,9 @@
  *   - Branch names cannot contain control bytes, but the "no branch"
  *     bucket needs a key that can't collide with a real branch literally
  *     named "(no branch)".
- *   - Local-only repos (no origin URL) key off their toplevel path; the
- *     null-byte prefix distinguishes them from any real origin URL (git
- *     origin URLs cannot begin with a null byte).
+ *   - A repository without a key from its Worker keys off the Worker and
+ *     its root. The null-byte prefix distinguishes it from every key of a
+ *     Worker, which cannot begin with a null byte.
  *   - The composite branch key joins (branchName, workerId, gitToplevel)
  *     so two clones of the same repo on the same branch stay separate.
  *
@@ -108,27 +108,17 @@ export function tabBranchKey(
   return branchKey(git.branchLabel || null, tab.workerId ?? '', tabGitToplevelForKey(tab, store, git))
 }
 
-/** Repo key for an origin-less local repo, identified by its toplevel. */
-export function repoKeyForLocal(toplevel: string): string {
-  return `${LOCAL_PREFIX}${toplevel}`
+/** The key of a repository that has no key from its Worker: the Worker and the root. */
+export function repoKeyForLocal(workerId: string, root: string): string {
+  return `${LOCAL_PREFIX}${workerId}${KEY_SEP}${root}`
 }
 
-/** True iff the key was minted via {@link repoKeyForLocal}. */
+/** What starts the key that a Worker gives to a repository without a remote. */
+const LOCAL_ID_PREFIX = 'local/'
+
+/** Reports whether a key belongs to a repository without a remote. */
 export function isLocalRepoKey(key: string): boolean {
-  return key.startsWith(LOCAL_PREFIX)
-}
-
-/**
- * The origin URL a repo key encodes, or "" for an origin-less local repo.
- *
- * The exact inverse of the first branch of {@link repoKeyAndLabel}, which is
- * why it lives beside it: a caller that peeled the prefix off by hand would
- * hand a `\x00local:`-prefixed path to anything expecting a URL.
- */
-export function repoOriginUrlFromKey(key: string): string {
-  return isLocalRepoKey(key)
-    ? ''
-    : key
+  return key.startsWith(LOCAL_PREFIX) || key.startsWith(LOCAL_ID_PREFIX)
 }
 
 const SSH_ORIGIN_RE = /^git@([^:]+):(.+)$/
@@ -140,8 +130,7 @@ const TRAILING_SLASH_RE = /\/$/
  * An origin URL as a person reads it: `git@github.com:org/repo.git` becomes
  * `github.com/org/repo`.
  *
- * Display only. The KEY is always the raw origin URL, so two spellings of one
- * remote stay two repos rather than merging under a prettified name.
+ * Display only. The Worker decides which clones are one repository.
  */
 export function formatGitOriginUrl(url: string): string {
   if (!url)
@@ -160,49 +149,72 @@ export function formatGitOriginUrl(url: string): string {
   return result
 }
 
+export interface RepoIdentity {
+  key: string
+  label: string
+}
+
 /**
- * The grouping key and the display label for a tab's repository. Order of
- * precedence:
- *   1. gitOriginUrl -- a remote we can format nicely.
- *   2. gitToplevel -- an origin-less local repo; the toplevel path makes
- *      distinct repos distinct.
- * A tab that has neither answers null, and its caller buckets it as ungrouped.
+ * The grouping key and the display label of a repository.
  *
- * It lives HERE, beside `branchKey` and `repoKeyForLocal`, because it is the
- * repo half of the same composite-key rule: the sidebar tree groups by it, and
- * the section header menu lists the repos a section works on by it. Two copies
- * would let those two disagree about which checkouts are one repository.
+ * The key is the one that the Worker calculates, so an SSH clone and an HTTPS clone of one
+ * repository share it, also on two machines. A repository without such a key groups by its Worker
+ * and its root.
  *
  * NOT the same `repoKey` as `~/stores/repoGit`, which keys the git store by
- * `(workerId, gitToplevel)`. This one keys by REPO IDENTITY, so two clones of
- * one origin on two workers share it.
+ * `(workerId, gitToplevel)`.
+ */
+export function repoIdentity(repo: {
+  workerId: string
+  repositoryKey: string | undefined
+  originUrl: string | undefined
+  root: string
+  /** The name of a repository without a remote. */
+  name: string
+}): RepoIdentity {
+  const key = repo.repositoryKey || repoKeyForLocal(repo.workerId, repo.root)
+  if (isLocalRepoKey(key))
+    return { key, label: repo.name }
+  // The key has no upper case on some hosts. Show the spelling of the URL when both are the same
+  // repository. They differ in a fork, whose key is the repository that it comes from.
+  const spelled = formatGitOriginUrl(repo.originUrl ?? '')
+  return {
+    key,
+    label: spelled.toLowerCase() === key.toLowerCase()
+      ? spelled
+      : key,
+  }
+}
+
+/**
+ * The repository of a tab, or null for a tab outside of one, which its caller buckets as
+ * ungrouped.
+ *
+ * It lives HERE, beside `branchKey`, because it is the repo half of the same composite-key rule:
+ * the sidebar tree groups by it, and the section header menu lists the repos a section works on by
+ * it. Two copies would let those two disagree about which checkouts are one repository.
  */
 export function repoKeyAndLabel(
   tab: Pick<Tab, 'workerId' | 'gitToplevel' | 'workingDir'>,
   store: RepoGitStore,
   git: RepoGitView = repoGitView(tab, store),
-): { key: string, label: string } | null {
-  if (git.originUrl) {
-    return {
-      key: git.originUrl,
-      label: formatGitOriginUrl(git.originUrl),
-    }
-  }
+): RepoIdentity | null {
   // Through the shared helper, so the group key and the branch bucket resolve
   // the toplevel the same way. A second copy of the chain here is what let a
   // stale row value override the worker's "not a git repository" answer. The
   // view resolved once at the top carries through.
   const toplevel = tabGitToplevelForKey(tab, store, git)
-  if (toplevel) {
-    const identityRoot = git.repoRoot || toplevel
-    const rawName = basename(identityRoot) || identityRoot
-    const label = rawName.replace(TRAILING_DOT_GIT_RE, '') || rawName
-    return {
-      key: repoKeyForLocal(identityRoot),
-      label,
-    }
-  }
-  return null
+  if (!toplevel)
+    return null
+  const root = git.repoRoot || toplevel
+  const rawName = basename(root) || root
+  return repoIdentity({
+    workerId: tab.workerId ?? '',
+    repositoryKey: git.repositoryKey,
+    originUrl: git.originUrl,
+    root,
+    name: rawName.replace(TRAILING_DOT_GIT_RE, '') || rawName,
+  })
 }
 
 /**

@@ -1,10 +1,13 @@
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { LevelKey, LevelKind } from '~/components/memory/levelKeys'
+import type { AttentionItem, TabAttentionItem } from '~/components/workspace/attentionQueue'
+import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
 import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
+import { keyOfLevel, levelParts } from '~/components/memory/levelKeys'
 import { permissionSubject } from '~/components/workspace/attentionQueue'
 import { permissionOf } from '~/components/workspace/permissionAnswers'
 import { buildTree, NO_BRANCH_LABEL, workspacePlaceText } from '~/components/workspace/workspaceTabTree.model'
@@ -42,20 +45,28 @@ export interface PaletteFile extends PaletteEntry {
   linesDeleted: number
 }
 
+export interface PaletteMemoryEntry extends PaletteEntry {
+  level: LevelKind
+}
+
 /** What the palette offers. It is a snapshot, so no entry moves under the finger of the user. */
 export interface PaletteContent {
   approvals: PaletteEntry[]
   workspaces: PaletteEntry[]
   tabs: PaletteTab[]
+  /** The entries of the shared memory. They show only in a search. */
+  memory: PaletteMemoryEntry[]
   files: PaletteFile[]
   commands: PaletteEntry[]
 }
 
 export interface PaletteActions {
   /** Opens the tab of the entry with the focus on its prompt. It answers nothing. */
-  openPrompt: (item: AttentionItem) => void
+  openPrompt: (item: TabAttentionItem) => void
   openWorkspace: (workspaceId: string) => void
   openTab: (tab: Tab) => void
+  /** Opens the memory view at an entry. It changes nothing. */
+  openMemory: (target: { level: LevelKey, entryId: string }) => void
   /** `path` is relative to the checkout, as Git writes it. */
   openFile: (path: string) => void
   runCommand: (id: string) => void
@@ -65,11 +76,11 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-function promptLabel(item: AttentionItem): string {
+function promptLabel(item: TabAttentionItem): string {
   const permission = permissionOf(item.request)
   const text = permission
-    ? `Approval: ${oneLine(permissionSubject(permission)) || oneLine(permission.title ?? '') || tabDisplayLabel(item.tab)}`
-    : `${item.reasonLabel}: ${tabDisplayLabel(item.tab)}`
+    ? `Approval: ${oneLine(permissionSubject(permission)) || oneLine(permission.title ?? '') || item.title}`
+    : `${item.reasonLabel}: ${item.title}`
   return `${item.workspaceTitle} · ${text}`
 }
 
@@ -91,6 +102,8 @@ export function paletteContent(sources: {
   pinsOf: (workspaceId: string) => readonly ResolvedPin[]
   workerInfoFn: (workerId: string) => WorkerInfo | null
   repoGitStore: RepoGitStore
+  memoryEntries: readonly MemoryEntryView[]
+  levelName: (level: LevelKey) => string
 }, actions: PaletteActions): PaletteContent {
   const nextAttention = getPrimaryShortcutHintText('app.nextAttentionTab')
   const workspaces = sources.workspaces.map(workspace => ({
@@ -100,7 +113,7 @@ export function paletteContent(sources: {
   }))
   const branch = sources.repoGitStore.focusedKey()
   return {
-    approvals: sources.attentionItems.filter(item => item.request).map((item, index) => ({
+    approvals: sources.attentionItems.filter(item => item.kind === 'tab').filter(item => item.request).map((item, index) => ({
       id: `prompt:${item.key}`,
       label: promptLabel(item),
       // The key opens the first entry of the queue.
@@ -128,6 +141,18 @@ export function paletteContent(sources: {
       tab,
       run: () => actions.openTab(tab),
     }))),
+    memory: sources.memoryEntries.flatMap(({ entryId, entry }) => {
+      const level = keyOfLevel(entry?.level)
+      return entry && level
+        ? [{
+            id: `memory:${entryId}`,
+            label: entry.title,
+            detail: sources.levelName(level),
+            level: levelParts(level).kind,
+            run: () => actions.openMemory({ level, entryId }),
+          }]
+        : []
+    }),
     files: (branch && sources.repoGitStore.branches.get(branch)
       ? sources.repoGitStore.getChangedFiles('branch')
       : []).map(({ path, linesAdded, linesDeleted }) => ({

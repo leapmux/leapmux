@@ -3,7 +3,7 @@ title: "Encerrar o acesso"
 description: "O que fazer após o roubo de um dispositivo com LeapMux e como encerrar o acesso de um aplicativo, navegador, Worker ou usuário, ou todas as credenciais do Hub."
 type: docs
 weight: 3
-source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
+source_blob: cb1be3be7e0c03a817c68245a6cfd17a365d8e6b
 ---
 
 Esta página mostra o que fazer quando um dispositivo é roubado e como encerrar qualquer outro acesso à sua conta ou a um Hub.
@@ -13,7 +13,7 @@ Esta página mostra o que fazer quando um dispositivo é roubado e como encerrar
 Execute estas etapas em outro dispositivo, nesta ordem. Se o dispositivo roubado usava o LeapMux somente no modo Solo, o Hub também estava nele, e apenas a etapa 5 ajuda.
 
 1. **Remova a chave de acesso do dispositivo.** Abra **Preferences → Account**. Em **Passkeys**, clique em **Remove** ao lado da chave de acesso. Faça isso primeiro, porque uma chave de acesso continua funcionando depois de uma alteração da senha. Se for a sua única chave de acesso e você não tiver uma senha, o LeapMux pedirá uma nova senha aqui.
-2. **Cancele o registro do Worker do dispositivo,** se ele rodava um. Na seção **Workers** da barra lateral, abra o menu da máquina e escolha **Deregister…**. Sem esta etapa, alguém com os arquivos do dispositivo ainda pode obter credenciais que agem em seu nome. Se você tiver outro Worker, o aplicativo cria uma [nova chave dos títulos](/docs/self-hosting/managing-workers/#remove-a-worker) depois desta etapa; por isso, o dispositivo não consegue ler os títulos que você escrever para os seus workspaces a partir desse momento. Sem outro Worker, a chave antiga dos títulos continua em uso até você adicionar um. Depois que o aplicativo criar a nova chave, baixe a sua Recovery Key novamente, como explica a seção [Salvar a sua Recovery Key](/docs/preferences/account/#save-your-recovery-key).
+2. **Cancele o registro do Worker do dispositivo,** se ele rodava um. Na seção **Workers** da barra lateral, abra o menu da máquina e escolha **Deregister…**. Sem esta etapa, alguém com os arquivos do dispositivo ainda pode obter credenciais que agem em seu nome. Com ela, o dispositivo não recebe mais nenhuma alteração dos títulos dos seus workspaces nem da [memória compartilhada](/docs/workspace/shared-memory/). Ele mantém a cópia que tem. Se ele era a sua única máquina, [você perde os títulos e a memória](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles); por isso, o aplicativo pede mais uma confirmação.
 3. **Altere a sua senha.** Em **Password**, digite uma nova senha e clique em **Change Password**. Isso encerra todas as outras sessões, todas as credenciais de aplicativos e todos os tokens de serviço, inclusive os que o ladrão criou nesse meio-tempo.
 4. **Verifique a sua conta.** Confirme que o endereço de e-mail, as chaves de acesso e as contas vinculadas são seus, que **Sessions** mostra somente a sessão com o rótulo **This session** e que você conhece todas as máquinas em **Workers**.
 5. **Encerre o acesso que o LeapMux não controla.** O dispositivo também continha o login dos seus agentes de programação, chaves SSH e tokens do Git. Revogue cada um deles no respectivo provedor e remova a chave SSH do dispositivo das suas outras máquinas.
@@ -28,9 +28,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password` pede uma nova senha, exclui todas as chaves de acesso e encerra todas as sessões, credenciais de aplicativos, tokens de serviço e tokens de delegação do usuário. `admin worker deregister` não pode substituir a [chave dos títulos](/docs/self-hosting/managing-workers/#remove-a-worker) do usuário. Se o usuário tiver outro Worker, o aplicativo substitui a chave na próxima vez que o usuário abrir o aplicativo.
+`reset-password` pede uma nova senha, exclui todas as chaves de acesso e encerra todas as sessões, credenciais de aplicativos, tokens de serviço e tokens de delegação do usuário. Acrescente `--remove-only-copy` a `admin worker deregister` quando o dispositivo era a única máquina do usuário. Depois disso, o usuário não tem mais títulos de workspaces nem memória compartilhada no LeapMux.
 
-O disco de um Worker roubado contém conversas e saída de terminais sem criptografia. Use a criptografia de disco do sistema operacional em todos os Workers.
+O disco de um Worker roubado contém, sem criptografia, conversas, saída de terminais, os títulos de todos os seus workspaces e a memória compartilhada. Use a criptografia de disco do sistema operacional em todos os Workers.
 
 ## Encerrar um tipo específico de acesso {#end-one-kind-of-access}
 

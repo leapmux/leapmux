@@ -491,6 +491,8 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	// database close registered above.
 	t.Cleanup(svc.InputQueue.StopAndWait)
 	t.Cleanup(svc.tabSnooze.stop)
+	// Its goroutine does not run, so it is a machine that did not reach the Hub yet.
+	svc.SetUpAccountStore(AccountStoreParams{Connected: func() bool { return false }})
 	svc.ControlIPC = cfg.remoteIPC
 	svc.beforeArtifactDiscoveryWriteFn = cfg.beforeArtifactDiscoveryWrite
 	svc.BrowserEgress = cfg.browserEgress

@@ -3,7 +3,7 @@ title: "解决登录与数据问题"
 description: "解决密码被拒绝、通行密钥无法使用、通过提供方登录失败、应用失去访问权限、工作空间丢失以及 Hub 无法启动等问题。"
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 6e86b9ed27710ce65362f9c58c0809afbfbd826d
 ---
 
 如果您无法登录、应用失去访问权限，或者数据缺失，请参阅本页。有些解决方法需要由 Hub 的管理员执行。管理员可以在任意电脑上运行 `leapmux admin` 命令，具体方法请参阅[管理运行中的 Hub](/docs/self-hosting/admin-cli/)。
@@ -176,7 +176,7 @@ Hub 的日志会显示原因：
 2. 将其放入 Hub 的数据目录，或放到 `encryption_key_path` 指定的路径。在 Solo 模式下，该目录是数据目录中的 `hub/`。
 3. 启动 Hub。
 
-**如果该密钥没有任何副本，**\ 则任何人都无法读取该数据库中的加密数据，Hub 也无法使用该数据库启动。请将旧数据库移到其他位置，然后使用空数据库启动 Hub，并重新创建账户。对于每个 Worker，请先将其停止，删除其数据目录中的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。旧的工作空间和标签页不会恢复。
+**如果该密钥没有任何副本，**\ 则任何人都无法读取该数据库中的加密数据，Hub 也无法使用该数据库启动。请将旧数据库移到其他位置，然后使用空数据库启动 Hub，并重新创建账户。对于每个 Worker，请先将其停止，删除其数据目录中的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。旧的工作空间和标签页不会恢复，旧账户的共享记忆也不会恢复。如果用户有[记忆的导出文件](/docs/workspace/shared-memory/#keep-a-backup)，则可以将其导入。
 
 ## 相关页面 {#related}
 

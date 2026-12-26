@@ -23,6 +23,7 @@ func TestNativeCompactionBridgeChecksAuthenticationAndConcurrentCalls(t *testing
 	directory := t.TempDir()
 	module := filepath.Join(directory, "bridge.mjs")
 	require.NoError(t, os.WriteFile(module, bridgeSource, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, memoryFileName), []byte("The port is 4327.\n"), 0o600))
 	moduleJSON, err := json.Marshal(module)
 	require.NoError(t, err)
 	script := `
@@ -35,7 +36,8 @@ let entered;
 let fail = false;
 const started = new Promise(resolve => { entered = resolve });
 const held = new Promise(resolve => { release = resolve });
-const cmd = {on(event, handler) {handlers.set(event, handler)}, sessions: {async compact() {calls++; if(fail) throw new Error('Native compaction failure.'); entered(); await held;}}};
+let hooks;
+const cmd = {hooks(value) {hooks = value}, on(event, handler) {handlers.set(event, handler)}, sessions: {async compact() {calls++; if(fail) throw new Error('Native compaction failure.'); entered(); await held;}}};
 const savedWrite = process.stdout.write.bind(process.stdout);
 let ready;
 process.stdout.write = text => {ready = JSON.parse(text); return true};
@@ -43,6 +45,8 @@ const mod = await import(pathToFileURL(` + string(moduleJSON) + `).href);
 process.env.LEAPMUX_COMMANDCODE_BRIDGE_SECRET = 'a'.repeat(64);
 await mod.default(cmd);
 process.stdout.write = savedWrite;
+assert.equal(hooks.appendSystemPrompt(),'The port is 4327.\n');
+assert.equal(hooks.appendSystemPrompt(),'The port is 4327.\n');
 const endpoint = 'http://127.0.0.1:' + ready.port + '/compact';
 const headers = {authorization:'Bearer ' + 'a'.repeat(64)};
 const rejected = await fetch(endpoint, {method:'POST'});
@@ -82,9 +86,9 @@ console.log('Native compaction bridge checks passed.');
 }
 
 func TestRuntimeDirectoryContainsAPrivateNativeModAndCredential(t *testing.T) {
-	directory, secret, err := createRuntimeDirectory()
+	directory := t.TempDir()
+	secret, err := createRuntimeDirectory(directory, "The port is 4327.")
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(directory)) })
 	assert.Len(t, secret, 64)
 	info, err := os.Stat(filepath.Join(directory, "bridge.mjs"))
 	require.NoError(t, err)
@@ -92,6 +96,9 @@ func TestRuntimeDirectoryContainsAPrivateNativeModAndCredential(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(directory, "bridge.mjs"))
 	require.NoError(t, err)
 	assert.Equal(t, bridgeSource, data)
+	memory, err := os.ReadFile(filepath.Join(directory, memoryFileName))
+	require.NoError(t, err)
+	assert.Equal(t, "The port is 4327.", string(memory))
 }
 
 func TestNativeBridgeReportsTheEffectiveLocalOnlyMode(t *testing.T) {
@@ -116,6 +123,7 @@ func TestNativeBridgeReportsTheEffectiveLocalOnlyMode(t *testing.T) {
 			directory := t.TempDir()
 			module := filepath.Join(directory, "bridge.mjs")
 			require.NoError(t, os.WriteFile(module, bridgeSource, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(directory, memoryFileName), nil, 0o600)) // The mod has no method hooks then.
 			if testCase.configName != "" {
 				require.NoError(t, os.MkdirAll(filepath.Join(directory, ".commandcode"), 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(directory, ".commandcode", testCase.configName), []byte(testCase.config), 0o600))

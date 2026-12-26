@@ -11,7 +11,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -33,7 +32,7 @@ func TestZeroCallerCannotLoadBlankOwnedWorkspace(t *testing.T) {
 	ctx := context.Background()
 
 	owner := storetest.SeedUser(t, st, "owned-ws-owner")
-	realWS := storetest.SeedWorkspace(t, st, owner.ID, "real")
+	realWS := storetest.SeedWorkspace(t, st, owner.ID)
 
 	// The seam itself, asserted rather than assumed: if this ever stopped
 	// refusing, a blank-owner workspace would become storable again and the
@@ -43,7 +42,7 @@ func TestZeroCallerCannotLoadBlankOwnedWorkspace(t *testing.T) {
 		DisplayName: "Blank", FirstCredentialExempt: true,
 	}), store.ErrInvalidArgument)
 	require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: "ws-blank-owner-loader", OwnerUserID: userid.UserID{}, SealedMeta: sealtest.WorkspaceMeta(t, "user-1", "ws-blank-owner-loader", "blank-owner"),
+		ID: "ws-blank-owner-loader", OwnerUserID: userid.UserID{},
 	}), "with no blank-id parent, a blank-owner workspace has nothing to reference")
 
 	// Control: the real owner passes, so the denial below is about the id and

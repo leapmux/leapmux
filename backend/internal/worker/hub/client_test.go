@@ -600,12 +600,12 @@ func TestHandleMessage_ReconcileNudge_InvokesCallback(t *testing.T) {
 	assert.Equal(t, 1, nudges, "OnReconcileNudge should be invoked")
 }
 
-func TestHandleMessage_AccountKeyNudge_InvokesCallback(t *testing.T) {
+func TestHandleMessage_AccountStoreNudge_InvokesCallback(t *testing.T) {
 	c := newTestClient(t, "http://localhost:0")
-	nudge := &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_AccountKeyNudge{AccountKeyNudge: &leapmuxv1.AccountKeyNudge{}}}
+	nudge := &leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_AccountStoreNudge{AccountStoreNudge: &leapmuxv1.AccountStoreNudge{}}}
 	c.handleMessage(nudge) // Without a callback, the message is ignored.
 	var nudges int
-	c.OnAccountKeyNudge = func() { nudges++ }
+	c.OnAccountStoreNudge = func() { nudges++ }
 	c.handleMessage(nudge)
 	assert.Equal(t, 1, nudges)
 }

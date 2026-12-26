@@ -76,14 +76,37 @@ func IncludeDirectoryArgs(provider string, dirs []string) ([]string, error) {
 	return args, nil
 }
 
+// MemoryStart says how a new session of a program gets the start text of the shared memory.
+type MemoryStart int
+
+const (
+	// MemoryStartWithInput: with the first input. The program has no place for the text, or its
+	// place replaces something of the user.
+	MemoryStartWithInput MemoryStart = iota + 1
+	// MemoryStartNative: in the system prompt, with Options.MemoryStartText and with the argument of
+	// ClearContext.
+	MemoryStartNative
+)
+
+// MemorySupport says how a program gets the shared memory.
+type MemorySupport struct {
+	// StartText has no default, so a new provider must decide.
+	StartText MemoryStart
+	// KeepsBlocks: the program keeps the block of each input also after a compaction.
+	KeepsBlocks bool
+}
+
 // Registration is everything the worker knows about one provider before any of
 // its agents runs: how to find and start its program, its wire-format plugin, its
 // static catalog, and its option policy. Each provider states one Registration,
 // and NewRegistry collects them; nothing mutates a Registration after that.
 type Registration struct {
 	SharedGateway GatewayOperator
-	Fork          ForkSupport
-	Directories   DirectorySupport
+	Memory        MemorySupport
+	// OwnMemory is the memory that the program has without LeapMux.
+	OwnMemory   OwnMemory
+	Fork        ForkSupport
+	Directories DirectorySupport
 	// ShutdownGrace permits the native relay to drain before forced process cleanup.
 	// Zero selects the common process grace.
 	ShutdownGrace time.Duration

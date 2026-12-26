@@ -88,7 +88,7 @@ func TestCodexPendingRevertKeepsItsIdentityAndQueueHold(t *testing.T) {
 			require.Equal(t, []string{"turn/interrupt", "thread/revert"}, requestMethods(requests()))
 			switch outcome {
 			case "context clear":
-				_, err := a.ClearContext()
+				_, err := a.ClearContext("")
 				require.NoError(t, err)
 				require.ErrorIs(t, <-done, errCodexTurnRetryCancelled)
 				reply(agenttest.RPCReply{Result: json.RawMessage(retryRevertReply)})
@@ -113,7 +113,7 @@ func TestCodexPendingRevertKeepsItsIdentityAndQueueHold(t *testing.T) {
 				}
 				require.Error(t, <-done)
 				require.ErrorIs(t, agenttest.SendInput(a, "Unsafe after a partial mutation.", nil), agent.ErrAgentBusy)
-				_, err := a.ClearContext()
+				_, err := a.ClearContext("")
 				require.NoError(t, err)
 				assert.False(t, a.retryingForTest())
 			case "success":
@@ -154,7 +154,7 @@ func TestCodexRetryRequiresAConfirmedDurablePaginatedStart(t *testing.T) {
 			if test.method == "thread/resume" {
 				resumeID = "main-thread"
 			}
-			thread, err := a.startOrResumeThread(codexThreadParams("gpt-5.4", "/work", a.permissionSettingsLocked(), ""), resumeID, a.APITimeout())
+			thread, err := a.startOrResumeThread(codexThreadParams("gpt-5.4", "/work", a.permissionSettingsLocked(), "", ""), resumeID, a.APITimeout())
 			require.NoError(t, err)
 			a.applyThreadResult(thread)
 			a.threadID = thread.ID

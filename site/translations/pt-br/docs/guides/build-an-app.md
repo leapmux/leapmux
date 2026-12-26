@@ -3,7 +3,7 @@ title: "Criar um aplicativo integrado ao LeapMux"
 description: "Registre um aplicativo, obtenha um token com a permissão de uma pessoa e faça uma chamada a um Hub com curl. Veja o que funciona e o que não funciona por HTTPS."
 type: docs
 weight: 8
-source_blob: 1b97933e0b92906e1920397c4b53f0b15dd3e5ff
+source_blob: 10077be8873af9d5f744b683c0f39dd88e4b018c
 ---
 
 Este guia leva você do zero a uma chamada que funciona: um aplicativo que lista os workspaces de uma pessoa. Ele usa apenas o `curl` e o `openssl`, portanto você vê cada solicitação.
@@ -85,10 +85,10 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 Você vê os seus workspaces que não estão arquivados:
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
 
-O Hub retorna o título de um workspace apenas [criptografado](/docs/security/trust-model/#how-leapmux-protects-workspace-titles), como `sealedMeta`. O comando `leapmux workspace list` mostra o título quando um dos seus Workers está online.
+A resposta não contém títulos, porque [somente os Workers os guardam](/docs/security/trust-model/#how-leapmux-protects-workspace-titles). Um Worker os retorna pelo canal criptografado, com o método `ListWorkspaceInfo`. O comando `leapmux workspace list` faz isso por você quando um dos seus Workers está online.
 
 Toda chamada tem este formato ([protocolo Connect](https://connectrpc.com/docs/protocol/)):
 
@@ -105,10 +105,11 @@ O Hub responde apenas às chamadas que ele mesmo pode processar. Agentes, termin
 
 | Permissão | Por HTTPS | Pelo canal criptografado |
 | --- | --- | --- |
-| `account:read`, `account:write` | O perfil e as preferências da conta | A chave que criptografa os títulos dos workspaces, apenas com `account:write` |
+| `account:read`, `account:write` | O perfil e as preferências da conta | Nada |
 | `workspace:read`, `workspace:write` | Os workspaces, o layout e quais abas existem | Os títulos dos workspaces, as notificações e o texto de status de uma aba |
 | `worker:read` | A lista de Workers e quais deles estão online | O nome e o sistema de um Worker e o próprio canal |
 | `worker:admin` | As chaves de registro e a remoção de um Worker | Um novo nome, uma reinicialização e as máquinas por SSH |
+| `memory:read`, `memory:write` | Nada | A [memória compartilhada](/docs/workspace/shared-memory/) e as funções |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Fechar uma aba desse tipo, em conjunto com `workspace:write` e `worker:read` | Todo o restante |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nada | Tudo |
 | `admin:*` | Tudo, exceto [seis ações](/docs/security/authentication/#elevation-on-the-command-line), como criar uma conta. O usuário deve ser um administrador, e a maioria das chamadas precisa de [step-up](/docs/reference/oauth-api/#step-up) (confirmação adicional de identidade). | |

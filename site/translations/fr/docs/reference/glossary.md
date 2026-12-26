@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -126,7 +126,7 @@ Une tuile divisée en lignes et en colonnes, jusqu’à 20 × 20. Consultez la p
 
 ### Hub {#hub}
 
-Le serveur qui relie vos navigateurs à vos Workers. Il contient les comptes, les espaces de travail et la disposition. Il ne voit vos discussions, vos fichiers et les titres de vos espaces de travail que sous forme chiffrée. Consultez la page [Fonctionnement de LeapMux](/docs/getting-started/how-it-works/).
+Le serveur qui relie vos navigateurs à vos Workers. Il contient les comptes, les espaces de travail et la disposition. Il ne voit vos discussions, vos fichiers, les titres de vos espaces de travail et la mémoire partagée que sous forme chiffrée. Consultez la page [Fonctionnement de LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ Un shell que vous ouvrez et fermez par-dessus n’importe quel onglet avec ``⌃
 
 ## R {#r}
 
-### Recovery Key (clé de récupération) {#recovery-key}
-
-Une copie de la clé qui donne accès aux titres de vos espaces de travail. Un nouvel appareil a besoin de cette copie lorsqu’aucun de vos Workers n’est disponible. Elle ne permet pas de récupérer votre compte. Consultez la page [Compte et applications connectées](/docs/preferences/account/#save-your-recovery-key).
-
 ### Registration key (clé d’enregistrement) {#registration-key}
 
 Une clé qui permet à une seule machine de rejoindre un Hub sans approbation dans le navigateur. Elle est destinée aux scripts. Elle ne fonctionne qu’une fois et reste valable {{< duration registration-key-ttl >}}. Consultez la section [Enregistrer un Worker à l’aide d’un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role (rôle) {#role}
+
+Un type de mission que vous définissez pour des agents, comme « Reviewer ». Un rôle a ses propres instructions et ses propres entrées, et il peut sélectionner le programme, le modèle, le niveau d’effort et les autorisations d’un nouvel agent. Consultez la section [Attribuer un rôle à un agent](/docs/workspace/shared-memory/#give-an-agent-a-role).
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ Un programme que le système d’exploitation démarre de lui-même, à l’ouve
 La conversation enregistrée d’un agent. Elle reste sur la machine de l’agent, et vous pouvez la poursuivre après un redémarrage. Consultez la page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/).
 
 Pour votre compte, une session correspond à l’authentification d’un navigateur, ou de LeapMux Desktop sur un ordinateur. Consultez la section [Déconnecter un autre appareil](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory (mémoire partagée) {#shared-memory}
+
+Les faits et les instructions que tous vos agents lisent, quel que soit leur fournisseur. Chaque fait est une entrée. Chacune de vos machines contient la totalité de la mémoire. Consultez la page [Mémoire partagée et rôles](/docs/workspace/shared-memory/).
 
 ### Snapshot (instantané) {#snapshot}
 
@@ -290,7 +294,7 @@ Le dossier dans lequel un agent ou un terminal travaille. Chaque onglet a le sie
 
 ### Workspace (espace de travail) {#workspace}
 
-Un ensemble d’onglets consacré à un même travail, avec son propre titre et sa propre disposition. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Seuls vos appareils et vos Workers possèdent la clé de son titre. Vos espaces de travail ont le même aspect sur chaque appareil où vous vous connectez à votre compte. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
+Un ensemble d’onglets consacré à un même travail, avec son propre titre et sa propre disposition. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Vos Workers conservent son titre, et le Hub ne peut pas le lire. Vos espaces de travail ont le même aspect sur chaque appareil où vous vous connectez à votre compte. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

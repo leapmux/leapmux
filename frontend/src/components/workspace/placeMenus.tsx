@@ -21,7 +21,6 @@ import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { primaryAction } from '../tree/sidebarActions.css'
 import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { BranchContextMenu } from './BranchContextMenu'
-import { repoOriginUrlFromKey } from './branchKeys'
 import { FolderContextMenu } from './FolderContextMenu'
 import { bindNewTabActions } from './workspaceStartActions'
 import { buildBranchRef } from './workspaceTabTree.model'
@@ -261,7 +260,7 @@ export const CheckoutBranchMenu: Component<{
       repository={() => ({
         workerId: props.checkout.workerId,
         gitToplevel: props.checkout.gitToplevel,
-        originUrl: repoOriginUrlFromKey(props.checkout.repoKey),
+        originUrl: props.checkout.originUrl,
         isLocal: actions.isLocalWorker(props.checkout.workerId),
       })}
       {...(disabledReason() !== undefined

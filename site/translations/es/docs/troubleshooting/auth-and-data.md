@@ -3,7 +3,7 @@ title: "Resolver problemas de inicio de sesión y datos"
 description: "Qué hacer si se rechaza la contraseña, falla una llave de acceso o un proveedor, una aplicación pierde acceso, faltan espacios de trabajo o el Hub no se inicia."
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 6e86b9ed27710ce65362f9c58c0809afbfbd826d
 ---
 
 Esta página le ayuda cuando no puede iniciar sesión, cuando una aplicación pierde su acceso o cuando faltan datos. Algunas soluciones requieren la intervención del administrador del Hub. El administrador ejecuta los comandos `leapmux admin` en cualquier equipo, como muestra la página [Administrar un Hub en ejecución](/docs/self-hosting/admin-cli/).
@@ -176,7 +176,7 @@ Para los dos primeros mensajes, restaure el archivo de claves correcto. El Hub n
 2. Colóquelo en el directorio de datos del Hub o en la ruta indicada en `encryption_key_path`. En modo Solo, se trata del directorio `hub/` dentro del directorio de datos.
 3. Inicie el Hub.
 
-**Si no existe ninguna copia de la clave,** nadie puede leer los datos cifrados de esta base de datos, y el Hub no se inicia con ella. Mueva la base de datos antigua a otro lugar e inicie el Hub con una vacía. Vuelva a crear las cuentas. Detenga cada Worker, elimine `credentials.json` de su directorio de datos y [regístrelo de nuevo](/docs/machines/outbound-worker/). Los espacios de trabajo y las pestañas anteriores no se recuperan.
+**Si no existe ninguna copia de la clave,** nadie puede leer los datos cifrados de esta base de datos, y el Hub no se inicia con ella. Mueva la base de datos antigua a otro lugar e inicie el Hub con una vacía. Vuelva a crear las cuentas. Detenga cada Worker, elimine `credentials.json` de su directorio de datos y [regístrelo de nuevo](/docs/machines/outbound-worker/). Los espacios de trabajo y las pestañas anteriores no se recuperan, y tampoco la memoria compartida de las cuentas anteriores. Un usuario que tenga [un archivo exportado de la memoria](/docs/workspace/shared-memory/#keep-a-backup) puede importarlo.
 
 ## Páginas relacionadas {#related}
 

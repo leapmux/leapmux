@@ -472,30 +472,6 @@ func (s *WorkerManagementService) GetWorker(
 	}, nil
 }
 
-// GetWorkerPublicKeys returns the keys that the Hub pinned at the registration of an
-// active Worker. The registry row holds them, so an offline Worker has an answer also.
-// ChannelService.GetWorkerHandshakeParams reads the keys of a connected Worker instead.
-func (s *WorkerManagementService) GetWorkerPublicKeys(
-	ctx context.Context,
-	req *leapmuxv1.GetWorkerPublicKeysRequest,
-) (*leapmuxv1.GetWorkerPublicKeysResponse, error) {
-	user, err := auth.MustGetUser(ctx)
-	if err != nil {
-		return nil, err
-	}
-	worker, err := s.store.Workers().GetOwned(ctx, store.GetOwnedWorkerParams{
-		UserID:   user.ID,
-		WorkerID: req.GetWorkerId(),
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, connect.Errorf(connect.CodeNotFound, "worker not found")
-		}
-		return nil, wrappedConnectError(connect.CodeInternal, err)
-	}
-	return &leapmuxv1.GetWorkerPublicKeysResponse{PublicKeys: worker.PublicKeys.Proto()}, nil
-}
-
 func (s *WorkerManagementService) DeregisterWorker(
 	ctx context.Context,
 	req *leapmuxv1.DeregisterWorkerRequest,
@@ -526,6 +502,9 @@ func (s *WorkerManagementService) DeregisterWorker(
 		if err != nil {
 			return err
 		}
+		if err := refuseLastAccountCopy(ctx, tx, user.ID, worker.ID, time.Now(), req.GetAcceptLastCopy()); err != nil {
+			return err
+		}
 		rows, err := tx.Workers().Deregister(ctx, store.DeregisterWorkerParams{
 			ID:           req.GetWorkerId(),
 			RegisteredBy: user.ID,
@@ -542,6 +521,9 @@ func (s *WorkerManagementService) DeregisterWorker(
 	}); err != nil {
 		if notFound {
 			return nil, connect.Errorf(connect.CodeNotFound, "worker not found")
+		}
+		if errors.Is(err, store.ErrLastAccountCopy) {
+			return nil, err
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}

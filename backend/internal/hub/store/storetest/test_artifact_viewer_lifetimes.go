@@ -35,8 +35,8 @@ func (s *Suite) testArtifactViewerLifetimes(t *testing.T) {
 					defer cancel()
 					owner := userid.MustNew(SeedUser(t, st, "viewer-owner").ID)
 					worker := SeedWorker(t, st, owner.String())
-					source := SeedWorkspace(t, st, owner.String(), "Source")
-					target := SeedWorkspace(t, st, owner.String(), "Target")
+					source := SeedWorkspace(t, st, owner.String())
+					target := SeedWorkspace(t, st, owner.String())
 					viewer := store.ArtifactViewerLifetime{TabID: "viewer", WorkerID: worker.ID, WorkspaceID: source}
 					deleted := source
 					if scenario.deletingTarget {
@@ -177,7 +177,7 @@ func (s *Suite) testArtifactViewerLifetimesRefuseZeroOwner(t *testing.T) {
 	owner := userid.MustNew(SeedUser(t, st, "zero-viewer-owner").ID)
 	stranger := userid.MustNew(SeedUser(t, st, "zero-viewer-stranger").ID)
 	worker := SeedWorker(t, st, owner.String())
-	workspace := SeedWorkspace(t, st, owner.String(), "Viewers")
+	workspace := SeedWorkspace(t, st, owner.String())
 	viewer := store.ArtifactViewerLifetime{TabID: "zero-owner-viewer", WorkerID: worker.ID, WorkspaceID: workspace}
 	zero := userid.UserID{}
 

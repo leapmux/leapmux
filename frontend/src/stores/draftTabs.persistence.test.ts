@@ -1,3 +1,4 @@
+import type { AgentDraftForm } from './draftTabs.store'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -599,6 +600,19 @@ describe('draftTabs.persistence', () => {
     expect(other!.targetSectionId).toBeUndefined()
   })
 
+  it('keeps the task of the shared memory, also before it has a text', () => {
+    const store = createDraftTabStore()
+    const memoryTask = { repository: 'github.com/acme/app', workerId: 'w1', workingDir: '/app', taskId: 'task-1', text: 'Write facts.' }
+    store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' }).id, 'agent', { memoryTask })
+    const empty = { repository: 'github.com/acme/app', workerId: '', workingDir: '', taskId: '', text: '' }
+    store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-2', mode: 'agent' }).id, 'agent', { memoryTask: empty })
+    const saved = serializeDraftTabs(store)
+    expect(deserializeDraftTabs(saved).items.map(item => item.forms.agent.memoryTask)).toEqual([memoryTask, empty])
+    const damaged = structuredClone(saved)
+    Object.assign(damaged.items[0]!.forms.agent.memoryTask!, { taskId: 5 })
+    expect(deserializeDraftTabs(damaged).items[0]!.forms.agent.memoryTask).toEqual({ ...memoryTask, taskId: '' })
+  })
+
   it('saves no draft whose launch does not wait for a workspace', () => {
     const store = createDraftTabStore()
     const d = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
@@ -617,5 +631,62 @@ describe('draftTabs.persistence', () => {
     expect(restored.scratch).toBe(false)
     expect(restored.pendingWorkspaceId).toBeUndefined()
     expect(restored.targetSectionId).toBeUndefined()
+  })
+})
+
+describe('the stored form of an agent', () => {
+  /** Every field of the form, so a new one fails the type check here until somebody decides about it. */
+  const form: Required<{ [K in keyof AgentDraftForm]: AgentDraftForm[K] }> = {
+    workerId: 'w1',
+    workingDir: '/repo',
+    checkoutPinId: 'pin',
+    parent: { placement: 'child', status: 'selected', tabId: 'p1' },
+    title: 'Title',
+    generatedTitle: false,
+    directoryChoice: 'selected',
+    optionsOpen: true,
+    git: { mode: GitMode.Current },
+    initialGitMode: GitMode.Current,
+    error: 'Failed',
+    stateByWorker: {},
+    additionalDirs: ['/extra'],
+    prompt: 'Prompt',
+    provider: AgentProvider.CODEX,
+    lastProvider: AgentProvider.CODEX,
+    options: { model: 'gpt-6' },
+    startupOptions: { trust: 'yes' },
+    attachments: [{ id: 'a', filename: 'a.png', mimeType: 'image/png', size: 1 }],
+    resume: 'session',
+    history: true,
+    memoryTask: { repository: 'r', workerId: 'w1', workingDir: '/repo', taskId: 't', text: 'x' },
+    roleId: 'on-call',
+    withoutWorkspaceMemory: true,
+  }
+  /** The fields that a reload loses, each with its reason. */
+  const NOT_STORED: Partial<Record<keyof AgentDraftForm, string>> = {
+    optionsOpen: 'The panel opens again for a child tab, and it stays closed otherwise.',
+    error: 'The attempt that failed is over.',
+    attachments: 'Their content stands only in the memory of the browser.',
+  }
+
+  it('has each field of the form, and gives it back after a reload', () => {
+    const store = createDraftTabStore()
+    const { id } = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'agent' })
+    store.editForm(id, 'agent', form)
+    const saved = serializeDraftTabs(store)
+    const kept = Object.fromEntries(Object.entries(form).filter(([field]) => !(field in NOT_STORED)))
+    expect(Object.keys(saved.items[0]!.forms.agent).sort()).toEqual(Object.keys(kept).sort())
+    expect(deserializeDraftTabs(JSON.parse(JSON.stringify(saved))).items[0]!.forms.agent).toMatchObject(kept)
+  })
+
+  it('tells No Role from no choice, and ignores a damaged one', () => {
+    const store = createDraftTabStore()
+    for (const [tileId, roleId] of [['tile-1', ''], ['tile-2', undefined]] as const)
+      store.editForm(store.openDraft({ workspaceId: 'ws-1', tileId, mode: 'agent' }).id, 'agent', { prompt: 'x', roleId })
+    const saved = serializeDraftTabs(store)
+    expect(deserializeDraftTabs(saved).items.map(item => item.forms.agent.roleId)).toEqual(['', undefined])
+    Object.assign(saved.items[0]!.forms.agent, { roleId: 5, withoutWorkspaceMemory: 'yes' })
+    expect(deserializeDraftTabs(saved).items[0]!.forms.agent.roleId).toBeUndefined()
+    expect(deserializeDraftTabs(saved).items[0]!.forms.agent.withoutWorkspaceMemory).toBeUndefined()
   })
 })

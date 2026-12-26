@@ -64,36 +64,15 @@ func ompCanonicalIdentityKey(provider, accountID, email, orgID string, credID in
 // default), honoring OMP_PROFILE, PI_PROFILE, PI_CONFIG_DIR, PI_CODING_AGENT_DIR,
 // and XDG_DATA_HOME.
 func ompAgentDBPath(q agent.StoredSessionQuery) string {
-	profile, ok := activeProfile(q)
-	if !ok {
-		return ""
-	}
-	var defaultAgentDir string
-	if home := q.Home(); home != "" {
-		configDir := q.Env(envConfigDir)
-		if configDir == "" {
-			configDir = defaultConfigDirName
-		}
-		configRoot := filepath.Join(home, configDir)
-		if profile != "" {
-			configRoot = filepath.Join(configRoot, "profiles", profile)
-		}
-		defaultAgentDir = filepath.Join(configRoot, "agent")
-	}
-	agentDir := defaultAgentDir
-	if profile == "" {
-		if override := q.Env(envAgentDir); override != "" {
-			agentDir = resolveAgainst(q.WorkingDir, override)
-		}
-	}
+	agentDir, profile, isDefault := agentDirectory(q, q.WorkingDir)
 	if agentDir != "" {
 		candidate := filepath.Join(agentDir, "agent.db")
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
 	}
-	if agentDir == defaultAgentDir {
-		if dataRoot := xdgDataRoot(q, profile); dataRoot != "" {
+	if isDefault {
+		if dataRoot := xdgRoot(q, profile, envXDGDataHome); dataRoot != "" {
 			candidate := filepath.Join(dataRoot, "agent.db")
 			if _, err := os.Stat(candidate); err == nil {
 				return candidate

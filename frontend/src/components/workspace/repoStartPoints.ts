@@ -151,9 +151,8 @@ export function listRepoStartPoints(
  * main checkout says nothing about the other machine's worktrees.
  */
 function dropRedundantWorktrees(entries: Checkout[]): Checkout[] {
-  // NOT the store's `repoKey`: `c.repoKey` is a repository IDENTITY -- an
-  // origin URL, or a local marker -- and not a toplevel, so that key space
-  // would be a lie here.
+  // NOT the store's `repoKey`: `c.repoKey` identifies a REPOSITORY and not a
+  // toplevel, so that key space would be a lie here.
   const hasMainCheckout = new Set<string>()
   for (const c of entries) {
     if (!c.isWorktree)

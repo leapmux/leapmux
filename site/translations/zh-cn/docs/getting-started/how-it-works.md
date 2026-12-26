@@ -3,7 +3,7 @@ title: "LeapMux 的工作原理"
 description: "了解 LeapMux 的三个组成部分、文档中使用的几个术语（Hub、Worker、Frontend、工作空间、tile、标签页和 checkout），以及数据的存储位置。"
 type: docs
 weight: 4
-source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
+source_blob: b312247284aacc4755245e3857f878c6bb6e7236
 ---
 
 本页介绍 LeapMux 的各个组成部分，以及文档其余部分使用的术语。您无需先了解这些内容即可开始使用：在单台电脑上，LeapMux 会自动运行所有组成部分。
@@ -60,15 +60,15 @@ Solo 模式也支持添加更多电脑。如需判断哪种方式适合您，请
 
 ## 数据的存储位置 {#where-your-data-lives}
 
-- **Worker 上：**\ 仓库、与智能体的对话、终端输出和 artifact
-- **Hub 上：**\ 账户、布局和偏好设置。Hub 也会存储工作空间的标题，但仅以 Hub 无法读取的形式存储。密钥由您的设备和您的 Worker 保管。
-- **浏览器或桌面应用中：**\ 您查看过的消息的副本，用于加快打开速度
+- **Worker 上：**\ 仓库、与智能体的对话、终端输出和 artifact。每个 Worker 还保存您所有工作空间的标题，以及智能体的[共享记忆](/docs/workspace/shared-memory/)。
+- **Hub 上：**\ 账户、布局和偏好设置
+- **浏览器或桌面应用中：**\ 您查看过的消息的副本，以及工作空间最近的标题，用于加快打开速度
 
 在单台电脑上使用 LeapMux 时，上述所有数据都保留在这台电脑上。[加密与数据](/docs/security/encryption-and-data/)列出了所有文件，以及 LeapMux 保护这些文件的方式。
 
 ## 加密保护的内容 {#what-encryption-protects}
 
-Frontend 与 Worker 会加密相互发送的所有内容。Hub 转发的是加密后的消息，因此，如果它只是观察这些消息，就无法读取您的聊天、终端或文件，也无法读取工作空间的标题。但它仍能看到名称和时间，例如您的用户名和每条消息的时间。Hub 还负责验证您的身份，因此，如果攻击者控制了 Hub，加密就无法保护您。具体限制请参阅[信任模型](/docs/security/trust-model/)。
+Frontend 与 Worker 会加密相互发送的所有内容。Hub 转发的是加密后的消息，因此，如果它只是观察这些消息，就无法读取您的聊天、终端或文件，也无法读取它在各个 Worker 之间传递的工作空间标题和共享记忆。但它仍能看到名称和时间，例如您的用户名和每条消息的时间。Hub 还负责验证您的身份，因此，如果攻击者控制了 Hub，加密就无法保护您。具体限制请参阅[信任模型](/docs/security/trust-model/)。
 
 ## 重启后保留的内容 {#what-survives-a-restart}
 

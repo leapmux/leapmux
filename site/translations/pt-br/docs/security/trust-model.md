@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
+source_blob: 5adcf91b5afd01ebc735d2befd03bb9320b09233
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -31,14 +31,15 @@ A linha pontilhada é o canal criptografado. Ele passa pelo Hub, mas o Hub não 
 
 ## O que o Hub pode e não pode ver {#what-the-hub-can-and-cannot-see}
 
-Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória dele, os logs dele ou o banco de dados dele junto com o arquivo de chaves.
+Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória RAM dele, os logs dele ou o banco de dados dele junto com o arquivo de chaves.
 
 | O Hub **pode** ver | O Hub **não pode** ver |
 | --- | --- |
 | Seu nome de usuário, seu nome de exibição e seu endereço de e-mail, além do hash da sua senha | Seus chats com agentes: prompts, respostas, chamadas de ferramentas e os resultados delas |
 | Seus logins: o horário, o endereço IP e o navegador ou o aplicativo | O que você digita em um terminal e a saída dele |
 | Suas chaves de acesso (parte pública), os provedores de login vinculados, os aplicativos conectados e as permissões deles | O conteúdo de arquivos e diffs |
-| Qual de três tamanhos possíveis o título criptografado de cada workspace tem | Os títulos dos workspaces e das abas e os nomes, caminhos e branches dos seus repositórios |
+| O ID, o número da versão, o horário e uma classe de tamanho de cada alteração do título de um workspace ou da memória compartilhada, e qual máquina a fez | Os títulos dos workspaces e das abas e os nomes, caminhos e branches dos seus repositórios |
+| Se essa alteração pertence a um título ou à memória compartilhada | As entradas, as instruções e as funções da [memória compartilhada](/docs/workspace/shared-memory/) |
 | Seu layout: o tipo, o lugar e o Worker de cada aba, e o tamanho dos tiles e das janelas | As páginas nas suas abas de navegador |
 | Qual visualização uma aba de arquivo ou de artefato mostra, como um diff | Seus artefatos e os títulos deles |
 | Seus Workers: ID, chaves públicas, endereço IP, estado online e horário da última conexão | O nome, o nome de host e o sistema operacional de um Worker |
@@ -48,14 +49,14 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória d
 
 ### Como o LeapMux protege os títulos dos workspaces {#how-leapmux-protects-workspace-titles}
 
-O Hub armazena os títulos dos seus workspaces, porque cada um dos seus dispositivos precisa deles. Os seus dispositivos criptografam cada título antes de enviá-lo. A chave dos títulos fica nos seus dispositivos e nos seus Workers, e o Hub recebe somente o título criptografado. Um título criptografado sempre tem 256, 512 ou 1.024 bytes; por isso, o Hub descobre somente de qual desses três tamanhos um título precisa.
+Cada uma das suas máquinas guarda os títulos de todos os seus workspaces e a [memória compartilhada](/docs/workspace/shared-memory/) completa. O Hub não guarda nenhum desses dados. Ele apenas repassa as alterações: a máquina que faz uma alteração a criptografa para as suas outras máquinas, e somente elas podem abri-la. O Hub exclui a alteração criptografada quando todas as máquinas a têm ou após {{< duration account-store-retention >}}. O Hub mantém uma alteração por mais tempo quando nenhuma das máquinas registradas no momento a tem, porque uma máquina que volta a se conectar ainda pode precisar dela.
 
-Essa chave protege os títulos contra um Hub que lê a própria memória, o próprio banco de dados e o próprio tráfego. A proteção tem dois limites:
+Essa criptografia protege os títulos e a memória compartilhada contra um Hub que apenas lê a própria memória RAM, o próprio banco de dados e o próprio tráfego. Ela tem estes limites:
 
-- **Um Hub que age contra você pode obter os títulos.** Ele pode fornecer ao seu aplicativo uma chave falsa como se fosse a de um Worker que o aplicativo nunca viu antes. Nesse caso, o aplicativo envia a chave dos títulos ao Hub, e não ao Worker. O Hub também pode fornecer a um Worker uma chave dos títulos que o próprio Hub criou. Um novo dispositivo que recebe do Worker essa chave dos títulos passa a criptografar os títulos em um formato que o Hub consegue ler.
-- **Um Worker que você removeu mantém a chave antiga dos títulos.** Se você tiver outro Worker, um dos seus dispositivos cria uma [nova chave dos títulos](/docs/self-hosting/managing-workers/#remove-a-worker) depois da remoção; por isso, o Worker removido não consegue ler os títulos que você escrever a partir desse momento. Sem outro Worker, a chave antiga dos títulos continua em uso até você adicionar um. O Worker removido ainda consegue ler os títulos mais antigos que salvou.
-
-A seção [Salvar a sua Recovery Key](/docs/preferences/account/#save-your-recovery-key) mostra como guardar uma cópia da chave dos títulos.
+- **Um Hub que age contra você pode se passar por você,** portanto pode ler, alterar e excluir tudo isso. Algumas formas de ataque não deixam rastros: um horário falso, uma lista falsa de workspaces excluídos, um texto antigo que volta e uma cópia incompleta.
+- **Ele pode fornecer às suas máquinas uma chave falsa** de uma máquina que elas nunca viram antes e, em seguida, ler o que elas enviam a essa máquina. Ele também pode registrar em seu nome uma máquina própria, que passa a receber tudo. O aplicativo não consegue avisar você de que uma chave é falsa. Para verificar uma nova máquina, compare a linha `Key SHA-256` que `leapmux daemon worker status` mostra nela com a saída de `leapmux daemon worker cross-worker-pins list` em outra máquina.
+- **Uma máquina que você removeu** mantém a cópia que tem. Ela não recebe nenhuma alteração posterior.
+- **Todas as máquinas contêm tudo.** O LeapMux armazena um chat somente na máquina do agente dele, mas armazena os títulos e a memória em todas as suas máquinas. A opção que [recusa os seus outros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) não muda isso.
 
 ## Do que a criptografia não protege você {#what-the-encryption-does-not-protect-you-from}
 
@@ -65,7 +66,7 @@ O Worker não tem como verificar quem abre um canal. O Hub cuida do seu login e 
 - **Um administrador do Hub.** Um administrador pode redefinir a sua senha e fazer login como você, ou emitir um token para a sua conta.
 - **Seu provedor de login.** Quem controla a sua conta no GitHub, no Google ou em outro provedor vinculado pode fazer login como você.
 - **Uma sessão ou credencial roubada.** Alguém que copia o cookie de sessão do seu navegador ou o arquivo de credenciais do comando `leapmux` pode agir como você até que você [encerre esse acesso](/docs/security/end-access/).
-- **Alguém com acesso à máquina do Worker.** O Worker guarda as suas conversas e a saída dos terminais em um [arquivo sem criptografia](/docs/security/encryption-and-data/#on-a-worker).
+- **Alguém com acesso à máquina do Worker.** O Worker guarda as suas conversas e a saída dos terminais em um [arquivo sem criptografia](/docs/security/encryption-and-data/#on-a-worker). Esse arquivo também contém os títulos de todos os seus workspaces e a memória compartilhada.
 
 O LeapMux Desktop e o comando `leapmux` eliminam um desses riscos. Eles rodam o código que você instalou, portanto um Hub não pode enviar código alterado a eles. Os outros riscos permanecem.
 
@@ -84,7 +85,8 @@ A chave tem limites:
 Um agente é um programa na máquina do Worker. Ele roda com a conta do sistema operacional do Worker:
 
 - Ele pode ler e alterar todos os arquivos dessa conta, inclusive fora das pastas que você selecionou. A página [Permissões](/docs/agents/permissions/) explica como controlar em quais casos ele pergunta a você antes de agir.
-- Ele pode ler as credenciais dessa conta: chaves SSH, tokens do Git, o arquivo de chaves do Worker, a chave dos títulos dos seus workspaces e o login salvo do comando `leapmux`.
+- Ele pode ler as credenciais dessa conta: chaves SSH, tokens do Git, o arquivo de chaves do Worker e o login salvo do comando `leapmux`.
+- Ele pode ler o banco de dados do Worker. Esse banco de dados também contém os títulos de todos os seus workspaces e toda a memória compartilhada, inclusive as entradas que os seus agentes em outras máquinas salvaram.
 - Ele pode se tornar `root` quando essa conta pode usar `sudo` sem senha ou quando essa conta está no grupo `docker`.
 - No [modo Solo](#solo-mode), ele também pode se conectar ao socket local do LeapMux sem fazer login e, nesse caso, é um administrador.
 
@@ -102,16 +104,16 @@ O primeiro comando faz o `sudo` esquecer uma senha que você digitou antes. Se o
 Em uma aba de agente ou de terminal, o comando `leapmux` não precisa de login. O Worker tem uma única credencial para todas as abas dele, um token de delegação, e a usa para esses comandos. Esse token age em nome do proprietário do Worker:
 
 - **Ele acessa** todos os workspaces do proprietário e os agentes, terminais, arquivos e abas de navegador em **todos** os Workers do proprietário.
-- **Ele não pode** administrar o Hub, alterar a senha ou o perfil da conta, registrar um Worker ou cancelar o registro de um Worker, configurar ferramentas de desenvolvedor, nem criar, renomear, arquivar ou excluir um workspace. O token também não pode ler a chave dos títulos dos seus workspaces.
+- **Ele não pode** administrar o Hub, alterar a senha ou o perfil da conta, registrar um Worker ou cancelar o registro de um Worker, configurar ferramentas de desenvolvedor, nem criar, renomear, arquivar ou excluir um workspace.
 - **Ele não permite que um agente decida sobre as próprias permissões.** Um agente não pode responder às próprias solicitações, alterar as próprias permissões nem enviar a si mesmo um comando de barra (slash command) que o provedor dele executa. Um terminal ou um agente que ele abriu também não pode fazer isso por ele, em nenhum Worker. No entanto, um agente pode decidir por qualquer outro agente, exceto por aqueles que o abriram, diretamente ou por meio de outro agente: ele pode responder às solicitações e alterar as permissões de um agente que ele abriu e também de um agente que você mesmo abriu.
-- **Ele permite que um agente abra outro agente com permissões mais amplas do que as próprias,** como **Bypass permissions**. A solicitação de aprovação do comando `leapmux` é a sua única chance de recusar isso; portanto, não escolha uma permissão que deixe todos os comandos `leapmux` rodarem sem uma solicitação.
+- **Ele permite que um agente abra outro agente com permissões mais amplas do que as próprias,** como **Bypass permissions**. A solicitação de aprovação do comando `leapmux` é a sua única chance de recusar isso; portanto, não escolha uma permissão que deixe todos os comandos `leapmux` rodarem sem uma solicitação. Você não precisa de uma permissão desse tipo para a memória compartilhada: enquanto ela está ativada, o próprio LeapMux permite um comando `leapmux memory` simples, como `leapmux memory list`. Uma solicitação ainda aparece para um comando com um pipe, uma variável, a opção `--file` ou um segundo comando.
 - **Ele é encerrado** quando o último agente ou terminal no Worker é fechado, ou {{< duration access-token >}} depois que o Worker o renovou pela última vez. Depois que você cancela o registro desse Worker, o token não acessa nenhum outro Worker, e ninguém pode renová-lo.
 
 Esses limites evitam acidentes. Eles não detêm um programa hostil, porque um programa assim pode usar um login que você salvou na máquina ou digitar em um terminal que você abriu. Portanto, não rode `leapmux auth login` com permissões `admin:` em uma conta do sistema operacional que também roda agentes.
 
 Para manter os agentes dos seus outros Workers longe de uma máquina, [desative o acesso deles](/docs/self-hosting/managing-workers/#refuse-your-other-workers) nessa máquina.
 
-Se dois projetos não devem ter acesso um ao outro, dê a cada um uma conta própria do LeapMux e um Worker próprio que rode com uma conta própria do sistema operacional.
+Se dois projetos não devem ter acesso um ao outro, dê a cada um uma conta própria do LeapMux e um Worker próprio que rode com uma conta própria do sistema operacional. Dois Workers de uma mesma conta não são suficientes, porque cada um deles contém os títulos e a memória compartilhada dos dois projetos.
 
 ## Modo Solo {#solo-mode}
 
@@ -148,6 +150,7 @@ Em um Worker que não se conecta a nenhuma outra máquina, desative o gateway co
 
 - **Repositórios Git.** O Git pode rodar programas que o arquivo `.git/config` de um repositório especifica. Quando o LeapMux lê um repositório, ele desativa o monitor do sistema de arquivos e os programas externos de diff. Ele não desativa os filtros, e os agentes e os terminais rodam o Git sem essa proteção. Portanto, não abra uma pasta de repositório que você recebeu como arquivo compactado de alguém em quem não confia. Um `git clone` normal não copia esse arquivo.
 - **Artefatos HTML.** O LeapMux mostra um artefato HTML sem os scripts dele. Quando você clica em **Run Preview**, o script roda de forma isolada, sem acesso à rede, aos seus arquivos ou ao LeapMux. A página [Artefatos](/docs/workspace/artifacts/) descreve a pré-visualização.
+- **A memória compartilhada.** Um agente que segue um texto de terceiros, como uma issue ou uma página da web, pode salvar esse texto como uma entrada, e outros agentes passam a lê-lo. No modo **Smart**, ele precisa da sua aprovação para uma entrada destinada a todos os agentes ou a todos os agentes com uma determinada função. Cada entrada mostra qual agente a escreveu, e **Undo** desfaz uma alteração. Consulte [Decidir o que os agentes podem alterar](/docs/workspace/shared-memory/#decide-what-agents-may-change).
 - **Páginas da web.** Uma aba de navegador roda na máquina do Worker e acessa a rede dessa máquina. Quando você faz login em uma página nessa aba, um agente pode ler o que você envia, inclusive [a senha](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Páginas relacionadas {#related}

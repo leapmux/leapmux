@@ -21,8 +21,6 @@ enum AccountStateDomain {
   ACCOUNT_STATE_DOMAIN_CREDENTIALS = 2;
   ACCOUNT_STATE_DOMAIN_APPS = 3;
   ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS = 4;
-  // The head of the account metadata key, or the envelopes of the Workers.
-  ACCOUNT_STATE_DOMAIN_KEYRING = 5;
 }
 
 message WatchUserRequest {

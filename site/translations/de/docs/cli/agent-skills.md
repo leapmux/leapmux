@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "Bringen Sie Coding-Agents LeapMux bei: Aufgaben aufteilen, zweite Meinung einholen, Arbeit übergeben, Artefakte veröffentlichen. Installation und Updates."
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: 0672a0ef136f6b5917d08e8b3f1a815874796207
 ---
 
 Mit den Agent Skills kann ein Agent in LeapMux dasselbe tun wie Sie von Hand: andere Agents starten, auf sie warten, ihre Fragen beantworten und ihre Arbeit zusammenführen. Ein Skill ist eine Textdatei mit Anweisungen, die ein Coding-Agent bei Bedarf liest. LeapMux enthält sieben davon.
@@ -83,7 +83,7 @@ Sie können die installierten Dateien bearbeiten. LeapMux ersetzt keine Datei, d
 
 | Skill | Weitere Seiten des Skills |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [Prüfungen zusammengeführter Arbeit](/skills/leapmux/references/integration-verification.md), [Befehle auf anderen Rechnern](/skills/leapmux/references/remote-execution.md), [Browserbefehle](/skills/leapmux/references/browser.md), [Einzelheiten zu Befehlen](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [Prüfungen zusammengeführter Arbeit](/skills/leapmux/references/integration-verification.md), [Befehle auf anderen Rechnern](/skills/leapmux/references/remote-execution.md), [Browserbefehle](/skills/leapmux/references/browser.md), [Gemeinsames Gedächtnis](/skills/leapmux/references/memory.md), [Einzelheiten zu Befehlen](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formate und Limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schemas für eine Prüfung](/skills/leapmux-review/references/review-schemas.md) |

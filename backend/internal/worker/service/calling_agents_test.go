@@ -369,6 +369,77 @@ func TestAgentRulesRefuseTheTargetItself(t *testing.T) {
 	}
 }
 
+// The refusal comes before the handler reads the request, so an empty request is enough.
+func TestAnAgentCannotCallTheProceduresOfTheUser(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	require.NotEmpty(t, userOnlyProcedures)
+	for procedure, refusal := range userOnlyProcedures {
+		assert.NotEmpty(t, refusal, procedure)
+		for _, caller := range []channel.Caller{
+			agentTabCaller("agent-1"),
+			tabCaller("terminal-of-an-agent", codexAgent("agent-2")),
+		} {
+			errs := callAs(t, d, caller, procedure, &leapmuxv1.MarkFileReviewedRequest{})
+			if assert.Len(t, errs, 1, procedure) {
+				assert.Equal(t, codePermissionDenied, errs[0].code, procedure)
+				assert.Equal(t, refusal, errs[0].message, procedure)
+			}
+		}
+	}
+	// A terminal of the user acts for no agent, so its call reaches the handler.
+	for procedure, refusal := range userOnlyProcedures {
+		for _, err := range callAs(t, d, tabCaller("terminal-of-user"), procedure, &leapmuxv1.MarkFileReviewedRequest{}) {
+			assert.NotEqual(t, refusal, err.message, procedure)
+		}
+	}
+}
+
+// An agent that hides its own tab hides its questions from the user.
+func TestAnAgentCannotHideItsOwnTab(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	for _, id := range []string{"agent-1", "agent-2"} {
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID: id, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+		svc.RecordTabAttention(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, id, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
+	}
+	require.NoError(t, svc.Queries.CreateChildAgent(t.Context(), db.CreateChildAgentParams{
+		ID: "child", ParentAgentID: sql.NullString{String: "agent-1", Valid: true}, SpawnSpanID: "span",
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	seedTerminal(t, svc, "terminal-1")
+	svc.RecordTabAttention(t.Context(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, "terminal-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY, nil)
+
+	own, opened, other := agentTabCaller("agent-1"), tabCaller("agent-3", codexAgent("agent-3"), claudeAgent("agent-1")), agentTabCaller("agent-2")
+	for name, tc := range map[string]struct {
+		caller  channel.Caller
+		tab     *leapmuxv1.TabIdent
+		refused bool
+	}{
+		"its own tab":                              {own, agentTabIdent("agent-1"), true},
+		"the transcript of its subagent":           {own, agentTabIdent("child"), true},
+		"the tab of the agent that opened it":      {opened, agentTabIdent("agent-1"), true},
+		"a terminal":                               {own, terminalTabIdent("terminal-1"), false},
+		"the tab of an agent that did not open it": {other, agentTabIdent("agent-1"), false},
+		"the user in a terminal":                   {tabCaller("terminal-of-user"), agentTabIdent("agent-1"), false},
+	} {
+		for procedure, request := range map[string]proto.Message{
+			leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure: &leapmuxv1.SnoozeTabAttentionRequest{Tab: tc.tab, ThroughSeq: 1, SnoozedUntilMs: time.Now().Add(time.Hour).UnixMilli()},
+			leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure:    &leapmuxv1.AckTabAttentionRequest{Tab: tc.tab, ThroughSeq: 1},
+		} {
+			errs := callAs(t, d, tc.caller, procedure, request)
+			if !tc.refused {
+				assert.Empty(t, errs, "%s: %s", name, procedure)
+			} else if assert.Len(t, errs, 1, "%s: %s", name, procedure) {
+				assert.Equal(t, codePermissionDenied, errs[0].code, name)
+				assert.Equal(t, msgAttention, errs[0].message, name)
+			}
+		}
+	}
+}
+
 func TestIsProviderCommand(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{

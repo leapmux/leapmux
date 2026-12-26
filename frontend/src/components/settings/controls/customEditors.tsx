@@ -6,7 +6,6 @@ import { AccountLinkedProviders } from '../account/AccountLinkedProviders'
 import { AccountPasskeys } from '../account/AccountPasskeys'
 import { AccountPassword } from '../account/AccountPassword'
 import { AccountProfile } from '../account/AccountProfile'
-import { AccountRecoveryKey } from '../account/AccountRecoveryKey'
 import { AccountSessions } from '../account/AccountSessions'
 import { AppRegistrations } from '../account/AppRegistrations'
 import { LocalWorkerCallsSettingRow } from '../desktop/LocalWorkerCallsSettingRow'
@@ -16,6 +15,7 @@ import { DevtoolsControl } from '../devtools/DevtoolsControl'
 import { UsagePriceOverridesEditor, UsageWorkerConfigEditor } from '../UsageSettingsEditors'
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
+import { MemoryEntriesEditor, MemoryImportEditor, MemoryMachinesEditor, MemoryModeEditor, MemorySwitchEditor } from './MemoryEditors'
 import { NetworkAccessControl } from './NetworkAccessControl'
 import { SyntaxThemeControl } from './SyntaxThemeControl'
 import { TerminalThemeControl } from './TerminalThemeControl'
@@ -67,7 +67,6 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   accountEmail: AccountEmail,
   accountPassword: AccountPassword,
   accountPasskeys: AccountPasskeys,
-  accountRecoveryKey: AccountRecoveryKey,
   accountLinkedProviders: AccountLinkedProviders,
   /**
    * The browsers and the desktop apps that are signed in to the account, with
@@ -131,4 +130,13 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   usageWorkerConfig: UsageWorkerConfigEditor,
   /** Multi-Worker custom model pricing overrides editor. */
   usagePriceOverrides: UsagePriceOverridesEditor,
+  /** The switch of the shared memory. An object of the account store holds it, so the Hub does not know it. */
+  memorySwitch: MemorySwitchEditor,
+  /** Who decides about a change that an agent makes. */
+  memoryMode: MemoryModeEditor,
+  /** Opens the import of the notes that the agent programs keep themselves. */
+  memoryImport: MemoryImportEditor,
+  /** Which machines have the memory and the titles. */
+  memoryMachines: MemoryMachinesEditor,
+  memoryEntries: MemoryEntriesEditor,
 }

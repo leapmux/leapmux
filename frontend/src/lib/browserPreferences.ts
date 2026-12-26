@@ -76,6 +76,8 @@ export interface BrowserPreferences {
    */
   syntaxTheme?: StoredThemeDocument
   diffView?: string
+  /** Device override of the account's compact indentation. */
+  compactIndentation?: boolean
   turnEndSound?: string
   turnEndSoundVolume?: number
   /**

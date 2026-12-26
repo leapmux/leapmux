@@ -6,8 +6,9 @@ import "leapmux/v1/access.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/storage.proto";
 
-// Sealed in Workspace.sealed_meta (LMXM). The Hub never sees it.
-message WorkspacePrivateMeta {
+// The body of the object "workspace/<workspace ID>" in the account store. The Hub never
+// sees it.
+message WorkspaceInfo {
   string title = 1;
 }
 
@@ -33,11 +34,6 @@ service WorkspaceService {
   // GetWorkspace returns one workspace of the caller, active or archived.
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
-  }
-  // UpdateWorkspaceMeta replaces the sealed metadata of a workspace. The Hub refuses the
-  // call with Aborted when the stored revision differs from expected_revision.
-  rpc UpdateWorkspaceMeta(UpdateWorkspaceMetaRequest) returns (UpdateWorkspaceMetaResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
   rpc SetWorkspacePinned(SetWorkspacePinnedRequest) returns (SetWorkspacePinnedResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
@@ -169,15 +165,17 @@ message LayoutWorkspaceChange {
 message CreateWorkspaceRequest {
   // The client generates it. A repeated call with this ID returns the same workspace.
   string workspace_id = 1;
-  bytes sealed_meta = 2;
-  bool pinned = 3;
-  string section_id = 4;
-  string client_id = 5;
-  uint64 client_seq = 6;
+  bool pinned = 2;
+  string section_id = 3;
+  string client_id = 4;
+  uint64 client_seq = 5;
 }
 
 message CreateWorkspaceResponse {
   Workspace workspace = 1;
+  // False when an earlier call created the workspace with this ID. The answer of that call can
+  // be lost, so a client repeats it.
+  bool created = 2;
 }
 
 message ListWorkspacesRequest {
@@ -208,29 +206,16 @@ message GetWorkspaceResponse {
   Workspace workspace = 1;
 }
 
+// The Hub has no title. Each Worker of the owner has it (see account_store.proto).
 message Workspace {
   string id = 1;
   string created_by = 2;
-  bytes sealed_meta = 3; // WorkspacePrivateMeta, sealed with a key that the Hub does not hold.
-  bool pinned = 4;
-  WorkspaceArchiveState archive_state = 5;
-  google.protobuf.Timestamp created_at = 6;
-  uint64 revision = 7; // Increases with each change of sealed_meta.
+  bool pinned = 3;
+  WorkspaceArchiveState archive_state = 4;
+  google.protobuf.Timestamp created_at = 5;
 }
 
-// --- Workspace Update, Move & Delete ---
-
-message UpdateWorkspaceMetaRequest {
-  string workspace_id = 1;
-  bytes sealed_meta = 2;
-  uint64 expected_revision = 3;
-  string client_id = 4;
-  uint64 client_seq = 5;
-}
-
-message UpdateWorkspaceMetaResponse {
-  Workspace workspace = 1;
-}
+// --- Workspace Pin, Move & Delete ---
 
 message SetWorkspacePinnedRequest {
   string workspace_id = 1;

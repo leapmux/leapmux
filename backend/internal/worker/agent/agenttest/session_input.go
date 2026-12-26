@@ -11,7 +11,7 @@ import (
 // sessionInputSender is the part of a provider that
 // AssertRejectsMissingAndReplacedSessions drives.
 type sessionInputSender interface {
-	SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error)
+	SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error)
 }
 
 // AssertRejectsMissingAndReplacedSessions pins that sender validates a
@@ -21,20 +21,20 @@ type sessionInputSender interface {
 func AssertRejectsMissingAndReplacedSessions(t *testing.T, sender sessionInputSender) {
 	t.Helper()
 	for _, expected := range []string{"", "previous"} {
-		_, err := sender.SendInputForSession(expected, "Do not send this input.", nil)
+		_, err := sender.SendInputForSession(expected, agent.Input{Text: "Do not send this input."})
 		require.ErrorContains(t, err, "session")
 	}
 }
 
 // SendInput keeps error assertions concise in provider transport tests.
 func SendInput(provider agent.Agent, content string, attachments []*leapmuxv1.Attachment) error {
-	_, err := provider.SendInput(content, attachments)
+	_, err := provider.SendInput(agent.Input{Text: content, Attachments: attachments})
 	return err
 }
 
 // SendInputForSession keeps error assertions concise in session-pinned transport tests.
 func SendInputForSession(provider agent.Agent, sessionID, content string, attachments []*leapmuxv1.Attachment) error {
-	_, err := provider.SendInputForSession(sessionID, content, attachments)
+	_, err := provider.SendInputForSession(sessionID, agent.Input{Text: content, Attachments: attachments})
 	return err
 }
 

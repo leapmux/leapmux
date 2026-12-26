@@ -18,7 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -219,7 +218,7 @@ func TestWorkspaceCanAccessIsOwnerOnly(t *testing.T) {
 	}
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), SealedMeta: sealtest.WorkspaceMeta(t, ownerID, workspaceID, "mine"), RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), RootNodeID: id.Generate(),
 	}))
 
 	allowed, err := auth.WorkspaceCanAccess(ctx, st, workspaceID, userid.MustNew(ownerID))
@@ -251,7 +250,7 @@ func TestWorkspaceReadableByUsers(t *testing.T) {
 	}
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), SealedMeta: sealtest.WorkspaceMeta(t, ownerID, workspaceID, "ws"), RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: userid.MustNew(ownerID), RootNodeID: id.Generate(),
 	}))
 
 	// A zero user ID must never grant access. Its map key is the empty string.
@@ -297,9 +296,9 @@ func TestWorkspacesReadableByUser(t *testing.T) {
 	wsOwn1 := id.Generate()
 	wsOwn2 := id.Generate()
 	wsOwn3 := id.Generate()
-	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: wsOwn1, OwnerUserID: userid.MustNew(ownerID), SealedMeta: sealtest.WorkspaceMeta(t, ownerID, wsOwn1, "own-1"), RootNodeID: id.Generate()}))
-	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: wsOwn2, OwnerUserID: userid.MustNew(ownerID), SealedMeta: sealtest.WorkspaceMeta(t, ownerID, wsOwn2, "own-2"), RootNodeID: id.Generate()}))
-	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: wsOwn3, OwnerUserID: userid.MustNew(ownerID), SealedMeta: sealtest.WorkspaceMeta(t, ownerID, wsOwn3, "own-3"), RootNodeID: id.Generate()}))
+	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: wsOwn1, OwnerUserID: userid.MustNew(ownerID), RootNodeID: id.Generate()}))
+	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: wsOwn2, OwnerUserID: userid.MustNew(ownerID), RootNodeID: id.Generate()}))
+	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: wsOwn3, OwnerUserID: userid.MustNew(ownerID), RootNodeID: id.Generate()}))
 
 	unknown := id.Generate()
 	requested := []string{wsOwn2, wsOwn3, wsOwn1, unknown}
@@ -601,7 +600,7 @@ func TestWorkspaceCanAccessEnforcesDeletion(t *testing.T) {
 	ownerID := userid.MustNew(owner.ID)
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: ownerID, SealedMeta: sealtest.WorkspaceMeta(t, ownerID.String(), workspaceID, "readable"), RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: ownerID, RootNodeID: id.Generate(),
 	}))
 
 	allowed, err := auth.WorkspaceCanAccess(ctx, st, workspaceID, ownerID)

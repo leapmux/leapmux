@@ -2,7 +2,7 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
-import "leapmux/v1/account_key.proto";
+import "leapmux/v1/account_store.proto";
 import "leapmux/v1/agent.proto";
 import "leapmux/v1/artifact.proto";
 import "leapmux/v1/common.proto";
@@ -13,7 +13,6 @@ import "leapmux/v1/terminal.proto";
 import "leapmux/v1/usage.proto";
 import "leapmux/v1/watch.proto";
 import "leapmux/v1/worker_tab.proto";
-import "leapmux/v1/workspace.proto";
 
 // WorkerPrivateService is a worker-side service whose RPCs travel
 // only over an E2EE channel. It carries content the hub deliberately
@@ -37,16 +36,19 @@ service WorkerPrivateService {
   rpc DeleteScratchFolder(DeleteScratchFolderRequest) returns (DeleteScratchFolderResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_WRITE };
   }
-  // GetAccountKeyring returns every account metadata key that this worker holds. The
-  // delegation ceiling excludes account:write, so no process in a tab can read a key.
-  rpc GetAccountKeyring(GetAccountKeyringRequest) returns (GetAccountKeyringResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
+  // GetAccountStore returns the state of the account store of this Worker, and which machines
+  // of the user hold a copy.
+  rpc GetAccountStore(GetAccountStoreRequest) returns (GetAccountStoreResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
-  // OpenWorkspaceMeta opens sealed workspace metadata with the keys of this worker, so
-  // that a caller without account:write can read titles without a key: a process in a
-  // tab, or a command outside a tab.
-  rpc OpenWorkspaceMeta(OpenWorkspaceMetaRequest) returns (OpenWorkspaceMetaResponse) {
+  // ListWorkspaceInfo returns the title of every workspace of the user, also of one that has
+  // no tab on this Worker.
+  rpc ListWorkspaceInfo(ListWorkspaceInfoRequest) returns (ListWorkspaceInfoResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
+  }
+  // SetWorkspaceTitle refuses every process in a tab, as CreateWorkspace of the Hub does.
+  rpc SetWorkspaceTitle(SetWorkspaceTitleRequest) returns (SetWorkspaceTitleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
   // WatchWorkerPrivateEvents streams the calling user's private events
   // from this worker.
@@ -216,6 +218,7 @@ enum WorkerStateDomain {
   WORKER_STATE_DOMAIN_ARTIFACTS = 12;
   WORKER_STATE_DOMAIN_CLOSE_OUTCOMES = 13;
   WORKER_STATE_DOMAIN_USAGE = 14;
+  WORKER_STATE_DOMAIN_ACCOUNT_STORE = 15;
 }
 
 // Empty domains subscribes to every domain allowed by the caller's scopes.
@@ -261,22 +264,6 @@ message ScratchFolder {
 message DeleteScratchFolderRequest { string scratch_id = 1; }
 message DeleteScratchFolderResponse {}
 
-message GetAccountKeyringRequest {}
-message GetAccountKeyringResponse {
-  AccountMetadataKeyring keyring = 1; // Absent when the Worker holds no key.
-  bool syncing = 2; // A pass runs or waits for its retry, so a key can still arrive.
-}
-message SealedWorkspaceMeta {
-  string workspace_id = 1;
-  bytes sealed_meta = 2;
-}
-message OpenWorkspaceMetaRequest { repeated SealedWorkspaceMeta workspaces = 1; }
-message OpenedWorkspaceMeta {
-  string workspace_id = 1;
-  WorkspacePrivateMeta meta = 2; // Absent when the Worker cannot open it.
-}
-message OpenWorkspaceMetaResponse { repeated OpenedWorkspaceMeta workspaces = 1; }
-
 message WorkerPrivateEvent {
   // Monotonic per-boot state revision and caller ack watermark for "<tabInstanceId>:worker-meta".
   uint64 rev = 1;
@@ -310,6 +297,8 @@ message WorkerStateUpdate {
     UsageQuotaStateLevel usage_quota = 19;
     UsageLiveActivityLevel usage_live_activity = 20;
     ReviewChanged review_changed = 21;
+    // A level, so a new stream starts with it.
+    AccountStoreLevel account_store = 22;
   }
 }
 
@@ -442,6 +431,8 @@ message AgentStateLevel {
   // See AgentInfo.supports_stored_secrets.
   bool supports_stored_secrets = 47;
   bool supports_agent_restart = 48;
+  string role_id = 49;
+  bool without_workspace_memory = 50;
 }
 
 message AgentStateRemoved {

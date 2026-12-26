@@ -220,11 +220,19 @@ describe('checkoutPins', () => {
       isGitRepo: true,
       repoRoot: '/repo',
       currentBranch: 'restored',
+      originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
     }))
     setVisible(true)
     await settle()
     const [restored] = pins.forWorkspace(workspaceId)
-    expect(restored).toMatchObject({ state: 'ready', path: '/repo', branchName: 'restored' })
+    expect(restored).toMatchObject({
+      state: 'ready',
+      path: '/repo',
+      branchName: 'restored',
+      originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
+    })
     expect(restored).not.toHaveProperty('mismatch')
     expect(pins.ready(pinId)).toBe(true)
   }))

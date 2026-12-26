@@ -417,4 +417,19 @@ describe('ConfirmDialog', () => {
       expect(spinnerIn('cancel')).not.toBeInTheDocument()
     })
   })
+
+  it.each([false, true])('turns only the primary action off with confirmDisabled, with danger %s', (danger) => {
+    const onConfirm = vi.fn()
+    const onCancel = vi.fn()
+    render(() => (
+      <ConfirmDialog title="Test" danger={danger} confirmDisabled confirmLabel="Remove" confirmTestId="confirm" onConfirm={onConfirm} onCancel={onCancel}>
+        <p>Message</p>
+      </ConfirmDialog>
+    ))
+    expect(screen.getByTestId('confirm')).toBeDisabled()
+    fireEvent.submit(screen.getByTestId('confirm').closest('form')!)
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(onCancel).toHaveBeenCalledOnce()
+  })
 })

@@ -3,7 +3,7 @@ title: "解決登入與資料問題"
 description: "解決密碼遭拒、密碼金鑰無法使用、使用提供者登入失敗、應用程式失去存取權、工作空間消失，以及 Hub 無法啟動等問題。"
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 6e86b9ed27710ce65362f9c58c0809afbfbd826d
 ---
 
 如果您無法登入、應用程式失去存取權，或資料消失，請參閱本頁。部分解決方法需要由 Hub 的管理員執行。管理員可以在任何電腦上執行 `leapmux admin` 命令，操作方式請參閱[管理執行中的 Hub](/docs/self-hosting/admin-cli/)。
@@ -176,7 +176,7 @@ Hub 的記錄檔會顯示原因：
 2. 將檔案放入 Hub 的資料目錄，或放在 `encryption_key_path` 中的路徑。在 Solo 模式中，此目錄是資料目錄內的 `hub/` 目錄。
 3. 啟動 Hub。
 
-**如果金鑰沒有任何副本，**\ 任何人都無法讀取此資料庫中的加密資料，而且 Hub 無法以此資料庫啟動。請將舊的資料庫移至其他位置，並以空的資料庫啟動 Hub。接著重新建立帳號。對於每個 Worker，請停止該 Worker、刪除其資料目錄中的 `credentials.json`，然後[重新註冊](/docs/machines/outbound-worker/)。舊的工作空間與分頁不會恢復。
+**如果金鑰沒有任何副本，**\ 任何人都無法讀取此資料庫中的加密資料，而且 Hub 無法以此資料庫啟動。請將舊的資料庫移至其他位置，並以空的資料庫啟動 Hub。接著重新建立帳號。對於每個 Worker，請停止該 Worker、刪除其資料目錄中的 `credentials.json`，然後[重新註冊](/docs/machines/outbound-worker/)。舊的工作空間與分頁不會恢復，舊帳號的共享記憶也不會恢復。如果使用者有[共享記憶的匯出檔案](/docs/workspace/shared-memory/#keep-a-backup)，則可以匯入該檔案。
 
 ## 相關頁面 {#related}
 

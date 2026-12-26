@@ -90,7 +90,6 @@ function setup(first: string, tile: string) {
   })
   const browser = vi.fn(async () => true)
   const ensureWorkspace = vi.fn(async () => ({ workspaceId: first, tileId: tile }))
-  const [newWorkspaceBlock, setNewWorkspaceBlock] = createSignal<string>()
   const [activeWorkspace, setActiveWorkspace] = createSignal<string | null>(first)
   const onDraftClosed = vi.fn()
   const closedTabs = createClosedTabStore()
@@ -116,7 +115,6 @@ function setup(first: string, tile: string) {
     openChildFile: vi.fn(),
     browser,
     ensureWorkspace,
-    newWorkspaceBlock,
     onDraftClosed,
     closedTabs,
     onDismissUndoToast,
@@ -148,7 +146,6 @@ function setup(first: string, tile: string) {
     list,
     browser,
     ensureWorkspace,
-    setNewWorkspaceBlock,
     setActiveWorkspace,
     onDraftClosed,
     closedTabs,
@@ -649,20 +646,6 @@ describe('launch eligibility', () => {
     drafts.edit(welcome.id, { url: 'https://example.org' })
     expect(await launcher.submit(welcome)).toBe(true)
     expect(browser).toHaveBeenCalledExactlyOnceWith(welcome, expect.objectContaining({ workspaceId: first, select }))
-  }))
-
-  it('blocks a launch without a workspace while this browser cannot seal a title', () => withLauncher(async ({ a, launcher, drafts, ensureWorkspace, setNewWorkspaceBlock }) => {
-    setNewWorkspaceBlock('No key.')
-    const welcome = launcher.welcomeDraft()
-    launcher.changeMode(welcome, 'browser')
-    drafts.edit(welcome.id, { url: 'https://example.org' })
-    expect(launcher.blocked(welcome)).toBe('No key.')
-    expect(await launcher.submit(welcome)).toBe(false)
-    expect(ensureWorkspace).not.toHaveBeenCalled()
-    // A tab in an open workspace needs no title.
-    expect(launcher.blocked(launcher.open('browser', {}, a.tileId)!)).not.toBe('No key.')
-    setNewWorkspaceBlock(undefined)
-    expect(launcher.blocked(welcome)).toBeUndefined()
   }))
 
   it('restores the welcome draft for retry when auto-creating a workspace fails', () => withLauncher(async ({ launcher, drafts, browser, ensureWorkspace }) => {

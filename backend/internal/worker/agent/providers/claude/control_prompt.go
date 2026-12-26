@@ -72,6 +72,11 @@ func (claudeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapm
 	}
 }
 
+// ShellCommandOf returns the command of the Bash tool.
+func (claudeProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	return providerkit.ClaudeShapedShellCommand(input.Payload)
+}
+
 // claudePlanPermissions reads the tool permissions that a plan asks for
 // beside itself, `allowedPrompts: [{tool, prompt}]`. A pair with either half
 // blank states no permission that a reader could weigh, so it is dropped.

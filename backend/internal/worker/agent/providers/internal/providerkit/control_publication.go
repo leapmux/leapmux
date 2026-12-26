@@ -44,6 +44,7 @@ type outstandingControlRequest struct {
 	spanID           string
 	plan             string // agent.ControlRequest.Plan
 	publishOnFailure bool
+	automaticFailed  bool // agent.ControlRequest.AutomaticAnswerFailed
 }
 
 // PublishedControlRequest identifies one publication without exposing its mutable state.
@@ -144,6 +145,7 @@ func (b *JSONRPCProcess) publishRegisteredControl(requestID string, record *outs
 	err := record.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID, NativeInputIDs: record.nativeInputIDs,
 		RequestID: requestID, InstanceID: record.instanceID, Payload: record.payload, SpanID: record.spanID, Plan: record.plan,
+		AutomaticAnswerFailed: record.automaticFailed,
 	})
 	b.outstandingMu.Lock()
 	// Only an unpublished request needs its original bytes for recovery.

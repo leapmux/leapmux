@@ -89,10 +89,10 @@ func (v *fixtureViewer) PublishTurnActive() agent.TurnState {
 	v.sink.SetTurnState(agent.TurnState{}, v.sequence.Add(1))
 	return agent.TurnState{}
 }
-func (v *fixtureViewer) SendInput(string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (v *fixtureViewer) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, agent.ErrGatewayUnsupported
 }
-func (v *fixtureViewer) SendInputForSession(string, string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (v *fixtureViewer) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, agent.ErrGatewayUnsupported
 }
 func (v *fixtureViewer) SendRawInput(agent.RawInput) error { return agent.ErrGatewayUnsupported }
@@ -117,5 +117,7 @@ func (v *fixtureViewer) SettingsSnapshot() agent.SettingsApplyResult {
 func (v *fixtureViewer) UpdateSettings(optionmap.Map) agent.SettingsApplyResult {
 	return v.SettingsSnapshot()
 }
-func (v *fixtureViewer) ClearContext() (string, error)     { return "", agent.ErrContextClearUnsupported }
+func (v *fixtureViewer) ClearContext(string) (string, error) {
+	return "", agent.ErrContextClearUnsupported
+}
 func (v *fixtureViewer) Interrupt(agent.StopContext) error { return nil }

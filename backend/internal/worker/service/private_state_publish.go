@@ -232,6 +232,9 @@ func (svc *Service) buildAgentControlsFromPreloaded(
 		out = append(out, assembleAgentControlRequest(svc.Output.queries, plugin, agentID, provider, row.controlRequest(), row.ClaimToken, state, origin, capInlinePayload))
 	}
 	for _, answer := range awaitingAnswers {
+		if answer.ByLeapmux {
+			continue
+		}
 		key := controlRequestInstance{RequestID: answer.RequestID, ClaimToken: answer.ClaimToken}
 		if _, exists := seen[key]; exists {
 			continue
@@ -251,7 +254,8 @@ func (svc *Service) buildAgentControlsFromPreloaded(
 // buildAgentControlsList builds the active control list for one agent by
 // merging live pending requests (blocking in-memory + SQLite control_requests)
 // with unfinalized DELIVERED rows from control_response_answers. Gone PENDING
-// or UNCERTAIN answer rows are never resurrected.
+// or UNCERTAIN answer rows are never resurrected. An answer of LeapMux
+// itself is no request of the user, so it stays out of the list.
 func (svc *Service) buildAgentControlsList(
 	ctx context.Context,
 	agentID string,
@@ -281,6 +285,9 @@ func (svc *Service) buildAgentControlsList(
 		return out, err
 	}
 	for _, answer := range answers {
+		if answer.ByLeapmux {
+			continue
+		}
 		key := controlRequestInstance{RequestID: answer.RequestID, ClaimToken: answer.ClaimToken}
 		if _, exists := seen[key]; exists {
 			continue
@@ -474,6 +481,8 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		SupportsFork:           svc.forkCapabilities(a, ended).UnavailableReason == "",
 		SupportsAgentRestart:   svc.supportsAgentRestart(a),
 		SupportsStoredSecrets:  svc.agentStoresSecrets(a),
+		RoleId:                 a.RoleID,
+		WithoutWorkspaceMemory: a.WithoutWorkspaceMemory,
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 		ScratchId:              scratchID,
@@ -762,7 +771,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS,
-		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO:
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ)
@@ -851,7 +861,8 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
-	case *leapmuxv1.WorkerStateUpdate_SshHostsChanged:
+	case *leapmuxv1.WorkerStateUpdate_SshHostsChanged,
+		*leapmuxv1.WorkerStateUpdate_AccountStore:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	case *leapmuxv1.WorkerStateUpdate_UserNotificationCleared:
 		return notificationDestinationVisible(caller, v.UserNotificationCleared.GetDestination())
@@ -950,6 +961,10 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO) {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO)
 		appendUpdate(workerIdentityStateUpdate(svc.DisplayName()))
+	}
+	if svc.AccountStore != nil && wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE) {
+		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE)
+		appendUpdate(accountStoreUpdate(svc.AccountStore.Level(ctx)))
 	}
 
 	// Determine open agent and terminal IDs once if any of AGENTS / CONTROLS /

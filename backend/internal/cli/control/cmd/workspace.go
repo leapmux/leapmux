@@ -26,10 +26,12 @@ func newWorkspaceCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux workspace list"},
 				{Comment: "Include archived workspaces.", Command: "leapmux workspace list --archived"},
+				{Comment: "Print the groups that the sidebar shows for each repository.", Command: "leapmux workspace list --by-repository"},
 				{Comment: "Print only the ids.", Command: "leapmux workspace list -q"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.Bool("archived", false, "include archived workspaces")
+				fs.Bool("by-repository", false, "group the workspaces by the repositories of their tabs, which each online Worker reports")
 			},
 			Run: runWorkspaceList,
 		}),
@@ -45,6 +47,7 @@ func newWorkspaceCommand() *cobra.Command {
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "create <title>",
+			Aliases: []string{"new"},
 			Mutates: true,
 			Short:   "Create a workspace",
 			Next: []string{
@@ -143,7 +146,9 @@ func newWorkspaceCommand() *cobra.Command {
 			Aliases: []string{"rm"},
 			Short:   "Delete a workspace and close every tab it owns at deletion time",
 			Long: "Delete the workspace and retire every tab it owns at deletion time, including tabs that arrive after the safety checks. " +
-				"Hub retirement and Worker teardown may still be pending after the workspace is deleted.",
+				"Hub retirement and Worker teardown may still be pending after the workspace is deleted. " +
+				"The entries of the shared memory that belong to the workspace go to the deleted ones, where LeapMux keeps them for 30 days. " +
+				"To keep an entry, move it first with \"leapmux memory move <entry> --to repository\".",
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -162,32 +167,31 @@ func newWorkspaceCommand() *cobra.Command {
 		newWorkspaceExportCommand(),
 		newWorkspaceApplyCommand(),
 		newWorkspaceScratchCommand(),
-		newWorkspaceRecoveryKeyCommand(),
 	), "ws")
 }
 
 // workspaceRow is one workspace in a result.
 type workspaceRow struct {
 	ID string `json:"id" table:"ID,short"`
-	// Title is "(locked)" when nothing reachable opens it for the caller.
-	Title     string `json:"title" table:"TITLE"`
-	Locked    bool   `json:"locked,omitempty"`
-	Pinned    bool   `json:"pinned,omitempty"`
-	Archived  bool   `json:"archived,omitempty"`
-	CreatedBy string `json:"created_by,omitempty"`
-	CreatedAt string `json:"created_at,omitempty" table:"CREATED,dim"`
+	// Title is unavailableTitle when no machine gave the titles, and TitleAvailable is then false. It
+	// is noTitle for a workspace without a title.
+	Title          string `json:"title" table:"TITLE"`
+	TitleAvailable *bool  `json:"title_available,omitempty"`
+	Pinned         bool   `json:"pinned,omitempty"`
+	Archived       bool   `json:"archived,omitempty"`
+	CreatedBy      string `json:"created_by,omitempty"`
+	CreatedAt      string `json:"created_at,omitempty" table:"CREATED,dim"`
 }
 
-func workspaceRowOf(ws *leapmuxv1.Workspace, titles map[string]string) workspaceRow {
-	_, known := titles[ws.GetId()]
+func workspaceRowOf(ws *leapmuxv1.Workspace, titles resolve.WorkspaceTitles) workspaceRow {
 	return workspaceRow{
-		ID:        ws.GetId(),
-		Title:     titleOrLocked(titles, ws.GetId()),
-		Locked:    !known,
-		Pinned:    ws.GetPinned(),
-		Archived:  isArchivedWorkspace(ws),
-		CreatedBy: ws.GetCreatedBy(),
-		CreatedAt: formatTime(ws.GetCreatedAt()),
+		ID:             ws.GetId(),
+		Title:          shownTitle(titles, ws.GetId()),
+		TitleAvailable: falseWhenUnknown(titles, ws.GetId()),
+		Pinned:         ws.GetPinned(),
+		Archived:       isArchivedWorkspace(ws),
+		CreatedBy:      ws.GetCreatedBy(),
+		CreatedAt:      formatTime(ws.GetCreatedAt()),
 	}
 }
 
@@ -208,13 +212,16 @@ func runWorkspaceList(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	titles, err := openWorkspaceTitles(s.ctx, s.c, workspaces)
-	if err != nil {
-		return nil, err
+	var titles resolve.WorkspaceTitles
+	if len(workspaces) > 0 {
+		titles = s.workspaceTitles(s.ctx)
 	}
 	rows := make([]workspaceRow, 0, len(workspaces))
 	for _, workspace := range workspaces {
 		rows = append(rows, workspaceRowOf(workspace, titles))
+	}
+	if boolFlag(inv, "by-repository") {
+		return runWorkspaceListByRepository(inv, s, rows)
 	}
 	return struct {
 		Workspaces []workspaceRow `json:"workspaces"`
@@ -240,11 +247,7 @@ func runWorkspaceGet(inv *cli.Invocation) (any, error) {
 	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, &leapmuxv1.GetWorkspaceRequest{WorkspaceId: wsID}, &resp); err != nil {
 		return nil, err
 	}
-	titles, err := openWorkspaceTitles(s.ctx, s.c, []*leapmuxv1.Workspace{resp.GetWorkspace()})
-	if err != nil {
-		return nil, err
-	}
-	return workspaceRowOf(resp.GetWorkspace(), titles), nil
+	return workspaceRowOf(resp.GetWorkspace(), s.workspaceTitles(s.ctx)), nil
 }
 
 // runWorkspaceCreate provisions a new workspace for the authenticated user.
@@ -259,15 +262,14 @@ func runWorkspaceCreate(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	hub, err := workspaceOwnerClient(s.c)
+	created, err := s.createWorkspace(title, "", "")
 	if err != nil {
 		return nil, err
 	}
-	workspace, title, err := hub.CreateWorkspace(s.ctx, title, "")
-	if err != nil {
-		return nil, err
+	if created.titleErr != nil {
+		return nil, inv.Printer.PartialResult(workspaceRowOf(&leapmuxv1.Workspace{Id: created.id}, resolve.WorkspaceTitles{}), created.titleErr)
 	}
-	return workspaceRow{ID: workspace.GetId(), Title: title}, nil
+	return workspaceRow{ID: created.id, Title: created.title}, nil
 }
 
 func runWorkspaceRename(inv *cli.Invocation) (any, error) {
@@ -284,11 +286,7 @@ func runWorkspaceRename(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	hub, err := workspaceOwnerClient(s.c)
-	if err != nil {
-		return nil, err
-	}
-	title, err = hub.SetWorkspaceTitle(s.ctx, target.ID, title)
+	title, err = s.renameWorkspace(target.ID, title, "")
 	if err != nil {
 		return nil, err
 	}
@@ -542,6 +540,9 @@ type workspaceDeleteResult struct {
 	Cleanup   []workerCleanup `json:"cleanup"`
 	// Scratch lists the scratch folders that --delete-scratch deleted, or tried to.
 	Scratch []scratchDeletion `json:"scratch,omitempty"`
+	// MemoryEntries counts the entries of the shared memory that belong to the workspace. It is absent
+	// when no machine could count them.
+	MemoryEntries *int `json:"memory_entries,omitempty"`
 }
 
 // workerCleanup is the outcome of one Worker's cleanup.
@@ -601,6 +602,8 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 	}
+	// The memory knows a deleted workspace no more.
+	entries := s.memoryEntriesOfWorkspace(target.ID)
 	var resp leapmuxv1.DeleteWorkspaceResponse
 	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: target.ID}, &resp); err != nil {
 		return nil, err
@@ -616,16 +619,20 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	// No pre-delete ListTabs read any more: this command used to resolve
 	// its own list beforehand and swallow that read's error to nil, which
 	// silently degraded the whole fan-out to "close nothing".
-	status, entries := runWorkspaceCleanupFanout(s.ctx, resp.GetWorkerTabs(), cliCleanupCaller(s.c))
+	if entries != nil && *entries > 0 {
+		_ = inv.Printer.Notice("%s of the shared memory in this workspace: LeapMux moves them to Deleted, and keeps them there for 30 days. Bring one back with: leapmux memory restore <entry> --to repository",
+			pluralize(*entries, "entry", "entries"))
+	}
+	status, cleanup := runWorkspaceCleanupFanout(s.ctx, resp.GetWorkerTabs(), cliCleanupCaller(s.c))
 
 	workerIDs := make([]string, 0, len(resp.GetWorkerTabs()))
 	for _, wt := range resp.GetWorkerTabs() {
 		workerIDs = append(workerIDs, wt.GetWorkerId())
 	}
-	if deleteScratchFolders(s.ctx, s.c, scratch, entries) {
+	if deleteScratchFolders(s.ctx, s.c, scratch, cleanup) {
 		status = "partial"
 	}
-	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: entries, Scratch: scratch}, nil
+	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: cleanup, Scratch: scratch, MemoryEntries: entries}, nil
 }
 
 // cleanupCaller is the seam workspace-delete uses to fan out a

@@ -1,14 +1,14 @@
 ---
 title: "Espaces de travail"
-description: "Créez, épinglez, archivez ou supprimez un espace de travail, trouvez un onglet dans la barre latérale, épinglez un dossier et utilisez plusieurs appareils."
+description: "Créez un espace de travail, trouvez un onglet dans la barre latérale, regroupez vos travaux par dépôt, épinglez un dossier et utilisez plusieurs appareils."
 type: docs
 weight: 1
-source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
+source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
 ---
 
-Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment archiver ou supprimer un espace de travail dont vous n’avez plus besoin.
+Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment garder la barre latérale en ordre.
 
-Vous consultez un seul espace de travail à la fois. Les agents et les terminaux de vos autres espaces de travail continuent de s’exécuter. Un espace de travail appartient à votre compte, et vous ne pouvez pas le partager avec une autre personne. Seuls vos appareils et vos Workers possèdent la clé de son titre. La page [Modèle de confiance](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) indique l’étendue de cette protection.
+Vous consultez un seul espace de travail à la fois. Les agents et les terminaux de vos autres espaces de travail continuent de s’exécuter. Un espace de travail appartient à votre compte, et vous ne pouvez pas le partager avec une autre personne. [Vos machines conservent son titre](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles), et le Hub ne peut pas le lire.
 
 ## Créer un espace de travail {#create-a-workspace}
 
@@ -26,14 +26,14 @@ Le nouvel espace de travail s’ouvre, et la barre latérale affiche son titre. 
 3. La branche d’un nouveau worktree.
 4. Le nom du dossier.
 
-Pour changer le titre, double-cliquez dessus. Si vous passez à un autre espace de travail avant d’ouvrir l’onglet, LeapMux ne crée aucun espace de travail. Il conserve le texte que vous avez saisi dans le lanceur.
+Pour changer le titre, double-cliquez dessus. L’une de vos machines doit être en ligne à ce moment-là. Si vous passez à un autre espace de travail avant d’ouvrir l’onglet, LeapMux ne crée aucun espace de travail. Il conserve le texte que vous avez saisi dans le lanceur.
 
 Le menu **`⋯`** à côté de **Workspaces** propose d’autres façons de commencer :
 
 - **Dans un dépôt :** choisissez un dépôt sous **New Workspace In**. Le lanceur démarre alors dans ce dossier, avec le [mode Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que vous y avez utilisé en dernier. Le menu répertorie jusqu’à huit dépôts utilisés par vos onglets ouverts.
 - **Sans projet :** choisissez **New Scratch Agent** ou **New Scratch Terminal**. Le lanceur utilise alors un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). Le bouton avec une boîte à côté de **In Progress** a le même effet que **New Scratch Agent**. Dans une barre latérale large, comme sur un téléphone, ce bouton affiche **+ Scratch**.
 
-{{< screenshot src="workspace-section-menu" alt="Menu de la section Workspaces avec New Workspace, New Scratch Agent, New Scratch Terminal, quatre dépôts sous New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All et Locate Active Tab" caption="Le menu à côté de Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menu de la section Workspaces avec New Workspace, New Scratch Agent, New Scratch Terminal, quatre dépôts sous New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab et Memory" caption="Le menu à côté de Workspaces." >}}
 
 ## Se repérer dans la barre latérale {#find-your-way-in-the-sidebar}
 
@@ -62,10 +62,26 @@ Une coche indique l’onglet que vous consultez. Le nombre à la fin de la ligne
 | Ouvrir le menu d’une ligne | Cliquez sur **`⋯`**, ou faites un clic droit sur la ligne |
 | Masquer les espaces de travail dont vous n’avez pas besoin pour l’instant | Choisissez **Filter Workspaces** dans le menu de **Workspaces**, et saisissez une partie du titre |
 | Changer l’ordre | Choisissez **Sort By** dans le menu de **Workspaces** |
+| Laisser plus de place aux titres | Choisissez **Compact Indentation** dans le menu de **Workspaces**. Ce paramètre s’applique aussi à **Files**. |
+| Ranger un espace de travail terminé | [Archivez-le ou supprimez-le](/docs/workspace/archive-and-delete/) |
 
 La liste sous le titre **Workspaces** regroupe les [onglets qui ont besoin de vous](/docs/workspace/attention/) dans tous vos espaces de travail.
 
 Pour ranger les espaces de travail dans l’ordre de votre choix, conservez **Sort By → Manual** et faites glisser une ligne. Vous ne pouvez pas faire glisser une ligne vers une autre position lorsqu’un filtre ou un autre ordre de tri est actif. Un espace de travail épinglé reste au-dessus des autres.
+
+## Regrouper les espaces de travail par dépôt {#group-the-workspaces-by-repository}
+
+Pour afficher ensemble les espaces de travail d’un même dépôt, ouvrez le menu **`⋯`** à côté de **Workspaces**, et choisissez **Sort By → Group by Repository**.
+
+{{< screenshot src="workspaces-by-repository" alt="La barre latérale avec un groupe pour chaque dépôt et, en dessous, les groupes Several repositories et No repository" caption="Chaque espace de travail figure dans le groupe de son dépôt." >}}
+
+Les dossiers des onglets d’un espace de travail déterminent son groupe : vous ne pouvez donc pas le faire glisser vers un autre groupe. Trois autres groupes suivent les dépôts :
+
+- **Several repositories** contient les espaces de travail dont les onglets utilisent plusieurs dépôts.
+- **No repository** contient les espaces de travail dont les dossiers ne sont pas gérés par Git.
+- **Repository not known** n’apparaît que lorsqu’une machine est hors ligne et que ce navigateur n’a jamais vu ses dossiers.
+
+Cliquez sur l’en-tête d’un groupe pour le replier. Les espaces de travail épinglés restent sous **Pinned**, et les espaces de travail archivés ne sont pas regroupés. `leapmux workspace list --by-repository` affiche les mêmes groupes.
 
 ## Épingler un dépôt ou un dossier {#pin-a-repository-or-a-folder}
 
@@ -84,50 +100,6 @@ Le menu d’un checkout épinglé contient les commandes suivantes :
 
 Un checkout épinglé le reste lorsque vous changez sa branche. Une épingle ne donne pas à vos agents l’accès au dossier.
 
-## Déplacer un checkout dans son propre espace de travail {#move-a-checkout-to-its-own-workspace}
-
-Attribuez à un checkout son propre espace de travail lorsqu’un même espace de travail contient deux travaux distincts. Ouvrez le menu **`⋯`** du checkout dans la barre latérale, puis choisissez l’une des commandes suivantes :
-
-- **Move Checkout to New Workspace** déplace tous les onglets du checkout dans un nouvel espace de travail et ouvre celui-ci. Le titre est le nom de la branche, ou celui du dossier du dépôt si le checkout est sur la branche par défaut ou n’est sur aucune branche.
-- **Archive Checkout Tabs…** déplace aussi les onglets, puis archive le nouvel espace de travail. Les agents et les terminaux de ces onglets s’arrêtent.
-
-Le menu ne contient ces commandes que lorsque l’espace de travail a aussi des onglets à un autre emplacement. Si LeapMux ne peut pas déplacer un onglet, un message indique combien d’onglets n’ont pas été déplacés. Le nouvel espace de travail s’ouvre alors, et LeapMux ne l’archive pas.
-
-En ligne de commande, `leapmux workspace move-checkout <workspace> <path>` déplace les onglets d’un checkout. Ajoutez `--archive` pour archiver le nouvel espace de travail.
-
-## Archiver ou supprimer un espace de travail {#archive-or-delete-a-workspace}
-
-Archivez un espace de travail lorsque vous souhaitez conserver l’historique de ses discussions. Supprimez l’espace de travail lorsque vous n’avez pas besoin de cet historique.
-
-| | **Archive** | **Delete** |
-| --- | --- | --- |
-| Agents et terminaux en cours d’exécution | S’arrêtent | S’arrêtent |
-| Onglets, historique des discussions et disposition | Conservés, en lecture seule | Supprimés |
-| Fichiers, branches et worktrees | Restent sur le disque | Restent sur le disque, sauf un dossier Scratch que vous choisissez de supprimer |
-| Retour en arrière | **Unarchive** | Aucun |
-
-{{< callout type="warning" >}}
-Vous ne pouvez pas annuler la suppression d’un espace de travail.
-{{< /callout >}}
-
-1. Ouvrez le menu **`⋯`** de l’espace de travail.
-2. Choisissez **Archive** ou **Delete**.
-3. Confirmez dans la boîte de dialogue.
-
-Lorsque vous supprimez un espace de travail qui utilise un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project), la boîte de dialogue contient une case à cocher pour supprimer aussi le dossier. Tous les fichiers du dossier sont alors supprimés, et vous ne pouvez pas annuler cette suppression. La case à cocher n’apparaît pas lorsque la machine est hors ligne.
-
-Vous pouvez aussi faire glisser l’espace de travail sur la section **Archived**. La même boîte de dialogue s’ouvre alors.
-
-Si une machine est hors ligne à ce moment, ses agents et ses terminaux s’arrêtent lorsqu’elle se connecte de nouveau.
-
-Un espace de travail archivé est déplacé dans la section **Archived**. Vous pouvez lire l’historique de ses discussions, mais vous ne pouvez pas envoyer de message, ouvrir d’onglet ni changer de branche.
-
-Pour poursuivre le travail, choisissez **Unarchive** dans le menu de l’espace de travail. LeapMux redémarre les agents de l’espace de travail et reprend le traitement de leurs files d’attente. Le tour que l’archivage a arrêté ne se poursuit pas : demandez donc à l’agent de continuer. Pour démarrer un nouveau shell dans un terminal, appuyez sur `Enter` dans celui-ci.
-
-Le menu **`⋯`** à côté de **Archived** contient deux autres commandes. **Unarchive All** rétablit tous les espaces de travail archivés. **Empty Archive…** supprime tous les espaces de travail archivés.
-
-Un espace de travail supprimé laisse ses worktrees sur le disque. Pour les supprimer, consultez la section [Nettoyer les anciens worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees). Pour connaître les autres événements qui arrêtent un agent, consultez la page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/).
-
 ## Utiliser un espace de travail sur plusieurs appareils {#use-a-workspace-on-several-devices}
 
 Vous voyez les mêmes espaces de travail dans chaque navigateur et chaque application LeapMux Desktop connectés au même Hub avec votre compte. Une modification faite sur un appareil apparaît immédiatement sur les autres. Si deux appareils modifient le même élément au même moment, la modification la plus récente est conservée.
@@ -136,8 +108,9 @@ Vous voyez les mêmes espaces de travail dans chaque navigateur et chaque applic
 | --- | --- |
 | Les espaces de travail, leurs titres, leur ordre et leurs épingles | L’espace de travail, la tuile et l’onglet que vous consultez |
 | Les onglets et leurs titres | Le texte que vous avez écrit sans l’envoyer |
-| Les tuiles, leurs tailles et les fenêtres flottantes | Les [brouillons](/docs/workspace/open-a-tab/#drafts) et la liste des onglets fermés |
-| Les agents, les terminaux et leur sortie | L’ordre de tri, les filtres et les groupes repliés de la barre latérale |
+| Les tuiles, leurs tailles et les fenêtres flottantes | Les [brouillons](/docs/workspace/open-a-tab/#drafts) |
+| Les agents, les terminaux et leur sortie | L’ordre de tri, les filtres et les groupes de la barre latérale |
+| La [mémoire partagée](/docs/workspace/shared-memory/) | La liste des onglets fermés |
 
 Pour ouvrir les espaces de travail de votre ordinateur sur un téléphone ou sur un autre ordinateur, consultez la page [Utiliser un téléphone ou un autre ordinateur](/docs/machines/phone-and-other-devices/).
 
@@ -151,9 +124,9 @@ La connexion au Hub peut échouer pendant que LeapMux crée un espace de travail
 
 Si l’espace de travail s’ouvre sans disposition, cliquez sur **Retry Load**.
 
-### Une ligne affiche « Locked workspace » {#a-row-shows-locked-workspace}
+### Un espace de travail n’a pas de titre {#a-workspace-has-no-title}
 
-Cet appareil ne possède pas la clé qui donne accès au titre. Vous pouvez tout de même ouvrir l’espace de travail et utiliser ses onglets. La section [Un appareil ne peut pas lire les titres](/docs/preferences/account/#a-device-cannot-read-the-titles) explique comment obtenir la clé.
+Les titres se trouvent sur vos machines, et aucune d’elles n’est en ligne. La ligne affiche à la place le dépôt ou un onglet de l’espace de travail, et vous pouvez tout de même ouvrir cet espace de travail. Démarrez l’une de vos machines pour retrouver les titres.
 
 ### Un emplacement épinglé affiche un avertissement {#a-pinned-location-shows-a-warning}
 
@@ -175,6 +148,7 @@ Vous pouvez désépingler une ligne même lorsque sa machine est hors ligne. Si 
 
 ## Pages associées {#related}
 
-- [Onglets](/docs/workspace/tabs/) : fermez, rouvrez et déplacez les onglets d’un espace de travail.
+- [Onglets](/docs/workspace/tabs/) : fermez, rouvrez et déplacez des onglets, ou donnez à un checkout son propre espace de travail.
+- [Archiver ou supprimer un espace de travail](/docs/workspace/archive-and-delete/) : rangez vos anciens travaux.
 - [Worktrees et branches](/docs/workspace/worktrees-and-branches/) : attribuez à chaque agent sa propre copie du dépôt.
-- [Commandes des espaces de travail et des onglets](/docs/reference/commands/workspaces-and-tabs/) : créez, archivez et exportez des espaces de travail depuis un script.
+- [Commandes des espaces de travail et des onglets](/docs/reference/commands/workspaces-and-tabs/) : créez, répertoriez et archivez des espaces de travail depuis un script.

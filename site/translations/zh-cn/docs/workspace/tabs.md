@@ -3,7 +3,7 @@ title: "标签页"
 description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
-source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+source_blob: a43cf15ec3121e1e00bd300f609b190bb2d5f4c1
 ---
 
 一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
@@ -90,6 +90,17 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - **左侧边栏中的工作空间**，以便移到该工作空间
 
 无法将标签页拖放到 tile 的中间或边缘。如需将标签页放在另一个标签页旁边，请先拆分 tile。
+
+### 将 checkout 移到单独的工作空间 {#move-a-checkout-to-its-own-workspace}
+
+如果一个工作空间中包含两项工作，可以将其中一个 checkout 移到单独的工作空间。在侧边栏中打开该 checkout 的 **`⋯`** 菜单，然后选择以下命令之一：
+
+- **Move Checkout to New Workspace** 会将该 checkout 的所有标签页移到新的工作空间，并打开该工作空间。新工作空间的标题为分支名称；如果 checkout 位于默认分支，或不在任何分支上，则为仓库文件夹的名称。
+- **Archive Checkout Tabs…** 也会移动这些标签页，然后归档新的工作空间。这些标签页中的智能体和终端会停止。
+
+只有当工作空间在其他位置也有标签页时，菜单才会显示这些命令。如果 LeapMux 无法移动某个标签页，会显示一条消息，说明有多少个标签页未移动。此时，新的工作空间会打开，并且 LeapMux 不会将其归档。
+
+在命令行中，`leapmux workspace move-checkout <workspace> <path>` 会移动 checkout 的标签页。添加 `--archive` 可以归档新的工作空间。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 

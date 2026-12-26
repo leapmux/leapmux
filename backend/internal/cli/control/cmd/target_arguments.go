@@ -31,6 +31,13 @@ var extraTargetArguments = map[string]struct{}{
 	"tile-b":     {},
 	"window":     {},
 	"section":    {},
+
+	"entry":        {},
+	"change":       {},
+	"level":        {},
+	"repository":   {},
+	"repository-a": {},
+	"repository-b": {},
 }
 
 func isTargetArgument(name string) bool {

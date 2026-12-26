@@ -99,9 +99,8 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
       continue
     answered = answer.seq
     for (const row of answer.workspaces) {
-      const known = rows.get(row.id)
       // The page can be older than the live row that this browser saw last.
-      if (archivedIds.has(row.id) && !live.has(row.id) && (!known || known.revision <= row.revision))
+      if (archivedIds.has(row.id) && !live.has(row.id) && !rows.has(row.id))
         rows.set(row.id, row)
     }
     for (const id of Object.keys(answer.layout?.workspaces ?? {})) {

@@ -27,15 +27,11 @@ import (
 // when the user moves the worktree or checks the branch out again.
 
 const (
-	msgReviewByAgent      = "an agent can read the review of the user, but it cannot change it"
 	msgReviewDetachedHead = "Check out a branch to review it."
 	msgReviewFileChanged  = "The file changed after you opened it. Look at it again before you mark it."
 	msgReviewClaimed      = "Another device or command sends these comments now. Look at them again in a minute."
 	msgReviewDraftsGone   = "Another device or command changed these comments. Look at them again, and then send them."
 )
-
-// userReview refuses every agent, because a mark and a comment state what the user saw and wrote.
-var userReview = agentRule{callers: noAgent, refusal: msgReviewByAgent}
 
 // reviewBranch identifies the review state of one branch.
 type reviewBranch struct {
@@ -112,9 +108,6 @@ func (svc *Service) handleListReviewMarks(ctx context.Context, caller channel.Ca
 }
 
 func (svc *Service) handleMarkFileReviewed(ctx context.Context, caller channel.Caller, r *leapmuxv1.MarkFileReviewedRequest, sender channel.ResponseWriter) {
-	if svc.refuseAgentCall(caller, userReview, r, "", sender) {
-		return
-	}
 	owner, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
 		sendPermissionDenied(sender, "access denied")
@@ -261,9 +254,6 @@ func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment) string {
 }
 
 func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller channel.Caller, r *leapmuxv1.SaveReviewDraftCommentRequest, sender channel.ResponseWriter) {
-	if svc.refuseAgentCall(caller, userReview, r, "", sender) {
-		return
-	}
 	owner, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
 		sendPermissionDenied(sender, "access denied")
@@ -338,9 +328,6 @@ func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller cha
 // handleClaimReviewDraftComments reserves the comments that the caller sends. Two devices can show
 // the same comments, and only one of them gets the claim.
 func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller channel.Caller, r *leapmuxv1.ClaimReviewDraftCommentsRequest, sender channel.ResponseWriter) {
-	if svc.refuseAgentCall(caller, userReview, r, "", sender) {
-		return
-	}
 	owner, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
 		sendPermissionDenied(sender, "access denied")
@@ -402,18 +389,12 @@ func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller c
 	sendProtoResponse(sender, response)
 }
 
-func (svc *Service) handleReleaseReviewDraftComments(_ context.Context, caller channel.Caller, r *leapmuxv1.ReleaseReviewDraftCommentsRequest, sender channel.ResponseWriter) {
-	if svc.refuseAgentCall(caller, userReview, r, "", sender) {
-		return
-	}
+func (svc *Service) handleReleaseReviewDraftComments(_ context.Context, _ channel.Caller, r *leapmuxv1.ReleaseReviewDraftCommentsRequest, sender channel.ResponseWriter) {
 	svc.reviewClaims.release(r.GetClaimId())
 	sendProtoResponse(sender, &leapmuxv1.ReleaseReviewDraftCommentsResponse{})
 }
 
 func (svc *Service) handleDeleteReviewDraftComments(ctx context.Context, caller channel.Caller, r *leapmuxv1.DeleteReviewDraftCommentsRequest, sender channel.ResponseWriter) {
-	if svc.refuseAgentCall(caller, userReview, r, "", sender) {
-		return
-	}
 	owner, ok := userid.OwnerFilter(caller.UserID)
 	if !ok {
 		sendPermissionDenied(sender, "access denied")

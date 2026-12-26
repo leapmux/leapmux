@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -126,7 +126,7 @@ LeapMux 中您看得到的部分，也就是瀏覽器中的網頁，或 LeapMux 
 
 ### Hub {#hub}
 
-將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置。對於您的聊天內容、檔案與工作空間的標題，Hub 只能看到加密後的形式。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
+將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置。對於您的聊天內容、檔案、工作空間標題與共享記憶，Hub 只能看到加密後的形式。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ## R {#r}
 
-### Recovery Key（復原金鑰） {#recovery-key}
-
-用來解密工作空間標題的金鑰副本。如果沒有任何 Worker 可用，新裝置就需要使用復原金鑰。復原金鑰無法用來復原您的帳號。請參閱[帳號與已連結的應用程式](/docs/preferences/account/#save-your-recovery-key)。
-
 ### Registration key（註冊金鑰） {#registration-key}
 
 允許一台機器不經瀏覽器核准就加入 Hub 的金鑰。此金鑰供指令碼使用，只能使用一次，有效期間為 {{< duration registration-key-ttl >}}。請參閱[透過指令碼註冊](/docs/self-hosting/managing-workers/#register-from-a-script)。
+
+### Role（角色） {#role}
+
+您為代理程式定義的職務，例如「Reviewer」（審查者）。角色有自己的指示與條目，也可以為新的代理程式選取程式、模型、推理強度與權限。請參閱[為代理程式指定角色](/docs/workspace/shared-memory/#give-an-agent-a-role)。
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ LeapMux 建立的新空白資料夾，供您在儲存庫之外進行實驗。關
 代理程式已儲存的對話。工作階段會留在代理程式所在的機器上，您可以在重新啟動後繼續該對話。請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
 
 對您的帳號而言，工作階段是指一個瀏覽器的登入狀態，或 LeapMux Desktop 在一台電腦上的登入狀態。請參閱[登出其他裝置](/docs/preferences/account/#sign-out-another-device)。
+
+### Shared memory（共享記憶） {#shared-memory}
+
+您的所有代理程式都會讀取的事實與指示，不論代理程式來自哪家廠商。一個條目就是一項事實。您的每台機器都會保存完整的共享記憶。請參閱[共享記憶與角色](/docs/workspace/shared-memory/)。
 
 ### Snapshot（快照） {#snapshot}
 
@@ -290,7 +294,7 @@ LeapMux Desktop 的第一個畫面，您可以在其中選取 **Solo** 或 **Dis
 
 ### Workspace（工作空間） {#workspace}
 
-用於一項工作的一組分頁，有自己的標題與版面配置。其中的分頁可以使用您任何一台機器上的任何資料夾。只有您的裝置與 Worker 持有工作空間標題的金鑰。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
+用於一項工作的一組分頁，有自己的標題與版面配置。其中的分頁可以使用您任何一台機器上的任何資料夾。標題由您的 Worker 保存，Hub 無法讀取。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

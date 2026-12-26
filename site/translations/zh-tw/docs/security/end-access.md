@@ -3,7 +3,7 @@ title: "終止存取權"
 description: "裝有 LeapMux 的裝置遭竊時的處理方式，以及如何終止應用程式、瀏覽器、Worker、使用者或 Hub 上所有認證資訊的存取權。"
 type: docs
 weight: 3
-source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
+source_blob: cb1be3be7e0c03a817c68245a6cfd17a365d8e6b
 ---
 
 本頁說明裝置遭竊時的處理方式，以及如何終止對您的帳號或 Hub 的任何其他存取權。
@@ -13,7 +13,7 @@ source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
 請在另一部裝置上依序執行下列步驟。如果該裝置只在 Solo 模式中使用 LeapMux，其 Hub 也在該裝置上，因此只有步驟 5 有幫助。
 
 1. **移除該裝置的密碼金鑰。**\ 開啟 **Preferences → Account**。在 **Passkeys** 下，按一下該密碼金鑰旁的 **Remove**。請先執行此步驟，因為變更密碼後，密碼金鑰仍然有效。如果這是您唯一的密碼金鑰，而且您沒有密碼，LeapMux 會在此要求您設定新密碼。
-2. **取消註冊該裝置的 Worker**（如果該裝置執行過 Worker）。在側邊欄的 **Workers** 區段中，開啟該機器的選單，然後選擇 **Deregister…**。如果略過此步驟，持有該裝置檔案的人仍然可以取得能以您的身分執行操作的認證資訊。如果您有其他 Worker，應用程式會在此步驟之後建立[新的標題金鑰](/docs/self-hosting/managing-workers/#remove-a-worker)，因此該裝置無法讀取您此後撰寫的工作空間標題。如果沒有其他 Worker，則會繼續使用舊的標題金鑰，直到您新增 Worker 為止。應用程式建立新的金鑰後，依照[儲存復原金鑰](/docs/preferences/account/#save-your-recovery-key)的說明，重新下載復原金鑰。
+2. **取消註冊該裝置的 Worker**（如果該裝置執行過 Worker）。在側邊欄的 **Workers** 區段中，開啟該機器的選單，然後選擇 **Deregister…**。如果略過此步驟，持有該裝置檔案的人仍然可以取得能以您的身分執行操作的認證資訊。執行此步驟後，該裝置不會再取得工作空間標題與[共享記憶](/docs/workspace/shared-memory/)之後的變更，但會保留已有的副本。如果這是您唯一的機器，[您會同時失去這兩者](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)，因此應用程式會再次詢問您。
 3. **變更您的密碼。**\ 在 **Password** 下輸入新密碼，然後按一下 **Change Password**。此操作會讓所有其他工作階段、所有應用程式認證資訊與所有服務權杖（token）失效，包括竊賊在此期間建立的項目。
 4. **檢查您的帳號。**\ 確認電子郵件地址、密碼金鑰與已連結的帳號都屬於您，**Sessions** 只顯示標有 **This session** 的工作階段，而且您認得 **Workers** 下的每一台機器。
 5. **終止 LeapMux 無法控制的存取權。**\ 該裝置還存有您的程式開發代理程式的登入資訊、SSH 金鑰與 Git 權杖。請透過各自的提供者逐一撤銷這些認證資訊，並從其他機器移除該裝置的 SSH 金鑰。
@@ -28,9 +28,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password` 會要求輸入新密碼、刪除所有密碼金鑰，並讓該使用者的所有工作階段、應用程式認證資訊、服務權杖與委派權杖失效。`admin worker deregister` 無法更換該使用者的[標題金鑰](/docs/self-hosting/managing-workers/#remove-a-worker)。如果該使用者有其他 Worker，應用程式會在該使用者下次開啟應用程式時更換該金鑰。
+`reset-password` 會要求輸入新密碼、刪除所有密碼金鑰，並讓該使用者的所有工作階段、應用程式認證資訊、服務權杖與委派權杖失效。如果該裝置是使用者唯一的機器，請在 `admin worker deregister` 加上 `--remove-only-copy`。之後，該使用者在 LeapMux 中就不再有工作空間標題與共享記憶。
 
-遭竊 Worker 的磁碟上存有未加密的對話與終端機輸出。請在每個 Worker 上使用作業系統的磁碟加密功能。
+遭竊 Worker 的磁碟上存有對話、終端機輸出、您所有工作空間的標題，以及共享記憶，且全都未加密。請在每個 Worker 上使用作業系統的磁碟加密功能。
 
 ## 終止某一種存取權 {#end-one-kind-of-access}
 

@@ -84,6 +84,29 @@ func TestReadControlRequest_AShellPermissionStatesEachResourceOnItsOwnLine(t *te
 	assert.Equal(t, `{"resources":[]}`, permission.GetInputJson())
 }
 
+// The resources hold only the commands that OpenCode finds. The user must see the text around them.
+func TestReadControlRequest_AShellPermissionShowsTheWholeCommand(t *testing.T) {
+	t.Parallel()
+	const payload = `{"type":"permission.asked","data":{"id":"per_1","sessionID":"ses_1","action":"shell","resources":["leapmux memory list"]},"request":{"tool_name":"shell","tool_use_id":"call"}}`
+	const command = `PATH=/x; (leapmux memory list) &`
+	input := agent.NewControlRequestInput([]byte(payload))
+	assert.Equal(t, "leapmux memory list", opencodeProvider{}.ReadControlRequest(input).GetPermission().GetCommand(), "the call has no row yet")
+	row := agent.MessageContent{
+		Original:     []byte(`{"type":"session.tool.called","data":{"id":"c1","input":{"command":"` + command + `"}}}`),
+		Supplemental: []byte(`[{"type":"session.tool.input.started","data":{"id":"c1","name":"shell"}},{"type":"session.tool.called"}]`),
+	}
+	input.SpanRequest = func(spanID string) (agent.MessageContent, bool) { return row, spanID == "call" }
+	permission := opencodeProvider{}.ReadControlRequest(input).GetPermission()
+	assert.Equal(t, command, permission.GetCommand())
+	assert.Equal(t, `{}`, permission.GetInputJson())
+	got, ok := opencodeProvider{}.ShellCommandOf(input)
+	assert.True(t, ok)
+	assert.Equal(t, command, got)
+
+	row.Supplemental = []byte(`[]`)
+	assert.Equal(t, "leapmux memory list", opencodeProvider{}.ReadControlRequest(input).GetPermission().GetCommand(), "nobody knows the tool of the call")
+}
+
 // The resources are what the user approves, so a metadata member of the same
 // name cannot hide them.
 func TestReadControlRequest_TheResourcesWinOverTheMetadata(t *testing.T) {

@@ -40,7 +40,6 @@ import (
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -711,7 +710,7 @@ func setupDirectOpenChannelEnv(t *testing.T) *directOpenChannelEnv {
 	}))
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(user.ID), SealedMeta: sealtest.WorkspaceMeta(t, user.ID, workspaceID, "ws"), RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: userid.MustNew(user.ID), RootNodeID: id.Generate(),
 	}))
 
 	wMgr := workermgr.New(service.NewWorkerReachAuthorizer(st))

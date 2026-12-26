@@ -57,6 +57,7 @@ function emptyRepoState(): RepoGitState {
     toplevel: '',
     branch: '',
     originUrl: '',
+    repositoryKey: '',
     isWorktree: false,
     ahead: 0,
     behind: 0,

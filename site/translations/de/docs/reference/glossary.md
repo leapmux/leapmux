@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -126,7 +126,7 @@ Eine Kachel, die in Zeilen und Spalten geteilt ist, höchstens 20 mal 20. Siehe 
 
 ### Hub {#hub}
 
-Der Server, der Ihre Browser mit Ihren Workern verbindet. Er speichert die Konten, die Workspaces und das Layout. Ihre Chats, Ihre Dateien und die Titel Ihrer Workspaces sieht er nur in verschlüsselter Form. Siehe [So funktioniert LeapMux](/docs/getting-started/how-it-works/).
+Der Server, der Ihre Browser mit Ihren Workern verbindet. Er speichert die Konten, die Workspaces und das Layout. Ihre Chats, Ihre Dateien, die Titel Ihrer Workspaces und das gemeinsame Gedächtnis sieht er nur in verschlüsselter Form. Siehe [So funktioniert LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ Eine Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über jedem Tab öffnen und schl
 
 ## R {#r}
 
-### Recovery Key (Wiederherstellungsschlüssel) {#recovery-key}
-
-Eine Kopie des Schlüssels, mit dem sich die Titel Ihrer Workspaces entschlüsseln lassen. Ein neues Gerät benötigt den Recovery Key, wenn keiner Ihrer Worker verfügbar ist. Ihr Konto können Sie damit nicht wiederherstellen. Siehe [Konto und verbundene Apps](/docs/preferences/account/#save-your-recovery-key).
-
 ### Registration key (Registrierungsschlüssel) {#registration-key}
 
 Ein Schlüssel, mit dem ein Rechner einem Hub ohne Genehmigung im Browser beitreten kann. Er ist für Skripte vorgesehen. Er funktioniert ein einziges Mal und ist {{< duration registration-key-ttl >}} lang gültig. Siehe [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role (Rolle) {#role}
+
+Eine von Ihnen definierte Aufgabe für Agents, zum Beispiel „Reviewer“. Eine Rolle hat eigene Anweisungen und Einträge und kann das Programm, das Modell, den Denkaufwand und die Berechtigungen eines neuen Agents vorgeben. Siehe [Einem Agent eine Rolle zuweisen](/docs/workspace/shared-memory/#give-an-agent-a-role).
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ Ein Programm, das das Betriebssystem von selbst startet, wenn Sie sich am Comput
 Die gespeicherte Unterhaltung eines Agents. Sie bleibt auf dem Rechner des Agents, und Sie können sie nach einem Neustart fortsetzen. Siehe [Neu starten, fortsetzen und forken](/docs/agents/restart-and-fork/).
 
 Bei Ihrem Konto ist eine Sitzung die Anmeldung eines Browsers oder von LeapMux Desktop auf einem Computer. Siehe [Ein anderes Gerät abmelden](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory (gemeinsames Gedächtnis) {#shared-memory}
+
+Die Fakten und Anweisungen, die alle Ihre Agents lesen, unabhängig von deren Anbieter. Ein einzelner Fakt ist ein Eintrag. Jeder Ihrer Rechner speichert das vollständige Gedächtnis. Siehe [Gemeinsames Gedächtnis und Rollen](/docs/workspace/shared-memory/).
 
 ### Snapshot {#snapshot}
 
@@ -290,7 +294,7 @@ Der Ordner, in dem ein Agent oder ein Terminal arbeitet. Jeder Tab hat einen eig
 
 ### Workspace {#workspace}
 
-Eine Gruppe von Tabs für eine Aufgabe, mit eigenem Titel und eigenem Layout. Die Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Nur Ihre Geräte und Ihre Worker haben den Schlüssel für den Titel. Ihre Workspaces sehen auf jedem Gerät, auf dem Sie sich anmelden, gleich aus. Siehe [Workspaces](/docs/workspace/workspaces/).
+Eine Gruppe von Tabs für eine Aufgabe, mit eigenem Titel und eigenem Layout. Die Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Den Titel speichern Ihre Worker, und der Hub kann ihn nicht lesen. Ihre Workspaces sehen auf jedem Gerät, auf dem Sie sich anmelden, gleich aus. Siehe [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

@@ -20,7 +20,7 @@ func TestACPClearContextEndsLiveCompaction(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newRetiringTestAgent(t)
 	providerkit.PublishCompaction(a.sink, "auto")
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	value, found := sink.LastSessionInfoValue(contracts.SessionInfoKeyCompaction)
 	require.True(t, found)
@@ -62,7 +62,7 @@ func TestACPSessionRetirementPreservesAnIdentityRefusedChild(t *testing.T) {
 	row, found := sink.BackgroundTask("call-spawn")
 	require.True(t, found)
 	services.resetWrites()
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "session-2", sessionID)
 	assert.Empty(t, services.recordedWrites())
@@ -96,7 +96,7 @@ func TestACPUnchangedOrFailedSessionReplacementKeepsChildIdentityRefusal(t *test
 			a.sink = services
 			validateRefusalChild(&a.Base, "call-spawn", "native-new")
 			before := child.Messages()
-			_, err := a.ClearContext()
+			_, err := a.ClearContext("")
 			message := "current session ID"
 			if outcome == "failed replacement" {
 				message = "Session creation refused."
@@ -150,7 +150,7 @@ func TestACPCancelPrecedesControlWithdrawalWhenTheProviderRequiresIt(t *testing.
 			if operation == "interrupt" {
 				require.NoError(t, a.Interrupt(agent.StopContext{}))
 			} else {
-				_, err := a.ClearContext()
+				_, err := a.ClearContext("")
 				require.NoError(t, err)
 			}
 			syncTestPeer(t, a)
@@ -256,7 +256,7 @@ func TestACPClearContextReleasesTheOutgoingTurnBeforeTheNewSession(t *testing.T)
 	a.HandleOutput(elicitationRequest(t, 31, "session-1"))
 	require.Len(t, sink.PublishedControls(), 2)
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.Equal(t, "session-2", sessionID)
 	syncTestPeer(t, a)
@@ -294,7 +294,7 @@ func TestACPClearContextOfAnIdleSessionAnswersItsRequestsAndCancelsNothing(t *te
 	a.HandleOutput(permissionRequest(t, 35, "child-session"))
 	require.Len(t, sink.PublishedControls(), 1)
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	syncTestPeer(t, a)
 
@@ -308,7 +308,7 @@ func TestACPClearContextOfAnIdleSessionAnswersItsRequestsAndCancelsNothing(t *te
 func TestACPRefusesAControlRequestOfARetiredSession(t *testing.T) {
 	t.Parallel()
 	a, sink, requests := newRetiringTestAgent(t)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	a.HandleOutput(permissionRequest(t, 40, "session-1"))
@@ -389,7 +389,7 @@ func TestACPClearContextClosesTheRowsOfTheOutgoingSession(t *testing.T) {
 		RowKey: "call_done", Status: bgtask.StatusSucceeded, CloseRow: true, Mode: ModeCloseOnly,
 	})
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	for _, rowKey := range []string{"call_background", "shell:1"} {
@@ -414,7 +414,7 @@ func TestACPClearContextForgetsTheChildSessionsOfTheOutgoingSession(t *testing.T
 	childIDs := sink.ChildAgentIDs()
 	require.Len(t, childIDs, 1)
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	a.HandleSessionUpdateForTest(json.RawMessage(`{"sessionId":"child-session","update":{"sessionUpdate":"tool_call","toolCallId":"late_call","title":"Late","status":"pending"}}`))
@@ -440,7 +440,7 @@ func TestACPClearContextClosesTheOutgoingSessionWhenTheAgentAdvertisesIt(t *test
 	a, _, requests := newRetiringTestAgent(t)
 	a.SetClosesSessionsForTest(true)
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	syncTestPeer(t, a)
 
@@ -458,7 +458,7 @@ func TestACPClearContextStatesTheProviderMetadataOfTheClose(t *testing.T) {
 	a.SetClosesSessionsForTest(true)
 	a.hooks.CloseSessionMeta = map[string]any{"vendor/force": true}
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	syncTestPeer(t, a)
 
@@ -472,7 +472,7 @@ func TestACPClearContextSendsNoCloseToAnAgentThatAdvertisesNone(t *testing.T) {
 	t.Parallel()
 	a, _, requests := newRetiringTestAgent(t)
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	syncTestPeer(t, a)
 
@@ -487,7 +487,7 @@ func TestACPClearContextHandsTheOutgoingSessionToTheProvider(t *testing.T) {
 	var retired []string
 	a.hooks.RetireSession = func(sessionID string) { retired = append(retired, sessionID) }
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"session-1"}, retired)
@@ -510,7 +510,7 @@ func TestACPFailedClearContextRetiresNothing(t *testing.T) {
 	a.hooks.RetireSession = func(sessionID string) { retired = append(retired, sessionID) }
 	a.ApplySubagentObservation(&SubagentObservation{RowKey: "call_background", Title: "Background helper", Status: bgtask.StatusRunning})
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.Error(t, err)
 	syncTestPeer(t, a)
 
@@ -546,7 +546,7 @@ func TestACPClearContextRejectsARepeatedSessionIDBeforeCleanup(t *testing.T) {
 	sink.UpsertGoal(agent.GoalUpdate{Status: agent.GoalStatusActive, Objective: "Keep the current objective."})
 	a.AttachChildSession(ChildSessionTarget{RootSessionID: a.CurrentSessionID(), SessionID: "child-session", RowKey: "call_child"})
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.ErrorContains(t, err, "current session ID")
 	require.Empty(t, sessionID)
 	assert.Equal(t, "session-1", a.CurrentSessionID())
@@ -585,13 +585,13 @@ func TestACPClearContextRejectsAnotherObservedSessionID(t *testing.T) {
 			})
 			a.sink = agent.NewProviderServices(&agenttest.ControlSink{})
 			if previous == "retired root" {
-				_, err := a.ClearContext()
+				_, err := a.ClearContext("")
 				require.NoError(t, err)
 			} else {
 				require.True(t, a.AttachChildSession(ChildSessionTarget{RootSessionID: "session-1", SessionID: "child-session", RowKey: "child-row"}))
 			}
 			before := a.CurrentSessionID()
-			_, err := a.ClearContext()
+			_, err := a.ClearContext("")
 			require.ErrorContains(t, err, "existing session ID")
 			assert.Equal(t, before, a.CurrentSessionID())
 		})
@@ -648,7 +648,7 @@ func TestACPKeepsAnAnswerlessRequestThatOutlivesTheTurn(t *testing.T) {
 	t.Parallel()
 	for name, stop := range map[string]func(*testAgent) error{
 		"interrupt":     func(a *testAgent) error { return a.Interrupt(agent.StopContext{}) },
-		"context clear": func(a *testAgent) error { _, err := a.ClearContext(); return err },
+		"context clear": func(a *testAgent) error { _, err := a.ClearContext(""); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -675,7 +675,7 @@ func TestACPKeepsAnAnswerlessRequestThatOutlivesTheTurn(t *testing.T) {
 func TestACPRefusesAnAnswerlessRequestOfARetiredSessionWithAnError(t *testing.T) {
 	t.Parallel()
 	a, sink, requests := newRetiringTestAgent(t)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	frame, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 73, "method": "provider/question", "params": map[string]any{"sessionId": "session-1"}})
@@ -733,7 +733,7 @@ func TestACPClearContextReleasesTheChildAgentsOfTheOutgoingRows(t *testing.T) {
 	})
 	require.True(t, a.FeedChildUpdate("call_background", json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Half done."}}`)))
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"child-of-call_background"}, probe.releasedChildren())
@@ -759,7 +759,7 @@ func TestACPClearContextEndsAChildThatTheRegistryResolved(t *testing.T) {
 	require.True(t, a.FeedChildUpdate("call_old", json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Cut off."}}`)))
 	require.Empty(t, sink.Child("child-of-call_old").Messages(), "the text waits for the end of its segment")
 
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err)
 
 	messages := sink.Child("child-of-call_old").Messages()
@@ -784,7 +784,7 @@ func TestACPClearContextPreservesTheNativeOutcomeOfARetainedClose(t *testing.T) 
 	require.Equal(t, bgtask.StatusRunning, row.Status, "the registry refused the close")
 	probe.setFailClose(false)
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	row, ok = sink.BackgroundTask("call_flaky")
@@ -800,7 +800,7 @@ func TestACPClearContextClosesARenamedRowUnderItsNewKey(t *testing.T) {
 	a.ApplySubagentObservation(&SubagentObservation{RowKey: "call-1", Title: "helper", Status: bgtask.StatusRunning})
 	a.ApplySubagentObservation(&SubagentObservation{RowKey: "ses-1", RenameFrom: "call-1", Status: bgtask.StatusRunning})
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"ses-1"}, agenttest.RowKeys(&sink.Sink))
@@ -834,7 +834,7 @@ func TestACPControlRequestObserverReadsEachPublishedRequestFirst(t *testing.T) {
 		assert.Equal(t, "plan of "+observed[index], request.Plan, "the request states the plan of its observer")
 	}
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	a.HandleOutput(permissionRequest(t, 83, "session-1"))
 	syncTestPeer(t, a)
@@ -887,7 +887,7 @@ func TestACPStoresTheTextBeforeAControlRequest(t *testing.T) {
 func TestACPRefusesANotificationOfARetiredSessionWithoutAnAnswer(t *testing.T) {
 	t.Parallel()
 	a, sink, requests := newRetiringTestAgent(t)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	syncTestPeer(t, a)
 	before := len(requests())
@@ -915,7 +915,7 @@ func TestACPClearContextOfNoSessionRetiresNothing(t *testing.T) {
 	var retired []string
 	a.hooks.RetireSession = func(sessionID string) { retired = append(retired, sessionID) }
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.Equal(t, "session-2", sessionID)
 	syncTestPeer(t, a)

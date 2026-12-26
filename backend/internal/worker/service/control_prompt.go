@@ -133,6 +133,11 @@ func unanswerableControlRequest() error {
 // caller's: a missing request ID, a decision about a request whose prompt
 // states a fault, or a decision that does not answer the prompt.
 func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest) (*leapmuxv1.AnswerControlResponse, error) {
+	return svc.answerControlBy(dbAgent, r, false)
+}
+
+// answerControlBy is answerControl. byLeapMux marks an answer that LeapMux gives in place of the user.
+func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest, byLeapMux bool) (*leapmuxv1.AnswerControlResponse, error) {
 	if r.GetRequestId() == "" {
 		return nil, invalidControlArgument("the control request ID is missing")
 	}
@@ -206,7 +211,7 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 		Prompt:    prompt,
 		Decision:  r.GetDecision(),
 	}
-	chosen := workerAnswer{claimToken: r.GetClaimToken(), observedRequest: &meta, originClientID: r.GetClientId()}
+	chosen := workerAnswer{claimToken: r.GetClaimToken(), observedRequest: &meta, originClientID: r.GetClientId(), byLeapMux: byLeapMux}
 	var answer agent.ControlAnswer
 	if native != nil {
 		answer, input.Decision, err = matchNativePermissionAnswer(plugin, input, native.GetContent())

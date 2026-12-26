@@ -1042,7 +1042,7 @@ func TestAgentEndEnvelopeYielded(t *testing.T) {
 func TestHandleAgentEndYieldedWhilePendingSteersKeepsTurnActiveAndClosesReply(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	lead, err := r.agent.SendInput("Start work.", nil)
+	lead, err := r.agent.SendInput(agent.Input{Text: "Start work."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,

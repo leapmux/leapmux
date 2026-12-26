@@ -94,7 +94,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
 
   const wsOps = useWorkspaceOperations({
     workspaces: () => props.workspaces,
-    titles: props.keyring,
+    titles: props.workspaceTitles,
     activeWorkspaceId: () => props.activeWorkspaceId,
     sectionStore: store,
     loadSections: props.loadSections,
@@ -118,6 +118,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
       : {}),
     // The `recent` sort ranks a workspace by its most recently activated tab.
     getTabsForWorkspace: (wsId: string) => props.view?.forWorkspace(wsId) ?? [],
+    searchableNames: id => props.workspaceRepositories.searchableNames(id),
     ...(props.onPostArchiveWorkspace !== undefined
       ? { onPostArchiveWorkspace: props.onPostArchiveWorkspace }
       : {}),
@@ -170,7 +171,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
   const createCtx = (): SectionDefContext => ({
     sectionStore: store,
     wsOps,
-    keyring: props.keyring,
+    workspaceTitles: props.workspaceTitles,
     archive: props.archive,
     getWorkspacesForGroup: sectionId => workspacesBySection().get(sectionId) ?? [],
     get activeWorkspaceId() { return props.activeWorkspaceId },
@@ -233,6 +234,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get attentionItems() { return props.attentionItems },
     attentionActions: props.attentionActions,
     reviewDebt: props.reviewDebt,
+    workspaceRepositories: props.workspaceRepositories,
+    attentionSettled: props.attentionSettled,
     get onSelectAttentionItem() { return props.onSelectAttentionItem },
     get onDismissAttentionItem() { return props.onDismissAttentionItem },
     get workers() { return props.workers },

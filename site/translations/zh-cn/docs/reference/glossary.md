@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -126,7 +126,7 @@ LeapMux 中您所看到的部分：浏览器中的网页，或者 LeapMux Deskto
 
 ### Hub {#hub}
 
-将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局。对于您的聊天、文件和工作空间标题，它只能看到加密后的形式。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
+将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局。对于您的聊天、文件、工作空间标题和共享记忆，它只能看到加密后的形式。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ## R {#r}
 
-### Recovery Key（恢复密钥） {#recovery-key}
-
-标题密钥的副本。标题密钥用于解密工作空间的标题。当您的所有 Worker 都不可用时，新设备需要使用恢复密钥。它不能恢复您的账户。请参阅[账户与已连接的应用](/docs/preferences/account/#save-your-recovery-key)。
-
 ### Registration key（注册密钥） {#registration-key}
 
 使一台机器无需在浏览器中批准即可加入 Hub 的密钥。它供脚本使用。它只能使用一次，有效期为 {{< duration registration-key-ttl >}}。请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
+
+### Role（角色） {#role}
+
+您为智能体定义的一种职责，例如“Reviewer”（审查者）。角色有自己的指令和条目，并且可以为新的智能体选定程序、模型、推理强度和权限。请参阅[为智能体分配角色](/docs/workspace/shared-memory/#give-an-agent-a-role)。
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ LeapMux 创建的全新空文件夹，用于在仓库之外进行试验。关闭
 智能体已保存的对话。它保留在智能体所在的机器上，重启后可以继续。请参阅[重启、恢复与分叉](/docs/agents/restart-and-fork/)。
 
 对于您的账户，会话是指一个浏览器或一台电脑上的 LeapMux Desktop 的登录状态。请参阅[让其他设备退出登录](/docs/preferences/account/#sign-out-another-device)。
+
+### Shared memory（共享记忆） {#shared-memory}
+
+您的所有智能体都会读取的事实和指令，无论智能体来自哪个厂商。一个事实就是一个条目。您的每台机器都保存完整的共享记忆。请参阅[共享记忆与角色](/docs/workspace/shared-memory/)。
 
 ### Snapshot（快照） {#snapshot}
 
@@ -290,7 +294,7 @@ tile 中的一项内容，共有八种类型：Agent、Terminal、Browser、File
 
 ### Workspace（工作空间） {#workspace}
 
-用于一项工作的一组标签页，有自己的标题和布局。其中的标签页可以使用您任意机器上的任意文件夹。只有您的设备和您的 Worker 持有工作空间标题的密钥。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
+用于一项工作的一组标签页，有自己的标题和布局。其中的标签页可以使用您任意机器上的任意文件夹。工作空间的标题由您的 Worker 保存，Hub 无法读取。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

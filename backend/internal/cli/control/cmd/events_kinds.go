@@ -25,8 +25,8 @@ import (
 //         during the gap.
 //       - delta (UserSyncDelta): updated workspace, layout, and worker domain
 //         snapshots:
-//           - workspace diffs print workspace.created, workspace.renamed, and
-//             workspace.deleted. A workspace that leaves the snapshot while the
+//           - workspace diffs print workspace.created and workspace.deleted. The
+//             Hub knows no title. A workspace that leaves the snapshot while the
 //             sidebar items place it in the archive prints workspace.archived, and
 //             its return prints workspace.unarchived
 //           - layout diffs print tab.opened, tab.closed, and tab.moved
@@ -56,6 +56,10 @@ import (
 //       - TerminalBell, TerminalNotification, TerminalTitleChanged and
 //         TerminalProgress: terminal.bell, terminal.notification,
 //         terminal.title and terminal.progress.
+//   - The WatchWorkerPrivateEvents stream of one Worker, which can be a Worker without a
+//     tab in scope, because each Worker has every title:
+//       - AccountStoreLevel: the stream reads the titles again when workspace_position
+//         rises, and each difference prints workspace.renamed (live-only).
 //   - Each Worker's WatchWorkerPrivateEvents stream (live-only):
 //       - TabRenamed: tab.renamed.
 //       - TabStatusChanged: tab.status.
@@ -147,7 +151,7 @@ type eventKind struct {
 // eventKinds lists the vocabulary in the order of the help.
 var eventKinds = []eventKind{
 	{kindWorkspaceCreated, sourceHub, true, replayHubLayout, "a workspace was created"},
-	{kindWorkspaceRenamed, sourceHub, false, replayHubLayout, "a workspace has a new title"},
+	{kindWorkspaceRenamed, sourceWorker, true, replayNone, "a workspace has a new title"},
 	{kindWorkspaceArchived, sourceHub, true, replayNone, "a workspace was archived; its tabs stop, and they print no tab.closed"},
 	{kindWorkspaceUnarchived, sourceHub, true, replayNone, "a workspace left the archive"},
 	{kindWorkspaceDeleted, sourceHub, true, replayHubLayout, "a workspace was deleted"},

@@ -285,8 +285,8 @@ func (s *workerStore) MarkDeleted(ctx context.Context, id string) error {
 }
 
 // remove runs one statement that soft-deletes the worker id. When the statement
-// changed the row, the same transaction deletes the sealed account keys of the worker
-// and requires a new account key; see store.WorkerStore.Deregister.
+// changed the row, the same transaction deletes what the account store holds for the
+// worker; see store.WorkerStore.Deregister.
 func (s *workerStore) remove(ctx context.Context, id string, softDelete func(q *gendb.Queries) (sql.Result, error)) (int64, error) {
 	var removed int64
 	err := (&mysqlStore{conn: s.conn}).RunInTransaction(ctx, func(tx store.Store) error {
@@ -296,10 +296,15 @@ func (s *workerStore) remove(ctx context.Context, id string, softDelete func(q *
 		if err != nil || n == 0 {
 			return err
 		}
-		if err := conn.q.RequireAccountKeyRotationForWorker(ctx, id); err != nil {
-			return conn.queryError(err)
+		worker, err := tx.Workers().GetByIDIncludeDeleted(ctx, id)
+		if err != nil {
+			return err
 		}
-		return conn.queryError(conn.q.DeleteWorkerSealedAccountKeys(ctx, gendb.DeleteWorkerSealedAccountKeysParams{WorkerID: id}))
+		owner, ok := userid.New(worker.RegisteredBy)
+		if !ok {
+			return nil // No account store belongs to a Worker without an owner.
+		}
+		return store.ForgetAccountStoreWorker(ctx, tx, owner, id, time.Now())
 	})
 	return removed, err
 }
@@ -311,10 +316,16 @@ func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy use
 		// deletion; reporting success having deleted nothing is no better.
 		return store.ErrInvalidArgument
 	}
-	return s.conn.queryError(s.conn.q.MarkAllWorkersDeletedByUser(ctx, gendb.MarkAllWorkersDeletedByUserParams{
-		Now:          sqltime.MySQLNullTimeOf(time.Now().UTC()),
-		RegisteredBy: owner,
-	}))
+	return (&mysqlStore{conn: s.conn}).RunInTransaction(ctx, func(tx store.Store) error {
+		conn := tx.(*mysqlStore).conn
+		if err := conn.queryError(conn.q.MarkAllWorkersDeletedByUser(ctx, gendb.MarkAllWorkersDeletedByUserParams{
+			Now:          sqltime.MySQLNullTimeOf(time.Now().UTC()),
+			RegisteredBy: owner,
+		})); err != nil {
+			return err
+		}
+		return store.DeleteAccountStore(ctx, tx, registeredBy)
+	})
 }
 
 func fromDBWorker(w gendb.Worker) *store.Worker {

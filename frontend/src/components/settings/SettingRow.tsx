@@ -369,6 +369,8 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
         </DropdownMenu>
       )
     }
+    if (scope === 'action')
+      return null
     const note = {
       account: 'Account',
       browser: 'This device',

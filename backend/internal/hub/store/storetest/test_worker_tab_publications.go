@@ -143,7 +143,7 @@ func (s *Suite) testRetiredWorkerTabPublications(t *testing.T) {
 	owner, other := SeedUser(t, st, "retired-owner"), SeedUser(t, st, "retired-other")
 	ownerID, otherID := userid.MustNew(owner.ID), userid.MustNew(other.ID)
 	worker, second := SeedWorker(t, st, owner.ID), SeedWorker(t, st, owner.ID)
-	workspace := SeedWorkspace(t, st, owner.ID, "Retired")
+	workspace := SeedWorkspace(t, st, owner.ID)
 	publish := func(userID userid.UserID, workerID, tabID string) store.WorkerTabPublicationKey {
 		key := store.WorkerTabPublicationKey{UserID: userID, WorkerID: workerID, TabID: tabID}
 		require.NoError(t, st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{

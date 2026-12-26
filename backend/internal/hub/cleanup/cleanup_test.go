@@ -204,6 +204,31 @@ func TestRun_StopsRevocationCompactionWhenContextIsCanceled(t *testing.T) {
 // the runaway limit, and report a cancelled context as a PAUSE (total, no
 // error) rather than a failure -- the store already committed the deleted rows
 // and the next scheduled sweep picks up the rest.
+func TestRun_CleansTheAccountStores(t *testing.T) {
+	st := setupTestStore(t)
+	owner := storetest.SeedUser(t, st, "account-store-owner")
+	writer := storetest.SeedWorker(t, st, owner.ID)
+	storetest.SeedWorker(t, st, owner.ID) // It never asks, so it holds the changes back.
+	storetest.SeedAccountChange(t, st, owner.ID, writer.ID, "memory/old", time.Now().Add(-store.AccountStoreRetention-time.Hour))
+	storetest.ConfirmAccountChanges(t, st, owner.ID, writer.ID)
+	young := storetest.SeedUser(t, st, "account-store-young")
+	youngWriter := storetest.SeedWorker(t, st, young.ID)
+	storetest.SeedWorker(t, st, young.ID)
+	storetest.SeedAccountChange(t, st, young.ID, youngWriter.ID, "memory/new", time.Now().Add(-store.AccountStoreRetention+time.Hour))
+	storetest.ConfirmAccountChanges(t, st, young.ID, youngWriter.ID)
+
+	run(t.Context(), st)
+
+	for _, tc := range []struct {
+		user *store.User
+		want int64
+	}{{owner, 0}, {young, 1 << 10}} {
+		size, err := st.AccountStore().SumChangeSizes(t.Context(), userid.MustNew(tc.user.ID))
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, size, tc.user.Username)
+	}
+}
+
 func TestDrainUntilEmpty(t *testing.T) {
 	t.Run("drains until a pass deletes nothing", func(t *testing.T) {
 		pages := []int64{1000, 1000, 250, 0}

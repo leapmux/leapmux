@@ -132,7 +132,7 @@ leapmux worker pins remove <worker>
 
 If the command used `--hub`, pass the same `--hub` here. The next connection saves the new key.
 
-A Worker also remembers the keys of other Workers, for example for a tunnel that starts in a tab. Remove such a key on the machine that started the connection:
+A Worker also remembers the keys of your other Workers. It needs them to send changes of your workspace titles and of the shared memory, and for a tunnel that starts in a tab. While a key differs from the saved one, this other machine gets no change, and **Preferences → Memory** says so. After you checked the new key, remove the saved one on the machine that refuses it:
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -143,7 +143,9 @@ To see the SHA-256 value of each key that this app or browser trusts, open **Pre
 
 ## Remove a machine
 
-**Deregister…** in the menu ends everything that runs on the machine and removes the machine from LeapMux. For an SSH machine, the menu has [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) instead. To use the machine again, add it again. [Manage Workers](/docs/self-hosting/managing-workers/) explains what stays on its disk.
+**Deregister…** in the menu ends everything that runs on the machine and removes the machine from LeapMux. For an SSH machine, the menu has [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) instead. To use the machine again, add it again. [Manage Workers](/docs/self-hosting/managing-workers/#remove-a-worker) explains what stays on its disk.
+
+When this is your only machine, you also lose [your workspace titles and the shared memory](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). The dialog then asks you to accept this.
 
 ## Related
 

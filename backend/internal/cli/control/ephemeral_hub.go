@@ -228,9 +228,8 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 	}
 	hc.pins = &PinStore{inner: pinInner}
 
-	// The account of this Hub ends with it, so its key stays in the same directory.
-	hc.accountKeys = newAccountKeys(hc, filepath.Join(tmpDir, accountKeysDirName))
-	workspace, _, err := hc.CreateWorkspace(ctx, "Ephemeral SSH", "")
+	// The workspace gets no title. It ends with this Hub, and no Worker is connected yet.
+	workspace, err := hc.CreateWorkspace(ctx, "")
 	if err != nil {
 		_ = ephem.Close()
 		return nil, fmt.Errorf("create ephemeral workspace: %w", err)

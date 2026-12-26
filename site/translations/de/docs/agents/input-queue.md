@@ -3,7 +3,7 @@ title: "Nachrichten einreihen, planen und zum Nachsteuern nutzen"
 description: "So senden Sie Nachrichten, während ein Agent arbeitet: sofort, eingereiht oder geplant. Sie können die Warteschlange auch anhalten und Sendefehler beheben."
 type: docs
 weight: 3
-source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
+source_blob: 52a8ac4d611ddede186dbbad2563ad77f97d1cf5
 ---
 
 Sie können einem Agent Nachrichten senden, während er arbeitet. Diese Seite erklärt, wann der Agent sie liest und wie Sie das ändern.
@@ -33,7 +33,7 @@ Die *Eingabewarteschlange* ist die Liste der wartenden Nachrichten. Die erste Na
 
 LeapMux speichert die Warteschlange auf dem Rechner, auf dem der Agent läuft. Die Nachrichten bleiben erhalten, wenn Sie die Seite neu laden, LeapMux auf einem anderen Gerät öffnen oder LeapMux neu starten.
 
-Auf der Befehlszeile reiht `leapmux agent send` eine Nachricht ein. Fügen Sie `--steer` hinzu, um die Nachricht in den laufenden Durchgang zu senden, oder `--at +10m`, um sie zu planen. `--preempt` unterbricht den laufenden Durchgang und sendet die Nachricht als Nächstes. Das funktioniert bei jedem Agent, und die Arbeit, die der Durchgang nicht abgeschlossen hat, geht verloren.
+Auf der Befehlszeile reiht `leapmux agent send` eine Nachricht ein. Fügen Sie `--steer` hinzu, um die Nachricht in den laufenden Durchgang zu senden, oder `--at +10m`, um sie zu planen. `--preempt` unterbricht den laufenden Durchgang und sendet die Nachricht als Nächstes. Das funktioniert bei jedem Agent, und die Arbeit, die der Durchgang nicht abgeschlossen hat, geht verloren. Wenn die Nachricht warten muss, zeigt die Ausgabe den Grund und den Befehl, mit dem die Nachricht den Agent früher erreicht.
 
 ## Die wartenden Nachrichten ändern {#change-the-messages-that-wait}
 

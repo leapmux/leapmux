@@ -127,11 +127,23 @@ func TestAResumedSessionKeepsItsOldCompactions(t *testing.T) {
 	r.settle()
 	assert.Len(t, gateway.called(methodTranscript), 1)
 	assert.Empty(t, compactionEnds(r), "the compaction is older than the tab")
+	assert.Equal(t, 1, r.sink.EarlierCompactions(), "the conversation can have lost the shared memory")
 	gateway.reply(methodTranscript, transcriptWith(7, 30))
 	r.emit("session.usage", "", contextOf(900))
 	r.emit("session.usage", "", contextOf(100))
 	r.settle()
 	assert.Len(t, compactionEnds(r), 1)
+	assert.Equal(t, 1, r.sink.EarlierCompactions(), "the row shows this one")
+}
+
+func TestAResumedSessionWithoutACompaction(t *testing.T) {
+	t.Parallel()
+	gateway := newFakeGateway(t)
+	gateway.reply(methodTranscript, transcriptWith())
+	r := newRigWith(t, gateway, agent.Options{Session: agent.ResumeSession(testSession)})
+	r.settle()
+	assert.Zero(t, r.sink.EarlierCompactions())
+	assert.Empty(t, compactionEnds(r))
 }
 
 func TestATranscriptThatCannotBeReadStatesNoCompaction(t *testing.T) {

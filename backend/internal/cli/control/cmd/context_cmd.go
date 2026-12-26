@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -46,7 +47,7 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("worker", "", "default Worker id or name")
-			fs.String("workspace", "", "default workspace id or title")
+			fs.String("workspace", "", "default workspace id or title; the command saves the id")
 			fs.String("provider", "", "default agent provider")
 		},
 		// --hub and --ssh inherit completion from root; --worker and --workspace
@@ -214,7 +215,9 @@ func runContextUse(inv *cli.Invocation) (any, error) {
 		if v == "" {
 			return nil, cli.Usagef("--workspace is empty")
 		}
-		cfg.Workspace = v
+		if cfg.Workspace, err = contextWorkspaceID(inv, v); err != nil {
+			return nil, err
+		}
 	}
 	if inv.Changed("provider") {
 		v := strings.TrimSpace(stringFlag(inv, "provider"))
@@ -227,6 +230,22 @@ func runContextUse(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	return contextShowResultOf(cfg), nil
+}
+
+// contextWorkspaceID returns the ID of the workspace that --workspace selects. The file stores no
+// title, because another device can rename the workspace, and a title needs an online machine.
+func contextWorkspaceID(inv *cli.Invocation, input string) (string, error) {
+	if workspaceID := resolve.ExplicitID(resolve.KindWorkspace, input); workspaceID != "" {
+		return workspaceID, nil
+	}
+	// --ssh is only a value to save here, so the command opens no SSH connection.
+	s, err := openSessionForIntent(inv, workerTargetIntent{}, rpcDeadline, false)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	workspace, err := s.resolveOne(resolve.KindWorkspace, input)
+	return workspace.ID, err
 }
 
 func runContextClear(inv *cli.Invocation) (any, error) {

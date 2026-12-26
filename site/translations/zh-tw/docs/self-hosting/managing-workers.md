@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
+source_blob: 6e1e6ce419e69278c41fdf573188e87d11629bb7
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -53,7 +53,7 @@ Worker 會將下列檔案存放在資料目錄中，預設為 `~/.local/share/le
 | 檔案 | 內容 | 是否需要保護 | 是否需要備份 |
 | --- | --- | --- | --- |
 | `credentials.json` | Hub 的位址、Worker 的權杖（token），以及 Worker 的私密金鑰 | 是。持有副本的人可以冒用此 Worker 的身分。 | 是 |
-| `worker.db` | 對話與終端機輸出，未加密 | 是。其中可能包含原始碼與密碼。 | 若要保留歷程記錄，則需要 |
+| `worker.db` | 對話、終端機輸出、所有工作空間的標題與共享記憶，未加密 | 是。其中可能包含原始碼與密碼。 | 若要保留歷程記錄，則需要。如果您只有一台機器，此檔案也是標題與共享記憶的唯一副本。 |
 | `lifecycle/` | 鎖定檔 | 請勿變更 | 否 |
 
 狀態目錄預設為 `~/.local/state/leapmux/worker`，其中存放記錄檔、已儲存的服務旗標，以及此 Worker 所信任的其他 Worker 的金鑰。在註冊尚未完成時，其中還會有 `pending-registration.json`，該檔案包含私密金鑰。
@@ -75,11 +75,13 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+若要將共享記憶帶到其他 Hub，請先[將共享記憶儲存為檔案](/docs/workspace/shared-memory/#keep-a-backup)，再於該 Hub 匯入。
+
 `deregister` 必須能夠連線至舊的 Hub。如果舊的 Hub 已不存在，或該 Hub 不認得此 Worker，請不要執行第二個命令，改為刪除資料目錄中的 `credentials.json`。如果舊的 Hub 仍顯示此 Worker，也請在該 Hub 上移除。
 
 ## 移除 Worker {#remove-a-worker}
 
-當您取消註冊 Worker 時，Hub 會結束在該 Worker 上執行的所有項目，並立即終止該 Worker 的存取權。此操作無法復原。檔案 `worker.db` 會保留在機器上。
+當您取消註冊 Worker 時，Hub 會結束在該 Worker 上執行的所有項目，並立即終止該 Worker 的存取權。此操作無法復原。檔案 `worker.db` 會保留在機器上，其中包含工作空間標題與[共享記憶](/docs/workspace/shared-memory/)的副本。該機器不會取得這些內容之後的變更。
 
 - **在應用程式中：**\ 在 **Workers** 區段中開啟 Worker 的選單，然後選取 **Deregister…**。
 - **在命令列中**移除您自己的 Worker：執行 `leapmux worker deregister <worker>`。
@@ -90,11 +92,11 @@ leapmux daemon worker start
 
 若要一併移除背景服務，請在機器上執行 `leapmux daemon worker disable`。
 
-已移除的 Worker 仍然知道您工作空間的[標題金鑰](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。因此，應用程式、`leapmux worker deregister` 與 `leapmux ssh remove` 會在移除之後建立新的標題金鑰。另外兩個命令沒有標題金鑰。使用這兩個命令之後，應用程式會在該 Worker 的擁有者下次開啟應用程式時建立新的標題金鑰。
+{{< callout type="warning" >}}
+移除帳號唯一的機器時，該帳號會失去工作空間標題與共享記憶。因此，LeapMux 會要求您確認接受這項後果。在命令列中，請加上 `--remove-only-copy`。
+{{< /callout >}}
 
-若要建立新的標題金鑰，您必須有另一個 Worker，由該 Worker 將金鑰提供給您的其他裝置。如果沒有其他 Worker，舊的標題金鑰會一直保留，直到您新增 Worker 為止。之後，應用程式會建立新的標題金鑰。
-
-即使命令指出標題金鑰沒有變更，LeapMux 也已移除該 Worker。請使用 `leapmux workspace recovery-key import <file>` 匯入您的復原金鑰，或在能夠顯示標題的裝置上開啟應用程式。這兩種方式都會建立新的標題金鑰。
+只要 `worker.db` 仍然存在，您就可以恢復這些內容：使用相同的帳號重新註冊同一台機器，該機器就會帶回其副本。如果該機器有尚未傳送的變更，應用程式與命令也會告知。
 
 有兩種 Worker 的情況不同：
 
@@ -132,6 +134,7 @@ leapmux daemon worker start --accept-worker-calls=false
 - **您自己的使用：**\ 您仍然可以在應用程式中使用這個 Worker，也可以在 LeapMux 以外透過 `leapmux` 命令使用。
 - **使用您自己登入資訊的程式：**\ 這個 Worker 無法分辨這類程式與您本人。因此，如果某台機器上的代理程式不得存取這個 Worker，請勿在該機器上執行 `leapmux auth login`。
 - **關閉分頁：**\ 分頁由 Hub 關閉，因此其他 Worker 上的代理程式或終端機仍然可以關閉這個 Worker 的分頁。該分頁中的代理程式或 shell 隨後就會結束。
+- **標題與共享記憶：**\ 這台機器仍會取得這些內容，因為帳號的每台機器都會保存這些內容。因此，其他機器上的代理程式可以儲存條目，而這台機器上的代理程式會讀取並遵循該條目。
 - **相反的方向：**\ 這個 Worker 上的代理程式仍然可以使用您的其他 Worker。若也要防止這種情況，請在其他 Worker 上停用此選項。
 
 LeapMux 透過 SSH 啟動的 Worker 沒有此選項。

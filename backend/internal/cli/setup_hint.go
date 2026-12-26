@@ -50,7 +50,9 @@ func sameDirectoryPath(a, b string) bool {
 	return errA == nil && errB == nil && fiA.IsDir() && fiB.IsDir() && os.SameFile(fiA, fiB)
 }
 
-func SetupInteractive(inv *Invocation) bool {
+// Interactive reports whether a command can work with a person: it can ask a question, and it can open
+// an editor. It is false for an agent, for a script, and for another output than text.
+func Interactive(inv *Invocation) bool {
 	in, ok := inv.Stdin.(*os.File)
 	return NonInteractiveReason() == "" && ok && IsTerminalFile(in) && isTerminalWriter(inv.Printer.Out) && isTerminalWriter(inv.Printer.Err) && inv.Printer.Format == FormatText
 }
@@ -63,7 +65,7 @@ func SuggestSetup(inv *Invocation) {
 	})
 }
 func suggestSetup(inv *Invocation, present func(context.Context, func() error) (bool, error)) {
-	if !SetupInteractive(inv) || inv.Changed("format") || inv.Changed("quiet") || inv.Changed("json") || os.Getenv("LEAPMUX_CONTROL_SOCK") != "" {
+	if !Interactive(inv) || inv.Changed("format") || inv.Changed("quiet") || inv.Changed("json") || os.Getenv("LEAPMUX_CONTROL_SOCK") != "" {
 		return
 	}
 	_, _ = present(inv.Context, func() error {

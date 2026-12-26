@@ -509,8 +509,9 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 					}
 					batchFacts = append(batchFacts, outcome.facts...)
 					// The call that closes a tab on its Worker can fail. The Worker then
-					// learns about the close from its reconciler only.
-					for _, t := range outcome.closedTabs {
+					// learns about the close from its reconciler only. A move to another
+					// workspace has no call to the Worker at all.
+					for _, t := range outcome.nudgedTabs {
 						if t.WorkerID != "" {
 							workerNudgeSet[t.WorkerID] = struct{}{}
 						}

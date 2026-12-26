@@ -3,7 +3,7 @@ title: "Eine App für LeapMux entwickeln"
 description: "App registrieren, mit Erlaubnis einer Person ein Token abrufen, einen LeapMux-Hub mit curl aufrufen und erfahren, was über HTTPS möglich ist und was nicht."
 type: docs
 weight: 8
-source_blob: 1b97933e0b92906e1920397c4b53f0b15dd3e5ff
+source_blob: 10077be8873af9d5f744b683c0f39dd88e4b018c
 ---
 
 Diese Anleitung führt Sie vom ersten Schritt bis zu einem funktionierenden Aufruf: Am Ende listet Ihre App die Workspaces einer Person auf. Sie verwenden dabei nur `curl` und `openssl` und sehen daher jede Anfrage.
@@ -85,10 +85,10 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 Sie sehen Ihre nicht archivierten Workspaces:
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
 
-Der Hub gibt den Titel eines Workspaces nur [verschlüsselt](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) zurück, als `sealedMeta`. Der Befehl `leapmux workspace list` zeigt den Titel an, wenn einer Ihrer Worker online ist.
+Die Antwort enthält keine Titel, weil [nur die Worker die Titel speichern](/docs/security/trust-model/#how-leapmux-protects-workspace-titles). Ein Worker gibt die Titel über den verschlüsselten Kanal zurück, mit der Methode `ListWorkspaceInfo`. Der Befehl `leapmux workspace list` erledigt dies für Sie, wenn einer Ihrer Worker online ist.
 
 Jeder Aufruf hat diese Form ([Connect-Protokoll](https://connectrpc.com/docs/protocol/)):
 
@@ -105,10 +105,11 @@ Der Hub beantwortet nur die Aufrufe, die er selbst verarbeiten kann. Agents, Ter
 
 | Berechtigung | Über HTTPS | Über den verschlüsselten Kanal |
 | --- | --- | --- |
-| `account:read`, `account:write` | Das Profil und die Einstellungen des Kontos | Der Schlüssel, der die Titel der Workspaces verschlüsselt, nur mit `account:write` |
+| `account:read`, `account:write` | Das Profil und die Einstellungen des Kontos | Nichts |
 | `workspace:read`, `workspace:write` | Workspaces, das Layout und welche Tabs existieren | Die Titel der Workspaces, Benachrichtigungen und der Statustext eines Tabs |
 | `worker:read` | Die Liste der Worker und welche davon online sind | Der Name und das System eines Workers und der Kanal selbst |
 | `worker:admin` | Registrierungsschlüssel und das Entfernen eines Workers | Ein neuer Name, ein Neustart und Rechner über SSH |
+| `memory:read`, `memory:write` | Nichts | Das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) und die Rollen |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Einen Tab dieses Typs schließen, zusammen mit `workspace:write` und `worker:read` | Alles andere |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nichts | Alles |
 | `admin:*` | Alles, außer [sechs Aktionen](/docs/security/authentication/#elevation-on-the-command-line), zum Beispiel dem Erstellen eines Kontos. Der Benutzer muss Administrator sein, und die meisten Aufrufe erfordern ein [Step-up](/docs/reference/oauth-api/#step-up) (zusätzliche Bestätigung der Identität). | |

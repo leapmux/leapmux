@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/sync/errgroup"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -15,11 +14,9 @@ import (
 )
 
 const (
-	maxUsageFanOut        = 8
 	defaultUsageRange     = "7d"
 	defaultUsageScope     = "all"
 	defaultUsageLimit     = 50
-	usageWorkerRPCTimeout = 30 * time.Second
 	usageWarningThreshold = 0.80
 )
 
@@ -331,139 +328,4 @@ func buildUsageFilter(inv *cli.Invocation) (*leapmuxv1.UsageFilter, usageRange, 
 		Scope:          scopeEnum,
 	}
 	return filter, rng, scopeLabel, nil
-}
-
-type usageWorkerWarning struct {
-	WorkerID string `json:"worker_id" table:"WORKER,short"`
-	Reason   string `json:"reason" table:"REASON"`
-}
-
-type usageTargetPlan struct {
-	explicit    bool
-	workerIDs   []string
-	offlineWarn []usageWorkerWarning
-}
-
-func resolveUsageWorkers(s *session) (usageTargetPlan, error) {
-	if s.hasActiveWorkerFilter() {
-		wid, err := s.resolveFilterWorker()
-		if err != nil {
-			return usageTargetPlan{}, err
-		}
-		return usageTargetPlan{
-			explicit:  true,
-			workerIDs: []string{wid},
-		}, nil
-	}
-	if s.sshWorkerID != "" {
-		return usageTargetPlan{
-			explicit:  true,
-			workerIDs: []string{s.sshWorkerID},
-		}, nil
-	}
-	workers, err := listAllWorkers(s.ctx, s.c)
-	if err != nil {
-		return usageTargetPlan{}, err
-	}
-	plan := usageTargetPlan{
-		workerIDs: make([]string, 0, len(workers)),
-	}
-	for _, w := range workers {
-		id := w.GetId()
-		if id == "" {
-			continue
-		}
-		if w.GetOnline() {
-			plan.workerIDs = append(plan.workerIDs, id)
-		} else {
-			plan.offlineWarn = append(plan.offlineWarn, usageWorkerWarning{
-				WorkerID: id,
-				Reason:   "offline",
-			})
-		}
-	}
-	return plan, nil
-}
-
-type usageWorkerCallResult[T any] struct {
-	workerID string
-	value    T
-	err      error
-}
-
-func fanOutUsageWorkers[T any](
-	ctx context.Context,
-	peer control.Peer,
-	workerIDs []string,
-	fn func(callCtx context.Context, workerID string, call workerCall) (T, error),
-) []usageWorkerCallResult[T] {
-	results := make([]usageWorkerCallResult[T], len(workerIDs))
-	if len(workerIDs) == 0 {
-		return results
-	}
-	var g errgroup.Group
-	g.SetLimit(min(maxUsageFanOut, len(workerIDs)))
-	for i, wid := range workerIDs {
-		idx := i
-		workerID := wid
-		g.Go(func() error {
-			callCtx, cancel := context.WithTimeout(ctx, usageWorkerRPCTimeout)
-			defer cancel()
-			var value T
-			err := withWorkerChannel(callCtx, peer, workerID, func(w workerCall) error {
-				var callErr error
-				value, callErr = fn(callCtx, workerID, w)
-				return callErr
-			})
-			results[idx] = usageWorkerCallResult[T]{
-				workerID: workerID,
-				value:    value,
-				err:      err,
-			}
-			return nil
-		})
-	}
-	_ = g.Wait()
-	return results
-}
-
-func collectUsageWorkerResults[T any](
-	plan usageTargetPlan,
-	rawResults []usageWorkerCallResult[T],
-) ([]T, []usageWorkerWarning, error) {
-	warnings := append([]usageWorkerWarning(nil), plan.offlineWarn...)
-	values := make([]T, 0, len(rawResults))
-	var firstErr error
-	for _, res := range rawResults {
-		if res.err != nil {
-			if plan.explicit {
-				return nil, nil, res.err
-			}
-			if firstErr == nil {
-				firstErr = res.err
-			}
-			warnings = append(warnings, usageWorkerWarning{
-				WorkerID: res.workerID,
-				Reason:   cli.FromError(res.err).Message,
-			})
-			continue
-		}
-		values = append(values, res.value)
-	}
-	if len(values) == 0 && firstErr != nil && len(plan.offlineWarn) == 0 {
-		return nil, nil, firstErr
-	}
-	return values, warnings, nil
-}
-
-func emitUsageWarnings(inv *cli.Invocation, warnings []usageWorkerWarning, queried int) {
-	if inv == nil || inv.Printer == nil || inv.Printer.Format != cli.FormatText {
-		return
-	}
-	for _, w := range warnings {
-		_ = inv.Printer.Notice("Worker %s skipped: %s", cli.ShortID(w.WorkerID), w.Reason)
-	}
-	if queried == 0 && len(warnings) == 0 {
-		_ = inv.Printer.Notice("no online Workers available")
-	}
 }

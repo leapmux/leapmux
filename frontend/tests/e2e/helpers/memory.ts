@@ -1,0 +1,86 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { MemoryLevelSchema, MemoryRoleSchema } from '../../../src/generated/proto/leapmux/v1/memory_pb'
+import type { ServerInfo } from '../fixtures'
+import { MemoryMode, WorkerMemoryService } from '../../../src/generated/proto/leapmux/v1/memory_pb'
+import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
+import { generateId } from '../../../src/lib/sync/id'
+import { getTestChannel } from './api'
+
+type MemoryServer = Pick<ServerInfo, 'hubUrl' | 'adminToken' | 'workerId'>
+type Level = MessageInitShape<typeof MemoryLevelSchema>
+
+export const USER_LEVEL: Level = { level: { case: 'user', value: {} } }
+
+/** The level of a repository, by its key, such as `github.com/acme/payments-api`. */
+export function repositoryLevel(key: string): Level {
+  return { level: { case: 'repositoryKey', value: key } }
+}
+
+export function workspaceLevel(workspaceId: string): Level {
+  return { level: { case: 'workspaceId', value: workspaceId } }
+}
+
+export function roleLevel(roleId: string): Level {
+  return { level: { case: 'roleId', value: roleId } }
+}
+
+/** Turn the shared memory of the test user on or off. */
+export async function setMemoryViaAPI(server: MemoryServer, enabled: boolean, mode = MemoryMode.SMART): Promise<void> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  await channel.callWorker(server.workerId, WorkerMemoryService.method.setMemorySettings, { enabled, mode, changeId: generateId() })
+}
+
+/** Save one entry, and return its ID. The user is the author, so no question comes up. */
+export async function addMemoryEntryViaAPI(server: MemoryServer, title: string, text: string, level: Level = USER_LEVEL): Promise<string> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const entryId = generateId()
+  await channel.callWorker(server.workerId, WorkerMemoryService.method.changeMemoryEntries, {
+    changeId: generateId(),
+    changes: [{ entryId, change: { case: 'add', value: { title, text, level } } }],
+  })
+  return entryId
+}
+
+/** Write the instructions of a level that has none. */
+export async function setMemoryInstructionsViaAPI(server: MemoryServer, level: Level, text: string): Promise<void> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  await channel.callWorker(server.workerId, WorkerMemoryService.method.setMemoryInstructions, { level, text, changeId: generateId() })
+}
+
+/** Create a role, and return its ID. */
+export async function addMemoryRoleViaAPI(server: MemoryServer, role: MessageInitShape<typeof MemoryRoleSchema>): Promise<string> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const roleId = generateId()
+  await channel.callWorker(server.workerId, WorkerMemoryService.method.saveMemoryRole, { roleId, role, changeId: generateId() })
+  return roleId
+}
+
+/**
+ * Remove the shared memory of the test user, and turn it off. An entry that a test leaves behind would stand in the
+ * first model request of every later agent.
+ */
+export async function resetMemoryViaAPI(server: MemoryServer): Promise<void> {
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const { workerId } = server
+  const { method } = WorkerMemoryService
+  await channel.callWorker(workerId, WorkerPrivateService.method.getAccountStore, { refresh: true })
+  const [{ entries, instructions }, { roles }, { requests }] = await Promise.all([
+    channel.callWorker(workerId, method.listMemory, {}),
+    channel.callWorker(workerId, method.listMemoryRoles, {}),
+    channel.callWorker(workerId, method.listMemoryRequests, {}),
+  ])
+  for (const { requestId } of requests)
+    await channel.callWorker(workerId, method.decideMemoryRequest, { requestId, allow: false, changeId: generateId() })
+  for (const { roleId } of roles)
+    await channel.callWorker(workerId, method.deleteMemoryRole, { roleId, changeId: generateId() })
+  for (const { instructions: stored, changeId: expectedChangeId } of instructions)
+    await channel.callWorker(workerId, method.setMemoryInstructions, { level: stored?.level, text: '', expectedChangeId, changeId: generateId() })
+  const kept = entries.filter(entry => entry.entry?.level?.level.case !== 'roleId')
+  for (let start = 0; start < kept.length; start += 100) {
+    await channel.callWorker(workerId, method.changeMemoryEntries, {
+      changeId: generateId(),
+      changes: kept.slice(start, start + 100).map(({ entryId }) => ({ entryId, change: { case: 'delete' as const, value: {} } })),
+    })
+  }
+  await setMemoryViaAPI(server, false)
+}

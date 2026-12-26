@@ -32,6 +32,16 @@ func claudeShapedRequest(payload []byte) (toolName string, toolInput []byte) {
 	return ObjectString(request, "tool_name"), RawObjectOrEmpty(request["input"])
 }
 
+// ClaudeShapedShellCommand is agent.Provider.ShellCommandOf for a Claude-shaped request: the command
+// of the Bash tool. A request that a person must answer states `requires_user_interaction`.
+func ClaudeShapedShellCommand(payload []byte) (string, bool) {
+	request := RawFields(RawFields(payload)["request"])
+	if ObjectString(request, "tool_name") != claudeShapedToolBash || StatesValue(request["requires_user_interaction"]) {
+		return "", false
+	}
+	return ShellCommandOfCall(request["input"])
+}
+
 // ClaudeShapedQuestionPrompt reads a request of the AskUserQuestion tool: the
 // `questions` of the tool input, as QuestionsFromWire reads them. It reports
 // false for a request of another tool.

@@ -59,6 +59,8 @@ export interface UseClosedTabReopenOpts {
   isWorkspaceMutatable: (workspaceId: string) => boolean
   workerOnlineState: (workerId: string) => boolean | undefined
   supportsAdditionalDirsOnResume: (workerId: string, provider: AgentProvider) => boolean
+  /** Whether a role does not exist any more. False while nobody knows it. */
+  isRoleGone: (roleId: string) => boolean
   openSubagentDeps: OpenSubagentTabDeps
   onAccountEnd: (fn: () => void) => () => void
 }
@@ -304,6 +306,9 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       ...(item.title
         ? { title: item.title, generatedTitle: false }
         : {}),
+      // The launcher shows a deleted role as none.
+      ...(item.roleId && { roleId: item.roleId }),
+      ...(item.withoutWorkspaceMemory && { withoutWorkspaceMemory: true }),
     }
     if (item.scratch && item.workingDir) {
       patch.directoryChoice = 'retained'
@@ -465,6 +470,9 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
             ...(additionalDirs
               ? { additionalDirs }
               : {}),
+            // The Worker refuses a role that somebody deleted meanwhile, and the agent matters more than its role.
+            ...(item.roleId && !opts.isRoleGone(item.roleId) && { roleId: item.roleId }),
+            ...(item.withoutWorkspaceMemory && { withoutWorkspaceMemory: true }),
             sessionSource: { case: 'resumeSessionId', value: item.resumeSessionId! },
           },
         })

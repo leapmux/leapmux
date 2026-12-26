@@ -79,7 +79,7 @@ function makeProps() {
     showGoalsAndTodos: false,
     activeTodos: [],
     attentionItems: [],
-    attentionActions: { permissionPresets: () => undefined, answer: async () => {}, snooze: async () => {} },
+    attentionActions: { permissionPresets: () => undefined, answer: async () => 'answered', answerQuestion: async () => {}, editQuestion: () => {}, snooze: async () => {} },
     reviewDebt: () => ({ workspaces: [], lines: 0 }),
     showArtifacts: false,
     showUsage: false,

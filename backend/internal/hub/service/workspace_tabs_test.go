@@ -33,8 +33,8 @@ func renderedTabCollision(t *testing.T, st store.Store) (ownerID, strangerID, ow
 
 	owner := storetest.SeedUser(t, st, "tabs-owner")
 	stranger := storetest.SeedUser(t, st, "tabs-stranger")
-	ownerWS = storetest.SeedWorkspace(t, st, owner.ID, "Owned")
-	strangerWS = storetest.SeedWorkspace(t, st, stranger.ID, "Stranger's")
+	ownerWS = storetest.SeedWorkspace(t, st, owner.ID)
+	strangerWS = storetest.SeedWorkspace(t, st, stranger.ID)
 	ownerWorker := storetest.SeedWorker(t, st, owner.ID)
 	strangerWorker := storetest.SeedWorker(t, st, stranger.ID)
 

@@ -127,6 +127,8 @@ func qoderOutputStyleGroup(current string, styles []string) *leapmuxv1.Available
 func Registration() agent.Registration {
 	directory := agentDirSpec()
 	return agent.Registration{
+		Memory:       agent.MemorySupport{StartText: agent.MemoryStartNative},
+		OwnMemory:    agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
 		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		AgentDir:     &directory,

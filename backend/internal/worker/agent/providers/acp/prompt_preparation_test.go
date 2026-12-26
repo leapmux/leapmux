@@ -88,9 +88,9 @@ func TestDetachedPromptPreparesTheInputForItsSelectedTransport(t *testing.T) {
 		request = params
 		return failure
 	}
-	require.Error(t, b.SendPromptDetachedUsing("old-session", "input", nil, send))
+	require.Error(t, b.SendPromptDetachedUsing("old-session", agent.Input{Text: "input"}, send))
 	assert.Empty(t, request)
-	require.ErrorIs(t, b.SendPromptDetachedUsing("session-1", "input", nil, send), failure)
+	require.ErrorIs(t, b.SendPromptDetachedUsing("session-1", agent.Input{Text: "input"}, send), failure)
 	assert.JSONEq(t, `{"sessionId":"session-1","prompt":[{"type":"text","text":"prepared input"}],"ext":"prepared metadata"}`, string(request))
 	assert.Empty(t, stdin.String())
 }
@@ -201,7 +201,7 @@ func TestRootPromptTransportReceivesTypedPreparedPromptLazily(t *testing.T) {
 	}
 
 	attachments := []*leapmuxv1.Attachment{{Filename: "pic.png", MimeType: "image/png", Data: []byte{1, 2, 3}}}
-	_, err := b.SendInput("describe", attachments)
+	_, err := b.SendInput(agent.Input{Text: "describe", Attachments: attachments})
 	require.NoError(t, err)
 
 	assert.Equal(t, "session-1", seen.SessionID)
@@ -238,9 +238,9 @@ func TestPDFPromptPreparation(t *testing.T) {
 				var receipt agent.NativeInputReceipt
 				var err error
 				if session {
-					receipt, err = b.SendInputForSession("session-1", "Read.", files)
+					receipt, err = b.SendInputForSession("session-1", agent.Input{Text: "Read.", Attachments: files})
 				} else {
-					receipt, err = b.SendInput("Read.", files)
+					receipt, err = b.SendInput(agent.Input{Text: "Read.", Attachments: files})
 				}
 				if err != nil {
 					assert.Empty(t, receipt)
@@ -253,14 +253,14 @@ func TestPDFPromptPreparation(t *testing.T) {
 				return err
 			}
 			files := []*leapmuxv1.Attachment{pdf, {Filename: "img.png", Data: []byte{1}}, {Filename: "a.txt", Data: []byte("body")}}
-			_, original, err := b.preparePromptBlocks("session-1", "Read.", files)
+			_, original, err := b.preparePromptBlocks("session-1", agent.Input{Text: "Read.", Attachments: files})
 			require.NoError(t, err)
 			require.Len(t, original, 4)
 			assert.Equal(t, "JVBERgD/", original[1]["resource"].(map[string]any)["blob"])
 			b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
 				return providerkit.ValidateTextImageAndPDFAttachment("test", att)
 			}
-			staleReceipt, err := b.SendInputForSession("stale", "Read.", files)
+			staleReceipt, err := b.SendInputForSession("stale", agent.Input{Text: "Read.", Attachments: files})
 			require.ErrorIs(t, err, agent.ErrInputSessionChanged)
 			assert.Empty(t, staleReceipt)
 			require.ErrorContains(t, send(pdf, agenttest.BinaryAttachment()), "archive.bin")
@@ -302,7 +302,7 @@ func TestPDFPromptDefersUploadPastParamValidationAndReleasesSessionMu(t *testing
 			fields["sessionId"] = "wrong-session"
 		}
 
-		_, err := b.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := b.SendInput(agent.Input{Text: "Read.", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.ErrorContains(t, err, "another session")
 		assert.NoDirExists(t, filepath.Join(dir, ".leapmux"))
 	})
@@ -324,7 +324,7 @@ func TestPDFPromptDefersUploadPastParamValidationAndReleasesSessionMu(t *testing
 			}
 		}))
 
-		_, err := b.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := b.SendInput(agent.Input{Text: "Read.", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.NoError(t, err)
 		assert.False(t, lockedDuringUpload, "PDF disk write must not hold sessionMu")
 	})
@@ -354,7 +354,7 @@ func TestPDFPromptDefersUploadPastParamValidationAndReleasesSessionMu(t *testing
 			b.SetStoppedForTest(true)
 		}))
 
-		_, err := b.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := b.SendInput(agent.Input{Text: "Read.", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.ErrorContains(t, err, "agent is stopped")
 		assert.Empty(t, out.String())
 		assert.False(t, b.PromptActive())

@@ -19,6 +19,7 @@ import {
 } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { closeAllUserEventsSubscriptions } from './helpers/layoutSync'
+import { resetMemoryViaAPI } from './helpers/memory'
 import { readMockModelDiagnostics } from './helpers/mockModelScenario'
 import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { getGlobalState } from './helpers/server'
@@ -374,6 +375,7 @@ export const test = base.extend<
         deleteAllWorkspacesViaAPI(hubUrl, adminToken),
         resetAllUserSettingsViaAPI(hubUrl, adminToken),
         resetHubSettingsViaAPI(hubUrl, adminToken, { baseline: baselineHubSettings, password: TEST_ADMIN_PASSWORD }),
+        resetMemoryViaAPI(leapmuxServer),
       ])
       await use()
     },

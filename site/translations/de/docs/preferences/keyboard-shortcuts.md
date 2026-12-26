@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
+source_blob: 2c2c4a5157fe46aa2e854cf8e9bd6b5048083947
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -53,6 +53,7 @@ Geben Sie einige Buchstaben ein, wählen Sie einen Eintrag mit `↑` und `↓` a
 - Die Genehmigungsanfragen und Fragen, die auf Sie warten, aus allen Workspaces. Ein Eintrag öffnet den Tab und zeigt die Anfrage. Er beantwortet die Anfrage nie.
 - Ihre Workspaces und geöffneten Tabs, auch die Tabs nach dem neunten.
 - Die Dateien, die der aktive Branch ändert.
+- Die Einträge des [gemeinsamen Gedächtnisses](/docs/workspace/shared-memory/), sobald Sie mindestens ein Wort eingegeben haben.
 - Die Befehle von LeapMux. Ein Eintrag zeigt auch das Tastenkürzel seines Befehls.
 
 Wenn ein anderes Tool auf zweimaliges Drücken von `Shift` reagiert, öffnen Sie **Preferences → Keyboard Shortcuts** und schalten Sie **Open the command palette with Shift Shift** aus. Diese Änderung gilt nur für das Gerät, das Sie gerade verwenden.
@@ -102,6 +103,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Öffnet den Launcher. Der Workspace entsteht mit dem ersten Tab. |
 | New Scratch Agent | Unbound | Unbound | Öffnet den Launcher mit einem [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Bewirkt dasselbe für ein Terminal. |
+| Open Memory | Unbound | Unbound | Öffnet das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/). |
 | Ein Menü, eine Suche oder einen Dialog schließen | `Esc` | `Esc` | Schließt immer nur eines davon. Diese Taste können Sie nicht ändern. |
 
 ### Tabs {#tabs}

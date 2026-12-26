@@ -249,17 +249,6 @@ export const bannerHint = style({
 })
 
 /** The circle of a busy action button stands over the hidden label. */
-export const controlActionButton = style({
-  position: 'relative',
-})
-
-export const controlActionBusy = style({
-  position: 'absolute',
-  inset: 0,
-  display: 'grid',
-  placeItems: 'center',
-})
-
 export const controlActionStatus = style({
   display: 'inline-flex',
   alignItems: 'center',

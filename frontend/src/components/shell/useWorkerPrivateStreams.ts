@@ -7,6 +7,7 @@ import type { NotificationDestination, TabAttentionState, TerminalSignalEvent } 
 import type { AgentSettledEventDetail } from '~/lib/agentSettledEvent'
 import type { LayoutState } from '~/lib/layout'
 import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
+import type { AccountStoreStore } from '~/stores/accountStore.store'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
@@ -46,6 +47,7 @@ import { onlineWorkerIdSet } from '~/lib/workerLiveness'
 import { workerMetaSync } from '~/lib/workerMetaSync'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
+import { accountStore } from '~/stores/accountStore.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { attentionStorageTabKey, attentionTabKindFromProto } from '~/stores/tabAttentionAck.store'
 import { tabAttentionKey, tabPayloadMetadata } from '~/stores/tabMetadata.store'
@@ -120,6 +122,8 @@ export interface UseWorkerPrivateStreamsOpts {
   sshHosts?: Pick<SshHostsStore, 'setGatewayHosts' | 'removeGateway'>
   /** Optional Usage store receiving pushed quota/live-activity updates and offline transitions (defaults to shared `usageStore`). */
   usageStore?: Pick<UsageStore, 'applyQuotaState' | 'applyLiveActivity' | 'markWorkerOffline'>
+  /** Where the account store of each online Worker stands (defaults to the shared `accountStore`). */
+  accountStore?: Pick<AccountStoreStore, 'applyLevel' | 'forgetWorker'>
   /**
    * Returns true when `terminalId` currently has a `FULL` `WatchEvents` stream
    * open so xterm teardown stays in-band on `TerminalClosed` while background
@@ -238,6 +242,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   const { isWaiting, setWaiting } = createWorkerRetryWaits()
   const metaSync = opts.metaSync ?? workerMetaSync
   const usage = opts.usageStore ?? usageStore
+  const accounts = opts.accountStore ?? accountStore
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
   const lastKnownBootIdByWorker = new Map<string, string>()
@@ -349,8 +354,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   }
 
   const closeAllStreams = () => {
-    for (const entry of privateStreams.values())
+    for (const [workerId, entry] of privateStreams) {
       entry.close()
+      accounts.forgetWorker(workerId)
+    }
     privateStreams.clear()
     lastKnownBootIdByWorker.clear()
     setStreamStatuses(reconcile({}))
@@ -497,6 +504,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         setPersistentDisconnect(workerId, undefined)
         metaSync.resetWorker(workerId)
         usage.markWorkerOffline(workerId)
+        accounts.forgetWorker(workerId)
       }
     }
 
@@ -925,6 +933,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (isCurrent())
             usage.applyLiveActivity(workerId, evt)
         },
+        onAccountStore: (evt) => {
+          if (isCurrent())
+            accounts.applyLevel(workerId, evt)
+        },
         onAgentTurnEnd: (evt) => {
           if (!isCurrent())
             return
@@ -989,6 +1001,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             opts.pins?.disconnectWorker(workerId)
             markWorkerOnline(workerId, false)
             usage.markWorkerOffline(workerId)
+            accounts.forgetWorker(workerId)
           }
         },
         onConnectError: (err) => {
@@ -1008,6 +1021,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             }
             markWorkerOnline(workerId, false)
             usage.markWorkerOffline(workerId)
+            accounts.forgetWorker(workerId)
           }
         },
         onFatalExit: () => {
@@ -1021,6 +1035,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           forgetWorkerState(workerId)
           setWorkerStreamStatus(workerId, 'disconnected')
           usage.markWorkerOffline(workerId)
+          accounts.forgetWorker(workerId)
         },
         onTabTunnelsChanged: (sessions) => {
           // The stream's Worker is the host of each session. The event does

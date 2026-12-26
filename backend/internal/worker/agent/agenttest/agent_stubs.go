@@ -16,11 +16,11 @@ type IdleAgent struct{}
 
 func (IdleAgent) AgentID() string { return "idle" }
 
-func (IdleAgent) SendInput(string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (IdleAgent) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, nil
 }
 
-func (IdleAgent) SendInputForSession(string, string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (IdleAgent) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
 }
 
@@ -36,7 +36,7 @@ func (IdleAgent) IsStopped() bool { return false }
 
 func (IdleAgent) DiscardOutput() {}
 
-func (IdleAgent) ClearContext() (string, error) { return "", agent.ErrContextClearUnsupported }
+func (IdleAgent) ClearContext(string) (string, error) { return "", agent.ErrContextClearUnsupported }
 
 func (IdleAgent) Wait() error { return nil }
 

@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -85,7 +84,6 @@ func validateCommandsAgainstSnapshot(t *testing.T, state *leapmuxv1.LayoutStateS
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          ws.GetWorkspaceId(),
 			OwnerUserID: owner,
-			SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), ws.GetWorkspaceId(), ws.GetWorkspaceId()),
 			RootNodeID:  ws.GetRootNodeId(),
 		}))
 	}

@@ -3,7 +3,7 @@ title: "Probleme mit Anmeldung und Daten beheben"
 description: "Hilfe bei abgelehntem Passwort, Passkey-Fehlern, gescheiterter Anmeldung über Anbieter, Apps ohne Zugriff, verlorenen Workspaces und Hub-Startfehlern."
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 6e86b9ed27710ce65362f9c58c0809afbfbd826d
 ---
 
 Diese Seite hilft, wenn Sie sich nicht anmelden können, wenn eine App ihren Zugriff verliert oder wenn Daten fehlen. Für einige Lösungen benötigen Sie den Administrator des Hubs. Der Administrator führt Befehle mit `leapmux admin` auf einem beliebigen Computer aus, wie die Seite [Einen laufenden Hub verwalten](/docs/self-hosting/admin-cli/) zeigt.
@@ -176,7 +176,7 @@ Stellen Sie bei den ersten beiden Meldungen die richtige Schlüsseldatei wieder 
 2. Legen Sie die Datei in das Datenverzeichnis des Hubs oder an den Pfad in `encryption_key_path`. Im Solo-Modus ist das Datenverzeichnis des Hubs der Ordner `hub/` im Datenverzeichnis von LeapMux.
 3. Starten Sie den Hub.
 
-**Wenn keine Kopie des Schlüssels vorhanden ist,** kann niemand die verschlüsselten Daten in dieser Datenbank lesen, und der Hub startet mit ihr nicht. Verschieben Sie die alte Datenbank an einen anderen Ort und starten Sie den Hub mit einer leeren Datenbank. Legen Sie die Konten erneut an. Stoppen Sie jeden Worker, löschen Sie `credentials.json` in seinem Datenverzeichnis und [registrieren Sie ihn erneut](/docs/machines/outbound-worker/). Die alten Workspaces und Tabs kommen nicht zurück.
+**Wenn keine Kopie des Schlüssels vorhanden ist,** kann niemand die verschlüsselten Daten in dieser Datenbank lesen, und der Hub startet mit ihr nicht. Verschieben Sie die alte Datenbank an einen anderen Ort und starten Sie den Hub mit einer leeren Datenbank. Legen Sie die Konten erneut an. Stoppen Sie jeden Worker, löschen Sie `credentials.json` in seinem Datenverzeichnis und [registrieren Sie ihn erneut](/docs/machines/outbound-worker/). Die alten Workspaces und Tabs kommen nicht zurück, ebenso wenig das gemeinsame Gedächtnis der alten Konten. Ein Benutzer, der [eine exportierte Datei des Gedächtnisses](/docs/workspace/shared-memory/#keep-a-backup) hat, kann sie importieren.
 
 ## Verwandte Seiten {#related}
 

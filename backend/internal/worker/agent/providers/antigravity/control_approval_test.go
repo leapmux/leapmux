@@ -90,6 +90,7 @@ func TestAntigravityAutomaticApprovalUncertaintyPublishesAndContinues(t *testing
 	waitForApprovalWork(t, a)
 	assert.Equal(t, int32(2), requests.Load())
 	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
 	var published struct {
 		StepIndex int `json:"stepIndex"`
 	}

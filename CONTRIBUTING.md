@@ -36,6 +36,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 - [Backend Conventions (Go & SQL)](#backend-conventions-go--sql)
   - [Database & `sqlc` Rules](#database--sqlc-rules)
   - [Enum Columns Store Proto Enum Ordinals](#enum-columns-store-proto-enum-ordinals)
+  - [Add a Hub Service or a Scope](#add-a-hub-service-or-a-scope)
   - [Agent Providers](#agent-providers)
   - [Backend Provider Package Roles](#backend-provider-package-roles)
   - [Failure Handling & Git Operations](#failure-handling--git-operations)
@@ -205,8 +206,8 @@ leapmux daemon worker start
 ### Protocols & Cryptography
 
 - **Frontend↔Hub:** ConnectRPC (`LayoutService`, `WorkspaceService`, `SectionService`, `UserService`, `WorkerManagementService`) and `/ws/userevents` (`UserSyncBootstrap` / `UserSyncDelta` backed by normalized Hub SQL layout tables).
-- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content. Worker private state (tab titles, attention, controls, git status, notifications) flows over `WatchWorkerPrivateEvents`, while `WatchEvents` carries full content streams.
-- **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream.
+- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content. Worker private state (tab titles, workspace titles, attention, controls, git status, notifications) flows over `WatchWorkerPrivateEvents`, while `WatchEvents` carries full content streams.
+- **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream. The account store also uses these calls: each Worker of a user holds the workspace titles and the shared memory, and the Hub only orders the sealed changes and passes them on (`backend/internal/worker/accountstore`, `backend/internal/seal`).
 
 The Worker's `--encryption-mode` defaults to `post-quantum`, the only supported mode:
 
@@ -535,8 +536,8 @@ Regular build targets do not run this task. It fails if any dependency lacks a l
 
 ### Database & `sqlc` Rules
 
-- **Edit `00001_initial.sql` in place** across SQLite, PostgreSQL, and MySQL (see [Pre-Release Schema and Protobuf Rules](#pre-release-schema-and-protobuf-rules)).
-- **Keep every `sqlc` input strictly ASCII.** Both `queries/*.sql` and `migrations/*.sql` under `backend/internal/hub/store/{sqlite,postgres,mysql}/db/` and `backend/internal/worker/db/` must contain only ASCII bytes. A non-ASCII character (such as an em dash `—` or smart quote inside a comment) makes `sqlc` fail with a misleading `mismatched input 'SELECr'` error at the wrong line. Use `--` and ASCII punctuation. `TestSQLCInputsAreASCII` enforces this.
+- **Edit `00001_initial.sql` in place:** the three files of the Hub (SQLite, PostgreSQL, and MySQL), and the one of the Worker (see [Pre-Release Schema and Protobuf Rules](#pre-release-schema-and-protobuf-rules)).
+- **Keep every `sqlc` input strictly ASCII.** Both `queries/*.sql` and `migrations/*.sql` under `backend/internal/hub/store/{sqlite,postgres,mysql}/db/` and `backend/internal/worker/db/` must contain only ASCII bytes. A non-ASCII character (such as an em dash `—` or smart quote inside a comment) makes `sqlc` fail with a misleading `mismatched input 'SELECr'` error at the wrong line. Use `--` and ASCII punctuation. `TestSQLCInputsAreASCII` in `backend/internal/hub/store` checks the files of the Hub and of the Worker.
 
 ### Enum Columns Store Proto Enum Ordinals
 
@@ -551,6 +552,33 @@ Follow these five rules:
 3. **Bind the ordinal as a query parameter** from the Go constant so renumbering propagates automatically. Write a numeric literal only where a bound parameter cannot work: in schema definitions or SQLite partial-index predicates (SQLite matches those syntactically, making a bound `?` ineligible for the index). Pin every such literal in `enum_column_numbering_test.go` (`hub/store` and `worker/db`) and cite the guard in a schema comment.
 4. **Define a Go domain type over the proto enum** (`type Status leapmuxv1.BackgroundTaskStatus`) — not an `iota`, not a type alias — so ordinals stay unified, conversions are casts, and the domain type keeps its own methods.
 5. **Keep wire payload vocabularies separate from storage.** Notification and RPC string formatters (`bgtask.StatusWire`, `agent.GoalStatusWire`, `oauth.ProviderTypeWire`, `store.AppRegistrationSourceWire`) state that they are not the storage format. Add an inverse parser only when a caller reads those strings inward.
+
+### Add a Hub Service or a Scope
+
+The compiler finds few of these places. Tests find most of the others.
+
+A new service or method of the Hub:
+
+| Place | What it needs |
+| --- | --- |
+| `proto/leapmux/v1/<service>.proto` | The method with its access options (`access.proto`): the scope, or that it is public |
+| `backend/hub/server.go` | The registration of the handler |
+| `backend/internal/hubrpc/methods.go` | An entry in `Registry` when the CLI or a tab calls the method |
+| `backend/internal/hub/auth/delegation_procedures_test.go` | The reason when a tab of a Worker may call the method |
+| `backend/internal/hub/captcha/protected_procedures_test.go` | The reason when a public method needs no captcha |
+| `backend/internal/audit/identity.go` | For a call of a Worker: how the handler checks its owner |
+| `backend/internal/rpcaccess/rpcaccess.go` | `MetadataOnlyLogging`, when a request or an answer can hold private text. No test finds a missing entry. |
+| `frontend/src/api/clients.ts` | The client, when the app calls the service |
+
+A new scope:
+
+| Place | What it needs |
+| --- | --- |
+| `proto/leapmux/v1/scope.proto` | The value of `Scope` |
+| `contracts/scopes.json` | The token, the two texts, one category, and the scopes that it includes |
+| `backend/internal/authscope/authscope.go` | `delegationCeiling`, when a tab of a Worker gets the scope. `ScopeSet` has room for the numbers up to 63. |
+| `backend/internal/hub/oauthapp/builtin.go` | `ControlCLIScopes`, when the `leapmux` command asks for it |
+| `site/content/docs/self-hosting/app-authorization.md` | Its row in the table of the permissions. `scripts/scope-docs.test.mjs` compares the table with the contract. |
 
 ### Agent Providers
 

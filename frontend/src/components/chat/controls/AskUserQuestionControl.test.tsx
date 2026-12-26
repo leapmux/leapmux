@@ -531,7 +531,7 @@ describe('AskUserQuestionActions', () => {
 
   /** Render the question actions with an editor that holds `editorText` on the current page. */
   function renderActions(state: ControlAnswerState, editorText: string): Mock<ControlDecisionSender> {
-    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const editor = {
       get: () => editorText,
       set: vi.fn(),

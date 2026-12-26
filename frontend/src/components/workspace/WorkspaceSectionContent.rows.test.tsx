@@ -1,8 +1,9 @@
 import type { JSX } from 'solid-js'
 import type { WorkspaceSectionContentProps } from './WorkspaceSectionContent'
-import type { WorkspaceTitle } from '~/stores/accountKeyring.store'
+import type { WorkspaceTitle } from '~/lib/workspaceTitle'
 import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
+import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal, splitProps } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +17,7 @@ import { hoverForTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
+import { LEVEL_VAR } from './workspaceIndent'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
 
 // The row, its tab tree, and its menus together. `WorkspaceSectionContent.test.tsx` replaces
@@ -38,7 +40,7 @@ vi.mock('~/api/workerRpc', async importOriginal => ({
 
 function noop() {}
 
-type SectionOptions = Partial<Pick<WorkspaceSectionContentProps, 'onSelect' | 'onSetPinned' | 'newWorkspaceActions' | 'checkoutTabActions' | 'branchActions' | 'getTabsForWorkspace' | 'repoGitStore' | 'startActions' | 'isArchived' | 'isWorkerKnownOnline' | 'titleOf' | 'activeWorkspaceId' | 'reviewDebt' | 'reviewDebtActions' | 'onRename' | 'renamingWorkspaceId' | 'renameValue' | 'onRenameInput' | 'onRenameCommit' | 'onRenameCancel' | 'onTabClick'>> & {
+type SectionOptions = Partial<Pick<WorkspaceSectionContentProps, 'onSelect' | 'onSetPinned' | 'newWorkspaceActions' | 'checkoutTabActions' | 'branchActions' | 'getTabsForWorkspace' | 'repoGitStore' | 'startActions' | 'isArchived' | 'isWorkerKnownOnline' | 'titleOf' | 'activeWorkspaceId' | 'reviewDebt' | 'reviewDebtActions' | 'onRename' | 'renamingWorkspaceId' | 'renameValue' | 'onRenameInput' | 'onRenameCommit' | 'onRenameCancel' | 'onTabClick' | 'workspaces'>> & {
   workspaceIds?: readonly string[]
   /** The workspaces that the user pinned. */
   pinned?: readonly string[]
@@ -118,13 +120,13 @@ describe('a workspace with one place', () => {
     setWorkspacesExpanded(['ws-1'], true)
   })
 
-  it('shows the only folder in the row of the workspace, and its tabs one level below', () => {
+  it('shows the only folder in the row of the workspace, and its tabs directly below', () => {
     renderSection({ getTabsForWorkspace: () => [folderTab('a', '/notes'), folderTab('b', '/notes')] })
     expect(place()).toHaveTextContent('· /notes')
     expect(screen.queryByTestId('tab-tree-directory-group')).toBeNull()
     const leaves = screen.getAllByTestId('tab-tree-leaf')
     expect(leaves).toHaveLength(2)
-    expect(leaves[0]!.style.paddingLeft).toBe('4px')
+    expect(leaves[0]!.style.getPropertyValue(LEVEL_VAR)).toBe('0')
   })
 
   it('calls a scratch folder by what it is, and not by its random name', () => {
@@ -174,7 +176,7 @@ describe('a workspace with one place', () => {
   ])('shows the branch only when the title does not say it: %s', (_label, title, shown) => {
     const repoGitStore = createRepoGitStore()
     repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce', isWorktree: false, diffAdded: 3, gitStatusSeen: true })
-    renderSection({ repoGitStore, branchActions: stubBranchRefActions(), titleOf: () => ({ kind: 'open', title }), getTabsForWorkspace: () => [folderTab('a', '/repo', { gitToplevel: '/repo' })] })
+    renderSection({ repoGitStore, branchActions: stubBranchRefActions(), titleOf: () => ({ kind: 'known', title, changeId: 'x' }), getTabsForWorkspace: () => [folderTab('a', '/repo', { gitToplevel: '/repo' })] })
     if (shown)
       expect(place()).toHaveTextContent(shown)
     else
@@ -202,7 +204,7 @@ describe('a workspace with one place', () => {
   it('shows the branch that a checkout changes to, beside a title that says the old one', () => {
     const repoGitStore = createRepoGitStore()
     repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce' })
-    renderSection({ repoGitStore, titleOf: () => ({ kind: 'open', title: 'feat/pkce' }), getTabsForWorkspace: () => [folderTab('a', '/repo', { gitToplevel: '/repo' })] })
+    renderSection({ repoGitStore, titleOf: () => ({ kind: 'known', title: 'feat/pkce', changeId: 'x' }), getTabsForWorkspace: () => [folderTab('a', '/repo', { gitToplevel: '/repo' })] })
     expect(place()).toBeNull()
     vi.useFakeTimers()
     try {
@@ -224,7 +226,7 @@ describe('a workspace with one place', () => {
   it('shows a folder and a scratch folder only when the title does not say it', () => {
     const [tabs, setTabs] = createSignal<Tab[]>([folderTab('a', '/notes')])
     const [title, setTitle] = createSignal('/notes')
-    renderSection({ titleOf: () => ({ kind: 'open', title: title() }), getTabsForWorkspace: tabs })
+    renderSection({ titleOf: () => ({ kind: 'known', title: title(), changeId: 'x' }), getTabsForWorkspace: tabs })
     expect(place()).toBeNull()
     setTitle('Notes')
     expect(place()).toHaveTextContent('· /notes')
@@ -335,12 +337,6 @@ describe('the groups of a section', () => {
     expect(within(screen.getByTestId(`workspace-item-${focused}`)).getByTestId('workspace-title').closest('button')).toHaveFocus()
   })
 
-  it('turns both buttons off with the reason', () => {
-    renderSection({ newWorkspaceActions: { ...actions(), blockedReason: 'No key.' } })
-    expect(screen.getByRole('button', { name: 'New Scratch Agent' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'New Workspace' })).toBeDisabled()
-  })
-
   it('has no groups and no buttons in the archive', () => {
     renderSection({ workspaceIds: ['ws-1', 'ws-2'], pinned: ['ws-2'] })
     expect(screen.queryByTestId('workspace-group-pinned')).toBeNull()
@@ -351,18 +347,31 @@ describe('the groups of a section', () => {
 })
 
 describe('the title of a workspace', () => {
-  it('has a bar in its place only while the browser still opens it', () => {
-    const [title, setTitle] = createSignal<WorkspaceTitle>({ kind: 'opening' })
+  it('has a bar in its place only while a machine connects', () => {
+    const [title, setTitle] = createSignal<WorkspaceTitle>({ kind: 'loading' })
     renderSection({ titleOf: title })
     const place = screen.getByTestId('workspace-title')
     expect(within(place).getByRole('img', { name: 'Loading title' })).toBeInTheDocument()
     expect(place).toHaveTextContent(/^$/)
-    setTitle({ kind: 'open', title: 'Auth PKCE' })
+    setTitle({ kind: 'known', title: 'Auth PKCE', changeId: 'x' })
     expect(place).toHaveTextContent('Auth PKCE')
     expect(screen.queryByTestId('title-placeholder')).toBeNull()
-    setTitle({ kind: 'locked' })
-    expect(place).toHaveTextContent('Locked workspace')
+    setTitle({ kind: 'known', title: '', changeId: '' })
+    expect(place).toHaveTextContent('Untitled workspace')
     expect(screen.queryByTestId('title-placeholder')).toBeNull()
+  })
+
+  it('shows the tabs in the place of a title that nobody can give', () => {
+    vi.useFakeTimers()
+    const [tabs, setTabs] = createSignal([folderTab('a', '/notes'), folderTab('b', '/other')])
+    const workspaces = [titledWorkspace('ws-1', undefined, { createdAt: timestampFromDate(new Date('2026-12-20T12:00:00Z')) })]
+    renderSection({ workspaces, titleOf: () => ({ kind: 'unavailable' }), getTabsForWorkspace: tabs })
+    expect(screen.getByTestId('workspace-title')).toHaveTextContent(/^2 agents$/)
+    const button = screen.getByTestId('workspace-title').closest('button')!
+    expect(button).toHaveAccessibleName(/^Title unavailable: 2 agents/)
+    expect(hoverForTooltip(button)).toHaveTextContent(/Your machines keep this title\. Start one of them\..*Created .*12\/20\/2026/)
+    setTabs([])
+    expect(screen.getByTestId('workspace-title')).toHaveTextContent('No tabs')
   })
 })
 

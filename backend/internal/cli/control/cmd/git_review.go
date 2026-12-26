@@ -105,6 +105,7 @@ after the next change, "git review status" shows the file as "changed", and
 		cli.Group("comment", "Write, list and delete the review comments that you did not send yet",
 			cli.NewLeaf(cli.Leaf{
 				Use:     "create <location> <text>",
+				Aliases: []string{"new"},
 				Short:   "Write a comment on lines of a file, to send it later",
 				Mutates: true,
 				Args: map[string]string{
@@ -1160,7 +1161,7 @@ func (s *session) queueReview(ctx context.Context, w workerCall, agentID, inputI
 	if !queueHolds(ack.GetSnapshot(), inputID) {
 		return errReviewLeftQueue
 	}
-	err := deliverQueuedInput(call, agentID, inputID, sendDeliverySteer, printerNotice(s.inv))
+	_, err := deliverQueuedInput(call, agentID, inputID, sendDeliverySteer, printerNotice(s.inv))
 	if err == nil {
 		return nil
 	}

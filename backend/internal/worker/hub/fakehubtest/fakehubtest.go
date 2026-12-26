@@ -25,7 +25,12 @@ func Start(t testing.TB, handle func(context.Context, *Stream)) string {
 
 func StartWithAuthority(t testing.TB, authority string, handle func(context.Context, *Stream)) string {
 	t.Helper()
-	mux := http.NewServeMux()
+	return StartOnMux(t, http.NewServeMux(), authority, handle)
+}
+
+// StartOnMux adds the worker stream to a mux that serves other calls of the Hub also.
+func StartOnMux(t testing.TB, mux *http.ServeMux, authority string, handle func(context.Context, *Stream)) string {
+	t.Helper()
 	mux.HandleFunc(channelwire.WSRouteWorker, func(w http.ResponseWriter, r *http.Request) {
 		if authority != "" {
 			w.Header().Set(channelwire.WorkerHubAuthorityHeader, authority)

@@ -460,6 +460,8 @@ export function createTabView(opts: CreateTabViewOpts) {
           supportsFork: m.supportsFork,
           supportsStoredSecrets: m.supportsStoredSecrets,
           supportsAgentRestart: m.supportsAgentRestart,
+          roleId: m.roleId,
+          withoutWorkspaceMemory: m.withoutWorkspaceMemory,
           queuedInputDispatch: m.queuedInputDispatch,
           rootAgentId: m.rootAgentId,
           readSeq: m.readSeq,

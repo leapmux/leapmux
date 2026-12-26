@@ -2,10 +2,10 @@ import type { LaunchBinding } from '~/components/shell/useLauncher'
 import type { FormLaunchMode } from '~/stores/draftTabs.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 
-export function testLaunch<M extends FormLaunchMode>(mode: M, workerId = '', workingDir = '', forkId?: string): LaunchBinding<M> {
+export function testLaunch<M extends FormLaunchMode>(mode: M, workerId = '', workingDir = '', forkId?: string, workspaceId = 'workspace'): LaunchBinding<M> {
   const store = createDraftTabStore()
   const draft = store.openDraft({
-    workspaceId: 'workspace',
+    workspaceId,
     tileId: 'tile',
     workerId,
     workingDir,

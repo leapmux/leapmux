@@ -52,7 +52,7 @@ The Worker keeps these files in its data directory, `~/.local/share/leapmux/work
 | File | Contents | Protect it | Back it up |
 | --- | --- | --- | --- |
 | `credentials.json` | The address of the Hub, the token of the Worker, and its private keys | Yes. A copy can act as this Worker. | Yes |
-| `worker.db` | The conversations and the terminal output, without encryption | Yes. They can contain source code and passwords. | To keep the history |
+| `worker.db` | The conversations, the terminal output, the titles of all workspaces, and the shared memory, without encryption | Yes. They can contain source code and passwords. | To keep the history. When you have only one machine, this file is also the only copy of the titles and the memory. |
 | `lifecycle/` | Locks | Do not change it | No |
 
 The state directory, `~/.local/state/leapmux/worker` by default, holds the logs, the saved flags of the service, and the keys of other Workers that this Worker trusts. During an unfinished registration, it also holds `pending-registration.json`, which contains private keys.
@@ -74,11 +74,13 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+To take your shared memory to another Hub, [save it to a file](/docs/workspace/shared-memory/#keep-a-backup) first, and import it there.
+
 `deregister` must reach the old Hub. If the old Hub does not exist any more, or if it does not know the Worker, delete `credentials.json` in the data directory in place of the second command. If the old Hub still shows the Worker, remove it there too.
 
 ## Remove a Worker
 
-When you deregister a Worker, the Hub ends everything that runs on it and closes its access immediately. You cannot undo this. The file `worker.db` stays on the machine.
+When you deregister a Worker, the Hub ends everything that runs on it and closes its access immediately. You cannot undo this. The file `worker.db` stays on the machine, with its copy of the workspace titles and the [shared memory](/docs/workspace/shared-memory/). The machine gets no later change of them.
 
 - **In the app:** Open the menu of the Worker in the **Workers** section, and choose **Deregister…**.
 - **On the command line,** for one of your Workers: Run `leapmux worker deregister <worker>`.
@@ -89,11 +91,11 @@ A Worker that is online deletes its registration and ends. A Worker that is offl
 
 To remove the background service too, run `leapmux daemon worker disable` on the machine.
 
-The removed Worker still knows the [title key](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) of your workspaces. So the app, `leapmux worker deregister`, and `leapmux ssh remove` create a new title key after the removal. The other two commands do not have the title key. After them, the app creates a new title key when the owner of the Worker opens it the next time.
+{{< callout type="warning" >}}
+When you remove the only machine of an account, the account loses its workspace titles and its shared memory. LeapMux therefore asks you to accept this. On the command line, add `--remove-only-copy`.
+{{< /callout >}}
 
-The new title key needs another Worker of yours, which gives it to your other devices. Without one, the old title key stays until you add a Worker. Then the app creates the new one.
-
-When a command says that the title key did not change, LeapMux removed the Worker anyway. Import your Recovery Key with `leapmux workspace recovery-key import <file>`, or open the app on a device that shows your titles. Both create the new title key.
+You can bring them back as long as `worker.db` exists: register the same machine again with the same account, and it brings its copy with it. The app and the commands also say when the machine has changes that it did not send yet.
 
 Two kinds of Workers are different:
 
@@ -131,6 +133,7 @@ With the option off, the Worker refuses every command and every tunnel from an a
 - **Your own use:** You can still use this Worker in the app, and with the `leapmux` command outside LeapMux.
 - **A program that uses your own sign-in:** This Worker cannot tell such a program from you. So do not run `leapmux auth login` on a machine whose agents must stay away from this Worker.
 - **The end of a tab:** The Hub closes tabs, so an agent or a terminal on another Worker can still close a tab of this Worker. The agent or the shell in that tab then ends.
+- **The titles and the shared memory:** The machine still gets them, because every machine of the account holds them. An agent on another machine can therefore save an entry that the agents on this machine read and follow.
 - **The other direction:** The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
 
 A Worker that LeapMux started over SSH does not have this option.

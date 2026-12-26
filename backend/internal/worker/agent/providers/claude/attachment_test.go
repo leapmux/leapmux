@@ -19,7 +19,7 @@ import (
 func TestBuildClaudeContentBlocks_textOnly(t *testing.T) {
 	t.Parallel()
 
-	blocks := buildClaudeContentBlocks("hello", nil)
+	blocks := buildClaudeContentBlocks(agent.Input{Text: "hello"}, nil)
 	require.Len(t, blocks, 1)
 	m := blocks[0].(map[string]any)
 	assert.Equal(t, "text", m["type"])
@@ -33,7 +33,7 @@ func TestBuildClaudeContentBlocks_imageAttachment(t *testing.T) {
 	attachments := []*leapmuxv1.Attachment{
 		{Filename: "test.png", MimeType: "image/png", Data: data},
 	}
-	blocks := buildClaudeContentBlocks("look at this", agent.ClassifyAttachments(attachments))
+	blocks := buildClaudeContentBlocks(agent.Input{Text: "look at this"}, agent.ClassifyAttachments(attachments))
 	require.Len(t, blocks, 2)
 
 	// First block: the image. Claude Code reads the prompt from the last block.
@@ -58,7 +58,7 @@ func TestBuildClaudeContentBlocks_pdfAttachment(t *testing.T) {
 	attachments := []*leapmuxv1.Attachment{
 		{Filename: "report.pdf", MimeType: "application/pdf", Data: data},
 	}
-	blocks := buildClaudeContentBlocks("", agent.ClassifyAttachments(attachments))
+	blocks := buildClaudeContentBlocks(agent.Input{Text: ""}, agent.ClassifyAttachments(attachments))
 	require.Len(t, blocks, 1) // no text block when content is empty
 
 	docBlock := blocks[0].(map[string]any)
@@ -74,7 +74,7 @@ func TestBuildClaudeContentBlocks_textAttachment(t *testing.T) {
 	attachments := []*leapmuxv1.Attachment{
 		{Filename: "styles.css", MimeType: "", Data: []byte("body {}\n")},
 	}
-	blocks := buildClaudeContentBlocks("review", agent.ClassifyAttachments(attachments))
+	blocks := buildClaudeContentBlocks(agent.Input{Text: "review"}, agent.ClassifyAttachments(attachments))
 	require.Len(t, blocks, 2)
 
 	fileBlock := blocks[0].(map[string]any)
@@ -90,7 +90,7 @@ func TestBuildClaudeContentBlocks_textAttachment(t *testing.T) {
 func TestBuildClaudeContentBlocks_noAttachments(t *testing.T) {
 	t.Parallel()
 
-	blocks := buildClaudeContentBlocks("plain text", nil)
+	blocks := buildClaudeContentBlocks(agent.Input{Text: "plain text"}, nil)
 	require.Len(t, blocks, 1)
 	m := blocks[0].(map[string]any)
 	assert.Equal(t, "text", m["type"])
@@ -117,7 +117,7 @@ func TestClaudeCodeAgent_SendInput_withAttachments(t *testing.T) {
 	attachments := []*leapmuxv1.Attachment{
 		{Filename: "test.png", MimeType: "image/png", Data: data},
 	}
-	_, err = agent.SendInput("look at this image", attachments)
+	err = agenttest.SendInput(agent, "look at this image", attachments)
 	require.NoError(t, err)
 
 	// The mock process echoes stdin to stdout, so we can verify the format

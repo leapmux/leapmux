@@ -71,6 +71,11 @@ func (grokProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 	}
 }
 
+// ShellCommandOf returns the command of a tool permission. Grok states the arguments in the request.
+func (grokProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	return acp.PermissionShellCommand(input)
+}
+
 // grokPlanBody returns the plan of the plan file that Grok sends for approval.
 //
 // Grok Build 2.0 saves the plan of `CreatePlan` as a file that opens with a

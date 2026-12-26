@@ -16,6 +16,7 @@ import { useCopyButton } from '~/hooks/useCopyButton'
 import { basename, tildify } from '~/lib/paths'
 import { formatCountdown, formatResetTimestamp, getResetsAt, pickUrgentRateLimit, rateLimitPopoverLabel, rateLimitSummaryParts } from '~/lib/rateLimitUtils'
 import { hasDiffStats } from '~/stores/repoGit'
+import { AgentMemoryRows } from './AgentMemoryRows'
 import * as styles from './ChatView.css'
 import { pluginFor } from './providers/registry'
 import { formatTokenCount } from './rendererUtils'
@@ -360,6 +361,9 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
             />
           </div>
         )}
+      </Show>
+      <Show when={agent()}>
+        {present => <AgentMemoryRows agent={present()} />}
       </Show>
       {/* The row this card was rewritten for. `keyed` + a callback body, not a
           bare `<Show>` around a re-read: the body dereferenced

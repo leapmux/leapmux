@@ -1,35 +1,50 @@
-import type { WorkspaceTitle } from '~/stores/accountKeyring.store'
 import { cleanName } from '~/lib/validate'
 
-/** What a row shows for a title that no key of this browser opens. */
-export const LOCKED_WORKSPACE_LABEL = 'Locked workspace'
+/** A title that this browser has. It is empty when the Workers have none for the workspace. */
+export interface KnownWorkspaceTitle {
+  readonly kind: 'known'
+  readonly title: string
+  /** The change that made this title. Empty without a title. A rename states what the user saw with it. */
+  readonly changeId: string
+}
 
-/** What a text shows for a title that the browser still opens. A row shows a bar in its place. */
+/** What the browser knows about the title of a workspace. Only the Workers of the user keep it. */
+export type WorkspaceTitle
+  = | KnownWorkspaceTitle
+    /** A Worker connects, so its answer can come at any moment. */
+    | { readonly kind: 'loading' }
+    /** No Worker that answers has it, and this browser never saw it. */
+    | { readonly kind: 'unavailable' }
+
+/** What stands in the place of an empty title. */
+export const UNTITLED_WORKSPACE_LABEL = 'Untitled workspace'
+
+/** What a text shows for a title that nobody can give now. A row shows its tabs in its place. */
+export const UNAVAILABLE_TITLE_LABEL = 'Title unavailable'
+
+/** What a text shows for a title that is on its way. A row shows a bar in its place. */
 export const PENDING_WORKSPACE_LABEL = 'Loading title…'
 
 /** The title of a workspace whose launch says nothing about its work. */
 export const DEFAULT_WORKSPACE_TITLE = 'New workspace'
 
-/** Why a new workspace and a rename are off. The notice in the sidebar says what the user can do. */
-export const NO_CURRENT_KEY_REASON = 'This device does not have the current key of your workspace titles.'
-
 const MAX_PROMPT_TITLE = 60
 
-/** The text of a title, for a place that can show neither a lock nor a bar. */
+/** The text of a title, for a place that can show neither a bar nor the tabs. */
 export function workspaceTitleText(title: WorkspaceTitle): string {
   switch (title.kind) {
-    case 'open':
-      return title.title
-    case 'locked':
-      return LOCKED_WORKSPACE_LABEL
-    case 'opening':
+    case 'known':
+      return title.title || UNTITLED_WORKSPACE_LABEL
+    case 'loading':
       return PENDING_WORKSPACE_LABEL
+    case 'unavailable':
+      return UNAVAILABLE_TITLE_LABEL
   }
 }
 
-/** The title that a user can search and sort by. A locked title is not known, so it is empty. */
+/** The title that a user can search and sort by. It is empty while nobody knows it. */
 export function searchableWorkspaceTitle(title: WorkspaceTitle): string {
-  return title.kind === 'open'
+  return title.kind === 'known'
     ? title.title
     : ''
 }

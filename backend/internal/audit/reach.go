@@ -90,10 +90,9 @@ var workerReachSites = map[string]workerReachKind{
 	// the request. The layout engine takes each id from the row of a tab that it
 	// closed for its OWN owner. WorkspaceService.MoveWorkspace runs on a user
 	// request, but it takes each id from a tab row that the store read for the
-	// caller (ListOwnedTabsByWorkspace matches user_id to the caller). The account
-	// key nudge takes its ids from a request of AccountKeyService, after the store
-	// matched each one to an active worker of the caller in the committed
-	// transaction. A nudge carries no principal at all (layout.ReconcileNudger takes
+	// caller (ListOwnedTabsByWorkspace matches user_id to the caller). The nudge
+	// of the account store takes its ids from the active workers of the owner of a
+	// worker that called, or of the user. A nudge carries no principal at all (layout.ReconcileNudger takes
 	// only a worker id), and a send failure is swallowed, so the call discloses
 	// nothing about liveness either.
 	"internal/hub/service.(*ReconcileNudger).send": reachServerInitiated,

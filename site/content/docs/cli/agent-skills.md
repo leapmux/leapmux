@@ -86,7 +86,7 @@ You can edit the installed files. LeapMux does not replace a file that you chang
 
 | Skill | More pages of the skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [shared memory](/skills/leapmux/references/memory.md), [command details](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats and limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schemas for a review](/skills/leapmux-review/references/review-schemas.md) |

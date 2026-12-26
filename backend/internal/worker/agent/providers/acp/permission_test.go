@@ -14,7 +14,7 @@ import (
 
 func TestBypassCannotApproveARequestFromARetiredSession(t *testing.T) {
 	a, sink, requests := newRetiringTestAgent(t)
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	checks := 0
 	a.hooks.WithBypassPermission = func(claim func()) { checks++; claim() }

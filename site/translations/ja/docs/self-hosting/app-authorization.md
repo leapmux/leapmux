@@ -3,7 +3,7 @@ title: "アプリの認可"
 description: "LeapMux Hubへのアクセスをユーザーに要求するプログラムについて、登録、要求できる権限の選択、保証、信頼できなくなったときの廃止の方法を説明します。"
 type: docs
 weight: 10
-source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
+source_blob: d47fe15225d03110e2ccef4e7c3d143d718de73c
 ---
 
 このページでは、管理者がHubのすべてのユーザー向けにアプリを登録する方法、制限する方法、利用を終了する方法を説明します。アプリとは、ユーザーの許可を得たうえで、そのユーザーのアカウントを使うプログラムです。`leapmux`コマンドとLeapMux Desktopも、この仕組みで動作します。
@@ -58,14 +58,16 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator.（ユーザー名、メールアドレス、管理者かどうかを含むプロフィールを読み取ります） | |
 | `account:write` | Change your profile and your account settings, including your password.（プロフィールとアカウントの設定を変更します。パスワードの変更も含まれます） | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout.（ワークスペース、タブ、レイアウトを読み取ります） | |
+| `workspace:read` | Read your workspaces, your tabs and your layout.（ワークスペース、タブ、レイアウトを読み取ります） | `worker:read` |
 | `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（ワークスペースとタブを作成したり、名前を変更したり、移動したり、閉じたりします。タブを閉じると、そのエージェントまたはターミナルが停止します） | `workspace:read` |
-| `worker:read` | List your workers and connect to one.（Workerの一覧を表示し、Workerに接続します） | |
+| `worker:read` | List your workers with their system information and their SSH machines, and connect to one.（Workerの一覧を、システム情報とSSHマシンも含めて表示し、Workerに接続します） | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（Workerの名前の変更と登録の解除、マシンの参加に使うキーの管理を行います） | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（Workerのコマンドラインツール、シェルの起動ファイル、エージェントのスキルを調べ、更新します） | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal.（ターミナルを開かずに、マシンで任意のコマンドを実行します） | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them.（コーディングエージェントのセッションを、すべてのメッセージも含めて読み取ります） | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests.（コーディングエージェントにプロンプトを送り、承認リクエストに回答します） | `agent:read` |
+| `memory:read` | Read the shared memory of your agents, including its instructions and roles.（エージェントの共有メモリを、指示とロールも含めて読み取ります） | `worker:read` |
+| `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines.（エージェントの共有メモリを変更します。すべてのマシンですべてのエージェントが従う指示の変更も含まれます） | `memory:read` |
 | `artifact:read` | Read your saved artifacts and their revision history.（保存されたアーティファクトと、その改訂履歴を読み取ります） | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（保存されたアーティファクトの公開、改訂、リンク、非表示、復元を行い、アーティファクトを表示するタブを開閉します） | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions.（ターミナルセッションの出力を読み取ります） | `worker:read` |
@@ -83,7 +85,7 @@ leapmux admin app register "Release board" \
 | `admin:workers` | Administer every worker on this hub.（このHubのすべてのWorkerを管理します） | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations.（このHubのアプリの登録を追加、編集、保証、廃止、削除します） | `admin:read` |
 
-`worker:exec`、`terminal:write`、`agent:write`、`file:write`、`browser:write`、`worker:setup`のいずれかがあると、アプリはWorkerのアカウントの権限でマシンを操作できます。`file:write`も含まれるのは、シェルが実行するファイルを、アプリが書き込めるためです。コマンドを実行するだけのアプリには、`worker:exec`を選択してください。この権限では、ターミナルにアクセスできません。
+`worker:exec`、`terminal:write`、`agent:write`、`file:write`、`browser:write`、`worker:setup`のいずれかがあると、アプリはWorkerのアカウントの権限でマシンを操作できます。`file:write`も含まれるのは、シェルが実行するファイルを、アプリが書き込めるためです。コマンドを実行するだけのアプリには、`worker:exec`を選択してください。この権限では、ターミナルにアクセスできません。`memory:write`自体は何も実行しませんが、エージェントは、この権限を持つアプリが書き込んだ指示に従います。
 
 [ブラウザータブ](/docs/cli/agent-browser/)での2つの操作には、権限がもう1つ必要です。Workerのファイルをアップロードするには`file:read`、別のWorkerのネットワークを使うには`tunnel:open`が必要です。
 

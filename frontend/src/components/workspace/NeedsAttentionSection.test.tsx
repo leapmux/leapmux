@@ -1,7 +1,9 @@
-import type { AttentionItem } from './attentionQueue'
-import type { AttentionQueueActions } from './NeedsAttentionSection'
+import type { AttentionItem, AttentionQueueActions, MemoryAttentionItem, TabAttentionItem } from './attentionQueue'
+import type { ControlAnswerResult } from '~/components/chat/controls/types'
 import type { PermissionOption, PermissionPrompt } from '~/components/chat/model/controlPrompt'
 import type { PermissionPresetController, ProviderSettingChange } from '~/components/chat/providerSettings'
+import type { MemoryQuestion } from '~/components/memory/memoryQuestions'
+import type { MemoryLevel } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { ControlRequest } from '~/stores/control.store'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
@@ -15,14 +17,14 @@ import { formatLocalDateTime } from '~/lib/dateFormat'
 import { motion } from '~/styles/tokens'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubFitting, stubRect, unhoverTooltip } from '~/test-support/clipStub'
-import { ANSWER_SETTLE_MS, NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionPanel, NeedsAttentionSection } from './NeedsAttentionSection'
+import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionPanel, NeedsAttentionSection, SETTLE_MS } from './NeedsAttentionSection'
 
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
 vi.mock('~/components/common/Toast', () => toast)
 
-const NO_ACTIONS: AttentionQueueActions = { permissionPresets: () => undefined, answer: async () => {}, snooze: async () => {} }
+const NO_ACTIONS: AttentionQueueActions = { permissionPresets: () => undefined, answer: async () => 'answered', answerQuestion: async () => {}, editQuestion: () => {}, snooze: async () => {} }
 
-function makeItem(id: string, overrides: Partial<AttentionItem> = {}): AttentionItem {
+function makeItem(id: string, overrides: Partial<TabAttentionItem> = {}): TabAttentionItem {
   const tab = {
     type: TabType.AGENT,
     id,
@@ -32,7 +34,9 @@ function makeItem(id: string, overrides: Partial<AttentionItem> = {}): Attention
     position: '0',
   } as Tab
   return {
+    kind: 'tab',
     key: `${TabType.AGENT}:${id}`,
+    title: tab.title ?? '',
     tab,
     workspaceId: 'ws-1',
     workspaceTitle: 'Backend',
@@ -44,6 +48,11 @@ function makeItem(id: string, overrides: Partial<AttentionItem> = {}): Attention
     dismissable: true,
     ...overrides,
   }
+}
+
+/** The buttons act again after the entries moved. */
+async function settled() {
+  await vi.waitFor(() => expect(document.querySelector('[data-attention-key]:not([inert]) [aria-disabled="true"]')).toBeNull(), { timeout: 2 * SETTLE_MS })
 }
 
 describe('NeedsAttentionSection', () => {
@@ -81,10 +90,12 @@ describe('NeedsAttentionSection', () => {
       />
     ))
     const dismiss = screen.getAllByTestId('needs-attention-dismiss')[0]!
+    await settled()
     dismiss.focus()
     dismiss.click()
     await vi.waitFor(() => expect(screen.getByRole('button', { name: /Agent two/ })).toHaveFocus())
     screen.getByTestId('needs-attention-show-more').click()
+    await settled()
     const clear = screen.getByTestId('needs-attention-clear-done')
     clear.focus()
     clear.click()
@@ -102,6 +113,7 @@ describe('NeedsAttentionSection', () => {
     try {
       const survivor = screen.getByRole('button', { name: /Agent two/ })
       const dismiss = screen.getAllByTestId('needs-attention-dismiss')[0]!
+      vi.advanceTimersByTime(SETTLE_MS)
       dismiss.focus()
       dismiss.click()
       await Promise.resolve()
@@ -295,6 +307,7 @@ describe('NeedsAttentionSection', () => {
 
     await fireEvent.click(within(rows[0]!).getByRole('button'))
     expect(onSelect).toHaveBeenCalledWith(blocker)
+    await settled()
 
     await fireEvent.click(within(rows[1]!).getByTestId('needs-attention-dismiss'))
     expect(onDismiss).toHaveBeenCalledWith(errorItem)
@@ -312,6 +325,7 @@ describe('NeedsAttentionSection', () => {
     render(() => <NeedsAttentionSection actions={NO_ACTIONS} items={[...requests, error, ready]} onSelect={() => {}} onDismiss={onDismiss} />)
     expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(4)
     await fireEvent.click(screen.getByText('Show 3 More · 1 request · 1 error'))
+    await settled()
     await fireEvent.click(screen.getByText('Clear Done'))
     expect(onDismiss).toHaveBeenCalledExactlyOnceWith(ready)
   })
@@ -528,7 +542,7 @@ describe('NeedsAttentionSection answers', () => {
     }
   }
 
-  function entry(asked: ControlRequest, attentionSeq = 7n): AttentionItem {
+  function entry(asked: ControlRequest, attentionSeq = 7n): TabAttentionItem {
     const item = makeItem(asked.agentId, { tier: 'action', reasonLabel: 'Approve Bash', dismissable: false, request: asked })
     return { ...item, tab: { ...item.tab, workerId: 'w1', attentionSeq } as Tab }
   }
@@ -536,7 +550,10 @@ describe('NeedsAttentionSection answers', () => {
   /** A queue whose answers and snoozes remove the entry, as the Worker does. */
   function renderQueue(requests: ControlRequest[], permissionPresets: AttentionQueueActions['permissionPresets'] = () => undefined, settled = true) {
     const [items, setItems] = createSignal(requests.map(asked => entry(asked)))
-    const answer = vi.fn(async (asked: ControlRequest, _option: PermissionOption): Promise<unknown> => setItems(all => all.filter(item => item.request !== asked)))
+    const answer = vi.fn(async (asked: ControlRequest, _option: PermissionOption): Promise<ControlAnswerResult> => {
+      setItems(all => all.filter(item => item.request !== asked))
+      return 'answered'
+    })
     const snooze = vi.fn(async (item: AttentionItem, _until: Date): Promise<unknown> => setItems(all => all.filter(other => other.key !== item.key)))
     const onSelect = vi.fn()
     const onFocusAfterEmpty = vi.fn()
@@ -546,12 +563,12 @@ describe('NeedsAttentionSection answers', () => {
         onSelect={onSelect}
         onDismiss={() => {}}
         onFocusAfterEmpty={onFocusAfterEmpty}
-        actions={{ permissionPresets, answer, snooze }}
+        actions={{ ...NO_ACTIONS, permissionPresets, answer, snooze }}
       />
     ))
     if (settled) {
-      vi.advanceTimersByTime(ANSWER_SETTLE_MS)
-      vi.setSystemTime(Date.now() - ANSWER_SETTLE_MS)
+      vi.advanceTimersByTime(SETTLE_MS)
+      vi.setSystemTime(Date.now() - SETTLE_MS)
     }
     return { ...view, answer, snooze, onSelect, onFocusAfterEmpty, setItems }
   }
@@ -575,7 +592,7 @@ describe('NeedsAttentionSection answers', () => {
     expect(row('a').getByTestId('needs-attention-subject')).toHaveTextContent('npm test')
     expect(row('b').getByTestId('needs-attention-subject')).toHaveTextContent('/repo/x.ts')
     fireEvent.click(row('a').getByRole('button', { name: 'Allow' }))
-    await settle(ANSWER_SETTLE_MS)
+    await settle(SETTLE_MS)
     fireEvent.click(row('b').getByRole('button', { name: 'Deny' }))
     await settle()
     expect(queue.answer.mock.calls).toEqual([[first, ALLOW], [second, DENY]])
@@ -643,14 +660,17 @@ describe('NeedsAttentionSection answers', () => {
     const first = request('a')
     const next = request('a', { command: 'rm -rf build' }, { requestId: 'r2', claimToken: 'a-second' })
     const queue = renderQueue([first, request('b', { command: 'ls' })])
-    queue.answer.mockImplementationOnce(async () => queue.setItems(([, other]) => [entry(next), other!]))
+    queue.answer.mockImplementationOnce(async () => {
+      queue.setItems(([, other]) => [entry(next), other!])
+      return 'answered'
+    })
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
     await settle()
     expect(row('a').getByTestId('needs-attention-subject')).toHaveTextContent('rm -rf build')
     expect(row('a').getByTestId('needs-attention-allow')).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
     fireEvent.click(row('b').getByTestId('needs-attention-allow'))
-    await settle(ANSWER_SETTLE_MS - 1)
+    await settle(SETTLE_MS - 1)
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
     expect(queue.answer).toHaveBeenCalledOnce()
 
@@ -663,7 +683,7 @@ describe('NeedsAttentionSection answers', () => {
   it('ignores a click just after the first entry of an empty list pushed the rows below it down', async () => {
     const queue = renderQueue([request('a')], undefined, false)
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
-    await settle(ANSWER_SETTLE_MS - 1)
+    await settle(SETTLE_MS - 1)
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
     expect(queue.answer).not.toHaveBeenCalled()
     await settle(1)
@@ -674,7 +694,7 @@ describe('NeedsAttentionSection answers', () => {
 
   it('sends one answer for two clicks, while the Worker takes its time', async () => {
     const queue = renderQueue([request('a')])
-    const answer = deferred<unknown>()
+    const answer = deferred<ControlAnswerResult>()
     queue.answer.mockReturnValueOnce(answer.promise)
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
     fireEvent.click(row('a').getByTestId('needs-attention-allow'))
@@ -699,7 +719,7 @@ describe('NeedsAttentionSection answers', () => {
     fireEvent.keyUp(next, { key: 'Enter' })
     expect(fireEvent.keyDown(next, { key: 'Enter' })).toBe(true)
 
-    await settle(ANSWER_SETTLE_MS)
+    await settle(SETTLE_MS)
     const last = row('b').getByTestId('needs-attention-allow')
     last.focus()
     last.click()
@@ -709,7 +729,7 @@ describe('NeedsAttentionSection answers', () => {
 
   it('leaves the focus where the user moved it during the answer', async () => {
     const queue = renderQueue([request('a'), request('b')])
-    const answer = deferred<unknown>()
+    const answer = deferred<ControlAnswerResult>()
     queue.answer.mockReturnValueOnce(answer.promise)
     const allow = row('a').getByTestId('needs-attention-allow')
     allow.focus()
@@ -717,7 +737,7 @@ describe('NeedsAttentionSection answers', () => {
     const elsewhere = document.body.appendChild(document.createElement('input'))
     elsewhere.focus()
     queue.setItems(([, other]) => [other!])
-    answer.resolve(undefined)
+    answer.resolve('answered')
     await settle()
     expect(elsewhere).toHaveFocus()
     elsewhere.remove()
@@ -748,6 +768,8 @@ describe('NeedsAttentionSection answers', () => {
     expect(queue.snooze.mock.calls[0]?.[0].key).toBe(makeItem('a').key)
     expect(untilOf(0)).toBe('2026-12-24T10:30:00.000Z')
     expect(document.querySelector('[data-testid="needs-attention-row"][data-tab-id="a"]')).toBeNull()
+    vi.advanceTimersByTime(SETTLE_MS)
+    vi.setSystemTime(Date.now() - SETTLE_MS)
 
     const choose = row('b').getByRole('button', { name: 'Choose How Long' })
     fireEvent.click(choose)
@@ -757,6 +779,26 @@ describe('NeedsAttentionSection answers', () => {
     await settle()
     expect(untilOf(1)).toBe('2026-12-24T12:00:00.000Z')
     expect(queue.answer).not.toHaveBeenCalled()
+  })
+
+  it('keeps an open menu for a click just after another entry left, so the choice is not lost', async () => {
+    const queue = renderQueue([request('a'), request('b')])
+    fireEvent.click(row('b').getByRole('button', { name: 'Choose How Long' }))
+    const menu = row('b').getByTestId('needs-attention-snooze-menu')
+    const choice = within(menu).getByText('2 Hours')
+    queue.setItems(([, other]) => [other!])
+    expect(choice).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(choice)
+    await settle(SETTLE_MS - 1)
+    expect(queue.snooze).not.toHaveBeenCalled()
+    expect(menu.matches(':popover-open')).toBe(true)
+
+    await settle(1)
+    expect(choice).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(choice)
+    await settle()
+    expect(queue.snooze).toHaveBeenCalledOnce()
+    expect(menu.matches(':popover-open')).toBe(false)
   })
 
   it('keeps an entry that the Worker cannot snooze, and says so', async () => {
@@ -869,13 +911,13 @@ describe('NeedsAttentionSection answers', () => {
     it('selects the preset after the agent has the one-time approval', async () => {
       const asked = request('a')
       const queue = renderQueue([asked, request('b')], () => both)
-      const answer = deferred<unknown>()
+      const answer = deferred<ControlAnswerResult>()
       queue.answer.mockReturnValueOnce(answer.promise)
       choose('a', 'Allow and Use Smart Permissions')
       await settle()
       expect(queue.answer).toHaveBeenCalledExactlyOnceWith(asked, ALLOW)
       expect(apply, 'a provider can restart for the preset, so the answer comes first').not.toHaveBeenCalled()
-      answer.resolve(undefined)
+      answer.resolve('answered')
       await settle()
       expect(apply).toHaveBeenCalledExactlyOnceWith({ ...SMART, permissionPreset: 'smart' })
       expect(toast.showWarnToast).not.toHaveBeenCalled()
@@ -889,7 +931,7 @@ describe('NeedsAttentionSection answers', () => {
       expect(String(toast.showWarnToast.mock.calls[0]?.[1])).toContain('Could not send the answer: the Worker is offline')
       expect(row('a').getByTestId('needs-attention-allow')).toBeEnabled()
       fireEvent.click(row('b').getByTestId('needs-attention-allow'))
-      await settle(ANSWER_SETTLE_MS)
+      await settle(SETTLE_MS)
       fireEvent.click(row('c').getByTestId('needs-attention-deny'))
       await settle()
       expect(queue.answer).toHaveBeenCalledTimes(3)
@@ -911,11 +953,14 @@ describe('NeedsAttentionSection answers', () => {
     it('does not make the next prompt of the agent wait for the preset', async () => {
       const next = request('a', { command: 'ls' }, { requestId: 'r2', claimToken: 'a-second' })
       const queue = renderQueue([request('a')], () => both)
-      queue.answer.mockImplementationOnce(async () => queue.setItems([entry(next)]))
+      queue.answer.mockImplementationOnce(async () => {
+        queue.setItems([entry(next)])
+        return 'answered'
+      })
       const applied = deferred<void>()
       apply.mockReturnValueOnce(applied.promise)
       choose('a', 'Allow and Use Smart Permissions')
-      await settle(ANSWER_SETTLE_MS)
+      await settle(SETTLE_MS)
       expect(apply).toHaveBeenCalledOnce()
       expect(row('a').getByTestId('needs-attention-allow')).toBeEnabled()
       applied.resolve()
@@ -936,14 +981,14 @@ describe('NeedsAttentionSection answers', () => {
 
     it('sends one answer while the Worker takes its time', async () => {
       const queue = renderQueue([request('a')], () => both)
-      const answer = deferred<unknown>()
+      const answer = deferred<ControlAnswerResult>()
       queue.answer.mockReturnValueOnce(answer.promise)
       choose('a', 'Allow and Use Smart Permissions')
       fireEvent.click(menuItems('a')[1]!)
       fireEvent.click(row('a').getByTestId('needs-attention-allow'))
       expect(chevron('a')).toBeDisabled()
       expect(queue.answer).toHaveBeenCalledOnce()
-      answer.resolve(undefined)
+      answer.resolve('answered')
       await settle()
       expect(apply).toHaveBeenCalledOnce()
     })
@@ -960,7 +1005,7 @@ describe('NeedsAttentionSection answers', () => {
 
       choose('a', 'Allow and Use Bypass Permissions')
       expect(menu.matches(':popover-open')).toBe(false)
-      await settle(ANSWER_SETTLE_MS - 1)
+      await settle(SETTLE_MS - 1)
       fireEvent.click(menuItems('a')[1]!)
       expect(queue.answer).not.toHaveBeenCalled()
       await settle(1)
@@ -992,5 +1037,205 @@ describe('NeedsAttentionSection answers', () => {
       expect(queue.answer).toHaveBeenCalledOnce()
       expect(queue.onSelect).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('NeedsAttentionSection with questions about the memory', () => {
+  const LEVEL = { level: { case: 'workspaceId', value: 'w1' } } as unknown as MemoryLevel
+  const HERE = { level: LEVEL, name: 'Token store', stays: 'The entry in acme/payments-api stays as it is.' }
+
+  function questionItem(id: string, init: Partial<MemoryQuestion> = {}, changeId = `${id}-1`): MemoryAttentionItem {
+    const question = {
+      view: { requestId: id, changeId },
+      request: {},
+      change: 'edit',
+      title: 'Change an entry',
+      reason: 'Codex asks',
+      place: 'acme/payments-api',
+      pieces: [{ kind: 'same', text: 'Run ' }, { kind: 'old', text: 'task test ' }, { kind: 'new', text: 'task test-backend ' }, { kind: 'same', text: 'before each push.' }],
+      words: { deny: 'Deny', allow: 'Allow' },
+      refusal: undefined,
+      workspaceOnly: HERE,
+      canEdit: true,
+      askedAt: 100,
+      ...init,
+    } as unknown as MemoryQuestion
+    return { kind: 'memory', key: `memory:${id}`, title: question.title, tier: 'question', reasonLabel: question.reason, subtitle: question.place, timestamp: 100, dismissable: false, question }
+  }
+
+  const FILE = { change: undefined, title: 'Delete an entry', reason: 'In AGENTS.md on main', words: { deny: 'Keep', allow: 'Delete', denied: '', allowed: '' }, workspaceOnly: undefined, canEdit: false } satisfies Partial<MemoryQuestion>
+  const REMOTE = { change: undefined, title: 'payments-api', reason: 'The remote changed', place: 'Keep its memory?', pieces: [], words: { deny: 'Start Empty', allow: 'Keep', denied: '', allowed: '' }, workspaceOnly: undefined, canEdit: false } satisfies Partial<MemoryQuestion>
+
+  function renderQueue(shown: AttentionItem[], settled = true) {
+    const [items, setItems] = createSignal(shown)
+    const leaves = (item: { view: { requestId: string } }) => {
+      setItems(all => all.filter(other => other.key !== `memory:${item.view.requestId}`))
+    }
+    const actions = {
+      ...NO_ACTIONS,
+      answerQuestion: vi.fn<AttentionQueueActions['answerQuestion']>(async question => leaves(question)),
+      editQuestion: vi.fn(),
+      snooze: vi.fn<AttentionQueueActions['snooze']>(async item => setItems(all => all.filter(other => other.key !== item.key))),
+    }
+    const onSelect = vi.fn()
+    render(() => <NeedsAttentionSection actions={actions} items={items()} onSelect={onSelect} onDismiss={() => {}} />)
+    if (settled)
+      vi.advanceTimersByTime(SETTLE_MS)
+    return { ...actions, onSelect, setItems }
+  }
+  const row = (id: string) => within(document.querySelector<HTMLElement>(`[data-attention-key="memory:${id}"]`)!)
+  const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+  const menuOf = (id: string) => within(row(id).getByTestId('needs-attention-allow-menu')).getAllByRole('menuitem', { hidden: true })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    toast.showWarnToast.mockClear()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps the menu open while the queue is computed again, and closes it for another version of the question', () => {
+    const { setItems } = renderQueue([questionItem('q')])
+    fireEvent.click(row('q').getByTestId('needs-attention-allow-choose'))
+    const menu = row('q').getByTestId('needs-attention-allow-menu')
+    expect(menu.matches(':popover-open')).toBe(true)
+    // Every change of the memory gives new objects, also for a question that did not change.
+    setItems([questionItem('q')])
+    expect(menu.matches(':popover-open')).toBe(true)
+    setItems([questionItem('q', {}, 'q-2')])
+    expect(menu.matches(':popover-open'), 'the user opened the menu for the first version').toBe(false)
+  })
+
+  it('shows what changes, and names who asks', () => {
+    renderQueue([questionItem('q')])
+    expect(row('q').getByTestId('needs-attention-reason')).toHaveTextContent('Codex asks')
+    expect(row('q').getByTestId('needs-attention-subtitle')).toHaveTextContent('Codex asks·acme/payments-api')
+    const box = row('q').getByTestId('needs-attention-subject')
+    expect(box).toHaveTextContent('Run task test task test-backend before each push.')
+    expect(box.querySelector('del')).toHaveTextContent('task test')
+    expect(box.querySelector('ins')).toHaveTextContent('task test-backend')
+    const shown = document.querySelector('[data-attention-key="memory:q"]')!
+    expect(shown).toHaveAttribute('data-tier', 'question')
+    expect(shown).not.toHaveAttribute('data-tab-id')
+  })
+
+  it.each<[string, Partial<MemoryQuestion>, string[], string[]]>([
+    ['a new entry', { change: 'add', workspaceOnly: { ...HERE, stays: undefined } }, ['Snooze for 30 Minutes', 'Choose How Long', 'Deny', 'Allow', 'More Ways to Allow'], ['Allow for This Workspace Only', 'Edit Before Allowing…']],
+    ['a change', {}, ['Snooze for 30 Minutes', 'Choose How Long', 'Deny', 'Allow', 'More Ways to Allow'], ['Allow for This Workspace OnlyThe entry in acme/payments-api stays as it is.', 'Edit Before Allowing…']],
+    ['a move', { change: 'move', workspaceOnly: undefined }, ['Snooze for 30 Minutes', 'Choose How Long', 'Deny', 'Allow', 'More Ways to Allow'], ['Edit Before Allowing…']],
+    ['a deletion', { change: 'delete', workspaceOnly: undefined, canEdit: false }, ['Snooze for 30 Minutes', 'Choose How Long', 'Deny', 'Allow'], []],
+    ['an entry of a file', FILE, ['Snooze for 30 Minutes', 'Choose How Long', 'Keep', 'Delete'], []],
+    ['a changed remote', REMOTE, ['Snooze for 30 Minutes', 'Choose How Long', 'Start Empty', 'Keep'], []],
+  ])('has the buttons of %s, with the main one last', (_, init, names, menu) => {
+    renderQueue([questionItem('q', init)])
+    const buttons = [...row('q').getByTestId('needs-attention-actions').querySelectorAll('button[data-testid]')]
+    expect(buttons).toHaveLength(names.length)
+    for (const [i, button] of buttons.entries())
+      expect(button).toHaveAccessibleName(names[i])
+    expect(row('q').queryByTestId('needs-attention-allow-menu') ? menuOf('q').map(item => item.textContent) : []).toEqual(menu)
+    // Only a refusal of an agent is red.
+    expect(row('q').getByTestId('needs-attention-deny').getAttribute('data-variant')).toBe(init.words ? null : 'danger')
+    expect(row('q').queryByTestId('needs-attention-subject') === null).toBe(init === REMOTE)
+  })
+
+  it('sends each answer, and opens the dialog for the others', async () => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(id => questionItem(id))
+    const queue = renderQueue([a!, b!, c!, d!])
+    fireEvent.click(row('a').getByTestId('needs-attention-allow'))
+    await settle(SETTLE_MS)
+    fireEvent.click(row('b').getByTestId('needs-attention-deny'))
+    await settle(SETTLE_MS)
+    fireEvent.click(menuOf('c')[0]!)
+    await settle(SETTLE_MS)
+    expect(queue.answerQuestion.mock.calls).toEqual([
+      [a!.question, { allow: true }],
+      [b!.question, { allow: false }],
+      [c!.question, { allow: true, level: LEVEL }],
+    ])
+    fireEvent.click(menuOf('d')[1]!)
+    expect(queue.editQuestion).toHaveBeenCalledExactlyOnceWith(d!.question)
+    fireEvent.click(row('d').getByRole('button', { name: /^Change an entry — Codex asks/ }))
+    expect(queue.onSelect).toHaveBeenCalledExactlyOnceWith(d)
+    fireEvent.click(row('d').getByTestId('needs-attention-snooze'))
+    await settle()
+    expect(queue.snooze).toHaveBeenCalledExactlyOnceWith(d, expect.any(Date))
+    expect(queue.answerQuestion).toHaveBeenCalledTimes(3)
+  })
+
+  it('turns only Allow off for an outdated question', () => {
+    const refusal = 'The entry changed since the agent asked. Edit the text, or deny.'
+    const queue = renderQueue([questionItem('q', { refusal, workspaceOnly: undefined })])
+    expect(row('q').getByTestId('needs-attention-allow')).toBeDisabled()
+    expect(row('q').getByTestId('needs-attention-allow')).toHaveAccessibleDescription(refusal)
+    expect(row('q').getByTestId('needs-attention-deny')).toBeEnabled()
+    fireEvent.click(menuOf('q')[0]!)
+    expect(queue.editQuestion).toHaveBeenCalledOnce()
+  })
+
+  it('shows a circle only in the pressed button, and turns the others off, until the answer is there', async () => {
+    const queue = renderQueue([questionItem('q'), questionItem('other')])
+    const answer = deferred<void>()
+    queue.answerQuestion.mockReturnValueOnce(answer.promise)
+    const deny = row('q').getByTestId('needs-attention-deny')
+    fireEvent.click(deny)
+    expect(deny).toHaveAttribute('aria-busy', 'true')
+    expect(deny).toHaveAccessibleName('Deny')
+    expect(within(deny).getByText('Deny')).toHaveStyle({ visibility: 'hidden' })
+    expect(row('q').getByTestId('needs-attention-allow')).not.toHaveAttribute('aria-busy')
+    for (const id of ['snooze', 'snooze-choose', 'deny', 'allow', 'allow-choose'])
+      expect(row('q').getByTestId(`needs-attention-${id}`)).toBeDisabled()
+    expect(row('other').getByTestId('needs-attention-allow')).toBeEnabled()
+    // Nobody confirmed the answer, so the entry stays and the user can try again.
+    answer.resolve()
+    await settle()
+    expect(deny).toBeEnabled()
+    expect(within(deny).getByText('Deny')).toBeVisible()
+  })
+
+  it('protects every button of the entry that takes the place of an answered one', async () => {
+    const ready = makeItem('ready')
+    const onDismiss = vi.fn()
+    const [items, setItems] = createSignal<AttentionItem[]>([questionItem('a'), questionItem('b'), ready])
+    const actions = { ...NO_ACTIONS, answerQuestion: vi.fn(async () => {}), editQuestion: vi.fn(), snooze: vi.fn(async () => {}) }
+    render(() => <NeedsAttentionSection actions={actions} items={items()} onSelect={() => {}} onDismiss={onDismiss} />)
+    await settle(SETTLE_MS)
+    setItems([questionItem('b'), ready])
+    const press = () => {
+      for (const id of ['snooze', 'deny', 'allow', 'allow-choose', 'snooze-choose']) {
+        expect(row('b').getByTestId(`needs-attention-${id}`)).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(row('b').getByTestId(`needs-attention-${id}`))
+        expect(['snooze', 'allow'].some(menu => row('b').getByTestId(`needs-attention-${menu}-menu`).matches(':popover-open')), id).toBe(false)
+      }
+      fireEvent.click(screen.getByTestId('needs-attention-dismiss'))
+    }
+    press()
+    await settle(SETTLE_MS - 1)
+    press()
+    expect(actions.answerQuestion).not.toHaveBeenCalled()
+    expect(actions.snooze).not.toHaveBeenCalled()
+    expect(onDismiss).not.toHaveBeenCalled()
+    await settle(1)
+    fireEvent.click(screen.getByTestId('needs-attention-dismiss'))
+    fireEvent.click(row('b').getByTestId('needs-attention-snooze'))
+    expect(onDismiss).toHaveBeenCalledOnce()
+    expect(actions.snooze).toHaveBeenCalledOnce()
+    await settle()
+  })
+
+  it('waits again when the agent asks the same question once more', async () => {
+    const queue = renderQueue([questionItem('q')])
+    queue.setItems([questionItem('q', {}, 'q-2')])
+    fireEvent.click(row('q').getByTestId('needs-attention-allow'))
+    expect(queue.answerQuestion).not.toHaveBeenCalled()
+    await settle(SETTLE_MS)
+    fireEvent.click(row('q').getByTestId('needs-attention-allow'))
+    expect(queue.answerQuestion.mock.calls[0]?.[0].view.changeId).toBe('q-2')
+    await settle()
+  })
+
+  it('counts the questions below the first entries', () => {
+    renderQueue(['a', 'b', 'c', 'd', 'e', 'f'].map(id => questionItem(id)))
+    expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show 2 More · 2 questions')
   })
 })

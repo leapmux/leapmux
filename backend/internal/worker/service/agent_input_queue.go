@@ -316,7 +316,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		var receipt agent.NativeInputReceipt
 		err := svc.Agents.CompactContext(item.AgentID)
 		if errors.Is(err, agent.ErrCompactionUnsupported) {
-			receipt, err = svc.Agents.SendInput(item.AgentID, text, attachments)
+			receipt, err = svc.Agents.SendInput(item.AgentID, agent.Input{Text: text, Attachments: attachments})
 		}
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
@@ -331,7 +331,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 				return inputqueue.DispatchResult{}, err
 			}
 		}
-		receipt, err := svc.sendResolvedInput(item.AgentID, resolvedInput, attachments)
+		receipt, err := svc.sendResolvedInput(item, resolvedInput, attachments)
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
@@ -344,7 +344,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		receipt, err := svc.sendResolvedInput(item.AgentID, resolvedInput, attachments)
+		receipt, err := svc.sendResolvedInput(item, resolvedInput, attachments)
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
@@ -481,6 +481,7 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		if err := a.svc.ensureAgentReadyForInput(item.AgentID); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueSteerError(err)
 		}
+		request.Memory = a.svc.memoryBlockFor(item, request.Content)
 		receipt, err = a.svc.Agents.SteerInput(item.AgentID, request)
 	}
 	return inputqueue.DispatchResult{
@@ -852,7 +853,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			})
 		})
 
-	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
+	registerAgentGuardedByID(d.userOnly(), leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.BeginQueuedAgentInputEditRequest, sender channel.ResponseWriter) {
 			snapshot, fullText, attachments, err := svc.InputQueue.BeginEdit(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetClientId(), r.GetTakeover())
 			if sendQueueError(sender, err) {
@@ -863,7 +864,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			})
 		})
 
-	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
+	registerAgentGuardedByID(d.userOnly(), leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateQueuedAgentInputRequest, sender channel.ResponseWriter) {
 			schedule := inputqueue.KeepSchedule()
 			if r.ScheduledAt != nil {

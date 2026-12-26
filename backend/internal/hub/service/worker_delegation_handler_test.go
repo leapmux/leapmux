@@ -151,7 +151,7 @@ func setupDelegation(t *testing.T) *delegationEnv {
 // workspaces, so the workspace comes first.
 func seedHostedTab(t *testing.T, st store.Store, userID, workerID string) (workspaceID, tabID string) {
 	t.Helper()
-	workspaceID = storetest.SeedWorkspace(t, st, userID, "ws")
+	workspaceID = storetest.SeedWorkspace(t, st, userID)
 	tabID = id.Generate()
 	uid := userid.MustNew(userID)
 	require.NoError(t, st.Layout().UpsertNode(context.Background(), store.UpsertLayoutNodeParams{

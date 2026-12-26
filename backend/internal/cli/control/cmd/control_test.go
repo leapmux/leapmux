@@ -176,9 +176,10 @@ func TestResolveTab_WorkspaceScopeRefusesCrossWorkspaceTabs(t *testing.T) {
 	t.Run("ambient self tab in another workspace is refused", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
-				{Id: "ws-other", SealedMeta: fakeSealedTitle("Other")},
+				{Id: "ws-1"},
+				{Id: "ws-other"},
 			},
+			titles: map[string]string{"ws-1": "One", "ws-other": "Other"},
 			locateTab: &leapmuxv1.WorkspaceTab{
 				Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-2"},
 				TileId:      "tile-2",
@@ -197,9 +198,10 @@ func TestResolveTab_WorkspaceScopeRefusesCrossWorkspaceTabs(t *testing.T) {
 	t.Run("explicit id: tab in another workspace is refused", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
-				{Id: "ws-other", SealedMeta: fakeSealedTitle("Other")},
+				{Id: "ws-1"},
+				{Id: "ws-other"},
 			},
+			titles: map[string]string{"ws-1": "One", "ws-other": "Other"},
 			locateTab: &leapmuxv1.WorkspaceTab{
 				Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-2"},
 				TileId:      "tile-2",
@@ -289,7 +291,7 @@ func startHubErrorStub(t *testing.T, stub *hubErrorStub) *control.HubClient {
 
 func TestListWorkspaceTabs_RejectsMissingExplicitWorkspaceID(t *testing.T) {
 	startHubErrorStub(t, &hubErrorStub{
-		workspaces: []*leapmuxv1.Workspace{{Id: "ws-existing", SealedMeta: fakeSealedTitle("Existing")}},
+		workspaces: []*leapmuxv1.Workspace{{Id: "ws-existing"}},
 	})
 
 	f := runControl(t, "tab", "list", "--workspace", "id:ws-missing").requireFailure(t, cli.CodeNotFound)

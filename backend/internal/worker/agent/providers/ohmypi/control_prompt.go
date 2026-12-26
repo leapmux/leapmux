@@ -169,6 +169,30 @@ func (ompProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv
 	return prompt
 }
 
+// ShellCommandOf returns the command of an approval of the bash tool, from the start frame of its call.
+// The title of the approval can hold a shortened command, so it does not count.
+//
+// The approval itself must state its call. An older omp states none, and LeapMux then takes the one
+// call that runs (approvalCall), which can be another one than the call of the approval.
+func (ompProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	payload := readOmpControlPayload(input.Payload)
+	if !payload.isApproval() || approvalToolName(payload) != contracts.OhMyPiToolBash || strings.Contains(payload.text("title"), approvalSafetyChecks) {
+		return "", false
+	}
+	callID := payload.text(contracts.OhMyPiFrameFieldToolCallID)
+	arguments, _, ok := approvalArgs(input, contracts.OhMyPiToolBash)
+	if !ok || callID == "" || callID != rawText(providerkit.ReadSourceObject(input)[contracts.OhMyPiFrameFieldToolCallID]) {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(arguments)
+}
+
+// approvalToolName is the tool of a tool approval, from the first line of its title.
+func approvalToolName(payload ompControlPayload) string {
+	first, _, _ := strings.Cut(payload.text("title"), "\n")
+	return strings.TrimSpace(strings.TrimPrefix(first, contracts.OhMyPiApprovalDialogTitlePrefix))
+}
+
 // askInstruction is the instruction of the `ask` call that asks the form of
 // markup: the `i` argument of the call's start frame, which is the request's
 // source (dialogSource). It is "" when the source is no start frame of an `ask`
@@ -285,8 +309,8 @@ func approvalOptions() []*leapmuxv1.PermissionOption {
 // then the call's input, and its command wins over the title's, which omp
 // shortens.
 func approvalPrompt(payload ompControlPayload, input agent.ControlRequestInput) *leapmuxv1.PermissionPrompt {
-	first, body, _ := strings.Cut(payload.text("title"), "\n")
-	toolName := strings.TrimSpace(strings.TrimPrefix(first, contracts.OhMyPiApprovalDialogTitlePrefix))
+	_, body, _ := strings.Cut(payload.text("title"), "\n")
+	toolName := approvalToolName(payload)
 	command, rest := splitApprovalCommand(body)
 	permission := &leapmuxv1.PermissionPrompt{
 		Title:   toolName,

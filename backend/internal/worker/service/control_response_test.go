@@ -2330,7 +2330,8 @@ type recordingQuestionAgent struct {
 	sent    []string
 }
 
-func (a *recordingQuestionAgent) SendInputForSession(_ string, content string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *recordingQuestionAgent) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+	content := input.Text
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sent = append(a.sent, content)
@@ -3223,7 +3224,7 @@ func TestControlResponseEdgeCases(t *testing.T) {
 		svc.Agents.PutAgentForTest("agent-1", stub)
 		ci := controlInput{text: "follow-up", source: &db.GetControlResponseSourcesForInputRow{AgentSessionID: "s1"}}
 		require.NoError(t, ci.validateSession(agentRow))
-		_, err = svc.sendResolvedInput("agent-1", ci, nil)
+		_, err = svc.sendResolvedInput(inputqueue.DispatchItem{ID: "in-1", AgentID: "agent-1"}, ci, nil)
 		require.NoError(t, err, "sendResolvedInput must forward immutable session ID after handle relocation")
 		_, err = svc.steerResolvedInput("agent-1", ci, agent.SteerRequest{InputID: "in-steer-1", Content: "steer-follow-up"})
 		require.NoError(t, err, "steerResolvedInput must forward immutable session ID after handle relocation")
@@ -3272,12 +3273,13 @@ type strictSessionInputAgent struct {
 	steeredSessions []string
 }
 
-func (a *strictSessionInputAgent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *strictSessionInputAgent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
 	if sessionID != a.liveHandle {
 		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
 	}
 	a.sentSessions = append(a.sentSessions, sessionID)
-	return a.recordingQuestionAgent.SendInputForSession(sessionID, content, attachments)
+	return a.recordingQuestionAgent.SendInputForSession(sessionID, agent.Input{Text: content, Attachments: attachments})
 }
 
 func (a *strictSessionInputAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {

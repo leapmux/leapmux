@@ -22,7 +22,7 @@ func TestDeregistrationKeepsCredentialsOnUncertainOutcomes(t *testing.T) {
 				return &leapmuxv1.DeregisterSelfResponse{}, nil
 			},
 		}
-		require.NoError(t, deregisterWithClient(context.Background(), mock, "token"))
+		require.NoError(t, deregisterWithClient(context.Background(), mock, "token", false))
 	})
 
 	t.Run("a refusal is an error, never proof of deletion", func(t *testing.T) {
@@ -31,7 +31,7 @@ func TestDeregistrationKeepsCredentialsOnUncertainOutcomes(t *testing.T) {
 				return nil, connect.Errorf(connect.CodeUnauthenticated, "unknown token")
 			},
 		}
-		err := deregisterWithClient(context.Background(), mock, "token")
+		err := deregisterWithClient(context.Background(), mock, "token", false)
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, errConfirmedDeletion{})
 	})
@@ -42,7 +42,7 @@ func TestDeregistrationKeepsCredentialsOnUncertainOutcomes(t *testing.T) {
 				return nil, connect.Errorf(connect.CodeUnavailable, "hub down")
 			},
 		}
-		require.Error(t, deregisterWithClient(context.Background(), mock, "token"))
+		require.Error(t, deregisterWithClient(context.Background(), mock, "token", false))
 	})
 
 	t.Run("a cancellation keeps both causes", func(t *testing.T) {
@@ -53,7 +53,7 @@ func TestDeregistrationKeepsCredentialsOnUncertainOutcomes(t *testing.T) {
 				return nil, connect.Errorf(connect.CodeUnavailable, "mid-request loss")
 			},
 		}
-		err := deregisterWithClient(ctx, mock, "token")
+		err := deregisterWithClient(ctx, mock, "token", false)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.ErrorAs(t, err, new(*connect.Error), "the hub's own failure rides along")

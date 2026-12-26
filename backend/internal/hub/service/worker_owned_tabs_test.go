@@ -61,8 +61,8 @@ func TestListOwnedTabsForWorker_ScopedToRegistrant(t *testing.T) {
 	userA := storetest.SeedUser(t, st, "reconcile-alice")
 	userB := storetest.SeedUser(t, st, "reconcile-bob")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, userA.ID)
-	wsA := storetest.SeedWorkspace(t, st, userA.ID, "alice ws")
-	wsB := storetest.SeedWorkspace(t, st, userB.ID, "bob ws")
+	wsA := storetest.SeedWorkspace(t, st, userA.ID)
+	wsB := storetest.SeedWorkspace(t, st, userB.ID)
 
 	// Both owners hold a FILE tab with the SAME client-minted id on alice's
 	// worker, each in a workspace of their own. Every part of that is
@@ -101,6 +101,7 @@ func TestListOwnedTabsForWorker_ScopedToRegistrant(t *testing.T) {
 	got := resp.GetTabStates()[0]
 	assert.Equal(t, sharedTabID, got.GetTab().GetTabId())
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_FILE, got.GetTab().GetTabType())
+	assert.Equal(t, wsA, got.GetWorkspaceId())
 	assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, got.GetArchiveState())
 	assert.Equal(t, userA.ID, resp.GetOwnerUserId(),
 		"the response must declare the owner it is authoritative for, which owns every row it lists")
@@ -119,7 +120,7 @@ func TestListOwnedTabsForWorker_ReportsADeletedWorkspaceArchived(t *testing.T) {
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "reconcile-deleted-owner")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "deleted")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	ownerID := userid.MustNew(owner.ID)
 	require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 		ID: "archived-section", UserID: ownerID, Name: "Archived", Position: "z",
@@ -170,7 +171,7 @@ func TestListOwnedTabsForWorker_ReturnsArchivedState(t *testing.T) {
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "reconcile-archived-owner")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "archived")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	ownerID := userid.MustNew(owner.ID)
 	require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 		ID: "archived-section", UserID: ownerID, Name: "Archived", Position: "z",
@@ -244,7 +245,7 @@ func TestListOwnedTabsForWorker_ReachableThroughTheAuthInterceptor(t *testing.T)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "interceptor-owner")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)
-	ws := storetest.SeedWorkspace(t, st, owner.ID, "owned")
+	ws := storetest.SeedWorkspace(t, st, owner.ID)
 	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
 		UserID: userid.MustNew(owner.ID), NodeID: "tile", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
 	}))

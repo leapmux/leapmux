@@ -3,7 +3,7 @@ title: "SSHで接続できないマシンを追加する"
 description: "ファイアウォールの内側にあるマシン、Windowsマシン、常時稼働のサーバーでエージェントを実行します。マシンをHubに登録し、そのマシンでLeapMuxを起動する方法を説明します。"
 type: docs
 weight: 5
-source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
+source_blob: 33109230b5b24f4e5ce2c64132cc4b5665a398ac
 ---
 
 オフィスのワークステーションやWindowsコンピューターなど、`ssh`で接続できないマシンを追加します。マシンにLeapMuxをインストールすると、マシン側からHubに接続します。マシンでポートを開く必要はありません。
@@ -103,6 +103,8 @@ LeapMuxのダイアログに「gpu-box is online」と表示されます。**Clo
 {{% /steps %}}
 
 ネットワーク障害または再起動の後、マシンは自動的に再び接続します。
+
+新しいマシンは、[ワークスペースのタイトルと共有メモリ](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)を、自分の別のマシンから受け取ります。**Preferences → Memory**で、新しいマシンに**Up to date**と表示されるまで、ほかのマシンを1台以上オンラインにしておいてください。
 
 ## コマンドラインでの操作 {#from-the-command-line}
 

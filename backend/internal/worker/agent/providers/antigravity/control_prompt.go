@@ -97,6 +97,21 @@ func (antigravityProvider) ReadControlRequest(input agent.ControlRequestInput) *
 	}}}
 }
 
+// ShellCommandOf returns the target of a permission to run a command. The one approval of such a
+// permission has the scope of this step (antigravityPermissionScopeOnce).
+func (antigravityProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	_, interaction, ok := antigravityInteraction(input.Payload)
+	if !ok || providerkit.RawPresent(interaction["askQuestion"]) {
+		return "", false
+	}
+	resource := providerkit.RawFields(providerkit.RawFields(interaction["permission"])["resource"])
+	if providerkit.ObjectString(resource, "action") != contracts.AntigravityPermissionActionCommand {
+		return "", false
+	}
+	command := providerkit.ObjectString(resource, "target")
+	return command, command != ""
+}
+
 // antigravityInteraction reads the `requestedInteraction` object of a stored
 // payload, as its JSON text and as its fields. It reports false when the
 // payload states none.

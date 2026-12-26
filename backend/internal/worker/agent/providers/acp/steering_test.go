@@ -72,7 +72,7 @@ func TestACPSendInputDuringActiveTurnReportsAgentBusy(t *testing.T) {
 	a.sink = agent.NewProviderServices(sink)
 	a.wireTurnActive()
 	a.promptActive = true
-	_, err := a.SendInput("later turn", nil)
+	_, err := a.SendInput(agent.Input{Text: "later turn"})
 	assert.Empty(t, requests(), "a refused send must reach no RPC")
 	agenttest.AssertBusyRefusalRepublishesTheTurn(t, sink, a, err)
 }

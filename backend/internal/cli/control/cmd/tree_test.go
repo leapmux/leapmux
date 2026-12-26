@@ -143,7 +143,7 @@ func TestTreeCommand_ListSectionsErrorsAndPermissionTolerance(t *testing.T) {
 
 	t.Run("propagates non-permission errors", func(t *testing.T) {
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Main")}},
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 		}
 		startSpawnIPC(t, hub, &phase2bWorkerDispatcher{}, func(r *controlipc.Router) {
 			r.Hub = &treeErrorHub{
@@ -159,7 +159,7 @@ func TestTreeCommand_ListSectionsErrorsAndPermissionTolerance(t *testing.T) {
 	t.Run("tolerates PermissionDenied from a narrow delegation bearer", func(t *testing.T) {
 		// recordingHub returns CodePermissionDenied for ListSections when sections is nil.
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Main")}},
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 			tabs:       []*leapmuxv1.WorkspaceTab{},
 		}
 		startSpawnIPC(t, hub, &phase2bWorkerDispatcher{})
@@ -183,7 +183,7 @@ func TestTreeCommand_FlatSkipsGetLayoutSnapshotAndLabelsSubagents(t *testing.T) 
 		leafNode("tile-1", "", "n").
 		st
 	hub := &recordingHub{
-		workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Flat WS")}},
+		workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 		sections:   &leapmuxv1.ListSectionsResponse{},
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agParent, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
@@ -222,9 +222,10 @@ func TestTreeCommand_WorkspaceFilterListsWorkspacesOnce(t *testing.T) {
 	wsTwo := fullTestID("ws-two")
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: wsOne, SealedMeta: fakeSealedTitle("Alpha")},
-			{Id: wsTwo, SealedMeta: fakeSealedTitle("Beta")},
+			{Id: wsOne},
+			{Id: wsTwo},
 		},
+		titles:   map[string]string{wsOne: "Alpha", wsTwo: "Beta"},
 		sections: &leapmuxv1.ListSectionsResponse{},
 		tabs:     []*leapmuxv1.WorkspaceTab{},
 	}
@@ -284,7 +285,7 @@ func TestTreeCommand_HidesFinishedUnopenedSubagentsByDefaultAndShowsTaskStatuses
 		leafNode("tile-1", "", "n").
 		st
 	hub := &recordingHub{
-		workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Main")}},
+		workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 		sections:   &leapmuxv1.ListSectionsResponse{},
 		tabs: []*leapmuxv1.WorkspaceTab{
 			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
@@ -657,7 +658,7 @@ func TestTreeCommand_AttentionUsesListTabAttentionAndDegradesBestEffort(t *testi
 			leafNode("tile-1", "", "n").
 			st
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Attention WS")}},
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 			sections:   &leapmuxv1.ListSectionsResponse{},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmActivity, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
@@ -745,7 +746,7 @@ func TestTreeCommand_AttentionUsesListTabAttentionAndDegradesBestEffort(t *testi
 			leafNode("tile-1", "", "n").
 			st
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Degraded WS")}},
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 			sections:   &leapmuxv1.ListSectionsResponse{},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExited, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},

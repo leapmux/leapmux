@@ -104,9 +104,13 @@ export const LinkPopover: Component<LinkPopoverProps> = (props) => {
           onInput={e => setHref(e.currentTarget.value)}
           onKeyDown={(e) => {
             // Escape closes without applying; the popover's own handler would
-            // otherwise leave the half-typed URL staged for the next open.
-            if (e.key === 'Escape')
+            // otherwise leave the half-typed URL staged for the next open. The
+            // cancel keeps the key from the dialog around the editor: the popover
+            // is closed when the browser acts on the key, so the dialog is next.
+            if (e.key === 'Escape') {
+              e.preventDefault()
               props.setOpen(false)
+            }
           }}
         />
         <button type="submit" class="ghost small" data-testid="link-url-submit">

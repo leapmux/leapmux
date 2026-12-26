@@ -79,6 +79,8 @@ export interface SelectMenuOption {
   disabled?: boolean
   /** Survives any filter query and exceeds `MAX_DRAWN_OPTIONS` (escape hatches). */
   pinned?: boolean
+  /** A line stands above the option, without a header as a group has one. */
+  dividerBefore?: boolean
   /** Extra searchable text. The filter finds an option when each word of the query is in `label`, `detail`, or this text. */
   searchText?: string
 }
@@ -554,6 +556,9 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
                     <DropdownMenuDivider />
                   </Show>
                   <DropdownMenuSectionHeader>{option.group}</DropdownMenuSectionHeader>
+                </Show>
+                <Show when={option.dividerBefore && index() > 0}>
+                  <DropdownMenuDivider />
                 </Show>
                 <Show when={tip()} fallback={rowButton()}>
                   {text => <Tooltip text={text()}>{rowButton()}</Tooltip>}

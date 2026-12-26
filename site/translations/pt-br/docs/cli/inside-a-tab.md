@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: 46a7afbcd04342d8bc29cc20762486a9128639fa
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -35,6 +35,7 @@ A credencial das abas permite menos do que o seu próprio login:
 - **Outro Hub:** `leapmux browser`, `leapmux artifact publish` e `leapmux artifact revise` recusam `--hub`, porque agem em nome desta aba. Outros comandos com `--hub` usam o seu próprio login.
 - **Máquinas SSH:** Somente `leapmux ssh list` e `leapmux ssh get` funcionam. Um comando com `--ssh` pode usar as máquinas que já estão conectadas.
 - **As próprias permissões:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação. Ele pode alterar o próprio modelo e o próprio nível de esforço, mas não as próprias permissões. Também não pode enviar a si mesmo um comando de barra (slash command), exceto `/clear` e `/compact`. Um terminal ou um agente que ele abriu também não pode fazer nada disso por ele. Mas um agente pode fazer tudo isso por outro agente que não o tenha aberto.
+- **As regras da memória compartilhada:** Um agente pode ler a [memória compartilhada](/docs/workspace/shared-memory/) e alterar as entradas dela. Ele não pode aprovar uma alteração, escrever instruções, alterar funções ou configurações nem importar anotações.
 - **A própria aba:** Uma aba fecha ou reinicia a si mesma somente com `--allow-self`.
 
 A página [Modelo de confiança](/docs/security/trust-model/) explica o que essa credencial pode acessar.

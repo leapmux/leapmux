@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -34,7 +34,7 @@ Sie können einer Einstellung des Kontos auf einem Gerät auch einen anderen Wer
 
 Die Einstellung zeigt nun **Overridden on this device**. Um wieder den Wert Ihres Kontos zu verwenden, klicken Sie unter der Einstellung auf **Reset**.
 
-Die Kategorien **Account**, **Apps** und **Keyboard Shortcuts** gelten immer für das ganze Konto. Für ein einzelnes Gerät können Sie darin keine abweichenden Werte festlegen.
+Die Kategorien **Account**, **Apps**, **Memory** und **Keyboard Shortcuts** gelten immer für das ganze Konto. Für ein einzelnes Gerät können Sie darin keine abweichenden Werte festlegen.
 
 Wenn Sie die Websitedaten eines Browsers löschen, löschen Sie auch die Werte dieses Geräts. Die Werte Ihres Kontos bleiben erhalten.
 
@@ -50,6 +50,7 @@ Wenn Sie die Websitedaten eines Browsers löschen, löschen Sie auch die Werte d
 | **Terminal theme** | Konto | **Default (Dimidium)**, **Dark** | Legt die Farben von Terminals fest. **Match UI** folgt dem Farbschema der App. |
 | **Syntax theme** | Konto | **Match UI** | Legt die Farben von Code in Chats, Diffs und Dateien fest. |
 | **Diff view** | Konto | **Unified** | Zeigt einen Diff in einer Spalte (**Unified**) oder in zwei Spalten (**Side by side**), in einem Chat und in einem Datei-Tab, den Sie öffnen. Ein bereits geöffneter Datei-Tab behält sein Layout. |
+| **Compact indentation** | Konto | Aus | Rückt jede Ebene der Bäume in den Seitenleisten um 8 statt 16 Pixel ein, damit lange Titel mehr Platz haben. |
 | **Custom UI fonts** | Konto | Aus | Verwendet Ihre eigenen Schriftarten für die App. |
 | **UI font stack** | Konto | Leer | Führt diese Schriftarten auf. Erscheint, wenn **Custom UI fonts** eingeschaltet ist. |
 | **Custom monospace fonts** | Konto | Aus | Verwendet Ihre eigenen Schriftarten für Terminals und Code. |
@@ -98,6 +99,18 @@ Sie können diese Einstellungen auch dort ändern, wo Sie sie verwenden:
 
 - **Expand Agent Thoughts** und **Show Hidden Messages** befinden sich in der Tab-Leiste. Klicken Sie auf den Pfeil neben den Schaltflächen für neue Tabs (**More Options**) und sehen Sie unter **Advanced** nach.
 - Die anderen drei befinden sich im Menü **+** des Composers. Dort heißt **Enter key behavior** unter macOS **Send with ⌘⏎** und unter Windows und Linux **Send with Ctrl+⏎**, und **Composer status bar** heißt **Show Status Bar**.
+
+## Gedächtnis (Memory) {#memory}
+
+Diese Einstellungen steuern das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) Ihrer Agents. LeapMux speichert die Einstellungen auf Ihren Rechnern. Um sie zu ändern, muss deshalb mindestens ein Rechner online sein. Die Einstellungen gelten für das ganze Konto.
+
+| Einstellung | Standardwert | Wirkung |
+| --- | --- | --- |
+| **Shared memory** | Aus | Gibt den Agents in LeapMux ein gemeinsames Gedächtnis. Claude Code, Codex, GitHub Copilot und Muse Code starten dann in LeapMux ohne ihr eigenes Gedächtnis. |
+| **When an agent changes the memory** | **Smart** | Legt fest, ob ein Agent nachfragt. Mit **Smart** fragt er Sie, wenn eine Person entscheiden muss. Mit **Bypass** fragt er nie. |
+| **Their own memories** | | Importiert die Notizen, die die Agent-Programme auf Ihren Rechnern speichern, oder eine exportierte Datei. |
+| **Where LeapMux keeps it** | | Zeigt jeden Rechner und ob dessen Kopie auf dem neuesten Stand ist. |
+| **Entries** | | Öffnet das Gedächtnis. |
 
 ## Entwicklertools (Developer Tools) {#developer-tools}
 

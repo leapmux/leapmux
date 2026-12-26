@@ -216,6 +216,8 @@ func newAdminWorkerGet() *cobra.Command {
 
 type adminDeregisterResult struct {
 	Deregistered string `json:"deregistered"`
+	// Absent for the Worker of another user, and when nobody could ask the machine.
+	UnsentChanges *uint32 `json:"unsent_changes,omitempty"`
 }
 
 func (r adminDeregisterResult) QuietLines() []string { return []string{r.Deregistered} }
@@ -226,9 +228,12 @@ func newAdminWorkerDeregister() *cobra.Command {
 		Short:       "Deregister a Worker of any user",
 		Mutates:     true,
 		Destructive: true,
+		Long: `Remove a Worker from the account of its user. The command refuses the only
+machine that holds the workspace titles and the shared memory of this user.`,
 		Examples: []cli.Example{
 			{Command: "leapmux admin worker deregister 5f2c9a1d"},
 		},
+		Flags:    func(fs *pflag.FlagSet) { cli.BindRemoveOnlyCopy(fs) },
 		Complete: completeAdminWorkers,
 		Run: func(inv *cli.Invocation) (any, error) {
 			id, err := requireNonEmptyArg(inv, "worker")
@@ -243,10 +248,13 @@ func newAdminWorkerDeregister() *cobra.Command {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := c.AdminWorkerService().DeregisterWorker(inv.Context, &leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{Id: resolved}); err != nil {
-				return nil, err
+			unsent := reportUnsentChanges(inv.Context, inv, c, resolved)
+			if _, err := c.AdminWorkerService().DeregisterWorker(inv.Context, &leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{
+				Id: resolved, AcceptLastCopy: boolFlag(inv, "remove-only-copy"),
+			}); err != nil {
+				return nil, cli.ExplainOnlyCopy(err)
 			}
-			return adminDeregisterResult{Deregistered: resolved}, nil
+			return adminDeregisterResult{Deregistered: resolved, UnsentChanges: unsent}, nil
 		},
 	})
 }

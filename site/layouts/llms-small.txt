@@ -18,7 +18,7 @@ This is the compact index. For the full documentation tree, see [`/llms.txt`]({{
   (dict "section" "getting-started" "pages" (slice "introduction" "quick-start" "installation" "how-it-works" "choose-a-setup" "migrating"))
   (dict "section" "guides" "pages" (slice "parallel-agents" "second-opinion-review" "verify-parallel-work" "run-in-ci" "host-a-hub"))
   (dict "section" "agents" "pages" (slice "start-an-agent" "chat" "input-queue" "permissions" "restart-and-fork" "usage"))
-  (dict "section" "workspace" "pages" (slice "workspaces" "tabs" "attention" "layout" "files-and-diffs" "worktrees-and-branches" "close-and-delete-worktrees" "terminals" "browser" "artifacts"))
+  (dict "section" "workspace" "pages" (slice "workspaces" "tabs" "attention" "shared-memory" "layout" "files-and-diffs" "worktrees-and-branches" "close-and-delete-worktrees" "terminals" "browser" "artifacts"))
   (dict "section" "machines" "pages" (slice "keep-agents-running" "workers" "ssh-hosts" "ssh-options" "outbound-worker" "phone-and-other-devices" "tunnels"))
   (dict "section" "preferences" "pages" (slice "settings" "keyboard-shortcuts" "account"))
   (dict "section" "cli" "pages" (slice "cli-guide" "waits-and-events" "remote-commands" "inside-a-tab" "agent-browser" "agent-skills" "developer-tools"))

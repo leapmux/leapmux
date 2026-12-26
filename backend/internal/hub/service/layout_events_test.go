@@ -14,7 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -24,8 +24,8 @@ func TestReadLayoutEventsBindsAccountAndScopeAndRedactsTheOtherPlacement(t *test
 	owner := userid.MustNew(storetest.SeedUser(t, st, "layout-owner").ID)
 	other := userid.MustNew(storetest.SeedUser(t, st, "layout-stranger").ID)
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: owner})
-	workspace := storetest.SeedWorkspace(t, st, owner.String(), "First")
-	second := storetest.SeedWorkspace(t, st, owner.String(), "Second")
+	workspace := storetest.SeedWorkspace(t, st, owner.String())
+	second := storetest.SeedWorkspace(t, st, owner.String())
 	svc := NewWorkspaceService(st, nil)
 	start, err := svc.ReadLayoutEvents(ctx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: workspace})
 	require.NoError(t, err)
@@ -89,22 +89,20 @@ func TestReadLayoutEventsBindsAccountAndScopeAndRedactsTheOtherPlacement(t *test
 	assert.Equal(t, int64(2), skipped.GetScannedSequence())
 }
 
-func TestReadLayoutEventsReadsAtomicCreateRenameAndDelete(t *testing.T) {
+func TestReadLayoutEventsReadsAtomicCreateAndDelete(t *testing.T) {
 	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := userid.MustNew(storetest.SeedUser(t, st, "layout-lifecycle-owner").ID)
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: owner})
 
 	svc := NewWorkspaceService(st, nil)
-	created, err := svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, owner.String(), "Before"))
+	created, err := svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	workspaceID := created.GetWorkspace().GetId()
 	start, err := svc.ReadLayoutEvents(ctx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: workspaceID})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), start.GetAfterSequence())
 
-	_, err = svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, owner.String(), workspaceID, "After", 1))
-	require.NoError(t, err)
 	_, err = svc.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspaceID})
 	require.NoError(t, err)
 
@@ -112,10 +110,8 @@ func TestReadLayoutEventsReadsAtomicCreateRenameAndDelete(t *testing.T) {
 		WorkspaceId: workspaceID, AfterCursor: start.GetCursor(),
 	})
 	require.NoError(t, err)
-	require.Len(t, page.GetRecords(), 2)
-	rename, deleted := page.GetRecords()[0].GetFact().GetWorkspace(), page.GetRecords()[1].GetFact().GetWorkspace()
-	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME, rename.GetOperation())
-	assert.Equal(t, workspaceID, rename.GetWorkspaceId())
+	require.Len(t, page.GetRecords(), 1)
+	deleted := page.GetRecords()[0].GetFact().GetWorkspace()
 	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE, deleted.GetOperation())
 	assert.Equal(t, workspaceID, deleted.GetWorkspaceId())
 
@@ -125,25 +121,25 @@ func TestReadLayoutEventsReadsAtomicCreateRenameAndDelete(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, next.GetRecords())
 	require.NotNil(t, next.GetEnd())
-	assert.Equal(t, int64(3), next.GetEnd().GetFinalSequence())
+	assert.Equal(t, int64(2), next.GetEnd().GetFinalSequence())
 
-	_, err = svc.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, owner.String(), "Unrelated"))
+	_, err = svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
-		return tx.LayoutEvents().PruneThrough(ctx, owner, 4)
+		return tx.LayoutEvents().PruneThrough(ctx, owner, 3)
 	}))
 	gap, err := svc.ReadLayoutEvents(ctx, &leapmuxv1.ReadLayoutEventsRequest{
 		WorkspaceId: workspaceID, AfterCursor: start.GetCursor(),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, gap.GetGap())
-	assert.Equal(t, int64(3), gap.GetGap().GetResumeAfterSequence())
+	assert.Equal(t, int64(2), gap.GetGap().GetResumeAfterSequence())
 	end, err := svc.ReadLayoutEvents(ctx, &leapmuxv1.ReadLayoutEventsRequest{
 		WorkspaceId: workspaceID, AfterCursor: gap.GetGap().GetCursor(),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, end.GetEnd())
-	assert.Equal(t, int64(3), end.GetEnd().GetFinalSequence())
+	assert.Equal(t, int64(2), end.GetEnd().GetFinalSequence())
 	_, err = svc.ReadLayoutEvents(ctx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: workspaceID})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))

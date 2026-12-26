@@ -2,17 +2,19 @@ import type { DragEvent } from '@thisbeyond/solid-dnd'
 import type { useCheckoutTabMove } from './useCheckoutTabMove'
 import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
 import type { ScratchFolderRef } from '~/components/workspace/scratchFolders'
+import type { WorkspaceRowDragData } from '~/components/workspace/workspaceGroups'
 import type { CheckoutPlace } from '~/components/workspace/workspaceTabTree.model'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { WorkspaceTitles } from '~/stores/accountKeyring.store'
 import type { createSectionStore } from '~/stores/section.store'
 import type { Tab } from '~/stores/tab.types'
 
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createSignal } from 'solid-js'
 import { workspaceClient } from '~/api/clients'
 import { workerPrivate, workerTab } from '~/api/workerRpc'
 import { showWarningNotificationToast, showWarnToast } from '~/components/common/Toast'
+import { anchorInGroup } from '~/components/workspace/workspaceGroups'
 import { canReorderWithinSection, sectionFilterQuery, workspaceSortOrder } from '~/components/workspace/workspaceListState'
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
@@ -23,7 +25,7 @@ import { appendPosition, positionAtInsertIdx } from '~/lib/lexorank'
 import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, pinnedFirst, sortWorkspaces } from '~/lib/workspaceSort'
-import { searchableWorkspaceTitle } from '~/lib/workspaceTitle'
+import { searchableWorkspaceTitle, workspaceTitleText } from '~/lib/workspaceTitle'
 import { compareSectionItems } from '~/stores/section.store'
 import { isWorkspaceSection } from './sectionUtils'
 import { removeWorkspaceFromMru } from './workspaceSwitcher'
@@ -35,8 +37,8 @@ export interface SectionGroup {
 
 export interface UseWorkspaceOperationsProps {
   workspaces: () => readonly Workspace[]
-  /** Opens and seals the titles, which the Hub cannot read. */
-  titles: WorkspaceTitles
+  /** The titles, which only the Workers keep. */
+  titles: Pick<WorkspaceTitlesStore, 'rename' | 'renameBlockedReason' | 'titleOf'>
   activeWorkspaceId: () => string | null
   sectionStore: ReturnType<typeof createSectionStore>
   loadSections: () => Promise<void>
@@ -63,6 +65,8 @@ export interface UseWorkspaceOperationsProps {
    * unranked, which sorts them by title instead.
    */
   getTabsForWorkspace?: (workspaceId: string) => Tab[]
+  /** What the filter finds a workspace by, besides its title. */
+  searchableNames?: ((workspaceId: string) => readonly string[]) | undefined
   onPostArchiveWorkspace?: (workspaceId: string) => void
   onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
   onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
@@ -86,9 +90,9 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   const store = props.sectionStore
 
   const [renamingWorkspaceId, setRenamingWorkspaceId] = createSignal<string | null>(null)
-  // The revision of the title that the user saw when the editor opened. The Hub refuses the
-  // rename when somebody else changed the title since then.
-  let renamedRevision = 0n
+  // The title that the user saw when the editor opened. The Worker refuses the rename when
+  // somebody else changed the title since then.
+  let seenTitle = { title: '', changeId: '' }
   const [renameValue, setRenameValue] = createSignal('')
 
   // Per-workspace loading state (ref-counted to handle concurrent operations).
@@ -181,20 +185,22 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   /**
    * Open the inline rename input for one workspace row.
    *
-   * It refuses while this browser lacks the current key, because it cannot seal the new
-   * title then. It also refuses an ARCHIVED workspace, because the hub does:
-   * `UpdateWorkspaceMeta` answers FailedPrecondition there. Hiding the menu item is not enough -- the
-   * row's own double-click reaches this directly, so a user could open the
-   * input, type a name, and collect a "Failed to rename workspace" toast for a
-   * control the app offered. `WorkspaceTabTree.startEditing` guards the sibling
-   * tab operation the same way, for the same reason.
+   * It refuses while no Worker can take a title, or while the present one did not arrive,
+   * because the new title would replace one that the user never saw. It also refuses an
+   * ARCHIVED workspace, which only the app can do: a Worker does not know the
+   * archive, so it accepts the title. Hiding the menu item is not enough -- the row's own
+   * double-click reaches this directly. `WorkspaceTabTree.startEditing` guards the sibling
+   * tab operation the same way.
    */
   const startRename = (workspace: Workspace) => {
-    if (isWorkspaceArchived(workspace.id) || !props.titles.canSeal())
+    if (isWorkspaceArchived(workspace.id) || props.titles.renameBlockedReason(workspace) !== undefined)
       return
-    renamedRevision = workspace.revision
+    const title = props.titles.titleOf(workspace)
+    if (title.kind !== 'known')
+      return
+    seenTitle = title
     setRenamingWorkspaceId(workspace.id)
-    setRenameValue(searchableWorkspaceTitle(props.titles.titleOf(workspace)))
+    setRenameValue(seenTitle.title)
   }
 
   const cancelRename = () => {
@@ -204,10 +210,9 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
   const commitRename = async () => {
     const id = renamingWorkspaceId()
-    const expectedRevision = renamedRevision
-    // Seal the CLEANED and CUT title. The Hub cannot read a sealed title, so nobody
-    // applies the rules for a name after this point. An empty result means nothing
-    // survived the clean, which is the same answer an empty input gets.
+    const seen = seenTitle
+    // An empty result means nothing survived the clean, which is the same answer an
+    // empty input gets.
     //
     // `cleanName`, not `sanitizeName`, which REPORTS an over-limit title in its
     // `error` and still returns the full value. `cleanName` cuts to the limit and
@@ -216,27 +221,19 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // Consume the edit before blur can submit it again. The reply must
     // leave any editor opened during the request alone.
     cancelRename()
-    if (!id || !title)
+    if (!id || !title || title === seen.title)
       return
     // Archived between opening the input and committing it. `startRename`
     // refuses an archived workspace, but the row's grip stays draggable while
-    // the input is open, so a user can drag the row onto Archived and the blur
-    // then commits into a rename the hub answers with FailedPrecondition.
+    // the input is open, so a user can drag the row onto Archived. The blur then
+    // commits, and the Worker would rename the archived workspace.
     if (isWorkspaceArchived(id))
       return
     const done = startWorkspaceLoading(id)
     try {
-      const sealedMeta = await props.titles.sealTitle(id, title)
-      await workspaceClient.updateWorkspaceMeta({
-        workspaceId: id,
-        sealedMeta,
-        expectedRevision,
-        clientId: laneClientId('workspaces'),
-        clientSeq: nextLaneClientSeq('workspaces'),
-      })
-      props.titles.rememberTitle(id, sealedMeta, title)
-      if (!props.isSyncConnected?.())
-        void props.onRefreshWorkspaces()
+      const result = await props.titles.rename(id, title, seen.changeId)
+      if (result.kind === 'conflict' && searchableWorkspaceTitle(result.title) !== title)
+        showWarnToast(`Another device renamed this workspace to "${workspaceTitleText(result.title)}".`)
     }
     catch (err) {
       showWarnToast('Failed to rename workspace', err)
@@ -685,15 +682,23 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       if (sameList && (!canReorderWithinSection(targetSectionId) || isPinned(wsId) !== isPinned(targetWsId)))
         return
       const items = listItems(targetSectionId)
-      const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
-      // A workspace may arrive before its placement in the sync stream.
-      if (targetIndex < 0)
-        return
+      // Only the folders of a workspace decide its group, so a drop moves it inside of its group.
+      const group = sameList
+        ? (draggable.data?.groupRows as WorkspaceRowDragData['groupRows'] | undefined)?.()
+        : undefined
       const sourceIndex = items.findIndex(item => item.workspaceId === wsId)
-      const afterAnchor = sameList && sourceIndex >= 0 && sourceIndex < targetIndex
-      anchor = { anchorWorkspaceId: targetWsId, afterAnchor }
-      // Removing a preceding source shifts the anchor one slot left.
-      position = positionAtInsertIdx(items.filter(item => item.workspaceId !== wsId), targetIndex)
+      const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
+      anchor = group
+        ? anchorInGroup(group, wsId, targetWsId)
+        : { anchorWorkspaceId: targetWsId, afterAnchor: sameList && sourceIndex >= 0 && sourceIndex < targetIndex }
+      const others = items.filter(item => item.workspaceId !== wsId)
+      const anchorIndex = others.findIndex(item => item.workspaceId === anchor?.anchorWorkspaceId)
+      // A workspace may arrive before its placement in the sync stream.
+      if (!anchor || anchorIndex < 0)
+        return
+      position = positionAtInsertIdx(others, anchor.afterAnchor
+        ? anchorIndex + 1
+        : anchorIndex)
     }
     else if (dropId.startsWith('section-')) {
       targetSectionId = dropId.slice(8)
@@ -776,7 +781,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const group = groups.find(g => g.section.id === sectionId)
     if (!group)
       return []
-    const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '', props.titles.titleOf)
+    const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '', props.titles.titleOf, props.searchableNames)
     const sorted = sortWorkspaces(filtered, workspaceSortOrder(), workspaceRecency, props.titles.titleOf)
     return group.section.sectionType === SectionType.WORKSPACES_ARCHIVED
       ? sorted

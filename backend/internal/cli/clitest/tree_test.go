@@ -126,6 +126,47 @@ func TestCheckTree_ReportsEachBrokenRule(t *testing.T) {
 	}
 }
 
+func TestCheckTree_RequiresTheAliasOfCreate(t *testing.T) {
+	create := func(aliases ...string) *cobra.Command {
+		return cli.NewLeaf(cli.Leaf{
+			Use:      "create <title>",
+			Aliases:  aliases,
+			Short:    "Create a tab",
+			Mutates:  true,
+			Examples: []cli.Example{{Command: `tool tab create "Release"`}},
+			Run:      noop,
+		})
+	}
+	newLeaf := cli.NewLeaf(cli.Leaf{
+		Use:      "new",
+		Short:    "Start a tab",
+		Mutates:  true,
+		Examples: []cli.Example{{Command: "tool tab new"}},
+		Run:      noop,
+	})
+	for name, tc := range map[string]struct {
+		leaves []*cobra.Command
+		wants  string
+	}{
+		"create with the alias":         {[]*cobra.Command{create("new")}, ""},
+		"create with one more alias":    {[]*cobra.Command{create("add", "new")}, ""},
+		"create without an alias":       {[]*cobra.Command{create()}, `tool tab create has no alias "new"`},
+		"create with another alias":     {[]*cobra.Command{create("add")}, `tool tab create has no alias "new"`},
+		"create beside new":             {[]*cobra.Command{create("new"), newLeaf}, `tool tab has the command "new" beside "create"`},
+		"new in a group without create": {[]*cobra.Command{newLeaf}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &recorder{}
+			CheckTree(r, cli.Group("tool", "A tool", cli.Group("tab", "Tabs", tc.leaves...)), TreeRules{})
+			if tc.wants == "" {
+				assert.Empty(t, r.failures, r.all())
+				return
+			}
+			assert.Contains(t, r.all(), tc.wants)
+		})
+	}
+}
+
 func TestStartsWithCapitalizedWord(t *testing.T) {
 	for text, want := range map[string]bool{
 		"Path to the file": true,

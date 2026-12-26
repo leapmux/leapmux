@@ -1,10 +1,11 @@
 import type { Accessor, Component, Setter } from 'solid-js'
 import type { AgentProvider, AvailableAgentProvider, AvailableOption } from '~/generated/proto/leapmux/v1/agent_pb'
+import { create } from '@bufbuild/protobuf'
 import Bot from 'lucide-solid/icons/bot'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { batch, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { batch, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import {
@@ -21,13 +22,14 @@ import { RefreshButton } from '~/components/common/RefreshButton'
 import { MAX_DRAWN_OPTIONS } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
 import { resolveProviderHeadroom, UsageLauncherBadge } from '~/components/usage/UsageLauncherBadge'
+import { AvailableOptionSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { sortAgentProvidersByName } from '~/lib/agentProviders'
 import {
   getRecentLauncherModels,
   MAX_RECENT_LAUNCHER_MODELS,
-  touchRecentLauncherModel,
 } from '~/lib/mruAgentProviders'
 import { usageStore } from '~/stores/usage.store'
+import { NOT_SET, offeredModel, UNAVAILABLE } from './agentChoices'
 import * as styles from './LauncherModelPicker.css'
 
 /** Max models shown per expanded provider before offering "Show All (N)". */
@@ -87,12 +89,13 @@ function toggleSetMember<T>(setter: Setter<ReadonlySet<T>>, value: T): void {
   })
 }
 
-function resolveEffectiveModelId(
-  selectedModelId: string,
-  currentValue: string | undefined,
-  defaultValue: string | undefined,
-): string {
-  return selectedModelId || currentValue || defaultValue || ''
+const NO_AGENT_LABEL = `Agent: ${NOT_SET}`
+const NO_MODEL_LABEL = `Model: ${NOT_SET}`
+
+function withTag(text: string, tag: string | undefined): string {
+  return tag
+    ? `${text} (${tag})`
+    : text
 }
 
 export interface LauncherModelPickerProps {
@@ -106,6 +109,12 @@ export interface LauncherModelPickerProps {
   refreshingProvider?: ((provider: AgentProvider) => boolean) | undefined
   onRefreshProviderCatalog?: ((provider: AgentProvider) => void) | undefined
   onSelect: (provider: AgentProvider, modelId: string | undefined) => void
+  /**
+   * Remove the agent. Its presence makes both choices optional: the menu offers "Not set" for the agent and for the
+   * model, and a missing choice reads "Not set" in place of the default of the agent. An agent or a model that the
+   * machine does not offer stays the choice, with the tag "unavailable".
+   */
+  onClear?: (() => void) | undefined
   /** When true (e.g., Fork copying history), provider is fixed while model selection remains available if offered. */
   disabled?: boolean | undefined
   compact?: boolean | undefined
@@ -117,16 +126,21 @@ export interface LauncherModelPickerProps {
 interface ProviderSection {
   provider: AgentProvider
   label: string
-  currentModelId: string
   defaultModelId: string
   models: AvailableOption[]
+  /** Set for an agent that is the present choice and that the machine does not offer. */
+  tag: string | undefined
+  /** The model that is the present choice and that the machine does not offer. The list of the models holds it also. */
+  unavailableModelId: string | undefined
   supportsCatalogRefresh: boolean
 }
 
 const ProviderModelSection: Component<{
   section: Accessor<ProviderSection>
   activeProvider: Accessor<AgentProvider | undefined>
-  selectedModelId: Accessor<string>
+  /** The model that the active provider starts with, and an empty text when the choice of the model is not set. */
+  effectiveModelId: Accessor<string>
+  optional: Accessor<boolean>
   query: Accessor<string>
   searching: Accessor<boolean>
   singleProvider: Accessor<boolean>
@@ -159,12 +173,11 @@ const ProviderModelSection: Component<{
   const showingAll = createMemo(() =>
     props.searching() || props.showAllModelsFor().has(provider()),
   )
-  const effectiveModelId = createMemo(() => {
-    const sec = props.section()
-    return props.activeProvider() === sec.provider
-      ? resolveEffectiveModelId(props.selectedModelId(), sec.currentModelId, sec.defaultModelId)
-      : ''
-  })
+  const isActive = () => props.activeProvider() === provider()
+  const effectiveModelId = createMemo(() => (isActive()
+    ? props.effectiveModelId()
+    : ''))
+  const showNoModelRow = () => props.optional() && isExpanded() && !props.searching()
   const displayedModels = createMemo(() => {
     if (!isExpanded())
       return []
@@ -189,7 +202,8 @@ const ProviderModelSection: Component<{
   const showExpandBtn = () => !props.searching() && props.section().models.length > 0 && !props.singleProvider()
   const showRefreshBtn = () => Boolean(props.onRefreshProviderCatalog) && props.section().supportsCatalogRefresh
   const showHeaderActions = () => showExpandBtn() || showRefreshBtn()
-  const isProviderHeaderSelected = () => props.activeProvider() === provider() && props.section().models.length === 0
+  // The row "Model: Not set" has the mark when it stands below the header.
+  const isProviderHeaderSelected = () => isActive() && props.section().models.length === 0 && !showNoModelRow()
 
   return (
     <div class={styles.providerGroup}>
@@ -202,6 +216,7 @@ const ProviderModelSection: Component<{
         <DropdownMenuCheckableItem
           kind="radio"
           label={props.section().label}
+          tag={props.section().tag}
           leading={<AgentProviderIcon provider={provider()} size={styles.PROVIDER_ICON_PX} />}
           detail={headroom()
             ? () => <UsageLauncherBadge provider={provider()} workerId={props.workerId?.()} headroom={headroom()} />
@@ -210,7 +225,8 @@ const ProviderModelSection: Component<{
           class={styles.providerHeader}
           highlight={props.query()}
           data-testid={`agent-provider-option-${provider()}`}
-          onMouseEnter={props.onHoverRow}
+          // Not `mouseenter`, which comes also when the list appears or changes below a pointer that rests.
+          onMouseMove={props.onHoverRow}
           onSelect={() => props.onChoose(provider(), undefined)}
         />
         <Show when={showHeaderActions()}>
@@ -260,6 +276,17 @@ const ProviderModelSection: Component<{
           </div>
         </Show>
       </div>
+      <Show when={showNoModelRow()}>
+        <DropdownMenuCheckableItem
+          kind="radio"
+          label={NO_MODEL_LABEL}
+          checked={isActive() && effectiveModelId() === ''}
+          class={styles.modelItem}
+          data-testid={`launcher-no-model-${provider()}`}
+          onMouseMove={props.onHoverRow}
+          onSelect={() => props.onChoose(provider(), undefined)}
+        />
+      </Show>
       <For each={displayedModels()}>
         {(opt) => {
           const isSelected = () => effectiveModelId() === opt.id
@@ -267,14 +294,16 @@ const ProviderModelSection: Component<{
             <DropdownMenuCheckableItem
               kind="radio"
               label={opt.name || opt.id}
-              tag={opt.id === props.section().defaultModelId
-                ? 'default'
-                : undefined}
+              tag={opt.id === props.section().unavailableModelId
+                ? UNAVAILABLE
+                : opt.id === props.section().defaultModelId
+                  ? 'default'
+                  : undefined}
               highlight={props.query()}
               checked={isSelected()}
               class={styles.modelItem}
               data-testid={`launcher-model-option-${provider()}-${opt.id}`}
-              onMouseEnter={props.onHoverRow}
+              onMouseMove={props.onHoverRow}
               onSelect={() => props.onChoose(provider(), opt.id)}
             />
           )
@@ -301,10 +330,14 @@ const ProviderModelSection: Component<{
 
 export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) => {
   const [query, setQuery] = createSignal('')
+  const normalizedQuery = createMemo(() => query().trim().toLowerCase())
   const [menuOpen, setMenuOpen] = createSignal(false)
   const [expandedProviders, setExpandedProviders] = createSignal<ReadonlySet<AgentProvider>>(new Set())
   const [showAllModelsFor, setShowAllModelsFor] = createSignal<ReadonlySet<AgentProvider>>(new Set())
   const [recentVersion, setRecentVersion] = createSignal(0)
+  const listId = createUniqueId()
+  /** The ID of the highlighted row. The focus stays in the search field, so a screen reader needs it to read the row. */
+  const [highlightedId, setHighlightedId] = createSignal<string>()
   let menuRef: HTMLElement | undefined
   let listRef: HTMLDivElement | undefined
   let searchInputRef: HTMLInputElement | undefined
@@ -316,21 +349,19 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       cancelAnimationFrame(focusRafId)
   })
 
-  const clearHighlight = () => {
-    highlightedEl?.removeAttribute('data-highlighted')
-    highlightedEl = undefined
-  }
-
   const setHighlightEl = (el: HTMLElement | undefined) => {
     if (highlightedEl === el)
       return
     highlightedEl?.removeAttribute('data-highlighted')
     highlightedEl = el
     if (el) {
+      el.id ||= `${listId}-${el.dataset.testid}`
       el.setAttribute('data-highlighted', 'true')
       el.scrollIntoView?.({ block: 'nearest' })
     }
+    setHighlightedId(el?.id)
   }
+  const clearHighlight = () => setHighlightEl(undefined)
 
   const radioRows = (): HTMLElement[] =>
     listRef
@@ -384,7 +415,9 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         return
       const target = (highlightedEl && rows.includes(highlightedEl))
         ? highlightedEl
-        : (rows.find(el => el.getAttribute('data-testid')?.startsWith('launcher-model-option-')) ?? rows[0])
+        // Without a search and without a highlighted row, Enter keeps the present choice.
+        : ((normalizedQuery() === '' && rows.find(el => el.getAttribute('aria-checked') === 'true'))
+          || (rows.find(el => el.getAttribute('data-testid')?.startsWith('launcher-model-option-')) ?? rows[0]))
       target?.click()
     }
   }
@@ -396,6 +429,34 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     return map
   })
 
+  const optional = () => props.onClear !== undefined
+  const activeProvider = () => props.provider()
+  const activeModelGroup = createMemo(() => {
+    const provider = activeProvider()
+    return provider === undefined
+      ? undefined
+      : optionGroup(catalogByProvider().get(provider)?.optionGroups, OPTION_ID_MODEL)
+  })
+  const effectiveModelId = createMemo(() => {
+    const group = activeModelGroup()
+    const wanted = props.modelId() || (optional()
+      ? ''
+      : group?.currentValue || group?.defaultValue || '')
+    return offeredModel(group?.options ?? [], wanted)?.id ?? wanted
+  })
+  /** Set only when the machine listed what it offers. Before that, nobody knows. */
+  const unavailableAgent = createMemo(() => {
+    const provider = activeProvider()
+    const listed = props.availableProviders()
+    return optional() && provider !== undefined && listed !== undefined && !listed.includes(provider)
+  })
+  const unavailableModelId = createMemo(() => {
+    const models = activeModelGroup()?.options ?? []
+    return optional() && models.length > 0 && effectiveModelId() !== '' && !models.some(({ id }) => id === effectiveModelId())
+      ? effectiveModelId()
+      : undefined
+  })
+
   const visibleProviders = createMemo(() => {
     const fixed = props.provider()
     if (props.disabled) {
@@ -404,13 +465,13 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         : []
     }
     const listed = props.availableProviders()
-    if (listed && listed.length > 0)
-      return sortAgentProvidersByName(listed)
-    const fromCatalogs = props.catalogs().map(c => c.provider)
-    return sortAgentProvidersByName(fromCatalogs)
+    const offered = listed && listed.length > 0
+      ? listed
+      : props.catalogs().map(c => c.provider)
+    return sortAgentProvidersByName(optional() && fixed !== undefined
+      ? [...new Set([...offered, fixed])]
+      : offered)
   })
-
-  const normalizedQuery = createMemo(() => query().trim().toLowerCase())
 
   const matchedModelsByProvider = createMemo(() => {
     const result = new Map<AgentProvider, ProviderSection>()
@@ -422,7 +483,13 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
       const label = agentProviderLabel(provider)
       const record = map.get(provider)
       const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
-      const allModels = modelGroup?.options ?? []
+      const offeredModels = modelGroup?.options ?? []
+      const isActive = provider === activeProvider()
+      // A choice that the machine does not offer stays in the list, also while the machine lists no models.
+      const isExtra = isActive && optional() && effectiveModelId() !== '' && !offeredModels.some(({ id }) => id === effectiveModelId())
+      const allModels = isExtra
+        ? [...offeredModels, create(AvailableOptionSchema, { id: effectiveModelId() })]
+        : offeredModels
       const models = !q || label.toLowerCase().includes(q)
         ? allModels
         : allModels.filter(m =>
@@ -432,9 +499,14 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         result.set(provider, {
           provider,
           label,
-          currentModelId: modelGroup?.currentValue ?? '',
           defaultModelId: modelGroup?.defaultValue ?? '',
           models,
+          tag: isActive && unavailableAgent()
+            ? UNAVAILABLE
+            : undefined,
+          unavailableModelId: isActive
+            ? unavailableModelId()
+            : undefined,
           supportsCatalogRefresh: record?.supportsCatalogRefresh ?? false,
         })
       }
@@ -442,20 +514,17 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     return result
   })
 
-  const activeProvider = () => props.provider()
+  const activeProviderLabel = () => withTag(agentProviderLabel(activeProvider()!), unavailableAgent()
+    ? UNAVAILABLE
+    : undefined)
   const activeModelLabel = createMemo(() => {
-    const p = activeProvider()
-    if (p === undefined)
+    const models = activeModelGroup()?.options ?? []
+    const id = effectiveModelId()
+    if (optional() && id === '')
+      return NO_MODEL_LABEL
+    if (!optional() && models.length === 0)
       return ''
-    const record = catalogByProvider().get(p)
-    const modelGroup = optionGroup(record?.optionGroups, OPTION_ID_MODEL)
-    if (!modelGroup || modelGroup.options.length === 0)
-      return ''
-    const currentId = resolveEffectiveModelId(props.modelId(), modelGroup.currentValue, modelGroup.defaultValue)
-    if (!currentId)
-      return ''
-    const found = modelGroup.options.find(o => o.id === currentId)
-    return found?.name || currentId
+    return withTag(models.find(o => o.id === id)?.name || id, unavailableModelId() && UNAVAILABLE)
   })
 
   const isReadOnlyChip = createMemo(() => {
@@ -482,11 +551,12 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   }
 
   const choose = (provider: AgentProvider, modelId: string | undefined) => {
-    if (modelId)
-      touchRecentLauncherModel(provider, modelId)
     props.onSelect(provider, modelId)
     closeMenu()
   }
+  const noAgentLabel = (fallback: string) => (optional()
+    ? NO_AGENT_LABEL
+    : fallback)
 
   const toggleProviderExpanded = (provider: AgentProvider) => {
     clearHighlight()
@@ -534,13 +604,12 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   })
 
   const tooltipText = () => {
-    const p = activeProvider()
-    if (p === undefined)
-      return emptyTriggerLabel()
+    if (activeProvider() === undefined)
+      return noAgentLabel(emptyTriggerLabel())
     const model = activeModelLabel()
     return model
-      ? `${agentProviderLabel(p)} · ${model}`
-      : agentProviderLabel(p)
+      ? `${activeProviderLabel()} · ${model}`
+      : activeProviderLabel()
   }
 
   const renderTriggerLabel = (fallbackText: () => string) => (
@@ -555,7 +624,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         )}
       >
         <AgentProviderIcon provider={activeProvider()!} size={14} />
-        <span class={styles.triggerProvider}>{agentProviderLabel(activeProvider()!)}</span>
+        <span class={styles.triggerProvider}>{activeProviderLabel()}</span>
         <Show when={activeModelLabel() && !props.compact}>
           <span class={styles.triggerSep}>·</span>
           <span class={styles.triggerModel}>{activeModelLabel()}</span>
@@ -633,7 +702,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
               onPointerDown={triggerProps.onPointerDown}
               onClick={triggerProps.onClick}
             >
-              {renderTriggerLabel(() => (visibleProviders().length === 0
+              {renderTriggerLabel(() => noAgentLabel(visibleProviders().length === 0
                 ? emptyTriggerLabel()
                 : 'Select Agent'))}
               <Icon icon={ChevronDown} size="xs" class={styles.triggerChevron} />
@@ -644,6 +713,11 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
         <DropdownMenuHeader
           search={{
             'value': query,
+            'role': 'combobox',
+            'aria-controls': listId,
+            'aria-activedescendant': highlightedId,
+            'aria-autocomplete': 'list',
+            'aria-expanded': menuOpen(),
             'placeholder': 'Search agent or model…',
             'ariaLabel': 'Search agent or model',
             'data-testid': 'launcher-model-picker-search',
@@ -663,12 +737,27 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
           )}
         />
         <DropdownMenuList
+          id={listId}
           class={styles.list}
           role="menu"
           aria-label="Agent and model"
           listRef={(el) => { listRef = el }}
         >
           <Show when={menuOpen()}>
+            <Show when={optional() && !normalizedQuery()}>
+              <DropdownMenuCheckableItem
+                kind="radio"
+                label={NO_AGENT_LABEL}
+                checked={activeProvider() === undefined}
+                class={styles.providerHeader}
+                data-testid="launcher-no-agent"
+                onMouseMove={clearHighlight}
+                onSelect={() => {
+                  props.onClear?.()
+                  closeMenu()
+                }}
+              />
+            </Show>
             <Show
               when={matchedModelsByProvider().size > 0}
               fallback={(
@@ -684,12 +773,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                   <DropdownMenuSectionHeader>Recent</DropdownMenuSectionHeader>
                   <For each={recentItems()}>
                     {(item) => {
-                      const isSelected = () => {
-                        if (activeProvider() !== item.provider)
-                          return false
-                        const mg = optionGroup(catalogByProvider().get(item.provider)?.optionGroups, OPTION_ID_MODEL)
-                        return resolveEffectiveModelId(props.modelId(), mg?.currentValue, mg?.defaultValue) === item.modelId
-                      }
+                      const isSelected = () => activeProvider() === item.provider && effectiveModelId() === item.modelId
                       return (
                         <button
                           type="button"
@@ -699,7 +783,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                             ? 'true'
                             : undefined}
                           data-testid={`launcher-recent-model-${item.provider}-${item.modelId}`}
-                          onMouseEnter={clearHighlight}
+                          onMouseMove={clearHighlight}
                           onClick={() => choose(item.provider, item.modelId)}
                         >
                           <span class={styles.recentItemLeft}>
@@ -728,7 +812,8 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                         <ProviderModelSection
                           section={sec}
                           activeProvider={activeProvider}
-                          selectedModelId={props.modelId}
+                          effectiveModelId={effectiveModelId}
+                          optional={optional}
                           query={query}
                           searching={() => normalizedQuery().length > 0}
                           singleProvider={() => visibleProviders().length === 1}

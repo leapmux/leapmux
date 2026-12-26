@@ -108,8 +108,8 @@ func targetListing(c control.Peer, deps resolve.Deps) resolve.Listing {
 		WorkspacesByIDPrefix: func(ctx context.Context, idPrefix string) ([]*leapmuxv1.Workspace, error) {
 			return listWorkspacesWithPrefix(ctx, c, idPrefix)
 		},
-		WorkspaceTitles: func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
-			return openWorkspaceTitles(ctx, c, workspaces)
+		WorkspaceTitles: func(ctx context.Context) resolve.WorkspaceTitles {
+			return currentWorkspaceTitles(ctx, c)
 		},
 		Tiles: func(ctx context.Context) (map[string]string, error) {
 			raw, err := fetchLayoutSnapshot(ctx, c, nil)

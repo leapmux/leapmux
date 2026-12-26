@@ -3,7 +3,7 @@ title: "Einen Rechner über SSH hinzufügen"
 description: "Führen Sie Agents und Terminals auf einem per ssh erreichbaren Linux- oder Mac-Rechner aus. LeapMux kopiert sich dorthin, Sie müssen vorher nichts installieren."
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 Verbinden Sie einen Rechner, den Sie mit `ssh` erreichen können, und führen Sie dort Agents und Terminals aus. Sie müssen LeapMux dort nicht vorher installieren, denn LeapMux kopiert sich selbst auf den Rechner.
@@ -92,6 +92,8 @@ Wählen Sie die Aktion im Menü des Rechners aus:
 
 {{< callout type="warning" >}}
 **Remove SSH Host…** beendet die Agents und Terminals auf einem verbundenen Rechner. Damit sie weiterlaufen, deaktivieren Sie im Dialog **Deregister linked LeapMux Worker**. Wenn der Rechner nicht verbunden ist, laufen seine Agents weiter, und Sie können sie nicht sehen. Um diese Agents zu beenden, wählen Sie **Stop remote Worker daemon** aus.
+
+Wenn dies Ihr einziger Rechner ist, verlieren Sie mit dem Entfernen auch [die Titel Ihrer Workspaces und das gemeinsame Gedächtnis](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles).
 {{< /callout >}}
 
 ## LeapMux auf dem Rechner aktualisieren {#update-leapmux-on-the-machine}

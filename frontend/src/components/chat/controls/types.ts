@@ -20,11 +20,18 @@ export type ControlAnswer
     | { kind: 'record' }
 
 /**
- * Delivers ONE answer for a request instance, and resolves true when the Worker
- * completed it. Anything else leaves the request open, so the composer keeps the
- * reader's drafts.
+ * How the delivery of an answer ended:
+ *
+ *   - `answered`: the agent has this answer.
+ *   - `answered-before`: the request ended without this answer, because somebody else
+ *     answered it or the agent withdrew it. So nothing that depends on the answer may
+ *     follow, such as the choice of a permission preset.
+ *   - `failed`: the request stays open, so the composer keeps the reader's drafts.
  */
-export type ControlAnswerHandler = (request: ControlRequest, answer: ControlAnswer) => Promise<boolean | void>
+export type ControlAnswerResult = 'answered' | 'answered-before' | 'failed'
+
+/** Delivers ONE answer for a request instance. */
+export type ControlAnswerHandler = (request: ControlRequest, answer: ControlAnswer) => Promise<ControlAnswerResult>
 
 /** One request instance and its question decision inside a grouped submission. */
 export interface ControlAnswerGroupEntry {
@@ -34,12 +41,12 @@ export interface ControlAnswerGroupEntry {
 
 /**
  * Delivers answers for a group of pending non-blocking question requests as a
- * single response, resolving true when the Worker completed all of them.
+ * single response. The result holds for all of them.
  */
-export type ControlAnswerGroupHandler = (entries: readonly ControlAnswerGroupEntry[]) => Promise<boolean | void>
+export type ControlAnswerGroupHandler = (entries: readonly ControlAnswerGroupEntry[]) => Promise<ControlAnswerResult>
 
 /** Sends ONE decision for the request that the caller holds. */
-export type ControlDecisionSender = (decision: ControlDecision) => Promise<void>
+export type ControlDecisionSender = (decision: ControlDecision) => Promise<ControlAnswerResult>
 
 export function questionOptionValue(option: QuestionOption): string {
   return option.value ?? option.label

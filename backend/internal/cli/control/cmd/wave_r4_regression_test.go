@@ -32,7 +32,7 @@ func TestContextUse_RejectsEmptyFlagsAndClearRemovesFields(t *testing.T) {
 	o := runControl(t, "context", "use",
 		"--hub", "https://hub.example.com/",
 		"--worker", "build-box",
-		"--workspace", "Release 1.4",
+		"--workspace", "wsreleasewsreleasewsreleasewsreleasewsreleasewsr",
 		"--provider", "claude",
 	)
 	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
@@ -41,7 +41,7 @@ func TestContextUse_RejectsEmptyFlagsAndClearRemovesFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://hub.example.com", cfg.Hub)
 	assert.Equal(t, "build-box", cfg.Worker)
-	assert.Equal(t, "Release 1.4", cfg.Workspace)
+	assert.Equal(t, "wsreleasewsreleasewsreleasewsreleasewsreleasewsr", cfg.Workspace)
 	assert.Equal(t, "claude", cfg.Provider)
 
 	// Passing an empty or whitespace-only value to any `context use` flag fails
@@ -57,7 +57,7 @@ func TestContextUse_RejectsEmptyFlagsAndClearRemovesFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://hub.example.com", cfg.Hub)
 	assert.Equal(t, "build-box", cfg.Worker)
-	assert.Equal(t, "Release 1.4", cfg.Workspace)
+	assert.Equal(t, "wsreleasewsreleasewsreleasewsreleasewsreleasewsr", cfg.Workspace)
 	assert.Equal(t, "claude", cfg.Provider)
 
 	// `context clear --field` clears each saved field individually.

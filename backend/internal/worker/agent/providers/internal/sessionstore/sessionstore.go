@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -85,6 +86,16 @@ func Moved(cachedPath string, cached os.FileInfo, path string, current os.FileIn
 // The initial os.Stat identifies an absent store as ErrAbsent. The mode=ro option refuses file
 // creation, but its driver error would incorrectly suggest a failure.
 func OpenDB(ctx context.Context, path string) (*sql.DB, error) {
+	return openDB(ctx, path, sqlitedb.OpenReadOnly)
+}
+
+// OpenImmutable is OpenDB for a value whose absence does no harm. It takes no lock and creates no
+// file, also while the program writes. See sqlitedb.OpenImmutable.
+func OpenImmutable(ctx context.Context, path string) (*sql.DB, error) {
+	return openDB(ctx, path, sqlitedb.OpenImmutable)
+}
+
+func openDB(ctx context.Context, path string, open func(context.Context, string) (*sql.DB, error)) (*sql.DB, error) {
 	if path == "" {
 		return nil, ErrAbsent
 	}
@@ -94,7 +105,7 @@ func OpenDB(ctx context.Context, path string) (*sql.DB, error) {
 		}
 		return nil, fmt.Errorf("stat session store: %w", err)
 	}
-	db, err := sqlitedb.OpenReadOnly(ctx, path)
+	db, err := open(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("open session store: %w", err)
 	}
@@ -365,8 +376,7 @@ func SameDir(a, b string) bool {
 }
 
 // FirstNonBlank returns the first candidate that holds more than whitespace,
-// or the empty string when none does. Several readers state a title precedence
-// as an ordered list of candidates.
+// or the empty string when none does. Use Title for the title of a session.
 func FirstNonBlank(candidates ...string) string {
 	for _, candidate := range candidates {
 		if strings.TrimSpace(candidate) != "" {
@@ -618,18 +628,30 @@ func ScanEpochMillisSession(rows *sql.Rows) (agent.StoredSession, bool) {
 	}
 	return agent.StoredSession{
 		Handle:    strings.TrimSpace(id),
-		Title:     TrimTitle(title),
+		Title:     Title(title),
 		UpdatedAt: EpochMillis(updated),
 	}, true
 }
 
-// TrimTitle normalizes a stored title to one line without edge whitespace. It limits the result
+// Title returns the title of a stored session: the first candidate that has words of the user, on
+// one line. A program can take the first message for the title, and LeapMux puts the shared memory
+// before that message.
+func Title(candidates ...string) string {
+	for _, candidate := range candidates {
+		if title := trimTitle(memory.StripBlock(candidate)); title != "" {
+			return title
+		}
+	}
+	return ""
+}
+
+// trimTitle normalizes a stored title to one line without edge whitespace. It limits the result
 // length.
 //
 // Some stores use the first user prompt as the title. That arbitrary text can span several lines or
 // exceed a menu row.
 // The limit counts runes, so it cannot cut a multibyte character into invalid UTF-8.
-func TrimTitle(title string) string {
+func trimTitle(title string) string {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return ""

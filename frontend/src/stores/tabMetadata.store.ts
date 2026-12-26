@@ -156,6 +156,10 @@ export interface AgentMeta {
   supportsFork?: boolean | undefined
   supportsStoredSecrets?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
+  /** The role of the agent. Empty without one. */
+  roleId?: string | undefined
+  /** The agent started without the entries and the instructions of its workspace. */
+  withoutWorkspaceMemory?: boolean | undefined
   /** How a queued input reaches the agent while its turn runs (see AgentInfo.queued_input_dispatch). */
   queuedInputDispatch?: QueuedInputDispatch | undefined
   providerChildKey?: string | undefined
@@ -689,6 +693,8 @@ export function agentStateLevelMetadata(
     supportsFork: level.supportsFork,
     supportsStoredSecrets: level.supportsStoredSecrets,
     supportsAgentRestart: level.supportsAgentRestart,
+    roleId: level.roleId,
+    withoutWorkspaceMemory: level.withoutWorkspaceMemory,
     backgroundTaskStatus: level.backgroundTaskStatus,
     resumeHandle: level.resumeHandle,
     permissionPresets: [...level.permissionPresets],

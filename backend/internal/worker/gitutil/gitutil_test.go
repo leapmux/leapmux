@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/repoidentity"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -23,43 +24,75 @@ func initRepo(t *testing.T) string {
 	return testutil.NewGitRepo(t)
 }
 
-func TestGetOriginURL(t *testing.T) {
-	t.Run("returns origin URL when set", func(t *testing.T) {
-		dir := initRepo(t)
-		expected := "https://github.com/example/repo.git"
-		cmd := exec.Command("git", "-C", dir, "remote", "add", "origin", expected)
-		require.NoError(t, cmd.Run())
+func addRemote(t *testing.T, dir, name, url string) {
+	t.Helper()
+	require.NoError(t, Run(t.Context(), dir, "remote", "add", name, url))
+}
 
-		got := GetOriginURL(context.Background(), dir)
-		assert.Equal(t, expected, got)
-	})
+func TestReadRemoteIdentity(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		remotes []string
+		config  []string
+		want    RemoteIdentity
+	}{
+		"HTTPS": {remotes: []string{"origin", "https://github.com/Acme/Api.git"}, want: RemoteIdentity{OriginURL: "https://github.com/Acme/Api.git", RepositoryKey: "github.com/acme/api"}},
+		// Not GitHub: the developer who runs this test can have an insteadOf for it.
+		"SSH":                 {remotes: []string{"origin", "git@git.example.com:acme/api.git"}, want: RemoteIdentity{OriginURL: "git@git.example.com:acme/api.git", RepositoryKey: "git.example.com/acme/api"}},
+		"a password":          {remotes: []string{"origin", "https://me:secret@github.com/acme/api.git"}, want: RemoteIdentity{OriginURL: "https://github.com/acme/api.git", RepositoryKey: "github.com/acme/api"}},
+		"a fork":              {remotes: []string{"origin", "https://github.com/me/api", "upstream", "https://github.com/acme/api"}, want: RemoteIdentity{OriginURL: "https://github.com/me/api", RepositoryKey: "github.com/acme/api"}},
+		"only another remote": {remotes: []string{"company", "https://git.example.com/team/api"}, want: RemoteIdentity{RepositoryKey: "git.example.com/team/api"}},
+		"insteadOf": {
+			remotes: []string{"origin", "gh:acme/api"}, config: []string{"url.https://github.com/.insteadOf", "gh:"},
+			want: RemoteIdentity{OriginURL: "https://github.com/acme/api", RepositoryKey: "github.com/acme/api"},
+		},
+		"a partial clone": {
+			remotes: []string{"origin", "https://github.com/acme/api"}, config: []string{"remote.origin.partialCloneFilter", "blob:none"},
+			want: RemoteIdentity{OriginURL: "https://github.com/acme/api", RepositoryKey: "github.com/acme/api"},
+		},
+		"no remote": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := initRepo(t)
+			for i := 0; i < len(c.remotes); i += 2 {
+				addRemote(t, dir, c.remotes[i], c.remotes[i+1])
+			}
+			if c.config != nil {
+				require.NoError(t, Run(t.Context(), dir, "config", c.config[0], c.config[1]))
+			}
+			assert.Equal(t, c.want, ReadRemoteIdentity(t.Context(), dir))
+		})
+	}
+	assert.Zero(t, ReadRemoteIdentity(t.Context(), t.TempDir()), "no repository")
+	assert.Zero(t, ReadRemoteIdentity(t.Context(), filepath.Join(t.TempDir(), "nonexistent")))
+}
 
-	t.Run("returns SSH origin URL", func(t *testing.T) {
-		dir := initRepo(t)
-		expected := "git@github.com:example/repo.git"
-		cmd := exec.Command("git", "-C", dir, "remote", "add", "origin", expected)
-		require.NoError(t, cmd.Run())
+// The shared memory says that the facts of a repository no longer hold when an agent leaves the
+// repository. A failure of Git must not look the same.
+func TestRemoteURLs_NoRepositoryAndAFailure(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "nonexistent")} {
+		_, err := RemoteURLs(t.Context(), dir)
+		require.ErrorIs(t, err, repoidentity.ErrNoRepository)
+	}
+	dir := testutil.NewGitRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[core\n"), 0o600))
+	_, err := RemoteURLs(t.Context(), dir)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, repoidentity.ErrNoRepository)
+	assert.Zero(t, ReadRemoteIdentity(t.Context(), dir))
+}
 
-		got := GetOriginURL(context.Background(), dir)
-		assert.Equal(t, expected, got)
-	})
-
-	t.Run("returns empty string when no origin", func(t *testing.T) {
-		dir := initRepo(t)
-		got := GetOriginURL(context.Background(), dir)
-		assert.Empty(t, got)
-	})
-
-	t.Run("returns empty string for non-git directory", func(t *testing.T) {
-		dir := t.TempDir()
-		got := GetOriginURL(context.Background(), dir)
-		assert.Empty(t, got)
-	})
-
-	t.Run("returns empty string for nonexistent directory", func(t *testing.T) {
-		got := GetOriginURL(context.Background(), filepath.Join(t.TempDir(), "nonexistent"))
-		assert.Empty(t, got)
-	})
+// Git finds a bare repository only when somebody states its directory.
+func TestReadRemoteIdentity_ACloneOfABareRepository(t *testing.T) {
+	t.Parallel()
+	bare := filepath.Join(t.TempDir(), "api.git")
+	require.NoError(t, Run(t.Context(), initRepo(t), "clone", "--bare", ".", bare))
+	require.NoError(t, Repository{GitDir: bare}.Run(t.Context(), "remote", "set-url", "origin", "https://github.com/acme/api"))
+	clone := initRepo(t)
+	addRemote(t, clone, "origin", bare)
+	assert.Equal(t, RemoteIdentity{OriginURL: bare, RepositoryKey: "github.com/acme/api"}, ReadRemoteIdentity(t.Context(), clone))
 }
 
 func TestGetToplevel(t *testing.T) {

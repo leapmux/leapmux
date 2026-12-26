@@ -16,6 +16,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -39,26 +40,29 @@ func (attempt *compactionAttempt) finish() {
 	}
 }
 
-func createRuntimeDirectory() (directory, secret string, err error) {
-	directory, err = os.MkdirTemp("", "leapmux-commandcode-")
-	if err != nil {
-		return "", "", fmt.Errorf("create the Command Code runtime directory: %w", err)
-	}
-	createdDirectory := directory
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, os.RemoveAll(createdDirectory))
-		}
-	}()
+// memoryFileName is the start text of the shared memory beside the bridge, which gives it to the
+// native system prompt.
+const memoryFileName = "shared-memory.md"
+
+// agentDirSpec is the private directory of an agent: the bridge, the shared memory, and the
+// temporary files of the program. The Worker removes the ones that an ended Worker left.
+func agentDirSpec() agentdir.Spec { return agentdir.Spec{Prefix: "commandcode"} }
+
+// createRuntimeDirectory writes the bridge and the shared memory into the private directory of an
+// agent, and returns the credential of the bridge.
+func createRuntimeDirectory(directory, memoryStartText string) (secret string, err error) {
 	var token [32]byte
 	if _, err = rand.Read(token[:]); err != nil {
-		return "", "", fmt.Errorf("create the Command Code bridge credential: %w", err)
+		return "", fmt.Errorf("create the Command Code bridge credential: %w", err)
 	}
 	secret = hex.EncodeToString(token[:])
 	if err = os.WriteFile(filepath.Join(directory, "bridge.mjs"), bridgeSource, 0o600); err != nil {
-		return "", "", fmt.Errorf("write the Command Code bridge: %w", err)
+		return "", fmt.Errorf("write the Command Code bridge: %w", err)
 	}
-	return directory, secret, nil
+	if err = os.WriteFile(filepath.Join(directory, memoryFileName), []byte(memoryStartText), 0o600); err != nil {
+		return "", fmt.Errorf("write the shared memory for Command Code: %w", err)
+	}
+	return secret, nil
 }
 
 func (a *Agent) receiveBridge(raw []byte) {
@@ -209,10 +213,6 @@ func (a *Agent) cleanupRuntime() {
 		if endpoint != nil {
 			endpoint.Close()
 		}
-		if a.runtimeDir != "" {
-			if err := os.RemoveAll(a.runtimeDir); err != nil {
-				slog.Warn("remove the Command Code runtime directory", "error", err)
-			}
-		}
+		providerkit.RemoveAgentDir("commandcode", a.AgentID(), a.directory)
 	})
 }

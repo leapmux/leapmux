@@ -21,20 +21,20 @@ type fakeListing struct {
 	tabs       []*leapmuxv1.WorkspaceTab
 	titles     map[string]string
 	workspaces []*leapmuxv1.Workspace
-	// workspaceTitles holds the opened titles. A workspace without an entry is locked.
-	workspaceTitles     map[string]string
-	tiles               map[string]string
-	workers             []*leapmuxv1.Worker
-	workerNames         map[string]string
-	located             *leapmuxv1.WorkspaceTab
-	env                 map[string]string
-	selfIdentity        func(context.Context) (resolve.SelfInfo, error)
-	listErr             error
-	calls               int
-	titleCalls          int
-	workspaceTitleCalls int
-	workspaceTitleErr   error
-	selfCalls           int
+	// workspaceTitles holds the known titles.
+	workspaceTitles         map[string]string
+	workspaceTitlesComplete bool
+	tiles                   map[string]string
+	workers                 []*leapmuxv1.Worker
+	workerNames             map[string]string
+	located                 *leapmuxv1.WorkspaceTab
+	env                     map[string]string
+	selfIdentity            func(context.Context) (resolve.SelfInfo, error)
+	listErr                 error
+	calls                   int
+	titleCalls              int
+	workspaceTitleCalls     int
+	selfCalls               int
 }
 
 func (f *fakeListing) listing() resolve.Listing {
@@ -55,9 +55,9 @@ func (f *fakeListing) listing() resolve.Listing {
 			f.calls++
 			return f.workspaces, f.listErr
 		},
-		WorkspaceTitles: func(context.Context, []*leapmuxv1.Workspace) (map[string]string, error) {
+		WorkspaceTitles: func(context.Context) resolve.WorkspaceTitles {
 			f.workspaceTitleCalls++
-			return f.workspaceTitles, f.workspaceTitleErr
+			return resolve.WorkspaceTitles{ByID: f.workspaceTitles, Complete: f.workspaceTitlesComplete}
 		},
 		Tiles: func(context.Context) (map[string]string, error) {
 			f.calls++
@@ -1419,12 +1419,11 @@ func TestCanonical_SshWorkerSelector(t *testing.T) {
 	})
 }
 
-// Nobody but a holder of the account key reads a workspace title, so a lookup asks for the
-// titles only when it needs them, and it says when a locked title could be the one meant.
-func TestCanonical_LockedWorkspaceTitles(t *testing.T) {
+// Only a machine of the user gives a workspace title. So a lookup asks for the titles only when it
+// needs them, and it says when a workspace without a known title could be the one meant.
+func TestCanonical_UnknownWorkspaceTitles(t *testing.T) {
 	t.Run("an id prefix with one match needs no title", func(t *testing.T) {
 		f := sampleListing()
-		f.workspaceTitleErr = errors.New("no key")
 		got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "id:1aszUb")
 		require.NoError(t, err)
 		assert.Equal(t, "1aszUbNsWorkspaceOne", got.ID)
@@ -1442,34 +1441,35 @@ func TestCanonical_LockedWorkspaceTitles(t *testing.T) {
 		}
 		assert.Equal(t, map[string]string{"1aszUbNsWorkspaceOne": "Release", "1aszZZZZWorkspaceTwo": ""}, titles)
 
-		f.workspaceTitleErr = errors.New("no key")
+		f.workspaceTitles = nil
 		_, err = resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "id:1asz")
 		assert.Equal(t, cli.CodeAmbiguousTarget, cli.FromError(err).Code, "the ids alone still help")
 	})
-	t.Run("a locked title does not hide another match", func(t *testing.T) {
+	t.Run("a machine with every title knows that a title does not exist", func(t *testing.T) {
+		f := sampleListing()
+		delete(f.workspaceTitles, "1aszZZZZWorkspaceTwo")
+		_, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "title:Nobody")
+		assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code, "one title is not known")
+		f.workspaceTitlesComplete = true
+		_, err = resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "title:Nobody")
+		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
+	})
+	t.Run("a workspace without a title does not hide another match", func(t *testing.T) {
 		f := sampleListing()
 		delete(f.workspaceTitles, "1aszZZZZWorkspaceTwo")
 		got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "title:Release")
 		require.NoError(t, err)
 		assert.Equal(t, "1aszUbNsWorkspaceOne", got.ID)
 	})
-	t.Run("a title without a match counts the locked ones", func(t *testing.T) {
+	t.Run("without a match, an unknown title is not a missing workspace", func(t *testing.T) {
 		f := sampleListing()
 		_, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "title:Gone")
-		e := cli.FromError(err)
-		require.Equal(t, cli.CodeNotFound, e.Code)
-		assert.NotContains(t, strings.Join(e.Hints, "\n"), "cannot open", "every title is open")
+		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code, "every title is known")
 
 		delete(f.workspaceTitles, "1aszZZZZWorkspaceTwo")
 		_, err = resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "title:Gone")
-		e = cli.FromError(err)
-		require.Equal(t, cli.CodeNotFound, e.Code)
-		assert.Contains(t, strings.Join(e.Hints, "\n"), "cannot open the title of 1 of your workspaces")
-	})
-	t.Run("a failure to read the titles is not a missing workspace", func(t *testing.T) {
-		f := sampleListing()
-		f.workspaceTitleErr = cli.Newf(cli.CodeUnavailable, "the Worker stops")
-		_, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "title:Release")
-		assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
+		e := cli.FromError(err)
+		assert.Equal(t, cli.CodeUnavailable, e.Code)
+		assert.Contains(t, e.Message, "metadata is unavailable for 1 of the listed objects")
 	})
 }

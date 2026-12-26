@@ -37,6 +37,11 @@
             "type": "object",
             "minProperties": 1
           },
+          "decisionSource": {
+            "description": "Who decided in place of a person, as the Worker records it in control_decision_source.",
+            "type": "string",
+            "enum": ["leapmux"]
+          },
           "permissionModeLabels": {
             "description": "The labels of the agent's permission modes that the browser holds, by mode value.",
             "type": "object",

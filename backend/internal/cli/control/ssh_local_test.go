@@ -128,7 +128,7 @@ func TestLocalSshManagerDistributedMode(t *testing.T) {
 	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, reused.GetStatus().GetState())
 
 	// Remove with deregisterWorker=true deregisters on Hub and deletes local entry.
-	_, err = mgr.Remove(context.Background(), reused, true, false)
+	err = mgr.Remove(context.Background(), reused, true, false, false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"wrk-online"}, workerMgmt.deregistered)
 	afterRemove, err := mgr.List(context.Background())
@@ -261,7 +261,7 @@ func TestLocalSshManager_RemoveDeregistersBeforeStopRemoteAndWaitFailsFast(t *te
 
 	// Even when stopRemoteWorker fails (missing ssh binary), DeregisterWorker
 	// MUST already have executed first so the Hub Worker is deregistered first.
-	_, err = mgr.Remove(t.Context(), host, true, true)
+	err = mgr.Remove(t.Context(), host, true, true, false)
 	require.Error(t, err)
 	assert.Equal(t, []string{"wrk-1"}, workerMgmt.deregistered)
 

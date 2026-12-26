@@ -111,6 +111,7 @@ holds the file as it was before the changes of the branch.`,
 			}),
 			cli.NewLeaf(cli.Leaf{
 				Use:              "create <name>",
+				Aliases:          []string{"new"},
 				Short:            "Create a branch and check it out",
 				Mutates:          true,
 				QuietUnsupported: true,

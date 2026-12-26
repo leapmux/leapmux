@@ -187,11 +187,9 @@ leapmux worker rename ssh:gpu-box "GPU Box"
 
 ### `leapmux worker deregister`
 
-Remove a Worker from your account. The removed Worker still knows the key of your workspace titles. So the command then creates a new key, and gives it to your other Workers. The removed Worker cannot read the titles that you write later.
+Remove a Worker from your account. The removed Worker gets no later change of the workspace titles and of the shared memory.
 
-Without another Worker, the present key stays in use until you add one.
-
-When this computer cannot get the present key, the Worker is removed nevertheless, and the command fails with the reason and the next step.
+The command refuses the only machine that holds the workspace titles and the shared memory. The database stays on the machine, so its copy counts again when you register it again.
 
 _Aliases: `rm` · Mutates state._
 
@@ -199,10 +197,17 @@ _Aliases: `rm` · Mutates state._
 leapmux worker deregister <worker> [flags]
 ```
 
+| Flag | Description |
+|---|---|
+| `--remove-only-copy` | remove the Worker although no other machine holds the workspace titles and the shared memory; both are then lost |
+
 _Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux worker deregister name:old-box
+
+# Remove the last machine, and lose the workspace titles and the shared memory.
+leapmux worker deregister name:old-box --remove-only-copy
 ```
 
 ### `leapmux worker email-instructions`
@@ -235,7 +240,7 @@ The Hub can ask you to prove your identity in a browser before it creates a key.
 
 A key is for a script. When a person registers the machine, run `leapmux daemon worker register` without a key, and approve its code in the app.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux worker key create [flags]
@@ -492,7 +497,7 @@ leapmux ssh update gpu-box --worker-binary ./leapmux-linux-amd64
 
 ### `leapmux ssh remove`
 
-Remove a saved SSH host, and deregister its Worker. The removed Worker still knows the key of your workspace titles, so the command then creates a new key when you have another Worker, as `leapmux worker deregister` does.
+Remove a saved SSH host, and deregister its Worker. As `leapmux worker deregister` does, the command refuses the only machine that holds the workspace titles and the shared memory.
 
 _Aliases: `rm` · Mutates state._
 
@@ -504,6 +509,7 @@ leapmux ssh remove <host> [flags]
 |---|---|
 | `--keep-worker` | keep the linked LeapMux Worker registration on the Hub |
 | `--stop-worker` | stop the remote Worker daemon before removing |
+| `--remove-only-copy` | remove the Worker although no other machine holds the workspace titles and the shared memory; both are then lost |
 
 _Common: `<host>` (see [common arguments and flags](#common-arguments-and-flags))._
 

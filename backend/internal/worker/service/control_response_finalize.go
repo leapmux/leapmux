@@ -53,6 +53,7 @@ func controlResponsePlanFromAnswer(registry *agent.Registry, answer db.ControlRe
 	plan.resolution.Content = answer.ResolvedContent
 	plan.resolution.FollowUp = agent.ControlFollowUp{Kind: answer.FollowUpKind, Text: answer.FollowUp}
 	plan.controlDecision = storedControlDecision(answer)
+	plan.byLeapMux = answer.ByLeapmux
 	return plan, nil
 }
 
@@ -104,7 +105,11 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 		if err != nil {
 			return err
 		}
-		content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
+		// The timeline of the chat shows the answers of the user, and it reads each one as an action of
+		// the user. An answer of LeapMux is neither.
+		if !answer.ByLeapmux {
+			content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
+		}
 		prepared := svc.Output.prepareMessageWithSpanLines(
 			agentID,
 			provider,
@@ -227,8 +232,13 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			}
 		}
 	}
-	// Every subscriber must retire the response, even if its provider request disappeared earlier.
-	publication.enqueueCancellation(svc.Output, agentID, answer.RequestID, answer.ClaimToken)
+	// Every subscriber must retire the response, even if its provider request disappeared earlier. No
+	// subscriber has a request that LeapMux answered before the user could see it.
+	if !answer.ByLeapmux || st.showsControl(answer.RequestID, answer.ClaimToken) {
+		publication.enqueueCancellation(svc.Output, agentID, answer.RequestID, answer.ClaimToken)
+	} else {
+		st.forgetHiddenControl(answer.RequestID, answer.ClaimToken)
+	}
 	if write != nil {
 		svc.Output.publishMessageWrite(*write, seq)
 	}

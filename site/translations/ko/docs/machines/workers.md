@@ -3,7 +3,7 @@ title: "내 컴퓨터(Worker) 관리하기"
 description: "Workers 목록에서 어떤 컴퓨터가 온라인인지 보고, 다시 연결하고, 중지하고, 다시 시작하고, 업데이트하고, 키가 바뀐 컴퓨터를 확인하는 방법을 설명합니다."
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 465edac8dee18279b60c8c3cad197b78d3deb8e4
 ---
 
 이 페이지에서는 왼쪽 사이드바의 **Workers** 섹션을 설명합니다. 이 섹션에는 에이전트를 실행하는 컴퓨터가 표시되며, 여기에서 각 컴퓨터를 제어합니다.
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 실패한 명령에 `--hub`를 썼다면 여기에도 같은 `--hub`를 지정하세요. 다음에 연결할 때 새 키가 저장됩니다.
 
-Worker도 다른 Worker의 키를 기억합니다. 예를 들어 탭에서 시작하는 터널에 이 키를 씁니다. 이런 키는 연결을 시작한 컴퓨터에서 제거하세요.
+Worker도 사용자의 다른 Worker의 키를 기억합니다. 이 키는 워크스페이스 제목과 공유 메모리의 변경 사항을 보낼 때, 그리고 탭에서 시작하는 터널에 필요합니다. 어떤 컴퓨터의 키가 저장된 키와 다르면 그동안 그 컴퓨터는 변경 사항을 받지 못하며, **Preferences → Memory**에 이 사실이 표시됩니다. 새 키를 확인했으면, 키를 거부하는 컴퓨터에서 저장된 키를 제거하세요.
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -144,7 +144,9 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 ## 컴퓨터 제거하기 {#remove-a-machine}
 
-메뉴의 **Deregister…**\ 는 그 컴퓨터에서 실행되는 모든 것을 종료하고 LeapMux에서 컴퓨터를 제거합니다. SSH 컴퓨터의 메뉴에는 대신 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)가 있습니다. 컴퓨터를 다시 사용하려면 다시 추가하세요. 그 컴퓨터의 디스크에 무엇이 남는지는 [Worker 관리하기](/docs/self-hosting/managing-workers/)에서 설명합니다.
+메뉴의 **Deregister…**\ 는 그 컴퓨터에서 실행되는 모든 것을 종료하고 LeapMux에서 컴퓨터를 제거합니다. SSH 컴퓨터의 메뉴에는 대신 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)가 있습니다. 컴퓨터를 다시 사용하려면 다시 추가하세요. 그 컴퓨터의 디스크에 무엇이 남는지는 [Worker 관리하기](/docs/self-hosting/managing-workers/#remove-a-worker)에서 설명합니다.
+
+이 컴퓨터가 사용자의 유일한 컴퓨터라면 [워크스페이스 제목과 공유 메모리](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)도 잃게 됩니다. 이때는 대화 상자에서 이에 동의해야 합니다.
 
 ## 관련 문서 {#related}
 

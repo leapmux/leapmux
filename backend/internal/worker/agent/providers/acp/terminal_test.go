@@ -1111,7 +1111,7 @@ func TestACPTerminal_ReleaseSessionOnClearContext(t *testing.T) {
 	resps := rec.wait(t, 1)
 	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	_, clearErr := b.ClearContext()
+	_, clearErr := b.ClearContext("")
 	assert.Error(t, clearErr, "session/new must fail without a live agent")
 
 	b.terminalsMu.Lock()

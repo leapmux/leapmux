@@ -3,7 +3,7 @@ title: "您的机器（Worker）"
 description: "读懂 Workers 列表：查看哪些机器在线，重新连接、停止、重启或更新机器，以及检查密钥已更改的机器。"
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 465edac8dee18279b60c8c3cad197b78d3deb8e4
 ---
 
 本页介绍左侧边栏的 **Workers** 分区。该分区显示运行智能体的机器，您也可以在其中控制每台机器。
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 如果该命令使用了 `--hub`，请在此处传入相同的 `--hub`。下次连接时会保存新密钥。
 
-Worker 也会记住其他 Worker 的密钥，例如用于从标签页中启动的隧道。请在发起连接的机器上移除这样的密钥：
+Worker 也会记住您的其他 Worker 的密钥。发送工作空间标题和共享记忆的更改时，以及从标签页中启动隧道时，它都需要这些密钥。如果某台机器的密钥与已保存的密钥不一致，该机器就不会收到任何更改，**Preferences → Memory** 会显示这一情况。检查新密钥之后，请在拒绝该密钥的机器上移除已保存的密钥：
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -144,7 +144,9 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 ## 移除机器 {#remove-a-machine}
 
-菜单中的 **Deregister…** 会终止该机器上正在运行的一切，并将该机器从 LeapMux 中移除。对于 SSH 机器，菜单中对应的是 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)。如需再次使用该机器，请重新添加。[管理 Worker](/docs/self-hosting/managing-workers/) 说明了哪些内容会保留在其磁盘上。
+菜单中的 **Deregister…** 会终止该机器上正在运行的一切，并将该机器从 LeapMux 中移除。对于 SSH 机器，菜单中对应的是 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)。如需再次使用该机器，请重新添加。[管理 Worker](/docs/self-hosting/managing-workers/#remove-a-worker) 说明了哪些内容会保留在其磁盘上。
+
+如果这是您唯一的机器，您还会失去[工作空间标题和共享记忆](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。此时，对话框会要求您接受这一后果。
 
 ## 相关页面 {#related}
 

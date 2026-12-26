@@ -1,6 +1,6 @@
 import type { Accessor } from 'solid-js'
 import type { FileAttachment } from './attachments'
-import type { ControlAnswer, ControlAnswerGroupEntry, ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerSeed, ControlAnswerState, ControlDecisionSender, EditorContentRef } from './controls/types'
+import type { ControlAnswer, ControlAnswerGroupEntry, ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerResult, ControlAnswerSeed, ControlAnswerState, ControlDecisionSender, EditorContentRef } from './controls/types'
 import type { ControlPrompt } from './model/controlPrompt'
 import type { ControlQuestion } from './model/question'
 import type { ProviderSettingChangeHandler } from './providerSettings'
@@ -722,14 +722,15 @@ export function useControlResponseHandling(
     return activeQuestionGroup().some(item => item.agentId === request.agentId && requestInstanceId(item) === requestInstanceId(request))
   }
   /**
-   * Delivers ONE answer and reports whether the worker COMPLETED it.
+   * Delivers ONE answer and reports how that ended.
    *
-   * `false` means the worker took the bytes but left the request open -- it
+   * `failed` means the worker took the bytes but left the request open -- it
    * recorded the response, or it could not confirm delivery. Nothing is cleaned
    * up then: the drafts, the saved answers and the editor text all stay, so the
-   * user can send again. A caller that clears the composer must read this.
+   * user can send again. A caller that clears the composer must read this. An
+   * answer that came too late has no request any more, so its draft goes also.
    */
-  const submitResponse = async (request: ControlRequest, answer: ControlAnswer): Promise<boolean> => {
+  const submitResponse = async (request: ControlRequest, answer: ControlAnswer): Promise<ControlAnswerResult> => {
     const key = JSON.stringify([request.agentId, request.requestId, request.claimToken ?? ''])
     if (pendingResponses.has(key))
       throw new ReportedControlResponseError(new Error('LeapMux sends an answer to this request already.'))
@@ -744,14 +745,14 @@ export function useControlResponseHandling(
         throw new Error('The response handler is unavailable.')
       if (answer.kind === 'decision' && !canSendControlResponse(request))
         throw new Error('Check the status before you send an answer.')
-      const completed = await props.onControlAnswer(request, answer)
-      if (completed === false)
-        return false
+      const result = await props.onControlAnswer(request, answer)
+      if (result === 'failed')
+        return result
       cleanupControlRequestDrafts(request)
       const active = activeControlRequest()
       if (props.agentId === request.agentId && (!active || requestInstanceId(active) === requestInstanceId(request)))
         resetEditorHeightFn()
-      return true
+      return result
     }
     catch (cause) {
       const error = new ReportedControlResponseError(cause)
@@ -768,9 +769,9 @@ export function useControlResponseHandling(
     }
   }
 
-  const submitGroupResponse = async (entries: readonly ControlAnswerGroupEntry[]): Promise<boolean> => {
+  const submitGroupResponse = async (entries: readonly ControlAnswerGroupEntry[]): Promise<ControlAnswerResult> => {
     if (entries.length === 0)
-      return false
+      return 'failed'
     if (entries.length === 1) {
       const only = entries[0]!
       return submitResponse(only.request, { kind: 'decision', decision: only.decision })
@@ -791,14 +792,14 @@ export function useControlResponseHandling(
         throw new Error('The grouped response handler is unavailable.')
       if (entries.some(entry => !canSendControlResponse(entry.request)))
         throw new Error('Check the status before you send an answer.')
-      const completed = await props.onControlAnswerGroup(entries)
-      if (completed === false)
-        return false
+      const result = await props.onControlAnswerGroup(entries)
+      if (result === 'failed')
+        return result
       for (const entry of entries)
         cleanupControlRequestDrafts(entry.request)
       if (props.agentId === firstRequest.agentId)
         resetEditorHeightFn()
-      return true
+      return result
     }
     catch (cause) {
       const error = new ReportedControlResponseError(cause)
@@ -861,19 +862,15 @@ export function useControlResponseHandling(
     })
   }
 
-  /**
-   * The sender of decisions for ONE request instance.
-   *
-   * It DISCARDS the completion flag, because the banner's actions take a
-   * `ControlDecisionSender` and none of them acts on the flag. `handleControlSend`
-   * is the one caller that must act on it, and it calls `submitResponse` itself.
-   */
-  const decideFor = (request: ControlRequest): ControlDecisionSender => async (decision) => {
-    await submitResponse(request, { kind: 'decision', decision })
-  }
+  /** The sender of decisions for ONE request instance. */
+  const decideFor = (request: ControlRequest): ControlDecisionSender =>
+    decision => submitResponse(request, { kind: 'decision', decision })
   const recordResponse = async (request: ControlRequest): Promise<void> => {
     await submitResponse(request, { kind: 'record' })
   }
+
+  /** Whether the editor can drop its text. Only a request that stays open needs it again. */
+  const clearsComposer = async (response: Promise<ControlAnswerResult>): Promise<boolean> => await response !== 'failed'
 
   const handleControlSend = (content: string): boolean | void | Promise<boolean | void> => {
     if (editorPurpose() === 'none' || answerState.responsePending() || !canSendControlResponse(activeControlRequest()))
@@ -892,7 +889,7 @@ export function useControlResponseHandling(
         questions,
         content,
         () => {
-          sending = submitGroupResponse(buildQuestionGroupEntries(group))
+          sending = clearsComposer(submitGroupResponse(buildQuestionGroupEntries(group)))
         },
         editorContentRefAccessor(),
       )
@@ -913,10 +910,10 @@ export function useControlResponseHandling(
         question.questions,
         content,
         () => {
-          sending = submitResponse(req, {
+          sending = clearsComposer(submitResponse(req, {
             kind: 'decision',
             decision: questionDecision(answerState, question),
-          })
+          }))
         },
         editorContentRefAccessor(),
       )
@@ -930,7 +927,7 @@ export function useControlResponseHandling(
     const decision = composerDecision(req.prompt, content)
     if (!decision)
       return false
-    return submitResponse(req, { kind: 'decision', decision })
+    return clearsComposer(submitResponse(req, { kind: 'decision', decision }))
   }
 
   const handleSend = (content: string, chord: SendChord = 'primary'): boolean | void | Promise<boolean | void> => {

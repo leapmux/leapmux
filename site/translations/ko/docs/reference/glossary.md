@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 34b96e9182010e779b7601f29bc97fa85155fef4
+source_blob: b863e99ded306865ab8c3d66256953101e375397
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -126,7 +126,7 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 ### Hub {#hub}
 
-브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관합니다. 채팅, 파일, 워크스페이스의 제목은 Hub에 암호화된 형태로만 보입니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
+브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관합니다. 채팅, 파일, 워크스페이스의 제목, 공유 메모리는 Hub에 암호화된 형태로만 보입니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
 
 ## I {#i}
 
@@ -200,13 +200,13 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ## R {#r}
 
-### Recovery Key(복구 키) {#recovery-key}
-
-워크스페이스의 제목을 읽는 데 필요한 키의 사본입니다. 사용할 수 있는 Worker가 하나도 없을 때, 새 기기에 이 사본이 필요합니다. 계정을 복구하는 데는 쓸 수 없습니다. [계정과 연결된 앱](/docs/preferences/account/#save-your-recovery-key)을 참고하세요.
-
 ### Registration key(등록 키) {#registration-key}
 
 브라우저에서 승인하지 않고도 컴퓨터 한 대를 Hub에 등록할 수 있게 하는 키입니다. 스크립트에서 사용합니다. 한 번만 쓸 수 있으며, {{< duration registration-key-ttl >}} 동안 유효합니다. [스크립트로 등록하기](/docs/self-hosting/managing-workers/#register-from-a-script)를 참고하세요.
+
+### Role(역할) {#role}
+
+"Reviewer"처럼 사용자가 에이전트를 위해 정의하는 업무입니다. 역할마다 자체 지침과 항목이 있으며, 새 에이전트의 프로그램, 모델, 추론 강도, 권한을 지정할 수 있습니다. [에이전트에 역할 맡기기](/docs/workspace/shared-memory/#give-an-agent-a-role)를 참고하세요.
 
 ## S {#s}
 
@@ -227,6 +227,10 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 에이전트와 나눈 대화를 저장한 것입니다. 에이전트가 있는 컴퓨터에 남아 있으며, 다시 시작한 뒤에도 이어 갈 수 있습니다. [다시 시작, 재개, 분기](/docs/agents/restart-and-fork/)를 참고하세요.
 
 계정에서 세션은 브라우저 하나의 로그인, 또는 컴퓨터 한 대에 있는 LeapMux Desktop의 로그인을 뜻합니다. [다른 기기 로그아웃하기](/docs/preferences/account/#sign-out-another-device)를 참고하세요.
+
+### Shared memory(공유 메모리) {#shared-memory}
+
+개발사에 관계없이 사용자의 모든 에이전트가 읽는 정보와 지침입니다. 정보 하나를 항목이라고 합니다. 메모리 전체가 사용자의 컴퓨터마다 저장됩니다. [공유 메모리와 역할](/docs/workspace/shared-memory/)을 참고하세요.
 
 ### Snapshot(스냅샷) {#snapshot}
 
@@ -290,7 +294,7 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 ### Workspace(워크스페이스) {#workspace}
 
-한 가지 작업에 쓰는 탭의 모음으로, 자체 제목과 레이아웃이 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 제목 암호화 키는 사용자의 기기와 Worker에만 있습니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
+한 가지 작업에 쓰는 탭의 모음으로, 자체 제목과 레이아웃이 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 제목은 사용자의 Worker에 저장되며, Hub는 제목을 읽을 수 없습니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
 
 ### Worktree(워크트리) {#worktree}
 

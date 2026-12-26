@@ -19,8 +19,9 @@ type cmdOutcome struct {
 	rejectedMessage          string
 	closedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 	facts                    []*leapmuxv1.LayoutEventFact
-	// closedTabs holds every tab that the command closed. Its Workers get a nudge.
-	closedTabs           []store.LayoutTab
+	// nudgedTabs holds every tab that the command closed, or moved to another workspace. Its
+	// Workers get a nudge.
+	nudgedTabs           []store.LayoutTab
 	lostWorkerClosedTabs []store.LayoutTab
 }
 
@@ -1075,6 +1076,7 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		after.TileID = targetTileID
 		after.Position = pos
 		outcome.facts = []*leapmuxv1.LayoutEventFact{TabMovedFact(*tabRow, after)}
+		outcome.nudgedTabs = []store.LayoutTab{after}
 	}
 	return outcome, nil
 }
@@ -1813,7 +1815,7 @@ func (c *batchExecContext) applyValidatedTabCloseOutcome(ctx context.Context, v 
 	return cmdOutcome{
 		closedArtifactPlacements: closedArtifacts,
 		facts:                    facts,
-		closedTabs:               v.closedTabs,
+		nudgedTabs:               v.closedTabs,
 		lostWorkerClosedTabs:     v.lostWorkerClosedTabs,
 	}, nil
 }

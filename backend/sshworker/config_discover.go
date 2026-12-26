@@ -16,6 +16,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/util/sshbinary"
 )
 
 const (
@@ -50,7 +51,7 @@ var (
 // DetectSSH locates the local OpenSSH client binary and returns its path,
 // first-line version banner, and availability.
 func DetectSSH(ctx context.Context) (sshBin, sshVersion string, available bool) {
-	bin := ResolveSSHBinary()
+	bin := sshbinary.Resolve()
 	if bin == "" {
 		return "", "", false
 	}

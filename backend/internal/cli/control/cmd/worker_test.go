@@ -25,12 +25,10 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
-	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -581,7 +579,6 @@ func TestRunWorkerDirectCommands_LocalIPCHubWorksWithoutStoredCredentials(t *tes
 	hub := &localSoloWorkerHub{}
 	connectServer := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, hub)
-	leapmuxv1connect.RegisterAccountKeyServiceHandler(connectServer, &accountKeyHead{})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	sockURL := hubtransporttest.NewSocketServer(t, "solo-worker", mux)
@@ -650,7 +647,6 @@ func TestRunWorkerDeregister_ResolvesAndDeregistersAgainstSameHub(t *testing.T) 
 	}
 	cs := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, directHub)
-	leapmuxv1connect.RegisterAccountKeyServiceHandler(cs, &accountKeyHead{})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
 	srv := hubtransporttest.NewServer(t, mux)
@@ -668,50 +664,6 @@ func TestRunWorkerDeregister_ResolvesAndDeregistersAgainstSameHub(t *testing.T) 
 	assert.Equal(t, "worker-shared-direct", directHub.deregisteredID)
 	assert.Equal(t, 1, directHub.listCalls)
 	assert.Empty(t, ipcHub.called(), "worker deregister must not resolve through the tab's local IPC socket")
-}
-
-// The removed Worker still knows the title key, so the command replaces it.
-func TestRunWorkerDeregister_ReplacesTheTitleKey(t *testing.T) {
-	hub, userID := signInToAccountHub(t)
-	addWorker := func() string {
-		pair, err := noise.GenerateCompositeKeypair()
-		require.NoError(t, err)
-		public, err := workerkeys.Of(pair)
-		require.NoError(t, err)
-		return hub.AddWorker(t, userID, public, false)
-	}
-	gone, last := addWorker(), addWorker()
-	workspace := runControl(t, "workspace", "create", "Alpha").Data(t)["id"].(string)
-	epoch := func() uint32 {
-		client, err := control.NewClientOrAnonymous(hub.URL)
-		require.NoError(t, err)
-		resp, err := client.AccountKeyService().GetAccountKeyHead(t.Context(), &leapmuxv1.GetAccountKeyHeadRequest{})
-		require.NoError(t, err)
-		return resp.GetHead().GetCurrentEpoch()
-	}
-	require.EqualValues(t, 1, epoch())
-
-	assert.Equal(t, map[string]any{"id": gone, "deregistered": true}, runControl(t, "worker", "deregister", gone).Data(t))
-	assert.EqualValues(t, 2, epoch())
-	assert.Equal(t, "Alpha", runControl(t, "workspace", "get", "id:"+workspace).Data(t)["title"], "the old key still opens the old titles")
-
-	// Without another Worker, no device could get a new key.
-	out := runControl(t, "worker", "deregister", last)
-	assert.Equal(t, map[string]any{"id": last, "deregistered": true}, out.Data(t))
-	assert.Contains(t, out.Stderr, "No other Worker can receive a new title key")
-	assert.EqualValues(t, 2, epoch())
-}
-
-func TestRunWorkerDeregister_SaysWhenTheTitleKeyStays(t *testing.T) {
-	hub, userID := signInToAccountHub(t)
-	runControl(t, "workspace", "create", "Alpha").ok(t)
-	require.NoError(t, control.DeleteAccountKeys(hub.URL))
-	gone := hub.AddWorker(t, userID, workerkeystest.Keys(workerkeystest.SeededWorkerFill), false)
-
-	f := runControl(t, "worker", "deregister", gone).requireFailure(t, cli.CodeInternal)
-	assert.Equal(t, "The Worker was removed, but the title key did not change, because this computer does not have it.", f.Message)
-	assert.Equal(t, []string{"leapmux workspace recovery-key import <file>"}, f.Hints)
-	assert.Empty(t, runControl(t, "worker", "list").Data(t)["workers"])
 }
 
 // worker get reuses the Hub worker row and Worker display name fetched during

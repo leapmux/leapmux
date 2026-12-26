@@ -2,8 +2,10 @@ package opencode
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -24,7 +26,7 @@ import (
 //     (openCodeQuestionPrompt).
 //   - Any other `form.created` event is a form (openCodeElicitationPrompt).
 //   - A `permission.asked` event is a permission
-//     (readOpenCodePermissionPrompt).
+//     (readOpenCodePermissionPromptFrom).
 //   - Any other request reads as unrecognized. The registry publishes no
 //     other request, and the resolver refuses an answer to one.
 func (opencodeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv1.ControlPrompt {
@@ -44,11 +46,48 @@ func (opencodeProvider) ReadControlRequest(input agent.ControlRequestInput) *lea
 			return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: openCodeElicitationPrompt(form)}}
 		}
 	case contracts.OpenCodeNativeEventPermissionAsked:
-		if permission, ok := readOpenCodePermissionPromptFrom(event.Data); ok {
+		if permission, ok := readOpenCodePermissionPromptFrom(event.Data, openCodeShellArguments(input, event)); ok {
 			return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 		}
 	}
 	return agent.UnrecognizedControlPrompt()
+}
+
+// ShellCommandOf returns the command of a permission of the shell tool, from the row of its call. The
+// resources of the permission do not count: OpenCode states there only the commands that it finds in
+// the command, without the text around them.
+func (opencodeProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	event, err := decodeOpenCodeControlEnvelope(input.Payload)
+	if err != nil || event.Type != contracts.OpenCodeNativeEventPermissionAsked {
+		return "", false
+	}
+	permission, err := readOpenCodePermission(event.Data)
+	if err != nil || permission.requiresPerson() {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(openCodeShellArguments(input, event))
+}
+
+// openCodeShellArguments returns the arguments of the shell call that a permission asks about, from
+// the row of that call. It returns nil for another permission, and while the call has no row.
+func openCodeShellArguments(input agent.ControlRequestInput, event openCodeControlEnvelope) json.RawMessage {
+	if providerkit.StringField(event.Data, "action") != contracts.OpenCodeNativeToolShell {
+		return nil
+	}
+	row, found := input.SpanRequest(providerkit.StringField(event.Request, "tool_use_id"))
+	if !found || providerkit.StringField(row.Original, "type") != contracts.OpenCodeNativeEventToolCalled {
+		return nil
+	}
+	// The call event states no tool. The start event, in the supplement, does.
+	events, _ := providerkit.RawArray(row.Supplemental)
+	isShell := slices.ContainsFunc(events, func(started json.RawMessage) bool {
+		return providerkit.StringField(started, "type") == contracts.OpenCodeNativeEventToolInputStarted &&
+			providerkit.StringField(providerkit.RawFields(started)["data"], "name") == contracts.OpenCodeNativeToolShell
+	})
+	if !isShell {
+		return nil
+	}
+	return providerkit.RawFields(providerkit.RawFields(row.Original)["data"])["input"]
 }
 
 // AnswerControlRequest answers the control requests of the native protocol
@@ -146,11 +185,12 @@ func answerOpenCodeQuestions(input agent.ControlAnswerInput) (agent.ControlAnswe
 	})}, nil
 }
 
-// readOpenCodePermissionPrompt reads a stored `permission.asked` event into a
+// readOpenCodePermissionPromptFrom reads a stored `permission.asked` event into a
 // permission prompt, and reports false for any other payload:
 //
 //   - The title is the event's action: the permission that the call needs.
-//   - A shell permission states its resources as the command, one on each
+//   - A shell permission states the whole command, from the arguments of its
+//     call. While the call has no row, it states its resources, one on each
 //     line.
 //   - The arguments are the event's metadata. A permission with no command
 //     also states its resources there. They replace a metadata member of the
@@ -161,7 +201,7 @@ func answerOpenCodeQuestions(input agent.ControlAnswerInput) (agent.ControlAnswe
 //
 // A member of the wrong type reads as absent, and the reader drops a
 // resource that is no string.
-func readOpenCodePermissionPromptFrom(rawData json.RawMessage) (*leapmuxv1.PermissionPrompt, bool) {
+func readOpenCodePermissionPromptFrom(rawData, shellArguments json.RawMessage) (*leapmuxv1.PermissionPrompt, bool) {
 	data, ok := providerkit.RawObject(rawData)
 	if !ok {
 		return nil, false
@@ -170,7 +210,7 @@ func readOpenCodePermissionPromptFrom(rawData json.RawMessage) (*leapmuxv1.Permi
 	resources := providerkit.RawStrings(data["resources"])
 	command := ""
 	if action == contracts.OpenCodeNativeToolShell {
-		command = strings.Join(resources, "\n")
+		command = cmp.Or(providerkit.StringField(shellArguments, "command"), strings.Join(resources, "\n"))
 	}
 	arguments := providerkit.ReadOrderedObject(data["metadata"])
 	if command == "" {

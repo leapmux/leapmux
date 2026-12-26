@@ -201,6 +201,8 @@ export function protoToAgentTabFields(
     supportsFork: agent.supportsFork,
     supportsStoredSecrets: agent.supportsStoredSecrets,
     supportsAgentRestart: agent.supportsAgentRestart,
+    roleId: agent.roleId,
+    withoutWorkspaceMemory: agent.withoutWorkspaceMemory,
     queuedInputDispatch: agent.queuedInputDispatch,
     permissionPresets: agent.permissionPresets,
     ...deriveOptionGroupTabFields(agent.optionGroups),
@@ -554,6 +556,8 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     rootAgentId: tab.rootAgentId ?? '',
     supportsStoredSecrets: tab.supportsStoredSecrets ?? false,
     supportsAgentRestart: tab.supportsAgentRestart ?? false,
+    roleId: tab.roleId ?? '',
+    withoutWorkspaceMemory: tab.withoutWorkspaceMemory ?? false,
   } as AgentInfo
 }
 
@@ -678,6 +682,7 @@ export function planOptimisticRepoGit(
         toplevel,
         branch: from.branch,
         originUrl: from.originUrl,
+        repositoryKey: from.repositoryKey,
         isWorktree: from.isWorktree,
         ...(from.gitStatusSeen !== undefined
           ? { gitStatusSeen: from.gitStatusSeen }

@@ -14,7 +14,6 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -183,7 +182,6 @@ func seedPrefixedWorkspace(t *testing.T, st store.Store, wsID, ownerID, title st
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
-		SealedMeta:  sealtest.WorkspaceMeta(t, ownerID, wsID, title),
 		RootNodeID:  id.Generate(),
 	}))
 }
@@ -1146,10 +1144,10 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		aliceUID := userid.MustNew(alice.ID)
 		bobUID := userid.MustNew(bob.ID)
 
-		wsA1 := SeedWorkspace(t, st, alice.ID, "Alice WS 1")
-		wsA2 := SeedWorkspace(t, st, alice.ID, "Alice WS 2")
-		wsADel := SeedWorkspace(t, st, alice.ID, "Alice WS Deleted")
-		wsB1 := SeedWorkspace(t, st, bob.ID, "Bob WS 1")
+		wsA1 := SeedWorkspace(t, st, alice.ID)
+		wsA2 := SeedWorkspace(t, st, alice.ID)
+		wsADel := SeedWorkspace(t, st, alice.ID)
+		wsB1 := SeedWorkspace(t, st, bob.ID)
 		wAlice := SeedWorker(t, st, alice.ID)
 		wBob := SeedWorker(t, st, bob.ID)
 

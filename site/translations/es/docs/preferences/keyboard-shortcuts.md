@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
+source_blob: 2c2c4a5157fe46aa2e854cf8e9bd6b5048083947
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -53,6 +53,7 @@ Escriba unas letras, seleccione una entrada con `↑` y `↓`, y presione `Enter
 - Las solicitudes de aprobación y las preguntas que esperan su respuesta, en todos los espacios de trabajo. Una entrada abre la pestaña y muestra la solicitud. Nunca responde a la solicitud.
 - Sus espacios de trabajo y sus pestañas abiertas, incluidas las pestañas posteriores a la novena.
 - Los archivos modificados en la rama activa.
+- Las entradas de la [memoria compartida](/docs/workspace/shared-memory/), después de escribir al menos una palabra.
 - Los comandos de LeapMux. Una entrada también muestra el atajo de su comando.
 
 Si presionar `Shift` dos veces ya tiene una función en otra herramienta, abra **Preferences → Keyboard Shortcuts** y desactive **Open the command palette with Shift Shift**. Este cambio se aplica solo al dispositivo que usa ahora.
@@ -102,6 +103,7 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Abre el lanzador. La primera pestaña crea el espacio de trabajo. |
 | New Scratch Agent | Unbound | Unbound | Abre el lanzador con una [carpeta Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Hace lo mismo para una terminal. |
+| Open Memory | Unbound | Unbound | Abre la [memoria compartida](/docs/workspace/shared-memory/). |
 | Cerrar un menú, una búsqueda o un cuadro de diálogo | `Esc` | `Esc` | Cierra uno de ellos cada vez. No puede cambiar esta tecla. |
 
 ### Pestañas {#tabs}

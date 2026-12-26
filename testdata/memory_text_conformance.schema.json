@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "memory_text_conformance.schema.json",
+  "title": "Texts of the shared memory for an agent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_readme",
+    "start",
+    "block"
+  ],
+  "properties": {
+    "_readme": {
+      "type": "string"
+    },
+    "start": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "view",
+          "text"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "$ref": "#/$defs/view"
+          },
+          "text": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "block": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "general",
+          "known",
+          "view",
+          "text"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "general": {
+            "enum": [
+              "unknown",
+              "on",
+              "off"
+            ]
+          },
+          "known": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The version that the session read, and what it was: an entry or a role.",
+              "minProperties": 2,
+              "maxProperties": 2,
+              "required": [
+                "changeId"
+              ],
+              "properties": {
+                "changeId": {
+                  "type": "string"
+                },
+                "entry": {
+                  "description": "The title of the entry.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "role": {
+                  "description": "The title of the role.",
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "view": {
+            "$ref": "#/$defs/view"
+          },
+          "decided": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "allowed": {
+                  "type": "boolean"
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "text": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "level": {
+      "enum": [
+        "user",
+        "repository",
+        "role",
+        "workspace"
+      ]
+    },
+    "view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "instructions",
+        "entries"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "instructions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "level",
+              "text",
+              "parts"
+            ],
+            "properties": {
+              "level": {
+                "$ref": "#/$defs/level"
+              },
+              "levelId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "roleName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "changeId"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "changeId",
+              "shortId",
+              "level",
+              "title",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "changeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "shortId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "level": {
+                "$ref": "#/$defs/level"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirmed": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -34,7 +34,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 
 該設定隨即會顯示 **Overridden on this device**。若要再次使用帳號的值，請按一下設定下方的 **Reset**。
 
-**Account**、**Apps** 與 **Keyboard Shortcuts** 類別一律適用於整個帳號。您無法在單一裝置上覆寫這些類別。
+**Account**、**Apps**、**Memory** 與 **Keyboard Shortcuts** 類別一律適用於整個帳號。您無法在單一裝置上覆寫這些類別。
 
 刪除瀏覽器的網站資料時，也會刪除該裝置的值。帳號的值則會保留。
 
@@ -50,6 +50,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 | **Terminal theme** | 帳號 | **Default (Dimidium)**、**Dark** | 設定終端機的色彩。**Match UI** 會跟隨應用程式的佈景主題。 |
 | **Syntax theme** | 帳號 | **Match UI** | 設定聊天、差異與檔案中程式碼的色彩。 |
 | **Diff view** | 帳號 | **Unified** | 在聊天與您開啟的檔案分頁中，以單欄（**Unified**）或兩欄（**Side by side**）顯示差異。已開啟的檔案分頁會保留其版面配置。 |
+| **Compact indentation** | 帳號 | 關閉 | 將側邊欄樹狀清單每一層的縮排從 16 像素減為 8 像素，讓較長的標題有更多顯示空間。 |
 | **Custom UI fonts** | 帳號 | 關閉 | 在應用程式中使用您自己的字型。 |
 | **UI font stack** | 帳號 | 空白 | 列出這些字型。**Custom UI fonts** 啟用時才會顯示。 |
 | **Custom monospace fonts** | 帳號 | 關閉 | 在終端機與程式碼中使用您自己的字型。 |
@@ -98,6 +99,18 @@ composer 是聊天下方的訊息輸入框。
 
 - **Expand Agent Thoughts** 與 **Show Hidden Messages** 位於分頁列中。按一下新增分頁按鈕旁的箭頭（**More Options**），然後在 **Advanced** 下方尋找。
 - 其他 3 項位於 composer 的 **+** 選單中。在該處，**Enter key behavior** 在 macOS 上顯示為 **Send with ⌘⏎**，在 Windows 與 Linux 上顯示為 **Send with Ctrl+⏎**，而 **Composer status bar** 則顯示為 **Show Status Bar**。
+
+## 共享記憶（Memory） {#memory}
+
+這些設定控制代理程式的[共享記憶](/docs/workspace/shared-memory/)。設定保存在您的機器上，因此必須有一台機器在線上，您才能變更設定。這些設定適用於整個帳號。
+
+| 設定 | 預設值 | 作用 |
+| --- | --- | --- |
+| **Shared memory** | 關閉 | 讓 LeapMux 中的代理程式使用同一份記憶。啟用後，在 LeapMux 中啟動的 Claude Code、Codex、GitHub Copilot 與 Muse Code 不會使用自身的記憶功能。 |
+| **When an agent changes the memory** | **Smart** | 使用 **Smart** 時，如果變更需要由人決定，代理程式會詢問您。使用 **Bypass** 時，代理程式絕不會詢問。 |
+| **Their own memories** | | 匯入代理程式在您的機器上保存的筆記，或匯入先前匯出的檔案。 |
+| **Where LeapMux keeps it** | | 顯示每台機器，以及其副本是否為最新狀態。 |
+| **Entries** | | 開啟共享記憶。 |
 
 ## 開發者工具（Developer Tools） {#developer-tools}
 

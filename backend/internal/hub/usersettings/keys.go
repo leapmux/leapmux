@@ -578,6 +578,15 @@ var (
 			}},
 		})
 
+	KeyCompactIndentation = settings.NewKey[bool](contracts.SettingKeyCompactIndentation).
+				WithDefault(contracts.SettingCompactIndentationDefault).
+				WithUI(settings.UIMeta{
+			Category: "appearance",
+			Title:    "Compact indentation",
+			Summary:  "less space at the left of each level of the workspaces and the files",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
 	KeyTurnEndSound = settings.NewKey[string](contracts.SettingKeyTurnEndSound).
 			WithDefault(contracts.SettingTurnEndSoundDefault).
 			WithValidate(validateEnum(turnEndSoundEnumValues)).
@@ -874,6 +883,7 @@ func descriptors() []settings.Descriptor {
 		KeyUIFonts,
 		KeyMonoFonts,
 		KeyDiffView,
+		KeyCompactIndentation,
 		KeyTurnEndSound,
 		KeyTurnEndSoundVolume,
 		KeyTerminalFontSize,

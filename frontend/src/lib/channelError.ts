@@ -1,3 +1,4 @@
+import type { Code } from '@connectrpc/connect'
 import type { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 /**
  * Structured error for encrypted-channel operations.
@@ -104,4 +105,11 @@ export function abortError(signal: AbortSignal, method: string): Error {
   return signal.reason instanceof Error
     ? signal.reason
     : new ChannelError('client', `RPC call '${method}' aborted`)
+}
+
+/** What a Worker says about a refused call, or undefined when the call did not reach it. */
+export function refusalCode(err: unknown): Code | undefined {
+  return err instanceof ChannelError && err.source === 'rpc'
+    ? err.code
+    : undefined
 }

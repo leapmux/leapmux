@@ -1,7 +1,7 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
-import type { ControlAnswerGroupHandler, ControlAnswerHandler } from '~/components/chat/controls/types'
+import type { ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerResult } from '~/components/chat/controls/types'
 import type { ProviderSettingChange } from '~/components/chat/providerSettings'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -25,7 +25,7 @@ import { ControlResponseDeliveryError } from '~/components/chat/controls/control
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
 import { optionGroupLabel } from '~/components/chat/settingsGroups'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { closeTabOnWorker, KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { AgentOptionSettlementState, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -35,7 +35,7 @@ import { getLayoutBridge } from '~/lib/layout'
 import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
 import { getTabInstanceId } from '~/lib/sync/clientId'
 import { goalActionToProto } from '~/stores/chatGoal'
-import { setOptionValue } from '~/stores/tab.helpers'
+import { setOptionValue, tabDisplayLabel } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
 import { resolveLaunchContext } from './launchContext'
 import { suggestedFolderHandlers } from './launchFolder'
@@ -80,6 +80,18 @@ export interface WorkspaceAgentOpen {
   select?: boolean | undefined
   /** Set for a suggested folder: runs in place of an error when the folder is gone. */
   onFolderGone?: (() => void) | undefined
+}
+
+/** What the state of a request says about the answer that the user sent. */
+function answerResultOf(state: ControlResponseState): ControlAnswerResult {
+  switch (state) {
+    case ControlResponseState.COMPLETED:
+      return 'answered'
+    case ControlResponseState.CANCELED:
+      return 'answered-before'
+    default:
+      return 'failed'
+  }
 }
 
 /** How `handleOpenAgent` shows the agent that it opens. */
@@ -244,7 +256,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     answer: Parameters<ControlAnswerHandler>[1],
     /** An answer from outside the chat leaves the chat where the reader left it. */
     options: { scrollActiveChat: boolean } = { scrollActiveChat: true },
-  ): Promise<boolean> => {
+  ): Promise<ControlAnswerResult> => {
     if (options.scrollActiveChat)
       props.forceScrollToBottom?.()
     const { agentId, requestId } = request
@@ -274,16 +286,15 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     props.controlStore.setResponseState(request, response.state)
     if (response.error)
       throw new ControlResponseDeliveryError(response.state, response.error)
-    if (response.state === ControlResponseState.COMPLETED || response.state === ControlResponseState.CANCELED) {
+    const result = answerResultOf(response.state)
+    if (result !== 'failed')
       props.controlStore.removeRequest(agentId, requestId, request.claimToken)
-      return true
-    }
-    return false
+    return result
   }
 
   const handleControlAnswerGroup: ControlAnswerGroupHandler = async (entries) => {
     if (entries.length === 0)
-      return false
+      return 'failed'
     if (entries.length === 1) {
       const only = entries[0]!
       return handleControlAnswer(only.request, { kind: 'decision', decision: only.decision })
@@ -310,12 +321,12 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     }
     if (response.error)
       throw new ControlResponseDeliveryError(response.state, response.error)
-    if (response.state === ControlResponseState.COMPLETED || response.state === ControlResponseState.CANCELED) {
+    const result = answerResultOf(response.state)
+    if (result !== 'failed') {
       for (const entry of entries)
         props.controlStore.removeRequest(entry.request.agentId, entry.request.requestId, entry.request.claimToken)
-      return true
     }
-    return false
+    return result
   }
 
   // Interrupt the given agent's current turn. The worker dispatches
@@ -465,6 +476,22 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     }
     if (changed)
       props.metadata.patch(agentId, { optionValues: reconciled })
+  }
+
+  /** Give a running agent another role, or none with an empty ID. The state of the agent brings the change to its tab. */
+  const handleAgentRoleChange = async (agentId: string, roleId: string) => {
+    const agent = props.view.getAgentTab(agentId)
+    if (!agent?.workerId)
+      return
+    try {
+      await workerAgent.updateAgentSettings(agent.workerId, { agentId, settings: { roleId } })
+      showInfoToast(roleId === ''
+        ? `${tabDisplayLabel(agent)} works without a role from its next input on.`
+        : `${tabDisplayLabel(agent)} gets the role with its next input.`)
+    }
+    catch (err) {
+      showWarnToast('Failed to change the role', err)
+    }
   }
 
   /**
@@ -689,6 +716,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     handleRespondAgentStartupPrompt,
     handleRetryTurn,
     handleAgentSettingChange,
+    handleAgentRoleChange,
     handleAgentClose,
     retireAgentTabLocally,
   }

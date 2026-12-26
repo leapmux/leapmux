@@ -65,7 +65,7 @@ type usageOverviewResult struct {
 	SubagentRuns           int64                     `json:"subagent_runs,omitempty"`
 	Providers              []usageProviderSummaryRow `json:"providers"`
 	Models                 []usageModelSummaryRow    `json:"models,omitempty"`
-	WorkerWarnings         []usageWorkerWarning      `json:"worker_warnings,omitempty"`
+	WorkerWarnings         []workerWarning           `json:"worker_warnings,omitempty"`
 }
 
 func (r usageOverviewResult) QuietLines() []string {
@@ -92,7 +92,7 @@ func runUsageOverview(inv *cli.Invocation) (any, error) {
 	}
 	defer s.Close()
 
-	plan, err := resolveUsageWorkers(s)
+	plan, err := planWorkers(s)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func runUsageOverview(inv *cli.Invocation) (any, error) {
 		Filter:             filter,
 		IncludePriorPeriod: true,
 	}
-	rawResults := fanOutUsageWorkers(s.ctx, s.c, plan.workerIDs, func(callCtx context.Context, workerID string, w workerCall) (usageWorkerOverview, error) {
+	rawResults := askWorkers(s.ctx, s.c, plan.workerIDs, func(callCtx context.Context, workerID string, w workerCall) (usageWorkerOverview, error) {
 		var resp leapmuxv1.QueryUsageOverviewResponse
 		if callErr := w.Call(callCtx, leapmuxv1connect.WorkerPrivateServiceQueryUsageOverviewProcedure, req, &resp); callErr != nil {
 			return usageWorkerOverview{}, callErr
@@ -109,7 +109,7 @@ func runUsageOverview(inv *cli.Invocation) (any, error) {
 		return usageWorkerOverview{workerID: workerID, resp: &resp}, nil
 	})
 
-	responses, warnings, err := collectUsageWorkerResults(plan, rawResults)
+	responses, warnings, err := collectAnswers(plan, rawResults)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func runUsageOverview(inv *cli.Invocation) (any, error) {
 			IncludeDedupDigests: true,
 			DigestsOnly:         true,
 		}
-		dedupResults := fanOutUsageWorkers(s.ctx, s.c, overlapping, func(callCtx context.Context, _ string, w workerCall) (*leapmuxv1.QueryUsageOverviewResponse, error) {
+		dedupResults := askWorkers(s.ctx, s.c, overlapping, func(callCtx context.Context, _ string, w workerCall) (*leapmuxv1.QueryUsageOverviewResponse, error) {
 			var resp leapmuxv1.QueryUsageOverviewResponse
 			if callErr := w.Call(callCtx, leapmuxv1connect.WorkerPrivateServiceQueryUsageOverviewProcedure, dedupReq, &resp); callErr != nil {
 				return nil, callErr
@@ -150,7 +150,7 @@ func runUsageOverview(inv *cli.Invocation) (any, error) {
 	}
 
 	out := aggregateUsageOverview(rng, scopeLabel, responses, warnings)
-	emitUsageWarnings(inv, warnings, len(responses))
+	warnOfSkippedWorkers(inv, warnings, len(responses))
 	return out, nil
 }
 
@@ -249,7 +249,7 @@ func aggregateUsageOverview(
 	rng usageRange,
 	scopeLabel string,
 	responses []usageWorkerOverview,
-	warnings []usageWorkerWarning,
+	warnings []workerWarning,
 ) usageOverviewResult {
 	out := usageOverviewResult{
 		Range:          rng.Label,

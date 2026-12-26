@@ -24,9 +24,10 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 		"notification": sourceWorker,
 		"stream":       sourceStream,
 	}
-	workerTabKinds := map[string]bool{
-		kindTabRenamed: true,
-		kindTabStatus:  true,
+	workerKinds := map[string]bool{
+		kindWorkspaceRenamed: true,
+		kindTabRenamed:       true,
+		kindTabStatus:        true,
 	}
 	seen := map[string]bool{}
 	for _, k := range eventKinds {
@@ -34,7 +35,7 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 		assert.False(t, seen[k.name], "%s appears twice", k.name)
 		seen[k.name] = true
 		source, known := familySource[kindFamily(k.name)]
-		if workerTabKinds[k.name] {
+		if workerKinds[k.name] {
 			source = sourceWorker
 		}
 		if assert.True(t, known, "%s has an unknown family", k.name) {
@@ -109,8 +110,7 @@ func TestParseKindFilter(t *testing.T) {
 }
 
 func TestLostKinds(t *testing.T) {
-	assert.Equal(t, []string{kindWorkspaceRenamed}, lostKinds(sourceHub, false),
-		"a snapshot restores the tabs and the workspaces, but not a title")
+	assert.Empty(t, lostKinds(sourceHub, false), "a snapshot restores the tabs and the workspaces")
 	assert.Equal(t, []string{
 		kindTabRenamed, kindTabStatus,
 		kindAgentTurnEnd, kindAgentRequest, kindAgentRequestEnded, kindAgentTodos, kindAgentBackgroundTasks,
@@ -121,7 +121,8 @@ func TestLostKinds(t *testing.T) {
 	withLevels := lostKinds(sourceWorker, true)
 	assert.Contains(t, withLevels, kindAgentActivity, "a failed read loses the activity too")
 	assert.Contains(t, withLevels, kindAgentStatus)
-	assert.Len(t, withLevels, len(lostKinds(sourceWorker, false))+2)
+	assert.Contains(t, withLevels, kindWorkspaceRenamed)
+	assert.Len(t, withLevels, len(lostKinds(sourceWorker, false))+3)
 }
 
 func TestKindFlagValues_ListsTheFamiliesThenTheKinds(t *testing.T) {
@@ -137,6 +138,7 @@ func TestKindFlagValues_ListsTheFamiliesThenTheKinds(t *testing.T) {
 
 func TestEventKinds_ReplayJournalCapabilities(t *testing.T) {
 	liveOnly := map[string]bool{
+		kindWorkspaceRenamed:    true,
 		kindWorkspaceArchived:   true,
 		kindWorkspaceUnarchived: true,
 		kindTabRenamed:          true,

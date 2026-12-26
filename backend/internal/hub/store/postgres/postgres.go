@@ -184,8 +184,8 @@ func (s *pgStore) WorkspaceSections() store.WorkspaceSectionStore {
 func (s *pgStore) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
 	return &workspaceSectionItemStore{conn: s.conn}
 }
-func (s *pgStore) AccountKeys() store.AccountKeyStore {
-	return &accountKeyStore{conn: s.conn}
+func (s *pgStore) AccountStore() store.AccountStoreRows {
+	return &accountStoreRows{conn: s.conn}
 }
 func (s *pgStore) OAuthProviders() store.OAuthProviderStore { return &oauthProviderStore{conn: s.conn} }
 func (s *pgStore) OAuthUserLinks() store.OAuthUserLinkStore {

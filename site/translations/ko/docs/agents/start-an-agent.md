@@ -3,7 +3,7 @@ title: "에이전트 시작하기"
 description: "LeapMux에서 코딩 에이전트를 시작하는 방법을 설명합니다. 폴더, Git 워크트리, 모델, 권한을 선택하고 첫 메시지를 보냅니다. 여러 에이전트를 한꺼번에 시작할 수도 있습니다."
 type: docs
 weight: 1
-source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
+source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
 ---
 
 원하는 폴더에서 코딩 에이전트를 시작하세요. 첫 메시지는 함께 보내도 되고, 보내지 않아도 됩니다.
@@ -47,7 +47,9 @@ source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 - **모드:** Plan 모드처럼 에이전트가 작업하는 방식입니다. 대부분의 에이전트에서는 묻지 않고 할 수 있는 일도 모드가 결정합니다. [새 에이전트의 모드](/docs/agents/permissions/#what-a-new-agent-can-do)를 참고하세요.
 - **More Agent Options**(**…** 버튼): **Smart permissions**, **Bypass permissions**, 에이전트의 다른 설정이 있습니다. 좁은 타일에서, 그리고 일부 에이전트에서는 모드도 여기에 있습니다.
 
-에이전트 자체를 제외한 모든 항목은 나중에 채팅에서 바꿀 수 있습니다.
+메시지 입력란 위의 **No Role** 버튼을 클릭하면 에이전트에 "Reviewer" 같은 [역할](/docs/workspace/shared-memory/#give-an-agent-a-role)을 맡길 수 있습니다. 역할에는 에이전트를 위한 지침이 들어 있으며, 역할에 따라 위 컨트롤의 값이 채워질 수도 있습니다.
+
+에이전트 자체를 제외한 모든 항목은 나중에 바꿀 수 있습니다. 역할은 탭의 메뉴에서, 나머지 설정은 채팅에서 바꾸세요.
 
 ## 초안 하나로 여러 에이전트 시작하기 {#start-several-agents-from-one-draft}
 
@@ -80,7 +82,7 @@ Hermes, Pi, Grok Build는 한 폴더에서만 작업합니다. 폴더를 추가�
 
 탭을 닫아도 파일은 해당 컴퓨터에 남습니다. 파일을 다시 찾으려면 탭을 닫을 때 나타나는 메시지에서 **View Folders**를 클릭하거나, 폴더 목록에서 **Previous Scratch Folders**를 선택하세요. 목록에는 각 폴더가 얼마나 오래되었는지도 표시됩니다.
 
-LeapMux는 사용자가 요청할 때만 스크래치 폴더를 삭제합니다. **Previous Scratch Folders**에서 폴더 옆의 **Delete**를 클릭하거나, [워크스페이스를 삭제할 때](/docs/workspace/workspaces/#archive-or-delete-a-workspace) 확인란을 선택하세요. 두 방법 모두 폴더의 모든 파일을 삭제하며, 되돌릴 수 없습니다.
+LeapMux는 사용자가 요청할 때만 스크래치 폴더를 삭제합니다. **Previous Scratch Folders**에서 폴더 옆의 **Delete**를 클릭하거나, [워크스페이스를 삭제할 때](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it) 확인란을 선택하세요. 두 방법 모두 폴더의 모든 파일을 삭제하며, 되돌릴 수 없습니다.
 
 스크래치 폴더에는 Git 모드가 없으며, 스크래치 폴더로는 대화를 재개하거나 분기할 수 없습니다.
 
@@ -91,6 +93,7 @@ LeapMux는 사용자가 요청할 때만 스크래치 폴더를 삭제합니다.
 - **Placement:** **Top-level**을 선택하거나, 다른 탭 아래에 에이전트를 열려면 **Child tab**을 선택하세요.
 - **Title:** 탭의 이름입니다. LeapMux가 이름을 제안합니다.
 - **Resume an existing session:** 이전 대화를 이어 갑니다. [이전 세션 재개하기](/docs/agents/restart-and-fork/#resume-an-old-session)를 참고하세요.
+- **Start without the memory of the workspace:** 이 워크스페이스의 다른 에이전트가 저장한 항목을 받지 않고 시작합니다. 독립적인 의견이 필요할 때 사용하세요. 저장소, 역할, **You** 적용 범위의 항목은 그대로 받으며, 나머지 항목도 명령으로 읽을 수 있습니다. 이 확인란은 [공유 메모리](/docs/workspace/shared-memory/)가 켜져 있을 때 나타납니다.
 
 Muse Code에서는 여기에 **Folder trust**가 추가됩니다. 이 설정은 Muse Code가 프로젝트의 설정을 불러올지 결정합니다.
 
@@ -102,7 +105,7 @@ Muse Code에서는 여기에 **Folder trust**가 추가됩니다. 이 설정은 
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-결과에는 에이전트의 ID가 표시됩니다. `leapmux agent send` 같은 다른 명령에 이 ID를 사용합니다. 모든 플래그는 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)을 참고하세요.
+에이전트에 역할을 맡기려면 `--role <role>`을 추가하세요. 결과에는 에이전트의 ID가 표시됩니다. `leapmux agent send` 같은 다른 명령에 이 ID를 사용합니다. 모든 플래그는 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)을 참고하세요.
 
 ## 관련 문서 {#related}
 

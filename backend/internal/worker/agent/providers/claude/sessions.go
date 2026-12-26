@@ -255,7 +255,7 @@ func readClaudeSession(entry sessionstore.Entry, workingDir string) (agent.Store
 		// takes. Reading it from the name rather than from a record keeps a
 		// transcript whose records this reader could not parse usable.
 		Handle:    strings.TrimSuffix(entry.Name, ".jsonl"),
-		Title:     sessionstore.TrimTitle(tailTitle.best(firstPrompt.result())),
+		Title:     tailTitle.best(firstPrompt.result()),
 		UpdatedAt: entry.ModTime,
 	}, true
 }
@@ -563,5 +563,5 @@ func stageClaudeForkTranscript(q agent.StoredSessionQuery, srcWorkingDir, target
 // The order is Claude's own, so the picker and the CLI's session list agree
 // about what a session is called.
 func (c claudeTitleCandidates) best(firstPrompt string) string {
-	return sessionstore.FirstNonBlank(c.custom, c.ai, c.summary, c.lastPrompt, firstPrompt)
+	return sessionstore.Title(c.custom, c.ai, c.summary, c.lastPrompt, firstPrompt)
 }

@@ -3,7 +3,7 @@ title: "Authentification et élévation de privilèges"
 description: "Qui peut se connecter à un Hub LeapMux, pourquoi il redemande votre mot de passe, quels identifiants peuvent agir en votre nom et leur durée de validité."
 type: docs
 weight: 2
-source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
+source_blob: 8e526d631d93120a4bd9a811df029a7b1859cf45
 ---
 
 Cette page répond à trois questions : qui peut se connecter, pourquoi LeapMux vous redemande parfois votre mot de passe, et ce qui peut agir en votre nom, et pendant combien de temps.
@@ -109,6 +109,8 @@ Une application obtient une partie de vos propres droits. Elle n’obtient jamai
 Une application dotée d’une autorisation `admin:` agit pour un administrateur : elle peut donc en faire davantage sur le Hub. Elle peut, par exemple, mettre hors service d’autres applications, supprimer des comptes ou retirer un fournisseur d’identité.
 
 Votre mot de passe ne figure pas dans cette liste. Une application dotée de l’autorisation `account:write` peut le modifier si son enregistrement permet l’élévation et si vous confirmez dans le navigateur. Lorsque vous mettez fin à l’accès de l’application, le nouveau mot de passe reste en place. N’accordez à la fois `account:write` et l’élévation qu’à une application à laquelle vous confieriez l’ensemble de votre compte.
+
+L’autorisation `memory:write` exige la même prudence. Une application qui en dispose peut écrire les [instructions](/docs/workspace/shared-memory/) que vos agents suivent sur toutes les machines.
 
 Lorsque le Hub peut envoyer des e-mails et que votre adresse est vérifiée, il vous écrit chaque fois qu’une application obtient des identifiants pour votre compte, et chaque fois qu’un Worker est enregistré. Un Worker conserve son accès lorsque vous modifiez votre mot de passe : [annulez donc l’enregistrement](/docs/machines/workers/#remove-a-machine) d’un Worker que vous ne connaissez pas.
 

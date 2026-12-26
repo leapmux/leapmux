@@ -157,6 +157,7 @@ export function useCheckoutTabMove(deps: CheckoutTabMoveDeps) {
         created = await createConfirmed({
           workspaceId: generateId(),
           title,
+          workerId: place.workerId,
           sectionId: sectionStore.getSectionForWorkspace(workspaceId) ?? sectionStore.getInProgressSection()?.id ?? '',
         }, current)
       }

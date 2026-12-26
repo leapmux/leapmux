@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sync"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -561,8 +560,8 @@ func (b *Base) completeBufferedTextProgress(turn acpTurnSnapshot) {
 	}
 }
 
-func (b *Base) sendOwnedPromptDetachedLocked(sessionID string, target *acpTranscriptTarget, content string, attachments []*leapmuxv1.Attachment, releaseOperation func()) (func() error, error) {
-	prepared, plan, err := b.prepareDetachedPromptLocked(sessionID, content, attachments, target)
+func (b *Base) sendOwnedPromptDetachedLocked(sessionID string, target *acpTranscriptTarget, input agent.Input, releaseOperation func()) (func() error, error) {
+	prepared, plan, err := b.prepareDetachedPromptLocked(sessionID, input, target)
 	if err != nil {
 		return nil, err
 	}

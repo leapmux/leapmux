@@ -166,7 +166,7 @@ message GetGitInfoResponse {
   bool is_repo_root = 5;      // True if the queried path is the primary checkout top level.
   bool is_worktree_root = 6;  // True if the queried path IS a linked worktree root
   string current_branch = 7;  // Attached branch or detached short SHA for display.
-  string origin_url = 8;      // Remote origin URL
+  string origin_url = 8;      // See GitRepoStatus.origin_url.
   // Git's diagnostic when it cannot identify a usable working tree. A confirmed
   // plain directory has an empty hint. Configuration, I/O and context failures
   // fail the RPC.
@@ -175,6 +175,7 @@ message GetGitInfoResponse {
   string main_worktree_root = 11; // Empty when no main checkout is verified.
   string checkout_root = 12; // Top level of the checkout that contains the queried path.
   GitCheckoutDiscovery checkout_discovery = 13; // Checkout determination independent from error_hint.
+  string repository_key = 14; // See GitRepoStatus.repository_key.
 }
 
 // GetGitWorkingTreeState reads the working tree of path with git status

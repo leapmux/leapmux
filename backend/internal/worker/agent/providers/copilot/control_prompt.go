@@ -28,6 +28,10 @@ const (
 	copilotControlOptionReject  = "reject"
 )
 
+// copilotJudgeRequiresApproval is the recommendation of the judge of the Assisted mode that wants the
+// answer of a person.
+const copilotJudgeRequiresApproval = "requireApproval"
+
 // copilotAutoSwitchRateLimitCode is the error code of an automatic model
 // switch that the current model's rate limit caused.
 const copilotAutoSwitchRateLimitCode = "user_model_rate_limited"
@@ -65,6 +69,29 @@ func (copilotProvider) ReadControlRequest(input agent.ControlRequestInput) *leap
 	default:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: copilotPermissionPrompt(eventType, fields)}}
 	}
+}
+
+// ShellCommandOf returns the command of a shell permission. A question about a path outside the
+// working folder asks for more than the command. A managed policy and the judge of the Assisted mode
+// can each require a person.
+func (copilotProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	eventType, data, _ := copilotControlEvent(input.Payload)
+	if eventType != contracts.CopilotEventPermissionRequested {
+		return "", false
+	}
+	fields := providerkit.RawFields(data)
+	request, prompt := providerkit.RawFields(fields["permissionRequest"]), providerkit.RawFields(fields["promptRequest"])
+	if providerkit.ObjectString(request, "kind") != "shell" || providerkit.ObjectString(prompt, "kind") == copilotPromptKindPath {
+		return "", false
+	}
+	for _, stated := range []map[string]json.RawMessage{request, prompt} {
+		judge := providerkit.RawFields(stated["assistedApproval"])
+		if providerkit.RawBool(stated["managedApprovalRequired"]) || providerkit.ObjectString(judge, "recommendation") == copilotJudgeRequiresApproval {
+			return "", false
+		}
+	}
+	command := providerkit.ObjectString(request, "fullCommandText")
+	return command, command != ""
 }
 
 // copilotPlanText reads the plan of an exit_plan_mode.requested. Copilot sends

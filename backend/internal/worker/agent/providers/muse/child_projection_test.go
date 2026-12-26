@@ -302,7 +302,7 @@ func TestChildProjectionFailureCannotWarnAReplacementRoot(t *testing.T) {
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	}})
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	a.drainDeferredOutputActions()
 	require.Len(t, root.Messages(), 1)

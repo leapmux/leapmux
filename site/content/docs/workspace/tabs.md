@@ -106,6 +106,17 @@ Drag the tab to one of these places:
 
 The middle and the edges of a tile accept no tab. To put a tab beside another one, split the tile first.
 
+### Move a checkout to its own workspace
+
+Give a checkout its own workspace when one workspace holds two pieces of work. Open the **`⋯`** menu of the checkout in the sidebar, and choose one of these:
+
+- **Move Checkout to New Workspace** moves all tabs of the checkout to a new workspace and opens it. The title is the branch, or the name of the repository folder when the checkout is on the default branch or on no branch.
+- **Archive Checkout Tabs…** moves the tabs too, and then archives the new workspace. The agents and terminals in these tabs stop.
+
+The menu has these commands only when the workspace has tabs in another location also. If LeapMux cannot move a tab, a message says how many tabs did not move. The new workspace then opens, and LeapMux does not archive it.
+
+On the command line, `leapmux workspace move-checkout <workspace> <path>` moves the tabs of a checkout. Add `--archive` to archive the new workspace.
+
 ## If something goes wrong
 
 ### A tab is gone

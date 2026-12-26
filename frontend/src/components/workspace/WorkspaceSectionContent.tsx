@@ -2,6 +2,8 @@ import type { Accessor, Component } from 'solid-js'
 import type { BranchRefActions } from './branchActions'
 import type { PlaceActions } from './placeMenus'
 import type { ReviewDebt, ReviewDebtActions } from './reviewDebt'
+import type { WorkspaceGroupKey, WorkspaceRowDragData } from './workspaceGroups'
+import type { WorkspaceRepositories } from './workspaceRepositories'
 import type { WorkspaceStartActions } from './workspaceStartActions'
 import type { PendingPlaceActions } from './WorkspaceTabTree'
 import type { CheckoutPlace, PendingReason } from './workspaceTabTree.model'
@@ -12,14 +14,15 @@ import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps } from '~/stores/tab.types'
 
-import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
+import { timestampDate } from '@bufbuild/protobuf/wkt'
+import { createDroppable, SortableProvider, useDragDropContext } from '@thisbeyond/solid-dnd'
 import Box from 'lucide-solid/icons/box'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import Lock from 'lucide-solid/icons/lock'
 import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -27,14 +30,17 @@ import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WORKSPACE_DROP_PREFIX } from '~/components/shell/sectionDragUtils'
+import { formatLocalDateTime } from '~/lib/dateFormat'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
-import { workspaceTitleText } from '~/lib/workspaceTitle'
+import { UNAVAILABLE_TITLE_LABEL, workspaceTitleText } from '~/lib/workspaceTitle'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { srOnly } from '~/styles/shared.css'
 import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
 import { sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
 import { isWorkspaceExpanded, setWorkspacesExpanded, toggleWorkspaceExpanded } from './expandedWorkspaces'
+import { createListInUse } from './listInUse'
 import { newTabHere, NewTabHereButton, PlaceActionsContext } from './placeMenus'
 import { revealCurrentTabOnLoad } from './revealCurrentTabOnLoad'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
@@ -42,6 +48,8 @@ import { REVIEW_DEBT_WORKSPACES } from './reviewDebt'
 import { ReviewDebtNotice } from './ReviewDebtNotice'
 import { TitlePlaceholder } from './TitlePlaceholder'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
+import { groupWorkspaces } from './workspaceGroups'
+import { workspaceLabel } from './workspaceLabel'
 import * as styles from './workspaceList.css'
 import {
   canReorderWithinSection,
@@ -50,7 +58,9 @@ import {
   setSectionFilterQuery,
   toggleSectionFilter,
 } from './workspaceListState'
+import { isWorkspaceGroupCollapsed, setWorkspaceGroupCollapsed } from './workspaceRepositories'
 import { CheckoutTooltipRows, isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
+import { childDisclosure } from './workspaceTabTree.css'
 import { checkoutPlaceStats, isPendingCandidateTab, mergedPlace, sumDiffStatsFromTabs, workspacePlaceText } from './workspaceTabTree.model'
 import { createWorkspaceTree } from './workspaceTree'
 
@@ -62,8 +72,6 @@ function applyDirective(directive: { ref: unknown }, el: HTMLElement) {
 export interface NewWorkspaceActions {
   onNewScratch: () => void
   onNewWorkspace: () => void
-  /** Why this browser cannot create a workspace now, or undefined when it can. */
-  blockedReason?: string | undefined
 }
 
 export interface WorkspaceSectionContentProps {
@@ -71,8 +79,8 @@ export interface WorkspaceSectionContentProps {
   /** The list still loads, so an empty one says nothing yet. */
   rowsLoading?: boolean | undefined
   titleOf: WorkspaceTitleFn
-  /** Why this browser cannot rename a workspace now, or undefined when it can. */
-  renameBlockedReason?: string | undefined
+  /** Why nobody can rename a workspace now, or undefined when the user can. */
+  renameBlockedReason?: ((workspace: Workspace) => string | undefined) | undefined
   sectionId: string
   /** The section's display name, for each row menu's info block. */
   sectionName: string
@@ -143,6 +151,20 @@ export interface WorkspaceSectionContentProps {
   scroller?: Accessor<HTMLElement | undefined> | undefined
   /** Whether the tabs and the layout come from the Hub, and not only from the local checkpoint. */
   isSynced?: boolean
+  /** Whether the first entries of Needs Attention are there, which stand above the list and push it down. */
+  attentionSettled?: (() => boolean) | undefined
+  /** The repositories of the workspaces, for the groups of **In Progress**. */
+  repositories?: WorkspaceRepositories | undefined
+}
+
+const GROUP_ROW = 'group:'
+const NO_GROUPS: ReadonlyMap<string, WorkspaceGroupKey> = new Map()
+
+/** The group of a header row, or undefined for a row that is the ID of a workspace. */
+function groupOfRow(row: string): WorkspaceGroupKey | undefined {
+  return row.startsWith(GROUP_ROW)
+    ? row.slice(GROUP_ROW.length) as WorkspaceGroupKey
+    : undefined
 }
 
 export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = (props) => {
@@ -194,7 +216,68 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       setWorkspacesExpanded([activeId], true)
   })
 
+  // Only the section of the active workspaces has groups, and only it passes the actions.
+  const isPinned = (w: Workspace) => w.pinned && props.newWorkspaceActions !== undefined
+  const pinnedIds = () => props.workspaces.filter(isPinned).map(w => w.id)
+  const otherIds = () => props.workspaces.filter(w => !isPinned(w)).map(w => w.id)
+
   const [listEl, setListEl] = createSignal<HTMLElement>()
+  const dragState = useDragDropContext()?.[0]
+  const inUse = createListInUse(listEl, () => (props.renamingWorkspaceId !== null && otherIds().includes(props.renamingWorkspaceId)) || dragState?.active.draggable != null)
+
+  const repositories = () => props.newWorkspaceActions !== undefined && props.repositories?.enabled()
+    ? props.repositories
+    : undefined
+  /** The group of each row. No row moves to another group below the pointer of the user. */
+  const groupOfWorkspace = createMemo<ReadonlyMap<string, WorkspaceGroupKey>>((shown) => {
+    const source = repositories()
+    if (!source)
+      return NO_GROUPS
+    const held = inUse()
+    const next = new Map(otherIds().map(id => [id, (held && shown.get(id)) || source.groupOf(id)]))
+    return next.size === shown.size && [...next].every(([id, key]) => shown.get(id) === key)
+      ? shown
+      : next
+  }, NO_GROUPS)
+  const groups = createMemo(() => {
+    const source = repositories()
+    const byId = groupOfWorkspace()
+    return source
+      ? groupWorkspaces(otherIds().filter(id => byId.has(id)), id => byId.get(id)!, source.nameOf)
+      : []
+  })
+  /** A filter shows each hit, so it opens every group that has one. */
+  const filtering = () => (sectionFilterQuery(props.sectionId) ?? '').trim() !== ''
+  const isGroupOpen = (key: WorkspaceGroupKey) => filtering() || !isWorkspaceGroupCollapsed(key)
+  const groupRowsOf = (id: string) => {
+    const key = groupOfWorkspace().get(id)
+    return groups().find(group => group.key === key)?.workspaceIds
+  }
+  /** The headers and the workspaces below **In Progress**, as one list, so that a move to another group mounts no row again. */
+  const rows = createMemo(() => repositories()
+    ? groups().flatMap(group => [
+        `${GROUP_ROW}${group.key}`,
+        ...(isGroupOpen(group.key) ? group.workspaceIds : []),
+      ])
+    : otherIds())
+  const groupHeaders = new Map<WorkspaceGroupKey, HTMLElement>()
+
+  // The user looks at the current workspace, so it does not disappear in a closed group.
+  createEffect(on(() => {
+    const id = props.activeWorkspaceId
+    const key = id === null ? undefined : groupOfWorkspace().get(id)
+    return key === undefined ? undefined : { id, key }
+  }, (now, before) => {
+    if (now && before?.id === now.id && before.key !== now.key && before.key !== 'unknown')
+      setWorkspaceGroupCollapsed(now.key, false)
+  }))
+  // **Locate** and a jump to a tab. It runs before the row mounts, and the row then shows itself.
+  createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
+    const key = request && groupOfWorkspace().get(request.workspaceId)
+    if (key)
+      setWorkspaceGroupCollapsed(key, false)
+  }))
+
   const workspaceRows = new Map<string, Accessor<HTMLElement | undefined>>()
   // A Worker that still connects has not reported the folders of its tabs, so
   // these rows can still move to another group. An offline Worker reports none.
@@ -208,6 +291,11 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     list: listEl,
     currentRow: () => {
       const id = props.activeWorkspaceId
+      const group = id
+        ? groupOfWorkspace().get(id)
+        : undefined
+      if (group && !isGroupOpen(group))
+        return groupHeaders.get(group)
       const row = id
         ? workspaceRows.get(id)?.()
         : undefined
@@ -219,14 +307,10 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     },
     currentTabKey: () => props.displayedTabKey,
     loaded: () => (props.isSynced ?? true)
+      && (props.attentionSettled?.() ?? true)
       && props.activeWorkspaceId !== null
       && !props.workspaces.some(w => isWorkspaceExpanded(w.id) && rowsLoading(w.id)),
   })
-
-  // Only the section of the active workspaces has groups, and only it passes the actions.
-  const isPinned = (w: Workspace) => w.pinned && props.newWorkspaceActions !== undefined
-  const pinnedIds = () => props.workspaces.filter(isPinned).map(w => w.id)
-  const otherIds = () => props.workspaces.filter(w => !isPinned(w)).map(w => w.id)
 
   const workspaceById = createMemo(() => {
     const map = new Map<string, Workspace>()
@@ -249,21 +333,23 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     current?.closest('button')?.focus()
   }
 
-  const renderRow = (id: string) => {
+  /** `grouped` says whether the row stands below the header of a repository. A pinned row does not. */
+  const renderRow = (id: string, grouped: () => boolean = () => false) => {
     const workspace = () => workspaceById().get(id)!
 
     const dragRow = createGuardedSortableRow(`ws-${id}`, {
       sectionId: props.sectionId,
       workspaceId: id,
-    }, 'y')
+      groupRows: () => groupRowsOf(id),
+    } satisfies WorkspaceRowDragData, 'y')
     const wsDroppable = createDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
     const isActive = () => id === props.activeWorkspaceId
     const isRenaming = () => props.renamingWorkspaceId === id
     const isLoading = () => props.isWorkspaceLoading(id)
-    const sealedTitle = createMemo(() => props.titleOf(workspace()))
-    const locked = () => sealedTitle().kind === 'locked'
-    const title = () => workspaceTitleText(sealedTitle())
+    const title = createMemo(() => props.titleOf(workspace()))
+    const unavailable = () => title().kind === 'unavailable'
     const tabs = () => props.getTabsForWorkspace(id)
+    const label = () => workspaceLabel(title(), tabs)
     const tree = createWorkspaceTree({
       workspaceId: id,
       repoGitStore: props.repoGitStore,
@@ -289,7 +375,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         ? checkoutPlaceStats(checkout, props.repoGitStore)
         : sumDiffStatsFromTabs(tabs(), props.repoGitStore)
     })
-    const placeText = () => workspacePlaceText(tree(), title())
+    const placeText = () => workspacePlaceText(tree(), workspaceTitleText(title()))
     const mergedFolderPath = () => {
       const place = merged()
       return place && place.kind !== 'checkout'
@@ -312,7 +398,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         return {
           onMoveToNewWorkspace: () => actions.onMoveToNewWorkspace(id, place),
           onArchiveTabs: () => actions.onArchiveTabs(id, place),
-          blockedReason: props.newWorkspaceActions?.blockedReason,
         }
       },
     }
@@ -381,6 +466,9 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       else if (isTreeArrow(e) && e.key === 'ArrowLeft' && expanded()) {
         setWorkspacesExpanded([id], false)
       }
+      else if (isTreeArrow(e) && e.key === 'ArrowLeft' && groupOfWorkspace().has(id)) {
+        groupHeaders.get(groupOfWorkspace().get(id)!)?.querySelector('button')?.focus()
+      }
       else {
         return
       }
@@ -403,7 +491,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             applyDirective(wsDroppable, el)
           }}
           data-place-kind={merged()?.kind}
-          class={styles.item}
+          class={styles.workspaceItem}
           classList={{
             [styles.itemActive]: isActive(),
             [styles.itemDragging]: dragRow.isActiveDraggable,
@@ -433,11 +521,11 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             ? 'true'
             : 'false'}
         >
-          <Show when={expandable()} fallback={<span class={styles.disclosureSpace} />}>
+          <Show when={expandable()}>
             <button
               type="button"
-              class={styles.disclosure}
-              aria-label={`Toggle ${title()}`}
+              class={childDisclosure}
+              aria-label={`Toggle ${label()}`}
               aria-expanded={expanded()}
               data-testid={`workspace-chevron-${id}`}
               onKeyDown={navigate}
@@ -483,13 +571,18 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             <Tooltip
               content={(
                 <>
-                  <LabelWithDiffStats label={title()} stats={stats()} />
+                  <Show when={unavailable()} fallback={<LabelWithDiffStats label={label()} stats={stats()} />}>
+                    <div>Your machines keep this title. Start one of them.</div>
+                    <Show when={workspace().createdAt}>
+                      {createdAt => <div>{`Created ${formatLocalDateTime(timestampDate(createdAt()))}`}</div>}
+                    </Show>
+                  </Show>
                   <Show when={mergedCheckout()} fallback={mergedFolderPath()}>
                     {checkout => <CheckoutTooltipRows checkout={checkout()} stats={stats()} hideBranch={placeText() === undefined} />}
                   </Show>
                 </>
               )}
-              showWhen={merged()
+              showWhen={merged() || unavailable()
                 ? 'always'
                 : 'clipped'}
             >
@@ -508,17 +601,17 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                 {/* The E2E suite clicks here to select the workspace. A long title makes the row wider than
                     the sidebar, and the center of such a row lies under the three-dot trigger, which
                     stays pinned to the visible edge. */}
-                <Show when={locked()}>
-                  <Lock class={styles.lockedIcon} size={14} aria-hidden="true" data-testid="workspace-locked" />
+                <Show when={unavailable()}>
+                  <span class={srOnly}>{`${UNAVAILABLE_TITLE_LABEL}: `}</span>
                 </Show>
                 <span class={styles.titleAndPlace}>
                   <span
                     class={styles.itemTitle}
-                    classList={{ [styles.lockedTitle]: locked() }}
+                    classList={{ [styles.unavailableTitle]: unavailable() }}
                     data-testid="workspace-title"
                   >
-                    <Show when={sealedTitle().kind !== 'opening'} fallback={<TitlePlaceholder />}>
-                      {title()}
+                    <Show when={title().kind !== 'loading'} fallback={<TitlePlaceholder />}>
+                      {label()}
                     </Show>
                   </span>
                   <Show when={placeText()}>
@@ -596,7 +689,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               <WorkspaceContextMenu
                 contextMenuFor={rowEl}
                 workspaceId={id}
-                workspaceTitle={title()}
+                workspaceTitle={label()}
                 sectionName={props.sectionName}
                 isArchived={props.isArchived(id)}
                 getTabs={tabs}
@@ -613,7 +706,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   ? { startActions: props.startActions }
                   : {})}
                 onRename={() => props.onRename(workspace())}
-                renameBlockedReason={props.renameBlockedReason}
+                renameBlockedReason={props.renameBlockedReason?.(workspace())}
                 isPinned={workspace().pinned}
                 onSetPinned={pinned => props.onSetPinned(id, pinned)}
                 onArchive={() => props.onArchive(id)}
@@ -634,6 +727,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           }}
           class={`${shared.childrenWrapper} ${expanded()
             ? shared.childrenWrapperExpanded
+            : ''} ${grouped()
+            ? styles.inRepositoryGroup
             : ''}`}
           data-testid={`workspace-children-${id}`}
         >
@@ -682,6 +777,55 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     )
   }
 
+  const renderGroup = (key: WorkspaceGroupKey) => {
+    const group = createMemo(() => groups().find(row => row.key === key))
+    const open = () => isGroupOpen(key)
+    const holdsCurrent = () => props.activeWorkspaceId !== null && (group()?.workspaceIds.includes(props.activeWorkspaceId) ?? false)
+    onCleanup(() => groupHeaders.delete(key))
+    return (
+      <div
+        ref={(el) => { groupHeaders.set(key, el) }}
+        class={styles.repositoryGroup}
+        classList={{ [styles.repositoryGroupCurrent]: !open() && holdsCurrent() }}
+        data-testid="workspace-repository-group"
+        data-group={key}
+        data-contains-current={!open() && holdsCurrent() ? '' : undefined}
+      >
+        <button
+          type="button"
+          class={styles.repositoryGroupToggle}
+          aria-expanded={open()}
+          onClick={() => {
+            // A filter shows the group in any case, so the click could change nothing that the user sees.
+            if (!filtering())
+              setWorkspaceGroupCollapsed(key, open())
+          }}
+          onKeyDown={(e) => {
+            if (!isTreeArrow(e) || filtering())
+              return
+            e.preventDefault()
+            e.stopPropagation()
+            setWorkspaceGroupCollapsed(key, e.key === 'ArrowLeft')
+          }}
+        >
+          <ChevronRight size={14} class={`${shared.chevron} ${open() ? shared.chevronExpanded : ''}`} />
+          <ClippedText class={styles.repositoryGroupName} text={group()?.name ?? ''} />
+        </button>
+        <RolledUpNotificationDot folded={() => !open()} tabs={() => group()?.workspaceIds.flatMap(id => props.getTabsForWorkspace(id)) ?? []} />
+        <span class={`badge compact ${styles.itemHint}`} data-variant="secondary" data-testid="workspace-repository-group-count">{group()?.workspaceIds.length}</span>
+      </div>
+    )
+  }
+
+  /** The rows that can take the place of the dragged one. A row in a group moves only inside of it. */
+  const reorderIds = (): readonly string[] => {
+    const dragged = dragState?.active.draggable?.id
+    const group = typeof dragged === 'string' && dragged.startsWith('ws-')
+      ? groupRowsOf(dragged.slice(3))
+      : undefined
+    return group ?? props.workspaces.map(w => w.id)
+  }
+
   return (
     // An EMPTY id list is what suppresses the reorder, and it is enough: with
     // no id registered, `initialIndex()` and `currentIndex()` are both -1, so
@@ -695,7 +839,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     // through to the nearest section BODY centre, which for sections of unequal
     // height is not always the section the user aimed at.
     <SortableProvider ids={canReorder()
-      ? props.workspaces.map(w => `ws-${w.id}`)
+      ? reorderIds().map(id => `ws-${id}`)
       : []}
     >
       <div
@@ -743,12 +887,11 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           {actions => (
             <div class={styles.groupHeader} data-testid="workspace-group-in-progress">
               <span class={styles.groupTitle}>In Progress</span>
-              <Tooltip text={actions().blockedReason ?? 'New Scratch Agent'} ariaLabel="New Scratch Agent">
+              <Tooltip text="New Scratch Agent" ariaLabel="New Scratch Agent">
                 <button
                   type="button"
                   class={`outline ${styles.groupButton}`}
                   data-testid="workspace-group-new-scratch"
-                  disabled={actions().blockedReason !== undefined}
                   onClick={() => actions().onNewScratch()}
                 >
                   <Icon icon={Box} size="xs" class={styles.groupButtonNarrow} />
@@ -756,12 +899,11 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   <span class={styles.groupButtonWide}>Scratch</span>
                 </button>
               </Tooltip>
-              <Tooltip text={actions().blockedReason ?? 'New Workspace'} ariaLabel="New Workspace">
+              <Tooltip text="New Workspace" ariaLabel="New Workspace">
                 <button
                   type="button"
                   class={`outline ${styles.groupButton}`}
                   data-testid="workspace-group-new-workspace"
-                  disabled={actions().blockedReason !== undefined}
                   onClick={() => actions().onNewWorkspace()}
                 >
                   <Icon icon={Plus} size="xs" />
@@ -796,7 +938,14 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             </div>
           )}
         >
-          <For each={otherIds()}>{id => renderRow(id)}</For>
+          <For each={rows()}>
+            {(row) => {
+              const group = groupOfRow(row)
+              return group === undefined
+                ? renderRow(row, () => repositories() !== undefined)
+                : renderGroup(group)
+            }}
+          </For>
         </Show>
       </div>
     </SortableProvider>

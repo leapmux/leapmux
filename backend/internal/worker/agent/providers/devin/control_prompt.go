@@ -41,7 +41,7 @@ const devinMCPToolPrefix = "mcp__"
 // devinPermissionTitles states what a call asks for. The title of Devin describes the call in
 // the past tense, as if it already ran ("Ran touch"), because it describes the finished call.
 var devinPermissionTitles = map[string]string{
-	"exec":             "Run a command",
+	devinExecTool:      "Run a command",
 	"write_to_process": "Write to a running command",
 	"write":            "Write a file",
 	"edit":             "Edit a file",
@@ -78,6 +78,25 @@ func (devinProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 }
 
+// ShellCommandOf returns the command of a permission of the exec tool. The permission states only the
+// ID of its call, so the command comes from the row of that call.
+func (devinProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	if isDevinPlanApproval(input.Payload) {
+		return "", false
+	}
+	callID := providerkit.ObjectString(acp.PermissionToolCall(input.Payload), contracts.ACPSupplementIdentityToolCallID)
+	row, found := input.SpanRequest(callID)
+	if !found || devinInferenceTool(row) != devinExecTool {
+		return "", false
+	}
+	return acp.PermissionShellCommand(input)
+}
+
+// devinInferenceTool is the tool of the model that the row of a call states.
+func devinInferenceTool(row agent.MessageContent) string {
+	return providerkit.ObjectString(providerkit.RawFields(providerkit.RawFields(row.Original)["_meta"]), contracts.DevinMetaInferenceToolName)
+}
+
 // completeDevinPermission adds what only Devin states to a permission that the base read.
 func completeDevinPermission(permission *leapmuxv1.PermissionPrompt, input agent.ControlRequestInput, toolCall map[string]json.RawMessage) {
 	permission.Options = devinPermissionOptions(permission.GetOptions())
@@ -86,7 +105,7 @@ func completeDevinPermission(permission *leapmuxv1.PermissionPrompt, input agent
 	if !found {
 		return
 	}
-	tool := providerkit.ObjectString(providerkit.RawFields(providerkit.RawFields(row.Original)["_meta"]), contracts.DevinMetaInferenceToolName)
+	tool := devinInferenceTool(row)
 	if title, known := devinPermissionTitles[tool]; known {
 		permission.Title = title
 		return

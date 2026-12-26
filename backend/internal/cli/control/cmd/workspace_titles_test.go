@@ -2,25 +2,25 @@ package cmd
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/seal"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
-// ciTokenScope is the scope of the token in site/content/docs/guides/run-in-ci.md. It has no
-// account:write, so no Worker gives it a title key.
+// ciTokenScope is the scope of the token in site/content/docs/guides/run-in-ci.md.
 const ciTokenScope = "workspace:write agent:write worker:exec git:read"
 
 // ciWorker is the Worker build-box of that guide.
@@ -40,44 +40,44 @@ func (d *ciWorker) DispatchWith(ctx context.Context, caller channel.Caller, req 
 }
 
 // ciEnv is a runner that is signed in with the token of the guide. The account has the workspaces
-// CI, Old, which is archived, and one whose title key nothing holds.
+// CI, Old, which is archived, and one without a title.
 type ciEnv struct {
 	worker  *ciWorker
+	hub     *recordingHub
 	harness *hubChannelHarness
+	created []*leapmuxv1.CreateWorkspaceRequest
 }
 
-var ciWorkspace, ciArchived, ciLocked = fullTestID("ci"), fullTestID("old"), fullTestID("locked")
+var ciWorkspace, ciArchived, ciUntitled = fullTestID("ci"), fullTestID("old"), fullTestID("untitled")
 
-func startCI(t *testing.T, online bool) ciEnv {
+func startCI(t *testing.T, workers ...*leapmuxv1.Worker) *ciEnv {
 	t.Helper()
-	lost, err := seal.NewMetadataKey(1)
-	require.NoError(t, err)
-	unreadable, err := seal.SealWorkspaceMeta(lost, hubChannelUser, ciLocked, &leapmuxv1.WorkspacePrivateMeta{Title: "CI 2"})
-	require.NoError(t, err)
-	hub := &recordingHub{
-		workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: online}},
+	e := &ciEnv{worker: &ciWorker{}}
+	e.hub = &recordingHub{
+		workers: workers,
 		layout: newStateBuilder().workspace(ciWorkspace, "root-1").leafNode("root-1", "", "m").
 			tabOnWorker(fullTestID("agent"), "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st,
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: ciWorkspace, CreatedBy: hubChannelUser, SealedMeta: sealtest.WorkspaceMeta(t, hubChannelUser, ciWorkspace, "CI")},
-			{Id: ciArchived, CreatedBy: hubChannelUser, SealedMeta: sealtest.WorkspaceMeta(t, hubChannelUser, ciArchived, "Old")},
-			{Id: ciLocked, CreatedBy: hubChannelUser, SealedMeta: unreadable},
+			{Id: ciWorkspace, CreatedBy: hubChannelUser},
+			{Id: ciArchived, CreatedBy: hubChannelUser, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED},
+			{Id: ciUntitled, CreatedBy: hubChannelUser},
 		},
+		titles: map[string]string{ciWorkspace: "CI", ciArchived: "Old"},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{{Id: "archive", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED}},
 			Items:    []*leapmuxv1.SectionItem{{WorkspaceId: ciArchived, SectionId: "archive"}},
 		},
+		createWorkspace: func(req *leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
+			e.created = append(e.created, req)
+			return &leapmuxv1.CreateWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: req.GetWorkspaceId()}}, nil
+		},
 	}
-	worker := &ciWorker{}
-	harness := startHubChannelHarness(t, hub, worker)
-	harness.holdAccountKey()
+	e.harness = startHubChannelHarness(t, e.hub, e.worker)
 	grant, err := authscope.Parse(ciTokenScope)
 	require.NoError(t, err)
-	harness.granted = grant.Close()
-	// A runner starts without the files of an earlier command.
-	require.NoError(t, control.DeleteAccountKeys(harness.url))
-	t.Setenv("LEAPMUX_HUB", harness.url)
-	return ciEnv{worker: worker, harness: harness}
+	e.harness.granted = grant.Close()
+	t.Setenv("LEAPMUX_HUB", e.harness.url)
+	return e
 }
 
 func listedTitles(t *testing.T) map[string]string {
@@ -86,13 +86,17 @@ func listedTitles(t *testing.T) map[string]string {
 	for _, row := range runControl(t, "workspace", "list", "--archived").Data(t)["workspaces"].([]any) {
 		row := row.(map[string]any)
 		titles[row["id"].(string)] = row["title"].(string)
-		assert.Equal(t, row["title"] == lockedTitle, row["locked"] == true)
+		if row["title"] == unavailableTitle {
+			assert.Equal(t, false, row["title_available"])
+		} else {
+			assert.NotContains(t, row, "title_available")
+		}
 	}
 	return titles
 }
 
 func TestWorkspaceTitles_TheTokenOfTheCIGuideSelectsAWorkspaceByItsTitle(t *testing.T) {
-	e := startCI(t, true)
+	e := startCI(t, onlineWorkers("worker-A")...)
 
 	runControl(t, "agent", "open", "--provider", "claude", "--permissions", "smart", "--worker", "name:build-box",
 		"--workspace", "title:CI", "--dir", "/srv/ci/1-1", "--title", "Review 1", "--request-id", "open-1-1").ok(t)
@@ -100,35 +104,261 @@ func TestWorkspaceTitles_TheTokenOfTheCIGuideSelectsAWorkspaceByItsTitle(t *test
 	require.Len(t, calls, 1)
 	assert.Equal(t, ciWorkspace, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetPlacement().GetWorkspaceId())
 
-	assert.Equal(t, map[string]string{ciWorkspace: "CI", ciArchived: "Old", ciLocked: lockedTitle}, listedTitles(t))
+	// The machine answered, so the third workspace has no title. Nobody has to guess about it.
+	assert.Equal(t, map[string]string{ciWorkspace: "CI", ciArchived: "Old", ciUntitled: noTitle}, listedTitles(t))
 	assert.Equal(t, "CI", runControl(t, "workspace", "get", "title:CI").Data(t)["title"])
 	assert.Equal(t, ciArchived, runControl(t, "workspace", "get", "title:Old").Data(t)["id"], "a title also selects an archived workspace")
 	assert.Len(t, runControl(t, "tab", "list", "--workspace", "title:CI").Data(t)["tabs"], 1)
 	assert.Contains(t, runControl(t, "tree").Stdout, `"CI"`)
-	locked := runControl(t, "workspace", "get", "title:CI 2").requireFailure(t, cli.CodeNotFound)
-	assert.Contains(t, strings.Join(locked.Hints, "\n"), "cannot open the title of 1 of your workspaces")
-
-	state, err := control.StateDir()
-	require.NoError(t, err)
-	host, err := control.HubHost(e.harness.url)
-	require.NoError(t, err)
-	assert.NoDirExists(t, filepath.Join(state, "account-keys", host), "the command never gets a key, so it writes no file for one")
+	runControl(t, "workspace", "get", "title:CI 2").requireFailure(t, cli.CodeNotFound)
+	assert.Contains(t, runControl(t, "tree").Stdout, noTitle)
 }
 
-// Nothing but the key of the title seals a title, and a Worker gives that key only to a credential
-// with account:write.
-func TestWorkspaceTitles_ATokenWithoutTheKeyWritesNoTitle(t *testing.T) {
-	startCI(t, true)
-	for _, args := range [][]string{{"create", "New"}, {"rename", "title:CI", "New"}} {
-		failure := runControl(t, append([]string{"workspace"}, args...)...).requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, strings.Join(failure.Hints, "\n"), "recovery-key import", args)
+func TestWorkspaceTitles_TheTokenOfTheCIGuideWritesATitle(t *testing.T) {
+	e := startCI(t, onlineWorkers("worker-A")...)
+	created := runControl(t, "workspace", "create", " New ").Data(t)
+	require.Len(t, e.created, 1)
+	assert.Equal(t, map[string]any{"id": e.created[0].GetWorkspaceId(), "title": "New"}, created)
+
+	opens := e.harness.channelOpens()
+	assert.Equal(t, map[string]any{"id": ciWorkspace, "title": "CI 2"}, runControl(t, "workspace", "rename", "title:CI", "CI 2").Data(t))
+	assert.Equal(t, 1, e.harness.channelOpens()-opens, "the machine that gave the titles also saves the new one")
+	assert.Equal(t, "CI 2", e.harness.titles.title(ciWorkspace))
+	sets := e.harness.titles.sets
+	require.Len(t, sets, 2)
+	assert.NotEmpty(t, sets[0].GetChangeId())
+	assert.NotEqual(t, sets[0].GetChangeId(), sets[1].GetChangeId())
+	assert.Empty(t, sets[1].GetExpectedChangeId(), "the last writer wins")
+	assert.True(t, sets[0].GetNewWorkspace())
+	assert.False(t, sets[1].GetNewWorkspace())
+
+	f := runControl(t, "workspace", "rename", "id:"+ciArchived, "Newer").requireFailure(t, cli.CodeConflict)
+	assert.Equal(t, "cannot rename an archived workspace", f.Message)
+	assert.Equal(t, []string{"restore it first: leapmux workspace unarchive " + ciArchived}, f.Hints)
+	for _, invalid := range []string{" ", "\u0000", strings.Repeat("x", 2000)} {
+		runControl(t, "workspace", "rename", "id:"+ciWorkspace, invalid).requireFailure(t, cli.CodeUsage)
+		runControl(t, "workspace", "create", invalid).requireFailure(t, cli.CodeUsage)
+	}
+	assert.Len(t, e.created, 1)
+	assert.Len(t, e.harness.titles.sets, 2)
+}
+
+func TestWorkspaceTitles_WithoutAMachineThatGivesThem(t *testing.T) {
+	for name, tc := range map[string]struct {
+		workers []*leapmuxv1.Worker
+		prepare func(e *ciEnv)
+		opens   int
+	}{
+		"no machine is online": {workers: []*leapmuxv1.Worker{{Id: "worker-A"}}},
+		"the only machine waits for its first copy": {workers: onlineWorkers("worker-A"), opens: 1, prepare: func(e *ciEnv) {
+			e.harness.titles.status = leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_WAITS_FOR_FIRST_COPY
+		}},
+		"every machine fails": {workers: onlineWorkers("worker-A", "worker-B"), opens: 2, prepare: func(e *ciEnv) {
+			e.harness.titles.failWith(leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, codes.Internal, "the disk is broken")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := startCI(t, tc.workers...)
+			if tc.prepare != nil {
+				tc.prepare(e)
+			}
+			assert.Equal(t, map[string]string{ciWorkspace: unavailableTitle, ciArchived: unavailableTitle, ciUntitled: unavailableTitle}, listedTitles(t))
+			assert.Equal(t, tc.opens, e.harness.channelOpens())
+			f := runControl(t, "workspace", "get", "title:CI").requireFailure(t, cli.CodeUnavailable)
+			assert.Equal(t, `cannot resolve title "CI" because metadata is unavailable for 3 of the listed objects`, f.Message)
+			for _, bare := range []string{"CI", "Fix the login"} {
+				runControl(t, "workspace", "get", bare).requireFailure(t, cli.CodeUnavailable)
+			}
+			assert.Equal(t, unavailableTitle, runControl(t, "workspace", "get", "id:"+ciWorkspace).Data(t)["title"])
+
+			runControl(t, "workspace", "create", "New").requireFailure(t, cli.CodeWorkerOffline)
+			runControl(t, "workspace", "rename", "id:"+ciWorkspace, "New").requireFailure(t, cli.CodeWorkerOffline)
+			assert.Empty(t, e.created, "without a machine for the title, the command creates nothing")
+			assert.Empty(t, e.harness.titles.sets)
+		})
 	}
 }
 
-func TestWorkspaceTitles_WithoutAnOnlineWorkerTheTokenSeesLockedTitles(t *testing.T) {
-	e := startCI(t, false)
-	assert.Equal(t, map[string]string{ciWorkspace: lockedTitle, ciArchived: lockedTitle, ciLocked: lockedTitle}, listedTitles(t))
-	failure := runControl(t, "workspace", "get", "title:CI").requireFailure(t, cli.CodeNotFound)
-	assert.Contains(t, strings.Join(failure.Hints, "\n"), "cannot open the title of 3 of your workspaces")
-	assert.Zero(t, e.harness.channelOpens(), "an offline Worker cannot answer")
+func TestWorkspaceCreate_ReportsAWorkspaceWhoseTitleFailed(t *testing.T) {
+	e := startCI(t, onlineWorkers("worker-A")...)
+	e.harness.titles.failWith(leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure, codes.Unavailable, "the machine is offline")
+	out := runControlText(t, "workspace", "create", "New")
+	assert.Equal(t, cli.ExitUnavailable, out.Code)
+	require.Len(t, e.created, 1)
+	id := e.created[0].GetWorkspaceId()
+	assert.Contains(t, out.Stdout, cli.ShortID(id))
+	assert.Contains(t, out.Stdout, unavailableTitle)
+	assert.Contains(t, out.Stderr, "workspace "+id+" exists now, but its title is not saved: the machine is offline")
+	assert.Contains(t, out.Stderr, "set the title: leapmux workspace rename "+id+" <title>")
+	quiet := runControlText(t, "workspace", "create", "New", "-q")
+	require.Len(t, e.created, 2)
+	assert.Equal(t, e.created[1].GetWorkspaceId()+"\n", quiet.Stdout, "a script still gets the ID")
+	assert.Equal(t, cli.ExitUnavailable, quiet.Code)
+}
+
+// The command prefers the machine that it uses anyway.
+func TestWorkspaceTitles_TheSelectedMachineGivesThem(t *testing.T) {
+	e := startCI(t, onlineWorkers("worker-A", "worker-B", "worker-C")...)
+	runControl(t, "workspace", "list").ok(t)
+	assert.Equal(t, []string{"worker-A"}, e.harness.openedWorkers())
+	require.NoError(t, control.SaveContext(control.ContextConfig{Hub: e.harness.url, Worker: "worker-C"}))
+	runControl(t, "workspace", "list").ok(t)
+	assert.Equal(t, []string{"worker-A", "worker-C"}, e.harness.openedWorkers())
+}
+
+func TestContextUse_StoresTheIDOfAWorkspace(t *testing.T) {
+	e := startCI(t, onlineWorkers("worker-A")...)
+	assert.Equal(t, ciWorkspace, runControl(t, "context", "use", "--workspace", "title:CI").Data(t)["workspace"])
+	assert.Equal(t, ciArchived, runControl(t, "context", "use", "--workspace", "Old", "--ssh", "gpu-box").Data(t)["workspace"], "the command only saves the SSH host")
+	opens := e.harness.channelOpens()
+	assert.Equal(t, ciWorkspace, runControl(t, "context", "use", "--workspace", "id:"+ciWorkspace).Data(t)["workspace"])
+	assert.Equal(t, opens, e.harness.channelOpens(), "an ID needs no title")
+	runControl(t, "context", "use", "--workspace", "title:CI 3").requireFailure(t, cli.CodeNotFound)
+	cfg, err := control.LoadContext()
+	require.NoError(t, err)
+	assert.Equal(t, ciWorkspace, cfg.Workspace, "a failure changes nothing")
+}
+
+// askedMachines answers the question of firstMachine for each Worker.
+type askedMachines struct {
+	asked  chan string
+	answer map[string]chan error
+}
+
+func newAskedMachines(ids ...string) *askedMachines {
+	a := &askedMachines{asked: make(chan string, len(ids)), answer: map[string]chan error{}}
+	for _, id := range ids {
+		a.answer[id] = make(chan error, 1)
+	}
+	return a
+}
+
+func (a *askedMachines) ask(ctx context.Context, id string) (*titleMachine, error) {
+	a.asked <- id
+	select {
+	case err := <-a.answer[id]:
+		if err != nil {
+			return nil, err
+		}
+		return &titleMachine{channel: newPersistentWorkerChannel(nil, id)}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestFirstMachine(t *testing.T) {
+	type result struct {
+		machine *titleMachine
+		err     error
+	}
+	start := func(t *testing.T, a *askedMachines, ids ...string) (context.Context, func(), chan result) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		done := make(chan result, 1)
+		go func() {
+			machine, failures := firstMachine(ctx, clock, ids, a.ask, func(*titleMachine) {})
+			if len(failures) > 0 {
+				done <- result{err: noTitleMachineError(failures)}
+				return
+			}
+			done <- result{machine: machine}
+		}()
+		return ctx, func() { clock.Advance(nextTitleMachineDelay).MustWait(ctx) }, done
+	}
+	t.Run("a machine that hangs gives the turn to the next one after a second", func(t *testing.T) {
+		t.Parallel()
+		a := newAskedMachines("a", "b", "c")
+		ctx, wait, done := start(t, a, "a", "b", "c")
+		assert.Equal(t, "a", receive(t, ctx, a.asked))
+		wait()
+		assert.Equal(t, "b", receive(t, ctx, a.asked))
+		a.answer["b"] <- nil
+		got := receive(t, ctx, done)
+		require.NoError(t, got.err)
+		assert.Equal(t, "b", got.machine.channel.workerID)
+		assert.Empty(t, a.asked, "the third machine needs no question")
+	})
+	t.Run("a machine that fails gives the turn at once", func(t *testing.T) {
+		t.Parallel()
+		a := newAskedMachines("a", "b")
+		ctx, _, done := start(t, a, "a", "b")
+		a.answer["a"] <- errors.New("no such file")
+		a.answer["b"] <- cli.Newf(cli.CodePermissionDenied, "not granted")
+		got := receive(t, ctx, done)
+		assert.Equal(t, cli.CodeWorkerOffline, cli.FromError(got.err).Code)
+		assert.ErrorContains(t, got.err, "no such file")
+	})
+	t.Run("a refused credential is no offline machine", func(t *testing.T) {
+		t.Parallel()
+		a := newAskedMachines("a")
+		ctx, _, done := start(t, a, "a")
+		a.answer["a"] <- cli.Newf(cli.CodePermissionDenied, "not granted")
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(receive(t, ctx, done).err).Code)
+	})
+}
+
+// The search ends after titleMachineLimit, also when every machine hangs.
+func TestFindTitleMachine_EndsWhenEveryMachineHangs(t *testing.T) {
+	e := startCI(t, onlineWorkers("worker-A")...)
+	entered := make(chan struct{}, 1)
+	e.harness.titles.before = func(ctx context.Context, _ string) *titleFailure {
+		entered <- struct{}{}
+		<-ctx.Done()
+		return &titleFailure{code: codes.Canceled}
+	}
+	ctx, clock := testutil.DeadlineContext(t), testutil.NewQuartzMock(t)
+	client, err := newClient(&cli.Invocation{Command: &cobra.Command{}})
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := findTitleMachine(ctx, clock, client, func(context.Context) ([]*leapmuxv1.Worker, error) { return onlineWorkers("worker-A"), nil }, "")
+		done <- err
+	}()
+	receive(t, ctx, entered)
+	for range 5 {
+		clock.Advance(nextTitleMachineDelay).MustWait(ctx)
+	}
+	assert.Equal(t, cli.CodeWorkerOffline, cli.FromError(receive(t, ctx, done)).Code)
+}
+
+// The Hub stores the workspaces, and a machine their titles.
+func TestWorkspaceCommands_ShowSelectAndChangeTheTitles(t *testing.T) {
+	startAccountHub(t)
+	created := runControl(t, "workspace", "create", " Alpha ").Data(t)
+	alpha := created["id"].(string)
+	assert.Equal(t, "Alpha", created["title"])
+	beta := runControl(t, "workspace", "create", "Beta").Data(t)["id"].(string)
+
+	rows := func(args ...string) map[string]map[string]any {
+		t.Helper()
+		byID := map[string]map[string]any{}
+		for _, row := range runControl(t, append([]string{"workspace", "list"}, args...)...).Data(t)["workspaces"].([]any) {
+			byID[row.(map[string]any)["id"].(string)] = row.(map[string]any)
+		}
+		return byID
+	}
+
+	renamed := runControl(t, "workspace", "rename", "title:Alpha", "Gamma").Data(t)
+	assert.Equal(t, map[string]any{"id": alpha, "title": "Gamma"}, renamed)
+	runControl(t, "workspace", "rename", "title:Alpha", "Delta").requireFailure(t, cli.CodeNotFound)
+	runControl(t, "workspace", "rename", "id:"+alpha, "Gamma 2").ok(t)
+	runControl(t, "workspace", "rename", "title:Gamma 2", "Gamma").ok(t)
+
+	assert.Equal(t, map[string]any{"id": beta, "pinned": true}, runControl(t, "workspace", "pin", "title:Beta").Data(t))
+	assert.Equal(t, true, rows()[beta]["pinned"])
+	runControl(t, "workspace", "unpin", "Beta").ok(t)
+	assert.NotContains(t, rows()[beta], "pinned")
+
+	runControl(t, "workspace", "archive", "title:Gamma").ok(t)
+	runControl(t, "workspace", "rename", "title:Gamma", "Delta").requireFailure(t, cli.CodeConflict)
+	assert.NotContains(t, rows(), alpha)
+	all := rows("--archived")
+	require.Len(t, all, 2)
+	assert.Equal(t, "Gamma", all[alpha]["title"])
+	assert.Equal(t, true, all[alpha]["archived"])
+	assert.NotContains(t, all[beta], "archived")
+
+	assert.Equal(t, alpha, runControl(t, "workspace", "unarchive", "title:Gamma").Data(t)["id"], "a title also selects an archived workspace")
+	assert.Equal(t, "Gamma", rows()[alpha]["title"])
+	runControl(t, "workspace", "rename", "id:"+fullTestID("gone"), "Delta").requireFailure(t, cli.CodeNotFound)
 }

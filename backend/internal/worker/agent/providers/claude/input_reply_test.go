@@ -39,7 +39,7 @@ func startTrackedClaudeInput(t *testing.T) (*Agent, *claudeReplyProofSink, *byte
 	cleanupClaudeReplyProcess(t, a)
 	a.sessionID = "native-session"
 	sink.UpdateSessionID(a.sessionID)
-	receipt, err := a.SendInput("The release checklist", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "The release checklist"})
 	require.NoError(t, err)
 	var request UserInputMessage
 	require.NoError(t, json.Unmarshal(stdin.Bytes(), &request))
@@ -230,7 +230,7 @@ func TestClaudeInputReplyKeepsAResultThatArrivesDuringTheStdinWrite(t *testing.T
 		})),
 	})
 	cleanupClaudeReplyProcess(t, a)
-	receipt, err := a.SendInput("The release checklist", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "The release checklist"})
 	require.NoError(t, err)
 	require.NotEmpty(t, receipt.InputID)
 	assert.Equal(t, receipt.InputID, sink.NativeInputTurnBindings()[receipt])
@@ -281,7 +281,7 @@ func TestClaudeInputReplyRoutesBindAndRetireThroughOutputQueueAndDetachesOnBindF
 	cleanupClaudeReplyProcess(t, a)
 	a.sessionID = "native-session"
 	sink.UpdateSessionID(a.sessionID)
-	receipt, err := a.SendInput("The release checklist", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "The release checklist"})
 	require.NoError(t, err)
 	stdin.Reset()
 	queue := agent.OutputQueueFor(a.sink)
@@ -311,7 +311,7 @@ func TestClaudeUnacknowledgedPeerResultStillEndsTurnAndFlushesHeldAPIErrorOnAck(
 
 	// Start a second unacknowledged input and receive a peer result: it must not leave turnActive stuck.
 	a.HandleOutput([]byte(`{"type":"result","subtype":"success","session_id":"native-session","result":"done"}`))
-	_, err := a.SendInput("second", nil)
+	_, err := a.SendInput(agent.Input{Text: "second"})
 	require.NoError(t, err)
 	a.HandleOutput([]byte(`{"type":"result","subtype":"success","session_id":"native-session","origin":{"kind":"peer"},"result":"peer done"}`))
 	active, _ := sink.LastTurnActive()

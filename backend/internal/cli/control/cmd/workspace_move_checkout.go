@@ -72,8 +72,7 @@ func runWorkspaceMoveCheckout(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	hub, err := workspaceOwnerClient(s.c)
-	if err != nil {
+	if _, err := workspaceOwnerClient(s.c); err != nil {
 		return nil, err
 	}
 	source, sections, err := s.resolveWorkspaceAndSections(inv.Arg("workspace"), true)
@@ -109,19 +108,20 @@ func runWorkspaceMoveCheckout(inv *cli.Invocation) (any, error) {
 			WithHint("archive it with \"leapmux workspace archive %[1]s\", or rename it with \"leapmux workspace rename %[1]s <title>\"", source.ID)
 	}
 
-	created, title, err := hub.CreateWorkspace(s.ctx, checkoutTitle(checkout.repoRoot, checkout.branch, checkout.defaultBase), places.sectionOf(source.ID).GetId())
+	created, err := s.createWorkspace(checkoutTitle(checkout.repoRoot, checkout.branch, checkout.defaultBase), places.sectionOf(source.ID).GetId(), checkout.workerID)
 	if err != nil {
 		return nil, err
 	}
-	move, err := s.openCheckoutMove(created.GetId())
+	move, err := s.openCheckoutMove(created.id)
 	if err != nil {
-		return nil, cli.Wrap(cli.FromError(err).Code, err, "workspace "+created.GetId()+" exists now, but no tab moved").
-			WithHint("delete it before you try again: leapmux workspace delete %s", created.GetId())
+		return nil, cli.Wrap(cli.FromError(err).Code, err, "workspace "+created.id+" exists now, but no tab moved").
+			WithHint("delete it before you try again: leapmux workspace delete %s", created.id)
 	}
+	reportMissingTitle(inv.Printer, created)
 	for _, tree := range trees {
 		move.moveTree(tree)
 	}
-	result := checkoutMoveResult{ID: created.GetId(), Title: title, Moved: move.moved, Stayed: move.stayed}
+	result := checkoutMoveResult{ID: created.id, Title: created.shownTitle(), Moved: move.moved, Stayed: move.stayed}
 	for _, notice := range move.notices {
 		_ = inv.Printer.Notice("%s", notice)
 	}

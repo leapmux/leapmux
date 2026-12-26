@@ -44,6 +44,10 @@ claude-code:
       text: >-
         LeapMux turns off the automatic updater of Claude Code in the agents that it starts. Update Claude
         Code yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Claude Code without its
+        own auto memory. In your own terminal, nothing changes. You can import the notes that it has.
 
 codex:
   permissions:
@@ -65,6 +69,12 @@ codex:
       text: >-
         When Codex needs a new sign-in, sign in on the machine that runs the agent. Then click **Recover
         Login** above the composer. See [Recover a login](/docs/agents/input-queue/#recover-a-login).
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Codex without its own
+        memories. Codex in your own terminal still learns from the sessions in LeapMux. The sandbox of Codex
+        blocks the `leapmux` command while its network is off, so Codex asks you for permission to run it outside the
+        sandbox.
 
 antigravity-cli:
   permissions:
@@ -131,6 +141,10 @@ github-copilot:
       text: >-
         LeapMux turns off the automatic updater of the Copilot CLI in the agents that it starts. Update it
         yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts GitHub Copilot without
+        its own memory. LeapMux cannot import the facts of that memory, because Copilot keeps them on GitHub.
 
 pi:
   permissions:
@@ -190,6 +204,10 @@ oh-my-pi:
       text: >-
         The setting is called **Thinking Level**. **Auto** is the automatic level of Oh My Pi. Before each
         message, Oh My Pi asks a model how hard the task is, and it selects the level from the answer.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, Oh My Pi also uses its own memory if you
+        turned that on in its settings.
 
 grok-build:
   permissions:
@@ -209,6 +227,10 @@ grok-build:
       text: >-
         LeapMux turns off the automatic updater of Grok Build in the agents that it starts. Update Grok
         Build yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, Grok Build also uses its own memory if
+        you turned that on in its settings.
 
 devin:
   permissions:
@@ -259,6 +281,11 @@ muse-code:
       text: >-
         LeapMux turns off the automatic updater of Muse Code in the agents that it starts. Update Muse Code
         yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Muse Code without its own
+        memory. You can import the notes that it has. The sandbox of Muse Code blocks the `leapmux` command
+        while its network is off, so Muse Code asks you for permission to run it outside the sandbox.
 
 command-code:
   permissions:

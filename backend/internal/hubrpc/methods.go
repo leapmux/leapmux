@@ -68,19 +68,14 @@ var Registry = registry(
 	entry[leapmuxv1.GetWorkspaceRequest, leapmuxv1.GetWorkspaceResponse](leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure),
 	entry[leapmuxv1.CreateWorkspaceRequest, leapmuxv1.CreateWorkspaceResponse](leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure),
 	entry[leapmuxv1.ListArchivedWorkspacesRequest, leapmuxv1.ListArchivedWorkspacesResponse](leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure),
-	entry[leapmuxv1.UpdateWorkspaceMetaRequest, leapmuxv1.UpdateWorkspaceMetaResponse](leapmuxv1connect.WorkspaceServiceUpdateWorkspaceMetaProcedure),
 	entry[leapmuxv1.SetWorkspacePinnedRequest, leapmuxv1.SetWorkspacePinnedResponse](leapmuxv1connect.WorkspaceServiceSetWorkspacePinnedProcedure),
 	entry[leapmuxv1.MoveWorkspaceRequest, leapmuxv1.MoveWorkspaceResponse](leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure),
 	entry[leapmuxv1.DeleteWorkspaceRequest, leapmuxv1.DeleteWorkspaceResponse](leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure),
-	entry[leapmuxv1.GetAccountKeyHeadRequest, leapmuxv1.GetAccountKeyHeadResponse](leapmuxv1connect.AccountKeyServiceGetAccountKeyHeadProcedure),
-	entry[leapmuxv1.AdvanceAccountKeyEpochRequest, leapmuxv1.AdvanceAccountKeyEpochResponse](leapmuxv1connect.AccountKeyServiceAdvanceAccountKeyEpochProcedure),
-	entry[leapmuxv1.PutWorkerSealedAccountKeysRequest, leapmuxv1.PutWorkerSealedAccountKeysResponse](leapmuxv1connect.AccountKeyServicePutWorkerSealedAccountKeysProcedure),
 	entry[leapmuxv1.ListSectionsRequest, leapmuxv1.ListSectionsResponse](leapmuxv1connect.SectionServiceListSectionsProcedure),
 	entry[leapmuxv1.MoveSectionRequest, leapmuxv1.MoveSectionResponse](leapmuxv1connect.SectionServiceMoveSectionProcedure),
 	entry[leapmuxv1.ListWorkersRequest, leapmuxv1.ListWorkersResponse](leapmuxv1connect.WorkerManagementServiceListWorkersProcedure),
 	entry[leapmuxv1.GetWorkerInventoryRequest, leapmuxv1.GetWorkerInventoryResponse](leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure),
 	entry[leapmuxv1.GetWorkerRequest, leapmuxv1.GetWorkerResponse](leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure),
-	entry[leapmuxv1.GetWorkerPublicKeysRequest, leapmuxv1.GetWorkerPublicKeysResponse](leapmuxv1connect.WorkerManagementServiceGetWorkerPublicKeysProcedure),
 )
 
 // registry keys each descriptor by its full procedure path, which is the

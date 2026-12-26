@@ -3,7 +3,7 @@ title: "Fermer et supprimer des worktrees"
 description: "Décidez du sort du travail à la fermeture du dernier onglet d’un worktree Git, supprimez un worktree sans perdre de commits et nettoyez les anciens worktrees."
 type: docs
 weight: 7
-source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
+source_blob: 51abeeec04cae347d4289b0966178ad29643e254
 ---
 
 Cette page montre ce que vous pouvez perdre lorsque vous fermez ou supprimez un [worktree](/docs/workspace/worktrees-and-branches/), et comment trouver et supprimer ceux dont vous n’avez plus besoin.
@@ -133,5 +133,5 @@ LeapMux ne peut pas savoir si Git a terminé l’opération. Vérifiez la branch
 ## Pages associées {#related}
 
 - [Worktrees et branches](/docs/workspace/worktrees-and-branches/) : créez un worktree, puis validez et poussez le travail.
-- [Archiver ou supprimer un espace de travail](/docs/workspace/workspaces/#archive-or-delete-a-workspace) : ce qu’un espace de travail laisse sur le disque.
+- [Archiver ou supprimer un espace de travail](/docs/workspace/archive-and-delete/) : ce qu’un espace de travail laisse sur le disque.
 - [Commandes Git et de fichiers](/docs/reference/commands/git-and-files/) : inspectez et supprimez des worktrees depuis un script.

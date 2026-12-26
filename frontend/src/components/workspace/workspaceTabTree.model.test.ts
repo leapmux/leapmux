@@ -7,7 +7,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { checkoutPlaceKey } from './branchKeys'
+import { checkoutPlaceKey, formatGitOriginUrl } from './branchKeys'
 import {
   anyTabHasNotification,
   buildBranchRef,
@@ -47,6 +47,7 @@ function seedRepo(
     repoRoot: git.repoRoot ?? '',
     branch: git.branch ?? '',
     originUrl: git.originUrl ?? '',
+    repositoryKey: formatGitOriginUrl(git.originUrl ?? '').toLowerCase(),
     isWorktree: git.isWorktree ?? false,
     diffAdded: git.diffAdded ?? 0,
     diffDeleted: git.diffDeleted ?? 0,
@@ -679,12 +680,22 @@ describe('workspacePlaceText', () => {
   it.each<[string, Tab, string]>([
     ['the branch of a checkout', checkout, 'feat/pkce'],
     ['the label of a folder', agent('/home/dev/meeting-notes'), '…/meeting-notes'],
+    ['the label of a folder on Windows', agent('C:\\dev\\meeting-notes'), '…\\meeting-notes'],
     ['a scratch folder without its random name', scratch, 'Scratch'],
   ])('is %s, unless the title says the same', (_label, tab, text) => {
     seedRepo('w1', '/repo', { branch: 'feat/pkce' })
     expect(placeOf('Notes', tab)).toBe(text)
     expect(placeOf(`${text} again`, tab)).toBe(text)
     expect(placeOf(text, tab)).toBeUndefined()
+  })
+
+  it('is absent when only the name of the folder is the title', () => {
+    expect(placeOf('meeting-notes', agent('/home/dev/meeting-notes'))).toBeUndefined()
+    expect(placeOf('meeting-notes', agent('C:\\dev\\meeting-notes'))).toBeUndefined()
+    expect(placeOf('notes', agent('/home/dev/meeting-notes'))).toBe('…/meeting-notes')
+    // The folder of a checkout is not what the row shows, so its name does not count.
+    seedRepo('w1', '/repo', { branch: 'main' })
+    expect(placeOf('repo', checkout)).toBe('main')
   })
 
   it('says that a checkout has no branch', () => {
@@ -1000,6 +1011,28 @@ describe('pinned places', () => {
       displayLabel: '/repo',
       statusLabel: 'Replaced',
     })
+  })
+
+  it('groups a pin with the repository of its Worker, and keeps the URL to copy', () => {
+    const pin = (pinId: string, workerId: string, originUrl: string) => ({
+      pinId,
+      workerId,
+      path: '/repo',
+      gitToplevel: '/repo',
+      repoLabel: 'repo',
+      branchName: 'main',
+      state: 'ready' as const,
+      originUrl,
+      repositoryKey: 'github.com/org/app',
+    })
+    const tree = buildTree([], repoGitStore, [], undefined, undefined, [
+      pin('ssh', 'w1', 'git@github.com:Org/App.git'),
+      pin('https', 'w2', 'https://github.com/org/app'),
+    ])
+    expect(tree.places).toMatchObject([
+      { repoKey: 'github.com/org/app', repoLabel: 'github.com/org/app', originUrl: 'https://github.com/org/app' },
+      { repoKey: 'github.com/org/app', repoLabel: 'github.com/Org/App', originUrl: 'git@github.com:Org/App.git' },
+    ])
   })
 
   it('keeps pinned checkout, directory, and unresolved labels stable across offline, loading, and unknown states', () => {

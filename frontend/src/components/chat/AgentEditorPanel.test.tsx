@@ -1,7 +1,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ParentComponent } from 'solid-js'
 import type { AgentEditorPanelProps } from './AgentEditorPanel'
-import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler } from './controls/types'
+import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerResult } from './controls/types'
 import type { PlanDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ControlRequest } from '~/stores/control.store'
@@ -386,7 +386,7 @@ describe('agent editor panel question selection notes', () => {
         questions: [question],
       },
     })
-    const onControlAnswer = vi.fn<ControlAnswerHandler>(async () => true)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>(async () => 'answered')
     renderPanel({
       agentProvider: provider,
       controlStore,
@@ -440,7 +440,7 @@ describe('agent editor panel question selection notes', () => {
     })
     renderPanel({
       controlStore,
-      onControlAnswer: async () => true,
+      onControlAnswer: async () => 'answered',
     })
     await vi.waitFor(() => expect(screen.getByTestId('question-option-Postgres')).toBeVisible())
     fireEvent.click(screen.getByTestId('question-option-Postgres'))
@@ -593,11 +593,11 @@ describe('AgentEditorPanel', () => {
     addControlRequest(controlStore, { requestId: 'permission', ...fields, claimToken: 'claim' })
     let resolveDelivery!: () => void
     let rejectDelivery!: (error: Error) => void
-    const delivery = new Promise<void>((resolve, reject) => {
-      resolveDelivery = resolve
+    const delivery = new Promise<ControlAnswerResult>((resolve, reject) => {
+      resolveDelivery = () => resolve('answered')
       rejectDelivery = reject
     })
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockReturnValueOnce(delivery).mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockReturnValueOnce(delivery).mockResolvedValue('answered')
     renderPanel({ controlStore, onControlAnswer })
     try {
       await waitForControlActionsReady()
@@ -762,7 +762,7 @@ describe('AgentEditorPanel', () => {
   // writes, so the panel rebuilds the footer whatever the slot keys on.)
   it('empties the plan switches for a re-ask of the same request id', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     const plan = (claimToken: string) => ({
       requestId: 'plan-1',
       ...planRequest(),
@@ -796,7 +796,7 @@ describe('AgentEditorPanel', () => {
   // click time would lose both values as soon as the store changed.
   it('answers with the rendered request id and its per-instance claim token', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     addControlRequest(controlStore, {
       requestId: 'plan-1',
       ...planRequest(),
@@ -821,7 +821,7 @@ describe('AgentEditorPanel', () => {
   // must pass the absent token through rather than substitute a placeholder.
   it('answers with no claim token when the rendered request carries none', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     addControlRequest(controlStore, {
       requestId: 'plan-1',
       ...planRequest(),
@@ -866,7 +866,7 @@ describe('AgentEditorPanel', () => {
   // wider key.
   it('clears only the answered request drafts and ask state', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     addControlRequest(controlStore, {
       requestId: 'plan-1',
       ...planRequest(),
@@ -913,7 +913,7 @@ describe('AgentEditorPanel', () => {
   // under a page key it could never write must not be swept away with it.
   it('clears every per-page draft of the answered question set', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     addControlRequest(controlStore, {
       requestId: 'ask-1',
       ...questionRequest(),
@@ -1024,7 +1024,7 @@ describe('AgentEditorPanel', () => {
   // itself, and the Worker applies that mode, so only the plan offers the choice.
   it('offers the permission choice of a subagent for its plan, and not for an ordinary request', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     const onSettingChange = vi.fn()
     addControlRequest(controlStore, {
       requestId: 'plan-1',
@@ -1137,7 +1137,7 @@ describe('AgentEditorPanel', () => {
 
   it('blocks plan approval until the saved permission choice restores', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     addControlRequest(controlStore, {
       requestId: 'plan-1',
       ...planRequest(),
@@ -1237,7 +1237,7 @@ describe('AgentEditorPanel', () => {
   // storage that nothing can ever read again.
   it('discards the persisted switches of the answered request', async () => {
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue('answered')
     addControlRequest(controlStore, {
       requestId: 'plan-1',
       ...planRequest(),
@@ -1464,7 +1464,7 @@ describe('agent editor panel pending questions', () => {
     })
     renderPanel({
       controlStore,
-      onControlAnswer: async () => true,
+      onControlAnswer: async () => 'answered',
     })
 
     fireEvent.click(screen.getByTestId('pending-questions-answer'))
@@ -1516,11 +1516,11 @@ describe('agent editor panel pending questions', () => {
       },
       nonBlocking: true,
     })
-    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => true)
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => 'answered')
     renderPanel({
       agentProvider: AgentProvider.CODEX,
       controlStore,
-      onControlAnswer: async () => true,
+      onControlAnswer: async () => 'answered',
       onControlAnswerGroup,
     })
 
@@ -1628,9 +1628,9 @@ describe('agent editor panel pending questions', () => {
     })
     const onControlAnswer = vi.fn<ControlAnswerHandler>(async (request) => {
       controlStore.removeRequest(request.agentId, request.requestId, request.claimToken)
-      return true
+      return 'answered'
     })
-    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => true)
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => 'answered')
     renderPanel({
       agentProvider: AgentProvider.CODEX,
       controlStore,
@@ -1707,11 +1707,11 @@ describe('agent editor panel pending questions', () => {
       },
       nonBlocking: true,
     })
-    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => true)
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => 'answered')
     renderPanel({
       agentProvider: AgentProvider.CODEX,
       controlStore,
-      onControlAnswer: async () => true,
+      onControlAnswer: async () => 'answered',
       onControlAnswerGroup,
     })
 
@@ -1877,7 +1877,7 @@ describe('agent editor panel', () => {
     const onRecoverInputProcess = vi.fn()
     const onSetQueuePaused = vi.fn(async () => {})
     const controlStore = createControlStore()
-    const onControlAnswer = vi.fn<ControlAnswerHandler>(async () => true)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>(async () => 'answered')
     if (blockingControl) {
       addControlRequest(controlStore, {
         requestId: 'pending-permission',
@@ -3205,7 +3205,7 @@ describe('agent editor panel schedule send', () => {
     })
     renderPanel({
       controlStore,
-      onControlAnswer: async () => true,
+      onControlAnswer: async () => 'answered',
     })
     await vi.waitFor(() => expect(screen.getByTestId('control-banner')).toBeInTheDocument())
     // The control-response action cluster carries no schedule trigger: a reply

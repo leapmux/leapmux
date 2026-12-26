@@ -102,7 +102,8 @@ export const sshRemoveOptions = style({
   marginTop: 'var(--space-3)',
 })
 
-export const sshRemoveCheckbox = style({
+/** A choice in a dialog that removes a Worker or an SSH host. */
+export const removalCheckbox = style({
   display: 'flex',
   alignItems: 'flex-start',
   gap: 'var(--space-2)',

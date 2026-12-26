@@ -274,6 +274,9 @@ func (ProviderDefaults) ReadControlRequest(ControlRequestInput) *leapmuxv1.Contr
 	return GenericPermissionPrompt()
 }
 
+// ShellCommandOf defaults to no command, so the user answers each request.
+func (ProviderDefaults) ShellCommandOf(ControlRequestInput) (string, bool) { return "", false }
+
 // AnswerControlRequest defaults to the answer of the generic permission
 // prompt: the neutral allow, which sends the request's input back unchanged,
 // or the neutral deny.

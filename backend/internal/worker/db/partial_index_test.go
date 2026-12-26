@@ -244,6 +244,19 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:  "CountAgentMessagesBySpanIDAndSource",
+			index: "idx_messages_span_id",
+			run: func(t *testing.T) {
+				count, err := q.CountAgentMessagesBySpanIDAndSource(t.Context(),
+					queries.CountAgentMessagesBySpanIDAndSourceParams{
+						AgentID: "agent", SpanID: "call",
+						Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+					})
+				require.NoError(t, err)
+				require.Zero(t, count)
+			},
+		},
+		{
 			name:  "ListLandmarksByAgentID",
 			index: "idx_messages_landmark",
 			run: func(t *testing.T) {

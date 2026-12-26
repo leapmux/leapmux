@@ -683,8 +683,8 @@ func TestRunAgentList_ParentFilterCrossWorkspaceFallback(t *testing.T) {
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 				return &leapmuxv1.ListWorkspacesResponse{
 					Workspaces: []*leapmuxv1.Workspace{
-						{Id: wsParent, SealedMeta: fakeSealedTitle("Parent WS")},
-						{Id: wsChild, SealedMeta: fakeSealedTitle("Child WS")},
+						{Id: wsParent},
+						{Id: wsChild},
 					},
 				}, nil
 			case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:

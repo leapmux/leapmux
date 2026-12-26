@@ -1,6 +1,6 @@
 -- name: CreateWorkspace :exec
-INSERT INTO workspaces (id, owner_user_id, sealed_meta, pinned, root_node_id)
-VALUES (?, ?, ?, ?, ?);
+INSERT INTO workspaces (id, owner_user_id, pinned, root_node_id)
+VALUES (?, ?, ?, ?);
 
 -- name: ReservePin :exec
 INSERT INTO checkout_pin_reservations (owner_user_id, worker_id, pin_id, expires_ms)
@@ -90,13 +90,6 @@ WHERE wsi.user_id = sqlc.arg(user_id)
 ORDER BY wsi.position, wsi.workspace_id
 LIMIT ?;
 
--- name: UpdateWorkspaceMeta :execresult
--- The revision guard refuses a write from a client that did not see the latest
--- metadata. The Hub cannot merge two envelopes.
-UPDATE workspaces SET sealed_meta = sqlc.arg(sealed_meta), revision = revision + 1
-WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id)
-  AND revision = sqlc.arg(expected_revision) AND deleted_at IS NULL;
-
 -- name: SetWorkspacePinned :execresult
 UPDATE workspaces SET pinned = sqlc.arg(pinned)
 WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
@@ -113,7 +106,12 @@ UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND own
 UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: HardDeleteWorkspacesBefore :execresult
-DELETE FROM workspaces WHERE id IN (SELECT w.id FROM (SELECT workspaces.id FROM workspaces WHERE workspaces.deleted_at IS NOT NULL AND workspaces.deleted_at < ? ORDER BY workspaces.deleted_at ASC, workspaces.id ASC LIMIT 1000) w);
+-- The row of a deleted workspace stays while its title in the account store is not deleted,
+-- because SyncAccountStore reads from it which titles the Workers must delete.
+-- The condition stands inside the query with the LIMIT. Outside of it, 1,000 rows that must
+-- stay would stop the cleanup of every later one.
+DELETE FROM workspaces WHERE id IN (SELECT w.id FROM (SELECT workspaces.id FROM workspaces WHERE workspaces.deleted_at IS NOT NULL AND workspaces.deleted_at < ?
+  AND NOT EXISTS (SELECT 1 FROM account_store_revisions r WHERE r.user_id = workspaces.owner_user_id AND r.object_id = CONCAT('workspace/', workspaces.id) AND NOT r.deleted) ORDER BY workspaces.deleted_at ASC, workspaces.id ASC LIMIT 1000) w);
 
 -- name: ListAccessibleWorkspacesByExactID :many
 SELECT w.* FROM workspaces w

@@ -1,5 +1,6 @@
 /// <reference types="vitest/globals" />
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { AccountStoreLevel } from '~/generated/proto/leapmux/v1/account_store_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -12,6 +13,7 @@ import { create } from '@bufbuild/protobuf'
 import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
+import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalSnapshotSchema, AgentProvider, AgentStatus, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -50,6 +52,7 @@ import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
 import { createWorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
+import { createAccountStoreStore } from '~/stores/accountStore.store'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
@@ -99,6 +102,7 @@ interface OpenedStream {
   onTabStatusChanged: (evt: { tabId: string, status: TabStatusView | undefined }, meta?: WorkerPrivateEventMeta) => void
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[], meta?: WorkerPrivateEventMeta) => void
   onSshHostsChanged: (hosts: SshHost[], meta?: WorkerPrivateEventMeta) => void
+  onAccountStore: (evt: AccountStoreLevel, meta?: WorkerPrivateEventMeta) => void
   onTabCloseFinished: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }, meta?: WorkerPrivateEventMeta) => void
   onSubscribed: () => void
   onDisconnected?: (() => void) | undefined
@@ -158,6 +162,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabStatusChanged: wrapMeta<{ tabId: string, status: TabStatusView | undefined }>(o.onTabStatusChanged),
     onTabTunnelsChanged: wrapMeta<WorkerTabTunnel[]>(o.onTabTunnelsChanged),
     onSshHostsChanged: wrapMeta<SshHost[]>(o.onSshHostsChanged),
+    onAccountStore: wrapMeta<AccountStoreLevel>(o.onAccountStore),
     onTabCloseFinished: wrapMeta<{ tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }>(o.onTabCloseFinished),
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
     onDisconnected: o.onDisconnected as OpenedStream['onDisconnected'],
@@ -239,6 +244,54 @@ describe('useWorkerPrivateStreams', () => {
       }),
     }
   }
+
+  it('keeps where the account store of each machine stands, and only while the machine is online', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const [workers, setWorkers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+          create(WorkerSchema, { id: 'w2', online: true }),
+        ])
+        const accountStore = createAccountStoreStore()
+        useWorkerPrivateStreams({
+          workers,
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          accountStore,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const [first, second] = opened
+        const ready = (position: bigint) => create(AccountStoreLevelSchema, { status: AccountStoreStatus.READY, position })
+        first!.onAccountStore(ready(2n))
+        second!.onAccountStore(ready(1n))
+        expect(accountStore.source()?.workerId).toBe('w1')
+
+        first!.onDisconnected?.()
+        expect([...accountStore.levels().keys()]).toEqual(['w2'])
+        first!.onAccountStore(ready(2n))
+        expect(accountStore.source()?.workerId, 'the machine is back').toBe('w1')
+
+        setWorkers([create(WorkerSchema, { id: 'w2', online: true })])
+        await flush()
+        expect([...accountStore.levels().keys()]).toEqual(['w2'])
+        first!.onAccountStore(ready(9n))
+        expect(accountStore.levels().has('w1'), 'a closed stream says nothing any more').toBe(false)
+
+        setWorkers([])
+        await flush()
+        expect(accountStore.levels().size, 'the last machine went offline').toBe(0)
+      }
+      finally { dispose() }
+    })
+  })
 
   it('reads a review again after each signal, and after each bootstrap, which replays none', async () => {
     await createRoot(async (dispose) => {

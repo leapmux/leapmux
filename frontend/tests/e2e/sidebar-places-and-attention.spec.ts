@@ -3,6 +3,7 @@ import type { ServerInfo } from './fixtures'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { treeIndentPx } from '../../src/styles/tokens'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
@@ -112,11 +113,13 @@ test.describe('unified flat places and needs attention section', () => {
     const groupToggle = primaryCheckout.getByRole('button', { name: 'Toggle Group' })
     const workspaceToggle = workspace.getByTestId(`workspace-chevron-${workspaceId}`)
     const x = (element: Locator) => element.evaluate(el => el.getBoundingClientRect().x)
+    // The checkout stands directly below its workspace, and each level below it is one step further right.
     expect(await x(groupToggle.locator('svg'))).toBe(await x(workspaceToggle.locator('svg')))
-    const titleLeft = await x(workspace.getByTestId('workspace-title'))
-    expect(await x(primaryCheckout.getByTestId('checkout-label')) - titleLeft).toBe(20)
-    expect(await x(parentRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(36)
-    expect(await x(childRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(52)
+    expect(await x(primaryCheckout.locator('svg').nth(1))).toBe(await x(workspace.getByTestId('workspace-title')))
+    expect(await x(parentRow.locator('[data-disclosure] svg')) - await x(groupToggle.locator('svg'))).toBe(treeIndentPx)
+    const checkoutLeft = await x(primaryCheckout.getByTestId('checkout-label'))
+    expect(await x(parentRow.getByTestId('sidebar-tab-label')) - checkoutLeft).toBe(treeIndentPx)
+    expect(await x(childRow.getByTestId('sidebar-tab-label')) - checkoutLeft).toBe(2 * treeIndentPx)
 
     // Give the repository and branch exactly enough space for both strings.
     const label = primaryCheckout.getByTestId('checkout-label')
@@ -850,6 +853,8 @@ test.describe('unified flat places and needs attention section', () => {
     await finishSlide(0, two)
 
     const dismiss = panel.getByTestId('needs-attention-dismiss').first()
+    // The buttons wait after the entries moved, and `press` does not wait for a button that is off.
+    await expect(dismiss).toBeEnabled()
     await dismiss.press('Enter')
     checkMovingRows(await finishSlide(two, one), true)
     await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
@@ -863,12 +868,12 @@ test.describe('unified flat places and needs attention section', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await exitShell(3, 1)
     await exitShell(4, 2)
-    await expect(panel).toHaveCSS('height', `${two}px`)
+    await expect.poll(panelHeight).toBeCloseTo(two, 0)
     const hasMotion = () => panel.evaluate(el => el.getAnimations({ subtree: true })
       .some(a => !(a instanceof CSSTransition) || ['height', 'transform'].includes(a.transitionProperty)))
     expect(await hasMotion()).toBe(false)
     await dismiss.click()
-    await expect(panel).toHaveCSS('height', `${one}px`)
+    await expect.poll(panelHeight).toBeCloseTo(one, 0)
     await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
     expect(await hasMotion()).toBe(false)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -959,6 +964,8 @@ test.describe('unified flat places and needs attention section', () => {
     checkReplacement(await finishSlide(two, preview, true), true)
     const middle = needsAttentionRows(page).nth(slot)
     await expect(middle).toContainText('Build 3')
+    // The buttons wait after the entries moved, and `press` does not wait for a button that is off.
+    await expect(middle.getByTestId('needs-attention-dismiss')).toBeEnabled()
     await middle.getByTestId('needs-attention-dismiss').press('Enter')
     checkReplacement(await finishSlide(preview, two, true), false)
     await expect(middle).toContainText('Build 2')

@@ -3,7 +3,7 @@ title: "File d’attente, envois planifiés et réorientation"
 description: "Envoyez des messages pendant qu’un agent travaille : dans le tour en cours, en file d’attente ou à une heure planifiée. Gérez aussi les pauses et les échecs."
 type: docs
 weight: 3
-source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
+source_blob: 52a8ac4d611ddede186dbbad2563ad77f97d1cf5
 ---
 
 Vous pouvez envoyer des messages à un agent pendant qu’il travaille. Cette page explique à quel moment l’agent les lit, et comment modifier ce comportement.
@@ -33,7 +33,7 @@ Dans le menu **+** du composer, **Send and Steer** permute les deux combinaisons
 
 LeapMux conserve la file d’attente sur la machine de l’agent. Les messages restent en place lorsque vous rechargez la page, que vous ouvrez LeapMux sur un autre appareil ou que vous redémarrez LeapMux.
 
-Depuis la ligne de commande, `leapmux agent send` place un message dans la file d’attente. Ajoutez `--steer` pour l’insérer dans le tour en cours, ou `--at +10m` pour le planifier. `--preempt` interrompt le tour en cours, puis envoie ce message avant tous les autres. Cette option fonctionne avec tous les agents, et le travail que le tour n’a pas terminé est perdu.
+Depuis la ligne de commande, `leapmux agent send` place un message dans la file d’attente. Ajoutez `--steer` pour l’insérer dans le tour en cours, ou `--at +10m` pour le planifier. `--preempt` interrompt le tour en cours, puis envoie ce message avant tous les autres. Cette option fonctionne avec tous les agents, et le travail que le tour n’a pas terminé est perdu. Lorsque le message doit attendre, la sortie en indique la raison et donne la commande qui permet à l’agent de le recevoir plus tôt.
 
 ## Modifier les messages en attente {#change-the-messages-that-wait}
 

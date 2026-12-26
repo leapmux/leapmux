@@ -100,6 +100,10 @@ export const axisChipBar = style([
         outline: '2px solid var(--ring)',
         outlineOffset: '-2px',
       },
+      '&:disabled': {
+        opacity: 0.65,
+        cursor: 'default',
+      },
     },
   },
 ])

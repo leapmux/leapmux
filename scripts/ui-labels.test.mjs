@@ -34,6 +34,8 @@ const TWO_SPELLINGS = new Set([
   'base branch',
   // The group of the workspaces, and the state of a task.
   'in progress',
+  // The menu item, and the row of the Preferences for the same setting.
+  'compact indentation',
 ])
 
 /** The texts that a button or a title shows and that are not the name of an action. */

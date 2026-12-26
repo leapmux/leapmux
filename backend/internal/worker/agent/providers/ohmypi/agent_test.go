@@ -25,7 +25,7 @@ func TestSendInputArmsTheTurnAndReturnsAReceipt(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 
-	receipt, err := r.agent.SendInput("say hello", nil)
+	receipt, err := r.agent.SendInput(agent.Input{Text: "say hello"})
 	require.NoError(t, err)
 
 	prompts := r.commandsOfType(CommandPrompt)
@@ -69,7 +69,7 @@ func TestSendInputForSessionRejectsMissingAndReplacedSessions(t *testing.T) {
 	r.agent.Mu.Lock()
 	sessionID := r.agent.sessionIdentityLocked()
 	r.agent.Mu.Unlock()
-	receipt, err := r.agent.SendInputForSession(sessionID, "for this session", nil)
+	receipt, err := r.agent.SendInputForSession(sessionID, agent.Input{Text: "for this session"})
 	require.NoError(t, err)
 	assert.Equal(t, sessionID, receipt.SessionID)
 	assert.NotEmpty(t, receipt.InputID)
@@ -1027,7 +1027,7 @@ func TestPDFPathDelivery(t *testing.T) {
 				t.Parallel()
 				r := newRig(t)
 				r.agent.workingDir = t.TempDir()
-				_, err := r.agent.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				_, err := r.agent.SendInputForSession("old", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
 				if mode == "bridge" {
 					r.agent.steerBridge = ompSteerBridge{Capability: "pdf", Prefix: "bridge:"}
@@ -1041,7 +1041,7 @@ func TestPDFPathDelivery(t *testing.T) {
 					var receipt agent.NativeInputReceipt
 					var err error
 					if mode == "send" {
-						receipt, err = r.agent.SendInputForSession(r.agent.sessionID, text, files)
+						receipt, err = r.agent.SendInputForSession(r.agent.sessionID, agent.Input{Text: text, Attachments: files})
 					} else {
 						receipt, err = r.agent.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
 					}

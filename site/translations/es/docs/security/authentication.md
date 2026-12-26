@@ -3,7 +3,7 @@ title: "Inicio de sesión y elevación de privilegios"
 description: "Quién puede iniciar sesión en un Hub de LeapMux, por qué vuelve a pedirle la contraseña, qué credenciales pueden actuar en su nombre y cuánto dura cada una."
 type: docs
 weight: 2
-source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
+source_blob: 8e526d631d93120a4bd9a811df029a7b1859cf45
 ---
 
 Esta página responde a tres preguntas: quién puede iniciar sesión, por qué LeapMux vuelve a pedirle la contraseña en ocasiones, y qué puede actuar en su nombre y durante cuánto tiempo.
@@ -109,6 +109,8 @@ Una aplicación recibe una parte de los derechos que tiene usted. Nunca recibe u
 Una aplicación con un permiso `admin:` actúa en nombre de un administrador, por lo que puede hacer más cosas en el Hub. Por ejemplo, puede retirar otras aplicaciones, eliminar cuentas o quitar un proveedor de inicio de sesión.
 
 Su contraseña no figura en esta lista. Una aplicación con el permiso `account:write` puede cambiarla si su registro permite la elevación y usted confirma en el navegador. Cuando usted revoca el acceso de la aplicación, la contraseña nueva se mantiene. Conceda `account:write` y la elevación a la vez solo a una aplicación a la que confiaría toda su cuenta.
+
+El permiso `memory:write` exige la misma precaución. Una aplicación con este permiso puede escribir las [instrucciones](/docs/workspace/shared-memory/) que siguen los agentes de usted en todas las máquinas.
 
 Cuando el Hub puede enviar correo electrónico y su dirección está verificada, el Hub le escribe cada vez que una aplicación obtiene una credencial para su cuenta y cada vez que se registra un Worker. Un Worker conserva su acceso cuando usted cambia la contraseña, así que [anule el registro](/docs/machines/workers/#remove-a-machine) de los Workers que no reconozca.
 

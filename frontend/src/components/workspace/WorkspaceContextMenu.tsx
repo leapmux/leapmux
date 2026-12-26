@@ -49,7 +49,7 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   /** Open a new agent / terminal at one of this workspace's checkouts. */
   startActions?: WorkspaceStartActions
   onRename: () => void
-  /** Why this browser cannot rename the workspace now, or undefined when it can. */
+  /** Why nobody can rename the workspace now, or undefined when the user can. */
   renameBlockedReason?: string | undefined
   isPinned: boolean
   onSetPinned: (pinned: boolean) => void

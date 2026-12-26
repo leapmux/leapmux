@@ -182,7 +182,7 @@ func TestFolderTrustAsksAgainInAReplacedSession(t *testing.T) {
 	h.agent.checkFolderTrust()
 	require.Equal(t, 1, sink.PublishedControlCount(), "the old session has an unanswered question")
 	oldID := h.agent.currentNativeSessionID()
-	newID, err := h.agent.ClearContext()
+	newID, err := h.agent.ClearContext("")
 	require.NoError(t, err)
 	require.NotEqual(t, oldID, newID)
 	assert.Equal(t, []string{copilotFolderTrustRequestID}, sink.CanceledControls())

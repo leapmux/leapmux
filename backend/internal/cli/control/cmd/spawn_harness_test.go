@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -57,12 +58,17 @@ func shortIPCSocket(t *testing.T) string {
 // therefore gets PermissionDenied here, which is the case each test
 // below asserts the command survives.
 type recordingHub struct {
+	// account, when non-nil, is the store of a real Hub. The harness with a channel then serves the
+	// workspaces and the sections from it.
+	account store.Store
 	// answer, when non-nil, answers every call instead of the fields below.
 	answer            func(procedure string, payload []byte) (proto.Message, error)
 	listWorkspacesErr error
 	// workspaces holds the active and the archived workspaces. sections states
 	// which of them are archived.
-	workspaces       []*leapmuxv1.Workspace
+	workspaces []*leapmuxv1.Workspace
+	// titles holds the workspace titles that the Worker of the harness gives, by the workspace ID.
+	titles           map[string]string
 	sections         *leapmuxv1.ListSectionsResponse
 	tabs             []*leapmuxv1.WorkspaceTab
 	systemBuild      *leapmuxv1.BuildInfo
@@ -170,6 +176,15 @@ func (h *recordingHub) recordedListCalls() []recordedListCall {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]recordedListCall(nil), h.listRequests...)
+}
+
+// workerTitles returns titles. A Hub that lists no workspaces answers with its own ws-1, whose title
+// is First.
+func (h *recordingHub) workerTitles() map[string]string {
+	if h.workspaces == nil && h.titles == nil {
+		return map[string]string{"ws-1": "First"}
+	}
+	return h.titles
 }
 
 // requestedWorkspace returns the row of workspaces that a GetWorkspaceRequest asks for, or nil.
@@ -331,7 +346,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		return nil, connect.NewError(connect.CodeNotFound, "tile not found")
 	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.layout != nil:
 		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-			Workspace: &leapmuxv1.Workspace{Id: "ws-1", CreatedBy: "u-spawn", SealedMeta: fakeSealedTitle("First")},
+			Workspace: &leapmuxv1.Workspace{Id: "ws-1", CreatedBy: "u-spawn"},
 		})
 	case procedure == leapmuxv1connect.WorkspaceServiceLocateTabProcedure && h.locateTabErr != nil:
 		return nil, h.locateTabErr
@@ -457,7 +472,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 func (h *recordingHub) listedWorkspaces(idPrefix string, state leapmuxv1.WorkspaceArchiveState) []*leapmuxv1.Workspace {
 	all := h.workspaces
 	if all == nil {
-		all = []*leapmuxv1.Workspace{{Id: "ws-1", CreatedBy: "u-spawn", SealedMeta: fakeSealedTitle("First")}}
+		all = []*leapmuxv1.Workspace{{Id: "ws-1", CreatedBy: "u-spawn"}}
 	}
 	index := indexSections(h.sections)
 	var out []*leapmuxv1.Workspace
@@ -645,7 +660,7 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 		WorkerID:        "worker-A",
 		UserID:          userid.MustNew("u-spawn"),
 		Hub:             hub,
-		LocalDispatcher: titleOpeningDispatcher{next: disp},
+		LocalDispatcher: titleDispatcher{titles: newFakeTitles(hub.workerTitles()), next: disp},
 	}
 	for _, apply := range configure {
 		apply(router)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -39,16 +40,19 @@ replies recorded for that input.`,
 }
 
 type agentRequestStatusResult struct {
-	AgentID        string   `json:"agent_id"`
-	RequestID      string   `json:"request_id"`
-	InputID        string   `json:"input_id"`
-	Status         string   `json:"status"`
-	TurnOutcome    string   `json:"turn_outcome,omitempty"`
-	WaitingForUser bool     `json:"waiting_for_user,omitempty"`
-	AcceptedSeq    int64    `json:"accepted_seq,omitempty"`
-	QueueState     string   `json:"queue_state,omitempty"`
-	QueueError     string   `json:"queue_error,omitempty"`
-	Replies        []string `json:"replies,omitempty"`
+	AgentID        string `json:"agent_id"`
+	RequestID      string `json:"request_id"`
+	InputID        string `json:"input_id"`
+	Status         string `json:"status"`
+	TurnOutcome    string `json:"turn_outcome,omitempty"`
+	WaitingForUser bool   `json:"waiting_for_user,omitempty"`
+	AcceptedSeq    int64  `json:"accepted_seq,omitempty"`
+	QueueState     string `json:"queue_state,omitempty"`
+	QueueError     string `json:"queue_error,omitempty"`
+	// Delivery says whether the agent has the message, or why it waits. QueueState
+	// has one value for a message behind a turn, for a later time, and in a paused queue.
+	Delivery inputDeliveryState `json:"delivery,omitempty"`
+	Replies  []string           `json:"replies,omitempty"`
 }
 
 func (r agentRequestStatusResult) QuietLines() []string {
@@ -81,6 +85,11 @@ func (r agentRequestStatusResult) RenderText(w io.Writer) error {
 	}
 	if r.QueueError != "" {
 		if _, err := fmt.Fprintf(w, "queue_error: %s\n", termsanitize.SingleLine(r.QueueError)); err != nil {
+			return err
+		}
+	}
+	if r.Delivery != "" {
+		if _, err := fmt.Fprintf(w, "delivery:    %s\n", termsanitize.SingleLine(string(r.Delivery))); err != nil {
 			return err
 		}
 	}
@@ -154,6 +163,10 @@ func runAgentRequestStatus(inv *cli.Invocation) (any, error) {
 		AcceptedSeq: queueResp.GetAcceptedSeq(),
 	}
 
+	var hint string
+	res.Delivery, hint = inputDelivery(got.ID, queueResp.GetSnapshot(), queueResp.GetAcceptedSeq(), inputID, time.Now())
+	noticeInputDelivery(inv, hint)
+
 	if queuedItem != nil {
 		res.QueueState = enumToken(queuedItem.GetState())
 		res.QueueError = queuedItem.GetError()
@@ -205,6 +218,10 @@ func runAgentRequestStatus(inv *cli.Invocation) (any, error) {
 	}
 	if res.Status == "not_found" && res.AcceptedSeq > 0 {
 		res.Status = "unproved"
+	}
+	// The transcript alone can prove that the agent has the message.
+	if res.Status != "not_found" {
+		res.Delivery = inputDelivered
 	}
 
 	return res, nil

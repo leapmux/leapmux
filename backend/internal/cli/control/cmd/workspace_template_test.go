@@ -499,7 +499,6 @@ func TestWorkspaceApplyRejectsDirectoryAliasesOnWorkerOverride(t *testing.T) {
 				case leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:
 					return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: "worker-A"}}, nil
 				case leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure,
-					leapmuxv1connect.WorkspaceServiceUpdateWorkspaceMetaProcedure,
 					leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
 					mutations = append(mutations, method)
 					return nil, errors.New("unexpected workspace mutation")

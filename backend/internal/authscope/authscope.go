@@ -127,17 +127,17 @@ type ScopeSet struct {
 	// bits holds one bit per leapmuxv1.Scope enum number. The SCOPE_ALL bit
 	// marks the unscoped grant, so "unscoped" is a value in the same field
 	// rather than a second flag that could contradict it.
-	bits uint32
+	bits uint64
 }
 
-func bit(scope leapmuxv1.Scope) uint32 {
-	// The set is a uint32 bitmask, so a scope numbered past 31 (or below 0)
+func bit(scope leapmuxv1.Scope) uint64 {
+	// The set is a uint64 bitmask, so a scope numbered past 63 (or below 0)
 	// cannot be represented: Go shifts it to zero, and the scope would
 	// silently allow nothing everywhere -- grants, consent screens, the
 	// enforcement table. Panicking here turns the vocabulary's growth past
 	// the width into a loud failure at first use instead.
-	if scope < 0 || scope > 31 {
-		panic(fmt.Sprintf("authscope: scope %d does not fit the 32-bit set", scope))
+	if scope < 0 || scope > 63 {
+		panic(fmt.Sprintf("authscope: scope %d does not fit the 64-bit set", scope))
 	}
 	return 1 << uint(scope)
 }
@@ -487,6 +487,8 @@ var delegationCeiling = MustNew(
 	leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
 	leapmuxv1.Scope_SCOPE_WORKER_EXEC,
 	leapmuxv1.Scope_SCOPE_FILE_WRITE,
+	leapmuxv1.Scope_SCOPE_MEMORY_READ,
+	leapmuxv1.Scope_SCOPE_MEMORY_WRITE,
 )
 
 // DelegationCeiling returns the scope ceiling enforced on Worker-minted

@@ -1138,11 +1138,11 @@ describe('MarkdownEditor surface', () => {
    *
    * Milkdown's `markdownUpdated` listener never fires for `defaultValueCtx`, so
    * without this emit a host with `onMarkdownChange` learns nothing until the
-   * reader types. The value is the round trip, not the prop: the goal dialog
-   * measures it against the worker's byte cap, and the round trip is what a
-   * send would actually submit.
+   * reader types. The value is what a send would submit, because the goal dialog
+   * measures it against the worker's byte cap. Nobody edited the text yet, so that
+   * is the seed itself, although the editor would number the second item with 2.
    */
-  it('reports the serialized document for an initialMarkdown seed', async () => {
+  it('reports an initialMarkdown seed as it came', async () => {
     const seen: string[] = []
     render(() => (
       <PreferencesProvider>
@@ -1155,7 +1155,7 @@ describe('MarkdownEditor surface', () => {
       </PreferencesProvider>
     ))
     await waitFor(() => expect(seen.length).toBeGreaterThan(0))
-    expect(seen.at(-1)?.trim()).toBe('1. a\n2. b')
+    expect(seen.at(-1)).toBe('1. a\n1. b')
   })
 
   /**

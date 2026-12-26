@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { claudeTest } from '../claude-fixtures'
 import { withCleanup } from '../helpers/cleanup'
-import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { mintCLITokenForAdmin, runCLI, runCLIText } from '../helpers/cli'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
@@ -21,6 +21,14 @@ import { expectSteerAccepted, queuedInputRow, steerButton } from '../helpers/ste
 import { assistantBubbles, chooseSettingsOption, tabById, userBubbles, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 const ANSWER = 'The release checklist has three open items.'
+
+/** The arguments of the `leapmux` command at the end of a hint, such as "To continue: leapmux agent queue resume 518aad82". */
+function commandOfHint(output: string, label: string): string[] {
+  const line = output.split('\n').find(text => text.includes(label))
+  if (!line)
+    throw new Error(`The output has no hint with ${JSON.stringify(label)}: ${output}`)
+  return line.slice(line.indexOf(label) + label.length).trim().split(' ').slice(1)
+}
 
 claudeTest('returns the exact reply when a queued steer starts the next native turn', async ({ native, authenticatedWorkspace, leapmuxServer }) => {
   const { agentId } = authenticatedWorkspace
@@ -157,6 +165,68 @@ claudeTest('returns the shared reply when a steer reaches the same native tool t
       replies: [answer],
     })
   }, async () => { await modelScript.releaseGateIfHeld(gate) })
+})
+
+claudeTest('says that a message waits for the turn, and gives the steer that brings it earlier', async ({ native, authenticatedWorkspace, leapmuxServer }) => {
+  const { agentId } = authenticatedWorkspace
+  const { page, modelScript } = native
+  await chooseSettingsOption(page, 'permissionMode-bypassPermissions')
+  await waitForSettingsIdle(page)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const gate = 'claude-cli-delivery-tool'
+  const answer = 'The third checklist is part of the summary.'
+  const start = await modelScript.queue({
+    gate,
+    toolCalls: [
+      bashToolCall(native.provider, 'claude-cli-delivery-tool', 'printf claude-cli-delivery-ready'),
+    ],
+  }, { text: answer })
+  await withCleanup(async () => {
+    expect(await runCLI(cli, ['agent', 'send', agentId, modelScript.prompt('Summarize both checklists.')])).toMatchObject({ delivery: 'delivered' })
+    await modelScript.waitForGate(gate)
+
+    const prompt = 'Include the third checklist.'
+    const sent = await runCLIText(cli, [
+      'agent',
+      'send',
+      agentId,
+      modelScript.prompt(prompt),
+      '--request-id',
+      'claude-cli-delivery',
+    ])
+    expect(sent.stdout).toContain('waits_for_turn')
+    expect(sent.stderr).toContain('Queued. The agent is working and reads this after its turn.')
+    expect(await runCLI(cli, ['agent', 'request-status', agentId, 'claude-cli-delivery'])).toMatchObject({
+      status: 'queued',
+      delivery: 'waits_for_turn',
+    })
+
+    const row = queuedInputRow(page, prompt)
+    await expect(row).toBeVisible()
+    await runCLIText(cli, commandOfHint(sent.stderr, 'To put it into the running turn:'))
+    await expectSteerAccepted(page, row)
+    await modelScript.releaseGate(gate)
+    await modelScript.waitForSteps(start + 2)
+    await expect(assistantBubbles(page).filter({ hasText: answer })).toHaveCount(1)
+    await expect.poll(async () => runCLI(cli, ['agent', 'request-status', agentId, 'claude-cli-delivery'])).toMatchObject({ delivery: 'delivered' })
+  }, async () => { await modelScript.releaseGateIfHeld(gate) })
+})
+
+claudeTest('says that a paused queue holds a message, and gives the command that resumes it', async ({ native, authenticatedWorkspace, leapmuxServer }) => {
+  const { agentId } = authenticatedWorkspace
+  const { page, modelScript } = native
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const step = await modelScript.queue({ text: ANSWER })
+  const prompt = 'How many items are open after the pause?'
+  await runCLI(cli, ['agent', 'queue', 'pause', agentId])
+  const sent = await runCLIText(cli, ['agent', 'send', agentId, modelScript.prompt(prompt)])
+  expect(sent.stdout).toContain('waits_for_resume')
+  expect(sent.stderr).toContain('Queued, but the queue of this agent is paused (somebody paused it).')
+  await expect(queuedInputRow(page, prompt)).toBeVisible()
+  await runCLIText(cli, commandOfHint(sent.stderr, 'To continue:'))
+  await modelScript.waitForSteps(step + 1)
+  await expect(userBubbles(page).filter({ hasText: prompt })).toHaveCount(1)
+  await expect(assistantBubbles(page).filter({ hasText: ANSWER })).toHaveCount(1)
 })
 
 claudeTest.describe('control CLI waits for an agent', () => {

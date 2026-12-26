@@ -3,7 +3,7 @@ title: "Reiniciar, retomar e bifurcar"
 description: "Reinicie um agente na aba após uma atualização ou um novo login, retome uma sessão antiga, bifurque uma conversa e corrija um agente que não inicia."
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: ba25499cf47f1d1a8ebfb7cb72843bb7e517ef89
 ---
 
 Esta página mostra como carregar uma nova versão de um agente, como continuar uma conversa antiga e como experimentar uma segunda direção a partir da mesma conversa.
@@ -75,7 +75,7 @@ Uma bifurcação abre um segundo agente que conhece a mesma conversa. Depois dis
 4. Para que a bifurcação tenha os próprios arquivos, clique no botão com o modo do Git e escolha **Create New Worktree**.
 5. Digite a primeira mensagem e envie-a.
 
-A bifurcação mantém o contexto do agente e pode usar o cache de prompts do serviço do modelo. Ela não herda as pastas que você adicionou ao primeiro agente. Adicione-as novamente no launcher.
+A bifurcação mantém o contexto e a [função](/docs/workspace/shared-memory/#give-an-agent-a-role) do agente e pode usar o cache de prompts do serviço do modelo. Ela não herda as pastas que você adicionou ao primeiro agente. Adicione-as novamente no launcher.
 
 Alguns agentes podem copiar uma conversa somente para a mesma pasta. O launcher informa isso quando você escolhe outra pasta ou uma nova worktree. Para começar ali, escolha **Settings only**.
 

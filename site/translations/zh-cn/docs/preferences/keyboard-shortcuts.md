@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
+source_blob: 2c2c4a5157fe46aa2e854cf8e9bd6b5048083947
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -53,6 +53,7 @@ Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在
 - 所有工作空间中等待您处理的审批请求和问题。选择条目会打开相应的标签页并显示该请求，但绝不会代您回应。
 - 您的工作空间和已打开的标签页，包括第九个之后的标签页。
 - 当前分支更改的文件。
+- [共享记忆](/docs/workspace/shared-memory/)的条目，至少输入一个词后才会显示。
 - LeapMux 的命令。条目还会显示该命令的快捷键。
 
 如果其他工具也使用连按两次 `Shift` 的操作，请打开 **Preferences → Keyboard Shortcuts**，然后关闭 **Open the command palette with Shift Shift**。此更改只影响您当前使用的设备。
@@ -102,6 +103,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | New Workspace（新建工作空间） | `⌥⌘N` | `Ctrl+Alt+N` | 打开启动器。打开第一个标签页时会创建工作空间。 |
 | New Scratch Agent（在 Scratch 文件夹中新建智能体） | Unbound | Unbound | 以 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)打开启动器。 |
 | New Scratch Terminal（在 Scratch 文件夹中新建终端） | Unbound | Unbound | 与上一项相同，但用于新建终端。 |
+| Open Memory（打开记忆） | Unbound | Unbound | 打开[共享记忆](/docs/workspace/shared-memory/)。 |
 | 关闭菜单、搜索或对话框 | `Esc` | `Esc` | 每次关闭其中一个。无法更改此按键。 |
 
 ### 标签页 {#tabs}

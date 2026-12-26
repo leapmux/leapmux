@@ -4,6 +4,7 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { motion } from '~/styles/tokens'
 import * as styles from './Dialog.css'
 import { IconButton, IconButtonState } from './IconButton'
+import { hostToasts } from './toastLayer'
 
 /**
  * Handler invoked after the exit animation finishes. A function returning
@@ -53,6 +54,7 @@ export const Dialog: Component<DialogProps> = (props) => {
   let unmounting = false
   let pointerDownOnBackdrop = false
   let closeTimer: ReturnType<typeof setTimeout> | undefined
+  let releaseToasts: (() => void) | undefined
   // Drives the `.closing` marker class -- see Dialog.css.ts for the
   // rules it triggers (dialog fade-out + backdrop exit keyframe).
   // Also doubles as a re-entrancy guard so a second Escape / backdrop
@@ -175,6 +177,7 @@ export const Dialog: Component<DialogProps> = (props) => {
 
   onMount(() => {
     dialogRef.showModal()
+    releaseToasts = hostToasts(dialogRef)
     // Absorb initial focus on the body container (tabindex=-1) by default so that
     // neither the close button nor any form control gains focus on open.
     // Callers can override this explicitly via `initialFocus` (e.g., to focus
@@ -189,6 +192,7 @@ export const Dialog: Component<DialogProps> = (props) => {
       clearTimeout(closeTimer)
     dialogRef.removeEventListener('keydown', handleKeyDown)
     dialogRef.removeEventListener('cancel', handleCancel)
+    releaseToasts?.()
     if (dialogRef.open) {
       dialogRef.close()
     }

@@ -99,7 +99,8 @@ func (a *recoveryAgent) PublishTurnActive() agent.TurnState {
 	return state
 }
 
-func (a *recoveryAgent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *recoveryAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
 	a.mu.Lock()
 	a.sentTexts = append(a.sentTexts, content)
 	a.sentAttachments = append(a.sentAttachments, attachments)
@@ -107,7 +108,8 @@ func (a *recoveryAgent) SendInput(content string, attachments []*leapmuxv1.Attac
 	return agent.NativeInputReceipt{}, nil
 }
 
-func (a *recoveryAgent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *recoveryAgent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	content, attachments := input.Text, input.Attachments
 	a.mu.Lock()
 	a.sentTexts = append(a.sentTexts, content)
 	a.sentAttachments = append(a.sentAttachments, attachments)

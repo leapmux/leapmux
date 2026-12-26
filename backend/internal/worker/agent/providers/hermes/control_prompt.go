@@ -79,6 +79,36 @@ func (hermesProvider) ReadControlRequest(input agent.ControlRequestInput) *leapm
 	return agent.UnrecognizedControlPrompt()
 }
 
+// localMachine is the RunsOn of a command that runs on the machine of Hermes itself.
+const localMachine = "local"
+
+// redactionMarks are the texts that Hermes puts in place of a secret in the command of an approval
+// (`agent/redact.py`). It hides everything that looks like the value of a secret, so a mark can also
+// stand for a part that the shell expands.
+var redactionMarks = []string{"***", "...", "…", "«", "[REDACTED"}
+
+// ShellCommandOf returns the command of an approval of the command gate for this machine. Hermes uses
+// an approval also for other questions, and a part that is not Hermes can write their text. It offers
+// no approval for the session when its reviewer denied the command, because only a person can overrule
+// the reviewer.
+func (hermesProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	prompt, ok := readPrompt(input.Payload)
+	if !ok || prompt.Kind != promptKindApproval || prompt.RunsOn != localMachine || prompt.ApprovalKind != "" || providerkit.StatesValue(prompt.Edit) {
+		return "", false
+	}
+	for _, choice := range []string{contracts.HermesApprovalChoiceOnce, contracts.HermesApprovalChoiceSession} {
+		if !slices.Contains(prompt.Choices, choice) {
+			return "", false
+		}
+	}
+	for _, mark := range redactionMarks {
+		if strings.Contains(prompt.Command, mark) {
+			return "", false
+		}
+	}
+	return prompt.Command, prompt.Command != ""
+}
+
 func readPrompt(payload []byte) (nativePrompt, bool) {
 	var prompt nativePrompt
 	if json.Unmarshal(payload, &prompt) != nil || prompt.PromptID == "" {

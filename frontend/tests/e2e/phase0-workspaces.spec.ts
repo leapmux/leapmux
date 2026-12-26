@@ -1,53 +1,17 @@
 import type { Locator, Page } from '@playwright/test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { WORKSPACE_META_ENVELOPE_SIZES } from '../../src/generated/contracts/wire'
 import { test } from './fixtures'
-import { recoveryKeyViaAPI } from './helpers/accountKey'
-import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI, trackCreatedWorkspaces } from './helpers/api'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI, trackCreatedWorkspaces } from './helpers/api'
+import { recordHubTraffic } from './helpers/hubTraffic'
 import { withExtraClients } from './helpers/multiClient'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { typeInTerminal } from './helpers/terminal'
-import { activeWorkspaceId, archiveWorkspaceViaUI, branchGroupRow, clickBranchMenuItem, clickWorkspaceMenuItem, directoryGroupRow, expandSidebarSection, expandWorkspaceRow, launcherPrompt, loginViaToken, openAppAs, openSettingsAt, openStartLauncher, openTerminalViaUI, openWorkspace, sidebarLeaves, sidebarSectionHeader, tabById, visibleLauncher, waitForWorker, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, archiveWorkspaceViaUI, branchGroupRow, clickBranchMenuItem, clickWorkspaceMenuItem, directoryGroupRow, expandSidebarSection, expandWorkspaceRow, launcherPrompt, loginViaToken, openAppAs, openStartLauncher, openTerminalViaUI, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, sidebarSectionHeader, tabById, visibleLauncher, waitForWorker, workspaceMenuItem, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { listAgentsViaAPI, listTabsForWorkspace, listTerminalsViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
-
-/**
- * Record every byte that the page exchanges with the Hub: each request, each response, and each WebSocket frame.
- * Call it before the page opens the app.
- */
-function recordHubTraffic(page: Page) {
-  const pieces: Array<Promise<Buffer>> = []
-  const add = (data: string | Buffer | null | undefined) => {
-    if (data)
-      pieces.push(Promise.resolve(Buffer.from(data)))
-  }
-  page.on('request', request => add(request.postDataBuffer()))
-  page.on('response', (response) => {
-    if (response.url().includes('/leapmux.v1.'))
-      pieces.push(response.body().catch(() => Buffer.alloc(0)))
-  })
-  page.on('websocket', (socket) => {
-    socket.on('framesent', frame => add(frame.payload))
-    socket.on('framereceived', frame => add(frame.payload))
-  })
-  return {
-    contains: async (text: string) => (await Promise.all(pieces)).some(piece => piece.includes(text)),
-  }
-}
-
-/** The number of bytes of the sealed title that the Hub holds for each workspace. */
-async function sealedTitleSizes(hubUrl: string, cookie: string): Promise<Record<string, number>> {
-  const { workspaces = [] } = await callHub<{ workspaces?: Array<{ id: string, sealedMeta: string }> }>(
-    hubUrl,
-    'WorkspaceService/ListWorkspaces',
-    {},
-    { cookie, operation: 'read the sealed titles' },
-  )
-  return Object.fromEntries(workspaces.map(workspace => [workspace.id, Buffer.from(workspace.sealedMeta, 'base64').length]))
-}
 
 /** Start an agent in a scratch folder from the launcher that is on screen, and return its workspace. */
 async function launchScratchAgent(page: Page, launcher: Locator, prompt: string): Promise<string> {
@@ -82,20 +46,17 @@ test('starts work without a naming dialog, and keeps each title away from the Hu
     expect((await workspaces.created()).toSorted()).toEqual([first, second].toSorted())
     await modelScript.waitForSteps()
 
-    for (const size of Object.values(await sealedTitleSizes(hubUrl, cookie)))
-      expect(WORKSPACE_META_ENVELOPE_SIZES).toContain(size)
     // The recorder sees the traffic of the Hub, so an absent title is a finding and not a blind spot.
     expect(await traffic.contains(first)).toBe(true)
     expect(await traffic.contains('Fix the flaky login test')).toBe(false)
     expect(await traffic.contains('Summarize the release notes')).toBe(false)
 
-    // Another device gets the key from the Worker, so it reads both titles.
+    // Another device reads both titles from the Worker.
     await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
       await loginViaToken(peer, cookie)
       await openWorkspace(peer, first)
       await expect(workspaceRowTitle(peer, first)).toHaveText('Fix the flaky login test')
       await expect(workspaceRowTitle(peer, second)).toHaveText('Summarize the release notes')
-      await expect(peer.getByTestId('keyring-notice')).toHaveCount(0)
     })
   }
   finally {
@@ -226,57 +187,20 @@ test('shows both levels for a second folder, pins a workspace, and moves a check
   }
 })
 
-test('opens the titles without a Worker through the Recovery Key', async ({ page, browser, leapmuxServer }) => {
-  // This user has no Worker, so a browser can get the key only from a Recovery Key.
+test('works without a machine, and gives a title to no workspace', async ({ page, leapmuxServer }) => {
+  // This user has no Worker, so nobody can keep a title.
   const { hubUrl, newuserToken: cookie } = leapmuxServer
   const workspaceId = await createWorkspaceViaAPI(hubUrl, cookie, 'Quarterly plan')
   try {
     await openAppAs(page, cookie)
-    await expect(workspaceRowTitle(page, workspaceId)).toHaveText('Locked workspace')
-    const notice = page.getByTestId('keyring-notice').filter({ visible: true })
-    await expect(notice).toBeVisible()
-    await expect(page.locator('[data-testid="workspace-group-new-workspace"]:visible').first()).toBeDisabled()
-    await expect(notice.getByRole('button')).toHaveText(['Start Over…', 'Import Recovery Key…'])
-    const [startOver, importButton, text] = await Promise.all([...await notice.getByRole('button').all(), notice.getByRole('status')].map(async part => (await part.boundingBox())!))
-    expect(importButton!.y, 'both buttons share a row of the sidebar').toBe(startOver!.y)
-    expect(importButton!.x, 'the main action is the last one').toBeGreaterThan(startOver!.x)
-    expect(importButton!.x + importButton!.width, 'the row ends at the right edge of the notice').toBeCloseTo(text!.x + text!.width, 0)
-
-    const importKey = async (client: Page, text: string) => {
-      await client.getByTestId('keyring-notice').filter({ visible: true }).getByRole('button', { name: 'Import Recovery Key…' }).click()
-      const dialog = client.getByTestId('import-recovery-key-dialog')
-      await dialog.getByRole('textbox', { name: 'Recovery Key' }).fill(text)
-      await dialog.getByRole('button', { name: 'Import', exact: true }).click()
-      return dialog
-    }
-    const recoveryKey = await recoveryKeyViaAPI(hubUrl, cookie)
-    // A key with one changed character opens nothing.
-    const last = recoveryKey.at(-1)!
-    const refused = await importKey(page, `${recoveryKey.slice(0, -1)}${last === 'A' ? 'B' : 'A'}`)
-    await expect(refused).toContainText('The Recovery Key is not complete, or a character is wrong.')
-    await refused.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(workspaceRowTitle(page, workspaceId)).toHaveText('Locked workspace')
-
-    await expect(await importKey(page, recoveryKey)).toHaveCount(0)
-    await expect(workspaceRowTitle(page, workspaceId)).toHaveText('Quarterly plan')
-    await expect(notice).toHaveCount(0)
-
-    const settings = await openSettingsAt(page, 'account')
-    const download = page.waitForEvent('download')
-    await settings.getByRole('button', { name: 'Download Recovery Key', exact: true }).click()
-    const file = await download
-    expect(file.suggestedFilename()).toBe('leapmux-recovery-key.txt')
-    const downloaded = readFileSync(await file.path(), 'utf8')
-
-    await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
-      await openAppAs(peer, cookie)
-      await expect(workspaceRowTitle(peer, workspaceId)).toHaveText('Locked workspace')
-      await expect(await importKey(peer, downloaded)).toHaveCount(0)
-      await expect(workspaceRowTitle(peer, workspaceId)).toHaveText('Quarterly plan')
-      // The browser keeps the key.
-      await peer.reload()
-      await expect(workspaceRowTitle(peer, workspaceId)).toHaveText('Quarterly plan')
-    })
+    await expect(workspaceRowTitle(page, workspaceId)).toHaveText('No tabs')
+    await expect(page.getByTestId('titles-offline-notice').filter({ visible: true })).toBeVisible()
+    await openWorkspaceRowMenu(page, workspaceId, 'Rename')
+    await expect(workspaceMenuItem(page, workspaceId, 'Rename')).toBeDisabled()
+    await page.keyboard.press('Escape')
+    // The Hub has the layout, so every other action works.
+    await clickWorkspaceMenuItem(page, workspaceId, 'Pin Workspace')
+    await expect(workspaceRow(page, workspaceId).getByTestId('workspace-pinned')).toBeVisible()
   }
   finally {
     await deleteWorkspaceViaAPI(hubUrl, cookie, workspaceId)

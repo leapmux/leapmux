@@ -3155,11 +3155,11 @@ type planClearTestAgent struct {
 	newSessionID string
 }
 
-func (a *planClearTestAgent) ClearContext() (string, error) {
+func (a *planClearTestAgent) ClearContext(string) (string, error) {
 	return a.newSessionID, nil
 }
 
-func (*planClearTestAgent) SendInputForSession(string, string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (*planClearTestAgent) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, nil
 }
 
@@ -3304,7 +3304,7 @@ type planClearUnsupportedTestAgent struct {
 	agenttest.IdleAgent
 }
 
-func (*planClearUnsupportedTestAgent) ClearContext() (string, error) {
+func (*planClearUnsupportedTestAgent) ClearContext(string) (string, error) {
 	return "", agent.ErrContextClearUnsupported
 }
 

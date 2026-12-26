@@ -223,6 +223,8 @@ test.describe('Multi-client live state sync', () => {
       await expect(secondRowB).toHaveCount(1)
 
       await secondRowA.hover()
+      // The buttons wait after the entries moved, and `press` does not wait for a button that is off.
+      await expect(secondRowA.getByTestId('needs-attention-dismiss')).toBeEnabled()
       await secondRowA.getByTestId('needs-attention-dismiss').press('Enter')
       await expect(pageA.getByTestId('sidebar-section-menu-workspaces_in_progress')).toBeFocused()
       await expect(attentionToggle(pageA)).toHaveCount(0)

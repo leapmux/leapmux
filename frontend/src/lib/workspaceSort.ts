@@ -1,5 +1,5 @@
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { WorkspaceTitle } from '~/stores/accountKeyring.store'
+import type { WorkspaceTitle } from '~/lib/workspaceTitle'
 import { timestampMs } from '@bufbuild/protobuf/wkt'
 import { assertNever } from '~/lib/assertNever'
 import { compareNames, compareOptionalValue } from '~/lib/fileSort'
@@ -20,6 +20,8 @@ export type WorkspaceSortDirection = 'asc' | 'desc'
 export interface WorkspaceSortOrder {
   key: WorkspaceSortKey
   direction: WorkspaceSortDirection
+  /** The section of the active workspaces shows one group for each repository. Absent while it does not. */
+  groupByRepository?: true
 }
 
 export const DEFAULT_WORKSPACE_SORT_ORDER: WorkspaceSortOrder = { key: 'manual', direction: 'asc' }
@@ -67,12 +69,16 @@ export function sortDirectionLabel(key: WorkspaceSortKey, direction: WorkspaceSo
 export function parseWorkspaceSortOrder(raw: unknown): WorkspaceSortOrder {
   if (!raw || typeof raw !== 'object')
     return DEFAULT_WORKSPACE_SORT_ORDER
-  const { key, direction } = raw as { key?: unknown, direction?: unknown }
+  const { key, direction, groupByRepository } = raw as { key?: unknown, direction?: unknown, groupByRepository?: unknown }
   if (!WORKSPACE_SORT_KEYS.includes(key as WorkspaceSortKey)
     || !WORKSPACE_SORT_DIRECTIONS.includes(direction as WorkspaceSortDirection)) {
     return DEFAULT_WORKSPACE_SORT_ORDER
   }
-  return { key: key as WorkspaceSortKey, direction: direction as WorkspaceSortDirection }
+  return {
+    key: key as WorkspaceSortKey,
+    direction: direction as WorkspaceSortDirection,
+    ...(groupByRepository === true && { groupByRepository }),
+  }
 }
 
 /**
@@ -84,7 +90,7 @@ export function parseWorkspaceSortOrder(raw: unknown): WorkspaceSortOrder {
  */
 export type WorkspaceRecencyFn = (workspaceId: string) => number | undefined
 
-/** The title of a workspace, which only a key of this browser opens. See `accountKeyring.store.ts`. */
+/** The title of a workspace, which only the Workers of the user keep. See `workspaceTitles.store.ts`. */
 export type WorkspaceTitleFn = (workspace: Workspace) => WorkspaceTitle
 
 /**
@@ -159,16 +165,21 @@ export function pinnedFirst(workspaces: readonly Workspace[]): readonly Workspac
 }
 
 /**
- * Keep the workspaces whose title matches `query`, case-insensitively.
+ * Keep the workspaces whose title, or one of whose `otherNames`, matches `query`, case-insensitively.
  *
  * Returns the input ITSELF for an empty query, for the same reason
  * {@link sortWorkspaces} does. Never mutates it.
  */
-export function filterWorkspaces(workspaces: readonly Workspace[], query: string, titleOf: WorkspaceTitleFn): readonly Workspace[] {
+export function filterWorkspaces(
+  workspaces: readonly Workspace[],
+  query: string,
+  titleOf: WorkspaceTitleFn,
+  otherNames: (workspaceId: string) => readonly string[] = () => [],
+): readonly Workspace[] {
   const needle = query.trim().toLowerCase()
   if (!needle)
     return workspaces
-  return workspaces.filter(w => searchableWorkspaceTitle(titleOf(w)).toLowerCase().includes(needle))
+  return workspaces.filter(w => [searchableWorkspaceTitle(titleOf(w)), ...otherNames(w.id)].some(name => name.toLowerCase().includes(needle)))
 }
 
 /**

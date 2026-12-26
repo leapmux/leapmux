@@ -5,22 +5,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
-	"github.com/leapmux/leapmux/util/pathutil"
-
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/worker/repoidentity"
+	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -258,7 +258,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		wg          sync.WaitGroup
 		branch      string
 		stashed     bool
-		originURL   string
+		remote      RemoteIdentity
 		toplevel    string
 		repoRoot    string
 		isWorktree  bool
@@ -276,7 +276,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 	}()
 	go func() {
 		defer wg.Done()
-		originURL = GetOriginURL(ctx, dir)
+		remote = ReadRemoteIdentity(ctx, dir)
 	}()
 	go func() {
 		defer wg.Done()
@@ -296,7 +296,8 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		status.Branch = branch
 	}
 	status.Stashed = stashed
-	status.OriginUrl = originURL
+	status.OriginUrl = remote.OriginURL
+	status.RepositoryKey = remote.RepositoryKey
 	status.Toplevel = toplevel
 	status.RepoRoot = repoRoot
 	status.IsWorktree = isWorktree
@@ -451,14 +452,66 @@ func getShortHEAD(ctx context.Context, dir string) string {
 	return strings.TrimSpace(output)
 }
 
-// GetOriginURL returns the remote origin URL for the given directory.
-// Returns an empty string if the directory is not a git repo or has no origin remote.
-func GetOriginURL(ctx context.Context, dir string) string {
-	output, err := Output(ctx, dir, "config", "--get", "remote.origin.url")
-	if err != nil {
-		return ""
+// RemoteURLs returns the remotes of the repository that holds a directory, with the URL that Git
+// fetches from. Git applies each insteadOf to it. It returns nothing outside of a repository.
+func RemoteURLs(ctx context.Context, dir string) ([]repoidentity.Remote, error) {
+	output, err := Output(ctx, dir, "remote", "-v")
+	if err != nil && ctx.Err() == nil && filepath.IsAbs(dir) {
+		// Git refuses to find a bare repository by itself. See QueryCommonGitDir.
+		if _, statErr := os.Stat(filepath.Join(dir, "HEAD")); statErr == nil {
+			output, err = Repository{GitDir: dir}.Output(ctx, "remote", "-v")
+		}
 	}
-	return strings.TrimSpace(output)
+	if err != nil {
+		probe, probeErr := ProbeRepository(ctx, dir)
+		if probeErr == nil && probe.Absent || errors.Is(probeErr, fs.ErrNotExist) {
+			return nil, repoidentity.ErrNoRepository
+		}
+		return nil, err
+	}
+	return parseRemotes(output), nil
+}
+
+// parseRemotes reads the lines "<name>\t<URL> (fetch)". A partial clone adds its filter to them.
+func parseRemotes(output string) []repoidentity.Remote {
+	var remotes []repoidentity.Remote
+	for line := range strings.SplitSeq(output, "\n") {
+		name, rest, _ := strings.Cut(line, "\t")
+		if end := strings.LastIndex(rest, " (fetch)"); end > 0 {
+			remotes = append(remotes, repoidentity.Remote{Name: name, URL: rest[:end]})
+		}
+	}
+	return remotes
+}
+
+// RepositorySource reads from Git what the key of a repository needs.
+var RepositorySource = repoidentity.Source{Remotes: RemoteURLs, CommonGitDir: QueryCommonGitDir}
+
+// RemoteIdentity says where a checkout comes from.
+type RemoteIdentity struct {
+	// OriginURL is the URL of the remote "origin", without a user and a password for HTTP.
+	OriginURL string
+	// RepositoryKey is the main key of the repository. See GitRepoStatus.repository_key.
+	RepositoryKey string
+}
+
+// ReadRemoteIdentity reads both values with one Git command for a repository with a remote.
+// After a failure of Git, it returns what it could read.
+func ReadRemoteIdentity(ctx context.Context, dir string) RemoteIdentity {
+	remotes, err := RemoteURLs(ctx, dir)
+	source := RepositorySource
+	source.Remotes = func(ctx context.Context, folder string) ([]repoidentity.Remote, error) {
+		if folder == dir {
+			return remotes, err
+		}
+		return RemoteURLs(ctx, folder)
+	}
+	var identity RemoteIdentity
+	identity.RepositoryKey, _ = repoidentity.MainKey(ctx, source, dir)
+	if i := slices.IndexFunc(remotes, func(r repoidentity.Remote) bool { return r.Name == "origin" }); i >= 0 {
+		identity.OriginURL = repoidentity.WithoutCredentials(remotes[i].URL)
+	}
+	return identity
 }
 
 // GetToplevel returns the absolute path of the git working-tree root for the

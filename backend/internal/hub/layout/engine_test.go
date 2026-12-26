@@ -26,7 +26,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -93,7 +92,6 @@ func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, op
 		require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 			ID:          ws.id,
 			OwnerUserID: owner,
-			SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), ws.id, ws.title),
 			RootNodeID:  ws.root,
 		}))
 		require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
@@ -1673,6 +1671,24 @@ func TestEngine_AClosedTabNudgesItsWorker(t *testing.T) {
 	assert.Len(t, nudges.workers, 1, "a command that closes nothing sends no nudge")
 }
 
+// The Worker gives an agent the shared memory of its workspace, and a move has no call to it.
+func TestEngine_ATabThatMovesToAnotherWorkspaceNudgesItsWorker(t *testing.T) {
+	t.Parallel()
+	nudges := &nudgeRecorder{}
+	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
+	_, tab := f.publishReceiptTab(t, f.worker1, "moved")
+	move := func(seq uint64, target, position string) {
+		response := f.exec(t, "client", env(seq, fmt.Sprintf("move-%d", seq), &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: target, Position: position}},
+		}))
+		require.NotNil(t, response.GetResults()[0].GetCommitted(), response.GetResults()[0])
+	}
+	move(1, f.ws1Root, "z")
+	assert.Empty(t, nudges.workers, "a move inside a workspace changes nothing for the Worker")
+	move(2, f.ws2Root, "a")
+	assert.Equal(t, []string{f.worker1}, nudges.workers)
+}
+
 // The receipt of a closed tab is the only retirement proof of its Worker, and it
 // answers a repeated publication. It stays until a complete inventory states
 // that the Worker neither hosts the tab nor still closes it.
@@ -2100,7 +2116,6 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          ws.id,
 			OwnerUserID: owner,
-			SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), ws.id, ws.title),
 			RootNodeID:  ws.root,
 		}))
 		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{

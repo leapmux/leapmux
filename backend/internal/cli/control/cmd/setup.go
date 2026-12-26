@@ -160,7 +160,7 @@ func runSetup(inv *cli.Invocation) (any, error) {
 	}
 	defer routes.close()
 
-	interactive := !yes && !dryRun && cli.SetupInteractive(inv)
+	interactive := !yes && !dryRun && cli.Interactive(inv)
 	if !yes && !dryRun && !interactive {
 		return nil, cli.Usagef("non-interactive terminal requires --yes to apply changes (or pass --dry-run to preview)")
 	}

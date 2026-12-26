@@ -10,6 +10,7 @@ import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { SelectMenuPanel } from '~/components/common/SelectMenu'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
+import { LEVEL_ICONS } from '~/components/memory/levelIcons'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
@@ -18,7 +19,7 @@ import * as styles from './CommandPaletteDialog.css'
 
 const COMMANDS = 'Commands'
 
-/** One search field for everything that the user can open: a prompt, a workspace, a tab, a file, or a command. */
+/** One search field for everything that the user can open: a prompt, a workspace, a tab, an entry of the memory, a file, or a command. */
 export const CommandPaletteDialog: Component<{
   content: PaletteContent
   /** Whether two quick taps of Shift open the palette, for the hint. */
@@ -42,7 +43,7 @@ export const CommandPaletteDialog: Component<{
 
   // The options stay the same objects while the user types, so the rows of the list stay also.
   const all = createMemo(() => {
-    const { approvals, workspaces, tabs, files, commands } = props.content
+    const { approvals, workspaces, tabs, memory, files, commands } = props.content
     const places = `Workspaces and tabs (${tabs.length} open)`
     return {
       before: [
@@ -50,6 +51,7 @@ export const CommandPaletteDialog: Component<{
         ...workspaces.map(entry => option(places, entry, { leading: icon(GitBranch) })),
         ...tabs.map(entry => option(places, entry, { leading: () => <TabTypeIcon tab={entry.tab} /> })),
       ],
+      memory: memory.map(entry => option('Memory', entry, { leading: icon(LEVEL_ICONS[entry.level]) })),
       files: new Map(files.map(entry => [entry, option('Changed branch files', entry, {
         leading: icon(FileIcon),
         detail: {
@@ -62,6 +64,9 @@ export const CommandPaletteDialog: Component<{
   })
   const options = createMemo(() => [
     ...all().before,
+    ...(query().trim() === ''
+      ? []
+      : all().memory),
     ...shownFiles(props.content.files, query()).map(entry => all().files.get(entry)!),
     ...all().after,
   ])

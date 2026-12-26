@@ -21,6 +21,9 @@ const (
 	codexDecisionCancel  = "cancel"
 )
 
+// codexApprovalKindCommand is the kind of a command approval that asks to run a command.
+const codexApprovalKindCommand = "command"
+
 // The keys of the two decisions that carry a policy amendment. Such a decision
 // is an object with exactly one of these keys, and the answer sends the object
 // back as Codex offered it.
@@ -164,6 +167,22 @@ func (codexProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	default:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: codexPermissionPrompt(request)}}
 	}
+}
+
+// ShellCommandOf returns the command of a command approval, without the login shell that Codex puts
+// around it (codexCommandOfShell).
+//
+// A request with `networkApprovalContext` asks about a host, and a `kind` other than a command asks
+// about the input of a running command. An older Codex states no kind.
+func (codexProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	request := readCodexControlRequest(input.Payload)
+	if request.method != contracts.CodexMethodCommandExecutionRequestApproval || providerkit.RawPresent(request.params["networkApprovalContext"]) {
+		return "", false
+	}
+	if kind := request.params["kind"]; providerkit.RawPresent(kind) && providerkit.ObjectString(request.params, "kind") != codexApprovalKindCommand {
+		return "", false
+	}
+	return codexCommandOfShell(providerkit.ObjectString(request.params, "command"))
 }
 
 // codexQuestionPrompt states questions.

@@ -21,6 +21,7 @@ import (
 type codexPendingTurnStart struct {
 	threadID         string
 	input            []map[string]any
+	memory           string
 	settings         turnSettings
 	settingRevisions map[string]uint64
 	retry            *codexTurnRetry
@@ -76,7 +77,7 @@ func errCodexInputRecoveryRequired() error {
 
 // dispatchInputForSession captures settings and sends the request under one dispatch lock.
 // The caller waits for acceptance after this method releases that lock.
-func (a *Agent) dispatchInputForSession(expected *string, input []map[string]any, tracked bool) (*codexPendingTurnStart, error) {
+func (a *Agent) dispatchInputForSession(expected *string, input []map[string]any, memory string) (*codexPendingTurnStart, error) {
 	a.turnDispatchMu.Lock()
 	defer a.turnDispatchMu.Unlock()
 	a.Mu.Lock()
@@ -86,7 +87,7 @@ func (a *Agent) dispatchInputForSession(expected *string, input []map[string]any
 	}
 	threadID, settings := a.threadID, a.turnSettingsLocked()
 	a.Mu.Unlock()
-	return a.beginCodexTurnStartWithTracking(threadID, input, settings, nil, tracked)
+	return a.beginCodexTurnStartWithTracking(threadID, input, memory, settings, nil, true)
 }
 
 // sendTurnStart sends explicit settings. Runtime input dispatch captures current settings separately.
@@ -107,11 +108,16 @@ func (a *Agent) sendTurnStart(threadID string, input []map[string]any, settings 
 // SendDetachedRequest writes synchronously, then waits for its response separately.
 // Do not hold Mu during the write, because the process transport acquires it.
 func (a *Agent) beginCodexTurnStart(threadID string, input []map[string]any, settings turnSettings, retry *codexTurnRetry) (*codexPendingTurnStart, error) {
-	return a.beginCodexTurnStartWithTracking(threadID, input, settings, retry, false)
+	var memory string
+	if retry != nil {
+		memory = retry.memory
+	}
+	return a.beginCodexTurnStartWithTracking(threadID, input, memory, settings, retry, false)
 }
 
-func (a *Agent) beginCodexTurnStartWithTracking(threadID string, input []map[string]any, settings turnSettings, retry *codexTurnRetry, tracked bool) (*codexPendingTurnStart, error) {
+func (a *Agent) beginCodexTurnStartWithTracking(threadID string, input []map[string]any, memory string, settings turnSettings, retry *codexTurnRetry, tracked bool) (*codexPendingTurnStart, error) {
 	params := map[string]any{"threadId": threadID, "input": input}
+	addCodexMemoryParams(params, memory)
 	addCodexTurnSettingsParams(params, settings)
 	raw, err := json.Marshal(params)
 	if err != nil {
@@ -138,6 +144,7 @@ func (a *Agent) beginCodexTurnStartWithTracking(threadID string, input []map[str
 		return nil, err
 	}
 	pending := newCodexTurnStart(threadID, input, settings)
+	pending.memory = memory
 	if tracked {
 		reply := newCodexTrackedReply(agent.NativeInputReceipt{SessionID: threadID, InputID: id.Generate()})
 		pending.reply = reply
@@ -369,7 +376,9 @@ func (a *Agent) sendTurnSteer(threadID, turnID string, input []map[string]any, r
 		clientID = id.Short()
 	}
 	clientID = codexSteerClientIDPrefix + clientID
-	raw, err := json.Marshal(map[string]any{"threadId": threadID, "expectedTurnId": turnID, "input": input, "clientUserMessageId": clientID})
+	params := map[string]any{"threadId": threadID, "expectedTurnId": turnID, "input": input, "clientUserMessageId": clientID}
+	addCodexMemoryParams(params, request.Memory)
+	raw, err := json.Marshal(params)
 	if err != nil {
 		return 0, fmt.Errorf("marshal turn/steer params: %w", err)
 	}

@@ -162,6 +162,13 @@
       "group": "context"
     },
     {
+      "id": "shared-memory",
+      "label": "Shared memory",
+      "description": "The agent gets the facts and the instructions of the shared memory, and later their changes, without a command. The chat never shows this text.",
+      "showInMatrix": true,
+      "group": "context"
+    },
+    {
       "id": "model",
       "label": "Model",
       "description": "The user can select a model in LeapMux, and the provider uses that selection in a native model request.",

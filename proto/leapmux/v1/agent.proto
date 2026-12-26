@@ -1,6 +1,7 @@
 syntax = "proto3";
 package leapmux.v1;
 
+import "google/protobuf/empty.proto";
 import "leapmux/v1/access.proto";
 import "leapmux/v1/agent_control.proto";
 import "leapmux/v1/common.proto";
@@ -346,6 +347,11 @@ message OpenAgentRequest {
   // Optional attachments queued atomically with initial_message (or alone as
   // an attachment-only first input) in the same transaction as the new agent.
   repeated Attachment initial_attachments = 17;
+  // The role gives its instructions and its entries. Its four choices fill only what
+  // this request leaves open.
+  string role_id = 19;
+  // Start without the entries and the instructions of the workspace.
+  bool without_workspace_memory = 20;
 }
 
 message OpenAgentResponse {
@@ -424,8 +430,8 @@ enum QueuedInputDispatch {
 }
 
 message AgentInfo {
-  // Identity. No workspace_id: the Worker does not know which workspace hosts
-  // the tab -- Hub layout state does, from the tab's tile.
+  // Identity. No workspace_id: a client reads the workspace of a tab from the
+  // layout of the Hub, and the copy of the Worker can be older.
   string id = 1;
   string title = 2;
 
@@ -555,6 +561,8 @@ message AgentInfo {
   bool supports_stored_secrets = 35;
   AgentForkCapabilities fork_capabilities = 36;
   bool supports_agent_restart = 37;
+  string role_id = 38; // Empty for an agent without a role.
+  bool without_workspace_memory = 39;
 }
 
 // Conditions for copying native history. The Worker checks them again at creation.
@@ -713,6 +721,23 @@ enum AgentInputKind {
 message AgentMessageSender {
   string tab_id = 1;
   AgentProvider provider = 2;
+}
+
+// AgentActor states which agent did something. The title is the one at that moment,
+// because the tab can be gone later.
+message AgentActor {
+  string agent_id = 1;
+  AgentProvider provider = 2;
+  string title = 3;
+  string workspace_id = 4;
+}
+
+// ChangeActor states who changed an object of the account store.
+message ChangeActor {
+  oneof actor {
+    google.protobuf.Empty user = 1;
+    AgentActor agent = 2;
+  }
 }
 
 enum AgentInputState {
@@ -1731,6 +1756,8 @@ message AgentSettings {
   // A standard permission preset that the Worker adds to `options`, under the
   // rules of OpenAgentRequest.permission_preset.
   PermissionPresetKind permission_preset = 2;
+  // Present means a change of the role. Empty removes it.
+  optional string role_id = 3;
 }
 
 message UpdateAgentSettingsRequest {

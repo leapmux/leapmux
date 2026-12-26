@@ -30,6 +30,7 @@ func newWindowCommand() *cobra.Command {
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "create <workspace>",
+			Aliases: []string{"new"},
 			Short:   "Create a floating window in a workspace",
 			Mutates: true,
 			Next: []string{

@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"math"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -23,8 +22,6 @@ func fromDBWorkspace(w gendb.Workspace) store.Workspace {
 	return store.Workspace{
 		ID:          w.ID,
 		OwnerUserID: w.OwnerUserID,
-		SealedMeta:  w.SealedMeta,
-		Revision:    uint64(w.Revision),
 		Pinned:      w.Pinned != 0,
 		RootNodeID:  w.RootNodeID,
 		CreatedAt:   w.CreatedAt.Time,
@@ -36,7 +33,6 @@ func (s *workspaceStore) Create(ctx context.Context, p store.CreateWorkspacePara
 	return s.conn.queryError(s.conn.q.CreateWorkspace(ctx, gendb.CreateWorkspaceParams{
 		ID:          p.ID,
 		OwnerUserID: p.OwnerUserID.String(),
-		SealedMeta:  p.SealedMeta,
 		Pinned:      ptrconv.BoolToInt64(p.Pinned),
 		RootNodeID:  p.RootNodeID,
 	}))
@@ -221,24 +217,6 @@ func (s *workspaceStore) ListArchived(ctx context.Context, p store.ListArchivedW
 		func(r gendb.ListArchivedWorkspacesRow) store.Workspace { return fromDBWorkspace(r.Workspace) },
 		func(r gendb.ListArchivedWorkspacesRow) string { return r.SectionPosition },
 	), nil
-}
-
-func (s *workspaceStore) UpdateMeta(ctx context.Context, p store.UpdateWorkspaceMetaParams) (int64, error) {
-	owner, ok := userid.OwnerFilter(p.OwnerUserID)
-	if !ok {
-		// An unminted caller owns nothing; binding "" would MATCH every
-		// blank-owner row rather than none. See userid.OwnerFilter.
-		return 0, nil
-	}
-	if p.ExpectedRevision > math.MaxInt64 {
-		return 0, nil // No stored revision reaches this value.
-	}
-	return s.conn.rowsAffected(s.conn.q.UpdateWorkspaceMeta(ctx, gendb.UpdateWorkspaceMetaParams{
-		SealedMeta:       p.SealedMeta,
-		ID:               p.ID,
-		OwnerUserID:      owner,
-		ExpectedRevision: int64(p.ExpectedRevision),
-	}))
 }
 
 func (s *workspaceStore) SetPinned(ctx context.Context, p store.SetWorkspacePinnedParams) (int64, error) {

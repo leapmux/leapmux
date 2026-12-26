@@ -3,7 +3,7 @@ title: "워크트리 닫기와 삭제"
 description: "Git 워크트리의 마지막 탭을 닫을 때 작업을 어떻게 할지 정하고, 커밋을 잃지 않고 워크트리를 삭제하고, 오래된 워크트리를 정리하는 방법을 설명합니다."
 type: docs
 weight: 7
-source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
+source_blob: 51abeeec04cae347d4289b0966178ad29643e254
 ---
 
 이 페이지에서는 [워크트리](/docs/workspace/worktrees-and-branches/)를 닫거나 삭제할 때 잃을 수 있는 것과, 더 이상 필요하지 않은 워크트리를 찾아 삭제하는 방법을 설명합니다.
@@ -133,5 +133,5 @@ LeapMux는 Git이 작업을 완료했는지 알 수 없습니다. 다시 시도�
 ## 관련 문서 {#related}
 
 - [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/): 워크트리를 만들고, 작업을 커밋하고 푸시합니다.
-- [워크스페이스 보관 또는 삭제하기](/docs/workspace/workspaces/#archive-or-delete-a-workspace): 워크스페이스를 보관하거나 삭제한 뒤 디스크에 남는 것을 확인합니다.
+- [워크스페이스 보관 또는 삭제하기](/docs/workspace/archive-and-delete/): 워크스페이스를 보관하거나 삭제한 뒤 디스크에 남는 것을 확인합니다.
 - [Git과 파일 명령](/docs/reference/commands/git-and-files/): 스크립트에서 워크트리를 확인하고 제거합니다.

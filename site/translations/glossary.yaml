@@ -119,12 +119,6 @@ product_terms:
       ja: ["成果物"]
       zh-cn: ["工件", "制品"]
       zh-tw: ["工件", "成品"]
-  - term: Recovery Key
-    means: "A copy of the key that opens the titles of the workspaces. It is no password, and it does not recover an account."
-    zh-cn: "恢复密钥"
-    zh-tw: "復原金鑰"
-    es: "clave de recuperación"
-    fr: "clé de récupération"
 
 terms:
   - en: agent
@@ -805,16 +799,72 @@ terms:
     pt-br: "adiar"
     fr: "reporter"
     de: "zurückstellen"
-  - en: title key
-    means: "The key that opens the titles of the workspaces of a user. It is neither the key of a Worker nor the Recovery Key, which is a copy of it."
-    ko: "제목 암호화 키"
-    ja: "タイトルの鍵"
-    zh-cn: "标题密钥"
-    zh-tw: "標題金鑰"
-    es: "clave de los títulos"
-    pt-br: "chave dos títulos"
-    fr: "clé des titres"
-    de: "Titelschlüssel"
+  - en: shared memory
+    means: "The facts and the instructions that all agents in LeapMux read, whatever their vendor. It is not RAM. The label **Shared memory** of the app stays in English."
+    ko: "공유 메모리"
+    ja: "共有メモリ"
+    zh-cn: "共享记忆"
+    zh-tw: "共享記憶"
+    es: "memoria compartida"
+    pt-br: "memória compartilhada"
+    fr: "mémoire partagée"
+    de: "gemeinsames Gedächtnis"
+    avoid:
+      ko: ["공유 기억"]
+      ja: ["共有メモリー"]
+      zh-cn: ["共享内存"]
+      zh-tw: ["共享記憶體", "共用記憶體"]
+      de: ["gemeinsamer Speicher"]
+  - en: entry
+    means: "One fact in the shared memory, with a title and a text. An entry of another list is an ordinary word."
+    ko: "항목"
+    ja: "エントリー"
+    zh-cn: "条目"
+    zh-tw: "條目"
+    es: "entrada"
+    pt-br: "entrada"
+    fr: "entrée"
+    de: "Eintrag"
+  - en: instructions
+    means: "The rules that only the user writes for the agents of a level of the shared memory. The steps of a guide are ordinary instructions."
+    ko: "지침"
+    ja: "指示"
+    zh-cn: "指令"
+    zh-tw: "指示"
+    es: "instrucciones"
+    pt-br: "instruções"
+    fr: "instructions"
+    de: "Anweisungen"
+  - en: role
+    means: "A job that the user defines for agents, such as \"Reviewer\". The column header \"Role\" for the part that a component plays is an ordinary word."
+    ko: "역할"
+    ja: "ロール"
+    zh-cn: "角色"
+    zh-tw: "角色"
+    es: "rol"
+    pt-br: "função"
+    fr: "rôle"
+    de: "Rolle"
+  - en: level
+    means: "A scope of the shared memory, which decides which agents get an entry: you, a repository, a workspace, or a role. It is no grade. The effort of an agent and the depth of a heading are ordinary words."
+    ko: "적용 범위"
+    ja: "適用範囲"
+    zh-cn: "层级"
+    zh-tw: "層級"
+    es: "ámbito"
+    pt-br: "nível"
+    fr: "portée"
+    de: "Ebene"
+  - en: own memory
+    means: "The notes that an agent program keeps by itself, without LeapMux, such as the auto memory of Claude Code. It is neither the shared memory nor RAM."
+    ko: "자체 메모리"
+    ja: "独自のメモリ"
+    zh-cn: "自己的记忆"
+    zh-tw: "自身的記憶功能"
+    es: "propia memoria"
+    pt-br: "memória nativa"
+    fr: "propre mémoire"
+    de: "eigenes Gedächtnis"
   - en: transcript
     means: "Everything that a chat shows, from the first message to the last."
     ko: "대화 기록"

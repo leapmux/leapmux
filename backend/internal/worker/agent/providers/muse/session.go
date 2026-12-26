@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
@@ -81,13 +82,6 @@ func storedSessions(ctx context.Context, q agent.StoredSessionQuery, locator *la
 			if session.ID == "" || session.Kind == "subagent" {
 				continue
 			}
-			title := session.Title
-			if title == "" {
-				title = session.Name
-			}
-			if title == "" {
-				title = session.FirstUserPrompt
-			}
 			created, err := time.Parse(time.RFC3339Nano, session.CreatedAt)
 			if err != nil {
 				return nil, fmt.Errorf("the Muse stored session %q has an invalid creation timestamp: %w", session.ID, err)
@@ -112,7 +106,7 @@ func storedSessions(ctx context.Context, q agent.StoredSessionQuery, locator *la
 					return nil, fmt.Errorf("the Muse stored session %q reports activity before its creation timestamp", session.ID)
 				}
 			}
-			result = append(result, agent.StoredSession{Handle: session.ID, Title: title, UpdatedAt: stamp})
+			result = append(result, agent.StoredSession{Handle: session.ID, Title: sessionstore.Title(session.Title, session.Name, session.FirstUserPrompt), UpdatedAt: stamp})
 		}
 		if next == nil {
 			break

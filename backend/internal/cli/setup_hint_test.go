@@ -114,7 +114,7 @@ func TestSuggestSetupPreservesTheInvitationWhenTheTerminalWriteFails(t *testing.
 		Context: WithLocalSetupHost(t.Context(), host), Stdin: slave, Command: cmd,
 		Printer: &Printer{Out: slave, Err: readOnly},
 	}
-	require.True(t, SetupInteractive(inv))
+	require.True(t, Interactive(inv))
 	SuggestSetup(inv)
 	// Because writing to readOnly failed, the suggestion must NOT have been consumed yet.
 	inv.Printer.Err = slave

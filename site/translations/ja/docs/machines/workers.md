@@ -3,7 +3,7 @@ title: "自分のマシン（Worker）"
 description: "Workersの一覧の見方を説明します。どのマシンがオンラインかを見たり、再接続・停止・再起動・更新を行ったり、鍵が変更されたマシンを確認したりできます。"
 type: docs
 weight: 2
-source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+source_blob: 465edac8dee18279b60c8c3cad197b78d3deb8e4
 ---
 
 このページでは、左サイドバーの**Workers**セクションを説明します。このセクションには、エージェントを実行するマシンが表示され、そこから各マシンを操作できます。
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 失敗したコマンドで`--hub`を使っていた場合は、ここでも同じ`--hub`を指定してください。次の接続で、新しい鍵が保存されます。
 
-Workerも、タブの中で開いたトンネルなどのために、ほかのWorkerの鍵を記憶します。この鍵は、接続を開始したマシンで削除してください。
+Workerも、ユーザーのほかのWorkerの鍵を記憶します。この鍵は、ワークスペースのタイトルと共有メモリの変更を送るときと、タブの中で開いたトンネルに使います。鍵が保存済みのものと異なる間、相手のマシンに変更は届かず、そのことが**Preferences → Memory**に表示されます。新しい鍵が正しいことを確認した後、鍵を拒否しているマシンで、保存済みの鍵を削除してください。
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -144,7 +144,9 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 ## マシンを削除する {#remove-a-machine}
 
-メニューの**Deregister…**\ は、マシンで動作しているものをすべて終了し、マシンをLeapMuxから削除します。SSHマシンの場合は、代わりに[**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)がメニューに表示されます。そのマシンを再び使うには、もう一度追加してください。マシンのディスクに残るものについては、「[Workerを管理する](/docs/self-hosting/managing-workers/)」を参照してください。
+メニューの**Deregister…**\ は、マシンで動作しているものをすべて終了し、マシンをLeapMuxから削除します。SSHマシンの場合は、代わりに[**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)がメニューに表示されます。そのマシンを再び使うには、もう一度追加してください。マシンのディスクに残るものについては、「[Workerを管理する](/docs/self-hosting/managing-workers/#remove-a-worker)」を参照してください。
+
+これが唯一のマシンの場合は、[ワークスペースのタイトルと共有メモリ](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)も失われます。その場合、ダイアログで、これに同意するよう求められます。
 
 ## 関連ページ {#related}
 

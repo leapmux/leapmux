@@ -3,7 +3,7 @@ title: "Enfileirar, agendar e enviar mensagens durante o turno"
 description: "Envie mensagens enquanto um agente trabalha: para o turno em andamento, para a fila ou em um horário agendado. Pause a fila e corrija uma mensagem com falha."
 type: docs
 weight: 3
-source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
+source_blob: 52a8ac4d611ddede186dbbad2563ad77f97d1cf5
 ---
 
 Você pode enviar mensagens a um agente enquanto ele trabalha. Esta página explica quando o agente as lê e como mudar isso.
@@ -33,7 +33,7 @@ A *fila de entrada* é a lista de mensagens em espera. A primeira mensagem inici
 
 O LeapMux mantém a fila na máquina do agente. As mensagens permanecem quando você recarrega a página, abre o LeapMux em outro dispositivo ou reinicia o LeapMux.
 
-Na linha de comando, `leapmux agent send` coloca uma mensagem na fila. Adicione `--steer` para enviá-la para o turno em andamento ou `--at +10m` para agendá-la. `--preempt` interrompe o turno em andamento e envia a mensagem em seguida. Essa opção funciona com todos os agentes, e o trabalho não concluído nesse turno é perdido.
+Na linha de comando, `leapmux agent send` coloca uma mensagem na fila. Adicione `--steer` para enviá-la para o turno em andamento ou `--at +10m` para agendá-la. `--preempt` interrompe o turno em andamento e envia a mensagem em seguida. Essa opção funciona com todos os agentes, e o trabalho não concluído nesse turno é perdido. Quando a mensagem precisa esperar, a saída informa o motivo e indica qual comando faz a mensagem chegar mais cedo ao agente.
 
 ## Alterar as mensagens em espera {#change-the-messages-that-wait}
 

@@ -57,8 +57,10 @@ const (
 	envProfile       = "OMP_PROFILE"
 	envLegacyProfile = "PI_PROFILE"
 	// envXDGDataHome moves a profile's data -- the sessions among it -- under
-	// `$XDG_DATA_HOME/omp`, when omp's directory there exists.
-	envXDGDataHome = "XDG_DATA_HOME"
+	// `$XDG_DATA_HOME/omp`, when omp's directory there exists. envXDGStateHome does
+	// the same for its state -- the notes among it.
+	envXDGDataHome  = "XDG_DATA_HOME"
+	envXDGStateHome = "XDG_STATE_HOME"
 )
 
 // defaultConfigDirName is omp's config root under the home directory.
@@ -69,11 +71,6 @@ const ompAppName = "omp"
 
 // defaultProfileName is the profile name that omp reads as "no named profile".
 const defaultProfileName = "default"
-
-// sessionHeadBytes is how much of a session file the reader reads: the title
-// slot, the header, and the first messages. omp's own lister reads 4 KB; the
-// first user message can sit past that, so the reader takes more.
-const sessionHeadBytes = 16 * 1024
 
 // storedSessions is Oh My Pi's Provider.ListStoredSessions.
 func storedSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
@@ -96,9 +93,6 @@ func storedSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.St
 		}
 		return nil, err
 	}
-	// omp records the cwd with its symbolic links resolved -- process.cwd() does
-	// that -- so the header of a session started in `/var/...` on macOS states
-	// `/private/var/...`. The reader accepts either spelling.
 	canonicalDir := canonicalPath(workingDir)
 	sessions := sessionstore.Collect(ctx, entries, limit, func(entry sessionstore.Entry) (agent.StoredSession, bool) {
 		return readSession(entry, workingDir, canonicalDir)
@@ -127,21 +121,41 @@ func sessionDir(q agent.StoredSessionQuery, workingDir string) string {
 	return filepath.Join(root, encodeSessionDirName(workingDir, q.Home(), tempDir(q)))
 }
 
-// sessionsRoot resolves the directory that holds every bucket of sessions, as
-// omp's DirResolver does (pi-utils `dirs.ts`):
+// sessionsRoot resolves the directory that holds every bucket of sessions.
+func sessionsRoot(q agent.StoredSessionQuery, workingDir string) string {
+	return agentSubdir(q, workingDir, "sessions", envXDGDataHome)
+}
+
+// agentSubdir resolves a directory in omp's agent directory, as omp's DirResolver
+// does (pi-utils `dirs.ts`):
 //
 //   - A named profile uses `~/.omp/profiles/<name>/agent` and ignores envAgentDir.
 //   - The default profile uses envAgentDir, else `~/.omp/agent`.
-//   - When the agent directory is the profile's own, on Linux and macOS, the data
-//     moves to `$XDG_DATA_HOME/omp` (or `.../omp/profiles/<name>`) once that
-//     directory exists. omp drops the `agent` level there.
+//   - When the agent directory is the profile's own, on Linux and macOS, the files
+//     move to `<xdgEnv>/omp` (or `.../omp/profiles/<name>`) once that directory
+//     exists. omp drops the `agent` level there.
 //
 // It returns "" when omp would refuse to start: a profile name that omp rejects
 // makes omp exit before it writes a session.
-func sessionsRoot(q agent.StoredSessionQuery, workingDir string) string {
+func agentSubdir(q agent.StoredSessionQuery, workingDir, name, xdgEnv string) string {
+	agentDir, profile, isDefault := agentDirectory(q, workingDir)
+	if agentDir == "" {
+		return ""
+	}
+	if isDefault {
+		if root := xdgRoot(q, profile, xdgEnv); root != "" {
+			return filepath.Join(root, name)
+		}
+	}
+	return filepath.Join(agentDir, name)
+}
+
+// agentDirectory resolves omp's agent directory and its named profile. isDefault
+// reports whether the directory is the profile's own.
+func agentDirectory(q agent.StoredSessionQuery, workingDir string) (dir, profile string, isDefault bool) {
 	profile, ok := activeProfile(q)
 	if !ok {
-		return ""
+		return "", "", false
 	}
 	var defaultAgentDir string
 	if home := q.Home(); home != "" {
@@ -161,15 +175,7 @@ func sessionsRoot(q agent.StoredSessionQuery, workingDir string) string {
 			agentDir = resolveAgainst(workingDir, override)
 		}
 	}
-	if agentDir == "" {
-		return ""
-	}
-	if agentDir == defaultAgentDir {
-		if dataRoot := xdgDataRoot(q, profile); dataRoot != "" {
-			return filepath.Join(dataRoot, "sessions")
-		}
-	}
-	return filepath.Join(agentDir, "sessions")
+	return agentDir, profile, agentDir == defaultAgentDir
 }
 
 // activeProfile returns the named profile that omp selects, or "" for the
@@ -209,16 +215,15 @@ func validProfileName(name string) bool {
 		profileNamePattern.MatchString(name) && !reservedProfileNamePattern.MatchString(name)
 }
 
-// xdgDataRoot returns omp's data directory under `$XDG_DATA_HOME`, or "" when omp
-// keeps its data in the agent directory. omp moves the data only on Linux and
-// macOS, and only when the directory exists. A named profile moves only when its
-// OWN directory there exists, so a profile does not move when the default
-// profile migrates.
-func xdgDataRoot(q agent.StoredSessionQuery, profile string) string {
+// xdgRoot returns omp's directory under an XDG variable, or "" when omp keeps the
+// files in the agent directory. omp moves them only on Linux and macOS, and only
+// when the directory exists. A named profile moves only when its OWN directory
+// there exists, so a profile does not move when the default profile migrates.
+func xdgRoot(q agent.StoredSessionQuery, profile, env string) string {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return ""
 	}
-	xdg := q.Env(envXDGDataHome)
+	xdg := q.Env(env)
 	if xdg == "" {
 		return ""
 	}
@@ -389,9 +394,13 @@ type sessionHead struct {
 //  3. The first user message.
 //
 // omp's picker hides an EMPTY session: no title, no user message, and no reply.
-// The reader skips it too, since it holds nothing to resume.
+// The reader skips it too, since it holds nothing to resume. A file that is longer
+// than the head has more, such as a first message that does not fit there.
+//
+// omp's own lister reads 4 KB. The first user message can sit past that, because
+// the shared memory stands before it.
 func readSession(entry sessionstore.Entry, workingDir, canonicalDir string) (agent.StoredSession, bool) {
-	lines, _, err := sessionstore.JSONLHead(entry.Path, sessionHeadBytes)
+	lines, atEOF, err := sessionstore.JSONLHead(entry.Path, sessionstore.JSONLProbeBytes)
 	if err != nil || len(lines) == 0 {
 		return agent.StoredSession{}, false
 	}
@@ -399,18 +408,35 @@ func readSession(entry sessionstore.Entry, workingDir, canonicalDir string) (age
 	if !ok {
 		return agent.StoredSession{}, false
 	}
-	if !sessionstore.SameDir(head.header.Cwd, workingDir) && !sessionstore.SameDir(head.header.Cwd, canonicalDir) {
+	if !belongsTo(head.header.Cwd, workingDir, canonicalDir) {
 		return agent.StoredSession{}, false
 	}
-	title := sessionstore.FirstNonBlank(head.title, head.shortSummary, head.firstUser)
-	if strings.TrimSpace(title) == "" && !head.answered {
+	title := sessionstore.Title(head.title, head.shortSummary, head.firstUser)
+	if title == "" && !head.answered && atEOF {
 		return agent.StoredSession{}, false
 	}
 	return agent.StoredSession{
 		Handle:    entry.Path,
-		Title:     sessionstore.TrimTitle(title),
+		Title:     title,
 		UpdatedAt: entry.ModTime,
 	}, true
+}
+
+// belongsTo reports whether a session with this recorded cwd ran in the working
+// directory, whose symbolic links canonicalDir resolves.
+//
+// Either side can use the other spelling of the same directory. On macOS, `/tmp`
+// and `/var` are links into `/private`, and omp drops `/private` from the cwd that
+// it records (its `standardizeMacOSPath`), while the agent has the resolved
+// spelling. The links of the recorded cwd are read last, and only for a session
+// that neither spelling of the working directory matches.
+func belongsTo(recordedCwd, workingDir, canonicalDir string) bool {
+	if recordedCwd == "" {
+		return false
+	}
+	return sessionstore.SameDir(recordedCwd, workingDir) ||
+		sessionstore.SameDir(recordedCwd, canonicalDir) ||
+		sessionstore.SameDir(canonicalPath(recordedCwd), canonicalDir)
 }
 
 // parseSessionHead reads the records of a session file's head. It reports false
@@ -450,7 +476,8 @@ func parseSessionHead(lines [][]byte) (sessionHead, bool) {
 			switch record.Message.Role {
 			case "user":
 				if head.firstUser == "" {
-					head.firstUser = sessionstore.ContentBlockText(record.Message.Content)
+					// A message with an image alone can hold the shared memory and no word of the user.
+					head.firstUser = sessionstore.Title(sessionstore.ContentBlockText(record.Message.Content))
 				}
 			case "assistant":
 				head.answered = true

@@ -3,7 +3,7 @@ title: "LeapMux 的運作方式"
 description: "介紹 LeapMux 的 3 個元件、文件使用的術語（Hub、Worker、Frontend、工作空間、tile、分頁與 checkout），以及資料的儲存位置。"
 type: docs
 weight: 4
-source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
+source_blob: b312247284aacc4755245e3857f878c6bb6e7236
 ---
 
 本頁介紹 LeapMux 的元件，以及其他文件頁面使用的術語。不需要先閱讀本頁也能開始使用：在單一電腦上，LeapMux 會自動執行所有元件。
@@ -60,15 +60,15 @@ Solo 模式也可以加入更多電腦。若要決定採用哪一種部署方式
 
 ## 資料的儲存位置 {#where-your-data-lives}
 
-- **Worker：**\ 儲存庫、與代理程式的對話、終端機的輸出，以及 artifact。
-- **Hub：**\ 帳號、版面配置與偏好設定。Hub 也會儲存工作空間的標題，但只會以 Hub 自己無法讀取的形式儲存。解密標題的金鑰由您的裝置與 Worker 保管。
-- **瀏覽器或桌面應用程式：**\ 您檢視過的訊息副本，讓訊息能快速開啟。
+- **Worker：**\ 儲存庫、與代理程式的對話、終端機的輸出，以及 artifact。每個 Worker 也會保存您所有工作空間的標題，以及代理程式的[共享記憶](/docs/workspace/shared-memory/)。
+- **Hub：**\ 帳號、版面配置與偏好設定。
+- **瀏覽器或桌面應用程式：**\ 您檢視過的訊息副本，以及工作空間最後已知的標題，讓這些內容能快速顯示。
 
 在單一電腦上使用 LeapMux 時，以上所有資料都會留在該電腦上。若要查看所有檔案的清單，並了解 LeapMux 如何保護各個檔案，請參閱[加密與資料](/docs/security/encryption-and-data/)。
 
 ## 加密的保護範圍 {#what-encryption-protects}
 
-Frontend 與 Worker 會加密彼此傳送的所有內容。Hub 轉送的是加密後的訊息，因此只從旁觀察的 Hub 無法讀取您的聊天、終端機或檔案內容，也無法讀取工作空間的標題。不過，Hub 仍看得到名稱與時間，例如您的使用者名稱與每則訊息的時間。Hub 也負責確認您的身分，因此如果攻擊者控制了 Hub，加密就無法保護您。若要了解確切的限制，請參閱[信任模型](/docs/security/trust-model/)。
+Frontend 與 Worker 會加密彼此傳送的所有內容。Hub 轉送的是加密後的訊息，因此只從旁觀察的 Hub 無法讀取您的聊天、終端機或檔案內容，也無法讀取經由 Hub 在 Worker 之間傳遞的工作空間標題與共享記憶。不過，Hub 仍看得到名稱與時間，例如您的使用者名稱與每則訊息的時間。Hub 也負責確認您的身分，因此如果攻擊者控制了 Hub，加密就無法保護您。若要了解確切的限制，請參閱[信任模型](/docs/security/trust-model/)。
 
 ## 重新啟動後保留的內容 {#what-survives-a-restart}
 

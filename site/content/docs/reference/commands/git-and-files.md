@@ -99,7 +99,7 @@ leapmux git branch list
 
 Create a branch and check it out.
 
-_Mutates state · Does not support `-q` / `--quiet`._
+_Aliases: `new` · Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
 leapmux git branch create <name> [flags]
@@ -300,7 +300,7 @@ Write, list and delete the review comments that you did not send yet.
 
 Write a comment on lines of a file, to send it later.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux git review comment create <location> <text> [flags]
@@ -468,7 +468,7 @@ leapmux worktree get /path/to/worktree
 
 Create a new linked git worktree on a new branch.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux worktree create <branch> [flags]

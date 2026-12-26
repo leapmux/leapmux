@@ -1116,7 +1116,7 @@ describe('useLayoutRuntime', () => {
         archivedLayouts: archive.layouts,
       })
       setRuntime(layout)
-      const rows = (ids: readonly string[]) => ids.map(id => create(WorkspaceSchema, { id, revision: 1n }))
+      const rows = (ids: readonly string[]) => ids.map(id => create(WorkspaceSchema, { id }))
       batch(() => {
         layout.applySyncBootstrap(create(UserSyncBootstrapSchema, { userId: USER_ID, rev: 1n, layout: layoutWith(['open', 'other'], 1n) }))
         setLive(rows(['open', 'other']))

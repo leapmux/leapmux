@@ -23,7 +23,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -88,7 +87,7 @@ func TestPinReservation(t *testing.T) {
 
 	wsSvc := NewWorkspaceService(st, nil)
 	principal := &auth.UserInfo{ID: owner, Scopes: authscope.UnscopedGrant()}
-	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, principal), sealtest.CreateWorkspaceRequest(t, principal.ID.String(), "project"))
+	created, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, principal), &pb.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	ws := created.GetWorkspace().GetId()
 
@@ -275,7 +274,7 @@ func TestWorkspaceMutationRefusesZeroOwner(t *testing.T) {
 	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "real-owner")
-	ws := storetest.SeedWorkspace(t, st, owner.ID, "workspace")
+	ws := storetest.SeedWorkspace(t, st, owner.ID)
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{})
 	svc := NewWorkspaceService(st, nil)
 	_, err := svc.MoveWorkspace(ctx, &pb.MoveWorkspaceRequest{
@@ -285,8 +284,6 @@ func TestWorkspaceMutationRefusesZeroOwner(t *testing.T) {
 	require.Error(t, err)
 	_, err = svc.createdWorkspace(ctx, ws, userid.UserID{})
 	require.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err), "a zero caller owns no workspace")
-	_, err = svc.UpdateWorkspaceMeta(ctx, sealtest.NewTitleRequest(t, owner.ID, ws, "hijacked", 1))
-	require.Error(t, err)
 	_, err = svc.SetWorkspacePinned(ctx, &pb.SetWorkspacePinnedRequest{WorkspaceId: ws, Pinned: true})
 	require.Error(t, err)
 }

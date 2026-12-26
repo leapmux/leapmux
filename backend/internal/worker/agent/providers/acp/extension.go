@@ -375,6 +375,9 @@ type Hooks struct {
 	// PDFPathPolicy opts into Worker PDF paths and validates any files delivered alongside them.
 	PDFPathPolicy func(agent.ClassifiedAttachment) error
 
+	// MemoryBlock returns the prompt block for the shared memory, which then stands before the blocks
+	// of the input. Without it, the memory stands in the text of the input.
+	MemoryBlock func(memory string) map[string]any
 	// PreparePrompt validates or converts blocks for the explicit target session.
 	// It receives read-only classified attachments and their mutable prompt blocks.
 	// It runs for root and child prompts under sessionMu, before any native write.

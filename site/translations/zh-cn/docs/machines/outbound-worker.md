@@ -3,7 +3,7 @@ title: "添加无法通过 SSH 访问的机器"
 description: "在防火墙后面的机器、Windows 机器或始终开机的服务器上运行智能体：在您的 Hub 中注册该机器，并在该机器上启动 LeapMux。"
 type: docs
 weight: 5
-source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
+source_blob: 33109230b5b24f4e5ce2c64132cc4b5665a398ac
 ---
 
 本页介绍如何添加无法通过 `ssh` 访问的机器，例如办公室的工作站或 Windows 电脑。您需要在该机器上安装 LeapMux，随后该机器会主动连接到您的 Hub。该机器上无需开放任何端口。
@@ -103,6 +103,8 @@ LeapMux 中的对话框现在会显示“gpu-box is online”。点击 **Close**
 {{% /steps %}}
 
 网络故障或重启后，该机器会自动重新连接。
+
+新机器会从您的另一台机器获取[工作空间标题和共享记忆](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。在 **Preferences → Memory** 将新机器显示为 **Up to date**（已是最新）之前，请至少让一台原有的机器保持在线。
 
 ## 从命令行操作 {#from-the-command-line}
 

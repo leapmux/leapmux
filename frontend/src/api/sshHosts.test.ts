@@ -1381,6 +1381,21 @@ describe('sshHosts gateway-Worker API', () => {
     expect(mocks.workerDelete).toHaveBeenCalledTimes(2)
   })
 
+  it('accepts the loss of the only copy only when the user did, and keeps the host after a refusal', async () => {
+    const refused = new ConnectError('no other machine has a copy', Code.FailedPrecondition)
+    mocks.deregisterWorker.mockRejectedValueOnce(refused)
+    await expect(deleteSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', workerId: 'wrk-1' })).rejects.toBe(refused)
+    expect(mocks.workerDelete).not.toHaveBeenCalled()
+    mocks.deregisterWorker.mockResolvedValueOnce({})
+    mocks.workerDelete.mockResolvedValueOnce({})
+    await deleteSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', workerId: 'wrk-1', acceptLastCopy: true })
+    expect(mocks.deregisterWorker.mock.calls.map(([req]) => req)).toEqual([
+      { workerId: 'wrk-1', acceptLastCopy: false },
+      { workerId: 'wrk-1', acceptLastCopy: true },
+    ])
+    expect(mocks.workerDelete).toHaveBeenCalledOnce()
+  })
+
   it('revokes freshly minted key and skips connect RPC when cancelHost races internalRetry key minting', async () => {
     const mintDeferred = deferred<{ registrationKey: string, expiresAt: ReturnType<typeof timestampFromDate> }>()
     const existing = makeHost('h-race', { workerId: 'wrk-existing', state: SshHostState.DISCONNECTED, generation: 0n })

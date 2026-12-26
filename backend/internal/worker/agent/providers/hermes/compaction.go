@@ -24,7 +24,7 @@ const (
 // compactionTrace is what the agent knows of the session's compactions. The event
 // handler owns it.
 type compactionTrace struct {
-	// row is the stored row of the last compaction that the transcript shows. It is
+	// row is the stored row of the last compaction that the agent knows. It is
 	// negative until the agent read a session that existed before.
 	row int64
 	// announced marks a compaction that a native event showed, whose row the agent
@@ -59,6 +59,17 @@ func (a *Agent) applyStep() {
 // findCompaction reads the row of the last compaction, and shows the compaction
 // that no event announced.
 func (a *Agent) findCompaction() {
+	last, ok := a.lastCompaction()
+	if !ok {
+		return
+	}
+	a.dispatchMu.Lock()
+	defer a.dispatchMu.Unlock()
+	a.applyCompactionRow(last)
+}
+
+// lastCompaction returns the row of the last compaction, and 0 without one.
+func (a *Agent) lastCompaction() (last int64, ok bool) {
 	var page struct {
 		Rows []struct {
 			Kind  string `json:"row_kind"`
@@ -69,23 +80,34 @@ func (a *Agent) findCompaction() {
 		"session_id": a.session(), "limit": transcriptPage, "order": transcriptNewest,
 	}, &page); err != nil {
 		slog.Debug("hermes did not give the rows of its session", "agent_id", a.agentID, "error", err)
-		return
+		return 0, false
 	}
-	last := int64(0)
 	for _, row := range page.Rows {
 		if row.Kind == rowKindCompaction {
 			last = max(last, row.RowID)
 		}
 	}
-	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
+	return last, true
+}
+
+// applyCompactionRow compares the last compaction with the known one. The caller
+// holds dispatchMu.
+func (a *Agent) applyCompactionRow(last int64) {
 	trace := &a.out.compaction
 	known, announced := trace.row, trace.announced
 	if known >= 0 && last <= known {
 		return
 	}
 	trace.row, trace.announced = last, false
-	if known < 0 || announced || a.discard.Load() {
+	if known < 0 {
+		// The gateway outlives the agent, and it compacts an idle session. Nobody can
+		// say whether this one is older than the last input.
+		if last > 0 {
+			a.sink.NoteEarlierCompaction()
+		}
+		return
+	}
+	if announced || a.discard.Load() {
 		return
 	}
 	a.closeGeneration(agent.MessageCompletionComplete)

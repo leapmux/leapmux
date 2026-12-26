@@ -3,7 +3,7 @@ title: "So funktioniert LeapMux"
 description: "Erfahren Sie, aus welchen drei Teilen LeapMux besteht, was Hub, Worker, Frontend, Workspace, Kachel, Tab und Checkout bedeuten und wo Ihre Daten liegen."
 type: docs
 weight: 4
-source_blob: 2c1fbe64a49756a59439760965adf43a4472820b
+source_blob: b312247284aacc4755245e3857f878c6bb6e7236
 ---
 
 Diese Seite erklärt die Teile von LeapMux und die Begriffe, die in der übrigen Dokumentation vorkommen. Für den Einstieg benötigen Sie dieses Wissen nicht: Auf einem einzelnen Computer führt LeapMux alle Teile für Sie aus.
@@ -60,15 +60,15 @@ Ein Workspace gehört zu genau einem Konto. Andere Personen auf demselben Hub k�
 
 ## Wo Ihre Daten liegen {#where-your-data-lives}
 
-- **Auf dem Worker:** Ihre Repositorys, die Unterhaltungen mit Ihren Agents, die Ausgabe Ihrer Terminals und Ihre Artefakte.
-- **Auf dem Hub:** Konten, Layouts und Einstellungen. Der Hub speichert auch die Titel Ihrer Workspaces, aber nur in einer Form, die er nicht lesen kann. Den Schlüssel dazu bewahren Ihre Geräte und Ihre Worker auf.
-- **In Ihrem Browser oder in der Desktop-App:** eine Kopie der Nachrichten, die Sie bereits angesehen haben, damit sie schnell angezeigt werden.
+- **Auf dem Worker:** Ihre Repositorys, die Unterhaltungen mit Ihren Agents, die Ausgabe Ihrer Terminals und Ihre Artefakte. Jeder Worker speichert außerdem die Titel aller Ihrer Workspaces und das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) Ihrer Agents.
+- **Auf dem Hub:** Konten, Layouts und Einstellungen.
+- **In Ihrem Browser oder in der Desktop-App:** eine Kopie der Nachrichten, die Sie bereits angesehen haben, und die letzten Titel Ihrer Workspaces, damit beides schnell angezeigt wird.
 
 Wenn Sie LeapMux auf einem einzelnen Computer verwenden, bleiben alle diese Daten dort. Die Seite [Verschlüsselung und Daten](/docs/security/encryption-and-data/) führt jede Datei auf und beschreibt, wie LeapMux sie schützt.
 
 ## Was die Verschlüsselung schützt {#what-encryption-protects}
 
-Das Frontend und der Worker verschlüsseln alles, was sie einander senden. Der Hub leitet die verschlüsselten Nachrichten weiter. Ein Hub, der den Datenverkehr nur beobachtet, kann Ihre Chats, Terminals und Dateien daher nicht lesen. Auch die Titel Ihrer Workspaces kann er nicht lesen. Namen und Zeitpunkte sieht er trotzdem, zum Beispiel Ihren Benutzernamen und den Zeitpunkt jeder Nachricht. Der Hub prüft außerdem, wer Sie sind. Die Verschlüsselung schützt Sie deshalb nicht vor einem Hub, den ein Angreifer kontrolliert. Die genauen Grenzen beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
+Das Frontend und der Worker verschlüsseln alles, was sie einander senden. Der Hub leitet die verschlüsselten Nachrichten weiter. Ein Hub, der den Datenverkehr nur beobachtet, kann Ihre Chats, Terminals und Dateien daher nicht lesen. Auch die Titel Ihrer Workspaces und Ihr gemeinsames Gedächtnis, die er von einem Worker an die anderen weiterleitet, kann er nicht lesen. Namen und Zeitpunkte sieht er trotzdem, zum Beispiel Ihren Benutzernamen und den Zeitpunkt jeder Nachricht. Der Hub prüft außerdem, wer Sie sind. Die Verschlüsselung schützt Sie deshalb nicht vor einem Hub, den ein Angreifer kontrolliert. Die genauen Grenzen beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
 
 ## Was nach einem Neustart erhalten bleibt {#what-survives-a-restart}
 

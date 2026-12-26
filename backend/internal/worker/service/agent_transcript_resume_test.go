@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -1319,4 +1321,59 @@ func TestRestartAgentForkReservationReaderFirstRefusesPublicResumes(t *testing.T
 	opened := openTranscriptResumeAgent(t, d, dir, nativeID, provider)
 	assert.NotEqual(t, failed, opened)
 	testutil.Receive(t, claims, "native launch after the fork releases")
+}
+
+// A new table with a session of an agent must decide whether a copy of the transcript takes it.
+func TestCloneAgentTranscript_CopiesEverySessionTable(t *testing.T) {
+	t.Parallel()
+	// seeds has an INSERT for each table that a copy takes.
+	seeds := map[string]string{
+		"messages": `INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, supplemental_content_compression, created_at)
+			VALUES ('m1', 'source', 1, 'session-a1', 1, 'x', 1, 1, '2026-01-01T00:00:00.000Z')`,
+		"agent_message_retractions": `INSERT INTO agent_message_retractions (agent_id, agent_session_id, idempotency_key) VALUES ('source', 'session-a1', 'k')`,
+		"agent_turn_ends":           `INSERT INTO agent_turn_ends (agent_id, agent_session_id, idempotency_key) VALUES ('source', 'session-a1', 'k')`,
+		"agent_memory_sessions":     `INSERT INTO agent_memory_sessions (agent_id, agent_session_id, start_text) VALUES ('source', 'session-a1', 'text')`,
+		"agent_memory_objects":      `INSERT INTO agent_memory_objects (agent_id, agent_session_id, object_id, start_change_id) VALUES ('source', 'session-a1', 'memory/e1', 'c1')`,
+	}
+	stays := map[string]string{
+		"native_agent_inputs":      "it describes a live process",
+		"native_agent_reply_turns": "it describes a live process",
+		"native_agent_reply_items": "it describes a live process",
+		"control_requests":         "a live process waits for the answer",
+		"usage_events":             "the use counts once",
+	}
+	svc, _ := transcriptResumeService(t)
+	rows, err := svc.DB.QueryContext(t.Context(), `SELECT m.name FROM sqlite_master AS m
+		WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'agent_id')
+		  AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'agent_session_id')`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var table string
+		require.NoError(t, rows.Scan(&table))
+		tables = append(tables, table)
+	}
+	require.NoError(t, rows.Err())
+	require.ElementsMatch(t, tables, append(slices.Collect(maps.Keys(seeds)), slices.Collect(maps.Keys(stays))...),
+		"decide whether a copy of the transcript takes the table, and remove a table that is gone")
+
+	dir, provider := t.TempDir(), leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD
+	seedTranscriptSource(t, svc, "source", dir, "session-a1", provider, false)
+	for _, seed := range seeds {
+		_, err := svc.DB.ExecContext(t.Context(), seed)
+		require.NoError(t, err)
+	}
+	source := requireAgentRow(t, svc, "source")
+	require.NoError(t, svc.createAgentRecordForForkUsing(t.Context(), svc.Queries, db.CreateAgentParams{ID: "fork", WorkingDir: dir, AgentProvider: provider}, source))
+	_, err = svc.Queries.CloseAgent(t.Context(), "source")
+	require.NoError(t, err)
+	require.NoError(t, svc.createAgentRecordWithTranscript(t.Context(), db.CreateAgentParams{ID: "reopened", WorkingDir: dir, AgentProvider: provider, Resumed: 1}, "session-a1"))
+	for table := range seeds {
+		for _, target := range []string{"fork", "reopened"} {
+			var count int
+			require.NoError(t, svc.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table+" WHERE agent_id = ?", target).Scan(&count))
+			assert.Equal(t, 1, count, "%s of %s", table, target)
+		}
+	}
 }

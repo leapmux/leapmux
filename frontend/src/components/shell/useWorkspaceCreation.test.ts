@@ -1,78 +1,57 @@
 import type { WorkspaceCreationRequest } from './useWorkspaceCreation'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { AccountKeyringStore } from '~/stores/accountKeyring.store'
 import type { DraftTab } from '~/stores/draftTabs.store'
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListSectionsResponseSchema, SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
-import { CreateWorkspaceResponseSchema, ListTabsResponseSchema, UpdateWorkspaceMetaResponseSchema, WorkspaceSchema, WorkspaceTabSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { CreateWorkspaceResponseSchema, ListTabsResponseSchema, WorkspaceSchema, WorkspaceTabSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createSectionStore } from '~/stores/section.store'
 import { deferred, settle } from '~/test-support/async'
-import { fakeKeyring, fakeSealedTitle, fakeTitleOf } from '~/test-support/workspaceTitles'
 import { draftWorkspaceTitle, isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
 
-interface MetaRequest { workspaceId: string, sealedMeta: Uint8Array, expectedRevision: bigint }
-interface CreateRequest { workspaceId: string, sealedMeta: Uint8Array, sectionId: string }
+interface CreateRequest { workspaceId: string, sectionId: string }
 
 /** What the Hub does with the workspaces of one user, as `WorkspaceService` does it. */
 class FakeHub {
   readonly workspaces = new Map<string, Workspace>()
   readonly placed = new Map<string, string>()
+  /** The titles, which the Workers keep and not the Hub. */
+  readonly titles = new Map<string, string>()
   readonly tabs = new Map<string, number>()
   readonly creates: CreateRequest[] = []
   /** Runs before the Hub sees the next create. */
   beforeCreate: ((req: CreateRequest) => void | Promise<void>)[] = []
   /** Runs after the Hub stored the next create, before its answer. */
   afterCreate: ((req: CreateRequest) => void | Promise<void>)[] = []
-  /** Runs after the Hub stored the next title, before its answer. */
-  afterUpdate: (() => Promise<void>)[] = []
   /** Runs before the Hub sees the next move. */
   beforeMove: (() => Promise<void>)[] = []
 
   async create(req: CreateRequest) {
     this.creates.push(req)
     await this.beforeCreate.shift()?.(req)
-    if (!this.workspaces.has(req.workspaceId)) {
-      this.workspaces.set(req.workspaceId, create(WorkspaceSchema, {
-        id: req.workspaceId,
-        sealedMeta: req.sealedMeta,
-        revision: 1n,
-        archiveState: WorkspaceArchiveState.ACTIVE,
-      }))
+    const created = !this.workspaces.has(req.workspaceId)
+    if (created) {
+      this.workspaces.set(req.workspaceId, create(WorkspaceSchema, { id: req.workspaceId, archiveState: WorkspaceArchiveState.ACTIVE }))
       this.placed.set(req.workspaceId, req.sectionId)
     }
     await this.afterCreate.shift()?.(req)
-    return create(CreateWorkspaceResponseSchema, { workspace: this.workspaces.get(req.workspaceId)! })
-  }
-
-  async updateMeta(req: MetaRequest) {
-    const row = this.workspaces.get(req.workspaceId)!
-    if (row.revision !== req.expectedRevision)
-      throw new ConnectError('stale revision', Code.Aborted)
-    const workspace = create(WorkspaceSchema, { ...row, sealedMeta: req.sealedMeta, revision: row.revision + 1n })
-    this.workspaces.set(req.workspaceId, workspace)
-    await this.afterUpdate.shift()?.()
-    return create(UpdateWorkspaceMetaResponseSchema)
+    return create(CreateWorkspaceResponseSchema, { workspace: this.workspaces.get(req.workspaceId)!, created })
   }
 
   /** Every workspace as its title and its section. */
   state() {
     return [...this.workspaces.values()].map(row => ({
-      title: titleText(row),
+      title: this.titles.get(row.id),
       section: this.placed.get(row.id),
     }))
   }
-}
-
-function titleText(row: Workspace): string {
-  const title = fakeTitleOf(row)
-  return title.kind === 'open' ? title.title : `(${title.kind})`
 }
 
 let hub: FakeHub
@@ -85,7 +64,6 @@ vi.mock('~/api/clients', () => ({
   },
   workspaceClient: {
     createWorkspace: vi.fn((req: CreateRequest) => hub.create(req)),
-    updateWorkspaceMeta: (req: MetaRequest) => hub.updateMeta(req),
     moveWorkspace: async (req: { workspaceId: string, sectionId: string }) => {
       await hub.beforeMove.shift()?.()
       hub.placed.set(req.workspaceId, req.sectionId)
@@ -100,7 +78,7 @@ vi.mock('~/api/clients', () => ({
 const lost = () => Promise.reject(new ConnectError('lost', Code.Unavailable))
 
 interface MountOptions {
-  titles?: AccountKeyringStore
+  titles?: Pick<WorkspaceTitlesStore, 'readTitle' | 'setFirstTitle'>
   /** The saved drafts of an earlier page load. */
   saved?: unknown
   /** The saved drafts arrive later. */
@@ -122,7 +100,13 @@ function mount(opts: MountOptions = {}) {
     const [linked, setLinked] = createSignal(opts.link !== undefined)
     const [active, setActive] = createSignal<string | null>(null)
     let intent = 0
-    const titles = opts.titles ?? fakeKeyring()
+    const titles = opts.titles ?? {
+      readTitle: async (id: string) => hub.titles.get(id) ?? '',
+      setFirstTitle: (id: string, title: string) => {
+        if (!hub.titles.has(id))
+          hub.titles.set(id, title)
+      },
+    }
     const refreshes = vi.fn(async () => {})
     const creation = useWorkspaceCreation({
       sectionStore,
@@ -190,7 +174,7 @@ async function launchNow(h: Harness, draft: DraftTab) {
 }
 
 function request(overrides: Partial<WorkspaceCreationRequest> = {}): WorkspaceCreationRequest {
-  return { workspaceId: 'a', title: 'Title', sectionId: 'in-progress', ...overrides }
+  return { workspaceId: 'a', title: 'Title', workerId: 'launch', sectionId: 'in-progress', ...overrides }
 }
 
 beforeEach(() => {
@@ -291,9 +275,9 @@ describe('ensureWorkspaceForDraft', () => {
     ['a tab', id => hub.tabs.set(id, 1)],
     ['a tab, although the title is the same', (id) => {
       hub.tabs.set(id, 1)
-      hub.workspaces.set(id, create(WorkspaceSchema, { ...hub.workspaces.get(id)!, sealedMeta: fakeSealedTitle('Second') }))
+      hub.titles.set(id, 'Second')
     }],
-    ['another title', id => void hub.updateMeta({ workspaceId: id, sealedMeta: fakeSealedTitle('Renamed'), expectedRevision: 1n })],
+    ['another title', id => hub.titles.set(id, 'Renamed')],
     ['an archive', id => hub.workspaces.set(id, create(WorkspaceSchema, { ...hub.workspaces.get(id)!, archiveState: WorkspaceArchiveState.ARCHIVED }))],
   ])('never reuses the workspace of a lost answer that got %s', async (_label, use) => {
     const h = mount()
@@ -308,7 +292,7 @@ describe('ensureWorkspaceForDraft', () => {
     expect(target?.workspaceId).not.toBe(used)
     expect(hub.workspaces.get(used)).toBe(before)
     expect(hub.workspaces.size).toBe(2)
-    expect(titleText(hub.workspaces.get(target!.workspaceId)!)).toBe('Second')
+    expect(hub.titles.get(target!.workspaceId)).toBe('Second')
     expect(h.active()).toBe(target!.workspaceId)
     h.dispose()
   })
@@ -327,27 +311,38 @@ describe('ensureWorkspaceForDraft', () => {
     h.dispose()
   })
 
-  it('does not write the title again when the retry has the same one', async () => {
+  it('continues in the workspace that has the title of this launch already', async () => {
     const h = mount()
     hub.afterCreate.push(lost)
     const draft = prompt(h, 'Same')
     await h.launch(draft)
+    hub.titles.set(hub.creates[0]!.workspaceId, 'Same')
     await launchNow(h, draft)
     expect(hub.state()).toEqual([{ title: 'Same', section: 'in-progress' }])
-    expect(hub.workspaces.get(hub.creates[0]!.workspaceId)!.revision).toBe(1n)
     h.dispose()
   })
 
-  // Each correction is a request of its own, so its answer can be lost also.
-  it.each([
-    ['the answer to the new title is lost', () => hub.afterUpdate.push(lost)],
-    ['the move to the section fails', () => hub.beforeMove.push(lost)],
-  ])('continues in the same workspace after %s', async (_label, fail) => {
+  // The user can have renamed the workspace meanwhile, so an unknown title is no permission.
+  it('takes a new ID when nobody can say whether the workspace has a title', async () => {
+    const titles = { readTitle: vi.fn(() => Promise.reject(new Error('offline'))), setFirstTitle: vi.fn() }
+    const h = mount({ titles })
+    hub.afterCreate.push(lost)
+    const draft = prompt(h, 'Prompt')
+    h.drafts.editForm(draft.id, 'agent', { workerId: 'launch' })
+    await h.launch(draft)
+    await launchNow(h, draft)
+    const [first, , second] = hub.creates.map(({ workspaceId }) => workspaceId)
+    expect(titles.readTitle).toHaveBeenCalledExactlyOnceWith(first, 'launch')
+    expect(titles.setFirstTitle).toHaveBeenCalledExactlyOnceWith(second, 'Prompt', 'launch')
+    h.dispose()
+  })
+
+  it('continues in the same workspace after the move to the section failed', async () => {
     const h = mount()
     hub.afterCreate.push(lost)
     await h.launch(prompt(h, 'First'))
     h.creation.startWorkspace({ sectionId: 'other' })
-    fail()
+    hub.beforeMove.push(lost)
     const draft = prompt(h, 'Second')
     await h.launch(draft)
     expect(draft).toMatchObject({ phase: 'editing', pendingWorkspaceId: hub.creates[0]!.workspaceId })
@@ -371,27 +366,6 @@ describe('ensureWorkspaceForDraft', () => {
     held.resolve()
     await launchNow(h, draft)
     expect(hub.workspaces.size).toBe(1)
-    h.dispose()
-  })
-
-  it('sends nothing without the key, and keeps the ID of an earlier attempt', async () => {
-    let sealable = true
-    const titles = fakeKeyring({
-      sealTitle: async (_id, title) => {
-        if (!sealable)
-          throw new Error('This device has no key.')
-        return fakeSealedTitle(title)
-      },
-    })
-    const h = mount({ titles })
-    hub.afterCreate.push(lost)
-    const draft = prompt(h, 'Prompt')
-    await h.launch(draft)
-    sealable = false
-    await h.launch(draft)
-    expect(hub.creates).toHaveLength(1)
-    expect(draft.forms.agent.error).toContain('This device has no key.')
-    expect(draft.pendingWorkspaceId).toBe(hub.creates[0]!.workspaceId)
     h.dispose()
   })
 
@@ -445,11 +419,11 @@ describe('ensureWorkspaceForDraft', () => {
 })
 
 describe('createWorkspace', () => {
-  it('refreshes the lists and remembers its title, so the row shows it at once', async () => {
-    const rememberTitle = vi.fn()
-    const h = mount({ titles: fakeKeyring({ rememberTitle }) })
+  it('refreshes the lists, and gives the title to the Worker of the launch', async () => {
+    const setFirstTitle = vi.fn()
+    const h = mount({ titles: { readTitle: async () => '', setFirstTitle } })
     expect(await h.creation.createWorkspace(request())).toBe('a')
-    expect(rememberTitle).toHaveBeenCalledExactlyOnceWith('a', hub.creates[0]!.sealedMeta, 'Title')
+    expect(setFirstTitle).toHaveBeenCalledExactlyOnceWith('a', 'Title', 'launch')
     expect(h.refreshes).toHaveBeenCalled()
     h.dispose()
   })
@@ -464,7 +438,7 @@ describe('createWorkspace', () => {
     await layoutRetry.run()
     expect(layoutRetry.busy()).toBe(true)
     expect(hub.creates).toHaveLength(2)
-    expect(hub.creates[1]).toMatchObject({ workspaceId: 'a', sealedMeta: hub.creates[0]!.sealedMeta })
+    expect(hub.creates[1]!.workspaceId).toBe('a')
     held.reject(new ConnectError('unavailable', Code.Unavailable))
     await running
     expect(layoutRetry.busy()).toBe(false)
@@ -472,7 +446,9 @@ describe('createWorkspace', () => {
     await layoutRetry.run()
     expect(layoutRetry.error()).toBeUndefined()
     // The tile arrived, so a late click sends nothing.
-    h.creation.clearAwaitedLayout()
+    h.deliver('a')
+    await settle()
+    expect(h.creation.awaitedLayout()).toBeUndefined()
     await layoutRetry.run()
     expect(hub.creates).toHaveLength(3)
     h.dispose()
@@ -532,6 +508,26 @@ describe('startWorkspace', () => {
     expect(h.welcome().targetSectionId).toBeUndefined()
     expect(h.welcome().forms.agent).toMatchObject({ workerId: '', workingDir: '', prompt: 'Keep me' })
     expect(h.welcome().forms.terminal).toMatchObject({ workerId: '', workingDir: '' })
+    h.dispose()
+  })
+
+  it('asks for the task of the shared memory in a new worktree, and not at the next plain start', () => {
+    const h = mount()
+    h.creation.startWorkspace({
+      mode: 'agent',
+      startPoint: { kind: 'repo', workerId: 'w1', gitToplevel: '/repo', isWorktree: false },
+      incorporateMemoryOf: 'github.com/acme/app',
+    })
+    expect(h.welcome().forms.agent).toMatchObject({
+      workerId: 'w1',
+      workingDir: '/repo',
+      initialGitMode: GitMode.CreateWorktree,
+      git: { mode: GitMode.CreateWorktree },
+      memoryTask: { repository: 'github.com/acme/app', workerId: '', workingDir: '', taskId: '', text: '' },
+    })
+    h.creation.startWorkspace()
+    expect(h.welcome().forms.agent.memoryTask).toBeUndefined()
+    expect(h.welcome().forms.agent.initialGitMode).toBe(GitMode.Current)
     h.dispose()
   })
 

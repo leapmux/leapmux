@@ -100,6 +100,11 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "AgentInputTurnOutcome"
+          - column: "agent_memory_objects.block_state"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "MemoryBlockState"
+              pointer: true
           - column: "agent_input_queue_state.pause_reason"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -193,6 +198,10 @@ sql:
           - column: "control_response_payloads.non_blocking"
             go_type: "bool"
           - column: "control_response_answers.non_blocking"
+            go_type: "bool"
+          - column: "control_response_payloads.by_leapmux"
+            go_type: "bool"
+          - column: "control_response_answers.by_leapmux"
             go_type: "bool"
           - column: "tab_locations.tab_type"
             go_type:

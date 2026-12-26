@@ -98,7 +98,7 @@ describe('the question selection limits', () => {
     const state = createControlAnswerState({
       selections: { 0: selections },
     })
-    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     render(() => (
       <>
         <ControlRequestContent request={request} answerState={state} />
@@ -194,7 +194,7 @@ describe('the question actions', () => {
     const state = createControlAnswerState({
       customTexts: { 0: text },
     })
-    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const triggerSend = vi.fn()
     render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={triggerSend} />)
     const submit = screen.getByTestId('control-submit-btn')
@@ -235,7 +235,7 @@ describe('the question actions', () => {
     const state = createControlAnswerState({
       selections: { 0: selections },
     })
-    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
@@ -252,7 +252,7 @@ describe('the question actions', () => {
       },
       customTexts: { 0: 'Three' },
     })
-    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
@@ -267,7 +267,7 @@ describe('the question actions', () => {
   it('keeps explicit cancellation separate from empty text', async () => {
     const request = askRequest(questionsFor())
     const state = createControlAnswerState()
-    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-stop-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
@@ -280,7 +280,7 @@ describe('the question actions', () => {
     const state = createControlAnswerState()
     const resetEditor = vi.fn()
     const respond = vi.fn().mockRejectedValue(new ControlResponseDeliveryError(ControlResponseState.READY, 'The question rejects this answer'))
-    let sendAnswer: (() => Promise<void>) | undefined
+    let sendAnswer: (() => Promise<unknown>) | undefined
     render(() => {
       const handling = useControlResponseHandling({
         agentId: request.agentId,
@@ -432,7 +432,7 @@ it.each([
     responseState: state,
   }
   const answerState = createControlAnswerState()
-  const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+  const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
   const record = vi.fn().mockResolvedValue(undefined)
   render(() => (
     <>
@@ -588,7 +588,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           permission: { options: [] },
         }}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -607,7 +607,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           dialog: { title: 'Pick a branch', variant: 'confirm' },
         }}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -619,7 +619,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
   // The surface gives the dialog, and the Worker's provider turns the decision into
   // the runtime's own answer.
   it('sends the decision of an input dialog', async () => {
-    const onRespond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
+    const onRespond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     render(() => (
       <banner.ControlRequestActions
         request={testControlRequest({
@@ -665,7 +665,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           ],
         }}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -712,7 +712,7 @@ describe('ControlRequestBanner reactive request removal', () => {
       <ControlRequestActions
         request={request()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -752,7 +752,7 @@ describe('ControlRequestBanner reactive request removal', () => {
       <ControlRequestActions
         request={request()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -777,7 +777,7 @@ describe('ControlRequestBanner reactive request removal', () => {
       <ControlRequestActions
         request={questionRequest()}
         answerState={createControlAnswerState()}
-        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue('answered')}
         hasEditorContent={false}
         onTriggerSend={() => {}}
       />
@@ -1009,7 +1009,7 @@ describe('ControlRequestActions', () => {
   ])('shows the circle in the pressed button of %s also', (_label, prompt, testId) => {
     const state = createControlAnswerState()
     render(() => (
-      <ControlRequestActions request={testControlRequest({ agentId: 'a1', requestId: 'r1', prompt })} answerState={state} onDecide={vi.fn(() => new Promise<void>(() => {}))} hasEditorContent={false} onTriggerSend={vi.fn()} />
+      <ControlRequestActions request={testControlRequest({ agentId: 'a1', requestId: 'r1', prompt })} answerState={state} onDecide={vi.fn<ControlDecisionSender>(() => new Promise(() => {}))} hasEditorContent={false} onTriggerSend={vi.fn()} />
     ))
     const button = screen.getByTestId(testId)
     const label = button.textContent
@@ -1084,7 +1084,7 @@ describe('ControlRequestActions', () => {
       <ControlRequestActions
         request={askRequest(questionsFor(), { nonBlocking })}
         answerState={state}
-        onDecide={vi.fn(() => new Promise<void>(() => {}))}
+        onDecide={vi.fn<ControlDecisionSender>(() => new Promise(() => {}))}
         hasEditorContent={false}
         onTriggerSend={vi.fn()}
       />

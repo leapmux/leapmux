@@ -1800,6 +1800,233 @@
         "testStatus": "passed"
       }
     },
+    "shared-memory": {
+      "claude-code": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/claude-code/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.355",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "--append-system-prompt-file with a new file for each start; a text block of its own before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "codex": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "Both texts reach the model as messages of the developer.",
+        "spec": "frontend/tests/e2e/codex/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.179.0",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "developerInstructions in thread/start, thread/resume, and thread/fork; additionalContext with the key leapmux-memory",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "antigravity-cli": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/antigravity-cli/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.4",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "plannerConfig.promptSectionCustomizationConfig.appendPromptSections in each message; the block stands before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "opencode": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The other way into the system prompt is an experimental route.",
+        "spec": "frontend/tests/e2e/opencode/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.6.6",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "github-copilot": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/github-copilot/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.129",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "systemMessage with mode \"append\" in session.create and session.resume; displayPrompt has only the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "pi": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The flag for the system prompt hides the file APPEND_SYSTEM.md of the user.",
+        "spec": "frontend/tests/e2e/pi/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.11.0",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "deepseek-harness": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/deepseek-harness/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.4",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "A plugin in one more --patch, with ctx.systemPrompt.section",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "hermes": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The variable for the system prompt replaces the persona of the user. A steer has no api_text, so the block stands in its text.",
+        "spec": "frontend/tests/e2e/hermes/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.1",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "api_text of prompt.submit",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "oh-my-pi": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The flag for the system prompt hides the file APPEND_SYSTEM.md of the user, and it replaces each @path in the text by a file.",
+        "spec": "frontend/tests/e2e/oh-my-pi/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.8.9",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "grok-build": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The manual lists _meta.rules for session/new. No account had a quota to check it with a model.",
+        "spec": "frontend/tests/e2e/grok-build/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "devin": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "Verified with Devin CLI 3000.18.2. A text for the start needs files in one more folder, where the agent could then write.",
+        "spec": "frontend/tests/e2e/devin/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "3000.18.2",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "A resource block before the text block",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "zcode": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The only way into the system prompt sets the title of the session, and a resume does not have it.",
+        "spec": "frontend/tests/e2e/zcode/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "muse-code": {
+        "support": "supported",
+        "userNote": "The agent gets the memory with its first message, and each change with its next one.",
+        "detailNote": "The member developerPrompt replaces the instructions of the user.",
+        "spec": "frontend/tests/e2e/muse-code/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.5.5",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The text stands before the first input; displayText has only the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "command-code": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message. It can save an entry only with **Bypass permissions**.",
+        "detailNote": "The program refuses each command that needs a permission in its other mode.",
+        "spec": "frontend/tests/e2e/command-code/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.100.1",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "The hook appendSystemPrompt in the mod of LeapMux; the block stands before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      },
+      "qoder-cli": {
+        "support": "supported",
+        "userNote": "The agent gets the memory at its start, and each change with its next message.",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/qoder-cli/shared-memory.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.2.2",
+          "verifiedOn": "2026-12-26",
+          "mechanism": "--append-system-prompt in worker_args; a text block of its own before the text of the user",
+          "negative": "Check that a restart repeats no change, that the chat and the list of the sessions never show the text, and that a new session gets the whole memory once."
+        }
+      }
+    },
     "auto-retry-usage-limit": {
       "claude-code": {
         "support": "supported",

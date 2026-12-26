@@ -463,8 +463,8 @@ func (r *accountReplay) acceptHubReady(saved *eventHistoryPosition, first *leapm
 		clock:      r.nowClock(),
 		position:   position,
 		replayHigh: r.hubState.high,
-		currentTitles: func(ids []string) map[string]string {
-			return currentWorkspaceTitles(r.ctx, r.session.c, ids)
+		currentTitles: func() map[string]string {
+			return currentWorkspaceTitles(r.ctx, r.session.c).ByID
 		},
 		persist: func(next *eventHistoryPosition) error {
 			r.state.Account.Hub = &eventHistoryPosition{JournalID: next.JournalID, Sequence: next.Sequence, Cursor: next.Cursor}

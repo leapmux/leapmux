@@ -3,7 +3,7 @@ title: "Aktualisieren, sichern und entfernen"
 description: "LeapMux-Hub und Worker sichern, wiederherstellen, in der richtigen Reihenfolge aktualisieren, zur alten Version zurückkehren und vollständig entfernen."
 type: docs
 weight: 12
-source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
+source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
 ---
 
 Diese Seite zeigt, wie Sie die Daten eines Hubs sichern, eine neue Version installieren und LeapMux von einem Server entfernen. Für LeapMux auf Ihrem eigenen Computer siehe die Abschnitte [Aktualisieren](/docs/getting-started/installation/#update) und [Entfernen](/docs/getting-started/installation/#remove) der Installationsseite.
@@ -46,7 +46,7 @@ Der Hub speichert die Unterhaltungen Ihrer Agents nicht. Die Unterhaltungen lieg
 | Datei | Ohne Sicherung |
 | --- | --- |
 | `credentials.json` | Sie müssen [den Rechner erneut registrieren](/docs/machines/outbound-worker/), und er wird zu einem neuen Worker |
-| `worker.db` | Die Unterhaltungen, die Terminalausgabe und die gespeicherten SSH-Hosts sind verloren |
+| `worker.db` | Die Unterhaltungen, die Terminalausgabe und die gespeicherten SSH-Hosts sind verloren. Wenn das Konto keinen anderen Rechner hat, sind auch seine Workspace-Titel und sein gemeinsames Gedächtnis verloren. |
 
 ```bash
 umask 077
@@ -90,13 +90,15 @@ Sie können die Sicherung auf demselben Server oder auf einem neuen wiederherste
 
 4. Melden Sie sich an. Wenn der Hub dieselbe Adresse wie zuvor hat, verbinden sich seine Worker innerhalb weniger Minuten von selbst wieder.
 
+Die Sicherung eines Hubs enthält weder die Workspace-Titel noch das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/). Beides ist auf den Workern gespeichert. Nach der Wiederherstellung bringen die Worker einander über den Hub auf den neuesten Stand, ohne dass Sie etwas tun müssen. Wenn zwei Rechner vor diesem Abgleich denselben Eintrag geändert haben, gilt die spätere Änderung. Ein Workspace, den jemand nach der Sicherung erstellt hat, ist verloren. Seine Einträge bleiben im gemeinsamen Gedächtnis. Dort können Sie die Einträge verschieben oder löschen.
+
 Kopieren Sie nur diese Dateien, kein ganzes Datenverzeichnis eines anderen Kontos. Das Verzeichnis `lifecycle/` gehört dem Konto, das es erstellt hat, und ein anderes Konto kann es nicht verwenden.
 
 - **PostgreSQL oder MySQL:** Laden Sie Ihren Dump mit dem Tool der Datenbank und stellen Sie `encryption.key` wieder her.
 - **Ein Worker, den Sie nach der Sicherung registriert haben:** Der wiederhergestellte Hub kennt ihn nicht und lehnt ihn mit `HTTP 401` ab. [Entfernen Sie seine alte Registrierung und registrieren Sie ihn erneut](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 - **`another Hub is already running`:** Die Sicherung ist weniger als 30 Sekunden alt. Warten Sie und starten Sie den Hub erneut.
 
-Um einen Worker wiederherzustellen, stoppen Sie ihn, verschieben Sie die alten Dateien `worker.db*` an einen anderen Ort, kopieren Sie `credentials.json` und `worker.db` in sein Datenverzeichnis und starten Sie ihn. Verwenden Sie dieselbe `credentials.json` niemals auf zwei Rechnern.
+Um einen Worker wiederherzustellen, stoppen Sie ihn, verschieben Sie die alten Dateien `worker.db*` an einen anderen Ort, kopieren Sie `credentials.json` und `worker.db` in sein Datenverzeichnis und starten Sie ihn. Verwenden Sie dieselbe `credentials.json` niemals auf zwei Rechnern. Ein anderer Rechner desselben Kontos bringt die Titel und das gemeinsame Gedächtnis auf den neuesten Stand. Lassen Sie daher einen online. Ohne einen anderen Rechner gilt der Stand der Sicherung.
 
 ## Aktualisieren {#upgrade}
 

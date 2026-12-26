@@ -30,7 +30,7 @@ function renderPermission(
   presets?: PermissionPresetController,
   answerState = createControlAnswerState(),
 ) {
-  const onDecide = vi.fn().mockResolvedValue(undefined)
+  const onDecide = vi.fn().mockResolvedValue('answered')
   render(() => (
     <ControlRequestActions
       request={testControlRequest({

@@ -3,7 +3,7 @@ title: "基于 LeapMux 构建应用"
 description: "注册应用，在用户许可后获取令牌，并使用 curl 首次调用 LeapMux Hub。然后了解哪些操作可以通过 HTTPS 完成，哪些不可以。"
 type: docs
 weight: 8
-source_blob: 1b97933e0b92906e1920397c4b53f0b15dd3e5ff
+source_blob: 10077be8873af9d5f744b683c0f39dd88e4b018c
 ---
 
 本指南带您从零开始完成一次成功的调用：构建一个列出用户工作空间的应用。整个过程只使用 `curl` 和 `openssl`，因此您可以看到每一个请求。
@@ -85,10 +85,10 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 您会看到自己未归档的工作空间：
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
 
-Hub 仅以[加密形式](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)返回工作空间的标题，对应的字段是 `sealedMeta`。只要您有一个 Worker 在线，`leapmux workspace list` 命令就会显示标题。
+响应中没有标题，因为[只有 Worker 保存标题](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。Worker 通过加密通道返回标题，对应的方法是 `ListWorkspaceInfo`。只要您有一个 Worker 在线，`leapmux workspace list` 命令就会为您完成此操作。
 
 每个调用都采用以下形式（[Connect 协议](https://connectrpc.com/docs/protocol/)）：
 
@@ -105,10 +105,11 @@ Hub 只响应它自己能够处理的调用。智能体、终端和文件都在 
 
 | 权限 | 通过 HTTPS | 通过加密通道 |
 | --- | --- | --- |
-| `account:read`、`account:write` | 账户的个人资料和偏好设置 | 用于加密工作空间标题的密钥，仅限 `account:write` |
+| `account:read`、`account:write` | 账户的个人资料和偏好设置 | 无 |
 | `workspace:read`、`workspace:write` | 工作空间、布局，以及存在哪些标签页 | 工作空间的标题、通知，以及标签页的状态文本 |
 | `worker:read` | Worker 列表，以及哪些 Worker 在线 | Worker 的名称和系统，以及通道本身 |
 | `worker:admin` | 注册密钥，以及移除 Worker | 重命名、重启，以及通过 SSH 连接的机器 |
+| `memory:read`、`memory:write` | 无 | [共享记忆](/docs/workspace/shared-memory/)和角色 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 关闭此类型的标签页，同时需要 `workspace:write` 和 `worker:read` | 其他所有操作 |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | 无 | 所有操作 |
 | `admin:*` | 所有操作，但创建账户等[六项操作](/docs/security/authentication/#elevation-on-the-command-line)除外。用户必须是管理员，并且大多数调用需要 [step-up](/docs/reference/oauth-api/#step-up)（额外身份验证）。 | |

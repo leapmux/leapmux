@@ -348,7 +348,7 @@ func TestACPStopClosesAdmissionAndRunsPrepareStopOnce(t *testing.T) {
 		stops.Go(rig.base.Stop)
 		synctest.Wait()
 		assert.Equal(t, int32(1), hooks.Load())
-		_, err = rig.base.ClearContext()
+		_, err = rig.base.ClearContext("")
 		assert.Error(t, err)
 		assert.Error(t, agenttest.SendInput(rig.base, "late root prompt", nil))
 		assert.ErrorIs(t, rig.base.SendChildPromptDetached(child, "late child prompt", nil, func(json.RawMessage, error) {}), agent.ErrChildRouteNotReady)
@@ -668,7 +668,7 @@ func TestAdditionalDirectoriesAcrossSessions(t *testing.T) {
 			}
 			require.NoError(t, err)
 			dirs[1] = "/changed"
-			_, err = rig.base.ClearContext()
+			_, err = rig.base.ClearContext("")
 			require.NoError(t, err)
 			var seen []string
 			for _, r := range peer.recorded() {

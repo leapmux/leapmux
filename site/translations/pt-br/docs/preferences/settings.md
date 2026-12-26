@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -34,7 +34,7 @@ Você também pode dar a uma configuração da conta um valor diferente em um di
 
 A configuração agora mostra **Overridden on this device**. Para usar novamente o valor da sua conta, clique em **Reset** abaixo da configuração.
 
-As categorias **Account**, **Apps** e **Keyboard Shortcuts** sempre se aplicam à conta inteira. Não é possível definir valores diferentes para elas em um único dispositivo.
+As categorias **Account**, **Apps**, **Memory** e **Keyboard Shortcuts** sempre se aplicam à conta inteira. Não é possível definir valores diferentes para elas em um único dispositivo.
 
 Quando você exclui os dados do site em um navegador, também exclui os valores desse dispositivo. Os valores da sua conta permanecem.
 
@@ -50,6 +50,7 @@ Quando você exclui os dados do site em um navegador, também exclui os valores 
 | **Terminal theme** | Conta | **Default (Dimidium)**, **Dark** | Define as cores dos terminais. **Match UI** segue o tema do aplicativo. |
 | **Syntax theme** | Conta | **Match UI** | Define as cores do código em chats, diffs e arquivos. |
 | **Diff view** | Conta | **Unified** | Mostra um diff em uma coluna (**Unified**) ou em duas colunas (**Side by side**), em um chat e em uma aba de arquivo que você abre. Uma aba de arquivo que já está aberta mantém o layout. |
+| **Compact indentation** | Conta | Desativada | Recua cada nível das árvores das barras laterais em 8 pixels, em vez de 16, para que os títulos longos tenham mais espaço. |
 | **Custom UI fonts** | Conta | Desativada | Usa as suas próprias fontes no aplicativo. |
 | **UI font stack** | Conta | Vazia | Lista essas fontes. Aparece quando **Custom UI fonts** está ativada. |
 | **Custom monospace fonts** | Conta | Desativada | Usa as suas próprias fontes em terminais e código. |
@@ -98,6 +99,18 @@ Você também pode mudar essas configurações onde as usa:
 
 - **Expand Agent Thoughts** e **Show Hidden Messages** ficam na barra de abas. Clique na seta ao lado dos botões de nova aba (**More Options**) e procure em **Advanced**.
 - As outras três ficam no menu **+** do composer. Ali, **Enter key behavior** é **Send with ⌘⏎** no macOS e **Send with Ctrl+⏎** no Windows e no Linux, e **Composer status bar** é **Show Status Bar**.
+
+## Memória (Memory) {#memory}
+
+Estas configurações controlam a [memória compartilhada](/docs/workspace/shared-memory/) dos seus agentes. Elas ficam nas suas máquinas; por isso, uma máquina precisa estar online para que você possa alterá-las. Elas se aplicam à conta inteira.
+
+| Configuração | Padrão | O que faz |
+| --- | --- | --- |
+| **Shared memory** | Desativada | Dá uma única memória aos agentes no LeapMux. Quando ela está ativada, o Claude Code, o Codex, o GitHub Copilot e o Muse Code são iniciados no LeapMux sem a memória nativa deles. |
+| **When an agent changes the memory** | **Smart** | Com **Smart**, um agente pergunta a você quando uma pessoa precisa decidir. Com **Bypass**, ele nunca pergunta. |
+| **Their own memories** | | Importa as anotações que os programas de agentes mantêm nas suas máquinas ou um arquivo exportado. |
+| **Where LeapMux keeps it** | | Mostra cada máquina e se a cópia dela está atualizada. |
+| **Entries** | | Abre a memória. |
 
 ## Ferramentas de desenvolvedor (Developer Tools) {#developer-tools}
 

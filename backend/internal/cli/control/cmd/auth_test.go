@@ -332,32 +332,6 @@ func TestRunAuthLogout_RevokesAndRemovesCreds(t *testing.T) {
 	assert.Equal(t, srv.URL, env.Data["hub_url"])
 }
 
-// A sign-out removes the keys of every account that this computer used on the Hub. The keys
-// of another Hub stay.
-func TestRunAuthLogout_DeletesTheAccountKeysOfTheHub(t *testing.T) {
-	isolateCLIEnv(t)
-	srv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	const otherHub = "https://other.example"
-	storeAccountKey(t, srv.URL, "user-one")
-	storeAccountKey(t, srv.URL, "user-two")
-	storeAccountKey(t, otherHub, "user-one")
-	require.NoError(t, control.SaveCredentials(srv.URL, control.CredentialFile{
-		HubURL: srv.URL, AccessToken: "lmx_a_at_logout", ExpiresAt: time.Now().Add(time.Hour),
-	}))
-	state, err := control.StateDir()
-	require.NoError(t, err)
-	host, err := control.HubHost(srv.URL)
-	require.NoError(t, err)
-
-	runControl(t, "auth", "logout", "--hub", srv.URL).ok(t)
-	assert.NoDirExists(t, filepath.Join(state, "account-keys", host))
-	otherHost, err := control.HubHost(otherHub)
-	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(state, "account-keys", otherHost, "user-one.json"))
-
-	runControl(t, "auth", "logout", "--hub", srv.URL).ok(t)
-}
-
 // TestRunAuthLogout_WarnsWhereToFinishTheJob pins the REFUSAL warning's
 // destination. The warning once named "Command-line credentials", a
 // Preferences row that no longer exists -- so the one user who needed it was
@@ -1699,7 +1673,7 @@ func TestRunWhoami_OverTabIPCDoesNotCallGetCurrentUserAndEnrichesConcurrently(t 
 				})
 			case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
 				return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-					Workspace: &leapmuxv1.Workspace{Id: "ws-1", SealedMeta: fakeSealedTitle("Concurrent Workspace")},
+					Workspace: &leapmuxv1.Workspace{Id: "ws-1"},
 				})
 			default:
 				return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+proc)
@@ -1750,7 +1724,7 @@ func TestRunWhoami_OverTabIPCDoesNotCallGetCurrentUserAndEnrichesConcurrently(t 
 			WorkerID:        "worker-A",
 			UserID:          userid.MustNew("u-spawn"),
 			Hub:             hub,
-			LocalDispatcher: titleOpeningDispatcher{next: worker},
+			LocalDispatcher: titleDispatcher{titles: newFakeTitles(map[string]string{"ws-1": "Concurrent Workspace"}), next: worker},
 		},
 	})
 	require.NoError(t, err)
@@ -1787,7 +1761,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 			locateDone         atomic.Bool
 			workerCalls        atomic.Int32
 			workerBeforeLocate atomic.Bool
-			workspaceArrived   = make(chan struct{})
+			titlesArrived      = make(chan struct{})
 			workerArrived      = make(chan struct{})
 			workerOnce         sync.Once
 		)
@@ -1807,20 +1781,19 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 							Tab:         &leapmuxv1.TabIdent{TabId: "agent-1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 						},
 					})
-				case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
-					close(workspaceArrived)
-					select {
-					case <-workerArrived:
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
-					return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-						Workspace: &leapmuxv1.Workspace{Id: "ws-empty-wk", SealedMeta: fakeSealedTitle("Located Workspace")},
-					})
 				default:
 					return nil, connect.NewError(connect.CodePermissionDenied, "unexpected procedure: "+proc)
 				}
 			},
+		}
+		titles := newFakeTitles(map[string]string{"ws-empty-wk": "Located Workspace"})
+		titles.before = func(ctx context.Context, _ string) *titleFailure {
+			close(titlesArrived)
+			select {
+			case <-workerArrived:
+			case <-ctx.Done():
+			}
+			return nil
 		}
 		worker := &whoamiConcurrentWorker{
 			onDispatch: func(ctx context.Context, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -1830,7 +1803,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				}
 				workerOnce.Do(func() { close(workerArrived) })
 				select {
-				case <-workspaceArrived:
+				case <-titlesArrived:
 				case <-ctx.Done():
 					_ = rw.SendError(4, ctx.Err().Error())
 					return
@@ -1869,7 +1842,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				WorkerID:        "worker-A",
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
-				LocalDispatcher: titleOpeningDispatcher{next: worker},
+				LocalDispatcher: titleDispatcher{titles: titles, next: worker},
 			},
 		})
 		require.NoError(t, err)
@@ -1927,7 +1900,7 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				WorkerID:        "worker-A",
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
-				LocalDispatcher: titleOpeningDispatcher{next: worker},
+				LocalDispatcher: titleDispatcher{titles: newFakeTitles(nil), next: worker},
 			},
 		})
 		require.NoError(t, err)

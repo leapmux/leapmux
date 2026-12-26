@@ -16,7 +16,6 @@ import (
 func TestCommandCodeNativeOutputPathPreservesPreviewWithoutSavedText(t *testing.T) {
 	a, sink := testAgent(t)
 	root := t.TempDir()
-	a.runtimeDir = root
 	path := filepath.Join(root, "commandcode", "shellout", "2026-10-02T15-43-58-781Z-fg-native.log")
 	const hidden = "NATIVE_EXTERNAL_TEXT_MUST_NOT_ENTER_WORKER_7841"
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

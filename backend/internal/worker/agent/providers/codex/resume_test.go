@@ -80,7 +80,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 					return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"` + test.responseModel + `"}`)}
 				})
 				a.model = test.storedModel
-				params := codexThreadParams(test.storedModel, "/work", codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace}, contracts.CodexOptionDefaultServiceTier)
+				params := codexThreadParams(test.storedModel, "/work", codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace}, contracts.CodexOptionDefaultServiceTier, "")
 
 				thread, err := a.startOrResumeThread(params, test.resumeID, timeout)
 				require.NoError(t, err)
@@ -174,6 +174,9 @@ func TestCodexClearContextStartsFreshThread(t *testing.T) {
 			close(unsubscribed)
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		}
+		if method == "config/read" {
+			return agenttest.RPCReply{Result: json.RawMessage(`{"config":{"developer_instructions":"Answer in English."}}`)}
+		}
 		require.Equal(t, "thread/start", method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{
 			"thread":{"id":"thread-new"},
@@ -194,7 +197,7 @@ func TestCodexClearContextStartsFreshThread(t *testing.T) {
 	a.permissionProfile = ProfileDangerFullAccess
 	a.serviceTier = ServiceTierFast
 
-	sessionID, clearErr := a.ClearContext()
+	sessionID, clearErr := a.ClearContext("The port is 4327.")
 
 	require.NoError(t, clearErr)
 	assert.Equal(t, "thread-new", sessionID)
@@ -210,10 +213,13 @@ func TestCodexClearContextStartsFreshThread(t *testing.T) {
 
 	<-unsubscribed
 	sent := requests()
-	require.Len(t, sent, 2)
+	require.Len(t, sent, 3)
+	assert.Equal(t, "config/read", sent[0].Method)
+	sent = sent[1:]
 	assert.Equal(t, "thread/start", sent[0].Method)
 	assert.NotContains(t, sent[0].Params, "threadId", "a clear must not resume the old thread")
 	assert.Equal(t, "clear", sent[0].Params["sessionStartSource"])
+	assert.Equal(t, "Answer in English.\n\nThe port is 4327.", sent[0].Params["developerInstructions"], "the new thread has the instructions of the user and the present memory")
 	assert.Equal(t, "gpt-5.6-sol", sent[0].Params["model"])
 	assert.Equal(t, ModeNever, sent[0].Params["approvalPolicy"])
 	assert.Equal(t, codexReviewerUser, sent[0].Params["approvalsReviewer"])
@@ -244,7 +250,7 @@ func TestCodexClearContextDoesNotRouteLateChildOutputToTheNewRoot(t *testing.T) 
 	a.threadID = "thread-old"
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"item/completed","params":{"threadId":"thread-old","turnId":"root-turn","item":{"type":"subAgentActivity","id":"spawn-call","kind":"started","agentThreadId":"old-child","agentPath":"/root/old_child"}}}`)))
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"item/completed","params":{"threadId":"old-child","turnId":"child-turn","item":{"type":"agentMessage","id":"late-message","text":"LATE_OLD_CHILD_OUTPUT","phase":"final_answer"}}}`)))
 
@@ -280,7 +286,7 @@ func TestCodexClearContextRejectsAChildRouteThatFinishesLate(t *testing.T) {
 
 	clearDone := make(chan error, 1)
 	go func() {
-		_, clearErr := a.ClearContext()
+		_, clearErr := a.ClearContext("")
 		clearDone <- clearErr
 	}()
 	close(blockingSink.release)
@@ -604,7 +610,7 @@ func TestCodexClearRefusesInvalidRoots(t *testing.T) {
 			a.workingDir = "/work"
 			a.threadID = "original"
 			sink.UpdateSessionID("original")
-			_, err := a.ClearContext()
+			_, err := a.ClearContext("")
 			require.ErrorContains(t, err, tc.errorField)
 			require.Equal(t, "original", a.threadID)
 			require.NoError(t, agenttest.SendInput(a, "continue here", nil))

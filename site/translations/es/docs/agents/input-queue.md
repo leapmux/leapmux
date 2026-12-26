@@ -3,7 +3,7 @@ title: "Poner en cola y programar mensajes, y reorientar al agente"
 description: "Envíe mensajes mientras un agente trabaja: envíelos al turno en curso o póngalos en la cola, prográmelos, pause la cola y corrija un mensaje que falló."
 type: docs
 weight: 3
-source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
+source_blob: 52a8ac4d611ddede186dbbad2563ad77f97d1cf5
 ---
 
 Puede enviar mensajes a un agente mientras trabaja. Esta página explica cuándo los lee el agente y cómo cambiarlo.
@@ -33,7 +33,7 @@ La *cola de entrada* es la lista de los mensajes en espera. El primer mensaje in
 
 LeapMux guarda la cola en la máquina del agente. Los mensajes se conservan cuando recarga la página, abre LeapMux en otro dispositivo o reinicia LeapMux.
 
-En la línea de comandos, `leapmux agent send` pone un mensaje en cola. Añada `--steer` para enviarlo al turno en curso, o `--at +10m` para programarlo. `--preempt` interrumpe el turno en curso y envía el mensaje a continuación. Funciona con todos los agentes, y el trabajo que quede sin terminar en ese turno se pierde.
+En la línea de comandos, `leapmux agent send` pone un mensaje en cola. Añada `--steer` para enviarlo al turno en curso, o `--at +10m` para programarlo. `--preempt` interrumpe el turno en curso y envía el mensaje a continuación. Funciona con todos los agentes, y el trabajo que quede sin terminar en ese turno se pierde. Si el mensaje queda en espera, la salida indica el motivo y el comando con el que el mensaje llega antes al agente.
 
 ## Cambiar los mensajes en espera {#change-the-messages-that-wait}
 

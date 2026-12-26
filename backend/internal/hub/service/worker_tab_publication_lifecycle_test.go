@@ -27,7 +27,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
@@ -178,7 +177,7 @@ func newPublicationLifecycleFixture(t *testing.T) *publicationLifecycleFixture {
 func (f *publicationLifecycleFixture) createWorkspace(t *testing.T) string {
 	t.Helper()
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: f.owner})
-	result, err := f.workspaces.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, f.owner.String(), "Canonical workspace"))
+	result, err := f.workspaces.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	return result.GetWorkspace().GetId()
 }
@@ -434,7 +433,7 @@ func TestWorkerTabPublication_RejectsDeletedWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newPublicationLifecycleFixture(t)
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: f.owner})
-	target, err := f.workspaces.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, f.owner.String(), "Deleted destination"))
+	target, err := f.workspaces.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	_, err = f.workspaces.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: target.GetWorkspace().GetId()})
 	require.NoError(t, err)
@@ -449,7 +448,7 @@ func TestWorkerTabPublication_PreservesArchivedWorkspaceState(t *testing.T) {
 	t.Parallel()
 	f := newPublicationLifecycleFixture(t)
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: f.owner})
-	target, err := f.workspaces.CreateWorkspace(ctx, sealtest.CreateWorkspaceRequest(t, f.owner.String(), "Archived destination"))
+	target, err := f.workspaces.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	archiveID := id.Generate()
 	require.NoError(t, f.base.WorkspaceSections().Create(t.Context(), store.CreateWorkspaceSectionParams{
@@ -580,7 +579,7 @@ func TestWorkerTabRetirementChecksExactOwnerWorkerAndType(t *testing.T) {
 	foreign := storetest.SeedUser(t, f.base, "retirement-other-owner")
 	_, foreignToken := hubtestutil.CreateTestWorker(t, f.base, foreign.ID)
 	foreignWorkspace, err := f.workspaces.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(foreign.ID)}),
-		sealtest.CreateWorkspaceRequest(t, foreign.ID, "Foreign workspace"))
+		&leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	publishFixtureTab(t, f, foreignToken, firstLeafPublication(foreignWorkspace.GetWorkspace().GetId(), tab.GetTabId()))
 	refused, err = f.client.CheckTabRetirement(publicationConnectorContext(t.Context(), foreignToken),

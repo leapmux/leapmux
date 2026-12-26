@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -45,6 +46,8 @@ func permissionPresetFlag(inv *cli.Invocation) (leapmuxv1.PermissionPresetKind, 
 // agentSetResult is the result of `agent set`.
 type agentSetResult struct {
 	ID string `json:"id"`
+	// Role is the name of the new role, or "none".
+	Role string `json:"role,omitempty"`
 	// PermissionPresetStatus reports whether the provider confirmed every axis of a requested preset.
 	PermissionPresetStatus string `json:"permission_preset_status,omitempty"`
 	// Applied maps each axis that took effect to the value the agent
@@ -58,7 +61,7 @@ type agentSetResult struct {
 }
 
 // runAgentSet updates --model / --effort / --permission-mode /
-// --option key=value (repeatable) / --permissions.
+// --option key=value (repeatable) / --permissions / --role.
 func runAgentSet(inv *cli.Invocation) (any, error) {
 	for _, name := range []string{"model", "effort", "permission-mode"} {
 		if inv.Changed(name) && strings.TrimSpace(stringFlag(inv, name)) == "" {
@@ -79,9 +82,13 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(opts) == 0 && preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+	roleHandle, err := readRoleFlag(inv)
+	if err != nil {
+		return nil, err
+	}
+	if len(opts) == 0 && preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED && roleHandle == "" {
 		return nil, cli.Usagef("nothing to set").
-			WithHint("pass --model, --effort, --permission-mode, --option or --permissions")
+			WithHint("pass --model, --effort, --permission-mode, --option, --permissions or --role")
 	}
 	s, err := openSession(inv)
 	if err != nil {
@@ -96,6 +103,20 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	settings := &leapmuxv1.AgentSettings{Options: opts, PermissionPreset: preset}
+	roleName := ""
+	switch roleHandle {
+	case "":
+	case noRole:
+		roleName, settings.RoleId = noRole, new("")
+	default:
+		role, err := s.roleOnWorker(func(method string, in, out proto.Message) error {
+			return callInnerRPC(s.ctx, s.c, got.WorkerID, method, in, out)
+		}, roleHandle)
+		if err != nil {
+			return nil, err
+		}
+		roleName, settings.RoleId = role.GetRole().GetName(), new(role.GetRoleId())
+	}
 	resp := &leapmuxv1.UpdateAgentSettingsResponse{}
 	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
 		AgentId:  got.ID,
@@ -104,7 +125,7 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	applied, notApplied, unresolved := appliedFromSettlements(opts, resp.GetOptionSettlements())
-	result := agentSetResult{ID: got.ID, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}
+	result := agentSetResult{ID: got.ID, Role: roleName, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}
 	if preset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
 		result.PermissionPresetStatus = enumToken(resp.GetPermissionPresetSettlement())
 	}

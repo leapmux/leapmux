@@ -5,18 +5,20 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: b87a56af622fc20322b6bd5f5bd60eea4f9d5f31
+source_blob: e7f5fb16c251100bbdb3285db71a83e69086fd65
 ---
 
 Un espacio de trabajo contiene las pestañas de un trabajo concreto: sus agentes, terminales, archivos y páginas web. Las páginas de esta sección describen la ventana en la que trabaja cada día.
 
 {{< cards >}}
-  {{< card link="/docs/workspace/workspaces/" title="Espacios de trabajo" icon="collection" subtitle="Cree un espacio de trabajo, encuentre una pestaña y archive o elimine el trabajo antiguo." >}}
+  {{< card link="/docs/workspace/workspaces/" title="Espacios de trabajo" icon="collection" subtitle="Cree un espacio de trabajo, encuentre una pestaña y agrupe su trabajo por repositorio." >}}
   {{< card link="/docs/workspace/open-a-tab/" title="Abrir una pestaña" icon="document-add" subtitle="Abra un agente, una terminal o una página web en la carpeta correcta." >}}
   {{< card link="/docs/workspace/tabs/" title="Pestañas" icon="document-duplicate" subtitle="Cambie de pestaña, ciérrela, vuelva a abrirla y muévala." >}}
   {{< card link="/docs/workspace/attention/" title="Pestañas que requieren su atención" icon="bell" subtitle="Encuentre el agente que espera su respuesta, contéstele u ocúltelo durante un tiempo." >}}
+  {{< card link="/docs/workspace/shared-memory/" title="Memoria compartida y roles" icon="light-bulb" subtitle="Dé a los agentes de todos los proveedores los mismos datos y reglas." >}}
   {{< card link="/docs/workspace/layout/" title="Tiles y ventanas flotantes" icon="view-grid" subtitle="Muestre varias pestañas al mismo tiempo." >}}
   {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees y ramas" icon="code" subtitle="Asigne a cada agente su propia copia del repositorio y envíe el trabajo al repositorio remoto." >}}
+  {{< card link="/docs/workspace/archive-and-delete/" title="Archivar o eliminar un espacio de trabajo" icon="archive" subtitle="Conserve los historiales del trabajo antiguo, o elimínelo." >}}
   {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Cerrar y eliminar worktrees" icon="trash" subtitle="Conserve o elimine el trabajo al cerrar una pestaña y limpie los worktrees antiguos." >}}
   {{< card link="/docs/workspace/files-and-diffs/" title="Archivos y diffs" icon="folder" subtitle="Explore archivos, lea un diff y cite líneas a un agente." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminales" icon="terminal" subtitle="Abra un shell en una pestaña o en un panel sobre sus pestañas." >}}

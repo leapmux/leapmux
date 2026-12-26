@@ -1,14 +1,14 @@
 ---
 title: "管理工作空间"
-description: "创建工作空间，在侧边栏中查找标签页，固定工作空间和文件夹，归档或删除旧的工作内容，并在多台设备上使用同一个工作空间。"
+description: "创建工作空间，在侧边栏中查找标签页，按仓库对工作空间分组，固定文件夹，并在多台设备上使用同一个工作空间。"
 type: docs
 weight: 1
-source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
+source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
 ---
 
-一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何归档或删除旧的工作内容。
+一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何让侧边栏保持井然有序。
 
-界面一次显示一个工作空间。其他工作空间中的智能体和终端会继续运行。每个工作空间都属于您的账户，无法与他人共享。只有您的设备和您的 Worker 持有工作空间标题的密钥。这能提供哪些保护，请参阅[信任模型](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。
+界面一次显示一个工作空间。其他工作空间中的智能体和终端会继续运行。每个工作空间都属于您的账户，无法与他人共享。[工作空间的标题由您的机器保存](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)，Hub 无法读取。
 
 ## 创建工作空间 {#create-a-workspace}
 
@@ -26,14 +26,14 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 3. 新 worktree 的分支
 4. 文件夹的名称
 
-如需更改标题，请双击标题。如果您在打开标签页之前转到其他工作空间，LeapMux 不会创建工作空间，但会保留您在启动器中输入的文本。
+如需更改标题，请双击标题。更改时，必须至少有一台机器在线。如果您在打开标签页之前转到其他工作空间，LeapMux 不会创建工作空间，但会保留您在启动器中输入的文本。
 
 **Workspaces** 旁的 **`⋯`** 菜单提供了更多创建方式：
 
 - **在仓库中：**\ 在 **New Workspace In** 下选择仓库。启动器随即打开并选定该文件夹，同时采用您上次在那里使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。该菜单会列出已打开标签页正在使用的仓库，最多八个。
 - **没有项目时：**\ 选择 **New Scratch Agent** 或 **New Scratch Terminal**。启动器随即使用 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子图标按钮与 **New Scratch Agent** 的作用相同。当侧边栏较宽时（例如在手机上），此按钮显示 **+ Scratch**。
 
-{{< screenshot src="workspace-section-menu" alt="Workspaces 分区的菜单，其中有 New Workspace、New Scratch Agent、New Scratch Terminal、New Workspace In 下的四个仓库、Filter Workspaces、Sort By、Collapse All、Expand All 和 Locate Active Tab" caption="Workspaces 旁的菜单。" >}}
+{{< screenshot src="workspace-section-menu" alt="Workspaces 分区的菜单，其中有 New Workspace、New Scratch Agent、New Scratch Terminal、New Workspace In 下的四个仓库、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab 和 Memory" caption="Workspaces 旁的菜单。" >}}
 
 ## 在侧边栏中定位 {#find-your-way-in-the-sidebar}
 
@@ -62,10 +62,26 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 | 打开某一行的菜单 | 点击 **`⋯`**，或右键点击该行 |
 | 隐藏暂时不需要的工作空间 | 在 **Workspaces** 的菜单中选择 **Filter Workspaces**，然后输入标题的一部分 |
 | 更改顺序 | 在 **Workspaces** 的菜单中选择 **Sort By** |
+| 为标题留出更多空间 | 在 **Workspaces** 的菜单中选择 **Compact Indentation**。此命令也会更改 **Files** 的缩进。 |
+| 清理已完成的工作空间 | [归档或删除工作空间](/docs/workspace/archive-and-delete/) |
 
 **Workspaces** 标题下方的列表汇集了所有工作空间中[需要您处理的标签页](/docs/workspace/attention/)。
 
 如需按自己的顺序排列工作空间，请保持 **Sort By → Manual** 并拖动行。启用筛选器或其他排序方式时，无法将行拖到其他位置。已固定的工作空间始终位于其他工作空间上方。
+
+## 按仓库对工作空间分组 {#group-the-workspaces-by-repository}
+
+如需将同一仓库的工作空间显示在一起，请打开 **Workspaces** 旁的 **`⋯`** 菜单，然后选择 **Sort By → Group by Repository**。
+
+{{< screenshot src="workspaces-by-repository" alt="侧边栏，其中每个仓库有一个分组，下方是 Several repositories 和 No repository 两个分组" caption="每个工作空间都位于其仓库的分组中。" >}}
+
+工作空间属于哪个分组，由其标签页所在的文件夹决定，因此无法将工作空间拖到其他分组。在各个仓库之后，还有三个分组：
+
+- **Several repositories** 包含标签页分布在多个仓库中的工作空间。
+- **No repository** 包含文件夹不在 Git 中的工作空间。
+- **Repository not known** 仅在某台机器处于离线状态，且此浏览器从未见过其文件夹时显示。
+
+点击分组的标题可以将其折叠。已固定的工作空间仍显示在 **Pinned** 下，已归档的工作空间不分组。`leapmux workspace list --by-repository` 会输出相同的分组。
 
 ## 固定仓库或文件夹 {#pin-a-repository-or-a-folder}
 
@@ -84,50 +100,6 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 
 切换分支后，已固定的 checkout 仍保持固定。固定不会授予智能体访问该文件夹的权限。
 
-## 将 checkout 移到单独的工作空间 {#move-a-checkout-to-its-own-workspace}
-
-如果一个工作空间中包含两项工作，可以将其中一个 checkout 移到单独的工作空间。在侧边栏中打开该 checkout 的 **`⋯`** 菜单，然后选择以下命令之一：
-
-- **Move Checkout to New Workspace** 会将该 checkout 的所有标签页移到新的工作空间，并打开该工作空间。新工作空间的标题为分支名称；如果 checkout 位于默认分支，或不在任何分支上，则为仓库文件夹的名称。
-- **Archive Checkout Tabs…** 也会移动这些标签页，然后归档新的工作空间。这些标签页中的智能体和终端会停止。
-
-只有当工作空间在其他位置也有标签页时，菜单才会显示这些命令。如果 LeapMux 无法移动某个标签页，会显示一条消息，说明有多少个标签页未移动。此时，新的工作空间会打开，并且 LeapMux 不会将其归档。
-
-在命令行中，`leapmux workspace move-checkout <workspace> <path>` 会移动 checkout 的标签页。添加 `--archive` 可以归档新的工作空间。
-
-## 归档或删除工作空间 {#archive-or-delete-a-workspace}
-
-如果希望保留工作空间的对话记录，请归档该工作空间。如果不再需要对话记录，请删除该工作空间。
-
-| | **Archive** | **Delete** |
-| --- | --- | --- |
-| 正在运行的智能体和终端 | 停止 | 停止 |
-| 标签页、对话记录和布局 | 保留，只读 | 被删除 |
-| 文件、分支和 worktree | 保留在磁盘上 | 保留在磁盘上，您选择删除的 Scratch 文件夹除外 |
-| 恢复方式 | **Unarchive** | 无 |
-
-{{< callout type="warning" >}}
-工作空间的删除操作无法撤销。
-{{< /callout >}}
-
-1. 打开该工作空间的 **`⋯`** 菜单。
-2. 选择 **Archive** 或 **Delete**。
-3. 在对话框中确认。
-
-如果要删除的工作空间使用了 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)，对话框中会有一个复选框，用于同时删除该文件夹。如果选中，删除工作空间时会一并删除该文件夹中的所有文件，且无法撤销。如果文件夹所在的机器处于离线状态，则不会显示该复选框。
-
-您也可以将工作空间拖到 **Archived** 分区上。随后会打开相同的对话框。
-
-如果某台机器此时处于离线状态，其智能体和终端会在机器重新连接后停止。
-
-已归档的工作空间会移到 **Archived** 分区。您可以阅读其对话记录，但无法发送消息、打开标签页或更改分支。
-
-如需继续工作，请在该工作空间的菜单中选择 **Unarchive**。LeapMux 会重新启动其中的智能体，并恢复它们的队列。因归档而停止的轮次不会继续，因此请告诉智能体继续工作。如需在终端中启动新的 shell，请在其中按 `Enter`。
-
-**Archived** 旁的 **`⋯`** 菜单还有两个命令。**Unarchive All** 会恢复所有已归档的工作空间。**Empty Archive…** 会删除所有已归档的工作空间。
-
-删除工作空间后，其 worktree 仍会留在磁盘上。如需移除这些 worktree，请参阅[清理旧的 worktree](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)。如需了解其他会停止智能体的事件，请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
-
 ## 在多台设备上使用工作空间 {#use-a-workspace-on-several-devices}
 
 只要使用您的账户登录同一个 Hub，每个浏览器和每个 LeapMux Desktop 都会显示相同的工作空间。在一台设备上所做的更改会立即显示在其他设备上。如果两台设备同时更改同一内容，则保留较晚的更改。
@@ -136,8 +108,9 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 | --- | --- |
 | 工作空间及其标题、顺序和固定状态 | 您正在查看的工作空间、tile 和标签页 |
 | 标签页及其标题 | 已输入但未发送的文本 |
-| Tile 及其大小，以及浮动窗口 | [草稿](/docs/workspace/open-a-tab/#drafts)，以及已关闭标签页的列表 |
-| 智能体、终端及其输出 | 侧边栏的排序方式、筛选器和已折叠的分组 |
+| Tile 及其大小，以及浮动窗口 | [草稿](/docs/workspace/open-a-tab/#drafts) |
+| 智能体、终端及其输出 | 侧边栏的排序方式、筛选器和分组 |
+| [共享记忆](/docs/workspace/shared-memory/) | 已关闭标签页的列表 |
 
 如需在手机或其他电脑上打开这台电脑的工作空间，请参阅[使用手机或其他电脑](/docs/machines/phone-and-other-devices/)。
 
@@ -151,9 +124,9 @@ LeapMux 创建工作空间时，与 Hub 的连接可能会中断。此时，启�
 
 如果工作空间打开后没有布局，请点击 **Retry Load**。
 
-### 某一行显示“Locked workspace” {#a-row-shows-locked-workspace}
+### 工作空间没有标题 {#a-workspace-has-no-title}
 
-此设备没有用于解密标题的密钥。您仍然可以打开该工作空间，并使用其中的标签页。如需了解如何获取密钥，请参阅[设备无法读取标题](/docs/preferences/account/#a-device-cannot-read-the-titles)。
+标题由您的机器保存，而目前没有任何一台机器在线。该工作空间所在的行会改为显示其仓库或某个标签页，您仍然可以打开它。启动其中任意一台机器，即可重新看到标题。
 
 ### 已固定的位置显示警告 {#a-pinned-location-shows-a-warning}
 
@@ -175,6 +148,7 @@ LeapMux 创建工作空间时，与 Hub 的连接可能会中断。此时，启�
 
 ## 相关页面 {#related}
 
-- [标签页](/docs/workspace/tabs/)：关闭、重新打开和移动工作空间中的标签页。
+- [标签页](/docs/workspace/tabs/)：关闭、重新打开和移动标签页，或将 checkout 移到单独的工作空间。
+- [归档或删除工作空间](/docs/workspace/archive-and-delete/)：清理旧的工作内容。
 - [Worktree 与分支](/docs/workspace/worktrees-and-branches/)：为每个智能体提供单独的仓库副本。
-- [工作空间与标签页命令](/docs/reference/commands/workspaces-and-tabs/)：通过脚本创建、归档和导出工作空间。
+- [工作空间与标签页命令](/docs/reference/commands/workspaces-and-tabs/)：通过脚本创建、列出和归档工作空间。

@@ -20,9 +20,17 @@
     "modelSentinels",
     "notificationFields",
     "backgroundTaskStatusTokens",
-    "compactionEndOutcomes"
+    "compactionEndOutcomes",
+    "controlDecisionSources"
   ],
   "properties": {
+    "controlDecisionSources": {
+      "description": "The values of the message metadata field ControlDecisionSource.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[A-Z][A-Za-z0-9]*$" },
+      "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+    },
     "compactionEndOutcomes": {
       "type": "object",
       "minProperties": 1,
@@ -61,7 +69,8 @@
         "ToolOutcome",
         "TodoSnapshot",
         "AutoReviewApprovals",
-        "AgentMessageSender"
+        "AgentMessageSender",
+        "ControlDecisionSource"
       ],
       "properties": {
         "DurationMs": {
@@ -105,6 +114,10 @@
           "pattern": "^[a-z][a-z0-9_]*$"
         },
         "AgentMessageSender": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "ControlDecisionSource": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]*$"
         }

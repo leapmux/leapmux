@@ -11,6 +11,7 @@ import { accountWireDescriptors, goldenAccountSchema } from '~/test-support/acco
 import { makeFakePrefs } from '~/test-support/preferencesFake'
 import { CUSTOM_EDITORS } from '../controls/customEditors'
 import { CATEGORY_IDS } from '../protoRegistry'
+import { buildSearchIndex, matchSettings } from '../search'
 import { ADMIN_ROWS } from './admin'
 import { CUSTOM_EDITOR_OWNS_ITS_VALUE } from './bindings'
 import { CLAIMED_PROTO_KEYS, createBrowserRows } from './index'
@@ -79,6 +80,14 @@ function bindingsOf(
  * button silently read "Open In…", the keyboard shortcut silently opened some
  * other application, and no surface said the stored value matched nothing.
  */
+describe('the compact indentation', () => {
+  it.each(['tree', 'indent', 'sidebar', 'files'])('is found with %s', (query) => {
+    const { label, help = '', keywords = [] } = browserSettings.find(({ id }) => id === 'appearance.compactIndentation')!
+    const index = buildSearchIndex([{ groupTitle: 'Appearance', navId: 'appearance', label, help, keywords }])
+    expect(matchSettings(index, query, ['appearance'])).toHaveLength(1)
+  })
+})
+
 describe('files.preferredExternalApp binding', () => {
   function bindPreferredApp() {
     const fake = makeFakePrefs()
@@ -160,7 +169,8 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(16)
+    expect(customRows).toHaveLength(20)
+    expect(customRows.filter(d => d.scope === 'action').map(d => d.id)).toEqual(['memory.import', 'memory.machines', 'memory.entries'])
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['devtools.setup'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
@@ -202,7 +212,7 @@ describe('browserSettings registry', () => {
     ])
     // Stated separately, because reading it off the list above only says it is
     // absent — not that its absence is the decision rather than an omission.
-    for (const id of ['account.connectedApps', 'account.sessions', 'account.recoveryKey']) {
+    for (const id of ['account.connectedApps', 'account.sessions']) {
       const row = browserSettings.find(d => d.id === id)
       expect(row, id).toBeDefined()
       expect(row?.protoKey, id).toBeUndefined()
@@ -210,15 +220,15 @@ describe('browserSettings registry', () => {
     }
   })
 
-  // The Account section on a solo hub holds THREE rows, whatever the account's
-  // password says: the password, the Recovery Key, and the sessions.
+  // The Account section on a solo hub holds TWO rows, whatever the account's
+  // password says: the password and the sessions.
   //
   // Their four neighbours stay hidden, because solo refuses the RPCs behind
   // them. ChangePassword is reachable there -- the password is what lets the
   // hub answer on a network address at all -- so the row is where a solo owner
   // sets the first password as well as replaces it. The browsers that sign in
   // with that password hold sessions, and Sessions is where the owner ends one.
-  it('keeps the Account password, Recovery Key, and sessions rows in solo, with or without a password', () => {
+  it('keeps the Account password and sessions rows in solo, with or without a password', () => {
     const hiddenOf = (id: string) => {
       const d = descriptorsOf(makeFakePrefs() as unknown as PreferencesState).find(x => x.id === id)
       return d?.hidden?.() ?? false
@@ -235,7 +245,6 @@ describe('browserSettings registry', () => {
     solo.mockReturnValue(true)
     expect(hiddenOf('account.password'), 'the first password is set here too').toBe(false)
     expect(hiddenOf('account.sessions')).toBe(false)
-    expect(hiddenOf('account.recoveryKey'), 'a solo hub seals its titles also').toBe(false)
     for (const id of neighbours)
       expect(hiddenOf(id), `${id} must stay hidden in solo`).toBe(true)
 
@@ -660,6 +669,7 @@ describe('buildBrowserReset', () => {
     expect(fake.dual.theme.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.terminalTheme.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.diffView.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.compactIndentation.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.turnEndSound.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.turnEndSoundVolume.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.debugLogging.setBrowser).toHaveBeenCalledWith(null)

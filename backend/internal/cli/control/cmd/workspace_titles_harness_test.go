@@ -2,129 +2,164 @@ package cmd
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
+	"errors"
+	"maps"
+	"slices"
 	"sync"
-	"testing"
 
-	"connectrpc.com/connect/v2"
-	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
-const fakeSealPrefix = "sealed:"
-
-// fakeSealedTitle stands for a sealed title in the harnesses of a process in a tab. That
-// process never opens a title itself: it asks its Worker, and titleOpeningDispatcher is
-// that Worker. A command outside a tab opens titles itself, so its fixtures need
-// sealtest.WorkspaceMeta.
-// accountKeyHead answers a fake Hub with the state of the account key, and replaces the key when a
-// client asks for it. Without a head, the account has no key yet, so nothing needs a replacement
-// after the removal of a Worker.
-type accountKeyHead struct {
-	leapmuxv1connect.UnimplementedAccountKeyServiceHandler
-
-	mu   sync.Mutex
-	head *leapmuxv1.AccountKeyHead
-	// advances holds each request that replaced the key.
-	advances []*leapmuxv1.AdvanceAccountKeyEpochRequest
+// fakeTitles answers the calls for the workspace titles as a Worker does.
+type fakeTitles struct {
+	mu     sync.Mutex
+	titles map[string]string
+	status leapmuxv1.AccountStoreStatus
+	// position rises with each new title.
+	position uint64
+	// lists and sets hold the requests, in their order.
+	lists []*leapmuxv1.ListWorkspaceInfoRequest
+	sets  []*leapmuxv1.SetWorkspaceTitleRequest
+	// readFrom holds the Worker of each call of readForStream.
+	readFrom []string
+	// before runs before each answer, and its error is then the answer.
+	before func(ctx context.Context, procedure string) *titleFailure
 }
 
-func (h *accountKeyHead) GetAccountKeyHead(context.Context, *leapmuxv1.GetAccountKeyHeadRequest) (*leapmuxv1.GetAccountKeyHeadResponse, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return &leapmuxv1.GetAccountKeyHeadResponse{Head: h.head}, nil
+// titleFailure is the error with which a Worker answers a call.
+type titleFailure struct {
+	code    codes.Code
+	message string
 }
 
-func (h *accountKeyHead) AdvanceAccountKeyEpoch(_ context.Context, req *leapmuxv1.AdvanceAccountKeyEpochRequest) (*leapmuxv1.AdvanceAccountKeyEpochResponse, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if req.GetExpectedEpoch() != h.head.GetCurrentEpoch() || req.GetExpectedKeyFingerprint() != h.head.GetKeyFingerprint() {
-		return nil, connect.Errorf(connect.CodeFailedPrecondition, "the account has another key")
+var titleProcedures = []string{
+	leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure,
+	leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
+}
+
+func newFakeTitles(titles map[string]string) *fakeTitles {
+	f := &fakeTitles{titles: maps.Clone(titles), status: leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY, position: uint64(len(titles))}
+	if f.titles == nil {
+		f.titles = map[string]string{}
 	}
-	h.advances = append(h.advances, req)
-	h.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: req.GetExpectedEpoch() + 1, KeyFingerprint: req.GetKeyFingerprint()}
-	return &leapmuxv1.AdvanceAccountKeyEpochResponse{Head: h.head}, nil
+	return f
 }
 
-// requireRotation asks for another key, as the Hub does after the removal of a Worker.
-func (h *accountKeyHead) requireRotation() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: h.head.GetCurrentEpoch(), KeyFingerprint: h.head.GetKeyFingerprint(), RotationRequired: true}
-}
-
-func fakeSealedTitle(title string) []byte { return []byte(fakeSealPrefix + title) }
-
-// openFakeTitles opens the titles of fakeSealedTitle, by workspace ID.
-func openFakeTitles(_ context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
-	titles := map[string]string{}
-	for _, workspace := range workspaces {
-		if title, ok := strings.CutPrefix(string(workspace.GetSealedMeta()), fakeSealPrefix); ok {
-			titles[workspace.GetId()] = title
-		}
-	}
-	return titles, nil
-}
-
-// titleOpeningDispatcher answers OpenWorkspaceMeta for the titles of fakeSealedTitle, and
-// it passes each other call to next.
-type titleOpeningDispatcher struct{ next controlipc.LocalDispatcher }
-
-func (d titleOpeningDispatcher) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
-	if req.GetMethod() != leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure {
-		if d.next == nil {
-			_ = w.SendError(int32(codes.Unimplemented), "local dispatcher not configured")
+func (f *fakeTitles) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	f.mu.Lock()
+	before := f.before
+	f.mu.Unlock()
+	if before != nil {
+		if failure := before(ctx, req.GetMethod()); failure != nil {
+			_ = w.SendError(int32(failure.code), failure.message)
 			return
 		}
-		d.next.DispatchWith(ctx, caller, req, w)
-		return
 	}
-	var in leapmuxv1.OpenWorkspaceMetaRequest
-	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
-		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
-		return
-	}
-	resp := &leapmuxv1.OpenWorkspaceMetaResponse{}
-	for _, workspace := range in.GetWorkspaces() {
-		opened := &leapmuxv1.OpenedWorkspaceMeta{WorkspaceId: workspace.GetWorkspaceId()}
-		if title, ok := strings.CutPrefix(string(workspace.GetSealedMeta()), fakeSealPrefix); ok {
-			opened.Meta = &leapmuxv1.WorkspacePrivateMeta{Title: title}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure:
+		in := &leapmuxv1.ListWorkspaceInfoRequest{}
+		if err := proto.Unmarshal(req.GetPayload(), in); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
 		}
-		resp.Workspaces = append(resp.Workspaces, opened)
+		f.lists = append(f.lists, in)
+		reply := &leapmuxv1.ListWorkspaceInfoResponse{Level: f.level()}
+		for _, id := range slices.Sorted(maps.Keys(f.titles)) {
+			reply.Workspaces = append(reply.Workspaces, &leapmuxv1.WorkspaceInfoView{WorkspaceId: id, Revision: 1, Info: &leapmuxv1.WorkspaceInfo{Title: f.titles[id]}})
+		}
+		writeProtoResponse(w, reply)
+	case leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure:
+		in := &leapmuxv1.SetWorkspaceTitleRequest{}
+		if err := proto.Unmarshal(req.GetPayload(), in); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		f.sets = append(f.sets, in)
+		f.titles[in.GetWorkspaceId()] = in.GetTitle()
+		f.position++
+		writeProtoResponse(w, &leapmuxv1.SetWorkspaceTitleResponse{Workspace: &leapmuxv1.WorkspaceInfoView{
+			WorkspaceId: in.GetWorkspaceId(), Info: &leapmuxv1.WorkspaceInfo{Title: in.GetTitle()}, ChangeId: in.GetChangeId(),
+		}})
+	default:
+		_ = w.SendError(int32(codes.Unimplemented), req.GetMethod())
 	}
-	writeProtoResponse(w, resp)
 }
 
-// storeAccountKey gives this computer the key of sealtest for the account userID of
-// hubURL, as an earlier command would.
-func storeAccountKey(t *testing.T, hubURL, userID string) {
-	t.Helper()
-	state, err := control.StateDir()
-	require.NoError(t, err)
-	host, err := control.HubHost(hubURL)
-	require.NoError(t, err)
-	controltest.StoreAccountKey(t, filepath.Join(state, "account-keys", host), userID)
+func (f *fakeTitles) level() *leapmuxv1.AccountStoreLevel {
+	return &leapmuxv1.AccountStoreLevel{Status: f.status, Position: f.position, WorkspacePosition: f.position}
 }
 
-// signInToAccountHub starts a Hub, and signs this computer in as a new user. Each later
-// command runs outside a tab, as that user.
-func signInToAccountHub(t *testing.T) (hub *controltest.AccountHub, userID string) {
-	t.Helper()
-	isolateCLIEnv(t)
-	hub = controltest.NewAccountHub(t)
-	userID = hub.AddUser(t, "alice")
-	require.NoError(t, control.SaveCredentials(hub.URL, control.CredentialFile{
-		HubURL: hub.URL, AccessToken: controltest.Token(userID), UserID: userID, Username: "alice",
-	}))
-	t.Setenv("LEAPMUX_HUB", hub.URL)
-	return hub, userID
+// rename gives a workspace another title, and returns the update that the Worker then sends.
+func (f *fakeTitles) rename(workspaceID, title string) *leapmuxv1.WorkerStateUpdate {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.titles[workspaceID] = title
+	f.position++
+	return f.levelUpdateLocked()
+}
+
+func (f *fakeTitles) levelUpdate() *leapmuxv1.WorkerStateUpdate {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.levelUpdateLocked()
+}
+
+func (f *fakeTitles) levelUpdateLocked() *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AccountStore{AccountStore: f.level()}}
+}
+
+// readForStream is eventStreamConfig.readTitles.
+func (f *fakeTitles) readForStream(ctx context.Context, workerID string) (streamTitles, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readFrom = append(f.readFrom, workerID)
+	if f.before != nil {
+		if failure := f.before(ctx, leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure); failure != nil {
+			return streamTitles{}, errors.New(failure.message)
+		}
+	}
+	return streamTitles{byID: maps.Clone(f.titles), position: f.position}, nil
+}
+
+func (f *fakeTitles) title(workspaceID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.titles[workspaceID]
+}
+
+// failWith makes each later title call fail.
+func (f *fakeTitles) failWith(procedure string, code codes.Code, message string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.before = func(_ context.Context, called string) *titleFailure {
+		if called != procedure {
+			return nil
+		}
+		return &titleFailure{code: code, message: message}
+	}
+}
+
+// titleDispatcher answers the title calls with titles, and it passes each other call to next.
+type titleDispatcher struct {
+	titles *fakeTitles
+	next   controlipc.LocalDispatcher
+}
+
+func (d titleDispatcher) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	switch {
+	case slices.Contains(titleProcedures, req.GetMethod()):
+		d.titles.DispatchWith(ctx, caller, req, w)
+	case d.next == nil:
+		_ = w.SendError(int32(codes.Unimplemented), "local dispatcher not configured")
+	default:
+		d.next.DispatchWith(ctx, caller, req, w)
+	}
 }

@@ -16,28 +16,97 @@ CREATE TABLE scratch_folders (
 );
 CREATE INDEX idx_scratch_owner ON scratch_folders(owner_user_id, scratch_id);
 
--- The account metadata keys that clients of the owner sealed to this worker. The
--- table only grows. After a restore of the Hub, two keys can have one epoch, and the
--- fingerprint tells them apart.
-CREATE TABLE account_metadata_keys (
-    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
-    epoch         INTEGER NOT NULL CHECK (typeof(epoch) = 'integer' AND epoch >= 1),
-    key_fingerprint TEXT NOT NULL CHECK (length(key_fingerprint) = 64),
-    key_material  BLOB NOT NULL CHECK (typeof(key_material) = 'blob' AND length(key_material) = 32),
-    PRIMARY KEY (owner_user_id, epoch, key_fingerprint)
+-- How far this Worker follows the account store of its owner (see account_store.proto).
+-- proposed_ is a rebuild whose answer did not arrive yet. hub_ms is the clock of the Hub at
+-- the last contact, and only this clock decides what is older than 30 days.
+CREATE TABLE account_store (
+    owner_user_id     TEXT PRIMARY KEY CHECK (owner_user_id <> ''),
+    change_position   INTEGER NOT NULL CHECK (typeof(change_position) = 'integer' AND change_position >= 0),
+    history_hash      BLOB NOT NULL CHECK (typeof(history_hash) = 'blob' AND length(history_hash) = 32),
+    needs_copy        BOOLEAN NOT NULL CHECK (needs_copy IN (0, 1)),
+    proposed_position INTEGER CHECK (proposed_position IS NULL OR (typeof(proposed_position) = 'integer' AND proposed_position >= 1)),
+    proposed_hash     BLOB CHECK (proposed_hash IS NULL OR (typeof(proposed_hash) = 'blob' AND length(proposed_hash) = 32)),
+    hub_ms            INTEGER NOT NULL CHECK (typeof(hub_ms) = 'integer' AND hub_ms >= 0),
+    -- The position of the last change of a title, and of the shared memory. A full copy and a
+    -- rebuild set both to the new position.
+    workspace_position INTEGER NOT NULL CHECK (typeof(workspace_position) = 'integer' AND workspace_position >= 0),
+    memory_position   INTEGER NOT NULL CHECK (typeof(memory_position) = 'integer' AND memory_position >= 0),
+    CHECK ((proposed_position IS NULL) = (proposed_hash IS NULL))
 );
 
--- Agents. No workspace_id: which workspace a tab lives in is CRDT state the
--- Hub owns, derived from the tab's tile at projection time. A copy here would
--- be a second source of truth that goes stale on every cross-workspace move,
--- and nothing on the Worker reads it -- every row here belongs to the Worker's
--- single registrant.
+-- The present version of each object, as readable text. object is a StoredObject. A deleted
+-- one stays for good, because an absent object means "never had it". After 30 days, its body
+-- goes, and only the mark stays. change_id is the change that first made this version.
+CREATE TABLE account_objects (
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    object_id     TEXT NOT NULL CHECK (object_id <> ''),
+    revision      INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    deleted       BOOLEAN NOT NULL CHECK (deleted IN (0, 1)),
+    change_id     TEXT NOT NULL CHECK (change_id <> ''),
+    changed_ms    INTEGER NOT NULL CHECK (typeof(changed_ms) = 'integer' AND changed_ms > 0),
+    object        BLOB NOT NULL CHECK (typeof(object) = 'blob'),
+    PRIMARY KEY (owner_user_id, object_id)
+) WITHOUT ROWID;
+
+-- The earlier versions, for the history and for an undo. After a full copy, two versions of
+-- one object can have the same revision, so the change identifies a version.
+CREATE TABLE account_object_versions (
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    object_id     TEXT NOT NULL CHECK (object_id <> ''),
+    change_id     TEXT NOT NULL CHECK (change_id <> ''),
+    revision      INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    changed_ms    INTEGER NOT NULL CHECK (typeof(changed_ms) = 'integer' AND changed_ms > 0),
+    superseded_ms INTEGER NOT NULL CHECK (typeof(superseded_ms) = 'integer' AND superseded_ms > 0),
+    object        BLOB NOT NULL CHECK (typeof(object) = 'blob'),
+    PRIMARY KEY (owner_user_id, object_id, change_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_account_object_versions_superseded ON account_object_versions(superseded_ms);
+
+-- Every change of this Worker, from before its first call to the Hub until it came back in
+-- the order. change is an AccountChange. committed_ms is the time that the Hub confirmed.
+-- sequence is the order of the sending. A change that goes out again after a full copy stands
+-- before the ones that wait already, so its sequence can be negative.
+CREATE TABLE account_outbox (
+    sequence      INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    change_id     TEXT NOT NULL CHECK (change_id <> ''),
+    change        BLOB NOT NULL CHECK (typeof(change) = 'blob'),
+    committed_ms  INTEGER CHECK (committed_ms IS NULL OR (typeof(committed_ms) = 'integer' AND committed_ms > 0)),
+    UNIQUE (owner_user_id, change_id)
+);
+
+-- The last known identity of each clone, so that a changed remote is noticed.
+CREATE TABLE repository_identities (
+    owner_user_id  TEXT NOT NULL CHECK (owner_user_id <> ''),
+    git_dir        TEXT NOT NULL CHECK (git_dir <> ''), -- The shared Git directory.
+    repository_key TEXT NOT NULL CHECK (repository_key <> ''),
+    PRIMARY KEY (owner_user_id, git_dir)
+);
+
+-- The tasks "Incorporate into AGENTS.md" that the user started on this worker. Only an entry
+-- of such a task leaves the memory without a question. The cleanup deletes a row after 30 days.
+CREATE TABLE memory_incorporations (
+    task_id       TEXT NOT NULL CHECK (task_id <> ''),
+    owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+    entry_id      TEXT NOT NULL CHECK (entry_id <> ''),
+    created_at    DATETIME NOT NULL,
+    PRIMARY KEY (task_id, entry_id)
+) WITHOUT ROWID;
+
+-- Agents. The Hub decides which workspace a tab is in. workspace_id is a copy
+-- for the shared memory, and each reconciliation with the Hub writes it again.
+-- Every row here belongs to the Worker's single registrant.
 CREATE TABLE agents (
     id               TEXT PRIMARY KEY,
     working_dir      TEXT NOT NULL DEFAULT '',
     scratch_id TEXT NOT NULL DEFAULT '',
     additional_dirs TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(additional_dirs) AND json_type(additional_dirs) = 'array')
         CHECK (scratch_id = '' OR additional_dirs = '[]'),
+    -- The workspace of the tab, as the last reconciliation with the Hub stated it. Empty for a
+    -- virtual child, which uses the one of its root agent.
+    workspace_id TEXT NOT NULL DEFAULT '',
+    role_id      TEXT NOT NULL DEFAULT '',
+    without_workspace_memory BOOLEAN NOT NULL DEFAULT FALSE CHECK (without_workspace_memory IN (0, 1)),
     plan_file_path           TEXT    NOT NULL DEFAULT '',
     plan_title               TEXT    NOT NULL DEFAULT '',
     title            TEXT NOT NULL DEFAULT '',
@@ -415,6 +484,81 @@ CREATE TABLE agent_turn_ends (
     PRIMARY KEY (agent_id, agent_session_id, idempotency_key)
 ) WITHOUT ROWID;
 
+-- The start text of each native session, byte for byte. A resume and a fork send it again.
+-- agent_session_id is '' until the provider reports the ID. The row with '' stands for the session
+-- that starts now, also when it has no text: then this session knows nothing yet.
+CREATE TABLE agent_memory_sessions (
+    agent_id         TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    agent_session_id TEXT NOT NULL DEFAULT '',
+    start_text       TEXT NOT NULL,
+    PRIMARY KEY (agent_id, agent_session_id)
+) WITHOUT ROWID;
+
+-- What each native session knows of each memory object: the version of the last block, or the
+-- one of the start text when no block had the object. A change ID identifies a version. The
+-- object 'memory/settings' stands for the general part of the start text: what the shared
+-- memory is, and how to save a fact. An object 'question/<ID>' is a question that this session
+-- asked the user. A compaction keeps it, because the session waits for the decision.
+CREATE TABLE agent_memory_objects (
+    agent_id         TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    agent_session_id TEXT NOT NULL DEFAULT '',
+    object_id        TEXT NOT NULL CHECK (object_id <> ''),
+    start_change_id  TEXT CHECK (start_change_id <> ''),
+    -- MemoryBlockState ordinal. NULL means that no block had the object.
+    block_state      INTEGER CHECK (block_state IS NULL OR typeof(block_state) = 'integer') CHECK (block_state BETWEEN 1 AND 3),
+    block_change_id  TEXT CHECK (block_change_id <> ''),
+    -- The input that brought the block.
+    block_input_id   TEXT NOT NULL DEFAULT '',
+    CHECK (start_change_id IS NOT NULL OR block_state IS NOT NULL),
+    CHECK ((block_change_id IS NOT NULL) = (block_state IS NOT NULL AND block_state = 1)),
+    PRIMARY KEY (agent_id, agent_session_id, object_id)
+) WITHOUT ROWID;
+
+-- The session that an agent is in, as the two tables above know it. A session that starts now
+-- counts before the stored ID, which still belongs to the one before.
+CREATE VIEW agent_memory_present AS
+SELECT a.id AS agent_id,
+       CAST(CASE
+           WHEN EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = a.id AND s.agent_session_id = '') THEN ''
+           ELSE COALESCE(NULLIF(a.agent_session_id, ''), NULLIF(a.selected_file_session_id, ''), a.pending_resume_session_id)
+       END AS TEXT) AS agent_session_id
+FROM agents AS a;
+
+-- A provider reports the ID of a session after its start, and four places store it. What the new
+-- session knows then moves to its ID. Without a session that starts now, the program changed the
+-- ID by itself, and nobody can say whether the conversation is the same: an extension of Pi can
+-- begin an empty one. The process keeps its system prompt, so the new ID gets the start text and the
+-- questions, and the next input states the rest again.
+-- +goose StatementBegin
+CREATE TRIGGER trg_agents_memory_session AFTER UPDATE OF agent_session_id ON agents
+WHEN NEW.agent_session_id <> '' AND NEW.parent_agent_id IS NULL
+BEGIN
+    DELETE FROM agent_memory_objects
+    WHERE agent_id = NEW.id AND agent_session_id = NEW.agent_session_id
+      AND EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = NEW.id AND s.agent_session_id = '');
+    DELETE FROM agent_memory_sessions
+    WHERE agent_id = NEW.id AND agent_session_id = NEW.agent_session_id
+      AND EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = NEW.id AND s.agent_session_id = '');
+    UPDATE agent_memory_objects SET agent_session_id = NEW.agent_session_id
+    WHERE agent_id = NEW.id AND agent_session_id = '';
+    INSERT INTO agent_memory_objects (agent_id, agent_session_id, object_id, start_change_id, block_state, block_change_id, block_input_id)
+    SELECT o.agent_id, NEW.agent_session_id, o.object_id, o.start_change_id,
+           CASE WHEN o.start_change_id IS NULL THEN o.block_state END, CASE WHEN o.start_change_id IS NULL THEN o.block_change_id END, ''
+    FROM agent_memory_objects AS o
+    WHERE o.agent_id = NEW.id AND o.agent_session_id <> '' AND (o.start_change_id IS NOT NULL OR o.object_id LIKE 'question/%')
+      AND o.agent_session_id = COALESCE(NULLIF(OLD.agent_session_id, ''), NULLIF(OLD.selected_file_session_id, ''), OLD.pending_resume_session_id)
+      AND NOT EXISTS (SELECT 1 FROM agent_memory_sessions AS s WHERE s.agent_id = NEW.id AND s.agent_session_id IN ('', NEW.agent_session_id));
+    INSERT INTO agent_memory_sessions (agent_id, agent_session_id, start_text)
+    SELECT s.agent_id, NEW.agent_session_id, s.start_text
+    FROM agent_memory_sessions AS s
+    WHERE s.agent_id = NEW.id AND s.agent_session_id <> ''
+      AND s.agent_session_id = COALESCE(NULLIF(OLD.agent_session_id, ''), NULLIF(OLD.selected_file_session_id, ''), OLD.pending_resume_session_id)
+      AND NOT EXISTS (SELECT 1 FROM agent_memory_sessions AS n WHERE n.agent_id = NEW.id AND n.agent_session_id IN ('', NEW.agent_session_id));
+    UPDATE agent_memory_sessions SET agent_session_id = NEW.agent_session_id
+    WHERE agent_id = NEW.id AND agent_session_id = '';
+END;
+-- +goose StatementEnd
+
 -- Durable conversational input. The state row exists even when the queue is
 -- empty, which keeps a manual pause until the user resumes the queue.
 CREATE TABLE agent_input_queue_state (
@@ -465,6 +609,8 @@ CREATE TABLE agent_input_queue_items (
         CHECK (sender_provider IS NULL OR typeof(sender_provider) = 'integer')
         CHECK (sender_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
     text            TEXT NOT NULL DEFAULT '',
+    -- The MemoryBlock of the last delivery, or NULL when it sent none. The acceptance records it.
+    memory_block    BLOB CHECK (memory_block IS NULL OR typeof(memory_block) = 'blob'),
     target_mode     TEXT NOT NULL DEFAULT '',
     prepare_context INTEGER NOT NULL DEFAULT 0 CHECK (prepare_context IN (0, 1)),
     reclassify_on_edit INTEGER NOT NULL DEFAULT 0 CHECK (reclassify_on_edit IN (0, 1)),
@@ -627,6 +773,9 @@ CREATE TABLE control_response_payloads (
     -- without one. The answer's transcript row states it, so one display reads
     -- the decision instead of the provider's answer bytes.
     decision BLOB NOT NULL DEFAULT X'',
+    -- 1 when LeapMux answered in place of the user (automatic_answer.go). The answer's
+    -- transcript row states it, and no list shows such an answer as one of the user.
+    by_leapmux INTEGER NOT NULL DEFAULT 0 CHECK (by_leapmux IN (0, 1)),
     FOREIGN KEY (delivery_id, kind) REFERENCES control_deliveries(id, kind) ON DELETE CASCADE,
     CHECK ((follow_up_kind = 0) = (follow_up = '')),
     CHECK (reserved_seq > 0 OR span_lines = '[]')
@@ -651,7 +800,7 @@ SELECT d.id AS delivery_id, d.agent_id, d.operation_id AS request_id,
     d.instance_id AS claim_token, d.state, p.request_payload, p.response_content,
     p.resolved_content, p.plan_approval_settings, p.execution_session_id,
     p.source_seq, p.reserved_seq, p.span_lines, p.follow_up, p.follow_up_kind,
-    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision
+    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision, p.by_leapmux
 FROM control_deliveries d
 JOIN control_response_payloads p ON p.delivery_id = d.id
 JOIN agents a ON a.id = d.agent_id;
@@ -1597,6 +1746,10 @@ DROP TABLE IF EXISTS agent_input_queue_attachments;
 DROP TABLE IF EXISTS agent_input_queue_removed;
 DROP TABLE IF EXISTS agent_input_queue_items;
 DROP TABLE IF EXISTS agent_input_queue_state;
+DROP TRIGGER IF EXISTS trg_agents_memory_session;
+DROP VIEW IF EXISTS agent_memory_present;
+DROP TABLE IF EXISTS agent_memory_objects;
+DROP TABLE IF EXISTS agent_memory_sessions;
 DROP TABLE IF EXISTS agent_turn_ends;
 DROP TABLE IF EXISTS native_agent_reply_items;
 DROP TABLE IF EXISTS native_agent_reply_turns;
@@ -1610,6 +1763,11 @@ DROP TRIGGER IF EXISTS trg_messages_seq_hwm_update;
 DROP TRIGGER IF EXISTS trg_messages_seq_hwm_insert;
 DROP TABLE IF EXISTS messages;
 DROP TABLE IF EXISTS agents;
-DROP TABLE IF EXISTS account_metadata_keys;
+DROP TABLE IF EXISTS memory_incorporations;
+DROP TABLE IF EXISTS repository_identities;
+DROP TABLE IF EXISTS account_outbox;
+DROP TABLE IF EXISTS account_object_versions;
+DROP TABLE IF EXISTS account_objects;
+DROP TABLE IF EXISTS account_store;
 DROP TABLE IF EXISTS scratch_folders;
 DROP TABLE IF EXISTS checkout_pin_payloads;

@@ -53,15 +53,8 @@ export const libraryCheckboxLabel = style({
   userSelect: 'none',
 })
 
-export const libraryBatchBar = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-1) var(--space-3)',
-  backgroundColor: 'var(--accent)',
-  borderBottom: '1px solid var(--border)',
-  fontSize: 'var(--text-8)',
-  flexShrink: 0,
+export const librarySelectionBar = style({
+  margin: 'var(--space-2) var(--space-3) 0',
 })
 
 export const libraryBody = style({

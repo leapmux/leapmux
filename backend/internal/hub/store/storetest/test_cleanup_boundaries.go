@@ -267,7 +267,7 @@ func (s *Suite) testCleanupBoundaries(t *testing.T) {
 		for i, deletedAt := range []time.Time{
 			cutoff.Add(-time.Millisecond), cutoff, cutoff.Add(time.Millisecond),
 		} {
-			wsID := SeedWorkspace(t, st, user.ID, "boundary-ws")
+			wsID := SeedWorkspace(t, st, user.ID)
 			_, err := st.Workspaces().SoftDelete(ctx, store.SoftDeleteWorkspaceParams{
 				ID:          wsID,
 				OwnerUserID: userid.MustNew(user.ID),

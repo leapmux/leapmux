@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 
@@ -20,6 +22,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
@@ -99,27 +102,29 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 	}
 
 	t.Run("permits each WorkerConnectorService RPC and the 3 delegation-token routes without bearer", func(t *testing.T) {
+		// A call that the list of the bridge lacks fails only for a Worker over SSH, so this
+		// test reads the calls from the protocol. A Worker over SSH gets its registration
+		// key from the user, so no person approves a code for it.
+		notOverTheBridge := []string{
+			leapmuxv1connect.WorkerConnectorServiceRequestRegistrationApprovalProcedure,
+			leapmuxv1connect.WorkerConnectorServicePollRegistrationApprovalProcedure,
+		}
 		workerRoutes := []string{
-			leapmuxv1connect.WorkerConnectorServiceRegisterProcedure,
-			leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure,
-			leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure,
-			leapmuxv1connect.WorkerConnectorServiceDeregisterSelfProcedure,
-			leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure,
-			leapmuxv1connect.WorkerConnectorServicePublishTabProcedure,
-			leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure,
-			leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure,
-			leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure,
-			leapmuxv1connect.WorkerConnectorServiceReserveCheckoutPinProcedure,
-			leapmuxv1connect.WorkerConnectorServiceCheckPinRetirementProcedure,
-			leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure,
-			leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure,
-			leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure,
-			leapmuxv1connect.WorkerConnectorServiceCheckArtifactViewerRevocationsProcedure,
-			leapmuxv1connect.WorkerConnectorServiceGetMySealedAccountKeyProcedure,
 			"/worker/delegation-tokens/mint",
 			"/worker/delegation-tokens/revoke",
 			"/worker/delegation-tokens/renew",
 		}
+		connector := leapmuxv1.File_leapmux_v1_worker_proto.Services().ByName("WorkerConnectorService")
+		require.NotNil(t, connector)
+		for i := range connector.Methods().Len() {
+			procedure := fmt.Sprintf("/%s/%s", connector.FullName(), connector.Methods().Get(i).Name())
+			if slices.Contains(notOverTheBridge, procedure) {
+				assert.NotContains(t, workerAuthRoutes, procedure)
+				continue
+			}
+			workerRoutes = append(workerRoutes, procedure)
+		}
+		require.Greater(t, len(workerRoutes), 20)
 		for _, route := range workerRoutes {
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, proxySrv.URL+route, nil)
 			require.NoError(t, err)

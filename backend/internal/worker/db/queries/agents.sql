@@ -2,7 +2,7 @@
 -- title_auto_generated column. The caller answers it from the request, because
 -- only the client knows whether the user kept the suggestion it pre-filled.
 -- name: CreateAgent :exec
-INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, forked_from_agent_id, opened_by_agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, forked_from_agent_id, opened_by_agents, workspace_id, role_id, without_workspace_memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetAgentDirectories :execrows
 UPDATE agents SET scratch_id = ?, additional_dirs = ? WHERE id = ?;
@@ -336,6 +336,29 @@ WHERE id = sqlc.arg(id) AND parent_agent_id IS NULL
 UPDATE agents SET workspace_archived = sqlc.arg(workspace_archived)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL
   AND workspace_archived <> sqlc.arg(workspace_archived);
+
+-- SetAgentWorkspace follows a move of the tab to another workspace. A virtual child has no
+-- workspace of its own.
+-- name: SetAgentWorkspace :execrows
+UPDATE agents SET workspace_id = sqlc.arg(workspace_id)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL AND parent_agent_id IS NULL
+  AND workspace_id <> sqlc.arg(workspace_id);
+
+-- IsWorkspaceArchivedHere answers from the tabs of this Worker, because the Hub tells it the
+-- state of a workspace only with a tab.
+-- name: IsWorkspaceArchivedHere :one
+SELECT EXISTS (
+  SELECT 1 FROM agents
+  WHERE workspace_id = sqlc.arg(workspace_id) AND workspace_id <> '' AND workspace_archived = 1
+    AND closed_at IS NULL AND parent_agent_id IS NULL
+);
+
+-- name: SetAgentRole :exec
+UPDATE agents SET role_id = ? WHERE id = ?;
+
+-- name: ListOpenAgentsWithRole :many
+SELECT id, role_id FROM agents
+WHERE role_id <> '' AND closed_at IS NULL AND parent_agent_id IS NULL;
 
 -- GetAgentForInactiveBroadcast reads the narrow columns broadcastAgentInactive
 -- needs. GetAgentByID would answer the same question, and it reads the options

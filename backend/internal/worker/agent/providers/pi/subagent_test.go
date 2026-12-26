@@ -543,7 +543,7 @@ func TestPi_ClearContextStopAndWaitCloseOpenBackgroundTasks(t *testing.T) {
 			return nil, true, ""
 		})
 		openBackgroundRows(rig.agent)
-		_, err := rig.agent.ClearContext()
+		_, err := rig.agent.ClearContext("")
 		require.NoError(t, err)
 
 		for _, key := range []string{"bg-agent", "wf-1"} {

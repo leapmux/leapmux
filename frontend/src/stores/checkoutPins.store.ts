@@ -31,6 +31,7 @@ export interface ResolvedPin {
   repoLabel?: string
   repoRoot?: string
   originUrl?: string
+  repositoryKey?: string
   branchName?: string
   isWorktree?: boolean
 }
@@ -207,6 +208,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
             gitToplevel: path,
             repoRoot: git.repoRoot,
             originUrl: git.originUrl,
+            repositoryKey: git.repositoryKey,
             branchName: git.currentBranch,
             isWorktree: git.isWorktreeRoot,
             repoLabel: git.repoDirName,

@@ -2,7 +2,7 @@
 title: "Recover"
 description: "Reference for leapmux recover: create an administrator, reset a password, rotate encryption keys, and migrate the Hub database offline."
 type: docs
-weight: 14
+weight: 15
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

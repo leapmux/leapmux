@@ -553,9 +553,10 @@ func (m *Manager) StageInitialMessage(ctx context.Context, tx *sql.Tx, agentID, 
 // EnqueueReportingAdded is Enqueue that also reports whether this call added the
 // item. A repeat of an item that the queue holds, or that it already delivered,
 // adds nothing and reports false. A caller that must act once for each item acts
-// only on true.
-func (m *Manager) EnqueueReportingAdded(ctx context.Context, input NewItem) (Snapshot, bool, error) {
-	snapshot, receipt, err := m.EnqueueWithReceipt(ctx, input)
+// only on true. apply, when it is not nil, runs in the same transaction, also for
+// a repeat.
+func (m *Manager) EnqueueReportingAdded(ctx context.Context, input NewItem, apply func(*sql.Tx) error) (Snapshot, bool, error) {
+	snapshot, receipt, err := m.enqueue(ctx, input, apply)
 	return snapshot, receipt.Added, err
 }
 

@@ -234,11 +234,6 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	// A template without a title is valid, so a locked title leaves it out.
-	titles, err := openWorkspaceTitles(s.ctx, s.c, []*leapmuxv1.Workspace{wsResp.GetWorkspace()})
-	if err != nil {
-		return nil, err
-	}
 	lt := buildLayoutTreeForWorkspace(lc.bs.State, wsID)
 
 	// Assign stable human-readable tile_ref labels ("t1", "t2", ...) in traversal order.
@@ -274,9 +269,10 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 
 	tmpl := workspaceTemplate{
 		Version: 1,
-		Title:   titles[wsID],
-		Tree:    convertNode(lt.Tree),
-		style:   style,
+		// A template without a title is valid, so a title that no machine gives stays out.
+		Title: s.workspaceTitles(s.ctx).ByID[wsID],
+		Tree:  convertNode(lt.Tree),
+		style: style,
 	}
 
 	for _, fw := range lt.FloatingWindows {
@@ -848,6 +844,10 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 			ch.Close()
 		}
 	}()
+	titleWorkerID := defaultWorkerID
+	if titleWorkerID == "" && len(resolvedTabWorkers) > 0 {
+		titleWorkerID = resolvedTabWorkers[0]
+	}
 	var wsID string
 	created := false
 	if inv.Changed("workspace") {
@@ -857,24 +857,17 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 		wsID = target.ID
 		if inv.Changed("title") && title != "" {
-			hub, err := workspaceOwnerClient(s.c)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := hub.SetWorkspaceTitle(s.ctx, wsID, title); err != nil {
+			if title, err = s.renameWorkspace(wsID, title, titleWorkerID); err != nil {
 				return nil, err
 			}
 		}
 	} else {
-		hub, err := workspaceOwnerClient(s.c)
+		workspace, err := s.createWorkspace(title, "", titleWorkerID)
 		if err != nil {
 			return nil, err
 		}
-		workspace, _, err := hub.CreateWorkspace(s.ctx, title, "")
-		if err != nil {
-			return nil, err
-		}
-		wsID = workspace.GetId()
+		reportMissingTitle(inv.Printer, workspace)
+		wsID, title = workspace.id, workspace.shownTitle()
 		created = true
 	}
 

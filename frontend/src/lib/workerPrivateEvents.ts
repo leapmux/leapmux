@@ -10,6 +10,7 @@
 // transparently.
 
 import type { Message } from '@bufbuild/protobuf'
+import type { AccountStoreLevel } from '~/generated/proto/leapmux/v1/account_store_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { UsageLiveActivityLevel, UsageQuotaStateLevel } from '~/generated/proto/leapmux/v1/usage_pb'
@@ -134,6 +135,8 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onUsageQuota?: (evt: UsageQuotaStateLevel, meta: WorkerPrivateEventMeta) => void
   /** Authoritative live burning tabs and scheduled usage-limit retries for this Worker. */
   onUsageLiveActivity?: (evt: UsageLiveActivityLevel, meta: WorkerPrivateEventMeta) => void
+  /** Where the account store of this Worker stands (bootstrap and live updates). It has no content. */
+  onAccountStore?: (evt: AccountStoreLevel, meta: WorkerPrivateEventMeta) => void
   /**
    * Optional callback for `TabPayloadRegistered` events — fires both
    * during the bootstrap replay and on live updates. Idempotent on the
@@ -514,6 +517,9 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                       break
                     case 'usageLiveActivity':
                       opts.onUsageLiveActivity?.(u.value, meta)
+                      break
+                    case 'accountStore':
+                      opts.onAccountStore?.(u.value, meta)
                       break
                     case undefined:
                       break

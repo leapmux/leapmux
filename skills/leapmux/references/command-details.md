@@ -39,7 +39,7 @@ A close that keeps the worktree deletes no commit, so this rule does not stop it
 
 Outside a tab, `leapmux context use` saves the default Hub, Worker, workspace, and provider. Without a saved one, the CLI uses the only Worker that is online, and the only active workspace. A local Hub counts only when no sign-in is saved. With several saved sign-ins and no default, the command fails: pass `--hub`.
 
-**Command names.** Write full names. A prefix such as `ag s` can become ambiguous in a later release. Stable aliases (`lmx`, `ag`, `term`, `br`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `fwd`, `nc`, `grep`, `find`, `overview`, `ps`, `ls`, `rm`, `mv`, `cat`) do not change.
+**Command names.** Write full names. A prefix such as `ag s` can become ambiguous in a later release. Stable aliases (`lmx`, `ag`, `term`, `br`, `ws`, `wt`, `wk`, `win`, `ev`, `notif`, `ctx`, `tun`, `pref`/`prefs`, `q`, `req`, `msg`, `skills`, `fwd`, `nc`, `grep`, `find`, `overview`, `ps`, `ls`, `rm`, `mv`, `cat`, `new`) do not change.
 
 **Which `leapmux` runs.** In a tab, it is the CLI of the Worker that runs you, so it matches the version of the Worker. When a shell profile puts another `leapmux` first on `PATH`, that one hands each control command to `$LEAPMUX_CONTROL_CLI`, the CLI of the Worker.
 
@@ -49,7 +49,7 @@ Your tab gives each command its own credentials. They do not cover everything:
 
 - **Account and Workers:** `settings`, `auth`, `worker key`, `worker email-instructions`, `worker rename`, `worker deregister`, and `artifact close-view` do not use these credentials. They need `leapmux auth login` from the user, or LeapMux in solo mode on the same machine.
 - **SSH hosts:** in a tab, only `ssh list` and `ssh get` work.
-- **Workspaces:** a tab cannot create, rename, pin, archive, or delete a workspace. It also cannot run `workspace move-checkout`, `workspace recovery-key`, or `workspace scratch delete`.
+- **Workspaces:** a tab cannot create, rename, pin, archive, or delete a workspace. It also cannot run `workspace move-checkout` or `workspace scratch delete`.
 - **Administration:** `admin` commands never run in a tab.
 
 Do not unset `$LEAPMUX_CONTROL_SOCK` to run one of them. Ask the user to run it in a shell outside LeapMux.
@@ -110,6 +110,8 @@ leapmux agent todos "$A"
 leapmux agent tasks "$A"
 leapmux agent usage "$A"
 ```
+
+`agent send`, `agent clear`, `agent compact`, and `agent request-status` print `delivery`: `delivered`, or why the message waits (`waits_for_turn`, `waits_for_time`, `waits_for_resume`, `waits_for_queue`, or `waits_for_start`). The text output also gives the command that brings the message to the agent earlier.
 
 ### Fork an agent, change it, or recover it
 

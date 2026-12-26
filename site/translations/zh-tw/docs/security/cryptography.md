@@ -1,13 +1,13 @@
 ---
 title: "密碼學"
-description: "供審查人員參考的應用程式與 Worker 間通訊協定：後量子 Noise_NK 交握及其演算法、金鑰更換、限制與金鑰格式。"
+description: "供審查人員參考：應用程式與 Worker 之間的後量子 Noise_NK 交握及其演算法與限制，以及變更在傳輸途中的加密方式。"
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-本頁定義用戶端與 Worker 之間加密連線的規格，供審查此通訊協定的人參考。若要了解此加密連線實際上保護哪些內容，請先閱讀[信任模型](/docs/security/trust-model/)。
+本頁定義用戶端與 Worker 之間加密連線的規格，以及[一個 Worker 傳送給其他 Worker 的變更](#a-change-on-its-way)所使用的加密方式，供審查此通訊協定的人參考。若要了解此加密連線實際上保護哪些內容，請先閱讀[信任模型](/docs/security/trust-model/)。
 
 用戶端可以是瀏覽器、LeapMux Desktop、`leapmux` 命令或另一個 Worker。用戶端是發起方，Worker 是回應方。
 
@@ -101,6 +101,29 @@ Hub 會讀取每個訊框的兩個部分：加密連線 ID，以及用來標示�
 
 用戶端會在使用期間、加密連線閒置時，以及電腦從睡眠中喚醒後，檢查金鑰的使用時間。認證資訊失效時，仍會[關閉加密連線](/docs/security/end-access/)。
 
+## 傳輸途中的變更 {#a-change-on-its-way}
+
+使用者的每個 Worker 都會保存工作空間的標題與[共享記憶](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。當某個 Worker 變更其中一項內容時，會加密這項變更，再由 Hub 儲存，直到其他每個 Worker 都已讀取為止，通常最多保留 {{< duration account-store-retention >}}。這些 Worker 之間沒有加密連線，因此變更採用專屬的加密格式，並分為兩個部分：
+
+- **`LMXC`** 包含變更，或包含完整副本的其中一頁，供等待該副本的 Worker 使用。
+- **`LMXS`** 包含 `LMXC` 的金鑰，僅供一個 Worker 使用。寫入變更的 Worker 會為使用者的每個 Worker 各建立一個。
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| 標頭 | `LMXC` 與版本 1 | `LMXS`、版本 1、一個臨時 P-521 金鑰，以及一個 ML-KEM-1024 密文 |
+| 加密 | ChaCha20-Poly1305，使用 32 個位元組的隨機金鑰，用於加密一項變更或一份副本 | ChaCha20-Poly1305，使用 HKDF（BLAKE2b）從 P-521 祕密值與 ML-KEM 祕密值衍生的金鑰 |
+| Nonce | 8 個值為零的位元組，加上頁碼。變更的頁碼為 0。 | 12 個值為零的位元組，因為每個金鑰只加密一段內容 |
+| 附加驗證資料（associated data） | 標頭、使用者 ID、用途、變更或副本的 ID，以及頁碼 | 標頭、接收方公開金鑰的 SHA-256 摘要、接收方的 Worker ID、用途，以及變更或副本的 ID |
+| 大小 | 在 1 KiB 至 2 MiB 之間的 2 的次方中，足以容納內容的最小值。其餘部分以零填滿。 | 一律為 1,754 個位元組 |
+
+用途為 `account-change` 或 `account-copy`，因此副本的其中一頁絕不會被當成變更解密。Hub 只能從 `LMXC` 的大小得知內容屬於哪個大小級距。
+
+與加密連線相比，這種加密方式在下列 3 個方面提供的保護較少：
+
+- **初次接觸時沒有證明。**\ Worker 初次接觸另一個 Worker 時，會接受 Hub 告知的金鑰。建立加密連線的用戶端，則至少會取得金鑰擁有者的簽章，以及對其 Ping 的回應。
+- **不具備前向保密。**\ 如果有人保留流量或 Hub 的備份，之後又取得某個 Worker 的 `credentials.json` 檔案，就能讀取所有為該 Worker 加密的變更與副本。
+- **無法證明變更由哪個 Worker 寫入。**\ 如果有人持有某個 Worker 的 Hub 認證資訊，但沒有其私密金鑰，就可以執行下列操作：取得加密後的變更及其 ID（但無法得知變更的內容）、寫入沒有任何 Worker 能夠解密的變更、傳送沒有任何 Worker 能夠使用的副本，以及迫使所有 Worker 重新建立變更的順序。
+
 ## Worker 的金鑰 {#the-keys-of-a-worker}
 
 `leapmux daemon worker register` 會在 Worker 機器上建立 3 組靜態金鑰對。LeapMux 不會將私密金鑰傳送至其他機器。私密金鑰以未加密的形式存放在 [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker) 中。
@@ -113,6 +136,7 @@ Hub 會將公開金鑰與 Worker ID 永久繫結，並拒絕使用其他金鑰�
 - 取代 Worker 使用中的連線，導致 Worker 離線。
 - 取消註冊 Worker。
 - 讀取 Worker 的分頁 ID，以及移除這些分頁。
+- 干擾該使用者[傳輸途中的變更](#a-change-on-its-way)。
 
 如果註冊中斷，Worker 可以在之後完成註冊。為此，Worker 必須使用私密金鑰簽署一項挑戰（challenge），然後就會取得新的 Hub 認證資訊。
 
@@ -136,7 +160,7 @@ Hub 會將公開金鑰與 Worker ID 永久繫結，並拒絕使用其他金鑰�
 | --- | --- | --- |
 | 瀏覽器與 LeapMux Desktop | 瀏覽器資料庫 `leapmux-trust`，每個帳號各自獨立。項目若 1 年未使用，就會失效。 | 應用程式會顯示兩個金鑰並詢問您。 |
 | `leapmux` 命令 | 命令狀態目錄中的 `pins.json`，每個 Hub 各一個 | 命令會停止，並顯示新的摘要。 |
-| 連線至其他 Worker 的 Worker | Worker 狀態目錄中的 `cross-worker-pins.json` | 連線失敗，並顯示新的摘要。 |
+| 連線至其他 Worker，或向其他 Worker 傳送變更的 Worker | Worker 狀態目錄中的 `cross-worker-pins.json` | 連線失敗，並顯示新的摘要。對方 Worker 不會取得任何變更。 |
 
 桌面應用程式的通道會使用應用程式已儲存的金鑰。通道會一直使用啟動時的金鑰，並在 Hub 告知其他金鑰時停止。
 

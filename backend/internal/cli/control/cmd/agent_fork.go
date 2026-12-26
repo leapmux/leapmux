@@ -59,7 +59,10 @@ or override individual settings (--model, --effort, --permission-mode,
 --permissions, --option, --dir, --title).
 
 --permissions selects a standard permission preset in place of the source
-agent's settings for the axes that the preset sets.`,
+agent's settings for the axes that the preset sets.
+
+The fork keeps the role of the source agent. --role gives it another one, and the
+choices of that role replace the settings of the source agent.`,
 		Next: []string{
 			`leapmux agent send <id> "Try an alternative approach" --wait`,
 			`leapmux agent wait <id>`,
@@ -79,6 +82,7 @@ agent's settings for the axes that the preset sets.`,
 			for _, name := range []string{"model", "effort", "permission-mode", permissionsFlag, "option", "title"} {
 				cli.SetFlagGroup(fs, name, "Agent")
 			}
+			addRoleFlags(fs)
 			fs.Bool("fresh", false, "clone settings into a fresh empty session without copying conversation history")
 			fs.StringP("message", "m", "", `queue a first message on the forked agent ("-" reads stdin)`)
 			fs.String("file", "", `read the first message from this file ("-" reads stdin)`)
@@ -103,6 +107,7 @@ agent's settings for the axes that the preset sets.`,
 		},
 		FlagComplete: mergeFlagCompletions(
 			agentOptionFlagCompletions(),
+			map[string]cobra.CompletionFunc{roleFlag: completeRoleFlag},
 			gitSetupFlagCompletions(),
 			tabPositionFlagCompletions(),
 		),
@@ -266,6 +271,10 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 				return err
 			}
 		}
+		roleID, err := timed.roleOfFork(w, srcInfo, opts, flags, fresh)
+		if err != nil {
+			return err
+		}
 		var forkSource *leapmuxv1.AgentForkSource
 		if !fresh {
 			if policy := srcInfo.GetForkCapabilities(); policy != nil {
@@ -297,6 +306,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			Position:       p.Position,
 			RequestID:      flags.requestID,
 			RequestScope:   requestScopeAgentFork,
+			RoleID:         roleID, WithoutWorkspaceMemory: flags.withoutWorkspaceMemory || srcInfo.GetWithoutWorkspaceMemory(),
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
 				return launchReceipt.freeze(inv, request, p, flags, srcTarget.ID)
 			},

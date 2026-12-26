@@ -17,7 +17,7 @@ func TestSteerEchoTrackerEarlyEchoDefersSharingUntilAccepted(t *testing.T) {
 	t.Run("cancelled early echo leaves lead turn unshared", func(t *testing.T) {
 		t.Parallel()
 		b, sink := newACPInputReplyBase(t)
-		lead, err := b.SendInput("work", nil)
+		lead, err := b.SendInput(agent.Input{Text: "work"})
 		require.NoError(t, err)
 
 		var tracker SteerEchoTracker
@@ -43,7 +43,7 @@ func TestSteerEchoTrackerEarlyEchoDefersSharingUntilAccepted(t *testing.T) {
 	t.Run("accepted early echo commits sharing only for matching ID", func(t *testing.T) {
 		t.Parallel()
 		b, sink := newACPInputReplyBase(t)
-		lead, err := b.SendInput("work", nil)
+		lead, err := b.SendInput(agent.Input{Text: "work"})
 		require.NoError(t, err)
 
 		var tracker SteerEchoTracker

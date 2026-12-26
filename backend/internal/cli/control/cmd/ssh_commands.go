@@ -234,6 +234,10 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 
 	deregister := !boolFlag(inv, "keep-worker")
 	stopRemote := boolFlag(inv, "stop-worker")
+	acceptLastCopy := boolFlag(inv, "remove-only-copy")
+	if acceptLastCopy && !deregister {
+		return nil, cli.Usagef("--remove-only-copy and --keep-worker exclude each other").WithHint("--keep-worker removes no copy")
+	}
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -254,20 +258,15 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
-	var titleKey control.TitleKeyResult
-	// The Worker can be gone although the rest failed, so the user must learn about its title key also.
-	failed := func(err error) (any, error) {
-		if keyErr := reportTitleKey(inv, titleKey); keyErr != nil {
-			_ = inv.Printer.Notice("%s", cli.FromError(keyErr).Message)
-		}
-		return nil, err
+	var unsent *uint32
+	if deregister && strings.TrimSpace(entry.Host.GetWorkerId()) != "" {
+		unsent = reportUnsentChanges(ctx, inv, c, entry.Host.GetWorkerId())
 	}
 	if entry.Gateway.WorkerID != "" {
 		// Deregister the linked Worker on the Hub BEFORE deleting the host row on
 		// the gateway Worker (ignoring CodeNotFound so retries are idempotent).
 		if deregister && strings.TrimSpace(entry.Host.GetWorkerId()) != "" {
-			titleKey, err = c.RemoveWorker(ctx, entry.Host.GetWorkerId())
-			if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			if err := c.DeregisterWorker(ctx, entry.Host.GetWorkerId(), acceptLastCopy); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
 				return nil, err
 			}
 		}
@@ -276,26 +275,23 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 			Id:               entry.Host.GetId(),
 			StopRemoteWorker: stopRemote,
 		}, &delResp); err != nil {
-			return failed(err)
+			return nil, err
 		}
 	} else {
 		mgr, err := control.NewLocalSshManager(c, nil)
 		if err != nil {
 			return nil, err
 		}
-		if titleKey, err = mgr.Remove(ctx, entry.Host, deregister, stopRemote); err != nil {
-			return failed(err)
+		if err := mgr.Remove(ctx, entry.Host, deregister, stopRemote, acceptLastCopy); err != nil {
+			return nil, err
 		}
-	}
-	// The host and its Worker are gone at this point.
-	if err := reportTitleKey(inv, titleKey); err != nil {
-		return nil, err
 	}
 	return sshRemoveResult{
 		ID:               entry.Host.GetId(),
 		Removed:          true,
 		DeregisterWorker: deregister,
 		StopRemoteWorker: stopRemote,
+		UnsentChanges:    unsent,
 	}, nil
 }
 

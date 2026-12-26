@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create, fromJson } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CONTROL_DECISION_SOURCE } from '~/generated/contracts/worker-vocab'
 import { ControlDecisionSchema, ControlPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentProvider, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { clearSettingsLabelCache, updateSettingsLabelCache } from '~/lib/settingsLabelCache'
@@ -32,6 +33,8 @@ interface SavedDecisionCase {
   response: Record<string, unknown>
   prompt: JsonValue
   decision: JsonValue
+  /** Who decided in place of a person. */
+  decisionSource?: string
   /** The labels of the agent's permission modes that the browser holds, by mode value. */
   permissionModeLabels?: Record<string, string>
 }
@@ -106,5 +109,8 @@ function storedResponse(entry: SavedDecisionCase): PersistedControlResponse {
     response: entry.response,
     prompt: promptOf(entry),
     decision: fromJson(ControlDecisionSchema, entry.decision),
+    ...(entry.decisionSource === CONTROL_DECISION_SOURCE.LeapMux
+      ? { byLeapMux: true }
+      : {}),
   }
 }

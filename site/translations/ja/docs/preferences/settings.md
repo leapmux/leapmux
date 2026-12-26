@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -34,7 +34,7 @@ LeapMuxは、ほとんどの設定を、次の2つの場所のいずれかに保
 
 設定に、**Overridden on this device**と表示されます。アカウントの値をもう一度使用するには、設定の下にある**Reset**をクリックしてください。
 
-**Account**、**Apps**、**Keyboard Shortcuts**の各カテゴリーは、常にアカウント全体に適用されます。1台のデバイスだけで上書きすることはできません。
+**Account**、**Apps**、**Memory**、**Keyboard Shortcuts**の各カテゴリーは、常にアカウント全体に適用されます。1台のデバイスだけで上書きすることはできません。
 
 ブラウザーのサイトデータを削除すると、そのデバイスの値も削除されます。アカウントの値は残ります。
 
@@ -50,6 +50,7 @@ LeapMuxは、ほとんどの設定を、次の2つの場所のいずれかに保
 | **Terminal theme** | アカウント | **Default (Dimidium)**、**Dark** | ターミナルの配色を設定します。**Match UI**は、アプリのテーマに従います。 |
 | **Syntax theme** | アカウント | **Match UI** | チャット、差分、ファイルにあるコードの配色を設定します。 |
 | **Diff view** | アカウント | **Unified** | チャットと、これから開くファイルのタブで、差分を1列（**Unified**）または2列（**Side by side**）で表示します。すでに開いているファイルのタブの表示形式は変わりません。 |
+| **Compact indentation** | アカウント | オフ | サイドバーのツリーで、階層ごとの字下げの幅を16ピクセルから8ピクセルに縮め、長いタイトルの表示幅を広げます。 |
 | **Custom UI fonts** | アカウント | オフ | アプリに、自分で選んだフォントを使用します。 |
 | **UI font stack** | アカウント | 空 | そのフォントの一覧です。**Custom UI fonts**がオンのときに表示されます。 |
 | **Custom monospace fonts** | アカウント | オフ | ターミナルとコードに、自分で選んだフォントを使用します。 |
@@ -98,6 +99,18 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 
 - **Expand Agent Thoughts**と**Show Hidden Messages**は、タブバーにあります。新しいタブを開くボタンの横にある矢印（**More Options**）をクリックし、**Advanced**の下を確認してください。
 - ほかの3つは、コンポーザーの\ **+**\ メニューにあります。このメニューでは、**Enter key behavior**は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ と表示されます。**Composer status bar**は、**Show Status Bar**と表示されます。
+
+## 共有メモリ（Memory） {#memory}
+
+エージェントの[共有メモリ](/docs/workspace/shared-memory/)に関する設定です。これらの設定は自分のマシンに保存されるため、変更するには、1台以上のマシンがオンラインである必要があります。設定は、アカウント全体に適用されます。
+
+| 設定 | デフォルト | 機能 |
+| --- | --- | --- |
+| **Shared memory** | オフ | LeapMuxのエージェントに、1つのメモリを共有させます。オンにすると、LeapMuxでは、Claude Code、Codex、GitHub Copilot、Muse Codeが独自のメモリを使わずに起動します。 |
+| **When an agent changes the memory** | **Smart** | **Smart**では、人による判断が必要な場合に、エージェントが確認を求めます。**Bypass**では、確認を求めることはありません。 |
+| **Their own memories** | | エージェントのプログラムがマシンに保存しているメモ、またはエクスポートしたファイルをインポートします。 |
+| **Where LeapMux keeps it** | | 各マシンと、そのコピーが最新の状態かどうかを表示します。 |
+| **Entries** | | 共有メモリを開きます。 |
 
 ## 開発者ツール（Developer Tools） {#developer-tools}
 

@@ -1,52 +1,38 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { Component } from 'solid-js'
-import type { AttentionItem, AttentionTier } from './attentionQueue'
-import type { PermissionPresetChoice } from '~/components/chat/controls/permissionPresets'
-import type { PermissionOption } from '~/components/chat/model/controlPrompt'
-import type { PermissionPresetController } from '~/components/chat/providerSettings'
-import type { ControlRequest } from '~/stores/control.store'
+import type { AttentionItem, AttentionQueueActions, AttentionTier } from './attentionQueue'
+import type { AttentionRow } from './attentionRow'
 import CircleCheck from 'lucide-solid/icons/circle-check'
 import CircleExclamationPoint from 'lucide-solid/icons/circle-exclamation-point'
 import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import X from 'lucide-solid/icons/x'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
-import { controlResponseErrorMessage, invokeControlAction } from '~/components/chat/controls/controlResponseError'
-import { respondThenApplyPermissionPreset } from '~/components/chat/controls/permissionPresets'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
-import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createTouchLongPressClickGuard } from '~/components/common/touchLongPressClickGuard'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
+import { pluralize } from '~/lib/plural'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { requestInstanceId } from '~/stores/control.store'
-import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { AttentionActions } from './AttentionActions'
 import { createAttentionListMotion } from './attentionListMotion'
+import { MemoryQuestionActions } from './MemoryQuestionActions'
 import * as css from './needsAttentionSection.css'
 
 export const NEEDS_ATTENTION_SOFT_CAP = 4
 
 /**
- * How long the answers wait after the entries moved. The second click of a double click, or a click
- * that was on its way, would otherwise answer the entry that took the place of the first one.
+ * How long the buttons wait after the entries moved. The second click of a double click, or a click
+ * that was on its way, would otherwise answer, snooze, or dismiss the entry that took the place of
+ * the first one.
  */
-export const ANSWER_SETTLE_MS = 500
-
-/** What the entries of requests can do without a look at the chat. */
-export interface AttentionQueueActions {
-  /** The permission presets that an approval of the request can select. */
-  permissionPresets: (request: ControlRequest) => PermissionPresetController | undefined
-  /** Send one option of a permission prompt. It rejects when the Worker does not take the answer. */
-  answer: (request: ControlRequest, option: PermissionOption) => Promise<unknown>
-  /** Hide an entry until a time, or until its tab needs attention for something new. */
-  snooze: (item: AttentionItem, until: Date) => Promise<unknown>
-}
+export const SETTLE_MS = 500
 
 export interface NeedsAttentionSectionProps {
   items: readonly AttentionItem[]
@@ -56,27 +42,29 @@ export interface NeedsAttentionSectionProps {
   actions: AttentionQueueActions
 }
 
-const icons = { action: MessageCircleQuestionMark, error: CircleExclamationPoint, ready: CircleCheck } satisfies Record<AttentionTier, LucideIcon>
+const icons = { action: MessageCircleQuestionMark, question: MessageCircleQuestionMark, error: CircleExclamationPoint, ready: CircleCheck } satisfies Record<AttentionTier, LucideIcon>
 
 function overflowLabel(items: readonly AttentionItem[]) {
-  const labels = [`Show ${items.length} More`]
-  const requests = items.filter(item => item.tier === 'action').length
-  const errors = items.filter(item => item.tier === 'error').length
-  if (requests) {
-    labels.push(requests === 1
-      ? '1 request'
-      : `${requests} requests`)
+  const count = (tier: AttentionTier, name: string) => {
+    const size = items.filter(item => item.tier === tier).length
+    return size > 0
+      ? [pluralize(size, name)]
+      : []
   }
-  if (errors) {
-    labels.push(errors === 1
-      ? '1 error'
-      : `${errors} errors`)
-  }
-  return labels.join(' · ')
+  return [`Show ${items.length} More`, ...count('action', 'request'), ...count('question', 'question'), ...count('error', 'error')].join(' · ')
 }
 
 function rowAriaLabel(item: AttentionItem): string {
-  return `${tabDisplayLabel(item.tab)} — ${item.reasonLabel} (${item.subtitle})`
+  return `${item.title} — ${item.reasonLabel} (${item.subtitle})`
+}
+
+/** What an entry asks now. The entry of an agent, and a question that the agent repeats, can ask something else later. */
+function subjectOf(item: AttentionItem): string {
+  if (item.kind === 'memory')
+    return `${item.key}:${item.question.view.changeId}`
+  return item.request
+    ? requestInstanceId(item.request)
+    : item.key
 }
 
 export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (props) => {
@@ -110,64 +98,47 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
   const motion = createAttentionListMotion(layout, () => list)
   const { keys: visibleKeys, byKey: visibleByKey } = createKeyedRows(motion.rows, item => item.key)
 
-  /** Which request stands where. An agent shows its next request in the same row. */
-  const shownRequests = createMemo(() => layout().visible.map(item => item.request
-    ? requestInstanceId(item.request)
-    : item.key).join('\n'))
+  /** Which subject stands where. An agent shows its next request in the same row. */
+  const shownSubjects = createMemo(() => layout().visible.map(subjectOf).join('\n'))
   const [settling, setSettling] = createSignal(false)
-  createEffect(on(shownRequests, () => {
+  createEffect(on(shownSubjects, () => {
     setSettling(true)
-    const timer = setTimeout(() => setSettling(false), ANSWER_SETTLE_MS)
+    const timer = setTimeout(() => setSettling(false), SETTLE_MS)
     onCleanup(() => clearTimeout(timer))
   }))
 
-  /** The entries whose answer or snooze is on its way. */
-  const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set())
+  /** The pressed button of each entry whose answer or snooze is on its way. */
+  const [pressed, setPressed] = createSignal<ReadonlyMap<string, string>>(new Map())
+
+  function rowOf(key: string): AttentionRow {
+    return {
+      pressed: () => pressed().get(key),
+      settling,
+      run: (button, id, action) => settling() || pressed().has(key)
+        ? undefined
+        : send(button, key, id, action),
+    }
+  }
 
   /** Send something for an entry, and keep the keyboard focus in the queue when the entry leaves. */
-  async function send(button: HTMLButtonElement, item: AttentionItem, action: () => Promise<void>) {
-    const row = button.closest('[data-attention-key]') ?? list?.querySelector(`[data-attention-key="${CSS.escape(item.key)}"]`)
+  async function send<T>(button: HTMLButtonElement, key: string, id: string, action: () => Promise<T>): Promise<T> {
+    const row = button.closest('[data-attention-key]') ?? list?.querySelector(`[data-attention-key="${CSS.escape(key)}"]`)
     const focused = button === document.activeElement || row?.contains(document.activeElement) === true
-    const index = visibleKeys().indexOf(item.key)
-    setBusy(current => new Set([...current, item.key]))
+    const index = visibleKeys().indexOf(key)
+    setPressed(current => new Map(current).set(key, id))
     try {
-      await action()
+      return await action()
     }
     finally {
-      setBusy(current => new Set([...current].filter(key => key !== item.key)))
+      setPressed(current => new Map([...current].filter(([other]) => other !== key)))
       if (focused)
         restoreFocus(button, index)
     }
   }
 
-  function answer(button: HTMLButtonElement, item: AttentionItem, request: ControlRequest, option: PermissionOption, preset: PermissionPresetChoice) {
-    if (busy().has(item.key))
-      return
-    const { actions } = props
-    const presets = actions.permissionPresets(request)
-    const delivery = send(button, item, async () => {
-      try {
-        await actions.answer(request, option)
-      }
-      catch (error) {
-        throw new Error(controlResponseErrorMessage(error), { cause: error })
-      }
-    })
-    // The entry is free again when the agent has the answer. The preset can take a restart of the
-    // agent, and the next prompt must not wait for it.
-    invokeControlAction(() => respondThenApplyPermissionPreset(delivery, presets, preset))
-  }
-
-  function snooze(button: HTMLButtonElement, item: AttentionItem, until: Date) {
-    if (busy().has(item.key))
-      return
-    const { actions } = props
-    void send(button, item, async () => {
-      await actions.snooze(item, until)
-    }).catch((error: unknown) => showWarnToast('Cannot snooze the entry', error))
-  }
-
   function dismiss(button: HTMLButtonElement, items: readonly AttentionItem[]) {
+    if (settling())
+      return
     const focused = button === document.activeElement
     const index = items.length === 1
       ? visibleKeys().indexOf(items[0]!.key)
@@ -218,6 +189,19 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
       <KeyedFor each={visibleKeys()} lookup={key => visibleByKey().get(key)}>
         {(item, key) => {
           const exiting = () => motion.exiting(key)
+          const row = rowOf(key)
+          const tabItem = createMemo(() => {
+            const shown = item()
+            return shown.kind === 'tab'
+              ? shown
+              : undefined
+          })
+          const memoryItem = createMemo(() => {
+            const shown = item()
+            return shown.kind === 'memory'
+              ? shown
+              : undefined
+          })
           const touchGuard = createTouchLongPressClickGuard()
           const time = createMemo(() => {
             const timestamp = item().timestamp
@@ -236,8 +220,8 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
               inert={exiting()}
               aria-hidden={exiting() || undefined}
               data-tier={item().tier}
-              data-tab-id={item().tab.id}
-              data-workspace-id={item().workspaceId}
+              data-tab-id={tabItem()?.tab.id}
+              data-workspace-id={tabItem()?.workspaceId}
             >
               <Tooltip text={time()
                 ? `${rowAriaLabel(item())} · ${time()}`
@@ -260,7 +244,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                 >
                   <span class={css.symbol} aria-hidden="true"><Icon icon={icons[item().tier]} size="sm" /></span>
                   <span class={css.title}>
-                    <span class={css.label}>{tabDisplayLabel(item().tab)}</span>
+                    <span class={css.label}>{item().title}</span>
                     <Show when={item().timestamp > 0}>
                       <RelativeTime timestamp={item().timestamp} class={css.age} />
                     </Show>
@@ -280,24 +264,22 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                     size="md"
                     title="Dismiss"
                     data-testid="needs-attention-dismiss"
+                    aria-disabled={settling() || undefined}
                     onClick={e => dismiss(e.currentTarget, [
                       item(),
                     ])}
                   />
                 </div>
               </Show>
-              <Show when={item().request}>
-                {request => (
-                  <AttentionActions
-                    request={request()}
-                    presets={props.actions.permissionPresets(request())}
-                    busy={busy().has(key)}
-                    settling={settling()}
-                    canSnooze={(item().tab.attentionSeq ?? 0n) > 0n}
-                    onAnswer={(button, option, preset) => answer(button, item(), request(), option, preset)}
-                    onSnooze={(button, until) => snooze(button, item(), until)}
-                  />
+              <Show when={tabItem()}>
+                {shown => (
+                  <Show when={shown().request}>
+                    {request => <AttentionActions item={shown()} request={request()} row={row} actions={props.actions} />}
+                  </Show>
                 )}
+              </Show>
+              <Show when={memoryItem()}>
+                {shown => <MemoryQuestionActions item={shown()} row={row} actions={props.actions} />}
               </Show>
             </div>
           )
@@ -325,6 +307,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                 data-testid={motion.footerExiting()
                   ? undefined
                   : 'needs-attention-clear-done'}
+                aria-disabled={settling() || undefined}
                 onClick={e => dismiss(e.currentTarget, props.items.filter(item => item.tier === 'ready'))}
               >
                 Clear Done

@@ -76,7 +76,10 @@ export function recordingLocator<T extends object = object>(name: string, log: s
 export interface FakeLocatorTreeOptions<P extends object> {
   /** Receives each action and each check, with the path of the node: `click <path>`, `[not ]<expression> <path>`. */
   log: string[]
-  /** Decide each check, and each `isVisible` read as the expression `isVisible`, from the path. The default is true. */
+  /**
+   * Decide each check from the path, and also each read of `isVisible` and `evaluate`, with that name as the expression.
+   * The default is true.
+   */
   answer?: (expression: string, path: string) => boolean
   /** Return the value of an attribute of a node. The default is null. Each read also enters `log` as `read <name>`. */
   attribute?: (name: string, path: string) => string | null
@@ -137,6 +140,7 @@ export function fakeLocatorTree<P extends object = object>(options: FakeLocatorT
       log.push(`fill ${path} with ${value}`)
     },
     isVisible: async () => answer('isVisible', path),
+    evaluate: async () => answer('evaluate', path),
     count: async () => (answer('count', path)
       ? 1
       : 0),

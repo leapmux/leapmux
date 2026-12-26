@@ -454,7 +454,7 @@ test.describe('mobile drawers (phone)', () => {
     const grip = row.getByTestId('workspace-drag-handle')
     await expect(row).toBeVisible()
     await expect(grip).toBeVisible()
-    // A new browser shows no title until a Worker gives it the key.
+    // A new browser shows no title until a Worker gives it.
     await expect(row.getByTestId('workspace-title')).not.toBeEmpty()
 
     const geometry = await row.evaluate((rowEl, workspaceId) => {

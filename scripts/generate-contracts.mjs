@@ -129,17 +129,6 @@ export const WIRE_GO_NAMES = {
   handshakeSignatureLabel: 'NoiseHandshakeSignatureLabel',
   lengthPrefixBytes: 'LengthPrefixBytes',
   correlationIdBytes: 'CorrelationIDBytes',
-  hybridSealMagic: 'HybridSealMagic',
-  hybridSealVersion: 'HybridSealVersion',
-  hybridSealKdfLabel: 'HybridSealKdfLabel',
-  hybridSealMaxEnvelopeBytes: 'HybridSealMaxEnvelopeBytes',
-  metadataSealMagic: 'MetadataSealMagic',
-  metadataSealVersion: 'MetadataSealVersion',
-  metadataSealNonceSizeBytes: 'MetadataSealNonceSize',
-  metadataSealKeySizeBytes: 'MetadataSealKeySize',
-  metadataSealSubkeyLabel: 'MetadataSealSubkeyLabel',
-  metadataSealFingerprintLabel: 'MetadataSealFingerprintLabel',
-  workspaceMetaEnvelopeSizes: 'WorkspaceMetaEnvelopeSizes',
 }
 
 /** JSON key -> the UPPER_SNAKE name the frontend already imports. */
@@ -183,17 +172,6 @@ export const WIRE_TS_NAMES = {
   handshakeSignatureLabel: 'NOISE_HANDSHAKE_SIGNATURE_LABEL',
   lengthPrefixBytes: 'LENGTH_PREFIX_BYTES',
   correlationIdBytes: 'CORRELATION_ID_BYTES',
-  hybridSealMagic: 'HYBRID_SEAL_MAGIC',
-  hybridSealVersion: 'HYBRID_SEAL_VERSION',
-  hybridSealKdfLabel: 'HYBRID_SEAL_KDF_LABEL',
-  hybridSealMaxEnvelopeBytes: 'HYBRID_SEAL_MAX_ENVELOPE_BYTES',
-  metadataSealMagic: 'METADATA_SEAL_MAGIC',
-  metadataSealVersion: 'METADATA_SEAL_VERSION',
-  metadataSealNonceSizeBytes: 'METADATA_SEAL_NONCE_SIZE',
-  metadataSealKeySizeBytes: 'METADATA_SEAL_KEY_SIZE',
-  metadataSealSubkeyLabel: 'METADATA_SEAL_SUBKEY_LABEL',
-  metadataSealFingerprintLabel: 'METADATA_SEAL_FINGERPRINT_LABEL',
-  workspaceMetaEnvelopeSizes: 'WORKSPACE_META_ENVELOPE_SIZES',
 }
 
 function flattenWire(w, d) {
@@ -238,17 +216,6 @@ function flattenWire(w, d) {
     handshakeSignatureLabel: w.noise.handshakeSignatureLabel,
     lengthPrefixBytes: w.framing.lengthPrefixBytes,
     correlationIdBytes: w.framing.correlationIdBytes,
-    hybridSealMagic: w.hybridSeal.magic,
-    hybridSealVersion: w.hybridSeal.version,
-    hybridSealKdfLabel: w.hybridSeal.kdfLabel,
-    hybridSealMaxEnvelopeBytes: w.hybridSeal.maxEnvelopeBytes,
-    metadataSealMagic: w.metadataSeal.magic,
-    metadataSealVersion: w.metadataSeal.version,
-    metadataSealNonceSizeBytes: w.metadataSeal.nonceSizeBytes,
-    metadataSealKeySizeBytes: w.metadataSeal.keySizeBytes,
-    metadataSealSubkeyLabel: w.metadataSeal.subkeyLabel,
-    metadataSealFingerprintLabel: w.metadataSeal.fingerprintLabel,
-    workspaceMetaEnvelopeSizes: w.metadataSeal.workspaceMetaEnvelopeSizes,
   }
 }
 
@@ -274,16 +241,6 @@ export function checkWire(w) {
   mustBe(domains.every(label => typeof label === 'string' && label.length > 0) && new Set(domains).size === domains.length, 'wire.json', 'noise domain labels must be present and distinct')
   mustBe(w.framing.lengthPrefixBytes === 4, 'wire.json', 'framing.lengthPrefixBytes must be 4 -- both framers (Go WriteFramedBytes/ReadFramedBytes, TS frameBytes/unframeBytes) write a big-endian uint32; the constant documents the width, it does not parameterize it')
   mustBe(w.framing.correlationIdBytes === 8, 'wire.json', 'framing.correlationIdBytes must be 8 -- both ends write the id as a big-endian uint64')
-  mustBe(w.hybridSeal.magic !== w.metadataSeal.magic, 'wire.json', 'hybridSeal.magic and metadataSeal.magic must differ, because the magic is what tells one sealed format from the other')
-  const sealLabels = [w.hybridSeal.kdfLabel, w.metadataSeal.subkeyLabel, w.metadataSeal.fingerprintLabel]
-  mustBe(new Set(sealLabels).size === sealLabels.length, 'wire.json', 'the labels of hybridSeal and metadataSeal must be distinct')
-  const hybridSealOverhead = 5 + p521PublicKeySizeBytes + w.noise.mlkemCiphertextSizeBytes + w.noiseAeadTagSizeBytes
-  mustBe(w.hybridSeal.maxEnvelopeBytes > hybridSealOverhead, 'wire.json', `hybridSeal.maxEnvelopeBytes must be larger than the ${hybridSealOverhead} bytes that an empty envelope takes`)
-  const envelopeSizes = w.metadataSeal.workspaceMetaEnvelopeSizes
-  mustBe(envelopeSizes.every((size, i) => i === 0 || size > envelopeSizes[i - 1]), 'wire.json', 'metadataSeal.workspaceMetaEnvelopeSizes must ascend, because the seal takes the first size that holds the plaintext')
-  // The header (magic, version, epoch), the nonce, the length of the plaintext and the tag.
-  const metadataSealOverhead = 5 + 4 + w.metadataSeal.nonceSizeBytes + 4 + w.noiseAeadTagSizeBytes
-  mustBe(envelopeSizes[0] > metadataSealOverhead, 'wire.json', `the smallest of metadataSeal.workspaceMetaEnvelopeSizes must be larger than the ${metadataSealOverhead} bytes that an empty envelope takes`)
   // Name-table coverage: a key listed in a table but missing from flattenWire
   // renders as the literal "undefined" in generated code, and a flattened key
   // no table lists is never emitted. Both directions must fail loudly here.
@@ -590,6 +547,8 @@ function settingsOfKind(u, ...kinds) {
   return Object.entries(u.settings).filter(([, s]) => kinds.includes(s.kind))
 }
 
+const MEMORY_PROGRAMS_PLACEHOLDER = '{programs}'
+
 /** Every setting that carries a scalar default, with the literal Go writes for it. */
 function settingDefaults(u) {
   return Object.entries(u.settings)
@@ -802,6 +761,116 @@ export function checkTabClose(v) {
   // lifetime can miss the outcome in the replay after a reconnect.
   mustBe(v.closeBudgetSeconds < v.clientWaitSeconds && v.clientWaitSeconds < v.outcomeLifetimeSeconds, 'tab-close.json', 'clientWaitSeconds must be greater than closeBudgetSeconds and less than outcomeLifetimeSeconds')
   return {}
+}
+
+// ---------------------------------------------------------------------------
+// memory: the shared memory
+// ---------------------------------------------------------------------------
+
+/** What a request with an exported file needs beside the file. 1 MiB is more than every other field together. */
+const EXPORT_FILE_ENVELOPE_BYTES = 1 << 20
+
+export function checkMemory(v, agentEnumValues, providers, wire) {
+  const file = 'memory.json'
+  for (const [key, value] of Object.entries(v.limits))
+    mustBe(Number.isSafeInteger(value) && value > 0, file, `limits.${key} must be a positive safe integer`)
+  const { limits } = v
+  mustBe(limits.startEntriesMinBytes < limits.startTextMaxBytes, file, 'limits.startEntriesMinBytes must be less than startTextMaxBytes, because the entries are only a part of the start text')
+  // Otherwise the longest entry could never reach an agent as a whole.
+  for (const key of ['startTextMaxBytes', 'updateBlockMaxBytes'])
+    mustBe(limits.entryTitleMaxBytes + limits.entryTextMaxBytes < limits[key], file, `limits.${key} must hold one entry with the longest title and the longest text`)
+  mustBe(limits.importFileMaxBytes + EXPORT_FILE_ENVELOPE_BYTES <= wire.maxMessageSizeBytes, file, `limits.importFileMaxBytes must leave ${EXPORT_FILE_ENVELOPE_BYTES} bytes of maxMessageSizeBytes in wire.json (${wire.maxMessageSizeBytes}), because the client sends the file in one request`)
+  for (const list of ['ownMemoryPrograms', 'importPrograms']) {
+    mustBe(Array.isArray(v[list]) && v[list].length > 0, file, `${list} must hold at least one program`)
+    mustBe(new Set(v[list]).size === v[list].length, file, `${list} holds one program twice`)
+    for (const name of v[list]) {
+      mustBe(name !== 'AGENT_PROVIDER_UNSPECIFIED' && agentEnumValues.includes(name), file, `${list} holds ${name}, which is no AgentProvider value of an agent`)
+      mustBe(providers.providers[name] != null, file, `${list} holds ${name}, which has no label in providers.json`)
+    }
+  }
+  mustBe(v.switchText.split(MEMORY_PROGRAMS_PLACEHOLDER).length === 2, file, `switchText must hold ${MEMORY_PROGRAMS_PLACEHOLDER} exactly once`)
+  return {}
+}
+
+/** The labels of the programs as one phrase: "A", "A and B", or "A, B, and C". */
+function programPhrase(names, providers) {
+  return new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(names.map(name => providers.providers[name].displayName))
+}
+
+/** The text at the switch, and the programs that start without their memories and have no import. */
+function memoryTexts(v, providers) {
+  return {
+    switchText: v.switchText.replace(MEMORY_PROGRAMS_PLACEHOLDER, () => programPhrase(v.ownMemoryPrograms, providers)),
+    noImportPrograms: programPhrase(v.ownMemoryPrograms.filter(name => !v.importPrograms.includes(name)), providers),
+  }
+}
+
+export function emitGoMemory(v, providers) {
+  const texts = memoryTexts(v, providers)
+  const programs = names => names.map(name => `\tleapmuxv1.AgentProvider_${name},`).join('\n')
+  return `${GO_HEADER('memory.json')}package contracts
+
+import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+
+// MemoryLimits* are the limits of the shared memory.
+const (
+${goConstBlock(Object.entries(v.limits).map(([key, value]) => ({
+  name: `MemoryLimits${key[0].toUpperCase()}${key.slice(1)}`,
+  value,
+})))}
+)
+
+// MemoryOwnMemoryPrograms are the programs that start without their own memories
+// while the shared memory is on.
+var MemoryOwnMemoryPrograms = []leapmuxv1.AgentProvider{
+${programs(v.ownMemoryPrograms)}
+}
+
+// MemoryImportPrograms are the programs whose notes LeapMux can import.
+var MemoryImportPrograms = []leapmuxv1.AgentProvider{
+${programs(v.importPrograms)}
+}
+
+// MemorySwitchText is the text at the switch of the shared memory.
+const MemorySwitchText = ${jsonString(texts.switchText)}
+
+// MemoryNoImportPrograms are the labels of the programs in MemoryOwnMemoryPrograms
+// that MemoryImportPrograms lacks, as one phrase. It is empty when no such program
+// exists.
+const MemoryNoImportPrograms = ${jsonString(texts.noImportPrograms)}
+`
+}
+
+export function emitTsMemory(v, providers) {
+  const texts = memoryTexts(v, providers)
+  const programs = names => names.map(name => `  AgentProvider.${name.replace(/^AGENT_PROVIDER_/, '')},`).join('\n')
+  return `${TS_HEADER('memory.json')}
+import { AgentProvider } from '../proto/leapmux/v1/agent_pb'
+
+/** The limits of the shared memory. */
+export const MEMORY_LIMITS = {
+${Object.entries(v.limits).map(([key, value]) => `  ${key}: ${value},`).join('\n')}
+} as const
+
+/** The programs that start without their own memories while the shared memory is on. */
+export const MEMORY_OWN_MEMORY_PROGRAMS: readonly AgentProvider[] = [
+${programs(v.ownMemoryPrograms)}
+]
+
+/** The programs whose notes LeapMux can import. */
+export const MEMORY_IMPORT_PROGRAMS: readonly AgentProvider[] = [
+${programs(v.importPrograms)}
+]
+
+/** The text at the switch of the shared memory. */
+export const MEMORY_SWITCH_TEXT = ${jsonString(texts.switchText)}
+
+/**
+ * The labels of the programs that start without their own memories and that have no import, as one phrase.
+ * It is empty when no such program exists.
+ */
+export const MEMORY_NO_IMPORT_PROGRAMS: string = ${jsonString(texts.noImportPrograms)}
+`
 }
 
 // ---------------------------------------------------------------------------
@@ -1174,6 +1243,8 @@ export function checkWorkerVocab(v, backgroundTaskEnumValues) {
   // The outcome note is a metadata FIELD, so its key must exist there. Without it the
   // worker would write a note under a name the browser never reads.
   mustBe(v.messageMetadataFields.ToolOutcome != null, 'worker-vocab.json', 'messageMetadataFields must hold ToolOutcome, the field the tool-outcome note is stored under')
+  const decisionSources = Object.values(v.controlDecisionSources)
+  mustBe(new Set(decisionSources).size === decisionSources.length, 'worker-vocab.json', 'two control decision sources share one wire token')
   const backgroundTokens = Object.values(v.backgroundTaskStatusTokens)
   const compactionOutcomes = Object.values(v.compactionEndOutcomes)
   mustBe(new Set(compactionOutcomes).size === compactionOutcomes.length, 'worker-vocab.json', 'two compaction end outcomes share one wire token')
@@ -1242,6 +1313,15 @@ ${notif}
 const (
 ${goConstBlock(Object.entries(v.messageMetadataFields).map(([key, token]) => ({
   name: `MessageMetadataField${key}`,
+  value: jsonString(token),
+})))}
+)
+
+// ControlDecisionSource* are the values of MessageMetadataFieldControlDecisionSource:
+// who decided about a request, when no person did.
+const (
+${goConstBlock(Object.entries(v.controlDecisionSources).map(([key, token]) => ({
+  name: `ControlDecisionSource${key}`,
   value: jsonString(token),
 })))}
 )
@@ -1361,6 +1441,11 @@ ${notif}
 /** Fields calculated by the worker for display. */
 export const MESSAGE_METADATA_FIELD = {
 ${Object.entries(v.messageMetadataFields).map(([key, token]) => `  ${key}: ${jsonString(token)},`).join('\n')}
+} as const
+
+/** Who decided about a request, when no person did: the values of \`control_decision_source\`. */
+export const CONTROL_DECISION_SOURCE = {
+${Object.entries(v.controlDecisionSources).map(([key, token]) => `  ${key}: ${jsonString(token)},`).join('\n')}
 } as const
 
 /** Separate provider data from worker metadata in storage. */
@@ -6597,39 +6682,6 @@ const ${WIRE_GO_NAMES.lengthPrefixBytes} = ${flat.lengthPrefixBytes}
 // CorrelationIDBytes is the big-endian correlation id at the start of the
 // plaintext of every channel frame.
 const ${WIRE_GO_NAMES.correlationIdBytes} = ${flat.correlationIdBytes}
-
-// The LMXS format, which seals a payload to the public keys of one Worker.
-const (
-${goConstBlock([
-  'hybridSealMagic',
-  'hybridSealVersion',
-  'hybridSealKdfLabel',
-  'hybridSealMaxEnvelopeBytes',
-].map(k => ({
-  name: WIRE_GO_NAMES[k],
-  value: jsonString(flat[k]),
-})))}
-)
-
-// The LMXM format, which seals the private metadata of a workspace with the account
-// metadata key.
-const (
-${goConstBlock([
-  'metadataSealMagic',
-  'metadataSealVersion',
-  'metadataSealNonceSizeBytes',
-  'metadataSealKeySizeBytes',
-  'metadataSealSubkeyLabel',
-  'metadataSealFingerprintLabel',
-].map(k => ({
-  name: WIRE_GO_NAMES[k],
-  value: jsonString(flat[k]),
-})))}
-)
-
-// ${WIRE_GO_NAMES.workspaceMetaEnvelopeSizes} holds the sizes of an LMXM envelope of
-// workspace metadata, in ascending order.
-var ${WIRE_GO_NAMES.workspaceMetaEnvelopeSizes} = [...]int{${flat.workspaceMetaEnvelopeSizes.join(', ')}}
 `
 }
 
@@ -6701,22 +6753,6 @@ ${line('handshakeSignatureLabel')}
 // Big-endian length prefix on every multiplexed WebSocket frame.
 ${line('lengthPrefixBytes')}
 ${line('correlationIdBytes')}
-
-// The LMXS format, which seals a payload to the public keys of one Worker.
-${line('hybridSealMagic')}
-${line('hybridSealVersion')}
-${line('hybridSealKdfLabel')}
-${line('hybridSealMaxEnvelopeBytes')}
-
-// The LMXM format, which seals the private metadata of a workspace with the account
-// metadata key. The envelope sizes ascend.
-${line('metadataSealMagic')}
-${line('metadataSealVersion')}
-${line('metadataSealNonceSizeBytes')}
-${line('metadataSealKeySizeBytes')}
-${line('metadataSealSubkeyLabel')}
-${line('metadataSealFingerprintLabel')}
-${line('workspaceMetaEnvelopeSizes')}
 `
 }
 
@@ -7600,6 +7636,18 @@ const DOMAINS = [
       checkTabClose(v)
       out['backend/generated/contracts/tab-close.go'] = emitGoTabClose(v)
       out['frontend/src/generated/contracts/tab-close.ts'] = emitTsTabClose(v)
+    },
+  },
+  {
+    name: 'memory',
+    reads: ['providers', 'wire'],
+    requiresDescriptor: true,
+    emit(out, read, descriptorSet) {
+      const v = read('memory')
+      const providers = read('providers')
+      checkMemory(v, enumValues(descriptorSet, 'leapmux/v1/agent.proto', 'AgentProvider'), providers, read('wire'))
+      out['backend/generated/contracts/memory.go'] = emitGoMemory(v, providers)
+      out['frontend/src/generated/contracts/memory.ts'] = emitTsMemory(v, providers)
     },
   },
   {

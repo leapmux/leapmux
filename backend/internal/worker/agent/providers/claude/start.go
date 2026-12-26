@@ -3,10 +3,12 @@ package claude
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 
 	"github.com/google/uuid"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/util/validate"
@@ -84,6 +87,16 @@ const claudeSessionStateEnv = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1"
 // reaches a `claude` that the agent's own tool starts. The shell wrapper states
 // it after the user's profile.
 const claudeDisableAutoUpdaterEnv = "DISABLE_AUTOUPDATER=1"
+
+// claudePinnedEnv returns the variables that the shell wrapper states after the
+// profile of the user, so the profile cannot replace them.
+func claudePinnedEnv(opts agent.Options) []string {
+	pinned := []string{claudeDisableAutoUpdaterEnv}
+	if opts.SharedMemory {
+		pinned = append(pinned, ownMemoryOff)
+	}
+	return pinned
+}
 
 // claudeAgentEnv builds the environment for one Claude Code launch, from the
 // environment the worker inherited.
@@ -211,6 +224,23 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	}
 	baseArgs = append(baseArgs, sessionArgs...)
 
+	// A file, because the argument list of a process has a limit, and every user of
+	// this machine can read it.
+	directory, memoryFile, err := writeMemoryStartText(ctx, opts)
+	if err != nil {
+		cancel()
+		return nil, nil, nil, err
+	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			providerkit.RemoveAgentDir("claude", opts.AgentID, directory)
+		}
+	}()
+	if memoryFile != "" {
+		baseArgs = append(baseArgs, "--append-system-prompt-file", memoryFile)
+	}
+
 	// opts.Model() is the raw stored/operator-default value, which may be a legacy
 	// or fully-qualified id (a persisted "opus", a "claude-opus-4-8" from
 	// LEAPMUX_CLAUDE_DEFAULT_MODEL). Canonicalize it up front so both the --model
@@ -249,7 +279,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		LoginShell:   opts.LoginShell,
 		Launch:       launchSpec,
 		StripEnvKeys: []string{"CLAUDECODE"},
-		SetEnv:       []string{claudeDisableAutoUpdaterEnv},
+		SetEnv:       claudePinnedEnv(opts),
 		BaseArgs:     baseArgs,
 		EnvGated:     modelEffortGate,
 		WorkingDir:   opts.WorkingDir,
@@ -306,6 +336,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		sink:                   agent.NewModelProgressResetSink(sink),
 		thirdPartyFromSettings: thirdPartyFromSettings,
 		alwaysThinking:         AlwaysThinkingOn,
+		directory:              directory,
 	}
 
 	agent.TraceStartupPhase(opts.AgentID, "before_exec_start")
@@ -313,6 +344,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		removeStagedTranscript()
 		return nil, nil, nil, err
 	}
+	transferred = true
 	agent.TraceStartupPhase(opts.AgentID, "after_exec_start")
 
 	// Drain stderr in a background goroutine.
@@ -332,6 +364,26 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	}
 
 	return a, cleanup, removeStagedTranscript, nil
+}
+
+// writeMemoryStartText writes the start text of the shared memory into a file of this
+// launch. It creates nothing without a text.
+func writeMemoryStartText(ctx context.Context, opts agent.Options) (*agentdir.Dir, string, error) {
+	if opts.MemoryStartText == "" {
+		return nil, "", nil
+	}
+	if opts.AgentDirs == nil {
+		return nil, "", errors.New("the shared memory of a Claude Code session requires the Worker's private directories")
+	}
+	directory, err := opts.AgentDirs.New(ctx, *Registration().AgentDir)
+	if err != nil {
+		return nil, "", fmt.Errorf("create a directory for the shared memory: %w", err)
+	}
+	path := filepath.Join(directory.Path(), "shared-memory.md")
+	if err := os.WriteFile(path, []byte(opts.MemoryStartText), 0o600); err != nil {
+		return nil, "", errors.Join(fmt.Errorf("write the shared memory for Claude Code: %w", err), directory.Close())
+	}
+	return directory, path, nil
 }
 
 // initializeControl runs the control-protocol `initialize` exchange and records

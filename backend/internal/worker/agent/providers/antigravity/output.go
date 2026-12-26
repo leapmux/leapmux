@@ -711,6 +711,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 		providerkit.PublishTurnStateTo(a.sink, turnState, seq)
 		if a.cascadeCurrent(state) && !a.IsDiscardingOutput() {
 			a.accountRefreshWork.Run("catalog", a.refreshAccountCatalog)
+			a.accountRefreshWork.Run("memory", func() { a.checkMemorySection(state.id) })
 			a.schedulePostTurnQuotaRefresh()
 		}
 	}

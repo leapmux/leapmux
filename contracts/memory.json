@@ -1,0 +1,41 @@
+{
+  "_readme": "The limits of the shared memory, the programs whose own memory the switch turns off, the programs whose notes LeapMux can import, and the text at the switch. The app and the Worker both read them.",
+  "limits": {
+    "entryTitleMaxBytes": 200,
+    "entryTextMaxBytes": 4096,
+    "instructionsMaxBytes": 4096,
+    "reasonMaxBytes": 500,
+    "passageMaxBytes": 1024,
+    "passageMinChars": 40,
+    "pathMaxBytes": 1024,
+    "repositoryKeyMaxBytes": 512,
+    "repositoriesPerGroup": 16,
+    "roleNameMaxBytes": 60,
+    "entriesPerLevel": 500,
+    "changesPerBatch": 100,
+    "importFileMaxBytes": 8388608,
+    "startTextMaxBytes": 16384,
+    "startEntriesMinBytes": 4096,
+    "updateBlockMaxBytes": 8192,
+    "recoverDays": 30
+  },
+  "ownMemoryPrograms": [
+    "AGENT_PROVIDER_CLAUDE_CODE",
+    "AGENT_PROVIDER_CODEX",
+    "AGENT_PROVIDER_GITHUB_COPILOT",
+    "AGENT_PROVIDER_MUSE_CODE"
+  ],
+  "importPrograms": [
+    "AGENT_PROVIDER_CLAUDE_CODE",
+    "AGENT_PROVIDER_CODEX",
+    "AGENT_PROVIDER_ZCODE",
+    "AGENT_PROVIDER_QODER",
+    "AGENT_PROVIDER_MUSE_CODE",
+    "AGENT_PROVIDER_GROK_BUILD",
+    "AGENT_PROVIDER_OH_MY_PI",
+    "AGENT_PROVIDER_COMMAND_CODE",
+    "AGENT_PROVIDER_HERMES",
+    "AGENT_PROVIDER_ANTIGRAVITY_CLI"
+  ],
+  "switchText": "Agents that LeapMux starts share one memory. While it is on, {programs} start without their own memories in LeapMux. Outside LeapMux, nothing changes. For an agent that already runs, its own memory changes at its next start."
+}

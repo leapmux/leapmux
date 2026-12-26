@@ -1,7 +1,10 @@
 import type { Component } from 'solid-js'
+import { createRenderEffect } from 'solid-js'
 
 export interface ToggleControlProps {
-  value: boolean
+  /** Undefined while nobody knows the value. The switch then shows no position. */
+  value: boolean | undefined
+  disabled?: boolean | undefined
   onChange: (value: boolean) => void
   ariaLabel: string
 }
@@ -17,7 +20,11 @@ export const ToggleControl: Component<ToggleControlProps> = (props) => {
       type="checkbox"
       role="switch"
       aria-label={props.ariaLabel}
-      checked={props.value}
+      checked={props.value === true}
+      ref={el => createRenderEffect(() => {
+        el.indeterminate = props.value === undefined
+      })}
+      disabled={props.disabled}
       onChange={e => props.onChange(e.currentTarget.checked)}
     />
   )

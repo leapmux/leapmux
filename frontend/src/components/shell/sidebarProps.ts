@@ -11,11 +11,11 @@ import type { BranchReviewRequest } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
 import type { WorkerRenameTarget } from '~/components/workers/WorkerSectionContent'
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { AttentionItem, AttentionQueueActions } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
-import type { AttentionQueueActions } from '~/components/workspace/NeedsAttentionSection'
 import type { ReviewDebt, ReviewDebtActions } from '~/components/workspace/reviewDebt'
+import type { WorkspaceRepositories } from '~/components/workspace/workspaceRepositories'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { PendingPlaceActions } from '~/components/workspace/WorkspaceTabTree'
 import type { PendingReason } from '~/components/workspace/workspaceTabTree.model'
@@ -25,7 +25,6 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { TodoItem } from '~/models/todo'
-import type { AccountKeyringStore } from '~/stores/accountKeyring.store'
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { GoalSurface } from '~/stores/chatGoal'
@@ -33,6 +32,7 @@ import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
 import type { TabItemOps, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 
 /**
  * Turns an interface of optional/required properties into always-present
@@ -70,6 +70,10 @@ export interface SidebarSharedRequiredProps {
   attentionActions: AttentionQueueActions
   /** What the user still has to review, over every live workspace. */
   reviewDebt: Accessor<ReviewDebt>
+  /** The repositories of the workspaces, for the groups and the filter of the sidebar. */
+  workspaceRepositories: WorkspaceRepositories
+  /** Whether the first entries of Needs Attention are there. */
+  attentionSettled: () => boolean
   showArtifacts: boolean
   /** Whether the Usage section is visible: the `showSidebarUsageStrip` preference. */
   showUsage: boolean
@@ -180,8 +184,8 @@ export interface SidebarWorkspaceListProps {
   workspaces: readonly Workspace[]
   /** Loads the archived workspaces, which the Hub does not push. */
   archive: ArchivedWorkspacesStore
-  /** The account keys, which open and seal the titles of the workspaces. */
-  keyring: AccountKeyringStore
+  /** The titles of the workspaces, which only the Workers keep. */
+  workspaceTitles: WorkspaceTitlesStore
   loadSections: () => Promise<void>
   onRefreshWorkspaces: () => void | Promise<void>
   onDeleteWorkspace: (deletedId: string) => void

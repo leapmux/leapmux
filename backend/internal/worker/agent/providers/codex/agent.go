@@ -4,14 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -210,9 +213,12 @@ type Agent struct {
 // codexMainTurn owns one main turn's identity and retry state. Agent.Mu protects it.
 // A retry keeps its own input copy and completion channel after this record ends.
 type codexMainTurn struct {
-	model               string
-	id                  string
-	input               []map[string]any
+	model string
+	id    string
+	input []map[string]any
+	// memory is the shared memory that came with the turn, or with its last steer that
+	// had one. A retry sends it again, because the revert of the turn removes it.
+	memory              string
 	agentMessageStarted bool
 	ended               chan struct{}
 	steers              int
@@ -766,11 +772,11 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 // queue, which classifies only a plain user message: a control response whose
 // text is "/compact" keeps its kind, reaches this method, and a check here
 // starts a compaction in place of the answer that the agent waits for.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputWithTracking(nil, content, attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputWithTracking(nil, input)
 }
 
-func (a *Agent) sendInputWithTracking(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendInputWithTracking(expected *string, message agent.Input) (agent.NativeInputReceipt, error) {
 	// Refuse known busy state before waiting for a context transition.
 	// Dispatch checks again under its lock before it writes any bytes.
 	a.Mu.Lock()
@@ -779,11 +785,11 @@ func (a *Agent) sendInputWithTracking(expected *string, content string, attachme
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	input, err := a.prepareCodexInput(content, attachments, false)
+	input, err := a.prepareCodexInput(message.Text, message.Attachments, false)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	pending, err := a.dispatchInputForSession(expected, input, true)
+	pending, err := a.dispatchInputForSession(expected, input, message.Memory)
 	if pending != nil {
 		a.PublishTurnActive()
 	}
@@ -945,6 +951,9 @@ func (a *Agent) steerInput(expected *string, request agent.SteerRequest) error {
 			// A steer alone cannot reconstruct an autonomous turn's request.
 			a.mainTurn.input = append(a.mainTurn.input, map[string]any{"type": "text", "text": "\n"})
 			a.mainTurn.input = append(a.mainTurn.input, input...)
+			if request.Memory != "" {
+				a.mainTurn.memory = request.Memory
+			}
 		}
 	}
 	a.Mu.Unlock()
@@ -1148,7 +1157,10 @@ func codexEffortValue(effort string) (string, bool) {
 // It omits an account-default model so Codex can resolve it. It includes a concrete
 // model so a resumed thread keeps its effective or user-selected model. It never
 // sets threadId: startOrResumeThread adds that for the resume case.
-func codexThreadParams(model, cwd string, permissions codexPermissionSettings, serviceTier string) map[string]any {
+//
+// instructions come from developerInstructions. Codex reads them again after a compaction,
+// and a resume and a fork state them again.
+func codexThreadParams(model, cwd string, permissions codexPermissionSettings, serviceTier, instructions string) map[string]any {
 	params := map[string]any{
 		"cwd": cwd,
 		// Request detailed summaries so app-server emits reasoning summary items.
@@ -1157,6 +1169,9 @@ func codexThreadParams(model, cwd string, permissions codexPermissionSettings, s
 		},
 	}
 	addCodexPermissionParams(params, permissions)
+	if instructions != "" {
+		params["developerInstructions"] = instructions
+	}
 	if !agent.UsesAccountDefaultModel(model) {
 		params["model"] = model
 	}
@@ -1164,6 +1179,66 @@ func codexThreadParams(model, cwd string, permissions codexPermissionSettings, s
 		params["serviceTier"] = *st
 	}
 	return params
+}
+
+// developerInstructions returns the instructions of a thread: the ones of the user's
+// configuration, and then the start text of the shared memory. A value in the request replaces
+// the one of the configuration, so the request must have both. Without a start text, it is empty,
+// and Codex reads the configuration itself.
+func (a *Agent) developerInstructions(cwd, memoryStartText string, timeout time.Duration) string {
+	if memoryStartText == "" {
+		return ""
+	}
+	own, err := a.configuredInstructions(cwd, timeout)
+	if err != nil {
+		slog.Warn("cannot read the developer instructions of the Codex configuration; the session starts without them", "agent_id", a.AgentID(), "error", err)
+	}
+	if own == "" {
+		return memoryStartText
+	}
+	return own + "\n\n" + memoryStartText
+}
+
+func (a *Agent) configuredInstructions(cwd string, timeout time.Duration) (string, error) {
+	params, err := json.Marshal(map[string]any{"cwd": cwd})
+	if err != nil {
+		return "", err
+	}
+	raw, err := a.SendRequest("config/read", params, timeout)
+	if err != nil {
+		return "", err
+	}
+	var response struct {
+		Config struct {
+			DeveloperInstructions string `json:"developer_instructions"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return "", fmt.Errorf("decode config/read: %w", err)
+	}
+	return strings.TrimSpace(response.Config.DeveloperInstructions), nil
+}
+
+// codexMemoryContextKey is the key of the shared memory in the additional context of a
+// thread. Codex wraps the value in a tag with this name, which is also the tag of the
+// block (see memory.Block).
+const codexMemoryContextKey = "leapmux-memory"
+
+// addCodexMemoryParams adds the shared memory of an input to turn/start or turn/steer.
+// Codex keeps the last value, also through a compaction and a resume, and an earlier value
+// stays in the history until the next compaction. A request without the field keeps the
+// present value.
+//
+// The kind "application" gives the text the same weight as the start text, which stands in
+// the developer instructions. Codex shows an "untrusted" value as the output of a tool, and
+// the instructions of the user would then count as data.
+func addCodexMemoryParams(params map[string]any, block string) {
+	if block == "" {
+		return
+	}
+	params["additionalContext"] = map[string]any{
+		codexMemoryContextKey: map[string]string{"kind": "application", "value": memory.BlockContent(block)},
+	}
 }
 
 // codexServiceTierValue converts a stored service tier to a native override.
@@ -1177,6 +1252,6 @@ func codexServiceTierValue(tier string) *string {
 	return nil
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputWithTracking(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputWithTracking(&sessionID, input)
 }

@@ -18,9 +18,10 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsAndWorkers(t *testing.T) {
 		wsB := fullTestID("ws-bravo")
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: wsA, SealedMeta: fakeSealedTitle("Release")},
-				{Id: wsB, SealedMeta: fakeSealedTitle("Scratch")},
+				{Id: wsA},
+				{Id: wsB},
 			},
+			titles: map[string]string{wsA: "Release", wsB: "Scratch"},
 		}
 		startSpawnIPC(t, hub, nil)
 
@@ -75,7 +76,7 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsAndWorkers(t *testing.T) {
 		wsID := fullTestID("ws-scope")
 		tabID := fullTestID("tab-pref")
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("Scoped")}},
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 			tabs: []*leapmuxv1.WorkspaceTab{
 				{
 					Tab:         &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},

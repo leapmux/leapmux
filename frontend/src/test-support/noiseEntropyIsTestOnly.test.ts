@@ -3,11 +3,11 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { collectFiles, frontendRoot, posixRelative, SOURCE_EXTENSIONS } from '~/test-support/sourceTree'
 
-const allowedModules = new Set(['src/lib/noise.ts', 'src/lib/noise-hybrid.ts', 'src/lib/metadataCrypto.ts'])
+const allowedModules = new Set(['src/lib/noise.ts', 'src/lib/noise-hybrid.ts'])
 const forbiddenTokens = ['WithEntropy', 'NoiseEntropy', 'systemEntropy']
 
 describe('Noise entropy injection', () => {
-  it('appears only in the Noise and metadata crypto modules, test files, and test support', () => {
+  it('appears only in the Noise modules, test files, and test support', () => {
     const root = join(frontendRoot, 'src')
     const files = collectFiles(root, {
       matches: name => SOURCE_EXTENSIONS.some(extension => name.endsWith(extension)),

@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -34,7 +34,7 @@ LeapMux 将大多数设置存储在两个位置之一。下面的表格在“适
 
 该设置随后会显示 **Overridden on this device**。如需重新使用账户的值，请点击设置下方的 **Reset**。
 
-**Account**、**Apps** 和 **Keyboard Shortcuts** 类别始终适用于整个账户，无法在单台设备上覆盖。
+**Account**、**Apps**、**Memory** 和 **Keyboard Shortcuts** 类别始终适用于整个账户，无法在单台设备上覆盖。
 
 删除浏览器的网站数据时，也会删除该设备的值。账户的值会保留。
 
@@ -50,6 +50,7 @@ LeapMux 将大多数设置存储在两个位置之一。下面的表格在“适
 | **Terminal theme** | 账户 | **Default (Dimidium)**、**Dark** | 设置终端的颜色。**Match UI** 跟随应用的主题。 |
 | **Syntax theme** | 账户 | **Match UI** | 设置聊天、差异和文件中代码的颜色。 |
 | **Diff view** | 账户 | **Unified** | 在聊天和您打开的文件标签页中，以一列（**Unified**）或两列（**Side by side**）显示差异。已打开的文件标签页会保留其布局。 |
+| **Compact indentation** | 账户 | 关闭 | 将侧边栏树形列表中每一级的缩进从 16 像素减为 8 像素，为较长的标题留出更多空间。 |
 | **Custom UI fonts** | 账户 | 关闭 | 在应用中使用您自己的字体。 |
 | **UI font stack** | 账户 | 空 | 列出这些字体。仅在 **Custom UI fonts** 开启时显示。 |
 | **Custom monospace fonts** | 账户 | 关闭 | 在终端和代码中使用您自己的字体。 |
@@ -98,6 +99,18 @@ composer 是聊天下方的消息输入框。
 
 - **Expand Agent Thoughts** 和 **Show Hidden Messages** 位于标签栏中。点击新建标签页按钮旁边的箭头（**More Options**），然后在 **Advanced** 下查找。
 - 其他三项设置位于 composer 的 **+** 菜单中。在该菜单中，**Enter key behavior** 在 macOS 上显示为 **Send with ⌘⏎**，在 Windows 和 Linux 上显示为 **Send with Ctrl+⏎**，而 **Composer status bar** 显示为 **Show Status Bar**。
+
+## 记忆（Memory） {#memory}
+
+这些设置控制智能体的[共享记忆](/docs/workspace/shared-memory/)。设置由您的机器保存，因此必须至少有一台机器在线，才能更改它们。这些设置适用于整个账户。
+
+| 设置 | 默认值 | 作用 |
+| --- | --- | --- |
+| **Shared memory** | 关闭 | 让 LeapMux 中的智能体共用一套记忆。开启后，Claude Code、Codex、GitHub Copilot 和 Muse Code 在 LeapMux 中启动时不使用自己的记忆。 |
+| **When an agent changes the memory** | **Smart** | 使用 **Smart** 时，如果需要由人来决定，智能体会询问您。使用 **Bypass** 时，智能体从不询问。 |
+| **Their own memories** | | 导入智能体程序保存在您的机器上的笔记，或导入先前导出的文件。 |
+| **Where LeapMux keeps it** | | 显示每台机器，以及其副本是否为最新。 |
+| **Entries** | | 打开共享记忆。 |
 
 ## 开发者工具（Developer Tools） {#developer-tools}
 

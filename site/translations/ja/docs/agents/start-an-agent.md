@@ -3,7 +3,7 @@ title: "エージェントを起動する"
 description: "LeapMuxでコーディングエージェントを起動する方法を説明します。フォルダー、Gitのworktree、モデル、権限を選択し、最初のメッセージを送ります。複数のエージェントを一度に起動することもできます。"
 type: docs
 weight: 1
-source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
+source_blob: 5ffb7d4eb8c72554f5f8eb511adb7316f4a68d54
 ---
 
 選択したフォルダーで、コーディングエージェントを起動します。最初のメッセージは、送っても送らなくてもかまいません。
@@ -47,7 +47,9 @@ source_blob: c0d243e8084cfc57593a4a0daffab79e6c5e2907
 - **モード:** Planモードなど、エージェントの作業の進め方です。ほとんどのエージェントでは、エージェントが確認なしで行うことも、モードによって決まります。[新しいエージェントのモード](/docs/agents/permissions/#what-a-new-agent-can-do)を参照してください。
 - **More Agent Options**（**…**\ ボタン）: **Smart permissions**、**Bypass permissions**、エージェントのそのほかの設定があります。幅の狭いタイルと一部のエージェントでは、モードもここにあります。
 
-エージェント自体を除き、これらはすべて、後からチャットで変更できます。
+メッセージ入力欄の上にある**No Role**ボタンをクリックすると、「Reviewer」（レビュー担当）などの[ロール](/docs/workspace/shared-memory/#give-an-agent-a-role)をエージェントに割り当てられます。ロールにはエージェントへの指示が含まれ、上記のコントロールの値をロールで指定することもできます。
+
+エージェント自体を除き、これらはすべて、後から変更できます。ロールはタブのメニューで、そのほかの設定はチャットで変更します。
 
 ## 1つの下書きから複数のエージェントを起動する {#start-several-agents-from-one-draft}
 
@@ -80,7 +82,7 @@ Hermes、Pi、Grok Buildが作業できるフォルダーは、1つだけです�
 
 ファイルは、タブを閉じた後も、そのマシンに残ります。ファイルをもう一度見つけるには、タブを閉じたときに表示されるメッセージの**View Folders**をクリックするか、フォルダーの一覧で**Previous Scratch Folders**を選択してください。この一覧には、各フォルダーが作成されてからの経過時間が表示されます。
 
-LeapMuxがスクラッチフォルダーを削除するのは、ユーザーが削除を指示した場合だけです。削除するには、**Previous Scratch Folders**でフォルダーの横にある**Delete**をクリックするか、[ワークスペースを削除する](/docs/workspace/workspaces/#archive-or-delete-a-workspace)ときにチェックボックスを選択してください。どちらの場合も、フォルダーの中のファイルがすべて削除され、元に戻せません。
+LeapMuxがスクラッチフォルダーを削除するのは、ユーザーが削除を指示した場合だけです。削除するには、**Previous Scratch Folders**でフォルダーの横にある**Delete**をクリックするか、[ワークスペースを削除する](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it)ときにチェックボックスを選択してください。どちらの場合も、フォルダーの中のファイルがすべて削除され、元に戻せません。
 
 スクラッチフォルダーにはGitモードがありません。また、スクラッチフォルダーを選択して会話を再開またはフォークすることはできません。
 
@@ -91,6 +93,7 @@ LeapMuxがスクラッチフォルダーを削除するのは、ユーザーが�
 - **Placement:** **Top-level**、または別のタブの配下でエージェントを起動する**Child tab**を選択してください。
 - **Title:** タブの名前です。LeapMuxが名前を提案します。
 - **Resume an existing session:** 以前の会話を続けます。「[以前のセッションを再開する](/docs/agents/restart-and-fork/#resume-an-old-session)」を参照してください。
+- **Start without the memory of the workspace:** このワークスペースのほかのエージェントが保存したエントリーを渡さずに、エージェントを起動します。ほかのエージェントに影響されない意見が必要な場合に使ってください。この場合も、リポジトリのエントリー、エージェントのロールのエントリー、適用範囲が**You**のエントリーは渡されます。それ以外のエントリーも、エージェントはコマンドで読み取れます。このチェックボックスは、[共有メモリ](/docs/workspace/shared-memory/)がオンの間に表示されます。
 
 Muse Codeでは、ここに**Folder trust**が追加されます。この設定は、プロジェクトの設定を読み込むかどうかを決めます。
 
@@ -102,7 +105,7 @@ Muse Codeでは、ここに**Folder trust**が追加されます。この設定�
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-結果には、エージェントのIDが表示されます。`leapmux agent send`など、ほかのコマンドでこのIDを指定します。すべてのフラグについては、[`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)を参照してください。
+エージェントにロールを割り当てるには、`--role <role>`を追加してください。結果には、エージェントのIDが表示されます。`leapmux agent send`など、ほかのコマンドでこのIDを指定します。すべてのフラグについては、[`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)を参照してください。
 
 ## 関連ページ {#related}
 

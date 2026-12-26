@@ -115,8 +115,8 @@ func (s *sqliteStore) WorkspaceSections() store.WorkspaceSectionStore {
 func (s *sqliteStore) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
 	return &workspaceSectionItemStore{conn: s.conn}
 }
-func (s *sqliteStore) AccountKeys() store.AccountKeyStore {
-	return &accountKeyStore{conn: s.conn}
+func (s *sqliteStore) AccountStore() store.AccountStoreRows {
+	return &accountStoreRows{conn: s.conn}
 }
 func (s *sqliteStore) OAuthProviders() store.OAuthProviderStore {
 	return &oauthProviderStore{conn: s.conn}

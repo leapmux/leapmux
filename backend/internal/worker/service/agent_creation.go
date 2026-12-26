@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -178,7 +179,7 @@ func (svc *Service) agentFromSettings(r *leapmuxv1.OpenAgentRequest, sender chan
 		sendInvalidArgument(sender, "settings_source_agent_id is required")
 		return nil
 	}
-	if !proto.Equal(r, &leapmuxv1.OpenAgentRequest{Creation: r.Creation, SessionSource: r.SessionSource}) {
+	if !proto.Equal(r, &leapmuxv1.OpenAgentRequest{Creation: r.Creation, SessionSource: r.SessionSource, RoleId: r.RoleId, WithoutWorkspaceMemory: r.WithoutWorkspaceMemory}) {
 		sendInvalidArgument(sender, "cannot combine a settings source with other launch settings or initial input")
 		return nil
 	}
@@ -207,6 +208,9 @@ func (svc *Service) agentFromSettings(r *leapmuxv1.OpenAgentRequest, sender chan
 		WorkingDir:     dirs.WorkingDir,
 		AdditionalDirs: dirs.AdditionalDirs,
 		Options:        svc.optionValuesForAgent(&source),
+
+		RoleId:                 cmp.Or(r.RoleId, source.RoleID),
+		WithoutWorkspaceMemory: r.WithoutWorkspaceMemory || source.WithoutWorkspaceMemory,
 	}
 }
 
@@ -222,11 +226,30 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendInvalidArgument(sender, "the launch request exceeds the Worker message size limit")
 		return
 	}
+	// A role that the request states must exist. An agent can also get the role of its source, and that
+	// one can be gone, because a role without an object gives nothing.
+	var role *leapmuxv1.MemoryRole
+	if r.GetRoleId() != "" {
+		var err error
+		if role, err = svc.memoryRole(ctx, r.GetRoleId()); err != nil {
+			sendMemoryError(sender, "read the role of a new agent", err)
+			return
+		}
+	}
+	var rolePreset leapmuxv1.PermissionPresetKind
 	if _, copySettings := r.GetSessionSource().(*leapmuxv1.OpenAgentRequest_SettingsSourceAgentId); copySettings {
 		r = svc.agentFromSettings(r, sender)
 		if r == nil {
 			return
 		}
+	} else if role != nil {
+		choices, err := svc.choicesOfRole(ctx, role, r)
+		if err != nil {
+			sendMemoryError(sender, "read the choices of a role", err)
+			return
+		}
+		r = proto.CloneOf(r)
+		r.AgentProvider, r.Options, rolePreset = choices.provider, mergeOptions(r.Options, choices.options), choices.preset
 	}
 	hasInitialInput := r.InitialMessage != nil || len(r.GetInitialAttachments()) > 0
 	if !hasInitialInput && strings.TrimSpace(r.GetInitialMessageId()) != "" {
@@ -302,8 +325,11 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// name, so it joins the requested options before the defaults fill the
 	// rest and before the validation below reads them. A preset that the
 	// provider does not offer fails the request before any work starts.
-	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, r.GetPermissionPreset(), r.GetOptions())
+	requested, err := svc.Agents.Registry().ApplyPermissionPreset(agentProvider, cmp.Or(r.GetPermissionPreset(), rolePreset), r.GetOptions())
 	if err != nil {
+		if rolePreset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+			err = fmt.Errorf("the role %q: %w", role.GetName(), err)
+		}
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
@@ -520,6 +546,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		Session:      sessionInit,
 		Options:      options,
 		DefaultedIDs: launch.DefaultedIDs,
+		RolePreset:   rolePreset,
 	}
 
 	if forkPrep != nil {
@@ -537,6 +564,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			Resumed:               resumed,
 			SelectedFileSessionID: selectedFileSessionID,
 			OpenedByAgents:        caller.Agents,
+			WorkspaceID:           r.GetCreation().GetPlacement().GetWorkspaceId(),
+
+			RoleID:                 r.GetRoleId(),
+			WithoutWorkspaceMemory: r.GetWithoutWorkspaceMemory(),
 		}
 		if forkPrep != nil {
 			if err := svc.createAgentRecordForForkUsing(ctx, q, params, forkPrep.source); err != nil {
@@ -615,6 +646,8 @@ type agentCreationRuntime struct {
 	Session        agent.SessionInit
 	Options        OptionMap
 	DefaultedIDs   map[string]bool
+	// RolePreset is the permission preset of the role, when the request states no permissions.
+	RolePreset leapmuxv1.PermissionPresetKind `json:",omitempty"`
 }
 
 func (svc *Service) handleOpenAgent(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) {
@@ -742,7 +775,7 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	}
 	opts.Options = runtime.Options
 	request := op.request.(*leapmuxv1.OpenAgentRequest)
-	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, request.GetPermissionPreset())
+	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, cmp.Or(request.GetPermissionPreset(), runtime.RolePreset))
 	opts.PreferredPermissionPreset = svc.Agents.Registry().PreferredPermissionPreset(row.AgentProvider, request.GetPreferredPermissionPreset(), request.GetOptions())
 	opts.NewSessionDefaultOptionIDs = runtime.DefaultedIDs
 	opts.ExtraEnv = remoteEnvs

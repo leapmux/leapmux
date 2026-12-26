@@ -739,7 +739,7 @@ func TestACPClearContextStopWaitAndChildFinishResetSpans(t *testing.T) {
 		a.sink = agent.NewProviderServices(sink)
 		a.main().handleToolCall(json.RawMessage(`{"toolCallId":"call-reuse","kind":"execute","title":"Run"}`))
 
-		_, err := a.ClearContext()
+		_, err := a.ClearContext("")
 		require.NoError(t, err)
 		assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
 		assert.Contains(t, sink.ProgressUpdates(), agent.ResetProgress())

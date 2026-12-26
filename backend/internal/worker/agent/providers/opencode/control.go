@@ -271,7 +271,7 @@ func (r *openCodeControls) publish(record *openCodePendingControl) error {
 		return nil
 	}
 	record.publishing = true
-	scope := record.savedScope
+	scope, automaticAttempted := record.savedScope, record.automaticAttempted
 	r.mu.Unlock()
 	inputIDs := resolveOpenCodeControlInputs(record.owner, record.sourceMessageID)
 	payload := record.payload
@@ -291,6 +291,8 @@ func (r *openCodeControls) publish(record *openCodePendingControl) error {
 			InstanceID:     record.instanceID,
 			Payload:        payload,
 			SpanID:         record.spanID,
+
+			AutomaticAnswerFailed: automaticAttempted,
 		})
 	}
 	r.mu.Lock()
@@ -548,7 +550,7 @@ func (r *openCodeControls) reconcilePending(kind, sessionID string) error {
 				replacement := &openCodePendingControl{
 					owner: record.owner, requestID: record.requestID, nativeID: record.nativeID,
 					instanceID: id.Generate(), kind: record.kind, sourceMessageID: record.sourceMessageID, spanID: record.spanID, payload: record.payload,
-					order: record.order, automaticAttempted: record.automaticAttempted,
+					order: record.order, automaticAttempted: record.automaticAttempted, requiresPerson: record.requiresPerson,
 					savedScope: record.savedScope,
 				}
 				r.pending[record.requestID] = replacement

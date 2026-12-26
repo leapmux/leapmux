@@ -3,7 +3,7 @@ title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
 weight: 4
-source_blob: 5c73a4a0846769e13d832a54d8b6d7b570e98011
+source_blob: 069bb6ff9eb0cd494d9fb948ca5debfdcd19d5b4
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.
@@ -57,6 +57,8 @@ A solicitação **Permission required** aparece acima do composer, com o comando
 - Para recusar a ação, clique em **Deny**. O agente continua sem ela.
 - Para recusá-la e dizer o motivo, digite o motivo no composer e clique em **Send Feedback**.
 - Se preferir encerrar o turno, clique no botão quadrado **Interrupt** no canto da solicitação.
+
+Enquanto a [memória compartilhada](/docs/workspace/shared-memory/) está ativada, o próprio LeapMux permite os comandos com os quais um agente lê a memória e altera as entradas dela, como `leapmux memory create`. Nenhuma solicitação aparece para um desses comandos, desde que ele esteja sozinho, sem um pipe, uma variável, a opção `--file` nem um segundo comando. As regras da memória continuam determinando quais alterações precisam da sua aprovação.
 
 Ao lado desses botões, muitas solicitações mostram um sinal de menos, **Smart** e **Bypass**. **Smart** e **Bypass** mudam o modo da sessão junto com a sua aprovação. O sinal de menos (**Unchanged**) mantém o modo.
 

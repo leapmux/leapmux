@@ -22,7 +22,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -155,7 +154,6 @@ func newTabCloseLayoutFixture(t *testing.T) tabCloseLayoutFixture {
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: owner,
-		SealedMeta:  sealtest.WorkspaceMeta(t, owner.String(), workspaceID, "close workspace"),
 		RootNodeID:  rootNodeID,
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{

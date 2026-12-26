@@ -309,6 +309,8 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, entityKey: "quota"}, true
 	case *leapmuxv1.WorkerStateUpdate_UsageLiveActivity:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, entityKey: "live-activity"}, true
+	case *leapmuxv1.WorkerStateUpdate_AccountStore:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE, entityKey: "level"}, true
 	default:
 		return privateStateKey{}, false
 	}

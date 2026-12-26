@@ -1,6 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css'
 
-/** A title that the key opens at once must not flash a placeholder first. */
+/** A title that arrives at once must not flash a placeholder first. */
 export const PLACEHOLDER_DELAY_MS = 300
 
 const appear = keyframes({ from: { visibility: 'hidden' }, to: { visibility: 'visible' } })

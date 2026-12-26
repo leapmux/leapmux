@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
+source_blob: 6e1e6ce419e69278c41fdf573188e87d11629bb7
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -53,7 +53,7 @@ El Worker guarda estos archivos en su directorio de datos, que de forma predeter
 | Archivo | Contenido | ¿Protegerlo? | ¿Hacer una copia de seguridad? |
 | --- | --- | --- | --- |
 | `credentials.json` | La dirección del Hub, el token del Worker y sus claves privadas | Sí. Una copia puede actuar como este Worker. | Sí |
-| `worker.db` | Las conversaciones y la salida de las terminales, sin cifrar | Sí. Pueden contener código fuente y contraseñas. | Para conservar el historial |
+| `worker.db` | Las conversaciones, la salida de las terminales, los títulos de todos los espacios de trabajo y la memoria compartida, sin cifrar | Sí. Pueden contener código fuente y contraseñas. | Para conservar el historial. Si tiene una sola máquina, este archivo es además la única copia de los títulos y de la memoria compartida. |
 | `lifecycle/` | Bloqueos | No lo modifique | No |
 
 El directorio de estado, que de forma predeterminada es `~/.local/state/leapmux/worker`, contiene los logs, las opciones guardadas del servicio y las claves de otros Workers en los que confía este Worker. Mientras un registro está sin terminar, contiene también `pending-registration.json`, que incluye claves privadas.
@@ -75,11 +75,13 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+Para llevar su memoria compartida a otro Hub, primero [guárdela en un archivo](/docs/workspace/shared-memory/#keep-a-backup) y después impórtela allí.
+
 `deregister` debe poder conectarse al Hub antiguo. Si el Hub antiguo ya no existe o no conoce el Worker, elimine `credentials.json` del directorio de datos en lugar de ejecutar el segundo comando. Si el Hub antiguo todavía muestra el Worker, elimínelo también allí.
 
 ## Eliminar un Worker {#remove-a-worker}
 
-Cuando anula el registro de un Worker, el Hub finaliza todo lo que se ejecuta en él y cierra su acceso de inmediato. Esta acción no se puede deshacer. El archivo `worker.db` permanece en la máquina.
+Cuando anula el registro de un Worker, el Hub finaliza todo lo que se ejecuta en él y cierra su acceso de inmediato. Esta acción no se puede deshacer. El archivo `worker.db` permanece en la máquina, con su copia de los títulos de los espacios de trabajo y de la [memoria compartida](/docs/workspace/shared-memory/). La máquina no recibe ningún cambio posterior de estos datos.
 
 - **En la aplicación:** Abra el menú del Worker en la sección **Workers** y seleccione **Deregister…**.
 - **En la línea de comandos,** para uno de sus Workers: Ejecute `leapmux worker deregister <worker>`.
@@ -90,11 +92,11 @@ Un Worker que está en línea elimina su registro y finaliza. Un Worker que est�
 
 Para eliminar también el servicio en segundo plano, ejecute `leapmux daemon worker disable` en la máquina.
 
-El Worker eliminado todavía conoce la [clave de los títulos](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) de sus espacios de trabajo. Por eso, la aplicación, `leapmux worker deregister` y `leapmux ssh remove` crean una nueva clave de los títulos después de la eliminación. Los otros dos comandos no tienen la clave de los títulos. Cuando se usa uno de estos comandos, la aplicación crea una nueva clave de los títulos la próxima vez que el propietario del Worker abra la aplicación.
+{{< callout type="warning" >}}
+Cuando elimina la única máquina de una cuenta, la cuenta pierde los títulos de sus espacios de trabajo y su memoria compartida. Por eso, LeapMux le pide que lo acepte. En la línea de comandos, añada `--remove-only-copy`.
+{{< /callout >}}
 
-La nueva clave de los títulos necesita otro de sus Workers, que la entrega a sus demás dispositivos. Sin otro Worker, la antigua clave de los títulos se mantiene hasta que usted añada uno. A continuación, la aplicación crea la nueva.
-
-Si un comando indica que la clave de los títulos no cambió, LeapMux eliminó el Worker de todos modos. Importe su clave de recuperación con `leapmux workspace recovery-key import <file>`, o abra la aplicación en un dispositivo que muestre sus títulos. Ambas opciones crean la nueva clave de los títulos.
+Puede recuperar estos datos mientras exista el archivo `worker.db`: vuelva a registrar la misma máquina con la misma cuenta, y la máquina aportará su copia. La aplicación y los comandos indican también si la máquina tiene cambios que todavía no ha enviado.
 
 Con dos tipos de Workers, el procedimiento es diferente:
 
@@ -132,6 +134,7 @@ Con la opción desactivada, el Worker rechaza todos los comandos y todos los tú
 - **Su propio uso:** Usted puede seguir usando este Worker en la aplicación y con el comando `leapmux` fuera de LeapMux.
 - **Un programa que usa el inicio de sesión de usted:** Este Worker no puede distinguir entre un programa así y usted. Por lo tanto, no ejecute `leapmux auth login` en una máquina cuyos agentes no deban acceder a este Worker.
 - **El cierre de una pestaña:** Es el Hub el que cierra las pestañas, por lo que un agente o una terminal de otro Worker puede cerrar de todos modos una pestaña de este Worker. En ese caso, termina el agente o el shell de esa pestaña.
+- **Los títulos y la memoria compartida:** La máquina los sigue recibiendo, porque todas las máquinas de la cuenta los contienen. Por lo tanto, un agente de otra máquina puede guardar una entrada que los agentes de esta máquina leen y siguen.
 - **El sentido inverso:** Los agentes de este Worker pueden seguir usando los demás Workers de su cuenta. Para impedir también esto, desactive la opción en esos Workers.
 
 Un Worker que LeapMux inició por SSH no tiene esta opción.

@@ -53,6 +53,7 @@ func CheckTree(t TestingT, root *cobra.Command, rules TreeRules) {
 		checkSummary(t, path, leaf.Short)
 		checkFlags(t, leaf, rules)
 		checkTargets(t, leaf, rules)
+		checkCreateAlias(t, leaf)
 		examples := cli.ExamplesOf(leaf)
 		assert.NotEmptyf(t, examples, "%s has no example", path)
 		for _, ex := range examples {
@@ -152,6 +153,26 @@ func checkTargets(t TestingT, leaf *cobra.Command, rules TreeRules) {
 	}
 	if hasTarget && rules.RequireCompleteTargets {
 		assert.NotNilf(t, leaf.ValidArgsFunction, "%s takes a target argument and must register Complete", leaf.CommandPath())
+	}
+}
+
+// checkCreateAlias checks that "new" always means "create": each command with
+// the name "create" has this alias, and its group has no other command "new".
+// "ls" for "list" and "rm" for a removal follow the same idea, so a user can
+// type the short name without a look at the help.
+func checkCreateAlias(t TestingT, leaf *cobra.Command) {
+	t.Helper()
+	if leaf.Name() != "create" {
+		return
+	}
+	assert.Truef(t, slices.Contains(leaf.Aliases, "new"), "%s has no alias \"new\"", leaf.CommandPath())
+	group := leaf.Parent()
+	if group == nil {
+		return
+	}
+	for _, sibling := range group.Commands() {
+		assert.Falsef(t, sibling != leaf && (sibling.Name() == "new" || slices.Contains(sibling.Aliases, "new")),
+			"%s has the command \"new\" beside \"create\"", group.CommandPath())
 	}
 }
 

@@ -1213,7 +1213,7 @@ func TestMuseCompletesModelProgressOnItemEndAndResetsOnInterruptAndClear(t *test
 
 			lifecycleBefore := len(sink.TurnLifecycle())
 			progressBefore := len(sink.ProgressUpdates())
-			id, err := a.ClearContext()
+			id, err := a.ClearContext("")
 			require.NoError(t, err)
 			assert.Equal(t, tc.replacement, id)
 			if tc.openTool {

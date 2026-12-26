@@ -20,8 +20,6 @@ import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 export interface CheckoutTabActions {
   onMoveToNewWorkspace: () => void
   onArchiveTabs: () => void
-  /** Why this browser cannot create the new workspace now, or undefined when it can. */
-  blockedReason?: string | undefined
 }
 
 interface BranchContextMenuProps extends ContextMenuTargetProps {
@@ -175,20 +173,22 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         {tabActions => (
           <>
             <hr />
-            <DisabledReasonMenuItem
-              reason={tabActions().blockedReason}
+            <button
+              type="button"
+              role="menuitem"
               data-testid="branch-move-to-new-workspace"
               onClick={() => tabActions().onMoveToNewWorkspace()}
             >
               Move Checkout to New Workspace
-            </DisabledReasonMenuItem>
-            <DisabledReasonMenuItem
-              reason={tabActions().blockedReason}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
               data-testid="branch-archive-tabs"
               onClick={() => tabActions().onArchiveTabs()}
             >
               Archive Checkout Tabs…
-            </DisabledReasonMenuItem>
+            </button>
           </>
         )}
       </Show>

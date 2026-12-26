@@ -1152,7 +1152,7 @@ func TestPi_ClearContext_RoundtripsNewSessionAndGetState(t *testing.T) {
 	rig.agent.sessionCostUsd = 1.23
 	rig.agent.sessionCostKnown = true
 	rig.agent.latestContextUsage = map[string]any{"input_tokens": int64(100)}
-	id, clearErr := rig.agent.ClearContext()
+	id, clearErr := rig.agent.ClearContext("")
 	assert.NoError(t, clearErr, "ClearContext should report success")
 	assert.Equal(t, "new-sess", id, "returns the new immutable session ID")
 
@@ -1195,7 +1195,7 @@ func TestPi_ClearContext_StatesTheSelectionAgain(t *testing.T) {
 			t.Parallel()
 			rig, sink, peer := newPiThinkingRigWithPeer(t, tc.held, ThinkingLow, noClamp)
 
-			id, err := rig.agent.ClearContext()
+			id, err := rig.agent.ClearContext("")
 			require.NoError(t, err)
 			assert.Equal(t, "pi-session-1", id)
 
@@ -1222,7 +1222,7 @@ func TestPi_ClearContext_ReportsPisLevelWhenTheRestatementFails(t *testing.T) {
 	peer.refuseLevel = true
 	recorder := recordPiRefreshes(rig.agent, sink)
 
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err, "the session was replaced, so the context clear succeeded")
 
 	require.Equal(t, 1, sink.SettingsRefreshCount())
@@ -1241,7 +1241,7 @@ func TestPi_ClearContext_StatesNoLevelForAnUnsetEffort(t *testing.T) {
 	rig, sink, peer := newPiThinkingRigWithPeer(t, DefaultThinkingLevel, ThinkingLow, noClamp)
 	rig.agent.thinkingLevel = ""
 
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err)
 
 	assert.Empty(t, thinkingLevelCommands(rig.requests()))
@@ -1263,7 +1263,7 @@ func TestPi_ClearContext_StatesTheModelAgain(t *testing.T) {
 	peer.model = "gpt-5.5"
 	peer.settingsModel = "gpt-5.4"
 
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err)
 
 	types := piRequestTypes(rig.requests())
@@ -1292,7 +1292,7 @@ func TestPi_ClearContext_ReportsPisModelWhenTheModelIsRefused(t *testing.T) {
 	peer.settingsModel = "gpt-5.4"
 	peer.refuseModel = true
 
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err, "the session was replaced, so the context clear succeeded")
 
 	require.Equal(t, 1, sink.SettingsRefreshCount())
@@ -1415,7 +1415,7 @@ func TestPiClearContextPreservesTheSessionWhenCancelled(t *testing.T) {
 		}
 		return json.RawMessage(`{"sessionId":"same-session"}`), true, ""
 	})
-	_, clearErr := rig.agent.ClearContext()
+	_, clearErr := rig.agent.ClearContext("")
 	assert.ErrorIs(t, clearErr, agent.ErrContextClearCancelled)
 	assert.Len(t, rig.requests(), 1)
 	rig.agent.Mu.Lock()
@@ -1797,7 +1797,7 @@ func TestPi_UnsetEffortPublishesNoEmptyEffort(t *testing.T) {
 		rig, sink, _ := newPiThinkingRigWithPeer(t, DefaultThinkingLevel, ThinkingLow, noClamp)
 		rig.agent.thinkingLevel = ""
 		recorder := recordPiRefreshes(rig.agent, sink)
-		_, err := rig.agent.ClearContext()
+		_, err := rig.agent.ClearContext("")
 		require.NoError(t, err)
 		require.NotEmpty(t, recorder.recorded(), "the observed level moved, so the Worker broadcasts the catalog")
 		assertNoEmptyEffort(t, recorder.recorded())
@@ -2079,7 +2079,7 @@ func TestPiClearContextRereadsTheExtensionCatalog(t *testing.T) {
 		}
 		return nil, true, ""
 	})
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err)
 	// The replacement session can load a different extension set, so goal control
 	// follows the session rather than the process.
@@ -2104,7 +2104,7 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 		t.Parallel()
 		rig := newPiTestRig(t, agenttest.Nop())
 		rig.agent.replyPending = agent.NativeInputReceipt{SessionID: rig.agent.sessionFile, InputID: "pending-1", TurnID: "pending-1"}
-		_, err := rig.agent.SendInput("blocked by pending", nil)
+		_, err := rig.agent.SendInput(agent.Input{Text: "blocked by pending"})
 		assert.ErrorIs(t, err, agent.ErrAgentBusy)
 		assert.Empty(t, rig.requests())
 	})
@@ -2113,7 +2113,7 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 		t.Parallel()
 		rig := newPiTestRig(t, agenttest.Nop())
 		rig.agent.replyRun = newPiReplyRun(agent.NativeInputReceipt{SessionID: rig.agent.sessionFile, InputID: "run-1", TurnID: "run-1"}, true)
-		_, err := rig.agent.SendInput("blocked by replyRun", nil)
+		_, err := rig.agent.SendInput(agent.Input{Text: "blocked by replyRun"})
 		assert.ErrorIs(t, err, agent.ErrAgentBusy)
 		assert.Empty(t, rig.requests())
 	})
@@ -2130,7 +2130,7 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 			rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
 				return nil, false, "detached prompt refused"
 			})
-			receipt, err := rig.agent.SendInput("hello", nil)
+			receipt, err := rig.agent.SendInput(agent.Input{Text: "hello"})
 			require.NoError(t, err)
 			assert.Empty(t, receipt)
 			require.Eventually(t, func() bool {
@@ -2149,7 +2149,7 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 			rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
 				return json.RawMessage(`{"disposition":"handled"}`), true, ""
 			})
-			receipt, err := rig.agent.SendInput("handled", nil)
+			receipt, err := rig.agent.SendInput(agent.Input{Text: "handled"})
 			require.NoError(t, err)
 			assert.Empty(t, receipt)
 			require.Eventually(t, func() bool {
@@ -2172,7 +2172,7 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 					}
 					return json.RawMessage(`{}`), true, ""
 				})
-				receipt, err := rig.agent.SendInput("detached "+disposition, nil)
+				receipt, err := rig.agent.SendInput(agent.Input{Text: "detached " + disposition})
 				require.NoError(t, err)
 				assert.Empty(t, receipt)
 				// A synchronous sentinel over the same pipe guarantees the prompt response was delivered.
@@ -2305,7 +2305,7 @@ func TestPiCompactAndExtensionCommandLifecycle(t *testing.T) {
 		a := newPiAgentWithSink(agent.NewProviderServices(sink))
 		writeErr := errors.New("stdin broken")
 		setPiInterruptWriter(a, func([]byte) (int, error) { return 0, writeErr })
-		_, err := a.SendInput("/compact", nil)
+		_, err := a.SendInput(agent.Input{Text: "/compact"})
 		require.ErrorIs(t, err, writeErr)
 		assert.Empty(t, sink.TurnActives())
 	})
@@ -2318,7 +2318,7 @@ func TestPiCompactAndExtensionCommandLifecycle(t *testing.T) {
 			assert.Equal(t, CommandCompact, req.Type)
 			return json.RawMessage(`{}`), true, ""
 		})
-		_, err := rig.agent.SendInput("/compact", nil)
+		_, err := rig.agent.SendInput(agent.Input{Text: "/compact"})
 		require.NoError(t, err)
 		assert.Equal(t, []bool{false}, sink.TurnActives())
 	})
@@ -2330,7 +2330,7 @@ func TestPiCompactAndExtensionCommandLifecycle(t *testing.T) {
 		a.extensionCommands = map[string]bool{"local": true}
 		writeErr := errors.New("stdin broken")
 		setPiInterruptWriter(a, func([]byte) (int, error) { return 0, writeErr })
-		_, err := a.SendInput("/local", nil)
+		_, err := a.SendInput(agent.Input{Text: "/local"})
 		require.ErrorIs(t, err, writeErr)
 		assert.Empty(t, sink.TurnActives())
 	})
@@ -2344,7 +2344,7 @@ func TestPiCompactAndExtensionCommandLifecycle(t *testing.T) {
 			assert.Equal(t, CommandPrompt, req.Type)
 			return nil, false, "extension failed"
 		})
-		_, err := rig.agent.SendInput("/local", nil)
+		_, err := rig.agent.SendInput(agent.Input{Text: "/local"})
 		require.ErrorContains(t, err, "extension failed")
 		assert.Equal(t, []bool{false}, sink.TurnActives())
 	})
@@ -2414,7 +2414,7 @@ func TestPDFPathDelivery(t *testing.T) {
 					var receipt agent.NativeInputReceipt
 					var err error
 					if entry == "send" {
-						receipt, err = a.SendInputForSession("session", text, files)
+						receipt, err = a.SendInputForSession("session", agent.Input{Text: text, Attachments: files})
 					} else {
 						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "in", AttemptID: "att"})
 					}
@@ -2433,7 +2433,7 @@ func TestPDFPathDelivery(t *testing.T) {
 					return err
 				}
 				pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
-				_, err := a.SendInputForSession("stale", "", pdf)
+				_, err := a.SendInputForSession("stale", agent.Input{Text: "", Attachments: pdf})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
 				for _, command := range []string{"/local", "/local arg"} {
 					require.ErrorContains(t, send(command, pdf), "paper.PDF")
@@ -2543,7 +2543,7 @@ func TestPDFSendRequiresUnchangedTurn(t *testing.T) {
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	}))
-	receipt, err := a.SendInput("", pdf)
+	receipt, err := a.SendInput(agent.Input{Text: "", Attachments: pdf})
 	assert.ErrorIs(t, err, agent.ErrAgentBusy)
 	assert.Empty(t, receipt)
 	assert.NotContains(t, piRequestTypes(rig.requests()), CommandPrompt)
@@ -2573,7 +2573,7 @@ func TestPDFInputRejectsExtensionRegisteredDuringUpload(t *testing.T) {
 				if steer {
 					_, err = a.SteerInput(agent.SteerRequest{Content: command, Attachments: files})
 				} else {
-					_, err = a.SendInput(command, files)
+					_, err = a.SendInput(agent.Input{Text: command, Attachments: files})
 				}
 				assert.ErrorContains(t, err, "paper.PDF")
 				assert.Empty(t, rig.requests())
@@ -2602,7 +2602,7 @@ func TestPDFUploadReleasesSessionMuAndRechecksStop(t *testing.T) {
 				a.sessionMu.Unlock()
 			}
 		}))
-		_, err := a.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := a.SendInput(agent.Input{Text: "Read.", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.NoError(t, err)
 		assert.False(t, lockedDuringUpload, "PDF upload must not hold sessionMu")
 	})
@@ -2619,7 +2619,7 @@ func TestPDFUploadReleasesSessionMuAndRechecksStop(t *testing.T) {
 			a.sessionFile = ""
 			a.Mu.Unlock()
 		}))
-		_, err := a.SendInput("Read.", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := a.SendInput(agent.Input{Text: "Read.", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.ErrorContains(t, err, "agent is stopped")
 		assert.NotErrorIs(t, err, agent.ErrInputSessionChanged)
 	})
@@ -2642,7 +2642,7 @@ func TestPiExtensionCommandRejectsAllAttachments(t *testing.T) {
 				a := rig.agent
 				a.workingDir = t.TempDir()
 				a.extensionCommands = map[string]bool{"local": true}
-				_, err := a.SendInput(command, []*leapmuxv1.Attachment{tc.file})
+				_, err := a.SendInput(agent.Input{Text: command, Attachments: []*leapmuxv1.Attachment{tc.file}})
 				require.ErrorContains(t, err, tc.file.GetFilename())
 				assert.Empty(t, rig.requests())
 				assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))

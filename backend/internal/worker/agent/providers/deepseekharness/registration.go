@@ -51,6 +51,7 @@ func permissionGroup(current string, autoReview bool) *leapmuxv1.AvailableOption
 // Registration keeps launch and fallback settings in one provider-owned source.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:        agent.MemorySupport{StartText: agent.MemoryStartNative},
 		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true},
 		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS,

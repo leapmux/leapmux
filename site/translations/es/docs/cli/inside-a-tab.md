@@ -3,7 +3,7 @@ title: "Comandos dentro de una pestaña"
 description: "Qué ofrece una pestaña de LeapMux a un agente o script (el comando leapmux, un inicio de sesión y una carpeta para archivos temporales) y qué no puede hacer."
 type: docs
 weight: 5
-source_blob: d0bd45ac47f9a2fe22b8f966725227c233292240
+source_blob: 46a7afbcd04342d8bc29cc20762486a9128639fa
 ---
 
 Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el comando `leapmux` sin ninguna configuración. Esta página explica qué ofrece una pestaña a un comando, qué le deniega y cómo un script le informa a usted de su trabajo.
@@ -35,6 +35,7 @@ La credencial de las pestañas permite menos que el inicio de sesión de usted:
 - **Otro Hub:** `leapmux browser`, `leapmux artifact publish` y `leapmux artifact revise` rechazan `--hub`, porque actúan en nombre de esta pestaña. Otros comandos con `--hub` usan el inicio de sesión de usted.
 - **Máquinas SSH:** Solo funcionan `leapmux ssh list` y `leapmux ssh get`. Un comando con `--ssh` puede usar las máquinas que ya están conectadas.
 - **Sus propios permisos:** Un agente no puede responder a sus propias preguntas ni a sus propias solicitudes de aprobación. Puede cambiar su propio modelo y su propio nivel de esfuerzo, pero no sus permisos. No puede enviarse a sí mismo un comando de barra (slash command), excepto `/clear` y `/compact`. Tampoco pueden hacer nada de esto por él las terminales ni los agentes que ese agente haya abierto. En cambio, un agente sí puede hacer todo esto por otro agente que no sea el que lo abrió.
+- **Las reglas de la memoria compartida:** Un agente puede leer la [memoria compartida](/docs/workspace/shared-memory/) y modificar sus entradas. No puede aprobar un cambio, escribir instrucciones, modificar los roles ni los ajustes, ni importar notas.
 - **La propia pestaña:** Una pestaña puede cerrarse o reiniciarse a sí misma solo con `--allow-self`.
 
 La página [Modelo de confianza](/docs/security/trust-model/) explica a qué da acceso esta credencial.

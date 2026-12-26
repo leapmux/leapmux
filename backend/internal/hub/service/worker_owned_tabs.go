@@ -18,7 +18,7 @@ import (
 
 // ListOwnedTabsForWorker resolves the calling worker via its bearer token and
 // returns every live layout_tabs row hosted by that worker together with each
-// workspace's derived archive state.
+// workspace and its derived archive state.
 func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 	ctx context.Context,
 	req *leapmuxv1.ListOwnedTabsForWorkerRequest,
@@ -36,6 +36,7 @@ func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 		out = append(out, &leapmuxv1.WorkerTabState{
 			Tab:          &leapmuxv1.TabIdent{TabType: r.TabType, TabId: r.TabID},
 			ArchiveState: r.ArchiveState,
+			WorkspaceId:  r.WorkspaceID,
 		})
 	}
 	return &leapmuxv1.ListOwnedTabsForWorkerResponse{
@@ -69,23 +70,6 @@ func (s *WorkerConnectorService) CheckArtifactViewerRevocations(
 	}
 	return &leapmuxv1.CheckArtifactViewerRevocationsResponse{
 		OwnerUserId: owner.String(), WorkerId: worker.ID, ConfirmedTabIds: confirmed,
-	}, nil
-}
-
-// GetMySealedAccountKey returns every keyring that a client of the owner sealed to the
-// calling Worker, the oldest epoch first. The Worker cannot ask for the envelopes of
-// another Worker, because its token identifies it.
-func (s *WorkerConnectorService) GetMySealedAccountKey(ctx context.Context, _ *leapmuxv1.GetMySealedAccountKeyRequest) (*leapmuxv1.GetMySealedAccountKeyResponse, error) {
-	worker, owner, err := s.authenticateWorkerOwner(ctx)
-	if err != nil {
-		return nil, err
-	}
-	envelopes, err := s.store.AccountKeys().ListEnvelopes(ctx, owner, worker.ID)
-	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
-	}
-	return &leapmuxv1.GetMySealedAccountKeyResponse{
-		SealedKeyrings: store.MapSlice(envelopes, func(e store.WorkerSealedAccountKey) []byte { return e.SealedKeyring }),
 	}, nil
 }
 

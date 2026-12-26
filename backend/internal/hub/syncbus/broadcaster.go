@@ -31,7 +31,6 @@ const (
 	AccountDomainCredentials
 	AccountDomainApps
 	AccountDomainAdminSettings
-	AccountDomainKeyring
 )
 
 // PresenceNotification carries the latest user-wide active-client presence state.

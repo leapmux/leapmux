@@ -3,7 +3,7 @@ title: "업그레이드, 백업, 제거"
 description: "LeapMux Hub와 Worker를 백업하고 복원하는 방법, 올바른 순서로 새 버전을 설치하고 이전 버전으로 되돌리는 방법, 인스턴스를 완전히 제거하는 방법을 설명합니다."
 type: docs
 weight: 12
-source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
+source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
 ---
 
 이 페이지에서는 Hub의 데이터를 백업하는 방법, 새 버전을 설치하는 방법, 서버에서 LeapMux를 제거하는 방법을 설명합니다. 자신의 컴퓨터에서 쓰는 LeapMux에 대해서는 설치 페이지의 [업데이트](/docs/getting-started/installation/#update)와 [제거](/docs/getting-started/installation/#remove)를 참고하세요.
@@ -46,7 +46,7 @@ Hub가 실행 중일 때 `cp`로 `hub.db`를 복사하지 마세요. [SQLite의 
 | 파일 | 백업이 없는 경우 |
 | --- | --- |
 | `credentials.json` | [컴퓨터를 다시 등록](/docs/machines/outbound-worker/)해야 하며, 그 컴퓨터는 새 Worker가 됩니다. |
-| `worker.db` | 대화, 터미널 출력, 저장된 SSH 호스트가 사라집니다. |
+| `worker.db` | 대화, 터미널 출력, 저장된 SSH 호스트가 사라집니다. 계정에 다른 컴퓨터가 없으면 워크스페이스 제목과 공유 메모리도 사라집니다. |
 
 ```bash
 umask 077
@@ -90,13 +90,15 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 
 4. 로그인하세요. Hub의 주소가 이전과 같으면 Worker가 몇 분 안에 자동으로 다시 연결됩니다.
 
+Hub의 백업에는 워크스페이스 제목과 [공유 메모리](/docs/workspace/shared-memory/)가 들어 있지 않습니다. 이 데이터는 Worker에 있습니다. Hub를 복원하면 Worker들이 Hub를 통해 서로의 데이터를 최신 상태로 맞추므로, 사용자가 따로 할 일은 없습니다. 최신 상태로 맞추기 전에 컴퓨터 두 대에서 같은 항목을 변경했다면, 나중에 변경한 내용이 적용됩니다. 백업한 뒤에 만든 워크스페이스는 사라집니다. 그 워크스페이스의 항목은 공유 메모리에 남아 있으며, 그곳에서 옮기거나 삭제할 수 있습니다.
+
 다른 계정의 데이터 디렉터리 전체가 아니라 이 파일들만 복사하세요. `lifecycle/` 디렉터리는 만든 계정의 소유이며, 다른 계정은 사용할 수 없습니다.
 
 - **PostgreSQL 또는 MySQL:** 데이터베이스 도구로 덤프를 불러오고 `encryption.key`를 복원하세요.
 - **백업한 뒤에 등록한 Worker:** 복원한 Hub는 이 Worker를 모르므로 `HTTP 401`로 거부합니다. [이전 등록을 제거하고 다시 등록하세요](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 - **`another Hub is already running`:** 백업한 지 30초가 지나지 않았습니다. 잠시 기다린 다음 Hub를 다시 시작하세요.
 
-Worker를 복원하려면 Worker를 중지하고, 이전 `worker.db*` 파일을 다른 곳으로 옮기고, `credentials.json`과 `worker.db`를 데이터 디렉터리에 복사한 다음 시작하세요. 같은 `credentials.json`을 컴퓨터 두 대에서 사용하면 절대 안 됩니다.
+Worker를 복원하려면 Worker를 중지하고, 이전 `worker.db*` 파일을 다른 곳으로 옮기고, `credentials.json`과 `worker.db`를 데이터 디렉터리에 복사한 다음 시작하세요. 같은 `credentials.json`을 컴퓨터 두 대에서 사용하면 절대 안 됩니다. 제목과 공유 메모리는 같은 계정의 다른 컴퓨터를 통해 최신 상태로 갱신되므로, 다른 컴퓨터를 한 대 온라인 상태로 두세요. 다른 컴퓨터가 없으면 백업 시점의 상태가 적용됩니다.
 
 ## 업그레이드하기 {#upgrade}
 

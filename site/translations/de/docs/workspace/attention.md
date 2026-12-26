@@ -1,9 +1,9 @@
 ---
 title: "Tabs, die Ihre Aufmerksamkeit erfordern"
-description: "Finden Sie wartende Agents in jedem Workspace, antworten Sie in der Seitenleiste, blenden Sie Einträge zeitweise aus und hören Sie, wenn ein Durchgang endet."
+description: "Wartende Agents in jedem Workspace finden, in der Seitenleiste antworten, über das gemeinsame Gedächtnis entscheiden und hören, wenn ein Durchgang endet."
 type: docs
 weight: 4
-source_blob: baaf7c388f049abbe28cf898a557420795d5f4f8
+source_blob: 41b4c8deae10f8690a37ffd834ee7034423d9d23
 ---
 
 LeapMux listet die Tabs, die Ihre Aufmerksamkeit erfordern, in der linken Seitenleiste direkt unter der Überschrift **Workspaces** auf. Diese Seite zeigt, wie Sie die Liste lesen, wie Sie einem Agent direkt in der Liste antworten und wie Sie einen Eintrag vorübergehend ausblenden.
@@ -13,8 +13,9 @@ LeapMux listet die Tabs, die Ihre Aufmerksamkeit erfordern, in der linken Seiten
 Die Liste umfasst alle Ihre Workspaces, die nicht archiviert sind. Die dringendsten Einträge stehen zuerst:
 
 1. Agents, die auf eine Berechtigung, eine Antwort oder die Genehmigung eines Plans warten.
-2. Fehler und beendete Terminals.
-3. Abgeschlossene Durchgänge und neue Aktivität in Terminals. Ein Durchgang ist die Arbeit eines Agents von Ihrer Nachricht bis zu seiner letzten Antwort.
+2. Fragen zum [gemeinsamen Gedächtnis](#answer-a-question-about-the-memory). Die Agents arbeiten weiter, während diese Fragen offen sind.
+3. Fehler und beendete Terminals.
+4. Abgeschlossene Durchgänge und neue Aktivität in Terminals. Ein Durchgang ist die Arbeit eines Agents von Ihrer Nachricht bis zu seiner letzten Antwort.
 
 Klicken Sie auf einen Eintrag, um zu dessen Tab zu wechseln, oder drücken Sie `⇧⌘A` / `Ctrl+Shift+A` für den nächsten. Die Liste zeigt höchstens vier Einträge. Klicken Sie auf **Show N More**, um die übrigen zu sehen.
 
@@ -28,11 +29,21 @@ Wenn ein Agent um eine Berechtigung bittet, zeigt sein Eintrag den Befehl oder d
 
 Bei einer Frage oder einem Plan klicken Sie auf den Eintrag und antworten Sie im Chat.
 
+## Eine Frage zum Gedächtnis beantworten {#answer-a-question-about-the-memory}
+
+Wenn für das Gedächtnis der Modus **Smart** eingestellt ist, fragt ein Agent Sie, bevor er einen Eintrag für alle Agents oder für eine Rolle hinzufügt und bevor er einen Eintrag ändert, den Sie bestätigt haben. Die Frage in der Liste zeigt den neuen Text und bei einer Änderung auch den aktuellen.
+
+- **Allow** speichert die Änderung, und **Deny** lehnt sie ab.
+- Der Pfeil neben **Allow** bietet zwei weitere Möglichkeiten. Mit **Edit Before Allowing…** können Sie zuerst den Text korrigieren. **Allow for This Workspace Only** (nur für diesen Workspace erlauben) speichert den Text für die Agents dieses Workspaces, und für alle anderen Agents ändert sich nichts.
+- Um zu sehen, warum der Agent fragt, oder um mit einer Begründung abzulehnen, klicken Sie auf die Frage.
+
+Zwei weitere Fragen stellt LeapMux selbst: ob Sie einen bestätigten Eintrag behalten möchten, dessen Inhalt jetzt in `AGENTS.md` steht, und ob Sie das Gedächtnis eines Repositorys behalten möchten, dessen Remote sich geändert hat. Wie Sie weniger dieser Fragen erhalten, beschreibt der Abschnitt [Festlegen, was Agents ändern dürfen](/docs/workspace/shared-memory/#decide-what-agents-may-change).
+
 ## Einen Eintrag ausblenden oder entfernen {#hide-or-remove-an-item}
 
 - Die Schaltfläche mit dem Wecker, **Snooze for 30 Minutes**, blendet eine Anfrage für 30 Minuten aus. Über den Pfeil daneben können Sie auch **2 Hours** oder **Until Tomorrow at 9:00** auswählen. Der Eintrag erscheint schon früher wieder, wenn in dem Tab etwas Neues geschieht. Der Agent bemerkt das Ausblenden nicht und wartet weiterhin auf Ihre Antwort.
-- **×** entfernt einen Eintrag, der keine Anfrage ist. Eine Anfrage bleibt in der Liste, bis Sie sie beantworten oder der Agent sie abbricht.
-- **Clear Done** entfernt die Einträge für alle abgeschlossenen Durchgänge und für jede neue Aktivität. Die Schaltfläche erscheint, wenn die Liste mehr als vier Einträge hat.
+- **×** entfernt einen Eintrag, der keine Antwort verlangt. Eine Anfrage oder eine Frage bleibt in der Liste, bis jemand sie beantwortet oder der Agent sie abbricht.
+- **Clear Done** entfernt die abgeschlossenen Durchgänge und die neue Aktivität aus der Liste. Ein Eintrag, den Sie mit **Snooze** ausgeblendet haben, erscheint trotzdem wieder. Die Schaltfläche erscheint, wenn die Liste mehr als vier Einträge hat.
 
 ## Sehen, was Sie noch nicht geprüft haben {#see-what-you-did-not-review}
 
@@ -58,10 +69,12 @@ leapmux tab snooze <tab> --duration 2h
 leapmux tab dismiss <tab>
 ```
 
+Für die Fragen zum Gedächtnis gibt es eigene Befehle: `leapmux memory requests` listet die Fragen auf, und mit `leapmux memory approve <change>`, `deny` und `snooze` können Sie eine Frage beantworten oder ausblenden.
+
 `leapmux tab list --attention` gibt auch die abgeschlossenen Durchgänge untergeordneter Tabs aus. Diese Durchgänge erscheinen nicht in der Seitenleiste.
 
 ## Verwandte Seiten {#related}
 
 - [Berechtigungen und Genehmigungen](/docs/agents/permissions/): Entscheiden Sie, wie oft ein Agent bei Ihnen nachfragt.
-- [Workspaces](/docs/workspace/workspaces/): Finden Sie einen Tab in der Seitenleiste und archivieren Sie alte Arbeit.
+- [Workspaces](/docs/workspace/workspaces/): Finden Sie einen Tab in der Seitenleiste und gruppieren Sie Ihre Workspaces nach Repository.
 - [Tastenkürzel](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette): Finden Sie mit der Befehlspalette eine Genehmigungsanfrage, einen Tab oder eine Datei.

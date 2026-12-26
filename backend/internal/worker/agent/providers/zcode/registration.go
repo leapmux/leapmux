@@ -20,6 +20,8 @@ var zcodeLocator = launch.Custom(resolveZCodeLaunch)
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:        agent.MemorySupport{StartText: agent.MemoryStartWithInput},
+		OwnMemory:     agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
 		AgentDir:      &agentdir.Spec{Prefix: "zcode"},
 		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},

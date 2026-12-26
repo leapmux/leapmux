@@ -124,6 +124,8 @@ type sshRemoveResult struct {
 	Removed          bool   `json:"removed"`
 	DeregisterWorker bool   `json:"deregister_worker"`
 	StopRemoteWorker bool   `json:"stop_remote_worker"`
+	// Absent when the Worker stays, and when nobody could ask the machine.
+	UnsentChanges *uint32 `json:"unsent_changes,omitempty"`
 }
 
 func (r sshRemoveResult) QuietLines() []string { return []string{r.ID} }

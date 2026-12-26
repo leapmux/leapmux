@@ -303,6 +303,10 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	require.NoError(t, queries.AddMemoryIncorporation(ctx, gendb.AddMemoryIncorporationParams{
+		TaskID: "task", OwnerUserID: "user", EntryID: "entry", CreatedAt: sqltime.NewSQLiteTime(now),
+	}))
+
 	// Usage tables: exercise every DATETIME column via sqlc queries so canonical UTC layout is verified.
 	require.NoError(t, queries.SetUsageRetentionDays(ctx, gendb.SetUsageRetentionDaysParams{
 		RetentionDays: 92,

@@ -391,6 +391,16 @@ type Provider interface {
 	// into the runtime's own answer. A decision that does not answer the
 	// prompt fails with ErrInvalidControlDecision.
 	AnswerControlRequest(input ControlAnswerInput) (ControlAnswer, error)
+	// ShellCommandOf returns the whole shell command that a permission request asks about. ok is
+	// true only when an approval means "run exactly this command once". The Worker allows a plain
+	// command of the shared memory in place of the user (memory.PlainCommand), and it decides
+	// from this command alone. So a provider returns false for:
+	//
+	//   - a request that a person must answer
+	//   - a request that asks for something else than the command
+	//   - a command that the provider does not know for certain, such as one whose row does not
+	//     exist yet
+	ShellCommandOf(input ControlRequestInput) (command string, ok bool)
 	// ScanUsageHistory incrementally scans this provider's native on-disk
 	// session transcripts or databases, emitting deduplicated UsageRecord and
 	// UsageAccountInfo values and returning updated resumable cursors.

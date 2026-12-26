@@ -72,6 +72,8 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newSectionCommand(),
 		newTabCommand(),
 		newAgentCommand(),
+		newMemoryCommand(),
+		newRoleCommand(),
 		newArtifactCommand(),
 		newTerminalCommand(),
 		newBrowserCommand(),
@@ -275,6 +277,8 @@ type locatedTabCache struct {
 	allWorkers       []*leapmuxv1.Worker
 
 	sshResolved []resolvedSshEntry
+
+	titleMachine titleMachineCache
 }
 
 func newLocatedTabCache() *locatedTabCache {
@@ -1536,6 +1540,7 @@ func (s *session) listing() resolve.Listing {
 	l.Workers = s.listAllWorkersCached
 	l.WorkersByIDPrefix = s.listWorkersByIDPrefixCached
 	l.ResolveSshWorker = s.resolveSshWorker
+	l.WorkspaceTitles = s.workspaceTitles
 	l.TabTitles = func(ctx context.Context, tabs []*leapmuxv1.WorkspaceTab) map[string]string {
 		details := s.fetchTabDetailsCached(ctx, tabs)
 		titles := make(map[string]string, len(details))

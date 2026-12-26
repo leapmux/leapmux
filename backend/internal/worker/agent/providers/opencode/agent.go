@@ -96,19 +96,19 @@ func (a *Agent) rootRun() (*openCodeRun, error) {
 func (a *Agent) SupportsSteering() bool   { _, err := a.rootRun(); return err == nil }
 func (*Agent) SteerRowAtEcho() bool       { return true }
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
 	run, err := a.rootRun()
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	return run.SendInput(content, attachments)
+	return run.SendInput(input)
 }
-func (a *Agent) SendInputForSession(id, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInputForSession(id string, input agent.Input) (agent.NativeInputReceipt, error) {
 	run, err := a.rootRun()
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	return run.SendInputForSession(id, content, attachments)
+	return run.SendInputForSession(id, input)
 }
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	run, err := a.rootRun()
@@ -199,7 +199,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 // A child report can wake its previous parent after session replacement.
 // Clear Context restarts this stdio server without a daemon handoff.
 // Shutdown stops live execution but preserves native history and recovery claims.
-func (*Agent) ClearContext() (string, error) { return "", agent.ErrContextClearUnsupported }
+func (*Agent) ClearContext(string) (string, error) { return "", agent.ErrContextClearUnsupported }
 func (a *Agent) CompactContext() error {
 	run, err := a.rootRun()
 	if err != nil {
@@ -245,7 +245,7 @@ func (a *Agent) SendChildInput(key string, input agent.ChildInput) (agent.ChildI
 	if run.parentID == "" {
 		return agent.ChildInputResult{StartsTurn: true}, errors.New("the native child key identifies the root conversation")
 	}
-	receipt, err := run.SendInput(input.Content, input.Attachments)
+	receipt, err := run.SendInput(agent.Input{Text: input.Content, Attachments: input.Attachments})
 	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
 }
 func (a *Agent) SteerChildInput(key string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {

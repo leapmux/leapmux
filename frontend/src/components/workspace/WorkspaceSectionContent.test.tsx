@@ -41,6 +41,7 @@ vi.mock('@thisbeyond/solid-dnd', () => ({
     transform: { x: 0, y: 0 },
   }),
   maybeTransformStyle: () => ({}),
+  useDragDropContext: () => null,
   SortableProvider: (props: { children: JSX.Element }) => <>{props.children}</>,
 }))
 

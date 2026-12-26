@@ -2,7 +2,6 @@ package resolve
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -254,9 +253,8 @@ type Listing struct {
 	TabTitles func(ctx context.Context, tabs []*leapmuxv1.WorkspaceTab) map[string]string
 	// Workspaces lists every workspace, active and archived.
 	Workspaces func(ctx context.Context) ([]*leapmuxv1.Workspace, error)
-	// WorkspaceTitles returns known titles keyed by workspace id. The Hub stores only
-	// sealed titles, so an absent key means that the caller has no key that opens it.
-	WorkspaceTitles func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error)
+	// WorkspaceTitles returns the titles that a machine of the user gives now.
+	WorkspaceTitles func(ctx context.Context) WorkspaceTitles
 	// WorkspacesByIDPrefix optionally lists workspaces matching idPrefix on the server.
 	WorkspacesByIDPrefix func(ctx context.Context, idPrefix string) ([]*leapmuxv1.Workspace, error)
 	// Tiles lists every live tile, keyed by id, with the kind of the tile
@@ -704,7 +702,7 @@ func matchTabsByID(tabs []*leapmuxv1.WorkspaceTab, prefix string, allowPrefix bo
 }
 
 // matchWorkspacesByID reads the titles only for an ambiguous prefix, whose candidates show
-// them. A single match needs no title, so it needs no key either.
+// them. A single match needs no title, so it opens no channel to a machine.
 func (l Listing) matchWorkspacesByID(ctx context.Context, workspaces []*leapmuxv1.Workspace, prefix string, allowPrefix bool) (exact bool, matches []cli.Candidate) {
 	var matched []*leapmuxv1.Workspace
 	for _, w := range workspaces {
@@ -715,13 +713,12 @@ func (l Listing) matchWorkspacesByID(ctx context.Context, workspaces []*leapmuxv
 			matched = append(matched, w)
 		}
 	}
-	var titles map[string]string
+	var titles WorkspaceTitles
 	if len(matched) > 1 {
-		// The candidates are useful without their titles also.
-		titles, _ = l.workspaceTitles(ctx, matched)
+		titles = l.workspaceTitles(ctx, matched)
 	}
 	for _, w := range matched {
-		matches = append(matches, cli.Candidate{ID: w.GetId(), Kind: "workspace", Title: titles[w.GetId()]})
+		matches = append(matches, cli.Candidate{ID: w.GetId(), Kind: "workspace", Title: titles.ByID[w.GetId()]})
 	}
 	return false, matches
 }
@@ -1008,38 +1005,52 @@ func (l Listing) byWorkerID(ctx context.Context, kind Kind, prefix string, allow
 	return pick(kind, idLookupDescription(prefix, allowPrefix, true, "name"), matches)
 }
 
-func (l Listing) workspaceTitles(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
-	if l.WorkspaceTitles == nil || len(workspaces) == 0 {
-		return nil, nil
-	}
-	return l.WorkspaceTitles(ctx, workspaces)
+// WorkspaceTitles holds the titles that one machine gave. The zero value is the answer of no machine.
+type WorkspaceTitles struct {
+	// ByID has the titles by the workspace ID.
+	ByID map[string]string
+	// Complete says that the machine has the title of every workspace. A workspace that is absent
+	// here then has no title.
+	Complete bool
 }
 
-// matchWorkspacesByTitle also counts the locked titles. One of them could be the title that
-// the user means, but it cannot stop another workspace from matching, because it can stay
-// locked for ever.
-func (l Listing) matchWorkspacesByTitle(ctx context.Context, workspaces []*leapmuxv1.Workspace, equal func(title string) bool) (matches []cli.Candidate, locked int, err error) {
-	titles, err := l.workspaceTitles(ctx, workspaces)
-	if err != nil {
-		return nil, 0, err
+// Title returns the title of a workspace, which is empty for one without a title. known is false
+// when nobody can say it.
+func (t WorkspaceTitles) Title(workspaceID string) (title string, known bool) {
+	title, known = t.ByID[workspaceID]
+	return title, known || t.Complete
+}
+
+func (l Listing) workspaceTitles(ctx context.Context, workspaces []*leapmuxv1.Workspace) WorkspaceTitles {
+	if l.WorkspaceTitles == nil || len(workspaces) == 0 {
+		return WorkspaceTitles{}
 	}
+	return l.WorkspaceTitles(ctx)
+}
+
+// matchWorkspacesByTitle also counts the workspaces whose title nobody knows now. One of them could
+// be the one that the user means, but it cannot stop another workspace from matching.
+func (l Listing) matchWorkspacesByTitle(ctx context.Context, workspaces []*leapmuxv1.Workspace, equal func(title string) bool) (matches []cli.Candidate, unread int) {
+	titles := l.workspaceTitles(ctx, workspaces)
 	for _, w := range workspaces {
-		title, known := titles[w.GetId()]
+		title, known := titles.Title(w.GetId())
 		if !known {
-			locked++
+			unread++
 		} else if equal(title) {
 			matches = append(matches, cli.Candidate{ID: w.GetId(), Kind: "workspace", Title: title})
 		}
 	}
-	return matches, locked, nil
+	return matches, unread
 }
 
+// bareWorkspaceTitleMatch looks for a title after no ID matched the input. It fails when no title is
+// known at all, because "not found" would then say more than anybody knows.
 func (l Listing) bareWorkspaceTitleMatch(ctx context.Context, workspaces []*leapmuxv1.Workspace, input string) (Target, bool, error) {
-	matches, _, err := l.matchWorkspacesByTitle(ctx, workspaces, func(title string) bool { return strings.EqualFold(title, input) })
-	if err != nil {
-		return Target{}, true, err
-	}
+	matches, unread := l.matchWorkspacesByTitle(ctx, workspaces, func(title string) bool { return strings.EqualFold(title, input) })
 	if len(matches) == 0 {
+		if unread > 0 && unread == len(workspaces) {
+			return Target{}, true, incompleteMetadataError(fmt.Sprintf("title %q", input), KindWorkspace, unread)
+		}
 		return Target{}, false, nil
 	}
 	got, err := pick(KindWorkspace, fmt.Sprintf("title %q", input), matches)
@@ -1152,15 +1163,12 @@ func (l Listing) byTitle(ctx context.Context, kind Kind, title string) (Target, 
 		if err != nil {
 			return Target{}, err
 		}
-		matches, locked, err := l.matchWorkspacesByTitle(ctx, workspaces, func(candidate string) bool { return candidate == title })
-		if err != nil {
-			return Target{}, err
+		matches, unread := l.matchWorkspacesByTitle(ctx, workspaces, func(candidate string) bool { return candidate == title })
+		what := fmt.Sprintf("title %q", title)
+		if unread > 0 && len(matches) == 0 {
+			return Target{}, incompleteMetadataError(what, kind, unread)
 		}
-		got, err := pick(kind, fmt.Sprintf("title %q", title), matches)
-		if notFound := (*cli.Error)(nil); locked > 0 && len(matches) == 0 && errors.As(err, &notFound) {
-			err = notFound.WithHint("this command cannot open the title of %d of your workspaces; select such a workspace by its id", locked)
-		}
-		return got, err
+		return pick(kind, what, matches)
 	}
 	return Target{}, cli.Usagef(`a %s has no title; "title:" selects a tab or a workspace`, kind)
 }

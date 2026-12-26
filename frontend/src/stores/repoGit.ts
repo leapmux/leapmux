@@ -20,6 +20,8 @@ export interface RepoGitState {
   toplevel: string
   branch: string
   originUrl: string
+  /** Which repository this is. Two clones of one repository have the same key. */
+  repositoryKey: string
   isWorktree: boolean
   ahead: number
   behind: number
@@ -90,6 +92,7 @@ export interface RepoGitView {
   untracked: boolean
   isWorktree: boolean | undefined
   originUrl: string | undefined
+  repositoryKey: string | undefined
   toplevel: string | undefined
   repoRoot: string | undefined
   files: GitFileStatusEntry[] | undefined
@@ -257,6 +260,7 @@ const EMPTY_VIEW: RepoGitView = {
   untracked: false,
   isWorktree: undefined,
   originUrl: undefined,
+  repositoryKey: undefined,
   toplevel: undefined,
   repoRoot: undefined,
   files: undefined,
@@ -279,6 +283,7 @@ export function protoToRepoGitPatch(
       : {}),
     branch: status.branch,
     originUrl: status.originUrl,
+    repositoryKey: status.repositoryKey,
     isWorktree: status.isWorktree,
     ahead: status.ahead,
     behind: status.behind,
@@ -608,6 +613,7 @@ export function patchFromGetGitFileStatus(
       toplevel,
       branch: status?.branch ?? '',
       originUrl: status?.originUrl ?? '',
+      repositoryKey: status?.repositoryKey ?? '',
       isWorktree: status?.isWorktree ?? false,
       ahead: status?.ahead ?? 0,
       behind: status?.behind ?? 0,
@@ -645,6 +651,7 @@ export function patchFromNonRepoGetGitFileStatus(
       toplevel: '',
       branch: '',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 0,
       behind: 0,
@@ -700,6 +707,7 @@ export function repoGitView(
     untracked: state.untracked,
     isWorktree: state.isWorktree,
     originUrl: state.originUrl || undefined,
+    repositoryKey: state.repositoryKey || undefined,
     toplevel: state.toplevel || undefined,
     repoRoot: state.repoRoot || undefined,
     files: state.files,

@@ -1,8 +1,8 @@
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { WorkspaceTitles } from '~/stores/accountKeyring.store'
 import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createSectionStore } from '~/stores/section.store'
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createEffect, createRoot, createSignal, onCleanup, untrack } from 'solid-js'
 import { unwrap } from 'solid-js/store'
@@ -22,18 +22,22 @@ export interface StartWorkspaceArgs {
   startPoint?: WorkspaceStartPoint | undefined
   mode?: 'agent' | 'terminal' | undefined
   scratch?: boolean | undefined
+  /** The name of a repository whose shared memory the agent writes into its AGENTS.md, in a new worktree. */
+  incorporateMemoryOf?: string | undefined
 }
 
-/** One new workspace. The client generates the ID, because the seal of the title binds it. */
+/** One new workspace. The client generates the ID, so a repeated request creates it only once. */
 export interface WorkspaceCreationRequest {
   workspaceId: string
   title: string
+  /** The Worker of its first tab, which gets the title. */
+  workerId: string
   sectionId: string
 }
 
 interface WorkspaceCreationOptions {
   sectionStore: ReturnType<typeof createSectionStore>
-  titles: WorkspaceTitles
+  titles: Pick<WorkspaceTitlesStore, 'readTitle' | 'setFirstTitle'>
   drafts: DraftTabStore
   layout: {
     hasProjectedTreeFor: (workspaceId: string) => boolean
@@ -68,11 +72,7 @@ interface AwaitedLayout {
   layoutRetry: LayoutRetry
 }
 
-/**
- * The Hub refused the request, so no workspace exists. After any other failure, one can exist.
- * That includes a title that this browser could not seal: this attempt sent nothing, but an
- * earlier attempt with the same ID can have reached the Hub.
- */
+/** The Hub refused the request, so no workspace exists. After any other failure, one can exist. */
 export function isDefinitiveWorkspaceCreationError(err: unknown): boolean {
   return err instanceof ConnectError && [
     Code.InvalidArgument,
@@ -83,8 +83,11 @@ export function isDefinitiveWorkspaceCreationError(err: unknown): boolean {
   ].includes(err.code)
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i])
+/** The Worker that a launch of `draft` starts the first tab on. */
+function draftWorkerId({ mode, forms }: DraftTab): string {
+  return forms[mode === 'file'
+    ? 'browser'
+    : mode].workerId
 }
 
 /** The title that the launch of `draft` gives its workspace. */
@@ -145,20 +148,19 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
     void opts.loadSections()
   }
 
-  async function send(request: WorkspaceCreationRequest, sealedMeta: Uint8Array): Promise<Workspace> {
+  async function send(request: WorkspaceCreationRequest): Promise<{ workspace: Workspace, created: boolean }> {
     const controller = new AbortController()
     controllers.add(controller)
     try {
       const reply = await workspaceClient.createWorkspace({
         workspaceId: request.workspaceId,
-        sealedMeta,
         sectionId: request.sectionId,
         clientId: laneClientId('workspaces'),
         clientSeq: nextLaneClientSeq('workspaces'),
       }, { signal: controller.signal })
       if (!reply.workspace)
         throw new Error('The Hub returned no workspace.')
-      return reply.workspace
+      return { workspace: reply.workspace, created: reply.created }
     }
     finally {
       controllers.delete(controller)
@@ -167,48 +169,41 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
 
   /**
    * Whether nobody used the workspace of an earlier attempt. The user can have found it in
-   * the sidebar while the answer was lost, and a late retry must not take it from them.
-   * Another revision is a rename, unless `sameTitle` shows that an earlier attempt wrote it.
+   * the sidebar while the answer was lost, and a late retry must not take it from them. A title
+   * that this attempt does not give is a rename, and an unknown title can be one.
    */
-  async function isUntouched(workspace: Workspace, sameTitle: boolean): Promise<boolean> {
-    if ((workspace.revision !== 1n && !sameTitle) || workspace.archiveState === WorkspaceArchiveState.ARCHIVED)
+  async function isUntouched(workspace: Workspace, { title, workerId }: WorkspaceCreationRequest): Promise<boolean> {
+    if (workspace.archiveState === WorkspaceArchiveState.ARCHIVED)
       return false
-    const { tabs } = await workspaceClient.listTabs({ workspaceIds: [workspace.id] })
-    return tabs.length === 0
+    const [{ tabs }, present] = await Promise.all([
+      workspaceClient.listTabs({ workspaceIds: [workspace.id] }),
+      opts.titles.readTitle(workspace.id, workerId).catch(() => undefined),
+    ])
+    return tabs.length === 0 && (present === '' || present === title)
   }
 
-  /**
-   * Give the workspace of an earlier attempt the section and the title of this one. The title
-   * comes last, because its revision tells a later attempt that this correction is complete.
-   */
-  async function correct(workspace: Workspace, request: WorkspaceCreationRequest, sealedMeta: Uint8Array, sameTitle: boolean): Promise<void> {
+  /** Move the workspace of an earlier attempt to the section of this one. */
+  async function correctSection(workspaceId: string, sectionId: string): Promise<void> {
+    if (!sectionId)
+      return
     // The items of this browser can be older than the workspace.
     const { items } = await sectionClient.listSections({})
-    const placed = items.find(item => item.workspaceId === workspace.id)?.sectionId ?? ''
-    if (request.sectionId && placed !== request.sectionId) {
-      await workspaceClient.moveWorkspace({
-        workspaceId: workspace.id,
-        sectionId: request.sectionId,
-        expectedArchiveState: WorkspaceArchiveState.ACTIVE,
-        clientId: laneClientId('workspaces'),
-        clientSeq: nextLaneClientSeq('workspaces'),
-      })
-    }
-    if (!sameTitle) {
-      await workspaceClient.updateWorkspaceMeta({
-        workspaceId: workspace.id,
-        sealedMeta,
-        expectedRevision: workspace.revision,
-        clientId: laneClientId('workspaces'),
-        clientSeq: nextLaneClientSeq('workspaces'),
-      })
-    }
+    if (items.find(item => item.workspaceId === workspaceId)?.sectionId === sectionId)
+      return
+    await workspaceClient.moveWorkspace({
+      workspaceId,
+      sectionId,
+      expectedArchiveState: WorkspaceArchiveState.ACTIVE,
+      clientId: laneClientId('workspaces'),
+      clientSeq: nextLaneClientSeq('workspaces'),
+    })
   }
 
   /**
    * Create a workspace, and resolve its ID. A repeated request with the same ID continues
    * the earlier attempt. `onNewId` reports another ID, which the caller must keep in place
-   * of its own, before the request with it leaves.
+   * of its own, before the request with it leaves. It does not wait for the title, which shows
+   * at once and arrives at the Workers by itself.
    */
   async function createWorkspace(request: WorkspaceCreationRequest, onNewId: (workspaceId: string) => void = () => {}): Promise<string> {
     const current = captureLifetime()
@@ -217,40 +212,32 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         throw new Error('The account changed.')
     }
     let attempt = request
-    let sealedMeta = await opts.titles.sealTitle(attempt.workspaceId, attempt.title)
+    let { workspace, created } = await send(attempt)
     requireCurrent()
-    let workspace = await send(attempt, sealedMeta)
-    requireCurrent()
-    // Each seal has its own nonce, so another envelope comes from an earlier attempt, also
-    // when it holds the same title.
-    if (!sameBytes(workspace.sealedMeta, sealedMeta)) {
-      const sameTitle = await opts.titles.openTitle(workspace) === attempt.title
+    if (!created) {
+      const untouched = await isUntouched(workspace, attempt)
       requireCurrent()
-      if (await isUntouched(workspace, sameTitle)) {
-        requireCurrent()
-        await correct(workspace, attempt, sealedMeta, sameTitle)
+      if (untouched) {
+        await correctSection(workspace.id, attempt.sectionId)
       }
       else {
-        requireCurrent()
         attempt = { ...attempt, workspaceId: generateId() }
         onNewId(attempt.workspaceId)
-        sealedMeta = await opts.titles.sealTitle(attempt.workspaceId, attempt.title)
-        requireCurrent()
-        workspace = await send(attempt, sealedMeta)
+        workspace = (await send(attempt)).workspace
       }
       requireCurrent()
     }
-    opts.titles.rememberTitle(workspace.id, sealedMeta, attempt.title)
     batch(() => {
+      opts.titles.setFirstTitle(workspace.id, attempt.title, attempt.workerId)
       refresh()
-      setAwaitedLayout({ workspaceId: workspace.id, layoutRetry: createLayoutRetry(workspace.id, attempt, sealedMeta, current) })
+      setAwaitedLayout({ workspaceId: workspace.id, layoutRetry: createLayoutRetry(workspace.id, attempt, current) })
     })
     return workspace.id
   }
 
   // A successful creation can precede the delivery of its first tile. The same request again
   // asks the Hub to send it, and creates nothing.
-  function createLayoutRetry(workspaceId: string, request: WorkspaceCreationRequest, sealedMeta: Uint8Array, current: () => boolean): LayoutRetry {
+  function createLayoutRetry(workspaceId: string, request: WorkspaceCreationRequest, current: () => boolean): LayoutRetry {
     const [busy, setBusy] = createSignal(false)
     const [failure, setFailure] = createSignal<string>()
     const retry: LayoutRetry = {
@@ -263,10 +250,10 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         setBusy(true)
         setFailure(undefined)
         try {
-          const reply = await send(request, sealedMeta)
+          const { workspace } = await send(request)
           if (!stillAwaited())
             return
-          if (reply.id !== workspaceId)
+          if (workspace.id !== workspaceId)
             throw new Error('The Hub returned a different workspace.')
           refresh()
         }
@@ -281,6 +268,17 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
     }
     return retry
   }
+
+  const firstTileOf = (workspaceId: string): string | undefined => opts.layout.hasProjectedTreeFor(workspaceId)
+    ? opts.layout.firstLeafIdFor(workspaceId) || undefined
+    : undefined
+
+  // The Hub sent the layout, so nothing waits for it any more, and a late click on Retry sends nothing.
+  createEffect(() => {
+    const awaited = awaitedLayout()
+    if (awaited && firstTileOf(awaited.workspaceId))
+      setAwaitedLayout(undefined)
+  })
 
   /** Wait until the layout holds the first tile of a workspace. It resolves undefined when `keepWaiting` ends. */
   function waitForFirstTile(workspaceId: string, keepWaiting: () => boolean = () => true): Promise<string | undefined> {
@@ -303,9 +301,7 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
             finish()
             return
           }
-          const tileId = opts.layout.hasProjectedTreeFor(workspaceId)
-            ? opts.layout.firstLeafIdFor(workspaceId)
-            : undefined
+          const tileId = firstTileOf(workspaceId)
           if (tileId)
             finish(tileId)
         })
@@ -343,6 +339,7 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         {
           workspaceId,
           title: draftWorkspaceTitle(draft),
+          workerId: draftWorkerId(draft),
           sectionId: draft.targetSectionId ?? opts.sectionStore.getInProgressSection()?.id ?? '',
         },
         (newId) => {
@@ -408,7 +405,18 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
         scratch: args.scratch ?? false,
         origin: seed,
         forms: {
-          agent: { ...fresh.agent, prompt: saved.forms.agent.prompt, attachments: saved.forms.agent.attachments },
+          agent: {
+            ...fresh.agent,
+            prompt: saved.forms.agent.prompt,
+            attachments: saved.forms.agent.attachments,
+            ...(args.incorporateMemoryOf !== undefined
+              ? {
+                  git: initialIntentForMode(GitMode.CreateWorktree),
+                  initialGitMode: GitMode.CreateWorktree,
+                  memoryTask: { repository: args.incorporateMemoryOf, workerId: '', workingDir: '', taskId: '', text: '' },
+                }
+              : {}),
+          },
           terminal: { ...fresh.terminal, initialCommand: saved.forms.terminal.initialCommand, git: initialIntentForMode(GitMode.Current) },
           browser: { ...fresh.browser, url: saved.forms.browser.url },
         },
@@ -443,7 +451,6 @@ export function useWorkspaceCreation(opts: WorkspaceCreationOptions) {
     reset,
     refresh,
     awaitedLayout,
-    clearAwaitedLayout: () => setAwaitedLayout(undefined),
     workspaceToReveal,
     clearReveal: () => setWorkspaceToReveal(undefined),
   }

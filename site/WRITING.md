@@ -78,6 +78,9 @@ shows each command that its reader types, and it links to the owner for the rest
 | The Hermes gateway | `agents/hermes-gateway.md` |
 | The folder in which a new tab starts | `workspace/tabs.md` |
 | The list of tabs that need the user, the snooze, and the turn-end sound | `workspace/attention.md` |
+| Where LeapMux keeps the memory and the titles, what a new machine needs, and what the removal of a machine loses | `workspace/shared-memory.md` |
+| The levels, the modes, the roles, and the import of the shared memory | `workspace/shared-memory.md` |
+| What the archive and the deletion of a workspace keep | `workspace/archive-and-delete.md` |
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
 | Default shortcuts and send keys | `preferences/keyboard-shortcuts.md` |
@@ -164,6 +167,8 @@ of the last column. Run it with `bun test scripts/site-prose.test.mjs`.
 | working folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder, "project folder" |
 | checkout | A directory with a working copy of a repository: the main checkout or a linked worktree | |
 | turn | The work of an agent from your message to its last reply | |
+| shared memory, entry, instructions | The memory of the agents in LeapMux, one fact in it, and the rules that only the user writes | "memory" alone where it can mean RAM, "note" for an entry |
+| role | A job that the user defines for agents | "persona", "profile" |
 | config file | The YAML file of a Hub or a Worker | "configuration file" |
 | approval prompt, question | What an agent asks you above the composer | "control banner", "control request" |
 | tab in LeapMux | Where an agent or a script runs with its own credentials | "managed tab", "spawned tab" |

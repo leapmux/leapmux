@@ -4,6 +4,7 @@ package leapmux.v1;
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/empty.proto";
 import "leapmux/v1/access.proto";
+import "leapmux/v1/account_store.proto";
 import "leapmux/v1/channel.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/tab_creation.proto";
@@ -54,8 +55,8 @@ service WorkerConnectorService {
       returns (RegisterResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
-  // Remove exactly the worker its token identifies. The empty request
-  // prevents a caller from choosing another worker's identity. Refuses
+  // Remove exactly the worker its token identifies. The request has no
+  // worker ID, so a caller cannot choose another worker's identity. Refuses
   // bundled (auto-registered) workers and accepts a repeated call for
   // the same retained deleted row.
   rpc DeregisterSelf(DeregisterSelfRequest) returns (DeregisterSelfResponse) {
@@ -111,18 +112,26 @@ service WorkerConnectorService {
       returns (CheckArtifactViewerRevocationsResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
-  // Return every sealed account keyring that a client of the owner stored for the
-  // calling Worker.
-  rpc GetMySealedAccountKey(GetMySealedAccountKeyRequest) returns (GetMySealedAccountKeyResponse) {
-    option (leapmux.v1.access) = { public: {} }; // WorkerAuthToken
+  // The account store of the owner (see account_store.proto). The token of the Worker
+  // identifies the user. SyncAccountStore confirms what the Worker holds, and it returns the
+  // next step: the next changes, a full copy, or a rebuild.
+  rpc SyncAccountStore(SyncAccountStoreRequest) returns (SyncAccountStoreResponse) {
+    option (leapmux.v1.access) = { public: {} };
   }
-}
-
-message GetMySealedAccountKeyRequest {}
-
-message GetMySealedAccountKeyResponse {
-  // The oldest epoch first. Empty when no client sealed a key for this Worker.
-  repeated bytes sealed_keyrings = 1;
+  // CommitAccountChange gives a change its position. A repeated call with the same change ID
+  // returns the first result.
+  rpc CommitAccountChange(CommitAccountChangeRequest) returns (CommitAccountChangeResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc PutAccountCopyPage(PutAccountCopyPageRequest) returns (PutAccountCopyPageResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc GetAccountCopyPage(GetAccountCopyPageRequest) returns (GetAccountCopyPageResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  rpc RebuildAccountStore(RebuildAccountStoreRequest) returns (RebuildAccountStoreResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
 }
 
 message CheckArtifactViewerRevocationsRequest {
@@ -246,9 +255,9 @@ message ListOwnedTabsForWorkerResponse {
   string owner_user_id = 2;
 }
 
-// WorkerTabState identifies one tab that the Hub still owns and states whether
-// the workspace that contains it is archived. It carries no workspace, tile,
-// or position because the Worker keeps placement only in pending creation intent.
+// WorkerTabState identifies one tab that the Hub still owns, its workspace, and
+// whether this workspace is archived. It carries no tile and no position, because
+// the Worker keeps these only in pending creation intent.
 message WorkerTabState {
   // The tab. Its owner is the response's owner_user_id: the Hub's query binds
   // that one owner, so every row of one response shares it. A FILE or IMAGE
@@ -260,6 +269,8 @@ message WorkerTabState {
   // so their reconciliation ignores the owner.
   TabIdent tab = 1;
   WorkspaceArchiveState archive_state = 2;
+  // The Worker gives an agent the shared memory of this workspace.
+  string workspace_id = 3;
 }
 
 // WorkerManagementService manages worker registration keys and listings on Hub
@@ -317,18 +328,6 @@ service WorkerManagementService {
   rpc DeregisterWorker(DeregisterWorkerRequest) returns (DeregisterWorkerResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
-  // Read the public keys of one active worker. Answers for an offline Worker also.
-  rpc GetWorkerPublicKeys(GetWorkerPublicKeysRequest) returns (GetWorkerPublicKeysResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
-  }
-}
-
-message GetWorkerPublicKeysRequest {
-  string worker_id = 1;
-}
-
-message GetWorkerPublicKeysResponse {
-  WorkerPublicKeys public_keys = 1;
 }
 
 // --- Registration messages ---
@@ -410,10 +409,13 @@ message RecoverRegistrationRequest {
   bytes signature = 3;
 }
 
-// DeregisterSelfRequest is empty on purpose: the worker token in the
+// DeregisterSelfRequest has no worker ID on purpose: the worker token in the
 // Authorization header is the only identity, so a caller cannot choose
 // another worker to remove.
-message DeregisterSelfRequest {}
+message DeregisterSelfRequest {
+  // The user knows that no other machine holds the titles and the shared memory.
+  bool accept_last_copy = 1;
+}
 
 message DeregisterSelfResponse {}
 
@@ -512,6 +514,8 @@ message GetWorkerResponse {
 
 message DeregisterWorkerRequest {
   string worker_id = 1;
+  // The user knows that no other machine holds the titles and the shared memory.
+  bool accept_last_copy = 2;
 }
 
 message DeregisterWorkerResponse {}
@@ -625,8 +629,8 @@ message ConnectResponse {
     WorkerTabInventoryResponse worker_tab_inventory_resp = 16;
     // Convergence nudge (unsolicited).
     ReconcileNudge reconcile_nudge = 17;
-    // Account key nudge (unsolicited).
-    AccountKeyNudge account_key_nudge = 18;
+    // The account store has news for this Worker (unsolicited): see AccountStoreNudge.
+    AccountStoreNudge account_store_nudge = 18;
   }
 }
 
@@ -646,10 +650,11 @@ message ConnectResponse {
 // listing the tabs would add a second, staler source of truth for the same fact.
 message ReconcileNudge {}
 
-// AccountKeyNudge asks a worker to fetch its sealed account keyrings now, with
-// GetMySealedAccountKey. It carries no key and no epoch, because the call reads the
-// authoritative rows.
-message AccountKeyNudge {}
+// AccountStoreNudge asks a Worker to call SyncAccountStore now: a new change waits, another
+// Worker needs a full copy, its own full copy is complete, the order started again, the user
+// deleted a workspace, or the list of the Workers changed. It carries no content, because
+// that call reads the authoritative rows. A Worker that misses it asks at its next connection.
+message AccountStoreNudge {}
 
 // WorkerIdentity tells a worker who owns it. The Hub enqueues it as the FIRST
 // message on every stream, before publishing the connection in the worker

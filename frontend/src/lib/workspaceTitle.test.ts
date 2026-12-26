@@ -1,8 +1,9 @@
+import type { WorkspaceTitle } from './workspaceTitle'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_WORKSPACE_TITLE, LOCKED_WORKSPACE_LABEL, searchableWorkspaceTitle, titleFromCheckout, titleFromLaunch, workspaceTitleText } from './workspaceTitle'
+import { DEFAULT_WORKSPACE_TITLE, searchableWorkspaceTitle, titleFromCheckout, titleFromLaunch, workspaceTitleText } from './workspaceTitle'
 
 const everySource = {
   prompt: 'Fix the login',
@@ -62,11 +63,13 @@ describe('titleFromLaunch', () => {
 })
 
 describe('the text of a title', () => {
-  it('states a locked title, and only searches an open one', () => {
-    expect(workspaceTitleText({ kind: 'open', title: 'Auth' })).toBe('Auth')
-    expect(workspaceTitleText({ kind: 'locked' })).toBe(LOCKED_WORKSPACE_LABEL)
-    expect(workspaceTitleText({ kind: 'opening' })).toBe('Loading title…')
-    expect(searchableWorkspaceTitle({ kind: 'open', title: 'Auth' })).toBe('Auth')
-    expect(searchableWorkspaceTitle({ kind: 'locked' })).toBe('')
+  it.each([
+    [{ kind: 'known', title: 'Auth', changeId: 'x' }, 'Auth', 'Auth'],
+    [{ kind: 'known', title: '', changeId: '' }, 'Untitled workspace', ''],
+    [{ kind: 'loading' }, 'Loading title…', ''],
+    [{ kind: 'unavailable' }, 'Title unavailable', ''],
+  ] satisfies [WorkspaceTitle, string, string][])('%o', (title, text, searchable) => {
+    expect(workspaceTitleText(title)).toBe(text)
+    expect(searchableWorkspaceTitle(title)).toBe(searchable)
   })
 })

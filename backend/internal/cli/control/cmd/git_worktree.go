@@ -55,6 +55,7 @@ tab's checkout.`,
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "create <branch>",
+			Aliases: []string{"new"},
 			Short:   "Create a new linked git worktree on a new branch",
 			Mutates: true,
 			Examples: []cli.Example{

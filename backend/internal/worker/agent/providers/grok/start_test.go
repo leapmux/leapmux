@@ -220,7 +220,7 @@ func TestStartGrokReadsTheHandshake(t *testing.T) {
 func TestStartGrokClosesTheSessionThatAContextClearReplaces(t *testing.T) {
 	a, requests, _ := startFakeGrok(t, agent.Options{})
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "grok-new-2", sessionID)
 

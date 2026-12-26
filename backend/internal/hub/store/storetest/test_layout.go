@@ -19,7 +19,7 @@ func (s *Suite) testLayout(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "layout-enum-user")
 		uid := userid.MustNew(user.ID)
-		wsID := SeedWorkspace(t, st, user.ID, "Enum WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 		worker := SeedWorker(t, st, user.ID)
 
 		// Invalid NodeKind (0 and 99).
@@ -85,8 +85,8 @@ func (s *Suite) testLayout(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "layout-fw-user")
 		uid := userid.MustNew(user.ID)
-		wsA := SeedWorkspace(t, st, user.ID, "WS A")
-		wsB := SeedWorkspace(t, st, user.ID, "WS B")
+		wsA := SeedWorkspace(t, st, user.ID)
+		wsB := SeedWorkspace(t, st, user.ID)
 
 		fwRoot := id.Generate()
 		winID := id.Generate()
@@ -188,8 +188,8 @@ func (s *Suite) testLayout(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "layout-tab-user")
 		uid := userid.MustNew(user.ID)
-		wsActive := SeedWorkspace(t, st, user.ID, "Active WS")
-		wsArchived := SeedWorkspace(t, st, user.ID, "Archived WS")
+		wsActive := SeedWorkspace(t, st, user.ID)
+		wsArchived := SeedWorkspace(t, st, user.ID)
 		workerA := SeedWorker(t, st, user.ID)
 		workerB := SeedWorker(t, st, user.ID)
 
@@ -323,7 +323,7 @@ func (s *Suite) testLayout(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "layout-pin-user")
 		uid := userid.MustNew(user.ID)
-		wsID := SeedWorkspace(t, st, user.ID, "Pin WS")
+		wsID := SeedWorkspace(t, st, user.ID)
 		worker := SeedWorker(t, st, user.ID)
 		now := time.Now().UTC().Truncate(time.Millisecond)
 

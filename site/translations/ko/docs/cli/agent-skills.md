@@ -3,7 +3,7 @@ title: "Agent Skills"
 description: "코딩 에이전트가 LeapMux로 작업을 여러 에이전트에 나누어 맡기고, 다른 의견을 구하고, 작업을 넘기고, 아티팩트를 게시하게 합니다. 설치와 업데이트 방법도 설명합니다."
 type: docs
 weight: 7
-source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+source_blob: 0672a0ef136f6b5917d08e8b3f1a815874796207
 ---
 
 Agent Skills가 있으면 사용자가 LeapMux에서 직접 하는 일을 에이전트 하나가 대신할 수 있습니다. 다른 에이전트를 시작하고, 기다리고, 질문에 답하고, 작업 결과를 합칩니다. 스킬은 코딩 에이전트가 필요할 때 읽는 지침을 담은 텍스트 파일입니다. LeapMux에는 스킬 7개가 들어 있습니다.
@@ -83,7 +83,7 @@ LeapMux는 시작할 때 홈 폴더에 있는 스킬 사본을 업데이트합�
 
 | 스킬 | 스킬의 추가 페이지 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [워크트리](/skills/leapmux/references/worktree-coordination.md), [합친 작업의 검증](/skills/leapmux/references/integration-verification.md), [원격 명령](/skills/leapmux/references/remote-execution.md), [브라우저 명령](/skills/leapmux/references/browser.md), [명령 세부 정보](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [워크트리](/skills/leapmux/references/worktree-coordination.md), [합친 작업의 검증](/skills/leapmux/references/integration-verification.md), [원격 명령](/skills/leapmux/references/remote-execution.md), [브라우저 명령](/skills/leapmux/references/browser.md), [공유 메모리](/skills/leapmux/references/memory.md), [명령 세부 정보](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [형식과 한도](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [검토용 스키마](/skills/leapmux-review/references/review-schemas.md) |

@@ -112,8 +112,6 @@ interface LauncherOptions {
    * launching from the no-workspace welcome screen.
    */
   ensureWorkspace?: (draftId: string) => Promise<{ workspaceId: string, tileId: string } | undefined>
-  /** Why no launch can create a workspace now, or undefined when one can. */
-  newWorkspaceBlock?: () => string | undefined
   /** Record a closed editing dirty draft and its in-memory attachments for unified reopen. */
   onDraftClosed?: ((
     draft: DraftTab,
@@ -424,11 +422,6 @@ export function useLauncher(opts: LauncherOptions) {
     const reason = workspaceBlock(d)
     if (reason || d.review)
       return reason || d.review
-    const creationBlock = d.workspaceId
-      ? undefined
-      : opts.newWorkspaceBlock?.()
-    if (creationBlock)
-      return creationBlock
     const id = draftCheckoutPinId(d)
     if (id && !opts.pins.ready(id))
       return 'This pinned location is unavailable. Choose a folder again.'

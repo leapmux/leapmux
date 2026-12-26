@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -28,6 +29,8 @@ func (svc *Service) createAgentRecordForForkUsing(ctx context.Context, queries *
 	// source tab may still be open and holds idx_agents_open_native_owner for it.
 	params.PendingResumeSessionID = ""
 	params.ForkedFromAgentID = source.ID
+	params.RoleID = cmp.Or(params.RoleID, source.RoleID)
+	params.WithoutWorkspaceMemory = params.WithoutWorkspaceMemory || source.WithoutWorkspaceMemory
 	params.Resumed = 1
 	if err := svc.createAgentRecordUsing(ctx, queries, params); err != nil {
 		return fmt.Errorf("create forked agent: %w", err)
@@ -46,6 +49,12 @@ func (svc *Service) createAgentRecordForForkUsing(ctx context.Context, queries *
 	}
 	if err := cloneAgentTranscript(ctx, queries, source.ID, params.ID); err != nil {
 		return fmt.Errorf("copy forked agent transcript: %w", err)
+	}
+	if err := errors.Join(
+		queries.CloneMemorySessionForFork(ctx, db.CloneMemorySessionForForkParams{TargetAgentID: params.ID, SourceAgentID: source.ID}),
+		queries.CloneMemoryObjectsForFork(ctx, db.CloneMemoryObjectsForForkParams{TargetAgentID: params.ID, SourceAgentID: source.ID}),
+	); err != nil {
+		return fmt.Errorf("copy what the forked session knows of the memory: %w", err)
 	}
 	if err := cloneArchivedChildTree(ctx, queries, source.ID, params.ID); err != nil {
 		return fmt.Errorf("copy forked agent child transcripts: %w", err)
@@ -106,6 +115,12 @@ func (svc *Service) createAgentRecordWithTranscriptUsing(ctx context.Context, qu
 		// Its complete Worker transcript is what the reader saw in that tab.
 		if err := cloneAgentTranscript(ctx, queries, sourceID, params.ID); err != nil {
 			return fmt.Errorf("copy the prior Worker transcript: %w", err)
+		}
+		if err := errors.Join(
+			queries.CloneMemorySessionsForResume(ctx, db.CloneMemorySessionsForResumeParams{TargetAgentID: params.ID, SourceAgentID: sourceID}),
+			queries.CloneMemoryObjectsForResume(ctx, db.CloneMemoryObjectsForResumeParams{TargetAgentID: params.ID, SourceAgentID: sourceID}),
+		); err != nil {
+			return fmt.Errorf("copy what the prior sessions know of the memory: %w", err)
 		}
 		if err := cloneArchivedChildTree(ctx, queries, sourceID, params.ID); err != nil {
 			return fmt.Errorf("copy the prior Worker child transcripts: %w", err)

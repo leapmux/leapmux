@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
@@ -32,7 +33,7 @@ type Agent struct {
 	// dispatchMu guards the error while the next native row determines whether it repeats.
 	pendingRunError *agent.CapturedTranscript
 	clock           quartz.Clock
-	runtimeDir      string
+	directory       *agentdir.Dir // Private. It is nil in a test without a process.
 	bridgeSecret    string
 	bridge          *providerkit.HTTPEndpoint
 	cleanupOnce     sync.Once
@@ -97,12 +98,12 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 	return providerkit.PublishTurnStateTo(a.sink, agent.TurnState{Active: active, Steerable: steerable}, seq)
 }
 
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendNativeInput(nil, content, attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendNativeInput(nil, providerkit.JoinMemory(input), input.Attachments)
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendNativeInput(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendNativeInput(&sessionID, providerkit.JoinMemory(input), input.Attachments)
 }
 
 func (a *Agent) sendNativeInput(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
@@ -229,4 +230,4 @@ func (a *Agent) Interrupt(stop agent.StopContext) error {
 }
 
 // ClearContext requires a fresh native process because RPC has no reset route.
-func (a *Agent) ClearContext() (string, error) { return "", agent.ErrContextClearUnsupported }
+func (a *Agent) ClearContext(string) (string, error) { return "", agent.ErrContextClearUnsupported }

@@ -70,7 +70,7 @@ var _ agent.ContextCompactor = (*Agent)(nil)
 // A steer that reaches an idle session is not lost: Grok runs it as a turn of
 // its own, which the queue notification then reports as an agent turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
+	content, attachments := providerkit.JoinMemory(request.Input()), request.Attachments
 	if !a.PromptActive() {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
@@ -166,6 +166,6 @@ func grokSteerContent(content string, attachments []agent.ClassifiedAttachment) 
 // makes the summary turn, and reports its size on an `auto_compact_completed`
 // notification.
 func (a *Agent) CompactContext() error {
-	_, err := a.SendInput(grokCompactCommand, nil)
+	_, err := a.SendInput(agent.Input{Text: grokCompactCommand})
 	return err
 }

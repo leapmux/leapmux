@@ -28,7 +28,8 @@ const (
 // closed or deleted for longer than the retention period, expired unreferenced
 // artifacts, the attention rows of tabs that are not open, and the rows of the
 // queued inputs that someone removed longer than
-// inputqueue.RemovedInputRetention ago. A random jitter of up to
+// inputqueue.RemovedInputRetention ago, and the tasks for AGENTS.md that the user
+// started longer than memoryIncorporationRetention ago. A random jitter of up to
 // cleanupJitter is added before each run. The returned channel closes after
 // the loop stops.
 func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock) <-chan struct{} {
@@ -107,6 +108,9 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 			AgentTabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
 			TerminalTabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
 		})
+	})
+	cleanupStep(ctx, "tasks for AGENTS.md", func() (sql.Result, error) {
+		return queries.DeleteMemoryIncorporationsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-memoryIncorporationRetention)))
 	})
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.

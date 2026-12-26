@@ -85,6 +85,7 @@ func TestAutomaticNativeRefusalKeepsAManualFallbackWithoutRetry(t *testing.T) {
 	publishPermission(t, a, "approval")
 	require.Eventually(t, a.approvalWork.Idle, 30*time.Second, time.Millisecond)
 	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
 	a.queuePermissionApprovals()
 	require.Eventually(t, a.approvalWork.Idle, 30*time.Second, time.Millisecond)
 	assert.Equal(t, int32(1), count.Load())

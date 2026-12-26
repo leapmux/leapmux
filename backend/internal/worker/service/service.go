@@ -32,6 +32,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/accountstore"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -229,6 +230,11 @@ type Service struct {
 	// New. The hub never sees these rows; clients fetch payloads over E2EE.
 	TabPayloads *TabPayloadStore
 
+	// AccountStore holds the titles of the workspaces and the shared memory of the owner.
+	// Bootstrap sets it with SetUpAccountStore; nil in a Service that a test builds without
+	// one, which answers no call of the account store.
+	AccountStore *accountstore.Store
+
 	// Browsers runs the Chromium behind the BROWSER tabs. Bootstrap sets it;
 	// nil in a Service that a test builds without one, where a close of a
 	// BROWSER tab releases nothing.
@@ -289,6 +295,11 @@ type Service struct {
 	// sync.WaitGroup, because Shutdown waits for it only until the shutdown
 	// deadline.
 	Cleanup drain.Counter
+
+	// remoteQuestions has each question about a changed remote that is on its way to the Hub.
+	remoteQuestions sync.Map
+	// passageLooks asks the loop of the passages for a look (StartMemoryPassageLoop).
+	passageLooks chan struct{}
 
 	// forceStops shares a process replacement result for one captured process and turn scope.
 	// Closing the result channel publishes its error to every concurrent caller.
@@ -357,7 +368,6 @@ type Service struct {
 	// One field for both, composed at the call site: bootstrap starts the loops
 	// and is therefore the only place that knows what order they must stop in.
 	stopBackgroundLoops func(*drain.Deadline)
-	accountKeyring      accountKeyringSync
 	resumeSchedulerMu   sync.Mutex
 	agentResumer        *AgentResumer
 
@@ -916,7 +926,7 @@ func New(cfg Config) *Service {
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
-	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
+	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}), passageLooks: make(chan struct{}, 1),
 		Config:          cfg,
 		displayName:     cfg.Name,
 		Queries:         queries,
@@ -1006,6 +1016,7 @@ func New(cfg Config) *Service {
 	svc.Output.SetControlRequestedFunc(func(agentID string) {
 		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
 	})
+	svc.Output.SetAutomaticAnswerFuncs(func() bool { return svc.sharedMemoryOn(bgCtx()) }, svc.startAutomaticAnswer)
 	svc.Output.SetPrivateEventCallbacks(
 		func(agentID string) { svc.publishAgentState(bgCtx(), agentID, "", 0) },
 		func(agentID string) { svc.publishAgentControls(bgCtx(), agentID) },
@@ -1099,6 +1110,7 @@ func New(cfg Config) *Service {
 		},
 	)
 	svc.GitRepos.SetOnDirsResolved(svc.republishTabsForGitDirs)
+	svc.GitRepos.SetOnFlushed(svc.lookForMemoryPassages)
 
 	// Wire automatic retries to the input queue, which owns the scheduled
 	// items, their deadlines, and the server-error backoff. A provider asks
@@ -1187,6 +1199,8 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	// not wait for the old process's exit handler to have said so.
 	svc.Output.NoteAgentProcessStarted(opts.AgentID)
 	svc.abandonUnownedTurn(opts.AgentID)
+	opts.MemoryStartText = svc.memoryStartText(context.WithoutCancel(ctx), opts)
+	opts.SharedMemory = svc.sharedMemoryOn(ctx)
 	settings, err := start(ctx, opts, sink)
 	if err == nil {
 		// A handshake can publish provider activity before the process accepts
@@ -1316,6 +1330,19 @@ func (svc *Service) resetStoredSession(agentID string) error {
 	return nil
 }
 
+// inTransaction commits what fn writes, or nothing of it.
+func (svc *Service) inTransaction(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("start a transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (svc *Service) getAgentByID(ctx context.Context, agentID string) (db.Agent, error) {
 	if svc.getAgentByIDFn != nil {
 		return svc.getAgentByIDFn(ctx, agentID)
@@ -1366,6 +1393,7 @@ func (svc *Service) RestoreState() {
 	} else if endedCount > 0 {
 		slog.Info("marked background tasks interrupted on boot", "count", endedCount)
 	}
+	svc.recordAutomaticAnswersAfterRestart(ctx)
 	// A deadline that passed while the Worker was off is due at once.
 	svc.armTabSnooze(0)
 }
@@ -1957,6 +1985,14 @@ func (svc *Service) saveTerminalExit(tid string, snapshot terminalExitSnapshot) 
 type ownerOnlyRegistrar struct {
 	r                       registrar
 	metadataOnlyPayloadLogs bool
+	refusesAgents           bool
+}
+
+// userOnly registers procedures of userOnlyProcedures. The returned registrar refuses every
+// agent before the handler runs.
+func (o ownerOnlyRegistrar) userOnly() ownerOnlyRegistrar {
+	o.refusesAgents = true
+	return o
 }
 
 // withMetadataOnlyPayloadLogs keeps structured payload contents out of the
@@ -1988,6 +2024,10 @@ func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, ha
 		handler = func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender, procedure: procedure})
 		}
+	}
+	if o.refusesAgents {
+		o.r.userOnly[procedure] = true
+		handler = refuseAgents(userOnlyProcedures[procedure], handler)
 	}
 	o.r.register(procedure, guardOwnerOnly, mode, handler)
 }
@@ -2163,7 +2203,7 @@ func (svc *Service) OwnerUsername(user userid.UserID) string {
 //
 // It is the ONLY authorization axis the Worker has, and that is by construction
 // rather than by simplification: a Worker is registered by exactly one user
-// (workers.registered_by), it stores no workspace id, and the Hub opens a
+// (workers.registered_by), a workspace restricts nobody, and the Hub opens a
 // channel only for that user -- so "the caller owns this Worker" and "the caller
 // owns every row this Worker holds" are the same statement. There is nothing
 // finer to narrow on.

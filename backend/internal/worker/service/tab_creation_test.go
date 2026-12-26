@@ -103,6 +103,7 @@ func TestTabCreation_PreservesEveryResourceWhilePublicationWaits(t *testing.T) {
 				row, err := svc.Queries.GetAgentByID(t.Context(), "pending")
 				require.NoError(t, err)
 				assert.False(t, row.ClosedAt.Valid)
+				assert.Equal(t, "workspace", row.WorkspaceID, "a new agent knows the workspace of its placement")
 			case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 				row, err := svc.Queries.GetTerminal(t.Context(), "pending")
 				require.NoError(t, err)

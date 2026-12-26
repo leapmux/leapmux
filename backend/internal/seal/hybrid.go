@@ -1,15 +1,9 @@
-// Package seal implements the two stored envelope formats that keep account
-// metadata away from the Hub:
+// Package seal implements the two envelope formats that keep the data of an account
+// away from the Hub, which stores each envelope until every Worker has its content:
 //
-//   - LMXS seals a payload to the public keys of one Worker (SealHybrid).
-//   - LMXM seals the private metadata of a workspace with an account metadata key
-//     (SealWorkspaceMeta).
-//
-// It also reads and writes the Recovery Key, the text form of a keyring.
-//
-// frontend/src/lib/metadataCrypto.ts implements the same formats. The files
-// testdata/hybrid_seal_vectors.json and testdata/metadata_seal_vectors.json hold
-// the vectors that both implementations must reproduce.
+//   - LMXC seals one change of the account store, or one page of a full copy, with a
+//     key of its own (SealChange, SealCopy).
+//   - LMXS seals this key to the public keys of one Worker (WrapChangeKey).
 package seal
 
 import (
@@ -32,18 +26,16 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
-// PurposeAccountKeyring is the purpose of an LMXS envelope that holds an
-// AccountMetadataKeyring. The purpose is part of the associated data, so an
-// envelope of another purpose never opens as a keyring.
-const PurposeAccountKeyring = "account-keyring"
-
 const (
-	magicEnd             = len(contracts.HybridSealMagic)
+	hybridMagic    = "LMXS"
+	hybridVersion  = 1
+	hybridKDFLabel = "leapmux-hybrid-seal-v1"
+
+	magicEnd             = len(hybridMagic)
 	versionEnd           = magicEnd + 1
 	hybridPointEnd       = versionEnd + contracts.P521PublicKeySize
 	hybridHeaderSize     = hybridPointEnd + contracts.MlkemCiphertextSize
 	hybridMinEnvelope    = hybridHeaderSize + chacha20poly1305.Overhead
-	hybridMaxPlaintext   = contracts.HybridSealMaxEnvelopeBytes - hybridMinEnvelope
 	hybridExpandCounter  = 0x01
 	hybridAEADNonceBytes = chacha20poly1305.NonceSize
 )
@@ -52,7 +44,7 @@ const (
 // of the envelope differs. It never says which, because the AEAD cannot tell.
 var ErrOpen = errors.New("the envelope does not open with this key and context")
 
-// hybridEntropy holds the random inputs of SealHybrid, which the vectors fix.
+// hybridEntropy holds the random inputs of sealHybrid, which the vectors fix.
 type hybridEntropy struct {
 	p521Key     func() (*ecdh.PrivateKey, error)
 	encapsulate func(ek *mlkem.EncapsulationKey1024) (sharedKey, ciphertext []byte)
@@ -65,16 +57,9 @@ var systemHybridEntropy = hybridEntropy{
 	},
 }
 
-// SealHybrid seals plaintext to the Worker that holds the private half of keys.
-// The caller must have checked keys against its pin of that Worker.
-func SealHybrid(keys *leapmuxv1.WorkerPublicKeys, workerID, purpose string, plaintext []byte) ([]byte, error) {
-	return sealHybrid(systemHybridEntropy, keys, workerID, purpose, plaintext)
-}
-
-func sealHybrid(rnd hybridEntropy, keys *leapmuxv1.WorkerPublicKeys, workerID, purpose string, plaintext []byte) ([]byte, error) {
-	if len(plaintext) > hybridMaxPlaintext {
-		return nil, fmt.Errorf("the payload is %d bytes, and an envelope holds at most %d", len(plaintext), hybridMaxPlaintext)
-	}
+// sealHybrid seals plaintext to keys. The associated data covers each value of context,
+// and a reader must give the same ones.
+func sealHybrid(rnd hybridEntropy, keys *leapmuxv1.WorkerPublicKeys, plaintext []byte, context ...string) ([]byte, error) {
 	recipient, err := recipientFingerprint(keys)
 	if err != nil {
 		return nil, err
@@ -100,12 +85,12 @@ func sealHybrid(rnd hybridEntropy, keys *leapmuxv1.WorkerPublicKeys, workerID, p
 	defer noise.Zero(kemSecret)
 
 	envelope := make([]byte, 0, hybridMinEnvelope+len(plaintext))
-	envelope = append(envelope, contracts.HybridSealMagic...)
-	envelope = append(envelope, contracts.HybridSealVersion)
+	envelope = append(envelope, hybridMagic...)
+	envelope = append(envelope, hybridVersion)
 	envelope = append(envelope, ephemeral.PublicKey().Bytes()...)
 	envelope = append(envelope, kemCiphertext...)
 
-	aad, err := hybridAAD(envelope, recipient, workerID, purpose)
+	aad, err := hybridAAD(envelope, recipient, context...)
 	if err != nil {
 		return nil, err
 	}
@@ -116,11 +101,8 @@ func sealHybrid(rnd hybridEntropy, keys *leapmuxv1.WorkerPublicKeys, workerID, p
 	return aead.Seal(envelope, make([]byte, hybridAEADNonceBytes), plaintext, aad), nil
 }
 
-// OpenHybrid opens an envelope that a client sealed to key for workerID and purpose.
-func OpenHybrid(key *noise.CompositeKeypair, workerID, purpose string, envelope []byte) ([]byte, error) {
-	if err := ValidateHybridHeader(envelope); err != nil {
-		return nil, err
-	}
+// openHybrid opens an envelope that passed validateHybridHeader.
+func openHybrid(key *noise.CompositeKeypair, envelope []byte, context ...string) ([]byte, error) {
 	keys, err := workerkeys.Of(key)
 	if err != nil {
 		return nil, err
@@ -145,7 +127,7 @@ func OpenHybrid(key *noise.CompositeKeypair, workerID, purpose string, envelope 
 		return nil, fmt.Errorf("decapsulate the ML-KEM secret: %w", err)
 	}
 	defer noise.Zero(kemSecret)
-	aad, err := hybridAAD(header, recipient, workerID, purpose)
+	aad, err := hybridAAD(header, recipient, context...)
 	if err != nil {
 		return nil, err
 	}
@@ -160,18 +142,14 @@ func OpenHybrid(key *noise.CompositeKeypair, workerID, purpose string, envelope 
 	return plaintext, nil
 }
 
-// ValidateHybridHeader checks what a reader without the key can check: the magic,
-// the version, the size, and the ephemeral point. The Hub stores no envelope that
-// fails it.
-func ValidateHybridHeader(envelope []byte) error {
-	if len(envelope) < hybridMinEnvelope || len(envelope) > contracts.HybridSealMaxEnvelopeBytes {
-		return fmt.Errorf("the sealed keyring is %d bytes, want %d to %d", len(envelope), hybridMinEnvelope, contracts.HybridSealMaxEnvelopeBytes)
-	}
-	if err := checkMagic(envelope, contracts.HybridSealMagic, contracts.HybridSealVersion); err != nil {
+// validateHybridHeader checks the magic, the version, and the ephemeral point of an
+// envelope with at least hybridMinEnvelope bytes.
+func validateHybridHeader(envelope []byte) error {
+	if err := checkMagic(envelope, hybridMagic, hybridVersion); err != nil {
 		return err
 	}
 	if _, err := noise.ParseP521PublicKey(envelope[versionEnd:hybridPointEnd]); err != nil {
-		return fmt.Errorf("the ephemeral key of the sealed keyring: %w", err)
+		return fmt.Errorf("the ephemeral key of the envelope: %w", err)
 	}
 	return nil
 }
@@ -196,11 +174,11 @@ func recipientFingerprint(keys *leapmuxv1.WorkerPublicKeys) ([sha256.Size]byte, 
 
 // hybridAAD covers the whole header, so a changed ephemeral key or ML-KEM
 // ciphertext fails the authentication.
-func hybridAAD(header []byte, recipient [sha256.Size]byte, workerID, purpose string) ([]byte, error) {
-	aad := make([]byte, 0, len(header)+len(recipient)+4+len(workerID)+len(purpose))
+func hybridAAD(header []byte, recipient [sha256.Size]byte, context ...string) ([]byte, error) {
+	aad := make([]byte, 0, len(header)+len(recipient)+256)
 	aad = append(aad, header...)
 	aad = append(aad, recipient[:]...)
-	return appendStrings(aad, workerID, purpose)
+	return appendStrings(aad, context...)
 }
 
 // appendStrings appends each value after its length, so no two lists of values
@@ -221,7 +199,7 @@ func hybridAEAD(dhSecret, kemSecret, aad []byte) (aeadCipher, error) {
 	ikm = append(ikm, dhSecret...)
 	ikm = append(ikm, kemSecret...)
 	defer noise.Zero(ikm)
-	prk := hmacBlake2b([]byte(contracts.HybridSealKdfLabel), ikm)
+	prk := hmacBlake2b([]byte(hybridKDFLabel), ikm)
 	defer noise.Zero(prk)
 	key := hmacBlake2b(prk, aad, []byte{hybridExpandCounter})
 	defer noise.Zero(key)

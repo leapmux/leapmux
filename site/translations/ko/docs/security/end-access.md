@@ -3,7 +3,7 @@ title: "접근 권한 회수하기"
 description: "LeapMux를 쓰던 기기를 도난당했을 때 할 일과 앱, 브라우저, Worker, 사용자의 접근 권한을 회수하거나 Hub의 모든 자격 증명을 무효화하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
+source_blob: cb1be3be7e0c03a817c68245a6cfd17a365d8e6b
 ---
 
 이 페이지에서는 기기를 도난당했을 때 할 일과, 계정이나 Hub에 대한 그 밖의 접근 권한을 회수하는 방법을 설명합니다.
@@ -13,7 +13,7 @@ source_blob: c05e3682102ea7f7275a107e4d330d3371b82084
 다른 기기에서 다음 단계를 순서대로 진행하세요. 도난당한 기기에서 LeapMux를 Solo 모드로만 사용했다면 Hub도 그 기기에 있었으므로, 5단계만 도움이 됩니다.
 
 1. **그 기기의 패스키를 제거하세요.** **Preferences → Account**를 여세요. **Passkeys** 아래에서 해당 패스키 옆의 **Remove**를 클릭하세요. 비밀번호를 바꿔도 패스키는 계속 작동하므로 이 단계를 먼저 하세요. 이 패스키가 유일한 패스키이고 비밀번호가 없다면, LeapMux가 여기에서 새 비밀번호를 요청합니다.
-2. **그 기기에서 Worker를 실행했다면 등록을 해제하세요.** 사이드바의 **Workers** 섹션에서 그 컴퓨터의 메뉴를 열고 **Deregister…**\ 를 선택하세요. 이 단계를 건너뛰면, 그 기기의 파일을 가진 사람이 사용자의 권한으로 작업하는 자격 증명을 계속 받을 수 있습니다. 다른 Worker가 있으면, 이 단계를 마친 뒤 앱이 [제목 암호화 키](/docs/self-hosting/managing-workers/#remove-a-worker)를 새로 만듭니다. 그러면 그 기기에서는 이후에 작성한 워크스페이스 제목을 읽을 수 없습니다. 다른 Worker가 없으면, Worker를 추가할 때까지 이전에 쓰던 제목 암호화 키가 계속 사용됩니다. 앱이 새 키를 만들면 [Recovery Key 저장하기](/docs/preferences/account/#save-your-recovery-key)를 참고해 Recovery Key를 다시 다운로드하세요.
+2. **그 기기에서 Worker를 실행했다면 등록을 해제하세요.** 사이드바의 **Workers** 섹션에서 그 컴퓨터의 메뉴를 열고 **Deregister…**\ 를 선택하세요. 이 단계를 건너뛰면, 그 기기의 파일을 가진 사람이 사용자의 권한으로 작업하는 자격 증명을 계속 받을 수 있습니다. 등록을 해제한 뒤에는 워크스페이스 제목이나 [공유 메모리](/docs/workspace/shared-memory/)가 바뀌어도 그 기기에 전달되지 않습니다. 이미 받은 사본은 그 기기에 남습니다. 사용자의 유일한 컴퓨터였다면 [제목과 공유 메모리를 모두 잃게 되므로](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles), 앱이 한 번 더 확인합니다.
 3. **비밀번호를 바꾸세요.** **Password** 아래에 새 비밀번호를 입력하고 **Change Password**를 클릭하세요. 그러면 다른 모든 세션이 종료되고, 모든 앱 자격 증명과 모든 서비스 토큰이 무효화됩니다. 기기를 훔친 사람이 그사이에 만든 것도 포함됩니다.
 4. **계정을 확인하세요.** 이메일 주소, 패스키, 연결된 계정이 본인의 것인지, **Sessions**에 **This session** 표시가 있는 세션만 있는지, **Workers** 아래에 모르는 컴퓨터가 없는지 확인하세요.
 5. **LeapMux가 관리하지 않는 접근 권한을 회수하세요.** 그 기기에는 코딩 에이전트의 로그인 정보, SSH 키, Git 토큰도 있었습니다. 해당 제공자에서 각각을 무효화하고, 다른 컴퓨터에서 그 기기의 SSH 키를 제거하세요.
@@ -28,9 +28,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password`는 새 비밀번호를 묻고, 그 사용자의 모든 패스키를 삭제하고, 모든 세션을 종료하고, 모든 앱 자격 증명, 서비스 토큰, 위임 토큰을 무효화합니다. `admin worker deregister`는 그 사용자의 [제목 암호화 키](/docs/self-hosting/managing-workers/#remove-a-worker)를 교체할 수 없습니다. 그 사용자에게 다른 Worker가 있으면, 사용자가 다음에 앱을 열 때 앱이 키를 교체합니다.
+`reset-password`는 새 비밀번호를 묻고, 그 사용자의 모든 패스키를 삭제하고, 모든 세션을 종료하고, 모든 앱 자격 증명, 서비스 토큰, 위임 토큰을 무효화합니다. 도난당한 기기가 그 사용자의 유일한 컴퓨터였다면 `admin worker deregister`에 `--remove-only-copy`를 추가하세요. 그러면 그 사용자는 LeapMux에서 워크스페이스 제목과 공유 메모리를 모두 잃게 됩니다.
 
-도난당한 Worker의 디스크에는 대화와 터미널 출력이 암호화되지 않은 상태로 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 사용하세요.
+도난당한 Worker의 디스크에는 대화, 터미널 출력, 모든 워크스페이스의 제목, 공유 메모리가 암호화되지 않은 상태로 있습니다. 모든 Worker에서 운영체제의 디스크 암호화를 사용하세요.
 
 ## 접근 권한을 종류별로 회수하기 {#end-one-kind-of-access}
 

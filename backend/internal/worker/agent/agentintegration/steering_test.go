@@ -61,7 +61,7 @@ type busyProvider struct {
 	supports  bool
 }
 
-func (p *busyProvider) SendInput(string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (p *busyProvider) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
 	return agent.NativeInputReceipt{}, p.refuse
 }
 func (p *busyProvider) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
@@ -112,7 +112,7 @@ func TestManagerSendInputRepublishesTheTurnARefusalDisproves(t *testing.T) {
 			m := agent.NewManager(testRegistry, nil)
 			m.PutAgentForTest("agent-1", provider)
 
-			_, err := m.SendInput("agent-1", "later turn", nil)
+			_, err := m.SendInput("agent-1", agent.Input{Text: "later turn"})
 			assert.Equal(t, tc.refuse != nil, err != nil)
 			assert.Equal(t, tc.republish, provider.republish,
 				"only a busy refusal disproves the Worker's view of the turn")
@@ -137,11 +137,11 @@ type steerRecorder struct {
 	sessions     []string
 }
 
-func (r *steerRecorder) SendInput(string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (r *steerRecorder) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
 	return r.sendReceipt, nil
 }
 
-func (r *steerRecorder) SendInputForSession(sessionID, _ string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (r *steerRecorder) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
 	r.sessions = append(r.sessions, sessionID)
 	return r.sendReceipt, nil
 }
@@ -182,11 +182,11 @@ func TestManagerSteerInputHandsTheProviderTheWholeRequest(t *testing.T) {
 		Attachments: []*leapmuxv1.Attachment{{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("body")}},
 	}
 
-	gotSend, err := m.SendInput("agent-1", "Start a turn.", nil)
+	gotSend, err := m.SendInput("agent-1", agent.Input{Text: "Start a turn."})
 	require.NoError(t, err)
 	assert.Equal(t, wantSend, gotSend)
 
-	gotSessionSend, err := agent.SendInputToSession(provider, "session-1", "Follow up.", nil)
+	gotSessionSend, err := agent.SendInputToSession(provider, "session-1", agent.Input{Text: "Follow up."})
 	require.NoError(t, err)
 	assert.Equal(t, wantSend, gotSessionSend)
 

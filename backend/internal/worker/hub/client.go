@@ -60,9 +60,10 @@ type Client struct {
 	// hosts. The notification is unsolicited.
 	OnReconcileNudge func()
 
-	// OnAccountKeyNudge is called when the Hub stored a new sealed account keyring for
-	// this worker. The notification is unsolicited, and it must not block.
-	OnAccountKeyNudge func()
+	// OnAccountStoreNudge is called when this worker must ask for the account store of its
+	// owner. The notification is unsolicited, and it must not block, because it runs on the
+	// receiving goroutine of every channel.
+	OnAccountStoreNudge func()
 
 	// OnTabSyncResponse is called when the Hub replies to the connect-time
 	// WorkerTabInventory. The reply is deliberately empty: it only signals that
@@ -413,6 +414,13 @@ func (c *Client) ListOwnedTabsForWorker(ctx context.Context) (*leapmuxv1.ListOwn
 	return resp, nil
 }
 
+// Connected reports whether a stream to the Hub is open now. The end of a connection that
+// just broke can take some seconds, so a call to the Hub can still fail.
+func (c *Client) Connected() bool {
+	w := c.currentWriter()
+	return w != nil && !w.IsClosed()
+}
+
 // Connect establishes the bidirectional streaming connection to the Hub.
 func (c *Client) Connect(ctx context.Context, authToken string) error {
 	c.registrationMu.Lock()
@@ -579,9 +587,9 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 			c.OnReconcileNudge()
 		}
 
-	case *leapmuxv1.ConnectResponse_AccountKeyNudge:
-		if c.OnAccountKeyNudge != nil {
-			c.OnAccountKeyNudge()
+	case *leapmuxv1.ConnectResponse_AccountStoreNudge:
+		if c.OnAccountStoreNudge != nil {
+			c.OnAccountStoreNudge()
 		}
 
 	case *leapmuxv1.ConnectResponse_WorkerTabInventoryResp:
@@ -956,17 +964,6 @@ func (c *Client) ResolveTabPublication(ctx context.Context, token string, reques
 		return nil, err
 	}
 	return c.connector.ResolveTabPublication(ctx, &leapmuxv1.ResolveTabPublicationRequest{Publication: request})
-}
-
-// GetMySealedAccountKeys reads every account keyring that a client of the owner sealed
-// to this Worker, the oldest epoch first.
-func (c *Client) GetMySealedAccountKeys(ctx context.Context, token string) ([][]byte, error) {
-	ctx, err := withWorkerCredential(ctx, token)
-	if err != nil {
-		return nil, err
-	}
-	response, err := c.connector.GetMySealedAccountKey(ctx, &leapmuxv1.GetMySealedAccountKeyRequest{})
-	return response.GetSealedKeyrings(), err
 }
 
 // CheckNotificationWorkspace verifies a destination under this Worker's owner.

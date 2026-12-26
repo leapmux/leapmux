@@ -126,7 +126,7 @@ describe('useCheckoutTabMove', () => {
     const h = setup()
     const created = await h.moveCheckout(SOURCE, h.place(), 'open')
     expect(created).toBe(h.requests[0]!.workspaceId)
-    expect(h.requests).toEqual([{ workspaceId: created, title: 'fix-login', sectionId: 'in-progress' }])
+    expect(h.requests).toEqual([{ workspaceId: created, title: 'fix-login', workerId: 'w1', sectionId: 'in-progress' }])
     expect(h.tabsOf(created!)).toEqual({ root: '', child: 'root', grandchild: 'child', second: '' })
     expect(h.tabsOf(SOURCE)).toEqual({ other: '' })
     expect(h.selectWorkspace).toHaveBeenCalledExactlyOnceWith(created)

@@ -144,11 +144,7 @@ func ReadPermissionPrompt(input agent.ControlRequestInput) *leapmuxv1.Permission
 	}
 	toolCall := compact
 	if compact != nil {
-		if row, ok := input.SpanRequest(permissionToolSpanID(input.Payload)); ok {
-			if request, ok := providerkit.RawObject(row.Original); ok {
-				toolCall = resolveToolCall(compact, request)
-			}
-		}
+		toolCall = permissionToolCall(input, compact)
 	}
 	kind, _ := providerkit.RawString(toolCall["kind"])
 	title, _ := providerkit.RawString(toolCall["title"])
@@ -165,6 +161,32 @@ func ReadPermissionPrompt(input agent.ControlRequestInput) *leapmuxv1.Permission
 		}
 	}
 	return permission
+}
+
+// PermissionShellCommand returns the command of a permission to run a shell command, for a provider
+// that implements agent.Provider.ShellCommandOf with it. The base answers false for every request,
+// because the protocol does not say what else a runtime puts into its arguments.
+func PermissionShellCommand(input agent.ControlRequestInput) (string, bool) {
+	method, _ := ReadControlRequestEnvelope(input.Payload)
+	compact := PermissionToolCall(input.Payload)
+	if method != MethodSessionRequestPermission || compact == nil {
+		return "", false
+	}
+	toolCall := permissionToolCall(input, compact)
+	if kind, _ := providerkit.RawString(toolCall["kind"]); kind != contracts.ACPToolKindExecute {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(toolCall[contracts.ACPSupplementRequestRawInput])
+}
+
+// permissionToolCall merges the compact tool call of a permission with the row of that call.
+func permissionToolCall(input agent.ControlRequestInput, compact map[string]json.RawMessage) map[string]json.RawMessage {
+	if row, ok := input.SpanRequest(permissionToolSpanID(input.Payload)); ok {
+		if request, ok := providerkit.RawObject(row.Original); ok {
+			return resolveToolCall(compact, request)
+		}
+	}
+	return compact
 }
 
 // WithRefusal completes a runtime's option list so that a client can always

@@ -3,26 +3,19 @@
  * browser:
  *
  *   workspace pin|unpin|move-checkout, workspace scratch list|delete,
- *   workspace recovery-key export|import|start-over,
  *   git review status|mark|unmark|diff|send, git review comment create|list|delete,
- *   agent approve --permissions, tab snooze|dismiss, worker deregister (the key of the titles).
+ *   agent approve --permissions, tab snooze|dismiss.
  */
 
-import type { HubMethod } from './helpers/api'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { workspaceMetaEpoch } from '../../src/lib/metadataCrypto'
 import { test } from './fixtures'
-import { callHub, deleteWorkspaceViaAPI, openAgentViaAPI, signUpViaAPI, trackCreatedWorkspaces } from './helpers/api'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI, signUpViaAPI, trackCreatedWorkspaces } from './helpers/api'
 import { askInBackground, attentionEntry } from './helpers/backgroundPrompt'
-import { finishCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, mintInteractiveOAuthCLI, runCLI } from './helpers/cli'
-import { spawnRegisteredWorker } from './helpers/nativeWorker'
-import { stopProcess } from './helpers/process'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
-import { createServerOutput } from './helpers/serverOutput'
 import { messageBubbles, openWorkspace, tabById, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { closeTerminalViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
@@ -209,83 +202,41 @@ test('pins a workspace, moves a checkout to a new workspace, and deletes a scrat
   }
 })
 
-test('moves the key of the titles to another computer, and starts over without it', async ({ leapmuxServer }) => {
-  // This user has no Worker, so a computer gets the key only from a Recovery Key.
-  const { hubUrl } = leapmuxServer
-  const username = `recovery-key-${Date.now()}`
-  const password = 'Recovery-Key-E2E-Pass-2026!'
-  const cookie = await signUpViaAPI(hubUrl, username, password, '', `${username}@test.local`)
-  const signIn = (deviceName: string) => mintInteractiveOAuthCLI({ hubUrl, adminToken: cookie }, {
-    password,
-    deviceName,
-    // The key of the titles belongs to the account, so its first use needs account:write.
-    scopes: ['account:read', 'account:write', 'workspace:read', 'workspace:write', 'worker:read'],
+test('reads and renames the workspaces with only the permission for workspaces', async ({ leapmuxServer }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const workspaces = await trackCreatedWorkspaces(hubUrl, adminToken)
+  const cli = await mintInteractiveOAuthCLI(leapmuxServer, {
+    deviceName: 'only-workspaces',
+    scopes: ['workspace:write'],
     elevate: false,
   })
-  const first = await signIn('first-computer')
-  const titles = async (computer: typeof first) => (await runCLI(computer, ['workspace', 'list']) as {
-    workspaces: Array<{ title: string, locked?: boolean }>
-  }).workspaces.map(({ title, locked = false }) => ({ title, locked }))
-
-  await runCLI(first, ['workspace', 'create', 'Quarterly plan'])
-  expect(await titles(first)).toEqual([{ title: 'Quarterly plan', locked: false }])
-  const file = join(createTestDirectory('recovery-key-'), 'key.txt')
-  await runCLI(first, ['workspace', 'recovery-key', 'export', '--output', file])
-  expect(readFileSync(file, 'utf8')).toMatch(/^LMXR1-/m)
-
-  const second = await signIn('second-computer')
-  expect(await titles(second)).toEqual([{ title: '(locked)', locked: true }])
-  expect(await runCLI(second, ['workspace', 'recovery-key', 'import', file])).toMatchObject({ imported: true })
-  expect(await titles(second)).toEqual([{ title: 'Quarterly plan', locked: false }])
-  // A computer that has the key has no reason to give up the titles.
-  await expect(runCLI(second, ['workspace', 'recovery-key', 'start-over', '--yes'])).rejects.toMatchObject({ code: 'conflict' })
-
-  const third = await signIn('third-computer')
-  await expect(runCLI(third, ['workspace', 'create', 'Fresh start'])).rejects.toMatchObject({ code: 'conflict' })
-  await expect(runCLI(third, ['workspace', 'recovery-key', 'start-over'])).rejects.toMatchObject({ code: 'usage' })
-  expect(await runCLI(third, ['workspace', 'recovery-key', 'start-over', '--yes'])).toMatchObject({ started_over: true })
-  await runCLI(third, ['workspace', 'create', 'Fresh start'])
-  const after = await titles(third)
-  expect(after).toHaveLength(2)
-  expect(after).toContainEqual({ title: 'Fresh start', locked: false })
-  expect(after).toContainEqual({ title: '(locked)', locked: true })
-})
-
-test('replaces the key of the titles when it removes a Worker', async ({ leapmuxServer }) => {
-  const { hubUrl, adminToken } = leapmuxServer
-  const cli = await mintCLITokenForAdmin(leapmuxServer)
-  const workspaces = await trackCreatedWorkspaces(hubUrl, adminToken)
-  const read = async <T>(method: HubMethod) => await callHub<T>(hubUrl, method, {}, { cookie: adminToken, operation: 'read the key of the titles' })
-  const titleEpoch = async (workspaceId: string) => {
-    const rows = await read<{ workspaces: Array<{ id: string, sealedMeta: string }> }>('WorkspaceService/ListWorkspaces')
-    return workspaceMetaEpoch(Buffer.from(rows.workspaces.find(row => row.id === workspaceId)!.sealedMeta, 'base64'))
-  }
-  const create = async (title: string) => (await runCLI(cli, ['workspace', 'create', title]) as { id: string }).id
-  const second = await spawnRegisteredWorker({ hubUrl, adminToken }, {
-    name: 'cli-knows-the-title-key',
-    dataDir: createTestDirectory('cli-removed-worker-'),
-    env: leapmuxServer.agentEnv,
-    output: createServerOutput(),
-  })
+  const titleOf = async (id: string) => (await runCLI(cli, ['workspace', 'list']) as {
+    workspaces: Array<{ id: string, title: string, title_available?: boolean }>
+  }).workspaces.find(row => row.id === id)
   try {
-    const before = await create('Before the removal')
-    const epoch = await titleEpoch(before)
-
-    expect(await runCLI(cli, ['worker', 'deregister', second.workerId])).toEqual({ id: second.workerId, deregistered: true })
-    // The next title would also replace a key that the removed Worker knows, so the key must be new before it.
-    const { head } = await read<{ head: { currentEpoch: number, rotationRequired?: boolean } }>('AccountKeyService/GetAccountKeyHead')
-    expect(head.currentEpoch).toBe(epoch + 1)
-    expect(head.rotationRequired ?? false).toBe(false)
-
-    const after = await create('After the removal')
-    expect(await titleEpoch(after)).toBe(epoch + 1)
-    expect(await titleEpoch(before), 'the old title keeps its key').toBe(epoch)
-    const listed = (await runCLI(cli, ['workspace', 'list']) as { workspaces: Array<{ id: string, title: string, locked?: boolean }> }).workspaces
-    const titleOf = (workspaceId: string) => listed.find(row => row.id === workspaceId)
-    expect(titleOf(before)).toMatchObject({ title: 'Before the removal' })
-    expect(titleOf(after)).toMatchObject({ title: 'After the removal' })
+    const { id } = await runCLI(cli, ['workspace', 'create', 'Quarterly plan']) as { id: string }
+    expect(await titleOf(id)).toMatchObject({ title: 'Quarterly plan' })
+    await runCLI(cli, ['workspace', 'rename', 'title:Quarterly plan', 'Yearly plan'])
+    expect(await titleOf(id)).toMatchObject({ title: 'Yearly plan' })
+    await expect(runCLI(cli, ['workspace', 'get', 'title:Quarterly plan'])).rejects.toMatchObject({ code: 'not_found' })
   }
   finally {
-    await finishCleanup([stopProcess(second.proc), workspaces.deleteAll()])
+    await workspaces.deleteAll()
   }
+})
+
+test('says that a title is unavailable while no machine is online', async ({ leapmuxServer }) => {
+  // This user has no Worker, so nobody can give a title.
+  const { hubUrl } = leapmuxServer
+  const username = `no-machine-${Date.now()}`
+  const password = 'No-Machine-E2E-Pass-2026!'
+  const cookie = await signUpViaAPI(hubUrl, username, password, '', `${username}@test.local`)
+  const workspaceId = await createWorkspaceViaAPI(hubUrl, cookie, 'Nobody keeps this title')
+  const cli = await mintInteractiveOAuthCLI({ hubUrl, adminToken: cookie }, { password, scopes: ['workspace:write'], elevate: false })
+  expect(await runCLI(cli, ['workspace', 'list'])).toMatchObject({
+    workspaces: [{ id: workspaceId, title: '(title unavailable)', title_available: false }],
+  })
+  await expect(runCLI(cli, ['workspace', 'get', 'title:Quarterly plan'])).rejects.toMatchObject({ code: 'unavailable' })
+  await expect(runCLI(cli, ['workspace', 'create', 'Quarterly plan'])).rejects.toMatchObject({ code: 'worker_offline' })
+  expect((await runCLI(cli, ['workspace', 'list']) as { workspaces: unknown[] }).workspaces).toHaveLength(1)
 })

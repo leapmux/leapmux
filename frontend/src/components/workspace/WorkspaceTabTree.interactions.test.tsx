@@ -33,6 +33,8 @@ import {
   rowWithRestingClusterAction,
   sidebarActions,
 } from '../tree/sidebarActions.css'
+import { formatGitOriginUrl } from './branchKeys'
+import { LEVEL_VAR } from './workspaceIndent'
 import { buildTree } from './workspaceTabTree.model'
 
 const repoGitStore = createRepoGitStore()
@@ -82,6 +84,7 @@ function seedRepo(
     toplevel,
     branch: git.branch ?? '',
     originUrl: git.originUrl ?? '',
+    repositoryKey: formatGitOriginUrl(git.originUrl ?? '').toLowerCase(),
     isWorktree: git.isWorktree ?? false,
     diffAdded: git.diffAdded ?? 0,
     diffDeleted: git.diffDeleted ?? 0,
@@ -2224,7 +2227,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
   function leafIndents(): { id: string, indent: number }[] {
     return screen.getAllByTestId('tab-tree-leaf').map(el => ({
       id: el.getAttribute('data-tab-id') ?? '',
-      indent: Number.parseInt((el as HTMLElement).style.paddingLeft, 10),
+      indent: Number((el as HTMLElement).style.getPropertyValue(LEVEL_VAR)),
     }))
   }
 
@@ -2278,7 +2281,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
 
     const rows = leafIndents()
     expect(rows.map(r => r.id)).toEqual(['root', 'kid', 'grandkid'])
-    expect(rows.map(row => row.indent)).toEqual([20, 36, 52])
+    expect(rows.map(row => row.indent)).toEqual([1, 2, 3])
   })
 
   it('keeps a subagent flush with the roots when its parent tab is closed', () => {

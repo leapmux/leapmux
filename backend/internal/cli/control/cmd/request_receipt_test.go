@@ -440,6 +440,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
 				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
 				"provider":           "emitted from the frozen resolved provider",
+				roleFlag:             "emitted from the frozen resolved role",
 				"workspace":          "emitted from the frozen resolved placement",
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
@@ -453,6 +454,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			},
 			build: func(inv *cli.Invocation) string {
 				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
+					roleID:    "role-1",
 					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
 					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), provider: "claude",
 					hash: "hash-open",
@@ -469,6 +471,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"file":               "non-replayable input rejected by agentLaunchCanReplay",
 				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
 				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
+				roleFlag:             "emitted from the frozen resolved role",
 				"workspace":          "emitted from the frozen resolved placement",
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",

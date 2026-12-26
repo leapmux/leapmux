@@ -43,6 +43,13 @@ func TestPhase1A_CanonicalAliasesResolveInCommandTree(t *testing.T) {
 		{[]string{"git", "branch", "ls", "--help"}, "Usage:\n  leapmux git branch list [flags]\n"},
 		{[]string{"tun", "fwd", "--help"}, "Usage:\n  leapmux tunnel forward <spec> [flags]\n"},
 		{[]string{"tun", "nc", "--help"}, "Usage:\n  leapmux tunnel connect <target> [flags]\n"},
+		{[]string{"ws", "new", "--help"}, "Usage:\n  leapmux workspace create <title> [flags]\n"},
+		{[]string{"git", "branch", "new", "--help"}, "Usage:\n  leapmux git branch create <name> [flags]\n"},
+		{[]string{"git", "review", "comment", "new", "--help"}, "Usage:\n  leapmux git review comment create <location> <text> [flags]\n"},
+		{[]string{"wt", "new", "--help"}, "Usage:\n  leapmux worktree create <branch> [flags]\n"},
+		{[]string{"win", "new", "--help"}, "Usage:\n  leapmux window create <workspace> [flags]\n"},
+		{[]string{"wk", "key", "new", "--help"}, "Usage:\n  leapmux worker key create [flags]\n"},
+		{[]string{"admin", "user", "new", "--help"}, "Usage:\n  leapmux admin user create <username> [flags]\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.wantUsage, func(t *testing.T) {

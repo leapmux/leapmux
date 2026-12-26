@@ -3,7 +3,7 @@ title: "Worktreeを閉じる・削除する"
 description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
 type: docs
 weight: 7
-source_blob: 44decdc9a9d65633709df742ea01a55aa9162a4b
+source_blob: 51abeeec04cae347d4289b0966178ad29643e254
 ---
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
@@ -133,5 +133,5 @@ LeapMuxは、Gitが処理を完了したかどうかを確認できません。�
 ## 関連ページ {#related}
 
 - [Worktreeとブランチ](/docs/workspace/worktrees-and-branches/): worktreeを作成し、作業結果をコミットしてプッシュします。
-- [ワークスペースをアーカイブまたは削除する](/docs/workspace/workspaces/#archive-or-delete-a-workspace): ワークスペースがディスクに残すものを確認します。
+- [ワークスペースをアーカイブまたは削除する](/docs/workspace/archive-and-delete/): ワークスペースがディスクに残すものを確認します。
 - [Gitとファイルのコマンド](/docs/reference/commands/git-and-files/): スクリプトからworktreeを確認し、削除します。

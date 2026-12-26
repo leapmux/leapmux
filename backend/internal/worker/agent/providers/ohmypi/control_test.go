@@ -569,6 +569,7 @@ func TestFailedAutomaticDialogAnswerFallsBackWithoutAnotherAttempt(t *testing.T)
 	assert.Equal(t, 1, strings.Count(writer.writes.String(), "158b2ba5001bfb93"))
 	assert.Equal(t, 1, strings.Count(writer.writes.String(), `"id":"later"`))
 	assert.Equal(t, 2, r.sink.PublishedControlCount(), "failed automatic answers remain available for manual decisions")
+	assert.True(t, r.sink.LastPublishedControl().AutomaticAnswerFailed)
 	assert.Empty(t, r.sink.CanceledControls())
 }
 

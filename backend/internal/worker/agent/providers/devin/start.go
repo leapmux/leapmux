@@ -65,6 +65,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	})
 }
 
+// devinMemoryBlock gives the shared memory a block of its own. Devin takes the title of a session
+// from the text of the first prompt, and a resource does not count as text.
+func devinMemoryBlock(memory string) map[string]any {
+	return map[string]any{"type": "resource", "resource": map[string]any{
+		"uri": "leapmux:shared-memory", "mimeType": "text/markdown", "text": memory,
+	}}
+}
+
 // configure returns the hooks of one agent.
 func (a *Agent) configure(ctx context.Context, sink agent.ProviderServices) acp.Hooks {
 	// The wrapper observes these directories after the login profile runs.
@@ -100,6 +108,7 @@ func (a *Agent) configure(ctx context.Context, sink agent.ProviderServices) acp.
 		LocalOptionGroups:          a.localOptionGroups,
 		PDFPathPolicy:              devinProvider{}.ValidateAttachment,
 		PreparePrompt:              prepareTextAttachments,
+		MemoryBlock:                devinMemoryBlock,
 		ExtraMethod:                a.handleExtraMethod,
 		SessionUpdateHandler:       a.handleSessionUpdate,
 		SessionMetadataHandler:     a.handleSessionMetadata,

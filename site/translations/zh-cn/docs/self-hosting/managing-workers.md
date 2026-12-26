@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "通过脚本注册 LeapMux Worker，保护其文件，迁移或移除 Worker，控制其 SSH 连接，并以管理员身份列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
+source_blob: 6e1e6ce419e69278c41fdf573188e87d11629bb7
 ---
 
 本页面向负责运行 Hub 或通过脚本准备机器的人员。本页说明如何通过脚本注册机器、Worker 保存哪些文件、如何迁移或移除 Worker，以及管理员能够看到哪些内容。
@@ -53,7 +53,7 @@ Worker 将以下文件保存在其数据目录中，默认为 `~/.local/share/le
 | 文件 | 内容 | 是否需要保护 | 是否需要备份 |
 | --- | --- | --- | --- |
 | `credentials.json` | Hub 的地址、Worker 的令牌及其私钥 | 是。持有其副本即可冒充此 Worker。 | 是 |
-| `worker.db` | 对话和终端输出，未加密 | 是。其中可能包含源代码和密码。 | 如需保留历史记录 |
+| `worker.db` | 对话、终端输出、所有工作空间的标题，以及共享记忆，均未加密 | 是。其中可能包含源代码和密码。 | 如需保留历史记录。如果您只有一台机器，该文件也是标题和共享记忆的唯一副本。 |
 | `lifecycle/` | 锁 | 请勿更改 | 否 |
 
 状态目录默认为 `~/.local/state/leapmux/worker`，用于存放日志、已保存的服务标志，以及此 Worker 信任的其他 Worker 的密钥。在注册未完成期间，该目录还包含 `pending-registration.json`，其中含有私钥。
@@ -75,11 +75,13 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+如需将共享记忆带到另一个 Hub，请先[将其保存到文件](/docs/workspace/shared-memory/#keep-a-backup)，然后在另一个 Hub 上导入该文件。
+
 `deregister` 必须能够访问旧的 Hub。如果旧的 Hub 已不存在，或者它不识别该 Worker，请删除数据目录中的 `credentials.json`，以代替第二条命令。如果旧的 Hub 仍显示该 Worker，请在旧的 Hub 上也将其移除。
 
 ## 移除 Worker {#remove-a-worker}
 
-取消注册 Worker 后，Hub 会终止该 Worker 上运行的所有内容，并立即收回该 Worker 的访问权限。此操作无法撤销。文件 `worker.db` 会保留在机器上。
+取消注册 Worker 后，Hub 会终止该 Worker 上运行的所有内容，并立即收回该 Worker 的访问权限。此操作无法撤销。文件 `worker.db` 会保留在机器上，其中包含工作空间标题和[共享记忆](/docs/workspace/shared-memory/)的副本。该机器不会再收到它们的后续更改。
 
 - **在应用中：**\ 在 **Workers** 分区中打开该 Worker 的菜单，然后选择 **Deregister…**。
 - **在命令行中**移除您自己的 Worker：运行 `leapmux worker deregister <worker>`。
@@ -90,11 +92,11 @@ leapmux daemon worker start
 
 如需同时移除后台服务，请在机器上运行 `leapmux daemon worker disable`。
 
-被移除的 Worker 仍然知道您工作空间的[标题密钥](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。因此，应用、`leapmux worker deregister` 和 `leapmux ssh remove` 会在移除之后创建新的标题密钥。另外两个命令没有标题密钥。使用这两个命令之后，应用会在该 Worker 的所有者下次打开应用时创建新的标题密钥。
+{{< callout type="warning" >}}
+如果移除某个账户唯一的机器，该账户会失去工作空间标题和共享记忆。因此，LeapMux 会要求您接受这一后果。在命令行中，请添加 `--remove-only-copy`。
+{{< /callout >}}
 
-如需创建新的标题密钥，您必须有另一个 Worker，由该 Worker 将密钥提供给您的其他设备。如果没有其他 Worker，旧的标题密钥会一直保留，直到您添加 Worker。之后，应用会创建新的标题密钥。
-
-即使命令提示标题密钥未更改，LeapMux 也已经移除了该 Worker。请使用 `leapmux workspace recovery-key import <file>` 导入您的恢复密钥，或在能够显示标题的设备上打开应用。这两种方式都会创建新的标题密钥。
+只要 `worker.db` 仍然存在，就可以恢复这些内容：使用同一账户重新注册同一台机器，该机器会带回自己的副本。如果该机器有尚未发送的更改，应用和命令也会提示。
 
 有两种 Worker 的情况不同：
 
@@ -132,6 +134,7 @@ leapmux daemon worker start --accept-worker-calls=false
 - **您自己的使用：**\ 您仍然可以在应用中使用此 Worker，也可以在 LeapMux 之外通过 `leapmux` 命令使用它。
 - **使用您自己的登录信息的程序：**\ 此 Worker 无法区分这类程序和您本人。因此，如果某台机器上的智能体不得访问此 Worker，请勿在那台机器上运行 `leapmux auth login`。
 - **关闭标签页：**\ 标签页由 Hub 关闭，因此另一个 Worker 上的智能体或终端仍然可以关闭此 Worker 的标签页。该标签页中的智能体或 shell 随即结束。
+- **标题和共享记忆：**\ 该机器仍会收到它们，因为账户的每台机器都保存这些内容。因此，另一台机器上的智能体可以保存条目，而这台机器上的智能体会读取并遵循该条目。
 - **反方向的访问：**\ 此 Worker 上的智能体仍然可以使用您的其他 Worker。如果也要禁止这种访问，请在那些 Worker 上关闭此选项。
 
 LeapMux 通过 SSH 启动的 Worker 没有此选项。

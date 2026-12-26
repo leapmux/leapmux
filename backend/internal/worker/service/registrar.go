@@ -24,7 +24,7 @@ import (
 // it, so the gate that a test reads is the gate that a call meets.
 //
 // There are only two values, and that is the point. A Worker serves exactly
-// one user and stores no workspace id, so there is no sub-owner axis left to
+// one user, and a workspace restricts nobody, so there is no sub-owner axis left to
 // narrow on: every row it holds belongs to its registrant. What the table
 // still buys is that `gateNone` cannot spread by omission -- an ungated method
 // is a deliberate entry, not a forgotten wrapper.
@@ -69,6 +69,8 @@ type registrar struct {
 	gates  map[string]methodGate
 	// guarded holds the procedures whose row guard applies agentRules.
 	guarded map[string]bool
+	// userOnly holds the procedures whose registration refuses every agent.
+	userOnly map[string]bool
 }
 
 func newRegistrar(d *channel.Dispatcher, svc *Service) registrar {
@@ -77,11 +79,12 @@ func newRegistrar(d *channel.Dispatcher, svc *Service) registrar {
 
 func newRegistrarWithLookup(d *channel.Dispatcher, svc *Service, lookup func(string) (rpcaccess.Method, bool)) registrar {
 	return registrar{
-		d:       d,
-		svc:     svc,
-		lookup:  lookup,
-		gates:   make(map[string]methodGate),
-		guarded: make(map[string]bool),
+		d:        d,
+		svc:      svc,
+		lookup:   lookup,
+		gates:    make(map[string]methodGate),
+		guarded:  make(map[string]bool),
+		userOnly: make(map[string]bool),
 	}
 }
 
@@ -134,9 +137,14 @@ func (r registrar) register(procedure string, gate methodGate, mode dispatchMode
 	}
 	decl := r.declared(procedure)
 	rule, stated := agentRules[procedure]
+	_, userOnly := userOnlyProcedures[procedure]
 	switch {
-	case stated != needsAgentRule(decl.scope):
-		panic("worker method " + procedure + " needs an entry in agentRules exactly when its scope changes an agent or a terminal")
+	case userOnly != r.userOnly[procedure]:
+		panic("worker method " + procedure + " needs registerUserOnly exactly when it stands in userOnlyProcedures")
+	case userOnly && stated:
+		panic("worker method " + procedure + " stands in agentRules and in userOnlyProcedures")
+	case !userOnly && stated != needsAgentRule(decl.scope):
+		panic("worker method " + procedure + " needs an entry in agentRules or in userOnlyProcedures when its scope changes an agent, a terminal, or the memory, and none in agentRules otherwise")
 	case stated && rule.callers != anyAgent && !r.guarded[procedure]:
 		panic("worker method " + procedure + " has an agent rule that its registration does not apply; use an agent guard")
 	}
@@ -252,6 +260,29 @@ func registerOwnerGuarded[T any, PT decodedRequest[T]](
 	o.RegisterMode(procedure, mode, decodeInto[T, PT](fn))
 }
 
+// registerUserOnly registers an owner-guarded handler that no agent may call. The refusal stands
+// in userOnlyProcedures.
+func registerUserOnly[T any, PT decodedRequest[T]](
+	o ownerOnlyRegistrar,
+	procedure string,
+	mode dispatchMode,
+	fn func(ctx context.Context, caller channel.Caller, req PT, sender channel.ResponseWriter),
+) {
+	registerOwnerGuarded(o.userOnly(), procedure, mode, fn)
+}
+
+// refuseAgents answers refusal to every call that acts for an agent. A terminal that an agent
+// opened acts for this agent, and a terminal of the user acts for nobody.
+func refuseAgents(refusal string, handler channel.HandlerFunc) channel.HandlerFunc {
+	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+		if len(caller.Agents) > 0 {
+			sendPermissionDenied(sender, refusal)
+			return
+		}
+		handler(ctx, caller, req, sender)
+	}
+}
+
 // decodeInto builds the unmarshal → fn wrapper shared by the owner-guarded
 // helpers. A decode failure answers InvalidArgument and never reaches fn.
 //
@@ -290,8 +321,7 @@ func decodeInto[T any, PT decodedRequest[T]](
 // makes an archived workspace browsable rather than merely frozen.
 //
 // OpenAgent and OpenTerminal are deliberately NOT covered, and cannot be: they
-// create the row this guard reads, and a Worker stores no workspace id (see
-// OpenAgentRequest in agent.proto). The reconciler applies the Hub's
+// create the row this guard reads. The reconciler applies the Hub's
 // authoritative state to such a row on its next pass.
 func refuseArchivedWrite(sender channel.ResponseWriter, scope leapmuxv1.Scope, archived bool, subject string) bool {
 	if !archived {

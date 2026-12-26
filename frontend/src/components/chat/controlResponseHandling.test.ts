@@ -1,6 +1,6 @@
 import type { FileAttachment } from './attachments'
 import type { ControlResponseHandlingProps } from './controlResponseHandling'
-import type { ControlAnswer, ControlAnswerHandler } from './controls/types'
+import type { ControlAnswer, ControlAnswerHandler, ControlAnswerResult } from './controls/types'
 import type { ControlQuestion } from './model/question'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { AsyncLocalKey } from '~/lib/browserStorage'
@@ -44,9 +44,9 @@ function questionRequest(requestId: string, questions: ControlQuestion[], fields
   })
 }
 
-/** A handler that records each answer and reports `completed` for it. */
-function answerHandler(completed: boolean | void = true) {
-  return vi.fn<ControlAnswerHandler>().mockResolvedValue(completed)
+/** A handler that records each answer and reports `ended` for it. */
+function answerHandler(ended: ControlAnswerResult = 'answered') {
+  return vi.fn<ControlAnswerHandler>().mockResolvedValue(ended)
 }
 
 /** The answer of one call of a handler. */
@@ -772,8 +772,8 @@ describe('handleControlSend', () => {
 
   it('cleans only the captured agent after the editor switches during delivery', async () => {
     let finish!: () => void
-    const delivery = new Promise<void>((resolve) => {
-      finish = resolve
+    const delivery = new Promise<ControlAnswerResult>((resolve) => {
+      finish = () => resolve('answered')
     })
     const first: ControlRequest = {
       ...makeControlRequest('request', 'agent-A'),
@@ -828,11 +828,11 @@ describe('handleControlSend', () => {
   it('keeps saved answers until delivery succeeds and permits retry after failure', async () => {
     let resolveDelivery!: () => void
     let rejectDelivery!: (error: Error) => void
-    const delivery = new Promise<void>((resolve, reject) => {
-      resolveDelivery = resolve
+    const delivery = new Promise<ControlAnswerResult>((resolve, reject) => {
+      resolveDelivery = () => resolve('answered')
       rejectDelivery = reject
     })
-    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockReturnValueOnce(delivery).mockResolvedValue(undefined)
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockReturnValueOnce(delivery).mockResolvedValue('answered')
     const request = testControlRequest({
       requestId: 'pending',
       agentId: 'test-agent',
@@ -1902,9 +1902,9 @@ describe('handleControlSend completion', () => {
     },
   })
 
-  async function sendWith(completed: boolean | undefined) {
+  async function sendWith(ended: ControlAnswerResult) {
     const request = denyRequest()
-    const onControlResponse = answerHandler(completed)
+    const onControlResponse = answerHandler(ended)
     const state = createControlAnswerState()
     const { result, dispose } = createRoot(dispose => ({
       dispose,
@@ -1930,16 +1930,16 @@ describe('handleControlSend completion', () => {
   }
 
   it('refuses the send when the worker leaves the request open', async () => {
-    expect(await sendWith(false)).toBe(false)
+    expect(await sendWith('failed')).toBe(false)
   })
 
   it('reports the send when the worker completes the response', async () => {
-    expect(await sendWith(true)).toBe(true)
+    expect(await sendWith('answered')).toBe(true)
   })
 
-  // A handler that answers nothing is the LEGACY shape, and it means completed.
-  it('treats a handler that reports nothing as completed', async () => {
-    expect(await sendWith(undefined)).toBe(true)
+  it('drops the text for a request that somebody else answered before', async () => {
+    // The request is gone, so nobody can send the text for it again.
+    expect(await sendWith('answered-before')).toBe(true)
   })
 })
 
@@ -2157,8 +2157,8 @@ describe('togglePlanMode', () => {
 
 describe('in-place reconciliation during submitting and peer answering', () => {
   it('keeps responsePending active when reconcileAgentControls updates the active request to PENDING in place', async () => {
-    let finish!: (completed: boolean) => void
-    const delivery = new Promise<boolean>((resolve) => {
+    let finish!: (ended: ControlAnswerResult) => void
+    const delivery = new Promise<ControlAnswerResult>((resolve) => {
       finish = resolve
     })
     const onControlAnswer = vi.fn<ControlAnswerHandler>().mockReturnValue(delivery)
@@ -2212,7 +2212,7 @@ describe('in-place reconciliation during submitting and peer answering', () => {
       expect(result.activeControlRequest()).toBe(active)
       expect(state.responsePending()).toBe(true)
 
-      finish(true)
+      finish('answered')
       await pending
       expect(state.responsePending()).toBe(false)
       expect(state.responseError()).toBe('')
@@ -2223,7 +2223,7 @@ describe('in-place reconciliation during submitting and peer answering', () => {
   })
 
   it('switches editorPurpose to none and allows Check status without error when a peer owns PENDING', async () => {
-    const onControlAnswer = answerHandler(false)
+    const onControlAnswer = answerHandler('failed')
     const store = createControlStore()
     const state = createControlAnswerState()
     const wire = (responseState: ControlResponseState, originClientId = '') => create(AgentControlRequestSchema, {

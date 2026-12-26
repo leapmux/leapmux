@@ -191,7 +191,7 @@ func TestConnectorClient_FailsOnATruncatedResponse(t *testing.T) {
 func TestDeregister_SucceedsThroughAProxyThatForwardsOverHTTP1(t *testing.T) {
 	proxied := startProxiedHub(t, &connectorHub{}, forwardOverHTTP1)
 
-	require.NoError(t, Deregister(testutil.DeadlineContext(t), proxied.endpoint, "worker-token"))
+	require.NoError(t, Deregister(testutil.DeadlineContext(t), proxied.endpoint, "worker-token", false))
 	assert.Equal(t, []string{"application/proto"}, proxied.seenContentTypes())
 }
 

@@ -49,9 +49,12 @@ type eventStreamConfig struct {
 	// noReconnect stops instead of reconnecting when the Hub or a Worker
 	// disconnects.
 	noReconnect bool
-	// openTitles opens the sealed titles of workspaces, by workspace id. A consumer that
-	// prints no event leaves it nil.
-	openTitles func(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error)
+	// readTitles reads the title of every workspace, from the Worker workerID when it is not
+	// empty. A consumer that prints no event leaves it nil.
+	readTitles func(ctx context.Context, workerID string) (streamTitles, error)
+	// ownWorkerID is the Worker of the tab that runs the command. A process in a tab reads the
+	// titles only from it. It is "" outside a tab.
+	ownWorkerID string
 	// hubSession runs one subscription to the hub's user events.
 	hubSession hubSessionFunc
 	// workerSource returns how to open the WatchWorkerPrivateEvents stream
@@ -68,7 +71,8 @@ type eventStreamConfig struct {
 // carry the normalized layout and workspace snapshots of the scope, and their
 // diff gives the workspace and tab events. A Worker stream starts when the
 // Worker hosts a tab that selected event kinds need, and stops when it no
-// longer needs one.
+// longer needs one. The titles of the workspaces come from one Worker, which can be a
+// Worker without a tab.
 type eventStream struct {
 	eventStreamConfig
 
@@ -85,9 +89,23 @@ type eventStream struct {
 	// tabs is the projection of layout: each live tab of the scope.
 	tabs map[string]scopedTab
 	// workspaces holds each active workspace of the scope that the stream knows,
-	// so deltas can emit workspace.created, workspace.renamed, and
-	// workspace.deleted.
+	// so deltas can emit workspace.created and workspace.deleted, and a new title
+	// workspace.renamed.
 	workspaces map[string]streamWorkspace
+	// titles holds the titles that a Worker gave last.
+	titles streamTitles
+	// titleRetry reads the titles again after a failure.
+	titleRetry *quartz.Timer
+	// titleDelay is the pause before the next one of these reads.
+	titleDelay time.Duration
+	// titlelessWorkers holds each Worker whose last level says that it cannot give the titles now.
+	titlelessWorkers map[string]bool
+	// onlineWorkers lists the Workers that the Hub reported online last.
+	onlineWorkers []string
+	// titleWorkerID is the Worker whose stream says that a title changed, or "".
+	titleWorkerID string
+	// refusedWorkers holds each Worker that refused its stream.
+	refusedWorkers map[string]bool
 	// archived holds each workspace of the scope that the sidebar items place in
 	// the archived section. An archived workspace leaves the snapshot of the Hub,
 	// and only its item tells it from a deleted one.
@@ -106,10 +124,18 @@ type eventStream struct {
 
 // streamWorkspace is the last seen state of an active workspace.
 type streamWorkspace struct {
+	// title is "" while no Worker gave it.
 	title string
-	// revision increases with each new title. It tells a rename from a title that
-	// was locked before and opens now.
-	revision uint64
+	// announceTitle reports that the stream printed the workspace without a title, so its first
+	// title prints as workspace.renamed. Any other title that arrives late is no rename.
+	announceTitle bool
+}
+
+// streamTitles holds the titles that one Worker gave.
+type streamTitles struct {
+	byID map[string]string
+	// position is AccountStoreLevel.workspace_position of these titles.
+	position uint64
 }
 
 // scopedTab is one tab of the scope, as the projection places it.
@@ -170,6 +196,8 @@ type feedState struct {
 	unscopedTerminals   map[string]*leapmuxv1.TerminalStateLevel
 	unscopedTabStatuses map[string]*leapmuxv1.TabStatusChanged
 	unscopedPayloads    map[string]*leapmuxv1.TabPayloadRegistered
+	// accountStore is the last level of the account store of this Worker.
+	accountStore *leapmuxv1.AccountStoreLevel
 }
 
 func (fs *feedState) isLive() bool {
@@ -251,6 +279,7 @@ func newEventStream(cfg eventStreamConfig) *eventStream {
 		eventStreamConfig: cfg,
 		tabs:              map[string]scopedTab{},
 		workspaces:        map[string]streamWorkspace{},
+		refusedWorkers:    map[string]bool{},
 		archived:          map[string]bool{},
 		feeds:             map[string]*feedState{},
 		agents:            map[string]*agentTrack{},
@@ -298,6 +327,8 @@ func (s *eventStream) run(ctx context.Context) error {
 			err = s.onHub(in)
 		case out := <-s.feedOut:
 			err = s.onFeed(out)
+		case <-s.titleRetryDue():
+			err = s.readTitlesAgain()
 		case <-beat:
 			if s.ready {
 				err = s.emit(streamEvent{Kind: kindStreamHeartbeat, Summary: s.heartbeatSummary(), Scope: s.scopeCounts()})
@@ -413,32 +444,14 @@ func (s *eventStream) hubLiveAgain() error {
 
 // scopedWorkspaces extracts the in-scope workspaces from a WorkspacesDelta,
 // falling back to the layout snapshot's workspace keys when the delta is
-// omitted. It opens a title only when the stream does not hold it yet.
+// omitted.
 func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *layoutSnapshot) map[string]streamWorkspace {
 	out := map[string]streamWorkspace{}
 	if ws != nil {
-		var unopened []*leapmuxv1.Workspace
 		for _, w := range ws.GetWorkspaces() {
-			id := w.GetId()
-			if id == "" || !s.inScope(id) {
-				continue
+			if id := w.GetId(); id != "" && s.inScope(id) {
+				out[id] = s.workspaces[id]
 			}
-			held, known := s.workspaces[id]
-			if known && held.revision == w.GetRevision() && held.title != lockedTitle {
-				out[id] = held
-				continue
-			}
-			unopened = append(unopened, w)
-		}
-		var titles map[string]string
-		if s.openTitles != nil && len(unopened) > 0 {
-			var err error
-			if titles, err = s.openTitles(s.ctx, unopened); err != nil {
-				slog.Debug("cannot open the workspace titles", "error", err)
-			}
-		}
-		for _, w := range unopened {
-			out[w.GetId()] = streamWorkspace{title: titleOrLocked(titles, w.GetId()), revision: w.GetRevision()}
 		}
 		return out
 	}
@@ -450,6 +463,86 @@ func (s *eventStream) scopedWorkspaces(ws *leapmuxv1.WorkspacesDelta, layout *la
 		}
 	}
 	return out
+}
+
+// refreshTitles reads the titles again, from the Worker workerID when it is not empty. After a
+// failure, the stream keeps the titles that it has. Another Worker can answer in place of the
+// asked one, and its titles can be older than the ones that the stream holds.
+func (s *eventStream) refreshTitles(workerID string) {
+	if s.readTitles == nil || s.tabID != "" || s.printer == nil || !filterSelectsFamily(s.printer.filter, "workspace") {
+		return // No event of this stream shows a title.
+	}
+	titles, err := s.readTitles(s.ctx, workerID)
+	switch {
+	case err != nil:
+		slog.Debug("cannot read the workspace titles", "error", err)
+	case titles.position >= s.titles.position:
+		s.titles = titles
+	}
+}
+
+const (
+	firstTitleDelay    = time.Second
+	longestTitleDelay  = 30 * time.Second
+	titleRetryTimerTag = "event-title-retry"
+)
+
+// awaitTitles plans another read while the stream lacks the titles of a position. Otherwise a
+// failed read would lose a rename until the next one.
+func (s *eventStream) awaitTitles(position uint64) {
+	if s.titleRetry != nil {
+		s.titleRetry.Stop(titleRetryTimerTag)
+		s.titleRetry = nil
+	}
+	if s.titles.position >= position {
+		s.titleDelay = 0
+		return
+	}
+	s.titleDelay = min(max(2*s.titleDelay, firstTitleDelay), longestTitleDelay)
+	s.titleRetry = s.clock.NewTimer(s.titleDelay, titleRetryTimerTag)
+}
+
+// titleRetryDue returns the channel of the planned read, or nil without one.
+func (s *eventStream) titleRetryDue() <-chan time.Time {
+	if s.titleRetry == nil {
+		return nil
+	}
+	return s.titleRetry.C
+}
+
+func (s *eventStream) readTitlesAgain() error {
+	s.titleRetry = nil
+	fs := s.feeds[s.titleWorkerID]
+	if fs == nil || fs.accountStore == nil {
+		return nil // The next level of a Worker reads the titles.
+	}
+	return s.onAccountStoreLevel(fs, true)
+}
+
+// applyTitles prints each title that differs from the one that the stream held.
+func (s *eventStream) applyTitles(reconciled bool) error {
+	for _, id := range slices.Sorted(maps.Keys(s.workspaces)) {
+		held, title := s.workspaces[id], s.titles.byID[id]
+		if title == "" || title == held.title {
+			continue
+		}
+		s.workspaces[id] = streamWorkspace{title: title}
+		if held.title == "" && !held.announceTitle {
+			continue
+		}
+		if err := s.emit(streamEvent{Kind: kindWorkspaceRenamed, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("to %q", title), Reconciled: reconciled}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// titleSummary shows a workspace in the text of an event: its title, or its id without one.
+func titleSummary(id, title string) string {
+	if title == "" {
+		return id
+	}
+	return fmt.Sprintf("%q", title)
 }
 
 // applySections takes the sidebar items of a frame. A deleted workspace has no item, so
@@ -484,29 +577,34 @@ func (s *eventStream) applySections(sections *leapmuxv1.SectionsDelta, present m
 	return nil
 }
 
-// workspacesArrived prints each workspace of next that the stream did not hold, and each
-// new title.
-func (s *eventStream) workspacesArrived(next map[string]streamWorkspace, titled, reconciled bool) error {
+// workspacesArrived prints each workspace of next that the stream did not hold.
+func (s *eventStream) workspacesArrived(next map[string]streamWorkspace, reconciled bool) error {
 	for _, id := range slices.Sorted(maps.Keys(next)) {
-		workspace := next[id]
-		previous, existed := s.workspaces[id]
-		s.workspaces[id] = workspace
-		event := streamEvent{WorkspaceID: id, Title: workspace.title, Reconciled: reconciled}
-		switch {
-		case !existed && s.archived[id]:
-			event.Kind, event.Summary = kindWorkspaceUnarchived, fmt.Sprintf("%q", workspace.title)
-		case !existed:
-			event.Kind, event.Summary = kindWorkspaceCreated, fmt.Sprintf("%q", workspace.title)
-		case titled && previous.revision != workspace.revision:
-			event.Kind, event.Summary = kindWorkspaceRenamed, fmt.Sprintf("to %q", workspace.title)
-		default:
+		if _, existed := s.workspaces[id]; existed {
 			continue
+		}
+		title := s.titles.byID[id]
+		s.workspaces[id] = streamWorkspace{title: title, announceTitle: title == ""}
+		event := streamEvent{Kind: kindWorkspaceCreated, WorkspaceID: id, Title: title, Summary: titleSummary(id, title), Reconciled: reconciled}
+		if s.archived[id] {
+			event.Kind = kindWorkspaceUnarchived
 		}
 		if err := s.emit(event); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// arrivingNeedsTitles reports whether next has a workspace that the stream did not hold and
+// whose title it does not know.
+func (s *eventStream) arrivingNeedsTitles(next map[string]streamWorkspace) bool {
+	for id := range next {
+		if _, held := s.workspaces[id]; !held && s.titles.byID[id] == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // workspacesLeft splits the workspaces that the stream holds and next does not. The items
@@ -532,7 +630,7 @@ func (s *eventStream) workspaceArchived(id string, reconciled bool) error {
 	title := s.workspaces[id].title
 	delete(s.workspaces, id)
 	s.archived[id] = true
-	return s.emit(streamEvent{Kind: kindWorkspaceArchived, WorkspaceID: id, Title: title, Summary: fmt.Sprintf("%q", title), Reconciled: reconciled})
+	return s.emit(streamEvent{Kind: kindWorkspaceArchived, WorkspaceID: id, Title: title, Summary: titleSummary(id, title), Reconciled: reconciled})
 }
 
 // onBootstrap takes the state of the scope. The first bootstrap is the start
@@ -541,10 +639,17 @@ func (s *eventStream) workspaceArchived(id string, reconciled bool) error {
 func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
 	first := s.layout == nil
 	s.layout = indexLayoutSnapshot(b.GetLayout())
+	s.takeWorkers(b.GetWorkers())
 	snapshotWorkspaces := s.scopedWorkspaces(b.GetWorkspaces(), s.layout)
 	if first {
 		s.hub = sourceHealth{live: true, everLive: true}
-		s.workspaces = snapshotWorkspaces
+		if len(snapshotWorkspaces) > 0 {
+			s.refreshTitles("")
+		}
+		s.workspaces = make(map[string]streamWorkspace, len(snapshotWorkspaces))
+		for id := range snapshotWorkspaces {
+			s.workspaces[id] = streamWorkspace{title: s.titles.byID[id]}
+		}
 		if err := s.applySections(b.GetSections(), snapshotWorkspaces, false); err != nil {
 			return err
 		}
@@ -560,7 +665,9 @@ func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
 				return err
 			}
 		}
-		s.syncFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 		return s.maybeReady()
 	}
 	if err := s.hubLiveAgain(); err != nil {
@@ -568,15 +675,25 @@ func (s *eventStream) onBootstrap(b *leapmuxv1.UserSyncBootstrap) error {
 	}
 	if b.GetWorkers() != nil {
 		s.wakeDisconnectedFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 	}
-	return s.applyWorkspaces(snapshotWorkspaces, b.GetWorkspaces() != nil, b.GetSections(), true, true)
+	return s.applyWorkspaces(snapshotWorkspaces, b.GetSections(), true, true)
 }
 
 // applyWorkspaces takes the workspaces of a frame and, when the frame carries one, its
 // layout. It prints what changed since the last frame.
-func (s *eventStream) applyWorkspaces(next map[string]streamWorkspace, titled bool, sections *leapmuxv1.SectionsDelta, layoutChanged, reconciled bool) error {
+func (s *eventStream) applyWorkspaces(next map[string]streamWorkspace, sections *leapmuxv1.SectionsDelta, layoutChanged, reconciled bool) error {
 	archived, deleted := s.workspacesLeft(next, sections)
-	if err := s.workspacesArrived(next, titled, reconciled); err != nil {
+	if s.arrivingNeedsTitles(next) || (len(archived) > 0 && s.titleWorkerID == "") {
+		s.refreshTitles("")
+		// Each title of an event below is then the present one.
+		if err := s.applyTitles(reconciled); err != nil {
+			return err
+		}
+	}
+	if err := s.workspacesArrived(next, reconciled); err != nil {
 		return err
 	}
 	for _, id := range archived {
@@ -617,7 +734,11 @@ func (s *eventStream) onDelta(d *leapmuxv1.UserSyncDelta) error {
 		return err
 	}
 	if d.GetWorkers() != nil {
+		s.takeWorkers(d.GetWorkers())
 		s.wakeDisconnectedFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 	}
 	var next map[string]streamWorkspace
 	if d.GetWorkspaces() != nil {
@@ -632,7 +753,7 @@ func (s *eventStream) onDelta(d *leapmuxv1.UserSyncDelta) error {
 	if d.GetLayout() != nil {
 		s.layout = indexLayoutSnapshot(d.GetLayout())
 	}
-	return s.applyWorkspaces(next, d.GetWorkspaces() != nil, d.GetSections(), d.GetLayout() != nil, false)
+	return s.applyWorkspaces(next, d.GetSections(), d.GetLayout() != nil, false)
 }
 
 // applyProjection takes the projection of the state, prints how its tabs
@@ -675,7 +796,9 @@ func (s *eventStream) applyProjection(reconciled bool) error {
 		}
 	}
 	if tabsChanged {
-		s.syncFeeds()
+		if err := s.syncFeeds(); err != nil {
+			return err
+		}
 	}
 	if err := s.emitAll(events); err != nil {
 		return err

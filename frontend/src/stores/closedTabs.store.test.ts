@@ -288,6 +288,8 @@ describe('closedTabItemFromTab', () => {
       title: 'Feature Agent',
       optionValues: { model: 'claude-opus-4-6' },
       additionalDirs: ['/extra'],
+      roleId: 'on-call',
+      withoutWorkspaceMemory: true,
       scratchId: 'scr-1',
       tileId: 'tile-1',
     }
@@ -304,6 +306,8 @@ describe('closedTabItemFromTab', () => {
       resumeSessionId: 'handle-1',
       options: { model: 'claude-opus-4-6' },
       additionalDirs: ['/extra'],
+      roleId: 'on-call',
+      withoutWorkspaceMemory: true,
       scratch: true,
       tileId: 'tile-1',
     })

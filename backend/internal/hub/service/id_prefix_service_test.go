@@ -21,7 +21,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
-	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -491,7 +490,7 @@ func TestIDPrefix_WorkspaceAndSectionServices(t *testing.T) {
 		{wsOther, alice.ID, "WS Other"},
 	} {
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: ws.id, OwnerUserID: userid.MustNew(ws.owner), SealedMeta: sealtest.WorkspaceMeta(t, ws.owner, ws.id, ws.title), RootNodeID: "root-" + ws.id,
+			ID: ws.id, OwnerUserID: userid.MustNew(ws.owner), RootNodeID: "root-" + ws.id,
 		}))
 	}
 

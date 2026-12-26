@@ -25,7 +25,7 @@ func TestACPPromptCanStartAfterTheSessionChanges(t *testing.T) {
 	require.NoError(t, agenttest.SendInput(a, "Old session input", nil))
 	cleared := make(chan error, 1)
 	go func() {
-		_, err := a.ClearContext()
+		_, err := a.ClearContext("")
 		cleared <- err
 	}()
 	testutil.RequireEventually(t, func() bool {

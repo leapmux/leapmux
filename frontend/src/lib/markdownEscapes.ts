@@ -139,9 +139,19 @@ export function isRenderedTag(html: string, source: string): boolean {
     && new RegExp(`<${name}[\\s>][\\s\\S]*</${name}\\s*>`, 'i').test(source)
 }
 
-/** Whether a link is only its URL. The chat shows it as a link, and it is the text that the user typed. */
+/**
+ * Whether Markdown makes this link of `text` alone, as it does for `https://…`, `www.…`, and an email address. The chat
+ * shows it as a link, and it is the text that the user typed. The link `[a.md](a.md)` is none, although its text and its
+ * target are equal: the text `a.md` alone has no target.
+ */
 export function isBareUrl(url: string, text: string): boolean {
-  return url === text || url === `http://${text}` || url === `mailto:${text}`
+  if (url !== text && url !== `http://${text}` && url !== `mailto:${text}`)
+    return false
+  const [block] = parser.parse(text).children
+  const [link, ...others] = block?.type === 'paragraph'
+    ? block.children
+    : []
+  return link?.type === 'link' && link.url === url && others.length === 0
 }
 
 function trimLines(text: string): string {

@@ -44,6 +44,7 @@ A command that contacts a Hub also takes `--hub`, `--ssh`, and `--via-worker`, w
 
 - `browser` commands inside a tab in LeapMux refuse `--hub`. `artifact publish` and `artifact revise` refuse all three. They act as the tab that runs them.
 - The `ssh` commands take the host as an argument, so they refuse `--ssh`.
+- `memory` and `role` commands refuse all three. They act as the tab that runs them, and any machine of yours can answer them.
 - `setup` selects a Worker with `--worker`, so it refuses `--ssh` and `--via-worker`.
 - `context use` and `ssh bridge` refuse `--via-worker`.
 
@@ -77,6 +78,7 @@ Commands that act on this computer only, such as `guide`, `context show`, `daemo
   {{< card link="/docs/reference/commands/admin/" title="Admin" icon="shield-check" subtitle="Administer Hub users, sessions, settings, OAuth apps, and Workers." >}}
   {{< card link="/docs/reference/commands/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Publish reports and files, download an exact revision, or close a saved view." >}}
   {{< card link="/docs/reference/commands/usage/" title="Usage" icon="chart-bar" subtitle="Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions." >}}
+  {{< card link="/docs/reference/commands/memory/" title="Shared Memory" icon="book-open" subtitle="Read, save, and approve what your agents share, export or import it, and give your agents roles." >}}
   {{< card link="/docs/reference/commands/daemon/" title="Daemon" icon="server" subtitle="Start, stop, and configure LeapMux as a service on this computer." >}}
   {{< card link="/docs/reference/commands/recover/" title="Recover" icon="shield-check" subtitle="Repair a Hub that nobody can sign in to, and manage its keys and database." >}}
 {{< /cards >}}

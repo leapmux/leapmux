@@ -3,6 +3,7 @@ import type { FatalCloseInfo } from './wsCloseCodes'
 import type { WorkerLiveCommandSchema, WorkerPrivateEvent, WorkerStateUpdateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { TabType, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { QuakePanelAction, TabAttentionKind, TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -784,6 +785,20 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
           targetPort: 8080,
         },
       ],
+      { rev: 0n, ackedClientSeq: 0n },
+    )
+    stop()
+  })
+
+  it('forwards where the account store stands', async () => {
+    const onAccountStore = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onAccountStore })
+    await tick(0)
+
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'accountStore', value: { status: AccountStoreStatus.READY, position: 7n } }))
+
+    expect(onAccountStore).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: AccountStoreStatus.READY, position: 7n }),
       { rev: 0n, ackedClientSeq: 0n },
     )
     stop()

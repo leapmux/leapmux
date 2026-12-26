@@ -45,6 +45,7 @@ type WorkerConnectorService struct {
 	notifier       *notifier.Notifier
 	layoutEngine   *layout.Engine
 	broadcaster    syncbus.SyncBroadcaster
+	accountNudger  accountStoreNudger
 	// clock drives each stream's hello deadline so a test can advance it.
 	clock quartz.Clock
 	// identityDeliveries serializes, per owner, every identity delivery as one
@@ -123,6 +124,9 @@ type WorkerConnectorServiceDeps struct {
 	Notices *CredentialNotices
 	// Approvals holds the machines that wait for a person to approve them.
 	Approvals *RegistrationApprovals
+	// AccountStoreNudger is nil in the product. The connector then uses the streams of
+	// WorkerManager.
+	AccountStoreNudger accountStoreNudger
 }
 
 // NewWorkerConnectorService constructs the connector with its required effects.
@@ -146,7 +150,11 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 	if d.Store != nil && d.Hasher.IsZero() {
 		panic("service: NewWorkerConnectorService requires a secret hasher when a store is configured")
 	}
+	if d.AccountStoreNudger == nil {
+		d.AccountStoreNudger = NewReconcileNudger(d.WorkerManager, nil)
+	}
 	return &WorkerConnectorService{
+		accountNudger:  d.AccountStoreNudger,
 		hubAuthorityID: d.HubAuthorityID,
 		hasher:         d.Hasher,
 		store:          d.Store, workerMgr: d.WorkerManager, channelMgr: d.ChannelManager,
@@ -486,6 +494,7 @@ func (s *WorkerConnectorService) Register(
 	// After the commit, never inside the transaction: a subscriber that
 	// reads the worker list at once must see the new worker.
 	s.announceWorkersChanged(registeredBy, rev)
+	s.NudgeAccountStores(ctx, registrantUID)
 	// A Worker outlives the session that added it, so the owner must learn about one
 	// that they did not add.
 	s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))

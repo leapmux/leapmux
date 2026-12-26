@@ -11,12 +11,14 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -506,6 +508,9 @@ type agentLaunchFlags struct {
 	atomicInitialMsg          *string
 	postOpenMsg               bool
 	focus                     bool
+	// role is what --role states.
+	role                   string
+	withoutWorkspaceMemory bool
 }
 
 func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
@@ -587,6 +592,10 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		}
 		preferredPermissionPreset = leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART
 	}
+	role, err := readRoleFlag(inv)
+	if err != nil {
+		return nil, err
+	}
 	msg, err := readAgentOpenMessage(inv)
 	if err != nil {
 		return nil, err
@@ -643,6 +652,8 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		atomicInitialMsg:          atomicInitialMsg,
 		postOpenMsg:               postOpenMsg,
 		focus:                     shouldFocusNewTab(inv),
+		role:                      role,
+		withoutWorkspaceMemory:    boolFlag(inv, noWorkspaceMemoryFlag),
 	}, nil
 }
 
@@ -843,6 +854,17 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 	err := withWorkerChannel(call.ctx, s.c, p.WorkerID, func(w workerCall) error {
 		var resolvedProvider leapmuxv1.AgentProvider
 		var err error
+		roleID := ""
+		if flags.role != "" {
+			role, err := call.roleOnWorker(func(method string, in, out proto.Message) error { return w.Call(call.ctx, method, in, out) }, flags.role)
+			if err != nil {
+				return err
+			}
+			roleID = role.GetRoleId()
+			if own := role.GetRole().GetProvider(); own != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED && !inv.Changed("provider") {
+				provider = agentlabels.CLIAlias(own)
+			}
+		}
 		if len(flags.additionalDirs) > 0 {
 			resolvedProvider, err = parseProviderFlag(provider)
 			if err != nil {
@@ -876,6 +898,7 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 			GitSetup:       flags.setup,
 			Position:       p.Position,
 			RequestID:      flags.requestID,
+			RoleID:         roleID, WithoutWorkspaceMemory: flags.withoutWorkspaceMemory,
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
 				if err := receipt.freeze(inv, request, p, flags, ""); err != nil {
 					return err

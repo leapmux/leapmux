@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "memory.schema.json",
+  "title": "cross-language shared memory contract",
+  "description": "The limits of the shared memory, the two lists of programs, and the text at the switch, which the Worker, the command line, and the app read.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "limits", "ownMemoryPrograms", "importPrograms", "switchText"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entryTitleMaxBytes", "entryTextMaxBytes", "instructionsMaxBytes", "reasonMaxBytes", "passageMaxBytes",
+        "passageMinChars", "pathMaxBytes", "repositoryKeyMaxBytes", "repositoriesPerGroup", "roleNameMaxBytes",
+        "entriesPerLevel", "changesPerBatch", "importFileMaxBytes", "startTextMaxBytes", "startEntriesMinBytes",
+        "updateBlockMaxBytes", "recoverDays"
+      ],
+      "properties": {
+        "entryTitleMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest title of an entry." },
+        "entryTextMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest text of an entry." },
+        "instructionsMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest instructions of one level." },
+        "reasonMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest reason of a question, and the longest note of a decision." },
+        "passageMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest passage of AGENTS.md that an agent reports." },
+        "passageMinChars": { "$ref": "#/$defs/limit", "description": "The fewest characters without white space of a passage. A shorter entry needs only as many as its text has." },
+        "pathMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest path of a file with a passage." },
+        "repositoryKeyMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest identity of a repository." },
+        "repositoriesPerGroup": { "$ref": "#/$defs/limit", "description": "The most repositories that the user can link to one." },
+        "roleNameMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest name of a role." },
+        "entriesPerLevel": { "$ref": "#/$defs/limit", "description": "The most entries of one level." },
+        "changesPerBatch": { "$ref": "#/$defs/limit", "description": "The most changes of one call. One change of the account store holds at most as many objects." },
+        "importFileMaxBytes": { "$ref": "#/$defs/limit", "description": "The largest exported file that an import reads." },
+        "startTextMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest text that an agent gets at its start." },
+        "startEntriesMinBytes": { "$ref": "#/$defs/limit", "description": "The part of the start text that the entries get in any case." },
+        "updateBlockMaxBytes": { "$ref": "#/$defs/limit", "description": "The longest text about changes before one input." },
+        "recoverDays": { "$ref": "#/$defs/limit", "description": "How long a deleted entry and an earlier version stay." }
+      }
+    },
+    "ownMemoryPrograms": { "$ref": "#/$defs/programs", "description": "The programs that start without their own memories while the shared memory is on." },
+    "importPrograms": { "$ref": "#/$defs/programs", "description": "The programs that keep notes on the disk in a form that LeapMux can import." },
+    "switchText": { "type": "string", "minLength": 1, "pattern": "\\{programs\\}", "description": "The text at the switch. {programs} stands for the labels of ownMemoryPrograms." }
+  },
+  "$defs": {
+    "limit": { "type": "integer", "minimum": 1 },
+    "programs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^AGENT_PROVIDER_[A-Z][A-Z0-9_]*$" }
+    }
+  }
+}

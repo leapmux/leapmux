@@ -23,11 +23,9 @@ import (
 //   - Local entity present, hub doesn't know about it -> stop its process
 //     and tombstone the local agent / terminal / file-tab row.
 //
-// There is no second, drift-repair half any more. The worker stores no
-// workspace id, so "which workspace is this tab in?" is a question only the
-// CRDT answers and only the CRDT can get wrong -- absence is the entire
-// comparison, and it is what makes an offline close and an offline
-// cross-workspace move converge with nothing to reconcile on this side.
+// It also copies the workspace of each agent tab from the hub. A move to
+// another workspace sends nothing but a nudge to this worker, so the pass is
+// the only way that this copy changes.
 //
 // The reconciler runs every interval (default 1 hour) and on
 // explicit Trigger() calls (e.g. on worker reconnect).
@@ -386,6 +384,11 @@ func (r *OrphanReconciler) reconcileTabs(ctx context.Context) (converged bool) {
 				"tab_id", tab.GetTabId(), "archive_state", state.GetArchiveState())
 		}
 	}
+	// Before the archive pass, because that one can start agents, and an agent starts with the
+	// shared memory of its workspace.
+	if !r.storeWorkspaces(ctx, hubTabs) {
+		return false
+	}
 	// Each tab lands in exactly one bucket, so the order of these two calls
 	// does not decide any tab's outcome. Archived runs first only so that a
 	// pass which stops processes does that before it schedules any resume.
@@ -514,6 +517,22 @@ func (r *OrphanReconciler) hasAnyLocalRows(ctx context.Context) (has, ok bool) {
 	}
 	hasQuake := r.listOpenQuakeTerminals != nil && len(r.listOpenQuakeTerminals()) > 0
 	return len(payloadRows) > 0 || len(agentIDs) > 0 || len(terminalIDs) > 0 || hasQuake, ok
+}
+
+// storeWorkspaces stores the workspace that the Hub states for each agent tab.
+func (r *OrphanReconciler) storeWorkspaces(ctx context.Context, tabs []*leapmuxv1.WorkerTabState) bool {
+	for _, state := range tabs {
+		if state.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT || state.GetWorkspaceId() == "" {
+			continue
+		}
+		if _, err := r.queries.SetAgentWorkspace(ctx, db.SetAgentWorkspaceParams{
+			ID: state.GetTab().GetTabId(), WorkspaceID: state.GetWorkspaceId(),
+		}); err != nil {
+			r.logger.Warn("orphan reconciler: store the workspace of an agent", "agent_id", state.GetTab().GetTabId(), "error", err)
+			return false
+		}
+	}
+	return true
 }
 
 // applyArchiveBucket applies one archive state to the tabs the Hub reports in

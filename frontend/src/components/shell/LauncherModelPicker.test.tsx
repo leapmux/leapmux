@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -17,6 +17,7 @@ import {
   UsageQuotaStatus,
 } from '~/generated/proto/leapmux/v1/usage_pb'
 import { KEY_MRU_LAUNCHER_MODELS, localStorageRemove } from '~/lib/browserStorage'
+import { getRecentLauncherModels, touchRecentLauncherModel } from '~/lib/mruAgentProviders'
 import { usageStore } from '~/stores/usage.store'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { LauncherModelPicker, PROVIDER_MODEL_PREVIEW_LIMIT, selectPreviewModels } from './LauncherModelPicker'
@@ -202,34 +203,37 @@ describe('LauncherModelPicker', () => {
     expect(screen.getByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeInTheDocument()
   })
 
-  it('records and displays up to 3 recent models when unfiltered and hides Recent during search or Fork mode', () => {
-    const [provider, setProvider] = createSignal<AgentProvider | undefined>(AgentProvider.CLAUDE_CODE)
-    const [modelId, setModelId] = createSignal('opus')
-    const onSelect = vi.fn((p: AgentProvider, m: string | undefined) => {
-      setProvider(p)
-      setModelId(m ?? '')
-    })
+  it('displays up to 3 recent models when unfiltered, hides them during a search, and records none itself', () => {
     const catalogs = makeCatalogs()
+    const recent = [
+      [AgentProvider.CODEX, 'o4-mini'],
+      [AgentProvider.CODEX, 'gpt-5.4'],
+      [AgentProvider.CLAUDE_CODE, 'opus'],
+      [AgentProvider.CLAUDE_CODE, 'haiku'],
+    ] as const
 
     render(() => (
       <LauncherModelPicker
-        provider={provider}
-        modelId={modelId}
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'haiku'}
         catalogs={() => catalogs}
         availableProviders={() => catalogs.map(c => c.provider)}
-        onSelect={onSelect}
+        onSelect={vi.fn()}
       />
     ))
 
-    // Initially no Recent section.
+    // Initially no Recent section, and a choice alone does not make one. The launcher records it.
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
     expect(screen.queryByTestId('launcher-recent-models')).toBeNull()
-
-    // Pick a Claude model, then reopen and verify Recent shows it.
     fireEvent.click(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-haiku`))
+    expect(getRecentLauncherModels()).toEqual([])
+
+    for (const [provider, model] of recent)
+      touchRecentLauncherModel(provider, model)
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
-    expect(screen.getByTestId('launcher-recent-models')).toBeInTheDocument()
-    expect(screen.getByTestId(`launcher-recent-model-${AgentProvider.CLAUDE_CODE}-haiku`)).toBeInTheDocument()
+    const rows = within(screen.getByTestId('launcher-recent-models')).getAllByRole('menuitemradio')
+    expect(rows.map(row => row.textContent)).toEqual(['Claude Code·Haiku 4.5', 'Claude Code·Opus 4.6', 'Codex·GPT-5.4'])
+    expect(rows[0]).toHaveAttribute('aria-checked', 'true')
 
     // Searching hides Recent so search results stay clean.
     fireEvent.input(screen.getByTestId('launcher-model-picker-search'), {
@@ -477,7 +481,11 @@ describe('LauncherModelPicker', () => {
     const gptRow = screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)
     expect(gptRow).toHaveAttribute('data-highlighted', 'true')
 
-    fireEvent.mouseEnter(screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-o4-mini`))
+    // The list appeared or moved below a pointer that rests.
+    const other = screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-o4-mini`)
+    fireEvent.mouseEnter(other)
+    expect(gptRow).toHaveAttribute('data-highlighted', 'true')
+    fireEvent.mouseMove(other)
     expect(gptRow).not.toHaveAttribute('data-highlighted')
 
     // Zero-match Enter must call preventDefault() so an enclosing form does not submit.
@@ -539,5 +547,139 @@ describe('LauncherModelPicker', () => {
     finally {
       usageStore.applyQuotaState('w-1', create(UsageQuotaStateLevelSchema, { accounts: [], snapshots: [] }))
     }
+  })
+
+  it('keeps the present choice when Enter follows no search and no arrow key', () => {
+    const onSelect = vi.fn()
+    const catalogs = makeCatalogs()
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'haiku'}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        onSelect={onSelect}
+      />
+    ))
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    fireEvent.keyDown(screen.getByTestId('launcher-model-picker-search'), { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLAUDE_CODE, 'haiku')
+  })
+
+  it('tells a screen reader which row the arrow keys reached', () => {
+    const catalogs = makeCatalogs()
+    render(() => (
+      <LauncherModelPicker
+        provider={() => AgentProvider.CLAUDE_CODE}
+        modelId={() => 'opus'}
+        catalogs={() => catalogs}
+        availableProviders={() => catalogs.map(c => c.provider)}
+        onSelect={vi.fn()}
+      />
+    ))
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    const search = screen.getByRole('combobox', { name: 'Search agent or model' })
+    expect(search).toHaveAttribute('aria-controls', screen.getByRole('menu', { name: 'Agent and model' }).id)
+    expect(search).not.toHaveAttribute('aria-activedescendant')
+    const seen = new Set<string>()
+    for (const row of [`agent-provider-option-${AgentProvider.CLAUDE_CODE}`, `launcher-model-option-${AgentProvider.CLAUDE_CODE}-opus`]) {
+      fireEvent.keyDown(search, { key: 'ArrowDown' })
+      const id = search.getAttribute('aria-activedescendant')!
+      expect(document.getElementById(id)).toBe(screen.getByTestId(row))
+      seen.add(id)
+    }
+    expect(seen.size).toBe(2)
+    fireEvent.input(search, { target: { value: 'codex' } })
+    expect(search).not.toHaveAttribute('aria-activedescendant')
+  })
+
+  describe('with optional choices', () => {
+    function renderOptional(startProvider: AgentProvider | undefined, startModel: string, machineAnswered = true) {
+      const [provider, setProvider] = createSignal(startProvider)
+      const [modelId, setModelId] = createSignal(startModel)
+      const catalogs = machineAnswered
+        ? makeCatalogs()
+        : []
+      render(() => (
+        <LauncherModelPicker
+          provider={provider}
+          modelId={modelId}
+          catalogs={() => catalogs}
+          availableProviders={() => (machineAnswered
+            ? catalogs.map(c => c.provider)
+            : undefined)}
+          onRefresh={vi.fn()}
+          onSelect={(p, m) => {
+            setProvider(p)
+            setModelId(m ?? '')
+          }}
+          onClear={() => {
+            setProvider(undefined)
+            setModelId('')
+          }}
+        />
+      ))
+      return { choice: () => [provider(), modelId()] }
+    }
+    const trigger = () => screen.getByTestId('launcher-model-picker-trigger')
+    const open = () => fireEvent.click(trigger())
+    const checked = () => screen.getAllByRole('menuitemradio').filter(row => row.getAttribute('aria-checked') === 'true').map(row => row.textContent)
+
+    it('reads "Not set" in place of the default of the agent, and can clear each choice', () => {
+      const { choice } = renderOptional(undefined, '')
+      expect(trigger()).toHaveAccessibleName('Agent: Not set')
+      open()
+      expect(checked()).toEqual(['Agent: Not set'])
+      fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`))
+      expect(trigger()).toHaveAccessibleName('Claude Code · Model: Not set')
+      open()
+      expect(checked()).toEqual(['Model: Not set'])
+      fireEvent.click(screen.getByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-haiku`))
+      expect(trigger()).toHaveAccessibleName('Claude Code · Haiku 4.5')
+      open()
+      expect(checked()).toEqual(['Haiku 4.5'])
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Model: Not set' }))
+      expect(choice()).toEqual([AgentProvider.CLAUDE_CODE, ''])
+      open()
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Agent: Not set' }))
+      expect(choice()).toEqual([undefined, ''])
+    })
+
+    it('reaches "Not set" with the arrow keys, and hides it during a search', () => {
+      const { choice } = renderOptional(AgentProvider.CLAUDE_CODE, 'opus')
+      open()
+      const search = screen.getByTestId('launcher-model-picker-search')
+      const presses = (count: number) => {
+        for (let i = 0; i < count; i++)
+          fireEvent.keyDown(search, { key: 'ArrowDown' })
+        return document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent
+      }
+      expect(presses(1)).toBe('Agent: Not set')
+      expect(presses(2)).toBe('Model: Not set')
+      fireEvent.keyDown(search, { key: 'Enter' })
+      expect(choice()).toEqual([AgentProvider.CLAUDE_CODE, ''])
+      open()
+      fireEvent.input(search, { target: { value: 'o' } })
+      expect(screen.queryByText(/Not set$/, { selector: '[role=menuitemradio] *' })).toBeNull()
+    })
+
+    it.each([
+      ['an agent', AgentProvider.PI, 'big', 'Pi (unavailable) · big', ['big']],
+      ['a model', AgentProvider.CLAUDE_CODE, 'opus-9', 'Claude Code · opus-9 (unavailable)', ['opus-9unavailable']],
+    ])('keeps %s that the machine does not offer', (_, provider, model, name, marked) => {
+      const { choice } = renderOptional(provider, model)
+      expect(trigger()).toHaveAccessibleName(name)
+      open()
+      expect(checked()).toEqual(marked)
+      fireEvent.keyDown(screen.getByTestId('launcher-model-picker-search'), { key: 'Enter' })
+      expect(choice()).toEqual([provider, model])
+    })
+
+    it('shows the choice without a claim while nobody knows what the machine offers', () => {
+      renderOptional(AgentProvider.PI, 'big', false)
+      expect(trigger()).toHaveAccessibleName('Pi · big')
+      open()
+      expect(checked()).toEqual(['big'])
+    })
   })
 })

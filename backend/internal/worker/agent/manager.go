@@ -535,6 +535,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	done := make(chan struct{})
 	entry := newAgentRegistration(provider, done)
 	entry.agentProvider = opts.AgentProvider
+	entry.withoutOwnMemory = opts.SharedMemory
 	entry.resumeOutput = decision
 
 	m.mu.Lock()
@@ -653,30 +654,31 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 // after the lifecycle call returns, the way the plan-execution path does. The
 // same applies to an ExitHandler, which runs while a lifecycle caller waits --
 // see the contract on that type.
-func (m *Manager) SendInput(agentID, content string, attachments []*leapmuxv1.Attachment) (NativeInputReceipt, error) {
+func (m *Manager) SendInput(agentID string, input Input) (NativeInputReceipt, error) {
+
 	p, err := m.providerAfterLifecycle(agentID)
 	if err != nil {
 		return NativeInputReceipt{}, err
 	}
-	return deliverProviderInput(p, nil, content, attachments)
+	return deliverProviderInput(p, nil, input)
 }
 
 // SendInputToSession uses a provider instance that the caller validated under its lifecycle lock.
 // The provider checks the expected session while constructing the native request.
-func SendInputToSession(provider Agent, sessionID, content string, attachments []*leapmuxv1.Attachment) (NativeInputReceipt, error) {
-	return deliverProviderInput(provider, &sessionID, content, attachments)
+func SendInputToSession(provider Agent, sessionID string, input Input) (NativeInputReceipt, error) {
+	return deliverProviderInput(provider, &sessionID, input)
 }
 
-func deliverProviderInput(p Agent, expected *string, content string, attachments []*leapmuxv1.Attachment) (NativeInputReceipt, error) {
+func deliverProviderInput(p Agent, expected *string, input Input) (NativeInputReceipt, error) {
 	if err := prepareProviderProcessForInput(p); err != nil {
 		return NativeInputReceipt{}, err
 	}
 	var err error
 	var receipt NativeInputReceipt
 	if expected != nil {
-		receipt, err = p.SendInputForSession(*expected, content, attachments)
+		receipt, err = p.SendInputForSession(*expected, input)
 	} else {
-		receipt, err = p.SendInput(content, attachments)
+		receipt, err = p.SendInput(input)
 	}
 	if errors.Is(err, ErrAgentBusy) {
 		// The refusal disproves the Worker's view of the turn, and both consumers
@@ -691,7 +693,7 @@ func deliverProviderInput(p Agent, expected *string, content string, attachments
 	if err != nil {
 		return NativeInputReceipt{}, err
 	}
-	observeGoalCommand(p, GoalDeliverySend, content)
+	observeGoalCommand(p, GoalDeliverySend, input.Text)
 	return receipt, nil
 }
 
@@ -1280,7 +1282,7 @@ func (m *Manager) stopAndWait(agentID string, discardOutput bool) bool {
 }
 
 // ClearContext returns the new session ID or the provider's refusal or failure.
-func (m *Manager) ClearContext(agentID string) (string, error) {
+func (m *Manager) ClearContext(agentID, memoryStartText string) (string, error) {
 	unlock := m.LockAgent(agentID)
 	defer unlock()
 
@@ -1291,7 +1293,7 @@ func (m *Manager) ClearContext(agentID string) (string, error) {
 	if !ok {
 		return "", ErrAgentNotFound
 	}
-	return p.ClearContext()
+	return p.ClearContext(memoryStartText)
 }
 
 // UpdateSettings applies the included options to a running agent. The result
@@ -1346,6 +1348,21 @@ func (m *Manager) HasAgent(agentID string) bool {
 	defer m.mu.RUnlock()
 	_, ok := m.agents[agentID]
 	return ok
+}
+
+// OwnMemoryChanges counts the running agents whose own memory goes on or off at their next start,
+// because the shared memory is on or off now.
+func (m *Manager) OwnMemoryChanges(sharedMemory bool) int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	count := 0
+	for _, entry := range m.agents {
+		registration, _ := m.registry.Registration(entry.agentProvider)
+		if registration.OwnMemory.StartsWithout && !entry.exiting && entry.withoutOwnMemory != sharedMemory {
+			count++
+		}
+	}
+	return count
 }
 
 // AgentReportsRunning samples one registration for status. Ordinary registrations

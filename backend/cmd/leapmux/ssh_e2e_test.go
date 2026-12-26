@@ -237,7 +237,7 @@ exec `+shellquote.POSIX.Arg(move)+` "$@"
 	// bundled local gateway Worker to come online.
 	hc, err := control.NewClientOrAnonymous(listenURL)
 	require.NoError(t, err)
-	workspace, _, err := hc.CreateWorkspace(t.Context(), "E2E SSH Workspace", "")
+	workspace, err := hc.CreateWorkspace(t.Context(), "")
 	require.NoError(t, err)
 	require.NotEmpty(t, workspace.GetId())
 

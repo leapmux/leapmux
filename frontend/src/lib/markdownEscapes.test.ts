@@ -19,6 +19,9 @@ describe('writeAsTyped', () => {
     ['a file name', 'blank-new\\.txt', 'blank-new.txt'],
     ['a URL', 'http\\://localhost:5173/a\\_b', 'http://localhost:5173/a_b'],
     ['an autolink', 'see <http://a.b/c>', 'see http://a.b/c'],
+    ['an autolink of an address', 'see <ops@x.test>', 'see ops@x.test'],
+    // Without the brackets, Markdown makes no link of it.
+    ['an autolink with another protocol', 'see <ftp://a.b/c>', 'see <ftp://a.b/c>'],
     ['an address', 'ops\\@example.com', 'ops@example.com'],
     ['a leading space', '&#x20;a', ' a'],
     ['arguments', 'fn(\\*args, \\*\\*kwargs)', 'fn(*args, **kwargs)'],

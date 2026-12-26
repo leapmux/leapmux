@@ -43,6 +43,8 @@ export type ClosedTabItem
     options?: Record<string, string> | undefined
     additionalDirs?: string[] | undefined
     scratch?: boolean | undefined
+    roleId?: string | undefined
+    withoutWorkspaceMemory?: boolean | undefined
     parentTabId?: string | undefined
     tileId?: string | undefined
   }
@@ -252,6 +254,8 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         ...(scratch
           ? { scratch }
           : {}),
+        ...(tab.roleId && { roleId: tab.roleId }),
+        ...(tab.withoutWorkspaceMemory && { withoutWorkspaceMemory: true }),
         ...(parentTabId
           ? { parentTabId }
           : {}),

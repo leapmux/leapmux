@@ -336,14 +336,10 @@ type WorkerRegistrationKeyWithCreator struct {
 type Workspace struct {
 	ID          string
 	OwnerUserID string
-	// SealedMeta is an LMXM envelope. The Hub holds no key that opens it.
-	SealedMeta []byte
-	// Revision increases with each change of SealedMeta.
-	Revision   uint64
-	Pinned     bool
-	RootNodeID string
-	CreatedAt  time.Time
-	DeletedAt  *time.Time
+	Pinned      bool
+	RootNodeID  string
+	CreatedAt   time.Time
+	DeletedAt   *time.Time
 }
 
 // ArchivedWorkspacePage is one page of the archived workspaces, in the order of the
@@ -369,26 +365,6 @@ func NewArchivedWorkspacePage[R any](rows []R, limit int64, workspace func(R) Wo
 		page.NextCursor = EncodeRankCursor(position(last), workspace(last).ID)
 	}
 	return page
-}
-
-// AccountKeyHead is the head of the account metadata key of one user. The Hub holds
-// only the fingerprint of a key.
-type AccountKeyHead struct {
-	UserID         userid.UserID
-	CurrentEpoch   uint32
-	KeyFingerprint string
-	// FirstEpoch is the first epoch since the last Start Over.
-	FirstEpoch uint32
-	// RotationRequired is true after the removal of a Worker, which can hold the
-	// current key.
-	RotationRequired bool
-}
-
-// WorkerSealedAccountKey is one keyring of a user, sealed to one Worker (LMXS).
-type WorkerSealedAccountKey struct {
-	WorkerID      string
-	Epoch         uint32
-	SealedKeyring []byte
 }
 
 // LayoutNode represents one row of layout_nodes (LEAF, SPLIT, or GRID).
@@ -1099,7 +1075,6 @@ type PinReservation struct {
 type CreateWorkspaceParams struct {
 	ID          string
 	OwnerUserID userid.UserID
-	SealedMeta  []byte
 	Pinned      bool
 	RootNodeID  string
 }
@@ -1115,23 +1090,10 @@ type ListArchivedWorkspacesParams struct {
 	PageParams        // Keyset on (section position, id), both ascending; see EncodeRankCursor.
 }
 
-type UpdateWorkspaceMetaParams struct {
-	ID               string
-	OwnerUserID      userid.UserID
-	SealedMeta       []byte
-	ExpectedRevision uint64
-}
-
 type SetWorkspacePinnedParams struct {
 	ID          string
 	OwnerUserID userid.UserID
 	Pinned      bool
-}
-
-type AdvanceAccountKeyHeadParams struct {
-	Head                   AccountKeyHead // The new head. RotationRequired is ignored: an advance clears it.
-	ExpectedEpoch          uint32
-	ExpectedKeyFingerprint string
 }
 
 type SoftDeleteWorkspaceParams struct {

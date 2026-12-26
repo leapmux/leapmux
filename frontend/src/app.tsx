@@ -34,6 +34,7 @@ import { disableTextSubstitutions } from '~/lib/textInputBehavior'
 // subscription that keeps that answer live.
 import { applyTheme, themeStore } from '~/lib/themeStore'
 import { heightFull } from '~/styles/shared.css'
+import { compactTreeIndentPx, TREE_INDENT_VAR } from '~/styles/tokens'
 import { fileRoutesWithModuleLoading } from './routeModuleLoading'
 import '~/lib/oat'
 import '@knadh/oat/oat.min.css'
@@ -100,10 +101,21 @@ const PreferencesApplier: ParentComponent = (props) => {
     setDiagramFonts(uiFont, monoFont)
   })
 
+  // Every tree reads this value: the workspaces, the files, and the folder picker.
+  createEffect(() => {
+    if (typeof document === 'undefined')
+      return
+    if (preferences.compactIndentation())
+      document.documentElement.style.setProperty(TREE_INDENT_VAR, `${compactTreeIndentPx}px`)
+    else
+      document.documentElement.style.removeProperty(TREE_INDENT_VAR)
+  })
+
   onCleanup(() => {
     if (typeof document === 'undefined')
       return
     const rootStyle = document.documentElement.style
+    rootStyle.removeProperty(TREE_INDENT_VAR)
     rootStyle.removeProperty('--ui-font-family')
     rootStyle.removeProperty('--mono-font-family')
   })

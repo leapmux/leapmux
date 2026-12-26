@@ -60,6 +60,7 @@ export function makeFakePrefs() {
       terminalTheme: fakeDual('terminal_theme', { name: 'default', mode: 'dark' }),
       syntaxTheme: fakeDual('syntax_theme', { name: 'match-ui', mode: 'match-ui' }),
       diffView: fakeDual('diff_view', 'unified'),
+      compactIndentation: fakeDual('compact_indentation', false),
       turnEndSound: fakeDual('turn_end_sound', 'ding-dong'),
       turnEndSoundVolume: fakeDual('turn_end_sound_volume', 100),
       terminalFontSize: fakeDual(SETTING_KEY_TERMINAL_FONT_SIZE, SETTING_TERMINAL_FONT_SIZE_DEFAULT),

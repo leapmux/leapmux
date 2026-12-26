@@ -61,9 +61,10 @@ func TestTreeCommand_RendersHierarchyAndFlatAndArchivedFooter(t *testing.T) {
 
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: wsActive, SealedMeta: fakeSealedTitle("CLI Redesign")},
-			{Id: wsArchived, SealedMeta: fakeSealedTitle("Old Archive")},
+			{Id: wsActive},
+			{Id: wsArchived},
 		},
+		titles: map[string]string{wsActive: "CLI Redesign", wsArchived: "Old Archive"},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{
 				{Id: "sec-1", Name: "In Progress", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS},
@@ -136,7 +137,7 @@ func TestWhoami_EnrichesInsideTabContext(t *testing.T) {
 	}
 	hub := &recordingHub{
 		locateTab:  tab,
-		workspaces: []*leapmuxv1.Workspace{{Id: wsID, SealedMeta: fakeSealedTitle("My Workspace")}},
+		workspaces: []*leapmuxv1.Workspace{{Id: wsID}},
 	}
 	worker := &phase2bWorkerDispatcher{
 		workerName: "laptop",
@@ -213,7 +214,7 @@ func TestLayoutTree_BoxDrawingAndWatchTextLine(t *testing.T) {
 			Delta: &leapmuxv1.UserSyncDelta{
 				Rev: 5,
 				Workspaces: &leapmuxv1.WorkspacesDelta{
-					Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1234567890", SealedMeta: fakeSealedTitle("Renamed")}},
+					Workspaces: []*leapmuxv1.Workspace{{Id: "ws-1234567890"}},
 				},
 			},
 		},

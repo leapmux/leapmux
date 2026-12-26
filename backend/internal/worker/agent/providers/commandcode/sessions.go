@@ -80,9 +80,7 @@ func readSession(entry sessionstore.Entry, workingDir string) (agent.StoredSessi
 	for _, raw := range head[1:] {
 		var record sessionRecord
 		if json.Unmarshal(raw, &record) == nil && record.Type == "message" && record.Message.Role == "user" {
-			text := nativeText(record.Message.Content)
-			if strings.TrimSpace(text) != "" {
-				session.Title = strings.SplitN(text, "\n", 2)[0]
+			if session.Title = sessionstore.Title(nativeText(record.Message.Content)); session.Title != "" {
 				break
 			}
 		}
@@ -96,7 +94,7 @@ func readSession(entry sessionstore.Entry, workingDir string) (agent.StoredSessi
 	for _, raw := range records {
 		var record sessionRecord
 		if json.Unmarshal(raw, &record) == nil && record.Type == "session_info" && record.Name != "" {
-			session.Title = record.Name
+			session.Title = sessionstore.Title(record.Name)
 		}
 	}
 	return session, true

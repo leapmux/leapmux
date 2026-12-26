@@ -105,7 +105,7 @@ differences:
         traffic between your screen and that machine. A relay server that only observes
         the traffic cannot read it. The relay server still handles sign-in, and it sees
         data such as your layout and the time of each message. It cannot read the titles
-        of your workspaces.
+        of your workspaces or the shared memory of your agents.
       points:
         - "Add a machine over SSH, and LeapMux installs itself there"
         - "Let a machine behind NAT connect out to your relay server, with no open inbound port"
@@ -123,6 +123,7 @@ differences:
         cell states behavior that a test observed.
       points:
         - "One chat interface for {agents} agents"
+        - "One shared memory, so that Claude Code knows what Codex found out"
         - "A matrix of {cells} cells, each backed by an end-to-end test"
         - "Each gap states whether the agent or LeapMux causes it"
       link:

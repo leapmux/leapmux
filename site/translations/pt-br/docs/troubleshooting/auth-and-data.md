@@ -3,7 +3,7 @@ title: "Resolver problemas de login e dados"
 description: "Resolva problemas de senha recusada, chave de acesso que falha, erro no login com um provedor, aplicativo sem acesso, workspaces perdidos e Hub que não inicia."
 type: docs
 weight: 4
-source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
+source_blob: 6e86b9ed27710ce65362f9c58c0809afbfbd826d
 ---
 
 Esta página ajuda quando você não consegue fazer login, quando um aplicativo perde o acesso ou quando há dados ausentes. Para algumas soluções, você precisa do administrador do Hub. O administrador roda os comandos `leapmux admin` em qualquer computador, como mostra a página [Administrar um Hub em execução](/docs/self-hosting/admin-cli/).
@@ -176,7 +176,7 @@ No caso das duas primeiras mensagens, restaure o arquivo de chaves correto. O Hu
 2. Coloque-o no diretório de dados do Hub ou no caminho definido em `encryption_key_path`. No modo Solo, esse diretório é `hub/`, dentro do diretório de dados.
 3. Inicie o Hub.
 
-**Se não existir nenhuma cópia da chave,** ninguém pode ler os dados criptografados deste banco de dados, e o Hub não inicia com ele. Mova o banco de dados antigo para outro local e inicie o Hub com um banco de dados vazio. Crie as contas novamente. Pare cada Worker, exclua `credentials.json` do diretório de dados dele e [registre-o novamente](/docs/machines/outbound-worker/). Os workspaces e as abas antigos não voltam.
+**Se não existir nenhuma cópia da chave,** ninguém pode ler os dados criptografados deste banco de dados, e o Hub não inicia com ele. Mova o banco de dados antigo para outro local e inicie o Hub com um banco de dados vazio. Crie as contas novamente. Pare cada Worker, exclua `credentials.json` do diretório de dados dele e [registre-o novamente](/docs/machines/outbound-worker/). Os workspaces e as abas antigos não voltam, e a memória compartilhada das contas antigas também não. Um usuário que tenha [um arquivo exportado da memória](/docs/workspace/shared-memory/#keep-a-backup) pode importá-lo.
 
 ## Páginas relacionadas {#related}
 

@@ -47,7 +47,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 		"a folder of a Worker on Windows":        {args: []string{"--dir", `C:\src\web app`}, want: "web app"},
 	} {
 		t.Run("creates a workspace with the name of the working folder: "+name, func(t *testing.T) {
-			signInToAccountHub(t)
+			harness := startAccountHub(t)
 			if tc.archived {
 				old := runControl(t, "workspace", "create", "Old").Data(t)["id"].(string)
 				runControl(t, "workspace", "archive", old).ok(t)
@@ -55,15 +55,15 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 			peer, err := newClient(&cli.Invocation{Command: &cobra.Command{}})
 			require.NoError(t, err)
 			inv := newShellInvocation(t, tc.args...)
-			s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
-
-			wsID, tileID, err := resolveShellPlacement(s, inv)
+			s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), cancel: func() {}, located: newLocatedTabCache()}
+			t.Cleanup(s.Close)
+			wsID, tileID, err := resolveShellPlacement(s, inv, "worker-B")
 			require.NoError(t, err)
 			assert.Empty(t, tileID)
-			row := runControl(t, "workspace", "get", "id:"+wsID).Data(t)
-			assert.Equal(t, tc.want, row["title"])
+			assert.Equal(t, tc.want, harness.titles.title(wsID))
+			assert.Equal(t, "worker-B", harness.openedWorkers()[len(harness.openedWorkers())-1], "the Worker of the shell saves the title")
 
-			again, _, err := resolveShellPlacement(s, inv)
+			again, _, err := resolveShellPlacement(s, inv, "")
 			require.NoError(t, err)
 			assert.Equal(t, wsID, again, "a second shell uses the workspace that the first one created")
 		})
@@ -78,7 +78,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 		inv := newShellInvocation(t)
 		s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
 
-		_, _, err = resolveShellPlacement(s, inv)
+		_, _, err = resolveShellPlacement(s, inv, "")
 		require.Error(t, err)
 		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(err).Code)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure)
@@ -88,9 +88,9 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 		createCalled := false
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-archived", SealedMeta: fakeSealedTitle("Archived")},
-				{Id: "ws-first-active", SealedMeta: fakeSealedTitle("First Active")},
-				{Id: "ws-second-active", SealedMeta: fakeSealedTitle("Second Active")},
+				{Id: "ws-archived"},
+				{Id: "ws-first-active"},
+				{Id: "ws-second-active"},
 			},
 			sections: &leapmuxv1.ListSectionsResponse{
 				Sections: []*leapmuxv1.Section{{Id: "sec-arch", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED}},
@@ -111,7 +111,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 		inv := newShellInvocation(t)
 		s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
 
-		wsID, tileID, err := resolveShellPlacement(s, inv)
+		wsID, tileID, err := resolveShellPlacement(s, inv, "")
 		require.NoError(t, err)
 		assert.Equal(t, "ws-first-active", wsID)
 		assert.Empty(t, tileID)
@@ -127,8 +127,8 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-other", SealedMeta: fakeSealedTitle("Other")},
-				{Id: "ws-ctx-1", SealedMeta: fakeSealedTitle("Context")},
+				{Id: "ws-other"},
+				{Id: "ws-ctx-1"},
 			},
 			layout:             newStateBuilder().workspace("ws-ctx-1", "root-ctx").leafNode("root-ctx", "", "m").st,
 			canonicalPlacement: true,
@@ -140,7 +140,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 		inv := newShellInvocation(t)
 		s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
 
-		wsID, tileID, err := resolveShellPlacement(s, inv)
+		wsID, tileID, err := resolveShellPlacement(s, inv, "")
 		require.NoError(t, err)
 		assert.Equal(t, "ws-ctx-1", wsID)
 		assert.Empty(t, tileID)
@@ -149,8 +149,8 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 	t.Run("explicit --workspace and --tile resolve directly", func(t *testing.T) {
 		hub := &recordingHub{
 			workspaces: []*leapmuxv1.Workspace{
-				{Id: "ws-1", SealedMeta: fakeSealedTitle("One")},
-				{Id: "ws-2", SealedMeta: fakeSealedTitle("Two")},
+				{Id: "ws-1"},
+				{Id: "ws-2"},
 			},
 			layout: newStateBuilder().
 				workspace("ws-1", "root-1").leafNode("root-1", "", "m").
@@ -167,14 +167,14 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 
 		invWS := newShellInvocation(t, "--workspace", "ws-2")
 		s1 := &session{inv: invWS, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
-		wsID, tileID, err := resolveShellPlacement(s1, invWS)
+		wsID, tileID, err := resolveShellPlacement(s1, invWS, "")
 		require.NoError(t, err)
 		assert.Equal(t, "ws-2", wsID)
 		assert.Empty(t, tileID)
 
 		invTile := newShellInvocation(t, "--tile", "root-2")
 		s2 := &session{inv: invTile, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
-		wsID, tileID, err = resolveShellPlacement(s2, invTile)
+		wsID, tileID, err = resolveShellPlacement(s2, invTile, "")
 		require.NoError(t, err)
 		assert.Equal(t, "ws-2", wsID)
 		assert.Equal(t, "root-2", tileID)
@@ -182,7 +182,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 
 	t.Run("inside an ordinary tab uses calling tab workspace and tile", func(t *testing.T) {
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-tab", SealedMeta: fakeSealedTitle("Tab WS")}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-tab"}},
 			layout: newStateBuilder().
 				workspace("ws-tab", "root-tab").leafNode("root-tab", "", "m").
 				tabOnWorker("tab-self", "root-tab", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st,
@@ -197,7 +197,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 		inv := newShellInvocation(t)
 		s := &session{inv: inv, c: peer, ctx: testutil.DeadlineContext(t), located: newLocatedTabCache()}
 
-		wsID, tileID, err := resolveShellPlacement(s, inv)
+		wsID, tileID, err := resolveShellPlacement(s, inv, "")
 		require.NoError(t, err)
 		assert.Equal(t, "ws-tab", wsID)
 		assert.Equal(t, "root-tab", tileID)
@@ -216,7 +216,7 @@ func TestResolveShellPlacement_ZeroOneMultipleAndExplicit(t *testing.T) {
 			ephemeralWorkspaceID: "ws-ephemeral-1",
 			located:              newLocatedTabCache(),
 		}
-		wsID, tileID, err := resolveShellPlacement(s, inv)
+		wsID, tileID, err := resolveShellPlacement(s, inv, "")
 		require.NoError(t, err)
 		assert.Equal(t, "ws-ephemeral-1", wsID)
 		assert.Empty(t, tileID)

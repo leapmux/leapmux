@@ -1,0 +1,80 @@
+import type { Component } from 'solid-js'
+import type { MemoryAgent } from './memoryShell'
+import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
+import { createEffect, createSignal, on, onCleanup, Show } from 'solid-js'
+import { Spinner } from '~/components/common/Spinner'
+import { formatErrorMessage } from '~/lib/errors'
+import * as styles from './memory.css'
+import { MemoryEntries } from './MemoryEntries'
+import { useMemoryView } from './memoryView'
+import { NoticeBox } from './NoticeBox'
+
+/** What an agent knows of an entry. Nothing when it has the present version. */
+export function heldMark({ heldChangeId, changeId, lost }: MemoryEntryView): { text: string, warning: boolean } | undefined {
+  if (lost)
+    return { text: 'Gets no changes any more', warning: true }
+  if (heldChangeId === '')
+    return { text: 'Comes with its next input', warning: false }
+  return heldChangeId === changeId
+    ? undefined
+    : { text: 'Has an older version', warning: true }
+}
+
+/** The entries of one agent. Only the machine of the agent knows them. */
+export const AgentMemory: Component<{ agent: MemoryAgent, matches: (entry: MemoryEntryView) => boolean }> = (props) => {
+  const { store } = useMemoryView()
+  const [entries, setEntries] = createSignal<readonly MemoryEntryView[]>()
+  const [failure, setFailure] = createSignal<string>()
+  const [attempt, setAttempt] = createSignal(0)
+
+  // Every change of the memory can change what the agent has.
+  createEffect(on([() => props.agent, () => store.entries(), attempt], ([agent]) => {
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    store.memoryOfAgent(agent.workerId, agent.agentId, abort.signal).then(
+      (answer) => {
+        if (abort.signal.aborted)
+          return
+        setFailure(undefined)
+        setEntries(answer.entries)
+      },
+      (err: unknown) => {
+        if (!abort.signal.aborted)
+          setFailure(formatErrorMessage(err))
+      },
+    )
+  }))
+
+  return (
+    <>
+      <Show when={failure()}>
+        {reason => (
+          <NoticeBox warning actions={<button type="button" class="outline small" onClick={() => setAttempt(n => n + 1)}>Retry</button>}>
+            {`LeapMux could not load what this agent has. ${reason()}`}
+          </NoticeBox>
+        )}
+      </Show>
+      <Show
+        when={entries()}
+        fallback={(
+          <Show when={!failure()}>
+            <NoticeBox>
+              <Spinner />
+              {' '}
+              Loading the memory…
+            </NoticeBox>
+          </Show>
+        )}
+      >
+        {all => (
+          <Show
+            when={all().length > 0}
+            fallback={<div class={styles.empty}><strong>No entries</strong></div>}
+          >
+            <MemoryEntries entries={all().filter(props.matches)} showLevel markOf={heldMark} />
+          </Show>
+        )}
+      </Show>
+    </>
+  )
+}

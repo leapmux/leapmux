@@ -3,7 +3,7 @@ title: "Autorisation des applications"
 description: "Enregistrez une application qui demande un accès à votre Hub LeapMux, limitez ses autorisations, portez-vous-en garant et mettez-la hors service si nécessaire."
 type: docs
 weight: 10
-source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
+source_blob: d47fe15225d03110e2ccef4e7c3d143d718de73c
 ---
 
 Cette page indique à un administrateur comment enregistrer une application pour tous les utilisateurs du Hub, comment la limiter et comment mettre fin à son accès. Une application est un programme qui utilise le compte d’une personne une fois que cette personne l’a autorisé. La commande `leapmux` et LeapMux Desktop fonctionnent aussi de cette manière.
@@ -58,14 +58,16 @@ Ce tableau contient le texte qu’une personne lit lorsque l’application deman
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (Lire votre profil : votre nom d’utilisateur, votre adresse e-mail et votre éventuel statut d’administrateur.) | |
 | `account:write` | Change your profile and your account settings, including your password. (Modifier votre profil et les paramètres de votre compte, y compris votre mot de passe.) | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout. (Lire vos espaces de travail, vos onglets et votre disposition.) | |
+| `workspace:read` | Read your workspaces, your tabs and your layout. (Lire vos espaces de travail, vos onglets et votre disposition.) | `worker:read` |
 | `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Créer, renommer, déplacer et fermer vos espaces de travail et vos onglets. La fermeture d’un onglet arrête son agent ou son terminal.) | `workspace:read` |
-| `worker:read` | List your workers and connect to one. (Répertorier vos Workers et se connecter à l’un d’eux.) | |
+| `worker:read` | List your workers with their system information and their SSH machines, and connect to one. (Répertorier vos Workers, avec leurs informations système et leurs machines SSH, et se connecter à l’un d’eux.) | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Renommer vos Workers, annuler leur enregistrement et gérer les clés qui permettent à une machine de rejoindre le Hub.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Inspecter et mettre à jour les outils en ligne de commande, les fichiers de démarrage du shell et les skills d’agents sur vos Workers.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (Exécuter des commandes arbitraires sur vos machines sans ouvrir de terminal.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (Lire les sessions de vos agents de programmation, y compris tous les messages qu’elles contiennent.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (Envoyer des prompts à vos agents de programmation et répondre à leurs demandes d’autorisation.) | `agent:read` |
+| `memory:read` | Read the shared memory of your agents, including its instructions and roles. (Lire la mémoire partagée de vos agents, y compris ses instructions et ses rôles.) | `worker:read` |
+| `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines. (Modifier la mémoire partagée de vos agents, y compris les instructions que tous les agents suivent sur toutes vos machines.) | `memory:read` |
 | `artifact:read` | Read your saved artifacts and their revision history. (Lire vos artefacts enregistrés et l’historique de leurs révisions.) | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publier, réviser, lier, masquer ou restaurer vos artefacts enregistrés, et ouvrir ou fermer les onglets qui les affichent.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Lire la sortie de vos sessions de terminal.) | `worker:read` |
@@ -83,7 +85,7 @@ Ce tableau contient le texte qu’une personne lit lorsque l’application deman
 | `admin:workers` | Administer every worker on this hub. (Administrer tous les Workers de ce Hub.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Enregistrer et modifier les applications du Hub, s’en porter garant, les mettre hors service et supprimer leur enregistrement.) | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write` et `worker:setup` permettent à une application d’agir sur une machine avec les droits du compte du Worker. `file:write` en fait partie, car une application peut écrire un fichier que votre shell exécute. Pour une application qui se contente d’exécuter des commandes, choisissez `worker:exec`, car cette autorisation ne donne pas accès aux terminaux.
+`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write` et `worker:setup` permettent à une application d’agir sur une machine avec les droits du compte du Worker. `file:write` en fait partie, car une application peut écrire un fichier que votre shell exécute. Pour une application qui se contente d’exécuter des commandes, choisissez `worker:exec`, car cette autorisation ne donne pas accès aux terminaux. `memory:write` n’exécute rien directement, mais vos agents suivent les instructions qu’une telle application écrit.
 
 Deux actions dans un [onglet de navigateur](/docs/cli/agent-browser/) nécessitent une deuxième autorisation : `file:read` pour téléverser un fichier du Worker, et `tunnel:open` pour utiliser le réseau d’un autre Worker.
 

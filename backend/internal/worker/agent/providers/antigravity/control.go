@@ -284,6 +284,7 @@ func (a *Agent) publishControl(state *cascadeState, control *antigravityControl)
 	}
 	request := agent.ControlRequest{
 		RequestID: control.requestID, InstanceID: control.instanceID, Payload: control.payload, AgentSessionID: owner.id,
+		AutomaticAnswerFailed: control.approvalClaimed,
 	}
 	if owner == state {
 		// A child's execution and spans belong to the child cascade, not the

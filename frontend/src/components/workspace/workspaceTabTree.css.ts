@@ -1,12 +1,20 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 import { primaryAction } from '../tree/sidebarActions.css'
+import { CONTENT_START_VAR, contentStart, ROW_LEVEL } from './workspaceIndent'
 
 export const treeWrapper = style({
   paddingBottom: 'var(--space-2)',
 })
 
+/** A row below a workspace. */
+const levelRow = {
+  vars: { [CONTENT_START_VAR]: contentStart(ROW_LEVEL) },
+  paddingLeft: `var(${CONTENT_START_VAR})`,
+}
+
 export const leafNode = style({
+  ...levelRow,
   ':focus-visible': {
     outline: '2px solid var(--sidebar-focus)',
     outlineOffset: '-2px',
@@ -119,7 +127,7 @@ globalStyle(`${leafNode}[data-active="true"] ${tabLabel}`, {
 })
 
 export const placeRow = style({
-  paddingLeft: 'var(--space-1)',
+  ...levelRow,
   selectors: {
     '&[data-detach-drop="true"]': {
       outline: '1px dashed var(--primary)',
@@ -155,37 +163,39 @@ export const tabRenameInput = style({
   },
 })
 
-// Keep the visual column at 16px. Extend the button into the gap on each side.
-export const disclosureSlot = style({
-  'width': '24px',
-  'marginInline': 'calc(-1 * var(--space-1))',
-  'flexShrink': 0,
+/**
+ * The button around an arrow. It ends where the content starts, so its size moves neither the arrow nor the content, and
+ * a finger that means the title never hits it.
+ */
+function disclosureBox(sizePx: number) {
+  return {
+    left: `calc(var(${CONTENT_START_VAR}) - ${sizePx}px)`,
+    width: `${sizePx}px`,
+    height: `${sizePx}px`,
+  }
+}
+
+export const childDisclosure = style({
+  'position': 'absolute',
+  'insetBlock': 0,
+  'marginBlock': 'auto',
+  'padding': '0 var(--space-1) 0 0',
+  ...disclosureBox(24),
+  'minHeight': 0,
+  'border': 0,
+  'background': 'transparent',
+  'color': 'var(--sidebar-meta)',
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'justifyContent': 'flex-end',
+  ':focus-visible': {
+    outline: '2px solid var(--sidebar-focus)',
+    outlineOffset: '-2px',
+  },
   '@media': {
-    '(pointer: coarse)': { width: '32px' },
+    '(pointer: coarse)': disclosureBox(32),
   },
 })
-
-export const childDisclosure = style([
-  disclosureSlot,
-  {
-    'padding': 0,
-    'height': '24px',
-    'minHeight': 0,
-    'border': 0,
-    'background': 'transparent',
-    'color': 'var(--sidebar-meta)',
-    'display': 'inline-flex',
-    'alignItems': 'center',
-    'justifyContent': 'center',
-    ':focus-visible': {
-      outline: '2px solid var(--sidebar-focus)',
-      outlineOffset: '-2px',
-    },
-    '@media': {
-      '(pointer: coarse)': { height: '32px' },
-    },
-  },
-])
 
 globalStyle(`[data-contains-current="true"] > ${childDisclosure}`, {
   backgroundColor: 'var(--sidebar-selected)',

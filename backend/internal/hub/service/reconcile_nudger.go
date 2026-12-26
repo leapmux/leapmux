@@ -49,13 +49,13 @@ func (n *ReconcileNudger) NudgeReconcile(workerID string) {
 	})
 }
 
-// NudgeAccountKey tells workerID to fetch its sealed account keyrings now, if it is
-// connected. A worker that misses the nudge fetches them at its next connection. The
-// caller verified in the store that workerID is a Worker of the user.
-func (n *ReconcileNudger) NudgeAccountKey(workerID string) {
-	n.send(workerID, "account key", &leapmuxv1.ConnectResponse{
-		Payload: &leapmuxv1.ConnectResponse_AccountKeyNudge{
-			AccountKeyNudge: &leapmuxv1.AccountKeyNudge{},
+// NudgeAccountStore tells workerID to call SyncAccountStore now, if it is connected. A
+// worker that misses the nudge asks at its next connection. The caller read workerID from
+// the rows of the user.
+func (n *ReconcileNudger) NudgeAccountStore(workerID string) {
+	n.send(workerID, "account store", &leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_AccountStoreNudge{
+			AccountStoreNudge: &leapmuxv1.AccountStoreNudge{},
 		},
 	})
 }

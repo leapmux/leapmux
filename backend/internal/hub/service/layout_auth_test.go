@@ -83,7 +83,7 @@ func TestLayoutAuthChecker_EmptyPrincipalDenies(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "owner")
-	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "ws")
+	workspaceID := storetest.SeedWorkspace(t, st, owner.ID)
 	worker := storetest.SeedWorker(t, st, owner.ID)
 	checker := service.NewLayoutAuthChecker(st)
 

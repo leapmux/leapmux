@@ -29,9 +29,16 @@ function setup() {
     place({ 'ws-1': 'live', 'ws-2': 'live' })
     sectionStore.markLoaded()
     const [isBootstrapped, setBootstrapped] = createSignal(true)
+    /** The workspaces whose title the browser has. */
+    const [titled, setTitled] = createSignal(['ws-1', 'ws-2'])
     useWorkspaceDraftSweep({
       drafts,
       closedTabs,
+      titles: {
+        sweep: exists => void setTitled(prev => prev.every(exists)
+          ? prev
+          : prev.filter(exists)),
+      },
       sectionStore,
       layoutState: () => harness.speculativeState,
       projection: projectionMemo().projection,
@@ -58,7 +65,7 @@ function setup() {
       agentProvider: AgentProvider.CLAUDE_CODE,
       title: 'Closed',
     }] })
-    return { dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped }
+    return { dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped, titled }
   })
 }
 
@@ -68,7 +75,7 @@ describe('useWorkspaceDraftSweep', () => {
     setLayoutBridge(null)
   })
 
-  it('keeps the drafts and the closed tabs of a workspace that another device archives', () => {
+  it('keeps the drafts, the closed tabs, and the title of a workspace that another device archives', () => {
     const h = setup()
     const draft = h.addDraft('ws-2')
     h.addClosedTab('ws-2')
@@ -76,13 +83,14 @@ describe('useWorkspaceDraftSweep', () => {
     h.dropLayout('ws-2')
     expect(h.drafts.get(draft)?.forms.agent.prompt).toBe('Draft')
     expect(h.closedTabs.workspaceIds()).toEqual(['ws-2'])
+    expect(h.titled()).toEqual(['ws-1', 'ws-2'])
     h.dispose()
   })
 
   it.each([
     ['the section item ends first', true],
     ['the layout ends first', false],
-  ])('deletes both when another device deletes the workspace, and %s', (_label, itemFirst) => {
+  ])('deletes them when another device deletes the workspace, and %s', (_label, itemFirst) => {
     const h = setup()
     const draft = h.addDraft('ws-2')
     const kept = h.addDraft('ws-1')
@@ -94,10 +102,12 @@ describe('useWorkspaceDraftSweep', () => {
     steps[0]!()
     expect(h.drafts.get(draft)).toBeDefined()
     expect(h.closedTabs.workspaceIds()).toContain('ws-2')
+    expect(h.titled()).toContain('ws-2')
     steps[1]!()
     expect(h.drafts.get(draft)).toBeUndefined()
     expect(h.drafts.get(kept)).toBeDefined()
     expect(h.closedTabs.workspaceIds()).toEqual(['ws-1'])
+    expect(h.titled()).toEqual(['ws-1'])
     h.dispose()
   })
 
@@ -128,6 +138,7 @@ describe('useWorkspaceDraftSweep', () => {
     h.dropLayout('ws-2')
     expect(h.drafts.get(draft)).toBeDefined()
     expect(h.closedTabs.workspaceIds()).toEqual(['ws-2'])
+    expect(h.titled()).toEqual(['ws-1', 'ws-2'])
     h.dispose()
   })
 })

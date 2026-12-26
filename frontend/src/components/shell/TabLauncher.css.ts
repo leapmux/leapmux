@@ -1016,3 +1016,16 @@ export const restoreChipDismiss = style([
     },
   },
 ])
+
+/** A checkbox with its label in the panel of the options. */
+export const checkOption = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+})
+
+export const optionAdvice = style({
+  marginBlockStart: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})

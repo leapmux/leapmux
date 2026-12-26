@@ -146,12 +146,22 @@ func (h *OutputHandler) captureStopLocked(st *agentActivity, agentID, rootAgentI
 		h: h, activity: st, agentID: agentID, rootAgentID: rootAgentID,
 		scope: h.scopeLocked(st, rootAgentID), attempt: &stopAttempt{},
 	}
-	for requestID, control := range st.pendingControl {
-		if control.scope == request.scope {
-			request.controls = append(request.controls, controlRequestInstance{RequestID: requestID, ClaimToken: control.claimToken})
+	request.controls = st.controlsOfScopeLocked(request.scope)
+	return request
+}
+
+// controlsOfScopeLocked returns each request of a turn that waits for an answer, also one that
+// LeapMux answers in place of the user. The caller holds st.mu.
+func (st *agentActivity) controlsOfScopeLocked(scope *activityScope) []controlRequestInstance {
+	var instances []controlRequestInstance
+	for _, controls := range []map[string]ownedControlRequest{st.pendingControl, st.hiddenControl} {
+		for requestID, control := range controls {
+			if control.scope == scope {
+				instances = append(instances, controlRequestInstance{RequestID: requestID, ClaimToken: control.claimToken})
+			}
 		}
 	}
-	return request
+	return instances
 }
 
 func (r *agentStopRequest) Context() agent.StopContext {
@@ -214,11 +224,7 @@ func (r *agentStopRequest) Delivered(target agent.StopTarget) {
 	r.activity.mu.Unlock()
 	controls := append([]controlRequestInstance(nil), r.controls...)
 	st.mu.Lock()
-	for requestID, control := range st.pendingControl {
-		if control.scope == r.scope {
-			controls = append(controls, controlRequestInstance{RequestID: requestID, ClaimToken: control.claimToken})
-		}
-	}
+	controls = append(controls, st.controlsOfScopeLocked(r.scope)...)
 	st.mu.Unlock()
 	seen := make(map[controlRequestInstance]struct{}, len(controls))
 	for _, control := range controls {

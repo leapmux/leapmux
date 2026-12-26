@@ -119,6 +119,8 @@ func codexPermissionPresets() agent.PermissionPresets {
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:        agent.MemorySupport{StartText: agent.MemoryStartNative, KeepsBlocks: true},
+		OwnMemory:     agent.OwnMemory{StartsWithout: true, Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,

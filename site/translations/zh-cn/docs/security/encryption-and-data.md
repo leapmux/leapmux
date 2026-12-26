@@ -3,7 +3,7 @@ title: "加密与数据"
 description: "LeapMux 在 Hub、Worker 和浏览器中存储哪些数据、加密其中的哪些内容，以及如何保护密钥文件和轮换密钥。"
 type: docs
 weight: 4
-source_blob: 56e702d90b7cf4c5f240bf2d46e80640b962b414
+source_blob: fdce946509838703157214bf0f68522c36732ebd
 ---
 
 本页列出 LeapMux 存储在磁盘上的数据，说明各部分的保护方式，并介绍如何更改 Hub 的密钥。有关经由 Hub 传输的数据，请参阅[信任模型](/docs/security/trust-model/)。
@@ -25,10 +25,10 @@ Hub 将数据存储在一个数据库中。默认情况下，该数据库是其�
 
 Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈希。
 
-**由您的设备加密，**\ 因此 Hub 无法解密，即使使用 `encryption.key` 也不行：
+**由您的机器加密，**\ 因此 Hub 无法解密，即使使用 `encryption.key` 也不行。Hub 会在 {{< duration account-store-retention >}}后删除这些数据，[但有一种例外情况](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)：
 
-- 工作空间的标题
-- 这些标题的密钥，为您的每个 Worker 各存储一份副本。只有对应的 Worker 可以打开自己的副本。
+- 工作空间标题或[共享记忆](/docs/workspace/shared-memory/)的每项更改，直到您的每台机器都已收到
+- 供正在等待副本的机器使用的完整副本，包含所有标题、所有条目，以及它们以前的版本
 
 有关这种加密的限制，请参阅 [LeapMux 如何保护工作空间标题](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。
 
@@ -43,6 +43,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 - 用户名、显示名称、电子邮件地址，以及在已关联登录提供方处的身份标识
 - ID、时间、计数器，以及 Worker 的公钥
 - 当前布局：每个标签页的类型、Worker 和位置，文件标签页和 artifact 标签页的视图，以及 tile 和窗口的大小
+- 每个标题以及共享记忆中每个对象的 ID 和版本号。这些数据的保留没有时间限制，对象删除后也会保留。
 
 设备代码、新 Worker 的验证码和未完成的登录仅存在于内存中，Hub 重启后即失效。
 
@@ -52,11 +53,11 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 
 | 数据 | 文件 | 保护方式 |
 | --- | --- | --- |
-| 对话、终端输出、artifact、worktree 记录、用量、SSH 机器列表，以及工作空间标题的密钥 | 数据目录中的 `worker.db` | 未加密。只有 Worker 的账户可以读取该文件（权限 `0600`）。 |
+| 对话、终端输出、artifact、worktree 记录、用量、SSH 机器列表、您**所有**工作空间的标题，以及完整的共享记忆 | 数据目录中的 `worker.db` | 未加密。只有 Worker 的账户可以读取该文件（权限 `0600`）。 |
 | Worker 的密钥及其 Hub 凭据 | 数据目录中的 `credentials.json` | 未加密，权限 `0600`。请将其视同密码。 |
 | 注册尚未完成时的上述机密信息 | 状态目录中的 `pending-registration.json` | 未加密，权限 `0600`。注册完成后，或 Hub 拒绝注册时，LeapMux 会删除该文件。 |
 
-对话和终端输出可能包含源代码和密码。请在每个 Worker 上启用操作系统的磁盘加密功能。
+对话和终端输出可能包含源代码和密码。请在每个 Worker 上启用操作系统的磁盘加密功能。每个 Worker 还保存您整个账户的工作空间标题和共享记忆，具体请参阅[记忆与标题的存储位置](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。
 
 如果 LeapMux 通过 SSH 在某台机器上启动了 Worker，该机器会将相同的文件存储在 `~/.local/share/leapmux/ssh-worker/` 下。SSH 机器列表包含地址、选项和密钥文件的路径，但绝不包含私钥、密码短语或密码。
 
@@ -65,7 +66,6 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 | 数据 | 位置 | 保护方式 |
 | --- | --- | --- |
 | `leapmux` 命令的登录信息 | [该命令的状态目录](/docs/reference/cli-reference/)中，每个 Hub 一个文件 | 未加密，权限 `0600`。请将其视同密码。 |
-| 工作空间标题的密钥，供 `leapmux` 命令使用 | 同一目录的 `account-keys` 文件夹中，每个 Hub 和账户一个文件 | 未加密，权限 `0600`。请将其视同密码。 |
 | 您选择在 LeapMux Desktop 中保存的 SSH 密码和密码短语 | 操作系统的密码存储区：macOS 钥匙串（Keychain）、Windows 凭据管理器（Credential Manager），或 Linux 上的 Secret Service | 由操作系统保护。如果没有此类密码存储区，LeapMux 不会保存任何内容。 |
 | `leapmux` 命令不通过 Hub 使用的 SSH 机器 | [该命令的配置目录](/docs/reference/cli-reference/)中的 `ssh-hosts.json` | 未加密，权限 `0600`。其中不包含密钥和密码。 |
 | LeapMux Desktop 的设置，以及已保存的 SSH 密码的索引 | 两个权限为 `0600` 的 JSON 文件 | 未加密。其中不包含密码，也不包含 SSH 认证提示的文本。 |
@@ -79,8 +79,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 | --- | --- |
 | 您查看过的消息和代码 | 7 天，或直到您的会话结束或有其他账户登录 |
 | 您编写但未发送的消息 | 7 天 |
-| 标签页标题、已关闭的标签页、新标签页的草稿、Worker 名称、您打开过的文件夹，以及用量数据 | 30 天 |
-| 工作空间标题的密钥 | 直到您从此浏览器中删除您账户的数据 |
+| 标签页和工作空间的标题、工作空间所用的仓库、已关闭的标签页、新标签页的草稿、Worker 名称、您打开过的文件夹，以及用量数据 | 30 天 |
 | 您的 Worker 的密钥，以及此浏览器的设置 | 1 年 |
 
 当您的会话结束或有其他账户登录时，LeapMux 会删除您查看过的消息和代码。其他条目会一直保留到期满。只有在 LeapMux 处于打开状态时，它才能删除数据。因此，如果您不再使用某个浏览器打开 LeapMux，其中的所有数据都会保留更长时间。
@@ -89,7 +88,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 
 选择 **Log Out…** 时，LeapMux 会询问如何处理仍然保留的数据。离开共用的电脑之前，请选中 **Also delete this data from this browser**。在 LeapMux Desktop 中，该复选框为 **Also delete this data from this app**。
 
-- **LeapMux 删除的内容：**\ 上表中属于您账户的所有条目，最后一行除外。未发送的消息删除后无法找回。您重新登录时，浏览器会从您的某个 Worker 或您的[恢复密钥](/docs/preferences/account/#save-your-recovery-key)获取工作空间标题的密钥。
+- **LeapMux 删除的内容：**\ 上表中属于您账户的所有条目，最后一行除外。未发送的消息删除后无法找回。
 - **保留的内容：**\ 您的 Worker 的密钥（因为它们会保护您的下一次连接），以及此浏览器的设置。如果您固定了某个 checkout 或取消了固定，而 Hub 尚未确认该操作，这项更改也会保留。其他账户和其他 Hub 的数据保持不变。
 - **浏览器中的其他标签页：**\ 在此浏览器中，登录了同一账户的所有其他标签页也会退出登录，并删除各自的数据。
 - **删除失败时：**\ LeapMux 仍会让您退出登录，并显示一条消息，说明数据仍然存在。
@@ -181,7 +180,7 @@ leapmux daemon hub restart
 然后恢复所有访问：
 
 1. 在浏览器中重新登录，再运行 `leapmux auth login` 重新登录，并通知用户执行相同的操作。密码和通行密钥仍然有效。
-2. 重新注册每个 Worker。使用 `leapmux admin worker deregister <worker>` 移除其旧条目，并停止该 Worker。删除其所在机器上的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。该 Worker 会获得新的 ID。Solo 模式和 LeapMux Desktop 的 Worker 会自动完成此操作。
+2. 重新注册每个 Worker。使用 `leapmux admin worker deregister <worker>` 移除其旧条目，并停止该 Worker。如果某个账户只有这一台机器，请添加 `--remove-only-copy`。该账户的工作空间标题和共享记忆会随该机器一起恢复，因此请保留其 `worker.db`。删除该机器上的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。该 Worker 会获得新的 ID。Solo 模式和 LeapMux Desktop 的 Worker 会自动完成此操作。
 3. 使用 [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) 为您的脚本颁发新令牌。
 4. 重新注册每个 Confidential 应用，因为其客户端密钥已失效。
 

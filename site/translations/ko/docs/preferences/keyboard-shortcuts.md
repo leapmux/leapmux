@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9ae7d6ead2d74f667f6e0fce063692b57bbde7bf
+source_blob: 2c2c4a5157fe46aa2e854cf8e9bd6b5048083947
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -53,6 +53,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 - 모든 워크스페이스에서 응답을 기다리는 승인 요청과 질문. 항목을 선택하면 탭이 열리고 요청이 표시됩니다. 항목을 선택하는 것만으로 응답이 전송되는 경우는 없습니다.
 - 워크스페이스와 열려 있는 탭. 열 번째 이후의 탭도 찾을 수 있습니다.
 - 활성 브랜치에서 변경된 파일
+- [공유 메모리](/docs/workspace/shared-memory/)의 항목. 단어를 하나 이상 입력해야 검색됩니다.
 - LeapMux의 명령. 항목에는 명령의 단축키도 표시됩니다.
 
 다른 도구가 `Shift`를 두 번 누르는 동작을 사용한다면, **Preferences → Keyboard Shortcuts**를 열고 **Open the command palette with Shift Shift**를 끄세요. 이 설정은 지금 사용하는 기기에만 적용됩니다.
@@ -102,6 +103,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | 런처를 엽니다. 첫 탭을 열면 워크스페이스가 만들어집니다. |
 | New Scratch Agent | Unbound | Unbound | [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)가 선택된 상태로 런처를 엽니다. |
 | New Scratch Terminal | Unbound | Unbound | 같은 방식으로 터미널용 런처를 엽니다. |
+| Open Memory | Unbound | Unbound | [공유 메모리](/docs/workspace/shared-memory/)를 엽니다. |
 | 메뉴, 검색, 대화 상자 닫기 | `Esc` | `Esc` | 한 번에 하나씩 닫습니다. 이 키는 바꿀 수 없습니다. |
 
 ### 탭 {#tabs}

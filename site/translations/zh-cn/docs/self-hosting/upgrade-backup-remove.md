@@ -3,7 +3,7 @@ title: "升级、备份与移除"
 description: "备份和还原 LeapMux Hub 及其 Worker，按正确的顺序安装新版本，退回旧版本，以及彻底移除实例。"
 type: docs
 weight: 12
-source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
+source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
 ---
 
 本页介绍如何保存 Hub 的数据、如何安装新版本，以及如何从服务器卸载 LeapMux。对于您自己电脑上的 LeapMux，请参阅安装页面中的[更新](/docs/getting-started/installation/#update)和[卸载](/docs/getting-started/installation/#remove)部分。
@@ -46,7 +46,7 @@ Hub 不保存智能体的对话。这些对话位于每个 Worker 的 `~/.local/
 | 文件 | 没有备份时 |
 | --- | --- |
 | `credentials.json` | 您必须[重新注册机器](/docs/machines/outbound-worker/)，并且该机器会成为新的 Worker |
-| `worker.db` | 对话、终端输出和已保存的 SSH 主机都会丢失 |
+| `worker.db` | 对话、终端输出和已保存的 SSH 主机都会丢失。如果该账户没有其他机器，其工作空间标题和共享记忆也会丢失。 |
 
 ```bash
 umask 077
@@ -90,13 +90,15 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 
 4. 登录。如果 Hub 的地址与之前相同，其 Worker 会在几分钟内自行重新连接。
 
+Hub 的备份不包含工作空间标题和[共享记忆](/docs/workspace/shared-memory/)。它们保存在 Worker 上。还原后，各个 Worker 会通过 Hub 相互同步到最新状态，无需您执行任何操作。如果在同步之前有两台机器更改了同一个条目，则以较晚的更改为准。在备份之后创建的工作空间会丢失，但其条目仍保留在共享记忆中，您可以在其中移动或删除这些条目。
+
 只复制这些文件，不要复制另一个账户的整个数据目录。`lifecycle/` 目录属于创建它的账户，其他账户无法使用。
 
 - **PostgreSQL 或 MySQL：**\ 使用数据库自带的工具加载转储文件，并还原 `encryption.key`。
 - **在备份之后注册的 Worker：**\ 还原后的 Hub 不识别该 Worker，并以 `HTTP 401` 拒绝它。请[移除其旧注册信息，然后重新注册](/docs/troubleshooting/workers-and-network/#http-401-or-http-403)。
 - **`another Hub is already running`：**\ 备份创建后还不到 30 秒。请等待，然后重新启动 Hub。
 
-如需还原 Worker，请停止它，移走旧的 `worker.db*` 文件，将 `credentials.json` 和 `worker.db` 复制到其数据目录中，然后启动它。切勿在两台机器上使用同一个 `credentials.json` 运行 Worker。
+如需还原 Worker，请停止它，移走旧的 `worker.db*` 文件，将 `credentials.json` 和 `worker.db` 复制到其数据目录中，然后启动它。切勿在两台机器上使用同一个 `credentials.json` 运行 Worker。同一账户的另一台机器会将标题和共享记忆更新到最新状态，因此请至少让一台这样的机器保持在线。如果没有其他机器，则以备份中的状态为准。
 
 ## 升级 {#upgrade}
 

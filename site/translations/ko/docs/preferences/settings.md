@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 419b9bc2a70befea977c1ccf6a76fb099d1dc2a1
+source_blob: 00768aad2f2ad47ffe1e000969b7b64714d38d7e
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -34,7 +34,7 @@ LeapMux는 대부분의 설정을 두 위치 중 한 곳에 저장합니다. 아
 
 그러면 설정에 **Overridden on this device**가 표시됩니다. 계정의 값을 다시 사용하려면 설정 아래의 **Reset**을 클릭하세요.
 
-**Account**, **Apps**, **Keyboard Shortcuts** 카테고리는 항상 계정 전체에 적용됩니다. 한 기기에서만 다른 값을 사용할 수는 없습니다.
+**Account**, **Apps**, **Memory**, **Keyboard Shortcuts** 카테고리는 항상 계정 전체에 적용됩니다. 한 기기에서만 다른 값을 사용할 수는 없습니다.
 
 브라우저의 사이트 데이터를 삭제하면 그 기기의 값도 삭제됩니다. 계정의 값은 유지됩니다.
 
@@ -50,6 +50,7 @@ LeapMux는 대부분의 설정을 두 위치 중 한 곳에 저장합니다. 아
 | **Terminal theme** | 계정 | **Default (Dimidium)**, **Dark** | 터미널의 색상을 정합니다. **Match UI**는 앱의 테마를 따릅니다. |
 | **Syntax theme** | 계정 | **Match UI** | 채팅, diff, 파일에 있는 코드의 색상을 정합니다. |
 | **Diff view** | 계정 | **Unified** | 채팅과 새로 여는 파일 탭에서 diff를 한 열(**Unified**) 또는 두 열(**Side by side**)로 표시합니다. 이미 열려 있는 파일 탭은 기존 레이아웃을 유지합니다. |
+| **Compact indentation** | 계정 | 꺼짐 | 양쪽 사이드바의 트리에서 단계별 들여쓰기를 16픽셀에서 8픽셀로 줄입니다. 그만큼 긴 제목이 표시되는 공간이 넓어집니다. |
 | **Custom UI fonts** | 계정 | 꺼짐 | 앱에 직접 지정한 글꼴을 사용합니다. |
 | **UI font stack** | 계정 | 비어 있음 | 앱에 사용할 글꼴의 목록입니다. **Custom UI fonts**가 켜져 있을 때 나타납니다. |
 | **Custom monospace fonts** | 계정 | 꺼짐 | 터미널과 코드에 직접 지정한 글꼴을 사용합니다. |
@@ -98,6 +99,18 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 - **Expand Agent Thoughts**와 **Show Hidden Messages**는 탭 표시줄에 있습니다. 새 탭 버튼 옆의 화살표(**More Options**)를 클릭하고 **Advanced** 아래를 확인하세요.
 - 나머지 세 설정은 컴포저의 **+** 메뉴에 있습니다. 이 메뉴에서 **Enter key behavior**의 이름은 macOS에서는 **Send with ⌘⏎**, Windows와 Linux에서는 **Send with Ctrl+⏎**\ 이고, **Composer status bar**의 이름은 **Show Status Bar**입니다.
+
+## 메모리(Memory) {#memory}
+
+에이전트의 [공유 메모리](/docs/workspace/shared-memory/)에 대한 설정입니다. 이 설정은 사용자의 컴퓨터에 저장되므로, 바꾸려면 컴퓨터가 한 대 이상 온라인이어야 합니다. 설정은 계정 전체에 적용됩니다.
+
+| 설정 | 기본값 | 하는 일 |
+| --- | --- | --- |
+| **Shared memory** | 꺼짐 | LeapMux의 에이전트가 메모리 하나를 함께 쓰게 합니다. 켜면 Claude Code, Codex, GitHub Copilot, Muse Code는 LeapMux에서 자체 메모리 없이 시작됩니다. |
+| **When an agent changes the memory** | **Smart** | **Smart**에서는 사람이 결정해야 할 때 에이전트가 사용자에게 묻습니다. **Bypass**에서는 전혀 묻지 않습니다. |
+| **Their own memories** | | 사용자의 컴퓨터에 있는 에이전트 프로그램의 메모, 또는 내보낸 파일을 가져옵니다. |
+| **Where LeapMux keeps it** | | 컴퓨터마다 사본이 최신 상태인지 보여 줍니다. |
+| **Entries** | | 메모리를 엽니다. |
 
 ## 개발자 도구(Developer Tools) {#developer-tools}
 

@@ -59,7 +59,7 @@ func scanStoredSession(rows *sql.Rows) (agent.StoredSession, bool) {
 	if rows.Scan(&id, &title, &updated) != nil || strings.TrimSpace(id) == "" {
 		return agent.StoredSession{}, false
 	}
-	return agent.StoredSession{Handle: id, Title: sessionstore.TrimTitle(title), UpdatedAt: epochSeconds(updated)}, true
+	return agent.StoredSession{Handle: id, Title: sessionstore.Title(title), UpdatedAt: epochSeconds(updated)}, true
 }
 
 func epochSeconds(seconds float64) time.Time {

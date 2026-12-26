@@ -29,16 +29,16 @@ const (
 	deliverSteer
 )
 
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, content, attachments, deliverPrompt)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(nil, providerkit.JoinMemory(input), input.Attachments, deliverPrompt)
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, content, attachments, deliverPrompt)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInput(&sessionID, providerkit.JoinMemory(input), input.Attachments, deliverPrompt)
 }
 
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, request.Content, request.Attachments, deliverSteer)
+	return a.sendInput(nil, providerkit.JoinMemory(request.Input()), request.Attachments, deliverSteer)
 }
 
 func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery) (agent.NativeInputReceipt, error) {
@@ -280,7 +280,7 @@ func (a *Agent) CompactContext() error {
 	return err
 }
 
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(memoryStartText string) (string, error) {
 	a.Mu.Lock()
 	if a.StoppedLocked() {
 		a.Mu.Unlock()
@@ -359,6 +359,7 @@ func (a *Agent) ClearContext() (string, error) {
 	a.streamCtx, a.streamCancel, a.streamWG = streamCtx, streamCancel, &sync.WaitGroup{}
 	root := a.installRoot(newID, false)
 	installed = true
+	a.memoryStartText, a.memoryUnchecked = memoryStartText, memoryStartText != ""
 	a.Mu.Unlock()
 	a.sink.ResetSpans()
 	a.sink.ReportProgress(agent.ResetProgress())

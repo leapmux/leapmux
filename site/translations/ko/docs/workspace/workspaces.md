@@ -1,14 +1,14 @@
 ---
 title: "워크스페이스 관리하기"
-description: "워크스페이스를 만들고, 사이드바에서 탭을 찾고, 작업과 폴더를 고정하고, 지난 작업을 보관하거나 삭제하고, 한 워크스페이스를 여러 기기에서 사용하는 방법을 설명합니다."
+description: "워크스페이스를 만들고, 사이드바에서 탭을 찾고, 워크스페이스를 저장소별로 묶고, 폴더를 고정하고, 한 워크스페이스를 여러 기기에서 사용하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
+source_blob: 3e74b0f11585e05f82053f570a3fcfa5f754c384
 ---
 
-**워크스페이스**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 이 페이지에서는 워크스페이스를 만드는 방법, 그 안에서 탭을 찾는 방법, 지난 작업을 정리하는 방법을 설명합니다.
+**워크스페이스**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 이 페이지에서는 워크스페이스를 만드는 방법, 그 안에서 탭을 찾는 방법, 사이드바를 정돈하는 방법을 설명합니다.
 
-한 번에 워크스페이스 하나만 볼 수 있습니다. 다른 워크스페이스의 에이전트와 터미널은 계속 실행됩니다. 워크스페이스는 본인 계정에 속하며, 다른 사람과 공유할 수 없습니다. 워크스페이스의 제목 암호화 키는 사용자의 기기와 Worker에만 있습니다. 이 방식으로 무엇이 보호되는지는 [신뢰 모델](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)에서 설명합니다.
+한 번에 워크스페이스 하나만 볼 수 있습니다. 다른 워크스페이스의 에이전트와 터미널은 계속 실행됩니다. 워크스페이스는 본인 계정에 속하며, 다른 사람과 공유할 수 없습니다. 워크스페이스의 제목은 [사용자의 컴퓨터에 저장](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)되며, Hub는 제목을 읽을 수 없습니다.
 
 ## 워크스페이스 만들기 {#create-a-workspace}
 
@@ -26,14 +26,14 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 3. 새 워크트리의 브랜치
 4. 폴더의 이름
 
-제목을 바꾸려면 제목을 두 번 클릭하세요. 탭을 열기 전에 다른 워크스페이스로 이동하면 LeapMux는 워크스페이스를 만들지 않습니다. 런처에 입력한 텍스트는 그대로 남습니다.
+제목을 바꾸려면 제목을 두 번 클릭하세요. 이때 사용자의 컴퓨터가 한 대 이상 온라인이어야 합니다. 탭을 열기 전에 다른 워크스페이스로 이동하면 LeapMux는 워크스페이스를 만들지 않습니다. 런처에 입력한 텍스트는 그대로 남습니다.
 
 **Workspaces** 옆의 **`⋯`** 메뉴에는 다른 시작 방법도 있습니다.
 
 - **저장소에서:** **New Workspace In** 아래에서 저장소를 선택하세요. 그러면 런처가 그 폴더와, 그 폴더에서 마지막으로 사용한 [Git 모드](/docs/workspace/worktrees-and-branches/#the-five-git-modes)를 선택한 상태로 시작합니다. 메뉴에는 열려 있는 탭에서 사용하는 저장소가 최대 8개까지 표시됩니다.
 - **프로젝트 없이:** **New Scratch Agent** 또는 **New Scratch Terminal**을 선택하세요. 그러면 런처가 [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용합니다. **In Progress** 옆에 있는 상자 아이콘 버튼은 **New Scratch Agent**와 같은 역할을 합니다. 휴대폰에서처럼 사이드바가 넓으면, 이 버튼에 **+ Scratch**가 표시됩니다.
 
-{{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Scratch Agent, New Scratch Terminal, New Workspace In 아래의 저장소 네 개, Filter Workspaces, Sort By, Collapse All, Expand All, Locate Active Tab이 있습니다." caption="Workspaces 옆의 메뉴." >}}
+{{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Scratch Agent, New Scratch Terminal, New Workspace In 아래의 저장소 네 개, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab, Memory가 있습니다." caption="Workspaces 옆의 메뉴." >}}
 
 ## 사이드바에서 원하는 항목 찾기 {#find-your-way-in-the-sidebar}
 
@@ -62,10 +62,26 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 | 행의 메뉴 열기 | **`⋯`**\ 를 클릭하거나 행을 마우스 오른쪽 버튼으로 클릭하세요 |
 | 지금 필요 없는 워크스페이스 숨기기 | **Workspaces** 메뉴에서 **Filter Workspaces**를 선택하고 제목의 일부를 입력하세요 |
 | 순서 바꾸기 | **Workspaces** 메뉴에서 **Sort By**를 선택하세요 |
+| 제목이 표시되는 공간 넓히기 | **Workspaces** 메뉴에서 **Compact Indentation**을 선택하세요. 이 설정은 **Files**에도 적용됩니다. |
+| 작업이 끝난 워크스페이스 정리하기 | [보관하거나 삭제하세요](/docs/workspace/archive-and-delete/) |
 
 **Workspaces** 제목 아래의 목록에는 어느 워크스페이스에 있든 [확인이 필요한 탭](/docs/workspace/attention/)이 표시됩니다.
 
 워크스페이스를 원하는 순서로 놓으려면 **Sort By → Manual**을 유지하고 행을 드래그하세요. 필터나 다른 정렬 순서가 활성화된 동안에는 행을 다른 위치로 드래그할 수 없습니다. 고정된 워크스페이스는 다른 워크스페이스보다 위에 표시됩니다.
+
+## 워크스페이스를 저장소별로 묶기 {#group-the-workspaces-by-repository}
+
+같은 저장소의 워크스페이스를 모아서 보려면 **Workspaces** 옆의 **`⋯`** 메뉴를 열고 **Sort By → Group by Repository**를 선택하세요.
+
+{{< screenshot src="workspaces-by-repository" alt="저장소마다 그룹이 하나씩 있는 사이드바. 그 아래에 Several repositories 그룹과 No repository 그룹이 있습니다." caption="각 워크스페이스는 해당하는 저장소의 그룹에 표시됩니다." >}}
+
+워크스페이스가 속하는 그룹은 탭에서 사용하는 폴더에 따라 정해지므로, 워크스페이스를 다른 그룹으로 드래그할 수 없습니다. 저장소 그룹 뒤에는 세 가지 그룹이 더 있습니다.
+
+- **Several repositories**에는 둘 이상의 저장소에 탭이 있는 워크스페이스가 표시됩니다.
+- **No repository**에는 Git을 사용하지 않는 폴더의 워크스페이스가 표시됩니다.
+- **Repository not known**은 컴퓨터가 오프라인이고, 이 브라우저가 그 컴퓨터의 폴더를 한 번도 본 적이 없을 때만 나타납니다.
+
+그룹을 접으려면 그룹의 헤더를 클릭하세요. 고정된 워크스페이스는 그대로 **Pinned** 아래에 표시되며, 보관된 워크스페이스는 그룹으로 묶이지 않습니다. `leapmux workspace list --by-repository`를 실행하면 같은 그룹이 출력됩니다.
 
 ## 저장소나 폴더 고정하기 {#pin-a-repository-or-a-folder}
 
@@ -84,50 +100,6 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 
 고정된 체크아웃은 브랜치를 전환해도 고정된 상태로 남습니다. 고정한다고 해서 에이전트가 그 폴더에 접근할 수 있게 되지는 않습니다.
 
-## 체크아웃을 별도의 워크스페이스로 옮기기 {#move-a-checkout-to-its-own-workspace}
-
-워크스페이스 하나에 두 가지 작업이 섞여 있으면 체크아웃을 별도의 워크스페이스로 옮기세요. 사이드바에서 체크아웃의 **`⋯`** 메뉴를 열고 다음 중 하나를 선택하세요.
-
-- **Move Checkout to New Workspace**는 체크아웃의 모든 탭을 새 워크스페이스로 옮기고, 그 워크스페이스를 엽니다. 제목은 브랜치 이름입니다. 체크아웃이 기본 브랜치에 있거나 브랜치 없는 상태이면 저장소 폴더의 이름이 제목이 됩니다.
-- **Archive Checkout Tabs…**\ 도 탭을 새 워크스페이스로 옮긴 다음, 그 워크스페이스를 보관합니다. 옮긴 탭의 에이전트와 터미널은 중지됩니다.
-
-이 두 명령은 워크스페이스에 다른 위치의 탭도 있을 때만 메뉴에 표시됩니다. LeapMux가 옮길 수 없는 탭이 있으면, 옮기지 못한 탭의 개수를 메시지로 알려 줍니다. 이때는 새 워크스페이스가 열리며, LeapMux가 그 워크스페이스를 보관하지 않습니다.
-
-명령줄에서는 `leapmux workspace move-checkout <workspace> <path>`가 체크아웃의 탭을 옮깁니다. 새 워크스페이스를 보관하려면 `--archive`를 추가하세요.
-
-## 워크스페이스 보관 또는 삭제하기 {#archive-or-delete-a-workspace}
-
-대화 기록을 남겨 두려면 워크스페이스를 보관하세요. 필요하지 않으면 삭제하세요.
-
-| | **Archive** | **Delete** |
-| --- | --- | --- |
-| 실행 중인 에이전트와 터미널 | 중지됨 | 중지됨 |
-| 탭, 대화 기록, 레이아웃 | 읽기 전용으로 남음 | 사라짐 |
-| 파일, 브랜치, 워크트리 | 디스크에 남음 | 디스크에 남음(삭제하도록 선택한 스크래치 폴더는 제외) |
-| 되돌리는 방법 | **Unarchive** | 없음 |
-
-{{< callout type="warning" >}}
-워크스페이스 삭제는 되돌릴 수 없습니다.
-{{< /callout >}}
-
-1. 워크스페이스의 **`⋯`** 메뉴를 여세요.
-2. **Archive** 또는 **Delete**를 선택하세요.
-3. 대화 상자에서 확인하세요.
-
-[스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용하는 워크스페이스를 삭제할 때는, 대화 상자에 폴더도 함께 삭제하는 확인란이 있습니다. 확인란을 선택하면 폴더의 모든 파일이 삭제되며, 되돌릴 수 없습니다. 컴퓨터가 오프라인인 동안에는 확인란이 표시되지 않습니다.
-
-워크스페이스를 **Archived** 섹션으로 드래그해도 됩니다. 그러면 같은 대화 상자가 열립니다.
-
-그 순간 컴퓨터가 오프라인이면, 그 컴퓨터의 에이전트와 터미널은 다시 연결될 때 중지됩니다.
-
-보관된 워크스페이스는 **Archived** 섹션으로 옮겨집니다. 대화 기록을 읽을 수는 있지만, 메시지를 보내거나 탭을 열거나 브랜치를 바꿀 수는 없습니다.
-
-작업을 계속하려면 워크스페이스의 메뉴에서 **Unarchive**를 선택하세요. LeapMux가 에이전트를 다시 시작하고 대기열을 재개합니다. 보관하면서 중단된 턴은 이어지지 않으므로, 에이전트에 계속하라고 지시하세요. 터미널에서 새 셸을 시작하려면 그 터미널에서 `Enter`를 누르세요.
-
-**Archived** 옆의 **`⋯`** 메뉴에는 명령이 두 개 더 있습니다. **Unarchive All**은 보관된 모든 워크스페이스를 복원합니다. **Empty Archive…**\ 는 보관된 모든 워크스페이스를 삭제합니다.
-
-워크스페이스를 삭제해도 워크트리는 디스크에 남습니다. 워크트리를 제거하려면 [오래된 워크트리 정리하기](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)를 참고하세요. 에이전트가 중지되는 다른 경우는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
-
 ## 여러 기기에서 워크스페이스 사용하기 {#use-a-workspace-on-several-devices}
 
 같은 계정으로 같은 Hub에 로그인한 모든 브라우저와 LeapMux Desktop에서 같은 워크스페이스가 표시됩니다. 한 기기에서 바꾼 내용은 다른 기기에 바로 나타납니다. 두 기기에서 같은 항목을 동시에 바꾸면 나중에 바꾼 내용이 남습니다.
@@ -136,8 +108,9 @@ source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 | --- | --- |
 | 워크스페이스와 그 제목, 순서, 고정 항목 | 지금 보고 있는 워크스페이스, 타일, 탭 |
 | 탭과 탭의 제목 | 입력했지만 보내지 않은 텍스트 |
-| 타일과 그 크기, 플로팅 창 | [초안](/docs/workspace/open-a-tab/#drafts), 닫은 탭의 목록 |
-| 에이전트, 터미널, 그리고 그 출력 | 사이드바의 정렬 순서, 필터, 접은 그룹 |
+| 타일과 그 크기, 플로팅 창 | [초안](/docs/workspace/open-a-tab/#drafts) |
+| 에이전트, 터미널, 그리고 그 출력 | 사이드바의 정렬 순서, 필터, 그룹 |
+| [공유 메모리](/docs/workspace/shared-memory/) | 닫은 탭의 목록 |
 
 사용자의 컴퓨터에 있는 워크스페이스를 휴대폰이나 다른 컴퓨터에서 열려면 [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)를 참고하세요.
 
@@ -151,9 +124,9 @@ LeapMux가 워크스페이스를 만드는 동안 Hub와의 연결이 끊어질 
 
 워크스페이스가 레이아웃 없이 열리면 **Retry Load**를 클릭하세요.
 
-### 행에 "Locked workspace"가 표시되는 경우 {#a-row-shows-locked-workspace}
+### 워크스페이스에 제목이 없는 경우 {#a-workspace-has-no-title}
 
-이 기기에는 제목을 읽는 데 필요한 키가 없습니다. 그래도 워크스페이스를 열고 그 안의 탭을 사용할 수 있습니다. 키를 받는 방법은 [기기가 제목을 읽지 못하는 경우](/docs/preferences/account/#a-device-cannot-read-the-titles)에서 설명합니다.
+제목은 사용자의 컴퓨터에 저장되는데, 지금은 온라인 상태인 컴퓨터가 없습니다. 이때 행에는 제목 대신 워크스페이스의 저장소나 탭이 표시되며, 워크스페이스는 그대로 열 수 있습니다. 제목을 다시 보려면 컴퓨터를 한 대 켜세요.
 
 ### 고정한 위치에 경고가 표시되는 경우 {#a-pinned-location-shows-a-warning}
 
@@ -175,6 +148,7 @@ LeapMux가 워크스페이스를 만드는 동안 Hub와의 연결이 끊어질 
 
 ## 관련 문서 {#related}
 
-- [탭](/docs/workspace/tabs/): 워크스페이스의 탭을 닫고, 다시 열고, 옮깁니다.
+- [탭](/docs/workspace/tabs/): 탭을 닫고, 다시 열고, 옮깁니다. 체크아웃을 별도의 워크스페이스로 옮길 수도 있습니다.
+- [워크스페이스 보관 또는 삭제하기](/docs/workspace/archive-and-delete/): 지난 작업을 정리합니다.
 - [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/): 에이전트마다 저장소 사본을 따로 줍니다.
-- [워크스페이스와 탭 명령](/docs/reference/commands/workspaces-and-tabs/): 스크립트에서 워크스페이스를 만들고, 보관하고, 내보냅니다.
+- [워크스페이스와 탭 명령](/docs/reference/commands/workspaces-and-tabs/): 스크립트에서 워크스페이스를 만들고, 목록을 보고, 보관합니다.

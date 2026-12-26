@@ -57,14 +57,16 @@ This table shows the text that a person reads when the app asks for access. Most
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. | |
 | `account:write` | Change your profile and your account settings, including your password. | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout. | |
+| `workspace:read` | Read your workspaces, your tabs and your layout. | `worker:read` |
 | `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. | `workspace:read` |
-| `worker:read` | List your workers and connect to one. | |
+| `worker:read` | List your workers with their system information and their SSH machines, and connect to one. | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. | `agent:read` |
+| `memory:read` | Read the shared memory of your agents, including its instructions and roles. | `worker:read` |
+| `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines. | `memory:read` |
 | `artifact:read` | Read your saved artifacts and their revision history. | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. | `worker:read` |
@@ -82,7 +84,7 @@ This table shows the text that a person reads when the app asks for access. Most
 | `admin:workers` | Administer every worker on this hub. | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write`, and `worker:setup` let an app act on a machine with the rights of the Worker account. `file:write` is one of them, because an app can write a file that your shell runs. For an app that only runs commands, choose `worker:exec`, because it gives no access to terminals.
+`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write`, and `worker:setup` let an app act on a machine with the rights of the Worker account. `file:write` is one of them, because an app can write a file that your shell runs. For an app that only runs commands, choose `worker:exec`, because it gives no access to terminals. `memory:write` runs nothing itself, but your agents follow the instructions that such an app writes.
 
 Two actions in a [browser tab](/docs/cli/agent-browser/) need a second permission: `file:read` to upload a file of the Worker, and `tunnel:open` to use the network of another Worker.
 

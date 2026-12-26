@@ -11,7 +11,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { withPreferences } from '~/test-support/preferencesProvider'
-import { checkoutPlaceKey } from './branchKeys'
+import { checkoutPlaceKey, formatGitOriginUrl } from './branchKeys'
 import { PlaceActionsContext } from './placeMenus'
 import { isWorkspaceTreeRowCollapsed, workspaceTreeCollapsed } from './workspaceTabTreeCollapse'
 import { createWorkspaceTree } from './workspaceTree'
@@ -51,6 +51,7 @@ function tabsAndStore(seeds: readonly RepoSeed[]) {
       toplevel: seed.toplevel,
       branch: 'main',
       originUrl: seed.originUrl ?? '',
+      repositoryKey: formatGitOriginUrl(seed.originUrl ?? '').toLowerCase(),
     })
     tabs.push({
       id: `t${i}`,

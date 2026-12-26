@@ -116,10 +116,9 @@ var newlyDelegationReachable = map[string]string{
 	// reach: verifyDelegationWorkerScope still refuses an OpenChannel aimed at
 	// any worker outside the token's DelegationWorkerScope, so enumerating the
 	// fleet does not make a second machine reachable.
-	leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:         "worker:read is the scope that opens a channel, which a delegation bearer must do; the listing shares it and no narrower scope splits them",
-	leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:           "shares worker:read with OpenChannel; see ListWorkers above",
-	leapmuxv1connect.WorkerManagementServiceGetWorkerPublicKeysProcedure: "shares worker:read with OpenChannel, whose handshake parameters already hold the same public keys",
-	leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure:  "reads the atomic version and active worker IDs of the authenticated owner's ListWorkers inventory",
+	leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:        "worker:read is the scope that opens a channel, which a delegation bearer must do; the listing shares it and no narrower scope splits them",
+	leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:          "shares worker:read with OpenChannel; see ListWorkers above",
+	leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure: "reads the atomic version and active worker IDs of the authenticated owner's ListWorkers inventory",
 
 	leapmuxv1connect.WorkspaceServiceReadLayoutEventsProcedure: "reads only the authenticated owner's layout journal and validates the signed scope on every resume",
 
@@ -130,10 +129,8 @@ var newlyDelegationReachable = map[string]string{
 	// is the honest unit for both, and splitting them would need a scope whose
 	// only member is "delete a workspace", which no consent screen could explain.
 	leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure:        "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
-	leapmuxv1connect.WorkspaceServiceUpdateWorkspaceMetaProcedure:    "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (rejectDelegationBearer)",
 	leapmuxv1connect.WorkspaceServiceSetWorkspacePinnedProcedure:     "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (rejectDelegationBearer)",
 	leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure: "the other half of ListWorkspaces, which the former allowlist admitted with the archived workspaces in it",
-	leapmuxv1connect.AccountKeyServiceGetAccountKeyHeadProcedure:     "shares workspace:read with ListWorkspaces; it returns the epoch and the fingerprint of the key that sealed the titles, and no key",
 	leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:          "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit, and the handler refuses a bearer a move across the archive boundary",
 	leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure:        "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
 	leapmuxv1connect.SectionServiceListSectionsProcedure:             "the sidebar is layout, which ExecuteLayoutCommands already reaches",
