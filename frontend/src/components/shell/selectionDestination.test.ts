@@ -1,4 +1,5 @@
 import type { AgentTab, Tab } from '~/stores/tab.types'
+import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { registerEditorRef, unregisterEditorRef } from '~/stores/editorRef.store'
@@ -43,7 +44,7 @@ function mountEditor(id: string, writable = () => true) {
   }
 }
 
-function fixture(tabs: Tab[], visible: string[], acceptsChat = (_agentId: string) => true) {
+function fixture(tabs: Tab[], visible: string[], acceptsComposerText = (_agentId: string) => true) {
   const activate = vi.fn()
   const notify = vi.fn()
   const resolve = createSelectionDestinationResolver({
@@ -52,7 +53,7 @@ function fixture(tabs: Tab[], visible: string[], acceptsChat = (_agentId: string
     checkout: tab => tab.gitToplevel ?? '',
     homeDir: () => '',
     isArchived: () => false,
-    acceptsChat,
+    acceptsComposerText,
     activate,
     notify,
   })
@@ -140,7 +141,7 @@ describe('createSelectionDestinationResolver', () => {
     expect(resolve(source)?.formatSourcePath('src/main.ts')).toBe('/repo/src/main.ts')
   })
 
-  it('skips an agent showing a control response and refuses a stale destination', () => {
+  it('skips an agent whose composer does not accept text and refuses a stale destination', () => {
     const tabs = [
       agent('question'),
       agent('chat'),
@@ -173,5 +174,34 @@ describe('createSelectionDestinationResolver', () => {
     expect(activate).not.toHaveBeenCalled()
     expect(notify).toHaveBeenCalledWith('The composer for available no longer accepts this insertion.')
     expect(resolve(source)).toBeUndefined()
+  })
+
+  it('reactively updates resolved destination when an editor registers, flips writability, or unregisters', () => {
+    const tabs = [
+      agent('primary'),
+      agent('fallback'),
+    ]
+    const { resolve } = fixture(tabs, ['primary', 'fallback'])
+    const [writable, setWritable] = createSignal(false)
+
+    createRoot((dispose) => {
+      const resolved = createMemo(() => resolve(source)?.title)
+      expect(resolved()).toBe('primary')
+
+      mountEditor('primary', writable)
+      expect(resolved()).toBe('fallback')
+
+      setWritable(true)
+      expect(resolved()).toBe('primary')
+
+      setWritable(false)
+      expect(resolved()).toBe('fallback')
+
+      unregisterEditorRef('primary')
+      registered.delete('primary')
+      expect(resolved()).toBe('primary')
+
+      dispose()
+    })
   })
 })

@@ -19,7 +19,7 @@ import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
-import { createControlStore } from '~/stores/control.store'
+import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
@@ -1887,6 +1887,116 @@ describe('agent editor panel', () => {
     unmount()
     await flushStorageWrites()
     expect(await loadDraft('a1')).toEqual(draft)
+  })
+
+  it('marks the registered editor non-writable when the control request hides the input or is submitting', async () => {
+    const controlStore = createControlStore()
+    const hiddenReq = testControlRequest({
+      agentId: 'a1',
+      requestId: 'hidden-1',
+      claimToken: 'tok-hidden',
+      editorRole: 'none',
+      prompt: { kind: 'dialog', dialog: { title: 'Confirm', variant: 'confirm' } },
+    })
+    controlStore.addRequest('a1', hiddenReq)
+
+    const sendGate = deferred<boolean>()
+    renderPanel({
+      controlStore,
+      onControlAnswer: () => sendGate.promise,
+    })
+
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    expect(getEditorRef('a1')?.writable()).toBe(false)
+    expect(insertIntoAgentEditor('a1', '> Hidden quote')).toBe('refused')
+    expect(getEditorRef('a1')?.get()).toBe('')
+
+    // Switch to a writable feedback request, then hold submission in flight.
+    const feedbackReq = testControlRequest({
+      agentId: 'a1',
+      requestId: 'plan-1',
+      claimToken: 'tok-plan',
+      editorRole: 'feedback',
+      prompt: { kind: 'plan', text: 'Plan body' },
+    })
+    controlStore.removeRequest('a1', 'hidden-1', 'tok-hidden')
+    controlStore.addRequest('a1', feedbackReq)
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+
+    expect(insertIntoAgentEditor('a1', '> Plan feedback')).toBe('inserted')
+    expect(getEditorRef('a1')?.get()).toBe('> Plan feedback')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Send Feedback' }))
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(false))
+    expect(insertIntoAgentEditor('a1', '> While sending')).toBe('refused')
+    sendGate.resolve(false)
+    await waitFor(() => expect(getEditorRef('a1')?.writable()).toBe(true))
+  })
+
+  it('flushes a queued quote into the restored question page instead of page 0', async () => {
+    const controlStore = createControlStore()
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'q-pages',
+      claimToken: 'tok-pages',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Page 1?', options: [{ label: 'One' }] },
+          { question: 'Page 2?', options: [{ label: 'Two' }] },
+        ],
+      },
+    })
+    controlStore.addRequest('a1', request)
+    await localStorageStore(`${PREFIX_CONTROL_STATE}a1:q-pages:tok-pages`, {
+      selections: {},
+      customTexts: {},
+      currentPage: 1,
+    })
+    await saveDraft(controlDraftKey('a1', request, 0), 'Page 0 draft', 12)
+    await saveDraft(controlDraftKey('a1', request, 1), 'Page 1 draft', 12)
+
+    const onDropped = vi.fn()
+    expect(insertIntoAgentEditor('a1', '> Quoted for page 2', 'block', { onDropped })).toBe('queued')
+
+    renderPanel({ controlStore })
+
+    await waitFor(() => expect(getEditorRef('a1')?.get()).toBe('Page 1 draft\n\n> Quoted for page 2'))
+    expect(onDropped).not.toHaveBeenCalled()
+    expect(await loadDraft(controlDraftKey('a1', request, 0))).toMatchObject({ content: 'Page 0 draft' })
+  })
+
+  it('drops a queued quote when the restored question page forbids custom text', async () => {
+    const controlStore = createControlStore()
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'q-mixed',
+      claimToken: 'tok-mixed',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Page 1?', options: [{ label: 'One' }] },
+          { question: 'Page 2?', options: [{ label: 'Two' }], allowCustomText: false },
+        ],
+      },
+    })
+    controlStore.addRequest('a1', request)
+    await localStorageStore(`${PREFIX_CONTROL_STATE}a1:q-mixed:tok-mixed`, {
+      selections: {},
+      customTexts: {},
+      currentPage: 1,
+    })
+
+    const onDropped = vi.fn()
+    expect(insertIntoAgentEditor('a1', '> Should drop', 'block', { onDropped })).toBe('queued')
+
+    renderPanel({ controlStore })
+
+    await waitFor(() => expect(onDropped).toHaveBeenCalledWith('read-only'))
+    expect(getEditorRef('a1')?.writable()).toBe(false)
+    expect(getEditorRef('a1')?.get()).toBe('')
   })
 
   it.each([false, true])('requests recovery for an empty unpaused queue without answering a control (blocking control=%s)', async (blockingControl) => {

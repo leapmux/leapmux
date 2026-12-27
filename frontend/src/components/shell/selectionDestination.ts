@@ -9,14 +9,14 @@ import { isSteerableAgentTab } from '~/stores/tab.helpers'
 
 export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
   isArchived: () => boolean
-  acceptsChat: (agentId: string) => boolean
+  acceptsComposerText: (agentId: string) => boolean
   visibleAgentIds: () => ReadonlySet<string>
   checkout: (source: SelectionSource) => string
   homeDir: (workerId: string) => string
 }): (source?: SelectionSource) => SelectionDestination | undefined {
   const isWritableAgent = (tab: Tab): tab is AgentTab =>
     tab.type === TabType.AGENT && isSteerableAgentTab(tab)
-    && deps.acceptsChat(tab.id) && getEditorRef(tab.id)?.writable() !== false
+    && deps.acceptsComposerText(tab.id) && getEditorRef(tab.id)?.writable() !== false
   return (source) => {
     if (deps.isArchived())
       return undefined
@@ -71,7 +71,7 @@ export function createSelectionDestinationResolver(deps: MruAgentEditorDeps & {
           ? undefined
           : deps.mruTabs().find(tab => tab.id === target.id && isWritableAgent(tab))
         if (!live || insertIntoAgentEditor(live.id, markdown, mode, {
-          canInsert: () => deps.acceptsChat(live.id),
+          canInsert: () => deps.acceptsComposerText(live.id),
           onDropped: unavailable,
         }) === 'refused') {
           unavailable()

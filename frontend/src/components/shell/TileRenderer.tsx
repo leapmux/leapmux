@@ -68,6 +68,7 @@ import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { ChatView } from '~/components/chat/ChatView'
+import { controlAcceptsComposerText } from '~/components/chat/controls/controlResponseState'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
 import { pluginFor } from '~/components/chat/providers/registry'
@@ -97,6 +98,7 @@ import { canSeeThroughWindow, holdPageSeeThrough } from '~/lib/seeThroughWindow'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
+import { shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -610,7 +612,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ...mruEditorDeps,
     mruTabs: selectionTabs,
     isArchived: isActiveWorkspaceArchived,
-    acceptsChat: agentId => controlStore.shownRequest(agentId) === null,
+    acceptsComposerText: (agentId) => {
+      const requests = controlStore.getRequests(agentId)
+      const questionsOpen = controlStore.questionsOpen(agentId)
+      return controlAcceptsComposerText(
+        shownControlRequest(requests, questionsOpen),
+        shownQuestionGroup(requests, questionsOpen),
+      )
+    },
     visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,

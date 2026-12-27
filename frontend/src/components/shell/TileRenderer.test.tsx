@@ -33,8 +33,9 @@ import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
-import { createControlStore } from '~/stores/control.store'
+import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
+import { getEditorRef } from '~/stores/editorRef.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -908,6 +909,200 @@ describe('TileRenderer selection destinations', () => {
     const viewer = await screen.findByTestId('file-viewer')
 
     expect(viewer.getAttribute('data-root')).toBe('/repo')
+  })
+
+  it('quotes from a file viewer into the expected agent\'s control request input instead of another agent', async () => {
+    const s = createSetup()
+    const agentTile = s.layoutStore.splitTile(s.layoutStore.focusedTileId(), 'horizontal')!
+    const fileTile = s.layoutStore.owner().findHeirTile(agentTile)!
+    s.addAgent('matching', agentTile, 'Expected agent', 'worker-1')
+    s.metadata.patch('matching', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.addAgent('other', fileTile, 'Other agent', 'worker-1')
+    s.metadata.patch('other', { gitToplevel: '/other', workingDir: '/other' })
+    s.addFile('f1', fileTile)
+    s.metadata.patch('f1', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.layoutStore.setFocusedTile(fileTile, s.workspaceId)
+
+    const controlStore = createControlStore()
+    const request = testControlRequest({
+      agentId: 'matching',
+      requestId: 'q-1',
+      claimToken: 'tok-q1',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Which approach?', options: [{ label: 'A' }, { label: 'B' }] }],
+      },
+    })
+    controlStore.addRequest('matching', request)
+    await saveDraft(controlDraftKey('matching', request, 0), 'Existing answer', 15)
+
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, fileTile, {
+      extraTileIds: [agentTile],
+      controlStore,
+      withComposer: true,
+      composerShown: () => Boolean(renderer?.focusedAgentId()),
+      onRenderer: (r) => { renderer = r },
+    })
+
+    const viewer = await screen.findByTestId('file-viewer')
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Expected agent')
+
+    expect(fileViewerState.props?.selectionDestination?.insert('> Quoted line')).toBe(true)
+    await waitFor(() => expect(renderer?.focusedAgentId()).toBe('matching'))
+    await waitFor(() => expect(getEditorRef('matching')?.get()).toBe('Existing answer\n\n> Quoted line'))
+  })
+
+  it('quotes from an artifact into its origin agent\'s control request input instead of another agent', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('origin', tileId, 'Origin agent', 'worker-1')
+    s.metadata.patch('origin', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.addAgent('other', tileId, 'Other agent', 'worker-1')
+    s.metadata.patch('other', { gitToplevel: '/other', workingDir: '/other' })
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-1',
+      tileId,
+      position: 'c',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('art-1', {
+      hydrated: true,
+      workingDir: '/repo',
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'a-1', revisionId: 'r-1' },
+        source: {
+          reference: { case: 'tabId', value: 'art-1' },
+        },
+      }),
+    })
+    s.selection.setActiveById(TabType.ARTIFACT, 'art-1')
+
+    const controlStore = createControlStore()
+    controlStore.addRequest('origin', testControlRequest({
+      agentId: 'origin',
+      requestId: 'plan-1',
+      claimToken: 'tok-plan-1',
+      editorRole: 'feedback',
+      prompt: {
+        kind: 'plan',
+        text: 'Step 1',
+      },
+    }))
+
+    let renderer: ReturnType<typeof createTileRenderer> | undefined
+    renderRenderer(s, tileId, {
+      controlStore,
+      withComposer: true,
+      composerShown: () => Boolean(renderer?.focusedAgentId()),
+      onRenderer: (r) => { renderer = r },
+    })
+
+    await waitFor(() => expect(artifactViewState.props?.selectionDestination).toBeDefined())
+    const destination = artifactViewState.props!.selectionDestination!('origin')
+    expect(destination?.title).toBe('Origin agent')
+    expect(destination?.insert('> Quoted plan text')).toBe(true)
+
+    await waitFor(() => expect(renderer?.focusedAgentId()).toBe('origin'))
+    await waitFor(() => expect(getEditorRef('origin')?.get()).toBe('> Quoted plan text'))
+  })
+
+  it('skips an agent whose shown control request hides the composer input', async () => {
+    const s = createSetup()
+    const agentTile = s.layoutStore.splitTile(s.layoutStore.focusedTileId(), 'horizontal')!
+    const fileTile = s.layoutStore.owner().findHeirTile(agentTile)!
+    s.addAgent('matching', agentTile, 'Blocked agent', 'worker-1')
+    s.metadata.patch('matching', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.addAgent('other', fileTile, 'Fallback agent', 'worker-1')
+    s.metadata.patch('other', { gitToplevel: '/other', workingDir: '/other' })
+    s.addFile('f1', fileTile)
+    s.metadata.patch('f1', { gitToplevel: '/repo', workingDir: '/repo' })
+    s.layoutStore.setFocusedTile(fileTile, s.workspaceId)
+
+    const controlStore = createControlStore()
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'dialog-1',
+      claimToken: 'tok-dialog-1',
+      editorRole: 'none',
+      prompt: { kind: 'dialog', dialog: { title: 'Confirm', variant: 'confirm' } },
+    }))
+
+    renderRenderer(s, fileTile, {
+      extraTileIds: [agentTile],
+      controlStore,
+    })
+
+    const viewer = await screen.findByTestId('file-viewer')
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // A choices-only question with allowCustomText=false also hides the composer.
+    controlStore.removeRequest('matching', 'dialog-1', 'tok-dialog-1')
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'q-no-text',
+      claimToken: 'tok-no-text',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Pick one', options: [{ label: 'Yes' }], allowCustomText: false }],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // A faulted or already-submitted control request hides the composer too.
+    controlStore.removeRequest('matching', 'q-no-text', 'tok-no-text')
+    controlStore.addRequest('matching', testFaultedControlRequest('malformed', {
+      agentId: 'matching',
+      requestId: 'fault-1',
+      claimToken: 'tok-fault-1',
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    controlStore.removeRequest('matching', 'fault-1', 'tok-fault-1')
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'pending-1',
+      claimToken: 'tok-pending-1',
+      editorRole: 'feedback',
+      responseState: ControlResponseState.PENDING,
+      prompt: { kind: 'plan', text: 'Step 1' },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // A non-blocking choices-only question blocks only while questions are open.
+    controlStore.removeRequest('matching', 'pending-1', 'tok-pending-1')
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'nb-no-text',
+      claimToken: 'tok-nb-no-text',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Pick one', options: [{ label: 'Yes' }], allowCustomText: false }],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Blocked agent')
+
+    controlStore.setQuestionsOpen('matching', true)
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
+
+    // Adding a grouped non-blocking question that allows custom text restores eligibility.
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'nb-with-text',
+      claimToken: 'tok-nb-with-text',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Details?', options: [{ label: 'A' }] }],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Blocked agent')
   })
 })
 

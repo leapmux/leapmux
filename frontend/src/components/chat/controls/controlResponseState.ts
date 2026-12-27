@@ -25,6 +25,34 @@ export function canSendControlResponse(request: ControlRequest | null | undefine
 }
 
 /**
+ * Whether the composer can accept text for the active control request (or
+ * grouped non-blocking questions). Returns true when no request is shown,
+ * because the ordinary chat composer is active.
+ *
+ * A multi-page question returns true when at least one page allows custom text;
+ * `AgentEditorPanel` decides per page once it restores the saved page.
+ */
+export function controlAcceptsComposerText(
+  request: ControlRequest | null,
+  questionGroup: readonly ControlRequest[] = [],
+): boolean {
+  if (!request)
+    return true
+  if (!canSendControlResponse(request) || request.editorRole === 'none')
+    return false
+  const questions = questionGroup.length > 1
+    ? questionGroup.flatMap(entry => entry.prompt.kind === 'question'
+        ? entry.prompt.questions
+        : [])
+    : request.prompt.kind === 'question'
+      ? request.prompt.questions
+      : []
+  if (questions.length > 0 && questions.every(question => question.allowCustomText === false))
+    return false
+  return true
+}
+
+/**
  * What the banner says about a request whose bytes LeapMux could not read as a request
  * of its provider.
  *

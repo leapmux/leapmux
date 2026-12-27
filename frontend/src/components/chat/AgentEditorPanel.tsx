@@ -862,15 +862,26 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     const draftKey = activeDraftKey()
     const content = editorContentRef
     const focus = editorFocusFn
-    // Register the editor once it displays the current draft.
-    if (!draftKey || documentDraftKey() !== draftKey || !editorReady() || !content || !focus)
+    // Register the editor once it displays the current draft (and, for a
+    // control request, once its saved page and answer state have restored).
+    if (
+      !draftKey
+      || (ctrl.activeControlRequest() && !answerState.ready())
+      || documentDraftKey() !== draftKey
+      || !editorReady()
+      || !content
+      || !focus
+    ) {
       return
+    }
     const release = untrack(() => registerEditorRef(agentId, {
       get: content.get,
       set: content.set,
       focus,
       insert: text => editorInsertFn?.(text),
-      writable: () => !disabled(),
+      writable: () => !disabled()
+        && ctrl.editorPurpose() !== 'none'
+        && (!ctrl.activeControlRequest() || (answerState.ready() && !answerState.responsePending())),
     }))
     onCleanup(release)
   })
