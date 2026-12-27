@@ -267,6 +267,7 @@ function finalizeChartDefinition(
     scales: StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'>['scales']
     marks: StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'>['marks']
     interactiveFocus: NonNullable<StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'>['focus']>
+    focusRing?: boolean
   },
 ): StaticChartDefinition<unknown, ChartValue, ChartValue, 'dom'> {
   const base = {
@@ -287,6 +288,7 @@ function finalizeChartDefinition(
   return {
     ...base,
     focus: partial.interactiveFocus,
+    ...(partial.focusRing !== undefined ? { focusRing: partial.focusRing } : {}),
     keyboard: true,
     ...(mergedTooltip !== undefined ? { tooltip: mergedTooltip } : {}),
   }
@@ -629,6 +631,7 @@ function buildCartesianDefinition(
   let maxValuesLen = 0
   let hasCategoricalBar = false
   let hasCategoricalLineOrArea = false
+  let hasCategoricalDot = false
   let hasCategorical = false
   let hasCoordinate = false
 
@@ -639,6 +642,8 @@ function buildCartesianDefinition(
         hasCategoricalBar = true
       else if (item.shape === 'line' || item.shape === 'area')
         hasCategoricalLineOrArea = true
+      else if (item.shape === 'scatter' || item.shape === 'bubble')
+        hasCategoricalDot = true
       const len = seriesValues(item.series).length
       if (len > maxValuesLen)
         maxValuesLen = len
@@ -666,8 +671,23 @@ function buildCartesianDefinition(
   const categoryCount = Math.max(source.labels.length, maxValuesLen, 1)
   const categoryKeys = Array.from({ length: categoryCount }, (_, i) => String(i))
 
-  // Add crosshair behind marks for pure line/area interactive charts
-  if (options.interactive && hasCategoricalLineOrArea && !hasCategoricalBar && !hasCoordinate) {
+  const isPureCategoricalBar = hasCategoricalBar && !hasCategoricalLineOrArea && !hasCategoricalDot && !hasCoordinate
+
+  // Add hover band behind pure bar charts, or dashed vertical guide behind pure line/area charts.
+  if (options.interactive && isPureCategoricalBar) {
+    marks.push(
+      crosshair({
+        x: {
+          band: {
+            fill: 'var(--hover-veil)',
+            fillOpacity: 1,
+          },
+        },
+        y: false,
+      }),
+    )
+  }
+  else if (options.interactive && hasCategoricalLineOrArea && !hasCategoricalBar && !hasCoordinate) {
     marks.push(
       crosshair({
         x: { stroke: 'var(--border)', strokeDasharray: '3 3' },
@@ -922,6 +942,7 @@ function buildCartesianDefinition(
     scales,
     marks,
     interactiveFocus,
+    ...(isPureCategoricalBar ? { focusRing: false } : {}),
   })
 }
 
@@ -994,6 +1015,7 @@ function buildPieOrDoughnutDefinition(
       }),
     ],
     interactiveFocus: 'nearest',
+    focusRing: false,
   })
 }
 
@@ -1156,6 +1178,7 @@ function buildPolarAreaDefinition(
       }),
     ],
     interactiveFocus: 'nearest',
+    focusRing: false,
   })
 }
 

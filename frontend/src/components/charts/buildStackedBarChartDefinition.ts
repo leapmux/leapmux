@@ -51,7 +51,7 @@ export function buildStackedBarChartDefinition<TRow extends StackedBarRow = Stac
             format: value => options.formatCategoryLabel(String(value)),
           },
           tickLabels: {
-            thin: true,
+            thin: { minGap: 16, priority: 'ends' },
             fontSize: 10,
           },
         },
@@ -101,6 +101,7 @@ export function buildStackedBarChartDefinition<TRow extends StackedBarRow = Stac
       ),
     ],
     focus: 'group-x',
+    focusRing: false,
     keyboard: true,
     tooltip: options.tooltip ?? false,
   }

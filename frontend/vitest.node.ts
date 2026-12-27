@@ -27,6 +27,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/components/artifacts/parseDelimitedTable.test.ts',
   'src/components/browser/browserGeometry.test.ts',
   'src/components/charts/buildChartResultDefinition.test.ts',
+  'src/components/charts/buildStackedBarChartDefinition.test.ts',
   'src/components/charts/chartFormatters.test.ts',
   'src/components/charts/chartThemeTokens.test.ts',
   'src/components/chat/agentInputQueuePolicy.test.ts',

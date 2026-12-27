@@ -772,4 +772,82 @@ describe('buildChartResultDefinition', () => {
     })
     expect(flatZero.rects.every(r => r.height === 0)).toBe(true)
   })
+
+  it('disables focusRing on pure bars and radial slices, adds hover band crosshair to pure bars, and preserves focusRing on line, radar, and mixed charts', () => {
+    const pureBarDef = buildChartResultDefinition(
+      { shape: 'bar', labels: ['Q1', 'Q2'], series: [{ label: 'P50', values: [10, 20] }] },
+      { interactive: true },
+    )
+    expect(pureBarDef.focusRing).toBe(false)
+    // Pure categorical bar charts include a hover band crosshair behind the bars.
+    const pureBarScene = createChartScene(pureBarDef, { width: 560, height: 315 })
+    expect(pureBarDef.marks.length).toBeGreaterThanOrEqual(2)
+    expect(pureBarScene.nodes.length).toBeGreaterThan(0)
+    const crosshairMark = pureBarDef.marks[0]!
+    const initCrosshair = crosshairMark.initialize({ markIndex: 0 })
+    expect(initCrosshair.focusGuideOnly).toBe(true)
+
+    // Radial slice charts disable focusRing so hovering a slice stamps no stray circle.
+    for (const shape of ['pie', 'doughnut', 'polarArea'] as const) {
+      const sliceDef = buildChartResultDefinition(
+        { shape, labels: ['North', 'South'], series: [{ label: 'Share', values: [30, 70] }] },
+        { interactive: true },
+      )
+      expect(sliceDef.focusRing, `${shape} should disable focusRing`).toBe(false)
+    }
+
+    // Line, area, scatter, bubble, mixed Cartesian, and radar charts keep focusRing active.
+    const lineDef = buildChartResultDefinition(
+      { shape: 'line', labels: ['A', 'B'], series: [{ label: 'L', values: [1, 2] }] },
+      { interactive: true },
+    )
+    expect(lineDef.focusRing).not.toBe(false)
+
+    const radarDef = buildChartResultDefinition(
+      { shape: 'radar', labels: ['Speed', 'Power'], series: [{ label: 'A', values: [8, 6] }] },
+      { interactive: true },
+    )
+    expect(radarDef.focusRing).not.toBe(false)
+
+    const mixedBarLineDef = buildChartResultDefinition(
+      {
+        shape: 'bar',
+        labels: ['Q1', 'Q2'],
+        series: [
+          { label: 'Bars', shape: 'bar', values: [10, 20] },
+          { label: 'Trend', shape: 'line', values: [12, 18] },
+        ],
+      },
+      { interactive: true },
+    )
+    expect(mixedBarLineDef.focusRing).not.toBe(false)
+
+    for (const shape of ['area', 'scatter', 'bubble'] as const) {
+      const def = buildChartResultDefinition(
+        { shape, labels: ['A', 'B'], series: [{ label: 'S', values: [4, 9] }] },
+        { interactive: true },
+      )
+      expect(def.focusRing, `${shape} should keep focusRing active`).not.toBe(false)
+    }
+
+    const mixedBarScatterDef = buildChartResultDefinition(
+      {
+        shape: 'bar',
+        labels: ['Q1', 'Q2'],
+        series: [
+          { label: 'Bars', shape: 'bar', values: [10, 20] },
+          { label: 'Dots', shape: 'scatter', values: [15, 25] },
+        ],
+      },
+      { interactive: true },
+    )
+    expect(mixedBarScatterDef.focusRing).not.toBe(false)
+
+    // Non-interactive (static export) pure bar charts emit no hover-band crosshair mark.
+    const staticBarDef = buildChartResultDefinition(
+      { shape: 'bar', labels: ['Q1', 'Q2'], series: [{ label: 'P50', values: [10, 20] }] },
+      { interactive: false },
+    )
+    expect(staticBarDef.marks.every(mark => !mark.initialize({ markIndex: 0 }).focusGuideOnly)).toBe(true)
+  })
 })
