@@ -921,9 +921,26 @@ func artifactSummary(row db.ListArtifactFamiliesRow, direct bool, source *leapmu
 	return summary
 }
 
+func parseArtifactListMode(mode leapmuxv1.ArtifactListMode) (leapmuxv1.ArtifactListMode, error) {
+	switch mode {
+	case leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_UNSPECIFIED,
+		leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY:
+		return leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY, nil
+	case leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL,
+		leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY:
+		return mode, nil
+	default:
+		return leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_UNSPECIFIED, artifactInvalid("invalid artifact list mode")
+	}
+}
+
 func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactsRequest, sender channel.ResponseWriter) (*leapmuxv1.ListArtifactsResponse, error) {
 	launch := svc.artifactLaunch(caller)
 	direct, err := svc.authorizeArtifactCallerIdentity(caller, launch)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := parseArtifactListMode(req.GetMode())
 	if err != nil {
 		return nil, err
 	}
@@ -953,48 +970,9 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		}
 	}
 	budget := svc.payloadBudget(sender)
-	if req.GetIncludeGroups() || req.GetGroupsOnly() {
-		response, err := svc.listArtifactCatalog(ctx, q, caller.UserID, filter, position, int(limit), budget, req.GetGroupsOnly())
-		if err != nil {
-			return nil, err
-		}
-		return response, tx.Commit()
-	}
-	rows, err := scanArtifactFamilies(ctx, q, caller.UserID, filter, false, position, int(limit)+1)
+	response, err := svc.listArtifactCatalog(ctx, q, caller.UserID, filter, position, int(limit), budget, mode)
 	if err != nil {
 		return nil, err
-	}
-
-	response := &leapmuxv1.ListArtifactsResponse{}
-	var used int64
-	var lastEmitted *db.ListArtifactFamiliesRow
-	pageRows := rows[:min(len(rows), int(limit))]
-	revIDs := make([]string, len(pageRows))
-	for i := range pageRows {
-		revIDs[i] = pageRows[i].ArtifactRevision.ID
-	}
-	origins, err := batchArtifactOrigins(ctx, q, caller.UserID, revIDs, artifactLibrarySource(), direct)
-	if err != nil {
-		return nil, err
-	}
-	for i := range pageRows {
-		row := pageRows[i]
-		summary := artifactSummary(row, direct, artifactLibrarySource(), origins[row.ArtifactRevision.ID])
-		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(summary)))
-		if used+size+listCursorReserve > budget {
-			break
-		}
-		response.Artifacts = append(response.Artifacts, summary)
-		used += size
-		lastEmitted = &pageRows[i]
-	}
-	if len(response.Artifacts) < len(rows) {
-		if len(response.Artifacts) == 0 {
-			return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact listing"}
-		}
-		response.NextCursor = encodeArtifactListCursor(artifactListPosition{
-			at: artifactRowPositionTime(*lastEmitted, direct), rank: catalogRankArtifact, id: lastEmitted.ArtifactFamily.ID,
-		})
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

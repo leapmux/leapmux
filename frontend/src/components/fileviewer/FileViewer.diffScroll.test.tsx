@@ -30,7 +30,7 @@ const readGitFileImpl = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
   workerArtifact: {
-    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [], nextCursor: '' }),
+    listArtifacts: vi.fn().mockResolvedValue({ entries: [], nextCursor: '' }),
     publishArtifact: vi.fn(),
   },
   workerFile: {

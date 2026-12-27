@@ -29,7 +29,7 @@ const PNG_BYTES = new Uint8Array([
 
 vi.mock('~/api/workerRpc', () => ({
   workerArtifact: {
-    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [], nextCursor: '' }),
+    listArtifacts: vi.fn().mockResolvedValue({ entries: [], nextCursor: '' }),
     publishArtifact: vi.fn(),
   },
   workerFile: {

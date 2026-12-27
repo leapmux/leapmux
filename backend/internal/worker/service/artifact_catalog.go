@@ -266,24 +266,30 @@ func baseName(groupPath string) string {
 	return path.Base(groupPath)
 }
 
-// listArtifactCatalog lists standalone artifacts and root groups together. An
-// artifact inside a group appears only below its group. When groupsOnly is true,
-// standalone artifacts are omitted.
-func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, position artifactListPosition, limit int, budget int64, groupsOnly bool) (*leapmuxv1.ListArtifactsResponse, error) {
+// listArtifactCatalog lists artifacts and/or root groups as requested by mode:
+//   - ARTIFACTS_ONLY: all artifacts (including grouped ones), omitting groups.
+//   - ALL: standalone artifacts and root groups together (grouped artifacts appear only below their group).
+//   - GROUPS_ONLY: root groups only, omitting standalone artifacts.
+func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owner userid.UserID, filter parsedArtifactFilter, position artifactListPosition, limit int, budget int64, mode leapmuxv1.ArtifactListMode) (*leapmuxv1.ListArtifactsResponse, error) {
 	view := artifactGroupView{direct: filter.excludeArchived == 0, includeHidden: filter.includeHidden == 1}
 	// Read one row more than the page of each rank. The merge then knows whether
 	// another page follows.
 	var families []db.ListArtifactFamiliesRow
-	if !groupsOnly {
+	if mode != leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY {
+		topLevelOnly := mode == leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL
 		var err error
-		families, err = scanArtifactFamilies(ctx, q, owner, filter, true, position, limit+1)
+		families, err = scanArtifactFamilies(ctx, q, owner, filter, topLevelOnly, position, limit+1)
 		if err != nil {
 			return nil, err
 		}
 	}
-	rows, err := scanArtifactGroups(ctx, q, owner, filter, view, position, limit+1)
-	if err != nil {
-		return nil, err
+	var rows []catalogRow
+	if mode != leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY {
+		var err error
+		rows, err = scanArtifactGroups(ctx, q, owner, filter, view, position, limit+1)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for i := range families {
 		family := families[i].ArtifactFamily
@@ -330,7 +336,7 @@ func (svc *Service) listArtifactCatalog(ctx context.Context, q *db.Queries, owne
 }
 
 func encodedEntrySize(entry *leapmuxv1.ArtifactCatalogEntry) int64 {
-	return int64(protowire.SizeTag(3) + protowire.SizeBytes(proto.Size(entry)))
+	return int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(entry)))
 }
 
 type catalogPresenter struct {

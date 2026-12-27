@@ -1,18 +1,23 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { ListArtifactsResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactCatalogEntrySchema, ArtifactSummarySchema, ListArtifactsResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
-import { ArtifactCatalogEntrySchema, ListArtifactsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactCatalogEntrySchema as EntrySchema, ListArtifactsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+
+export interface ArtifactListPageInit {
+  artifacts?: readonly MessageInitShape<typeof ArtifactSummarySchema>[] | undefined
+  entries?: readonly MessageInitShape<typeof ArtifactCatalogEntrySchema>[] | undefined
+  nextCursor?: string | undefined
+}
 
 /**
- * A ListArtifacts reply that serves a flat listing and a listing with groups.
- *
- * The Worker fills only one of the two lists, as the request selects. A test that states
- * `artifacts` gets the same rows in `entries`, as artifacts outside every group. State
- * `entries` to add a group.
+ * Build a `ListArtifactsResponse` from either `entries` or shorthand `artifacts` summaries.
  */
-export function artifactListPage(init: MessageInitShape<typeof ListArtifactsResponseSchema> = {}): ListArtifactsResponse {
-  const page = create(ListArtifactsResponseSchema, init)
-  if (page.entries.length === 0)
-    page.entries = page.artifacts.map(value => create(ArtifactCatalogEntrySchema, { item: { case: 'artifact', value } }))
-  return page
+export function artifactListPage(init: ArtifactListPageInit = {}): ListArtifactsResponse {
+  const entries = init.entries
+    ? init.entries.map(entry => create(EntrySchema, entry))
+    : (init.artifacts ?? []).map(value => create(EntrySchema, { item: { case: 'artifact', value } }))
+  return create(ListArtifactsResponseSchema, {
+    entries,
+    nextCursor: init.nextCursor ?? '',
+  })
 }

@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactGroupFolderNode, ArtifactGroupLeafNode } from './artifactGroupData'
+import type { ArtifactGroupSelection } from './artifactGroupTreeState'
 import type { ArtifactGroupNode, ArtifactGroupSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ExternalLink from 'lucide-solid/icons/external-link'
@@ -14,17 +15,13 @@ import { chevron, chevronExpanded, chevronPlaceholder } from '~/components/tree/
 import { createStableKeys } from '~/lib/keyedRows'
 import { groupEntryName, isArtifactGroupFolder, isArtifactGroupLeaf } from './artifactGroupData'
 import * as styles from './artifactGroupTab.css'
-import { leafArtifactId } from './artifactGroupTreeState'
+import { artifactGroupNodeKey, folderNodeKey, selectionNodeKey } from './artifactGroupTreeState'
 import { artifactKindIcon } from './artifactKind'
 import { artifactGroupFolderIcon } from './artifacts.css'
 
-const INDENT_PX = 16
+export type { ArtifactGroupSelection } from './artifactGroupTreeState'
 
-/** What the right side of a group tab shows. */
-export type ArtifactGroupSelection
-  // The path leads a refresh to the entry when the Worker shortens the tree.
-  = | { kind: 'folder', groupId: string, relativePath: string }
-    | { kind: 'leaf', artifactId: string, revisionId: string, relativePath: string }
+const INDENT_PX = 16
 
 export interface ArtifactGroupTreeProps {
   /** The group at the top of the tree. */
@@ -47,17 +44,6 @@ interface TreeEntry {
   leaf?: ArtifactGroupLeafNode | undefined
 }
 
-const folderKey = (groupId: string) => `group:${groupId}`
-const leafKey = (artifactId: string) => `artifact:${artifactId}`
-
-function nodeKey(node: ArtifactGroupNode): string {
-  if (isArtifactGroupFolder(node))
-    return folderKey(node.entry.value.groupId)
-  return isArtifactGroupLeaf(node)
-    ? leafKey(leafArtifactId(node))
-    : ''
-}
-
 /**
  * The tree of a group tab: the group itself, its subgroups and its artifacts.
  *
@@ -65,7 +51,7 @@ function nodeKey(node: ArtifactGroupNode): string {
  * keyed by ID, so a live change updates the badges and keeps the focus where it is.
  */
 export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
-  const rootKey = () => folderKey(props.group.groupId)
+  const rootKey = () => folderNodeKey(props.group.groupId)
   const elements = new Map<string, HTMLElement>()
 
   /** Every entry of the tree by key, independent of which folders are expanded. */
@@ -73,7 +59,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
     const map = new Map<string, TreeEntry>()
     const add = (nodes: readonly ArtifactGroupNode[], parentKey: string, depth: number) => {
       for (const node of nodes) {
-        const key = nodeKey(node)
+        const key = artifactGroupNodeKey(node)
         if (!key)
           continue
         const folder = isArtifactGroupFolder(node)
@@ -104,7 +90,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
       if (!shown)
         return
       for (const node of nodes) {
-        const key = nodeKey(node)
+        const key = artifactGroupNodeKey(node)
         if (!key)
           continue
         keys.push(key)
@@ -116,9 +102,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
     return keys
   })
 
-  const selectedKey = createMemo(() => props.selection.kind === 'folder'
-    ? folderKey(props.selection.groupId)
-    : leafKey(props.selection.artifactId))
+  const selectedKey = createMemo(() => selectionNodeKey(props.selection))
   const [focusedKey, setFocusedKey] = createSignal<string>()
   /** The one row that the Tab key reaches. */
   const tabStop = createMemo(() => {
@@ -225,7 +209,7 @@ export function ArtifactGroupTree(props: ArtifactGroupTreeProps): JSX.Element {
     const childKeys = createStableKeys(
       () => (isRoot()
         ? props.nodes
-        : entry()?.folder?.children ?? []).map(nodeKey).filter(Boolean),
+        : entry()?.folder?.children ?? []).map(artifactGroupNodeKey).filter(Boolean),
       key => key,
     )
     const revision = () => entry()?.leaf?.entry.value.latest?.revision

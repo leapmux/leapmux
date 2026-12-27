@@ -808,7 +808,7 @@ func runArtifactGroupList(inv *cli.Invocation) (any, error) {
 	if err := withArtifactGroupWorker(inv, func(call artifactCall) error {
 		var page leapmuxv1.ListArtifactsResponse
 		if err := call(leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
-			IncludeGroups: true, GroupsOnly: true, IncludeHidden: includeHidden, Query: stringFlag(inv, "query"),
+			Mode: leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY, IncludeHidden: includeHidden, Query: stringFlag(inv, "query"),
 			Cursor: result.NextCursor, Limit: limit,
 		}, &page); err != nil {
 			return err

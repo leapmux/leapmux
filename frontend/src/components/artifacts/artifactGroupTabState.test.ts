@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { artifactGroupTabState, rootGroupSelection } from './artifactGroupTabState'
+import { folderNodeKey, leafNodeKey, parseArtifactGroupNodeKey, selectionNodeKey } from './artifactGroupTreeState'
 
 const LEAF = { kind: 'leaf', artifactId: 'a1', revisionId: 'r1', relativePath: 'a.md' } as const
 
@@ -50,5 +51,21 @@ describe('artifactGroupTabState', () => {
     expect(artifactGroupTabState('worker', 'many-0', 'g1').selection()).toEqual(LEAF)
     expect(artifactGroupTabState('worker', 'many-2', 'g1').selection()).toEqual(LEAF)
     expect(artifactGroupTabState('worker', 'many-1', 'g1').selection()).toEqual(rootGroupSelection('g1'))
+  })
+})
+
+describe('artifact group node-key codec', () => {
+  it('encodes and parses folder and leaf keys and rejects unknown prefixes or empty IDs', () => {
+    expect(folderNodeKey('g-1')).toBe('group:g-1')
+    expect(leafNodeKey('a-1')).toBe('artifact:a-1')
+    expect(selectionNodeKey(rootGroupSelection('g-1'))).toBe('group:g-1')
+    expect(selectionNodeKey(LEAF)).toBe('artifact:a1')
+
+    expect(parseArtifactGroupNodeKey('group:g-1')).toEqual({ kind: 'folder', groupId: 'g-1' })
+    expect(parseArtifactGroupNodeKey('artifact:a-1')).toEqual({ kind: 'leaf', artifactId: 'a-1' })
+    expect(parseArtifactGroupNodeKey('group:')).toBeUndefined()
+    expect(parseArtifactGroupNodeKey('artifact:')).toBeUndefined()
+    expect(parseArtifactGroupNodeKey('other:x')).toBeUndefined()
+    expect(parseArtifactGroupNodeKey('')).toBeUndefined()
   })
 })

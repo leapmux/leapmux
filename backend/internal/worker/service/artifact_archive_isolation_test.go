@@ -65,7 +65,13 @@ func (f *archiveFixture) list(t *testing.T, caller channel.Caller, request *leap
 	t.Helper()
 	var response leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, f.dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, request, &response)
-	return response.GetArtifacts()
+	artifacts := make([]*leapmuxv1.ArtifactSummary, 0, len(response.GetEntries()))
+	for _, entry := range response.GetEntries() {
+		if summary := entry.GetArtifact(); summary != nil {
+			artifacts = append(artifacts, summary)
+		}
+	}
+	return artifacts
 }
 
 func (f *archiveFixture) revisions(t *testing.T, caller channel.Caller) []uint64 {

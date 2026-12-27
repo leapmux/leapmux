@@ -11,6 +11,7 @@ import {
   ArtifactGroupAddressSchema,
   ArtifactGroupSummarySchema,
   ArtifactKind,
+  ArtifactListMode,
   ArtifactListScope,
   ArtifactSummarySchema,
   HideArtifactGroupResponseSchema,
@@ -29,6 +30,7 @@ import { deferred, inRoot, settle } from '~/test-support/async'
 import {
   artifactEntryKey,
   catalogItemDetails,
+  catalogPageArtifacts,
   compareIsoTimestamps,
   copyCatalogEntryLink,
   createArtifactCatalogController,
@@ -714,13 +716,13 @@ describe('artifactCatalog', () => {
       }))
 
     const p1 = await fetchArtifactCatalogPage('worker-1', { limit: 50 })
-    expect(p1.items).toHaveLength(1)
+    expect(catalogPageArtifacts(p1)).toHaveLength(1)
     expect(p1.nextCursor).toBe('cursor-a')
 
     const p2 = await fetchArtifactCatalogPage('worker-1', { limit: 50 }, {
       cursor: 'cursor-a',
     })
-    expect(p2.items.map(s => s.latest?.revision?.ref?.artifactId)).toEqual(['a2'])
+    expect(catalogPageArtifacts(p2).map(s => s.latest?.revision?.ref?.artifactId)).toEqual(['a2'])
 
     // Controller drops cached items and cursors immediately on storage account change,
     // and an in-flight RPC started before account change is aborted and ignored.
@@ -1145,12 +1147,11 @@ describe('artifact groups in the catalog', () => {
     const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
       entries: [group('g1'), artifact('a1'), {}],
     }))
-    const page = await fetchArtifactCatalogPage('w-1', { includeGroups: true, groupIds: ['g1'] })
-    expect(page.items).toEqual([])
+    const page = await fetchArtifactCatalogPage('w-1', { mode: ArtifactListMode.ALL, groupIds: ['g1'] })
     expect(page.entries.map(entry => entry.kind)).toEqual(['group', 'artifact'])
-    expect(list.mock.calls[0]![1]).toMatchObject({ includeGroups: true, groupIds: ['g1'] })
+    expect(list.mock.calls[0]![1]).toMatchObject({ mode: ArtifactListMode.ALL, groupIds: ['g1'] })
     await fetchArtifactCatalogPage('w-1', {})
-    expect(list.mock.lastCall![1]).toMatchObject({ includeGroups: false, groupIds: [] })
+    expect(list.mock.lastCall![1]).toMatchObject({ mode: ArtifactListMode.UNSPECIFIED, groupIds: [] })
   })
 
   it('merges the rows of several Workers in the order of the Worker', async () => {
@@ -1171,7 +1172,7 @@ describe('artifact groups in the catalog', () => {
       await vi.waitFor(() => expect(ctrl.entries()).toHaveLength(6))
       // The newest first. At one instant, artifacts come before groups, and a high ID before a low one.
       expect(titles(ctrl.entries())).toEqual(['new', 'c', 'b', 'a', 'z', 'old'])
-      expect(vi.mocked(workerArtifact.listArtifacts).mock.calls[0]![1]).toMatchObject({ includeGroups: true, groupIds: ['g-open'] })
+      expect(vi.mocked(workerArtifact.listArtifacts).mock.calls[0]![1]).toMatchObject({ mode: ArtifactListMode.ALL, groupIds: ['g-open'] })
     }
     finally {
       dispose()
@@ -1234,7 +1235,7 @@ describe('artifact groups in the catalog', () => {
     }))
     try {
       await vi.waitFor(() => expect(visible()).toBe(true))
-      expect(list.mock.calls[0]![1]).toMatchObject({ includeGroups: true, groupIds: ['g1'], scope: ArtifactListScope.SCOPED })
+      expect(list.mock.calls[0]![1]).toMatchObject({ mode: ArtifactListMode.ALL, groupIds: ['g1'], scope: ArtifactListScope.SCOPED })
     }
     finally {
       dispose()

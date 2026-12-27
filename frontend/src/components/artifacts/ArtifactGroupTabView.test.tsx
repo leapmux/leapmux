@@ -976,5 +976,29 @@ describe('ArtifactGroupTabView', () => {
       expect(screen.getByRole('button', { name: 'Copy Group Link' })).toBeInTheDocument()
       expect(rootTab().querySelector('header')).toBeNull()
     })
+
+    it('switches to a subgroup and back to Overview from the picker, and trims nested subgroup prefixes', async () => {
+      fakeArtifactGroupWorker({ files: FILES })
+      const first = renderTab()
+      await overview()
+      const picker = screen.getByTestId('artifact-group-picker')
+      fireEvent.click(screen.getByRole('button', { name: 'Overview' }))
+      fireEvent.click(await within(picker).findByText('desktop'))
+      await waitFor(() => expect(leafCardIds()).toEqual(['desktop-cart-png', 'desktop-payment-png']))
+      expect(screen.getByRole('button', { name: 'desktop' })).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'desktop' }))
+      fireEvent.click(await within(picker).findByText('Overview'))
+      await waitFor(() => expect(folderCard('mobile')).toBeInTheDocument())
+      first.unmount()
+
+      // Inside a nested subgroup tab, picker labels omit the tab's own subgroup prefix.
+      renderTab({ address: groupAddress('desktop'), tabId: 'mobile-sub' })
+      await overview()
+      const nestedPicker = screen.getByTestId('artifact-group-picker')
+      fireEvent.click(screen.getByRole('button', { name: 'Overview' }))
+      expect(await within(nestedPicker).findByText('cart.png')).toBeInTheDocument()
+      expect(within(nestedPicker).queryByText('desktop / cart.png')).not.toBeInTheDocument()
+    })
   })
 })

@@ -17,7 +17,7 @@ import { SelectMenu } from '~/components/common/SelectMenu'
 import { ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
 import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
-import { libraryArtifactAddress, mergeArtifactSummaries } from './artifactCatalog'
+import { artifactSummariesFromEntries, libraryArtifactAddress, mergeArtifactSummaries } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
 import {
   artifactActionOutline,
@@ -183,21 +183,22 @@ export function ArtifactRevisionPicker(props: {
       }, { signal: req.signal })
       if (req.signal.aborted)
         return
+      const artifacts = artifactSummariesFromEntries(response.entries)
       if (query) {
         if (append) {
-          setSearchedItems(prev => mergeArtifactSummaries(prev, response.artifacts))
+          setSearchedItems(prev => mergeArtifactSummaries(prev, artifacts))
         }
         else {
-          setSearchedItems(response.artifacts)
+          setSearchedItems(artifacts)
         }
       }
       else {
         setSearchedItems([])
         if (append) {
-          setLoadedItems(prev => mergeArtifactSummaries(prev, response.artifacts))
+          setLoadedItems(prev => mergeArtifactSummaries(prev, artifacts))
         }
         else {
-          setLoadedItems(response.artifacts)
+          setLoadedItems(artifacts)
         }
       }
       setNextCursor(response.nextCursor)

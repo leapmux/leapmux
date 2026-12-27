@@ -529,16 +529,20 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 			listReqs = append(listReqs, req)
 			mu.Unlock()
 			writeProtoResponse(writer, &leapmuxv1.ListArtifactsResponse{
-				Artifacts: []*leapmuxv1.ArtifactSummary{{
-					Latest: &leapmuxv1.ArtifactRevisionView{
-						Revision: &leapmuxv1.ArtifactRevision{
-							Ref: &leapmuxv1.ArtifactRef{ArtifactId: "art-9", RevisionId: "rev-3"}, Ordinal: 3,
-							Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Architecture Plan", SourceSize: 128,
-							CreatedAt: "2026-01-01T00:00:00Z",
+				Entries: []*leapmuxv1.ArtifactCatalogEntry{{
+					Item: &leapmuxv1.ArtifactCatalogEntry_Artifact{
+						Artifact: &leapmuxv1.ArtifactSummary{
+							Latest: &leapmuxv1.ArtifactRevisionView{
+								Revision: &leapmuxv1.ArtifactRevision{
+									Ref: &leapmuxv1.ArtifactRef{ArtifactId: "art-9", RevisionId: "rev-3"}, Ordinal: 3,
+									Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Architecture Plan", SourceSize: 128,
+									CreatedAt: "2026-01-01T00:00:00Z",
+								},
+								Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+							},
+							RevisionCount: 3, SourcePath: "/repo/plan.md",
 						},
-						Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
 					},
-					RevisionCount: 3, SourcePath: "/repo/plan.md",
 				}},
 				NextCursor: "cur-2",
 			})
@@ -658,8 +662,10 @@ func TestArtifactCLIListShowsGroupsUnlessFlat(t *testing.T) {
 	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 		leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure: answerRPC(func(req *leapmuxv1.ListArtifactsRequest) (proto.Message, error) {
 			requests = append(requests, req)
-			if !req.GetIncludeGroups() {
-				return &leapmuxv1.ListArtifactsResponse{Artifacts: []*leapmuxv1.ArtifactSummary{plan}}, nil
+			if req.GetMode() == leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY {
+				return &leapmuxv1.ListArtifactsResponse{Entries: []*leapmuxv1.ArtifactCatalogEntry{
+					{Item: &leapmuxv1.ArtifactCatalogEntry_Artifact{Artifact: plan}},
+				}}, nil
 			}
 			return &leapmuxv1.ListArtifactsResponse{Entries: []*leapmuxv1.ArtifactCatalogEntry{
 				{Item: &leapmuxv1.ArtifactCatalogEntry_Group{Group: &leapmuxv1.ArtifactGroupSummary{GroupId: "g1", Title: "Checkout", ItemCount: 6, SubgroupCount: 2, TotalSize: 900, Hidden: true}}},
@@ -688,8 +694,8 @@ func TestArtifactCLIListShowsGroupsUnlessFlat(t *testing.T) {
 	require.Zero(t, flat.Code, flat.Stderr)
 	assert.Equal(t, "ID  KIND      VER  SIZE   TITLE\na1  markdown  v3   128 B  Plan\n", flat.Stdout)
 	require.Len(t, requests, 4)
-	assert.True(t, requests[0].GetIncludeGroups())
-	assert.False(t, requests[3].GetIncludeGroups())
+	assert.Equal(t, leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL, requests[0].GetMode())
+	assert.Equal(t, leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY, requests[3].GetMode())
 }
 
 func TestArtifactHintErrorGating(t *testing.T) {

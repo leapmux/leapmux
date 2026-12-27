@@ -1245,10 +1245,11 @@ func TestArtifactGroupArchiveBoundariesOfEachRPC(t *testing.T) {
 
 func (f *groupFixture) catalog(t *testing.T, caller channel.Caller, request *leapmuxv1.ListArtifactsRequest) *leapmuxv1.ListArtifactsResponse {
 	t.Helper()
-	request.IncludeGroups = true
+	if request.GetMode() == leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_UNSPECIFIED {
+		request.Mode = leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL
+	}
 	var response leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, f.dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, request, &response)
-	assert.Empty(t, response.GetArtifacts(), "a grouped listing uses entries only")
 	return &response
 }
 
@@ -1304,8 +1305,10 @@ func TestArtifactGroupListCatalogAndRecursiveSearch(t *testing.T) {
 	}
 	var flat leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{}, &flat)
-	assert.Len(t, flat.GetArtifacts(), 7, "a flat listing shows every artifact")
-	assert.Empty(t, flat.GetEntries())
+	assert.Len(t, flat.GetEntries(), 7, "a flat listing shows every artifact")
+	for _, entry := range flat.GetEntries() {
+		assert.NotNil(t, entry.GetArtifact())
+	}
 
 	matches := func(request *leapmuxv1.ListArtifactsRequest) map[string][]string {
 		t.Helper()
@@ -1364,7 +1367,7 @@ func TestArtifactGroupListCatalogAndRecursiveSearch(t *testing.T) {
 	assert.Empty(t, scoped(&leapmuxv1.ListArtifactsRequest{GroupIds: []string{mobile}}))
 	assert.Equal(t, []string{site}, scoped(&leapmuxv1.ListArtifactsRequest{ArtifactIds: []string{leaf}, IncludeHidden: true}))
 	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{Kinds: image}, &flat)
-	assert.Len(t, flat.GetArtifacts(), 1, "a flat listing leaves out an artifact below a hidden group")
+	assert.Len(t, flat.GetEntries(), 1, "a flat listing leaves out an artifact below a hidden group")
 	hide(site)
 	assert.NotContains(t, entryIDs(f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{}).GetEntries()), site)
 	assert.Contains(t, entryIDs(f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{IncludeHidden: true}).GetEntries()), site)
@@ -1468,7 +1471,7 @@ func TestArtifactCatalogShrinksTheMatchesOfTheFirstRow(t *testing.T) {
 	}
 	f.publish(t, f.direct, batch)
 	list := func(budget int) (*leapmuxv1.ListArtifactsResponse, error) {
-		return f.svc.listArtifacts(t.Context(), f.direct, &leapmuxv1.ListArtifactsRequest{IncludeGroups: true, Query: "note"}, &budgetWriter{budget: budget})
+		return f.svc.listArtifacts(t.Context(), f.direct, &leapmuxv1.ListArtifactsRequest{Mode: leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL, Query: "note"}, &budgetWriter{budget: budget})
 	}
 	full, err := list(1 << 20)
 	require.NoError(t, err)
@@ -1984,26 +1987,26 @@ func TestArtifactListProjectedRevisionsGroupIdsGroupsOnlyAndArchivedRootShell(t 
 	callArtifactRPC(t, f.dispatcher, f.tabA, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
 		ArtifactIds: []string{standalone.GetRevision().GetRef().GetArtifactId()},
 	}, &flat)
-	require.Len(t, flat.GetArtifacts(), 1)
-	assert.EqualValues(t, 1, flat.GetArtifacts()[0].GetRevisionCount(), "archived revisions must not inflate RevisionCount for non-direct callers")
+	require.Len(t, flat.GetEntries(), 1)
+	assert.EqualValues(t, 1, flat.GetEntries()[0].GetArtifact().GetRevisionCount(), "archived revisions must not inflate RevisionCount for non-direct callers")
 
-	// REMOVALS-3: GroupIds filter with IncludeGroups=false returns grouped artifacts inside that group.
+	// REMOVALS-3: GroupIds filter in flat mode returns grouped artifacts inside that group.
 	var byGroup leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
 		Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED, GroupIds: []string{activeGroup.GetGroupId()},
 	}, &byGroup)
-	require.Len(t, byGroup.GetArtifacts(), 1)
-	assert.Equal(t, "nested/leaf.md", byGroup.GetArtifacts()[0].GetGroupRelativePath())
+	require.Len(t, byGroup.GetEntries(), 1)
+	assert.Equal(t, "nested/leaf.md", byGroup.GetEntries()[0].GetArtifact().GetGroupRelativePath())
 
 	// HANDOFF-3: !direct catalog listing excludes archived-author root group whose only active child is hidden.
 	catalog := f.catalog(t, f.tabA, &leapmuxv1.ListArtifactsRequest{})
 	assert.NotContains(t, entryIDs(catalog.GetEntries()), rootByB.GetGroupId())
 	assert.Contains(t, entryIDs(catalog.GetEntries()), activeGroup.GetGroupId())
 
-	// ALTITUDE-6: GroupsOnly returns only root groups and omits standalone artifacts.
+	// ALTITUDE-6: GROUPS_ONLY returns only root groups and omits standalone artifacts.
 	var groupsOnly leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, f.dispatcher, f.direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
-		IncludeGroups: true, GroupsOnly: true,
+		Mode: leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY,
 	}, &groupsOnly)
 	for _, entry := range groupsOnly.GetEntries() {
 		assert.NotNil(t, entry.GetGroup(), "GroupsOnly must return only groups")
@@ -2080,26 +2083,23 @@ func TestArtifactCatalogRootGroupContentFiltersAndExplicitReceiptItems(t *testin
 	}
 
 	csvCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
-		IncludeGroups: true,
-		GroupsOnly:    true,
-		Kinds:         []leapmuxv1.ArtifactKind{leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV},
-		Limit:         2,
+		Mode:  leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY,
+		Kinds: []leapmuxv1.ArtifactKind{leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV},
+		Limit: 2,
 	})
 	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(csvCatalog.GetEntries()))
 
 	sourcePathCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
-		IncludeGroups: true,
-		GroupsOnly:    true,
-		SourcePath:    "/work/data/metrics.csv",
-		Limit:         2,
+		Mode:       leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY,
+		SourcePath: "/work/data/metrics.csv",
+		Limit:      2,
 	})
 	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(sourcePathCatalog.GetEntries()))
 
 	queryCatalog := f.catalog(t, f.direct, &leapmuxv1.ListArtifactsRequest{
-		IncludeGroups: true,
-		GroupsOnly:    true,
-		Query:         "Metrics",
-		Limit:         2,
+		Mode:  leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_GROUPS_ONLY,
+		Query: "Metrics",
+		Limit: 2,
 	})
 	assert.Equal(t, []string{published.GetGroup().GetGroupId()}, entryIDs(queryCatalog.GetEntries()))
 }

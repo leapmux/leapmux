@@ -4,7 +4,7 @@ import type { ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { BrowserFileChooser, ProvideBrowserFilesRequestSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
-import { fetchArtifactCatalogPage } from '~/components/artifacts/artifactCatalog'
+import { catalogPageArtifacts, fetchArtifactCatalogPage } from '~/components/artifacts/artifactCatalog'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -161,7 +161,7 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
         )
         if (!controller.signal.aborted) {
           batch(() => {
-            setArtifacts(page.items)
+            setArtifacts(catalogPageArtifacts(page))
             setLoadingArtifacts(false)
           })
         }

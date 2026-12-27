@@ -1,12 +1,10 @@
-import type { LucideIcon } from 'lucide-solid'
 import type { JSX } from 'solid-js'
 import type { ArtifactGroupFolderNode, ArtifactGroupLeafNode, ArtifactGroupLeafSelection } from './artifactGroupData'
+import type { ArtifactGroupHeaderAction } from './ArtifactGroupMobileBar'
 import type { ArtifactRevisionMeta, ArtifactStepping, ArtifactViewerHandlers } from './ArtifactTabView'
-import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactGroupLeafTarget } from '~/stores/tabMetadata.store'
 import { create } from '@bufbuild/protobuf'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
 import ExternalLink from 'lucide-solid/icons/external-link'
@@ -16,44 +14,31 @@ import PanelLeft from 'lucide-solid/icons/panel-left'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
-import { IconButton, IconButtonState } from '~/components/common/IconButton'
-import { SelectMenu } from '~/components/common/SelectMenu'
-import { Tooltip } from '~/components/common/Tooltip'
+import { IconButton } from '~/components/common/IconButton'
 import { createViewerSession } from '~/components/common/viewerPosition'
-import { useWindowPointerDrag } from '~/components/shell/windowPointerDrag'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
-import { KEY_ARTIFACT_GROUP_TREE_WIDTH, localStorageGet, localStorageSet } from '~/lib/browserStorage'
-import { clamp } from '~/lib/clamp'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { hasOpenMenuPopover, INPUT_OR_EDITABLE_SELECTOR, isEscapeBlockedByFocus, isTypingElement } from '~/lib/textInputBehavior'
-import { fieldTriggerChevron, fullWidthFieldTrigger } from '~/styles/shared.css'
 import { sameArtifactAddress } from './artifactData'
 import {
   artifactGroupAddress,
   artifactGroupLeaves,
-  groupCountsLabel,
   groupEntryName,
   isArtifactGroupFolder,
-  isArtifactGroupLeaf,
   isUnloadedFolder,
 } from './artifactGroupData'
+import { ArtifactGroupMobileBar } from './ArtifactGroupMobileBar'
 import { ArtifactGroupOverview, overviewIsFlat } from './ArtifactGroupOverview'
 import * as styles from './artifactGroupTab.css'
 import { artifactGroupTabState, rootGroupSelection } from './artifactGroupTabState'
-import { ArtifactGroupTree } from './ArtifactGroupTree'
+import { ArtifactGroupTreePane, readArtifactGroupTreeWidth } from './ArtifactGroupTreePane'
 import { ancestorFolders, createArtifactGroupTreeState, findFolder, findLeaf, leafArtifactId } from './artifactGroupTreeState'
-import { artifactKindIcon } from './artifactKind'
 import { artifactGroupAddressLink, copyArtifactGroupLink } from './artifactLinks'
 import { artifactActionOutline, artifactGroupFolderIcon } from './artifacts.css'
 import { ArtifactTabView } from './ArtifactTabView'
 import { createBackToMessage } from './createBackToMessage'
 import { createGroupArchiveDownload } from './createGroupArchiveDownload'
-
-const MIN_TREE_WIDTH = 180
-const MAX_TREE_WIDTH = 480
-const DEFAULT_TREE_WIDTH = 240
-const TREE_WIDTH_STEP = 16
 
 export interface ArtifactGroupMeta {
   title: string
@@ -93,13 +78,6 @@ export function ArtifactGroupTabView(props: ArtifactGroupTabViewProps): JSX.Elem
       )}
     </Show>
   )
-}
-
-function readTreeWidth(): number {
-  const saved = localStorageGet<unknown>(KEY_ARTIFACT_GROUP_TREE_WIDTH)
-  return typeof saved === 'number' && Number.isFinite(saved)
-    ? clamp(saved, MIN_TREE_WIDTH, MAX_TREE_WIDTH)
-    : DEFAULT_TREE_WIDTH
 }
 
 /** Tell whether the entry at `path` is this subgroup or lies below it. */
@@ -146,7 +124,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     setTreeOpen,
   } = untrack(() => artifactGroupTabState(props.workerId, props.tabId, rootId()))
   const [notice, setNotice] = createSignal('')
-  const [treeWidth, setTreeWidth] = createSignal(readTreeWidth())
+  const [treeWidth, setTreeWidth] = createSignal(readArtifactGroupTreeWidth())
   const [previewSelection, setPreviewSelection] = createSignal(untrack(() => props.initialSelection))
   let rootElement: HTMLDivElement | undefined
   let detailElement: HTMLDivElement | undefined
@@ -400,14 +378,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   }
   const openGroupInTab = (group: ArtifactGroupSummary) => props.onOpenGroupInTab?.(addressOf(group.groupId), group.title)
 
-  interface HeaderAction {
-    label: string
-    icon: LucideIcon
-    visible: () => boolean
-    busy?: () => boolean
-    onClick: () => void
-  }
-  const headerActions: readonly HeaderAction[] = [
+  const headerActions: readonly ArtifactGroupHeaderAction[] = [
     {
       label: 'Back to Message',
       icon: CornerUpLeft,
@@ -489,86 +460,16 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
     step(by)
   }
 
-  // ---- Tree pane ----
-
-  const drag = useWindowPointerDrag()
-  const saveTreeWidth = () => void localStorageSet(KEY_ARTIFACT_GROUP_TREE_WIDTH, treeWidth())
-  function startResize(event: PointerEvent) {
-    event.preventDefault()
-    const startX = event.clientX
-    const startWidth = treeWidth()
-    drag.start({
-      onMove: move => setTreeWidth(clamp(startWidth + move.clientX - startX, MIN_TREE_WIDTH, MAX_TREE_WIDTH)),
-      onUp: saveTreeWidth,
-      coalesce: true,
-    })
-  }
-  function resizeByKey(event: KeyboardEvent) {
-    const next = {
-      ArrowLeft: treeWidth() - TREE_WIDTH_STEP,
-      ArrowRight: treeWidth() + TREE_WIDTH_STEP,
-      Home: MIN_TREE_WIDTH,
-      End: MAX_TREE_WIDTH,
-    }[event.key]
-    if (next === undefined || event.altKey || event.ctrlKey || event.metaKey)
-      return
-    event.preventDefault()
-    setTreeWidth(clamp(next, MIN_TREE_WIDTH, MAX_TREE_WIDTH))
-    saveTreeWidth()
-  }
-
-  const TreePane = (pane: { group: ArtifactGroupSummary }) => (
-    <>
-      <div class={styles.treePane} style={{ width: `${treeWidth()}px` }}>
-        <div class={styles.treeHeader}>
-          <span class={styles.treeTitle}>
-            <Icon icon={Folder} size="sm" class={artifactGroupFolderIcon} />
-            <ClippedText text={pane.group.title} />
-          </span>
-          <IconButton icon={PanelLeft} size="md" title="Hide Contents" onClick={() => setTreeOpen(false)} />
-        </div>
-        <p class={styles.treeMeta}>{groupCountsLabel(pane.group.itemCount, pane.group.subgroupCount)}</p>
-        <div
-          ref={(element) => {
-            treeElement = element
-          }}
-          class={styles.treeBody}
-        >
-          <ArtifactGroupTree
-            group={pane.group}
-            nodes={nodes()}
-            selection={selection()}
-            expanded={expanded()}
-            onExpandedChange={(groupId, open) => setExpanded((current) => {
-              if (current.has(groupId) === open)
-                return current
-              const next = new Set(current)
-              if (open)
-                next.add(groupId)
-              else
-                next.delete(groupId)
-              return next
-            })}
-            onSelectFolder={selectFolder}
-            onSelectLeaf={leaf => openLeaf(leaf, undefined)}
-            onOpenGroupInTab={props.onOpenGroupInTab && openGroupInTab}
-          />
-        </div>
-      </div>
-      <div
-        class={styles.treeResizer}
-        role="separator"
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-label="Width of the contents"
-        aria-valuemin={MIN_TREE_WIDTH}
-        aria-valuemax={MAX_TREE_WIDTH}
-        aria-valuenow={Math.round(treeWidth())}
-        onPointerDown={startResize}
-        onKeyDown={resizeByKey}
-      />
-    </>
-  )
+  const setFolderExpanded = (groupId: string, open: boolean) => setExpanded((current) => {
+    if (current.has(groupId) === open)
+      return current
+    const next = new Set(current)
+    if (open)
+      next.add(groupId)
+    else
+      next.delete(groupId)
+    return next
+  })
 
   const showTreeButton = () => (
     <Show when={!treeOpen()}>
@@ -612,135 +513,6 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
         </ol>
       </nav>
     </>
-  )
-
-  // ---- Mobile picker ----
-
-  /** The path below the group of this tab, such as "desktop / step-1.png". */
-  const pathLabel = (relativePath: string) => {
-    const own = state.tree()?.group.relativePath
-    return (own
-      ? relativePath.slice(own.length + 1)
-      : relativePath).split('/').join(' / ')
-  }
-  const pickerOptions = createMemo<SelectMenuOption[]>(() => {
-    const loaded = state.tree()
-    if (!loaded || !compact())
-      return []
-    const options: SelectMenuOption[] = [{
-      value: `group:${rootId()}`,
-      label: 'Overview',
-      leading: () => <Icon icon={Folder} size="sm" class={artifactGroupFolderIcon} />,
-      detail: { text: () => String(loaded.group.itemCount) },
-    }]
-    const add = (entries: readonly ArtifactGroupNode[]) => {
-      for (const node of entries) {
-        if (isArtifactGroupFolder(node)) {
-          options.push({
-            value: `group:${node.entry.value.groupId}`,
-            label: pathLabel(node.relativePath),
-            leading: () => <Icon icon={Folder} size="sm" class={artifactGroupFolderIcon} />,
-            detail: { text: () => String(node.entry.value.itemCount) },
-          })
-          add(node.children)
-        }
-        else if (isArtifactGroupLeaf(node)) {
-          const revision = node.entry.value.latest?.revision
-          options.push({
-            value: `artifact:${leafArtifactId(node)}`,
-            label: pathLabel(node.relativePath),
-            leading: () => <Icon icon={artifactKindIcon(revision?.kind ?? 0)} size="sm" class={styles.entryIcon} />,
-            detail: { text: () => `v${revision?.ordinal ?? 0}` },
-          })
-        }
-      }
-    }
-    add(loaded.nodes)
-    return options
-  })
-  const pickerValue = () => {
-    const shown = selection()
-    return shown.kind === 'folder'
-      ? `group:${shown.groupId}`
-      : `artifact:${shown.artifactId}`
-  }
-  function pick(value: string) {
-    if (value.startsWith('group:')) {
-      selectFolder(value.slice('group:'.length))
-      return
-    }
-    const leaf = findLeaf(nodes(), value.slice('artifact:'.length))
-    if (leaf)
-      openLeaf(leaf, undefined)
-  }
-  const mobilePosition = (group: ArtifactGroupSummary) => {
-    const place = stepping()
-    const path = [group.title, ...(shownPath()?.folders ?? []).map(folder => groupEntryName(folder.relativePath))].join(' › ')
-    return place
-      ? `${path} (${place.index + 1} of ${place.total})`
-      : path
-  }
-
-  const MobileBar = (bar: { group: ArtifactGroupSummary }) => (
-    <div class={styles.mobileBar}>
-      <SelectMenu
-        variant="field"
-        ariaLabel="Contents"
-        value={pickerValue()}
-        options={pickerOptions()}
-        emptyLabel="This group has no artifacts."
-        onChange={pick}
-        data-testid="artifact-group-picker"
-        trigger={trigger => (
-          <button type="button" class={fullWidthFieldTrigger} {...trigger}>
-            <span class={styles.mobileTrigger}>
-              <Icon icon={Folder} size="sm" class={artifactGroupFolderIcon} />
-              <ClippedText text={shownPath()
-                ? pathLabel(selection().relativePath)
-                : 'Overview'}
-              />
-            </span>
-            <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} aria-hidden="true" />
-          </button>
-        )}
-      />
-      <div class={styles.mobileBarRow}>
-        <ClippedText text={mobilePosition(bar.group)} />
-        <Show
-          when={stepping()}
-          fallback={(
-            <span class={styles.overviewHeaderActions}>
-              <For each={headerActions}>
-                {action => (
-                  <Show when={action.visible()}>
-                    <IconButton
-                      icon={action.icon}
-                      size="lg"
-                      title={action.label}
-                      state={action.busy?.()
-                        ? IconButtonState.Loading
-                        : IconButtonState.Enabled}
-                      onClick={action.onClick}
-                    />
-                  </Show>
-                )}
-              </For>
-            </span>
-          )}
-        >
-          {place => (
-            <span class={styles.overviewHeaderActions}>
-              <Tooltip text="Previous Item" ariaLabel>
-                <button type="button" class={artifactActionOutline} disabled={!place().hasPrev} onClick={() => step(-1)}>Prev</button>
-              </Tooltip>
-              <Tooltip text="Next Item" ariaLabel>
-                <button type="button" class={artifactActionOutline} disabled={!place().hasNext} onClick={() => step(1)}>Next</button>
-              </Tooltip>
-            </span>
-          )}
-        </Show>
-      </div>
-    </div>
   )
 
   const OverviewHeader = (header: { group: ArtifactGroupSummary }) => (
@@ -813,9 +585,38 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
       >
         {loaded => (
           <>
-            <Show when={compact()}><MobileBar group={loaded().group} /></Show>
+            <Show when={compact()}>
+              <ArtifactGroupMobileBar
+                group={loaded().group}
+                nodes={nodes()}
+                selection={selection()}
+                shownFolders={shownPath()?.folders}
+                stepping={stepping()}
+                actions={headerActions}
+                onSelectFolder={selectFolder}
+                onSelectLeaf={leaf => openLeaf(leaf, undefined)}
+                onStep={step}
+              />
+            </Show>
             <div class={styles.groupSplit}>
-              <Show when={!compact() && treeOpen()}><TreePane group={loaded().group} /></Show>
+              <Show when={!compact() && treeOpen()}>
+                <ArtifactGroupTreePane
+                  group={loaded().group}
+                  nodes={nodes()}
+                  selection={selection()}
+                  expanded={expanded()}
+                  width={treeWidth()}
+                  onWidthChange={setTreeWidth}
+                  treeRef={(element) => {
+                    treeElement = element
+                  }}
+                  onHide={() => setTreeOpen(false)}
+                  onExpandedChange={setFolderExpanded}
+                  onSelectFolder={selectFolder}
+                  onSelectLeaf={leaf => openLeaf(leaf, undefined)}
+                  onOpenGroupInTab={props.onOpenGroupInTab && openGroupInTab}
+                />
+              </Show>
               <div
                 ref={(element) => {
                   detailElement = element

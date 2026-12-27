@@ -1084,13 +1084,17 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 	}
 	limit, _ := inv.Command.Flags().GetUint32("limit")
 	includeHidden, _ := inv.Command.Flags().GetBool("all")
+	mode := leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL
+	if boolFlag(inv, "flat") {
+		mode = leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY
+	}
 	req := &leapmuxv1.ListArtifactsRequest{
 		Kinds:         kinds,
 		Query:         stringFlag(inv, "query"),
 		Limit:         limit,
 		Cursor:        stringFlag(inv, "cursor"),
 		IncludeHidden: includeHidden,
-		IncludeGroups: !boolFlag(inv, "flat"),
+		Mode:          mode,
 	}
 	var resp leapmuxv1.ListArtifactsResponse
 	if err := withArtifactWorker(inv, func(ctx context.Context, worker workerCall) error {
@@ -1099,12 +1103,8 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	out := artifactCLIListResult{
-		Artifacts:  make([]artifactCLIListEntry, 0, len(resp.GetArtifacts())+len(resp.GetEntries())),
+		Artifacts:  make([]artifactCLIListEntry, 0, len(resp.GetEntries())),
 		NextCursor: resp.GetNextCursor(),
-	}
-	// The Worker fills one of the two lists, as include_groups selects.
-	for _, item := range resp.GetArtifacts() {
-		out.Artifacts = append(out.Artifacts, listEntryOfArtifact(item))
 	}
 	for _, entry := range resp.GetEntries() {
 		if group := entry.GetGroup(); group != nil {

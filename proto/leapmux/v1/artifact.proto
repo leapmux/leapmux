@@ -332,6 +332,12 @@ enum ArtifactListScope {
   ARTIFACT_LIST_SCOPE_ALL = 1;
   ARTIFACT_LIST_SCOPE_SCOPED = 2;
 }
+enum ArtifactListMode {
+  ARTIFACT_LIST_MODE_UNSPECIFIED = 0;
+  ARTIFACT_LIST_MODE_ARTIFACTS_ONLY = 1;
+  ARTIFACT_LIST_MODE_ALL = 2;
+  ARTIFACT_LIST_MODE_GROUPS_ONLY = 3;
+}
 message ListArtifactsRequest {
   repeated ArtifactKind kinds = 1;
   string query = 2;
@@ -343,18 +349,16 @@ message ListArtifactsRequest {
   uint32 limit = 8;
   ArtifactListScope scope = 9;
   repeated string artifact_ids = 10;
-  bool include_groups = 11;
+  // Selects which catalog entries to include. UNSPECIFIED defaults to
+  // ARTIFACTS_ONLY (flat listing of all artifacts, including grouped ones).
+  ArtifactListMode mode = 11;
   // Open TAB_TYPE_ARTIFACT_GROUP IDs pinned into SCOPED workspace listings
   // (mirroring artifact_ids for TAB_TYPE_ARTIFACT).
   repeated string group_ids = 12;
-  // When true with include_groups, returns only root group entries and skips
-  // standalone artifacts so group-only listings paginate in one RPC per page.
-  bool groups_only = 13;
 }
 message ListArtifactsResponse {
-  repeated ArtifactSummary artifacts = 1;
+  repeated ArtifactCatalogEntry entries = 1;
   string next_cursor = 2;
-  repeated ArtifactCatalogEntry entries = 3;
 }
 message HideArtifactRequest {
   string artifact_id = 1;

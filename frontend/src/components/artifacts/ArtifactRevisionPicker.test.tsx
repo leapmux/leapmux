@@ -11,8 +11,8 @@ import {
   ArtifactRevisionViewSchema,
   ArtifactSummarySchema,
   ListArtifactRevisionsResponseSchema,
-  ListArtifactsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 
 afterEach(() => {
@@ -53,7 +53,7 @@ function makeSummary(opts: {
 
 describe('ArtifactRevisionPicker', () => {
   it('keeps the menu open when a transcript update republishes the same candidate', async () => {
-    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [
         makeSummary({
           artifactId: 'original',
@@ -98,7 +98,7 @@ describe('ArtifactRevisionPicker', () => {
 
   it('loads bases from ListArtifacts with pagination, filtering, and library addressing', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'a-2',
@@ -111,7 +111,7 @@ describe('ArtifactRevisionPicker', () => {
         ],
         nextCursor: 'page-2',
       }))
-      .mockResolvedValue(create(ListArtifactsResponseSchema, {
+      .mockResolvedValue(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'a-1',
@@ -189,7 +189,7 @@ describe('ArtifactRevisionPicker', () => {
       seq: 3n,
       position: 1,
     }
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [
         makeSummary({
           artifactId: 'artifact-first',
@@ -273,7 +273,7 @@ describe('ArtifactRevisionPicker', () => {
   })
 
   it('supports select-base mode with preferredSourcePath highlighted first and delegates to onSelect', async () => {
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [
         makeSummary({
           artifactId: 'a-other',
@@ -350,7 +350,7 @@ describe('ArtifactRevisionPicker', () => {
 
   it('filters out non-message summaries in base mode, keeps Load more visible on empty page 1, and avoids contradictory empty copy on error', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'lib-only',
@@ -361,7 +361,7 @@ describe('ArtifactRevisionPicker', () => {
         ],
         nextCursor: 'page-2',
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'msg-cand',
@@ -431,7 +431,7 @@ describe('ArtifactRevisionPicker', () => {
     expect(screen.queryByText(/No existing artifacts of this kind/u)).toBeNull()
     view1.unmount()
 
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(artifactListPage({
       artifacts: [
         makeSummary({
           artifactId: 'a-1',
@@ -477,7 +477,7 @@ describe('ArtifactRevisionPicker', () => {
 
   it('keeps loaded choices matching formatted labels when server query omits synthetic version text', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'csv-1',
@@ -489,7 +489,7 @@ describe('ArtifactRevisionPicker', () => {
           }),
         ],
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [],
       }))
 
@@ -533,7 +533,7 @@ describe('ArtifactRevisionPicker', () => {
 
   it('augments loaded choices with server search hits from later pages and restores loaded choices when cleared', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'page1',
@@ -544,7 +544,7 @@ describe('ArtifactRevisionPicker', () => {
         ],
         nextCursor: 'cursor-1',
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'page2',
@@ -554,7 +554,7 @@ describe('ArtifactRevisionPicker', () => {
           }),
         ],
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           makeSummary({
             artifactId: 'page1',
@@ -599,7 +599,7 @@ describe('ArtifactRevisionPicker', () => {
   })
 
   it('uses custom sourceKindLabel and saveErrorMessage in select-base mode', async () => {
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(artifactListPage({
       artifacts: [
         makeSummary({
           artifactId: 'img-1',

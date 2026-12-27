@@ -9,6 +9,7 @@ import {
   artifactGroupAddress,
   artifactGroupLeaves,
   isArtifactGroupFolder,
+  isArtifactGroupLeaf,
   isUnloadedFolder,
   readArtifactGroupTree,
 } from './artifactGroupData'
@@ -16,6 +17,46 @@ import { onArtifactHistoryChange } from './artifactHistory'
 
 const MAX_CONCURRENT_LOADS = 4
 const NO_FOLDERS: ReadonlySet<string> = new Set()
+
+/** What the right side of a group tab shows. */
+export type ArtifactGroupSelection
+  // The path leads a refresh to the entry when the Worker shortens the tree.
+  = | { kind: 'folder', groupId: string, relativePath: string }
+    | { kind: 'leaf', artifactId: string, revisionId: string, relativePath: string }
+
+const FOLDER_KEY_PREFIX = 'group:'
+const LEAF_KEY_PREFIX = 'artifact:'
+
+export const folderNodeKey = (groupId: string): string => `${FOLDER_KEY_PREFIX}${groupId}`
+export const leafNodeKey = (artifactId: string): string => `${LEAF_KEY_PREFIX}${artifactId}`
+
+export function artifactGroupNodeKey(node: ArtifactGroupNode): string {
+  if (isArtifactGroupFolder(node))
+    return folderNodeKey(node.entry.value.groupId)
+  return isArtifactGroupLeaf(node)
+    ? leafNodeKey(leafArtifactId(node))
+    : ''
+}
+
+export function selectionNodeKey(selection: ArtifactGroupSelection): string {
+  return selection.kind === 'folder'
+    ? folderNodeKey(selection.groupId)
+    : leafNodeKey(selection.artifactId)
+}
+
+export function parseArtifactGroupNodeKey(
+  value: string,
+): { kind: 'folder', groupId: string } | { kind: 'leaf', artifactId: string } | undefined {
+  if (value.startsWith(FOLDER_KEY_PREFIX)) {
+    const groupId = value.slice(FOLDER_KEY_PREFIX.length)
+    return groupId ? { kind: 'folder', groupId } : undefined
+  }
+  if (value.startsWith(LEAF_KEY_PREFIX)) {
+    const artifactId = value.slice(LEAF_KEY_PREFIX.length)
+    return artifactId ? { kind: 'leaf', artifactId } : undefined
+  }
+  return undefined
+}
 
 export interface LoadedGroupTree {
   group: ArtifactGroupSummary

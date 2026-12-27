@@ -11,7 +11,7 @@ import type { BrowserDevServer, BrowserDialog as BrowserDialogState, BrowserDown
 import type { Tab } from '~/stores/tab.types'
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
-import { fetchArtifactCatalogPage } from '~/components/artifacts/artifactCatalog'
+import { catalogPageArtifacts, fetchArtifactCatalogPage } from '~/components/artifacts/artifactCatalog'
 import { ArtifactRevisionPicker } from '~/components/artifacts/ArtifactRevisionPicker'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR, BROWSER_VIEWPORT_MAX_SIZE_PX, BROWSER_VIEWPORT_MIN_SIZE_PX } from '~/generated/contracts/browser-viewport'
@@ -834,7 +834,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
                     kinds: [ArtifactKind.HTML, ArtifactKind.SVG],
                     scope: ArtifactListScope.ALL,
                     limit: 20,
-                  }).then(page => page.items)
+                  }).then(catalogPageArtifacts)
                 : undefined}
               onOpenOfflineArtifact={workers.hostWorkerId !== '' && !props.archived && !props.offline
                 ? props.onOpenOfflineArtifact

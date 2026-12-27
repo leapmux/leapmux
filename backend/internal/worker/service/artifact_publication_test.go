@@ -699,10 +699,10 @@ func TestPublishArtifactBrowserCaptureHappyPathsAndIdempotency(t *testing.T) {
 	// Verify ListArtifacts + GetArtifact + ListArtifactRevisions all surface Provenance & working_dir.
 	var listed leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{}, &listed)
-	require.Len(t, listed.GetArtifacts(), 1)
-	assert.Equal(t, "http://localhost:5173/settings", listed.GetArtifacts()[0].GetLatest().GetRevision().GetProvenance().GetBrowser().GetSanitizedUrl())
-	assert.Equal(t, pathutil.CanonicalizeAbsent(browserDir), listed.GetArtifacts()[0].GetWorkingDir(), "direct browser capture inherits browser tab working_dir")
-	assert.Empty(t, listed.GetArtifacts()[0].GetSourcePath(), "browser captures keep source_path empty")
+	require.Len(t, listed.GetEntries(), 1)
+	assert.Equal(t, "http://localhost:5173/settings", listed.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetProvenance().GetBrowser().GetSanitizedUrl())
+	assert.Equal(t, pathutil.CanonicalizeAbsent(browserDir), listed.GetEntries()[0].GetArtifact().GetWorkingDir(), "direct browser capture inherits browser tab working_dir")
+	assert.Empty(t, listed.GetEntries()[0].GetArtifact().GetSourcePath(), "browser captures keep source_path empty")
 
 	var got leapmuxv1.GetArtifactResponse
 	callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, &leapmuxv1.GetArtifactRequest{
@@ -853,8 +853,8 @@ func TestPublishArtifactBrowserCaptureHappyPathsAndIdempotency(t *testing.T) {
 		callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
 			ArtifactIds: []string{artifactID},
 		}, &resp)
-		require.Len(t, resp.GetArtifacts(), 1)
-		return resp.GetArtifacts()[0].GetWorkingDir()
+		require.Len(t, resp.GetEntries(), 1)
+		return resp.GetEntries()[0].GetArtifact().GetWorkingDir()
 	}
 	explicitDir := t.TempDir()
 

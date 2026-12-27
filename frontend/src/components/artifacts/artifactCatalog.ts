@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { Accessor } from 'solid-js'
-import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary, ArtifactOrigin, ArtifactRevision, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary, ArtifactOrigin, ArtifactRevision, ArtifactSummary, ArtifactCatalogEntry as ProtoArtifactCatalogEntry } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactGroupTab, ArtifactTab, Tab } from '~/stores/tab.types'
 import { create, equals } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
@@ -13,6 +13,7 @@ import {
   ArtifactGroupNodeSchema,
   ArtifactGroupSummarySchema,
   ArtifactKind,
+  ArtifactListMode,
   ArtifactListScope,
   ArtifactRepresentation,
   ArtifactSummarySchema,
@@ -39,10 +40,8 @@ export interface ArtifactCatalogQuery {
   agentIds?: readonly string[] | undefined
   workingDirs?: readonly string[] | undefined
   artifactIds?: readonly string[] | undefined
-  /** List each root group as one entry, and no artifact that is inside a group. */
-  includeGroups?: boolean | undefined
-  /** Omit standalone artifacts and return only root groups. */
-  groupsOnly?: boolean | undefined
+  /** Selects which catalog entries to return. Omitting defaults to ARTIFACTS_ONLY. */
+  mode?: ArtifactListMode | undefined
   /** The groups that stay in a SCOPED listing, because a tab shows them. */
   groupIds?: readonly string[] | undefined
   sourcePath?: string | undefined
@@ -67,11 +66,22 @@ export type ArtifactCatalogItem = {
 )
 
 export interface ArtifactCatalogPage {
-  /** The artifacts of a flat listing. */
-  items: ArtifactSummary[]
-  /** The rows of a listing with `includeGroups`. */
   entries: ArtifactCatalogItem[]
   nextCursor: string
+}
+
+/** Extract artifact summaries from raw protobuf catalog entries. */
+export function artifactSummariesFromEntries(entries: readonly ProtoArtifactCatalogEntry[]): ArtifactSummary[] {
+  return entries.flatMap(entry => entry.item.case === 'artifact'
+    ? [entry.item.value]
+    : [])
+}
+
+/** Extract artifact summaries from a fetched catalog page. */
+export function catalogPageArtifacts(page: ArtifactCatalogPage): ArtifactSummary[] {
+  return page.entries.flatMap(entry => entry.kind === 'artifact'
+    ? [entry.summary]
+    : [])
 }
 
 export type ArtifactCatalogScope = 'workspace' | 'worker'
@@ -570,7 +580,7 @@ export function createWorkspaceArtifactsPresence(options: {
         const result = await fetchArtifactCatalogPage(target.workerId, {
           scope: ArtifactListScope.SCOPED,
           ...scopeFiltersForTarget(target, true),
-          includeGroups: true,
+          mode: ArtifactListMode.ALL,
           includeHidden: false,
           limit: 1,
         }, { signal: controller.signal })
@@ -715,8 +725,7 @@ export async function fetchArtifactCatalogPage(
     artifactIds: q.artifactIds
       ? [...q.artifactIds]
       : [],
-    includeGroups: Boolean(q.includeGroups),
-    groupsOnly: Boolean(q.groupsOnly),
+    mode: q.mode ?? ArtifactListMode.UNSPECIFIED,
     groupIds: q.groupIds
       ? [...q.groupIds]
       : [],
@@ -729,7 +738,6 @@ export async function fetchArtifactCatalogPage(
     : undefined)
 
   return {
-    items: mergeArtifactSummaries([], response.artifacts),
     entries: response.entries.flatMap(({ item, matchingNodes, matchingNodesTruncated }): ArtifactCatalogItem[] => {
       switch (item.case) {
         case 'artifact':
@@ -943,7 +951,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
         ? ArtifactListScope.SCOPED
         : ArtifactListScope.ALL,
       ...scopeFiltersForTarget(target, inWorkspace),
-      includeGroups: true,
+      mode: ArtifactListMode.ALL,
       includeHidden: showHidden(),
       limit: 50,
     }
@@ -1141,7 +1149,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
         includeHidden: true,
         limit: 1,
       }, { signal })
-      return page.items.find(item => item.latest?.revision?.ref?.artifactId === artifactId)
+      return catalogPageArtifacts(page).find(item => item.latest?.revision?.ref?.artifactId === artifactId)
     }
     catch (error) {
       if (!signal.aborted && permissionDenied(error))
@@ -1155,8 +1163,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     try {
       const page = await fetchArtifactCatalogPage(workerId, {
         scope: ArtifactListScope.SCOPED,
-        includeGroups: true,
-        groupsOnly: true,
+        mode: ArtifactListMode.GROUPS_ONLY,
         groupIds: [groupId],
         includeHidden: true,
         limit: 1,

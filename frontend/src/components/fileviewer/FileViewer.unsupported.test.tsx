@@ -30,7 +30,7 @@ const downloadImpl = vi.fn((..._args: unknown[]) => Promise.resolve())
 
 vi.mock('~/api/workerRpc', () => ({
   workerArtifact: {
-    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [], nextCursor: '' }),
+    listArtifacts: vi.fn().mockResolvedValue({ entries: [], nextCursor: '' }),
     publishArtifact: vi.fn(),
   },
   workerFile: {

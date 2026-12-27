@@ -12,6 +12,7 @@ import {
   ArtifactAddressSchema,
   ArtifactGroupSummarySchema,
   ArtifactKind,
+  ArtifactListMode,
   ArtifactListScope,
   ArtifactSummarySchema,
   HideArtifactGroupResponseSchema,
@@ -862,8 +863,11 @@ describe('ArtifactsSection', () => {
       if (!listed && !request.artifactIds?.includes('deep'))
         return resultFor('top')
       const response = resultFor('deep')
-      response.artifacts[0]!.latest!.revision!.ref!.revisionId = revision
-      response.artifacts[0]!.latest!.revision!.title = `Revision ${revision}`
+      const first = response.entries[0]!.item
+      if (first.case === 'artifact') {
+        first.value.latest!.revision!.ref!.revisionId = revision
+        first.value.latest!.revision!.title = `Revision ${revision}`
+      }
       return response
     })
     let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
@@ -1371,7 +1375,7 @@ describe('ArtifactsSection', () => {
     await settle()
     handle!.locateArtifact('A', 'deep-group', 'group')
     expect(await screen.findByText('Pinned Group')).toBeInTheDocument()
-    expect(list.mock.calls.some(([, req]) => req.includeGroups === true && req.groupIds?.includes('deep-group'))).toBe(true)
+    expect(list.mock.calls.some(([, req]) => req.mode === ArtifactListMode.GROUPS_ONLY && req.groupIds?.includes('deep-group'))).toBe(true)
     expect(scroll).toHaveBeenCalled()
   })
 })

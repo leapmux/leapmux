@@ -83,9 +83,9 @@ func TestArtifactLibraryDirectSourcePathAndSecurity(t *testing.T) {
 	var byPath leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{SourcePath: mdPath}, &byPath)
-	require.Len(t, byPath.GetArtifacts(), 1)
-	assert.Equal(t, mdView.GetRevision().GetRef().GetArtifactId(), byPath.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
-	assert.Equal(t, pathutil.Canonicalize(mdPath), byPath.GetArtifacts()[0].GetSourcePath())
+	require.Len(t, byPath.GetEntries(), 1)
+	assert.Equal(t, mdView.GetRevision().GetRef().GetArtifactId(), byPath.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId())
+	assert.Equal(t, pathutil.Canonicalize(mdPath), byPath.GetEntries()[0].GetArtifact().GetSourcePath())
 
 	// Binary PDF from disk infers PDF kind.
 	var pdfView leapmuxv1.ArtifactRevisionView
@@ -342,7 +342,7 @@ func TestArtifactLibraryMultiAgentTerminalScopeAndArchiveBoundaries(t *testing.T
 	var listed leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{}, &listed)
-	assert.Len(t, listed.GetArtifacts(), 2)
+	assert.Len(t, listed.GetEntries(), 2)
 
 	var revs leapmuxv1.ListArtifactRevisionsResponse
 	callArtifactRPC(t, dispatcher, agent2, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure,
@@ -548,7 +548,7 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	var afterHide leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{}, &afterHide)
-	assert.Empty(t, afterHide.GetArtifacts())
+	assert.Empty(t, afterHide.GetEntries())
 
 	// RegisterTabPayload accepts ArtifactSource_Library and maps missing revision to NotFound.
 	pin := pinArtifactForTest(t, svc, dispatcher, direct, "lib-viewer-tab", testArtifactAddress(&libView))
@@ -670,9 +670,9 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	var fullList leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{Limit: 10}, &fullList)
-	require.Len(t, fullList.GetArtifacts(), 2)
+	require.Len(t, fullList.GetEntries(), 2)
 	singleFamilyBudget := proto.Size(&leapmuxv1.ListArtifactsResponse{
-		Artifacts: fullList.GetArtifacts()[:1],
+		Entries: fullList.GetEntries()[:1],
 	}) + 256
 	payload, err := proto.Marshal(&leapmuxv1.ListArtifactsRequest{Limit: 10})
 	require.NoError(t, err)
@@ -684,15 +684,15 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	require.Len(t, writer.responses, 1)
 	var page1 leapmuxv1.ListArtifactsResponse
 	require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &page1))
-	require.Len(t, page1.GetArtifacts(), 1)
+	require.Len(t, page1.GetEntries(), 1)
 	require.NotEmpty(t, page1.GetNextCursor())
 
 	var page2 leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{Cursor: page1.GetNextCursor()}, &page2)
-	require.Len(t, page2.GetArtifacts(), 1)
-	assert.NotEqual(t, page1.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId(),
-		page2.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
+	require.Len(t, page2.GetEntries(), 1)
+	assert.NotEqual(t, page1.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId(),
+		page2.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId())
 }
 
 func TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries(t *testing.T) {
@@ -799,8 +799,8 @@ func TestArtifactLibraryUnicodeSearchAndRevisionlessSources(t *testing.T) {
 	var listResp leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{Query: "überblick"}, &listResp)
-	require.Len(t, listResp.GetArtifacts(), 1)
-	assert.Equal(t, "Überblick Résumé", listResp.GetArtifacts()[0].GetLatest().GetRevision().GetTitle())
+	require.Len(t, listResp.GetEntries(), 1)
+	assert.Equal(t, "Überblick Résumé", listResp.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetTitle())
 
 	// Revision-less ListArtifactRevisions works uniformly across MessageId and TabId sources too.
 	var msgRevResp leapmuxv1.ListArtifactRevisionsResponse
@@ -996,7 +996,7 @@ func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
 				Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_SCOPED,
 				Query: q,
 			}, &emptyScoped)
-		assert.Empty(t, emptyScoped.GetArtifacts(), "query=%q", q)
+		assert.Empty(t, emptyScoped.GetEntries(), "query=%q", q)
 	}
 
 	// ARTIFACT_LIST_SCOPE_SCOPED with matching working_dir returns only that scope's artifacts.
@@ -1007,8 +1007,8 @@ func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
 			WorkingDirs: []string{workA},
 			Query:       "日本語",
 		}, &matchedScoped)
-	require.Len(t, matchedScoped.GetArtifacts(), 1)
-	assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), matchedScoped.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
+	require.Len(t, matchedScoped.GetEntries(), 1)
+	assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), matchedScoped.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId())
 
 	// ARTIFACT_LIST_SCOPE_SCOPED with matching artifact_ids keeps open viewer artifacts
 	// visible even when no live agent_ids or working_dirs match (both ASCII and Unicode paths),
@@ -1021,8 +1021,8 @@ func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
 				ArtifactIds: []string{"", published.GetRevision().GetRef().GetArtifactId(), published.GetRevision().GetRef().GetArtifactId(), "missing-id"},
 				Query:       q,
 			}, &matchedByID)
-		require.Len(t, matchedByID.GetArtifacts(), 1, "query=%q", q)
-		assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), matchedByID.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId())
+		require.Len(t, matchedByID.GetEntries(), 1, "query=%q", q)
+		assert.Equal(t, published.GetRevision().GetRef().GetArtifactId(), matchedByID.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId())
 	}
 
 	// ARTIFACT_LIST_SCOPE_ALL returns all owned artifacts.
@@ -1031,19 +1031,26 @@ func TestListArtifactsEnforcesExplicitScope(t *testing.T) {
 		&leapmuxv1.ListArtifactsRequest{
 			Scope: leapmuxv1.ArtifactListScope_ARTIFACT_LIST_SCOPE_ALL,
 		}, &allResp)
-	require.Len(t, allResp.GetArtifacts(), 2)
+	require.Len(t, allResp.GetEntries(), 2)
 	assert.ElementsMatch(t,
 		[]string{published.GetRevision().GetRef().GetArtifactId(), other.GetRevision().GetRef().GetArtifactId()},
-		[]string{allResp.GetArtifacts()[0].GetLatest().GetRevision().GetRef().GetArtifactId(), allResp.GetArtifacts()[1].GetLatest().GetRevision().GetRef().GetArtifactId()},
+		[]string{allResp.GetEntries()[0].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId(), allResp.GetEntries()[1].GetArtifact().GetLatest().GetRevision().GetRef().GetArtifactId()},
 	)
 
-	// Unknown scope enum value is rejected with InvalidArgument.
+	// Unknown scope and mode enum values are rejected with InvalidArgument.
 	bad := callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
 		&leapmuxv1.ListArtifactsRequest{
 			Scope: leapmuxv1.ArtifactListScope(99),
 		}, nil)
 	require.Len(t, bad.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, bad.errors[0].code)
+
+	badMode := callArtifactRPC(t, dispatcher, owner, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{
+			Mode: leapmuxv1.ArtifactListMode(99),
+		}, nil)
+	require.Len(t, badMode.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, badMode.errors[0].code)
 }
 
 func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
@@ -1086,7 +1093,7 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 	// artifact:read lists cleanly, but cannot hide.
 	var listed leapmuxv1.ListArtifactsResponse
 	callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, listReq, &listed)
-	require.Len(t, listed.GetArtifacts(), 1)
+	require.Len(t, listed.GetEntries(), 1)
 
 	for _, caller := range []channel.Caller{agentWriteOnly, artifactReadOnly} {
 		deniedHide := callArtifactRPC(t, dispatcher, caller, leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure,
@@ -1194,7 +1201,7 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 	require.Len(t, tooManyResp.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, tooManyResp.errors[0].code)
 	tooManyGroups := callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
-		&leapmuxv1.ListArtifactsRequest{IncludeGroups: true, GroupIds: tooMany}, nil)
+		&leapmuxv1.ListArtifactsRequest{Mode: leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL, GroupIds: tooMany}, nil)
 	require.Len(t, tooManyGroups.errors, 1)
 	assert.EqualValues(t, codes.InvalidArgument, tooManyGroups.errors[0].code)
 }
