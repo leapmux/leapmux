@@ -274,6 +274,110 @@ describe('MarkdownEditor send', () => {
     expect(warn).toHaveBeenCalledWith('[MarkdownEditor]', 'Failed to reset the composer after a send:', resetFailure)
   })
 
+  it('notifies onLayoutChange after draft swap and programmatic content replacement', async () => {
+    const [draftKey, setDraftKey] = createSignal('chat:a1')
+    const events: string[] = []
+    let setContent: ((text: string) => boolean) | undefined
+    saveDraft('chat:a1', 'line 1\n\nline 2\n\nline 3', -1)
+    saveDraft('control:a1:q1-q-0', 'custom answer', -1)
+
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={draftKey()}
+          onSend={() => {}}
+          onLayoutChange={() => {
+            events.push(`layout:${document.querySelector('.ProseMirror')?.textContent ?? ''}`)
+          }}
+          onDraftKeyChanged={(key) => {
+            events.push(`key:${key ?? ''}`)
+          }}
+          imperative={{
+            contentRef: (_get, set) => { setContent = set },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(setContent).toBeTypeOf('function'))
+    await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('line 3'))
+    expect(events).toEqual([])
+
+    // Swapping draft keys (e.g. opening/closing a control question) notifies onLayoutChange
+    // after replaceAll writes the new DOM and before onDraftKeyChanged runs.
+    setDraftKey('control:a1:q1-q-0')
+    await waitFor(() => expect(events).toEqual([
+      'layout:custom answer',
+      'key:control:a1:q1-q-0',
+    ]))
+
+    // Programmatic replacement (e.g. switching multi-question pages) also notifies.
+    events.length = 0
+    expect(setContent?.('page two text')).toBe(true)
+    expect(events).toEqual(['layout:page two text'])
+  })
+
+  it('swallows a throwing onLayoutChange during draft swap without breaking the editor', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = new Error('layout observer boom')
+    const [draftKey, setDraftKey] = createSignal('chat:a1')
+    const onDraftKeyChanged = vi.fn()
+    const onReady = vi.fn()
+    saveDraft('chat:a1', 'first', -1)
+    saveDraft('control:a1:q1-q-0', 'second', -1)
+
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={draftKey()}
+          onSend={() => {}}
+          onLayoutChange={() => { throw failure }}
+          onDraftKeyChanged={onDraftKeyChanged}
+          imperative={{ onReady }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(onReady).toHaveBeenCalledOnce())
+    await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('first'))
+
+    setDraftKey('control:a1:q1-q-0')
+    await waitFor(() => expect(onDraftKeyChanged).toHaveBeenCalledWith('control:a1:q1-q-0'))
+    expect(document.querySelector('.ProseMirror')).toHaveTextContent('second')
+    expect(warn).toHaveBeenCalledWith('[MarkdownEditor]', 'Failed to observe the editor layout change', failure)
+  })
+
+  it('notifies onLayoutChange after accepted send clears the draft and swallows a throw', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = new Error('send layout observer boom')
+    let send: (() => void | Promise<void>) | undefined
+    let seenTextOnLayoutChange: string | null = null
+    saveDraft(DRAFT_KEY, 'multiline\n\nsend', -1)
+
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={DRAFT_KEY}
+          onSend={() => {}}
+          onLayoutChange={() => {
+            seenTextOnLayoutChange = document.querySelector('.ProseMirror')?.textContent ?? null
+            throw failure
+          }}
+          imperative={{
+            sendRef: (fn) => { send = fn },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(send).toBeTypeOf('function'))
+    await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('send'))
+
+    await expect(send?.()).resolves.toBeUndefined()
+    expect(seenTextOnLayoutChange).toBe('')
+    expect(warn).toHaveBeenCalledWith('[MarkdownEditor]', 'Failed to observe the editor layout change', failure)
+  })
+
   // The send resolves after an await, and only the user can move the caret
   // while that request runs. A send that takes the caret back raises the
   // on-screen keyboard over the transcript the reader just uncovered.

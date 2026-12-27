@@ -2039,6 +2039,87 @@ describe('TileRenderer composer send', () => {
     expect(noteScrollRange).toHaveReturnedWith('')
     expect(scrollToBottom).toHaveBeenCalledTimes(1)
   })
+
+  it('notes scroll range on all visible chats when a control question banner closes', async () => {
+    const s = createSetup()
+    const initialTileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', initialTileId)
+    const secondTileId = s.layoutStore.splitTile(initialTileId, 'horizontal')!
+    s.addAgent('a2', secondTileId)
+    const firstTab = s.view.getAgentTab('a1')!
+    const firstTileId = firstTab.tileId!
+    s.layoutStore.setFocusedTile(firstTileId, s.workspaceId)
+    s.selection.setActive(firstTab)
+    const controlStore = createControlStore()
+    const [composerShown, setComposerShown] = createSignal(true)
+    const noteScrollRangeByAgent = new Map<string, ReturnType<typeof vi.fn>>()
+    chatViewState.onScrollApiReady = (api, props) => {
+      const currentAgentId = props.agentId!
+      const spy = vi.fn()
+      noteScrollRangeByAgent.set(currentAgentId, spy)
+      props.onScrollApiReady!({ ...api, noteScrollRange: spy })
+    }
+    try {
+      renderRenderer(s, firstTileId, {
+        controlStore,
+        withComposer: true,
+        composerShown,
+        extraTileIds: [secondTileId],
+      })
+    }
+    finally {
+      chatViewState.onScrollApiReady = undefined
+    }
+    const noteA1 = noteScrollRangeByAgent.get('a1')!
+    const noteA2 = noteScrollRangeByAgent.get('a2')!
+    expect(noteA1).toBeDefined()
+    expect(noteA2).toBeDefined()
+
+    const panel = await screen.findByTestId('agent-editor-panel')
+    let panelHeight = 80
+    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, 0, 800, panelHeight),
+    )
+
+    // A blocking question arrives and grows the composer panel, resizing both split tiles.
+    panelHeight = 300
+    controlStore.addRequest('a1', testControlRequest({
+      requestId: 'q-1',
+      agentId: 'a1',
+      claimToken: 'tok-1',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Pick a color', options: [{ label: 'Blue' }] },
+        ],
+      },
+    }))
+    await screen.findByTestId('control-banner')
+    await waitFor(() => {
+      expect(noteA1).toHaveBeenCalled()
+      expect(noteA2).toHaveBeenCalled()
+    })
+    noteA1.mockClear()
+    noteA2.mockClear()
+
+    // Dismissing the answered question shrinks the composer panel back to 80px.
+    panelHeight = 80
+    controlStore.removeRequest('a1', 'q-1', 'tok-1')
+    await waitFor(() => expect(screen.queryByTestId('control-banner')).toBeNull())
+    await waitFor(() => {
+      expect(noteA1).toHaveBeenCalled()
+      expect(noteA2).toHaveBeenCalled()
+    })
+    noteA1.mockClear()
+    noteA2.mockClear()
+
+    // Unmounting the composer (e.g. focusing a non-agent tile) also notifies visible chats.
+    setComposerShown(false)
+    await waitFor(() => {
+      expect(noteA1).toHaveBeenCalled()
+      expect(noteA2).toHaveBeenCalled()
+    })
+  })
 })
 
 describe('TileRenderer history jumps', () => {

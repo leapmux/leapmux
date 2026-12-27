@@ -66,6 +66,7 @@ import { useControlResponseHandling } from './controlResponseHandling'
 import { actionButtonClass } from './controls/ControlActionRow'
 import { createControlAnswerState } from './controls/types'
 import { MarkdownEditor } from './markdownEditor/MarkdownEditor'
+import { observeComposerLayout } from './observeComposerLayout'
 import { PendingQuestionsBanner } from './PendingQuestionsBanner'
 import { PromptSuggestionChip } from './PromptSuggestionChip'
 import { activePermissionPreset, permissionPresetsFromProto, usablePresets } from './providerSettings'
@@ -82,6 +83,8 @@ import { ContextUsageGrid } from './widgets/ContextUsageGrid'
 
 export interface AgentEditorPanelProps {
   onSubmittedDraftCleared?: () => void
+  /** Runs when composer DOM mutations, draft swaps, or layout updates change panel height. */
+  onLayoutChange?: () => void
   /** See `MarkdownEditorProps.suppressAutoFocus`. Forwarded unchanged. */
   suppressAutoFocus?: () => boolean
   agentId: string
@@ -880,11 +883,15 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         send: () => triggerSend?.(),
         hasPendingInput,
       })
+      const stopObservingLayout = observeComposerLayout(panelRef, () => {
+        props.onLayoutChange?.()
+      })
+      onCleanup(() => {
+        stopObservingLayout()
+        if (panelRef)
+          unregisterChatPanel(panelRef)
+      })
     }
-    onCleanup(() => {
-      if (panelRef)
-        unregisterChatPanel(panelRef)
-    })
   })
 
   // The body of the agent-info card. Rendered by the status bar's info popover
@@ -1068,6 +1075,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             : ctrl.handleSend}
           onAfterSend={queueEdit.handleAfterSend}
           onSubmittedDraftCleared={() => props.onSubmittedDraftCleared?.()}
+          onLayoutChange={() => props.onLayoutChange?.()}
           onDraftKeyChanged={(key) => {
             const pending = queueEdit.takePendingText(key)
             if (pending !== undefined)

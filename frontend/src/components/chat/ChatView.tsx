@@ -1453,15 +1453,21 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     })
   }
 
-  // Re-stick to the bottom after a TAIL SIBLING of the virtual spacer grows. These
-  // siblings render outside any ResizeObserver here (the virtualizer measures only
-  // rows; the scroll container's content-box is fixed), so their growth is invisible
-  // to the auto-scroll signature. queueMicrotask defers past the DOM commit so
-  // scrollHeight reflects the grown sibling; the re-stick is position-only and only
-  // fires while pinned at the bottom. One home for the load-bearing deferred-re-stick
-  // rule so a new tail sibling can't forget the queueMicrotask -- each one just wires
-  // its growth trigger to `createEffect(on(trigger, restickAfterCommit))`.
+  // Re-stick to the bottom after a TAIL SIBLING of the virtual spacer grows or shrinks.
+  // A dedicated ResizeObserver on the tail-siblings wrapper (outside the virtual spacer,
+  // so row measurements never re-enter it) tracks every CSS transition, mount, unmount,
+  // and wrap frame. `restickAfterCommit` keeps synchronous-turn microtask coverage for
+  // prop changes before the frame's ResizeObserver delivery.
   const restickAfterCommit = () => queueMicrotask(() => scroll.restickIfAtBottom())
+  const attachTailSiblingsRef = (el: HTMLDivElement): void => {
+    if (typeof ResizeObserver === 'undefined')
+      return
+    const observer = new ResizeObserver(() => {
+      scroll.restickIfAtBottom()
+    })
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
+  }
 
   // Startup banner (AgentStartupBanner phase labels + error text): a late phase-label
   // or error change does NOT move the auto-scroll signature (agentStatus stays
@@ -1949,55 +1955,60 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   bottom of the in-memory list isn't the real bottom, so hide
                   them — the scroll-to-bottom button jumps back to the tail.
                 */}
-                  <Show when={!props.pagination?.hasNewerMessages}>
-                    <CompactionIndicator compaction={props.agentLifecycle?.liveCompaction} />
-                    {/* Each optional indicator prop is omitted (not undefined) while the lifecycle scope holds none. */}
-                    <ThinkingIndicator
-                      {...(props.agentId !== undefined
-                        ? { id: props.agentId }
-                        : {})}
-                      visible={props.agentLifecycle?.agentWorking ?? false}
-                      {...(props.agentLifecycle?.progress?.thinkingTokens !== undefined
-                        ? { thinkingTokens: props.agentLifecycle.progress.thinkingTokens }
-                        : {})}
-                      {...(props.agentLifecycle?.progress?.output?.bytes !== undefined
-                        ? { outputBytes: props.agentLifecycle.progress.output.bytes }
-                        : {})}
-                      {...(props.agentLifecycle?.progress?.output?.minimum !== undefined
-                        ? { outputBytesMinimum: props.agentLifecycle.progress.output.minimum }
-                        : {})}
-                      paused={props.tabActive === false}
-                      {...(props.agentLifecycle?.backgroundTasks !== undefined
-                        ? { backgroundTasks: props.agentLifecycle.backgroundTasks }
-                        : {})}
-                      {...(props.agentLifecycle?.onOpenSubagent !== undefined
-                        ? { onOpenSubagent: props.agentLifecycle.onOpenSubagent }
-                        : {})}
-                      {...(props.agentLifecycle?.todos !== undefined
-                        ? { todos: props.agentLifecycle.todos }
-                        : {})}
-                      {...(props.agentLifecycle?.goal !== undefined
-                        ? { goal: props.agentLifecycle.goal }
-                        : {})}
-                      onExpandTick={() => scroll.restickIfAtBottom()}
-                    />
-                    <ModelAPIRetryIndicator retry={props.agentLifecycle?.liveModelAPIRetry} />
-                    {/*
-                    The startup banner is tail-anchored like the progress
-                    UI above: while windowed away from the live tail (hasNewerMessages)
-                    the in-memory bottom isn't the real bottom, so it stays gated --
-                    otherwise a STARTING restart would paint the banner mid-history.
-                  */}
-                    <AgentStartupBanner
-                      restartAction={props.agentLifecycle?.restartAction}
-                      status={props.agentLifecycle?.agentStatus}
-                      providerLabel={props.agentLifecycle?.providerLabel}
-                      startupError={props.agentLifecycle?.startupError}
-                      startupMessage={props.agentLifecycle?.startupMessage}
-                      onOpenStartupPrompt={props.agentLifecycle?.onOpenStartupPrompt}
-                      containerClass={styles.startupPanelInline}
-                    />
-                  </Show>
+                  <div
+                    ref={attachTailSiblingsRef}
+                    class={styles.tailSiblings}
+                  >
+                    <Show when={!props.pagination?.hasNewerMessages}>
+                      <CompactionIndicator compaction={props.agentLifecycle?.liveCompaction} />
+                      {/* Each optional indicator prop is omitted (not undefined) while the lifecycle scope holds none. */}
+                      <ThinkingIndicator
+                        {...(props.agentId !== undefined
+                          ? { id: props.agentId }
+                          : {})}
+                        visible={props.agentLifecycle?.agentWorking ?? false}
+                        {...(props.agentLifecycle?.progress?.thinkingTokens !== undefined
+                          ? { thinkingTokens: props.agentLifecycle.progress.thinkingTokens }
+                          : {})}
+                        {...(props.agentLifecycle?.progress?.output?.bytes !== undefined
+                          ? { outputBytes: props.agentLifecycle.progress.output.bytes }
+                          : {})}
+                        {...(props.agentLifecycle?.progress?.output?.minimum !== undefined
+                          ? { outputBytesMinimum: props.agentLifecycle.progress.output.minimum }
+                          : {})}
+                        paused={props.tabActive === false}
+                        {...(props.agentLifecycle?.backgroundTasks !== undefined
+                          ? { backgroundTasks: props.agentLifecycle.backgroundTasks }
+                          : {})}
+                        {...(props.agentLifecycle?.onOpenSubagent !== undefined
+                          ? { onOpenSubagent: props.agentLifecycle.onOpenSubagent }
+                          : {})}
+                        {...(props.agentLifecycle?.todos !== undefined
+                          ? { todos: props.agentLifecycle.todos }
+                          : {})}
+                        {...(props.agentLifecycle?.goal !== undefined
+                          ? { goal: props.agentLifecycle.goal }
+                          : {})}
+                        onExpandTick={() => scroll.restickIfAtBottom()}
+                      />
+                      <ModelAPIRetryIndicator retry={props.agentLifecycle?.liveModelAPIRetry} />
+                      {/*
+                      The startup banner is tail-anchored like the progress
+                      UI above: while windowed away from the live tail (hasNewerMessages)
+                      the in-memory bottom isn't the real bottom, so it stays gated --
+                      otherwise a STARTING restart would paint the banner mid-history.
+                    */}
+                      <AgentStartupBanner
+                        restartAction={props.agentLifecycle?.restartAction}
+                        status={props.agentLifecycle?.agentStatus}
+                        providerLabel={props.agentLifecycle?.providerLabel}
+                        startupError={props.agentLifecycle?.startupError}
+                        startupMessage={props.agentLifecycle?.startupMessage}
+                        onOpenStartupPrompt={props.agentLifecycle?.onOpenStartupPrompt}
+                        containerClass={styles.startupPanelInline}
+                      />
+                    </Show>
+                  </div>
                 </div>
               </SelectionQuotePopover>
             </Show>

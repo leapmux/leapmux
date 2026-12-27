@@ -2650,7 +2650,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <AgentEditorPanel
           restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
           suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
-          onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.api.noteScrollRange()}
+          onLayoutChange={() => {
+            for (const entry of chatHandlers.values())
+              entry.api.noteScrollRange()
+          }}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}

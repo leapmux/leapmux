@@ -1,5 +1,5 @@
 import type { DocStats } from './editorSetup'
-import { batch, createComputed, createMemo, createSignal, onCleanup } from 'solid-js'
+import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 
 /**
  * The right padding the collapsed layout falls back to before the action row is
@@ -34,6 +34,12 @@ export interface EditorLayoutRefs {
   row: () => HTMLElement | undefined
   /** The action-row slot. Its width and height size the collapsed padding and the reservation. */
   actionSlot: () => HTMLElement | undefined
+  /**
+   * Runs right after a post-mount ResizeObserver measurement forces layout and
+   * detects a changed dimension, before the reactive write updates composer
+   * height or padding. Lets the transcript record any in-flight clamp first.
+   */
+  onBeforeLayoutUpdate?: () => void
 }
 
 export interface EditorLayout {
@@ -191,24 +197,28 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
       // disappearing (agent working/idle) and a control request swapping the
       // whole row in, so the padding and the reservation follow whatever
       // actually rendered rather than a hardcoded size.
-      const measureSlot = () => {
+      const measureSlot = (notify: boolean) => {
         const right = Number.parseFloat(getComputedStyle(slot).right) || 0
+        const nextRightPad = slot.offsetWidth + right
+        const nextActionsHeight = slot.offsetHeight
+        if (notify && (nextRightPad !== untrack(rightPad) || nextActionsHeight !== untrack(actionsHeight)))
+          refs.onBeforeLayoutUpdate?.()
         // Batched: setRightPad feeds the expand decision, so an unbatched write
         // re-enters that computed BETWEEN the two reads below and dirties layout
         // in the middle of a read sequence.
         batch(() => {
-          setRightPad(slot.offsetWidth + right)
-          setActionsHeight(slot.offsetHeight)
+          setRightPad(nextRightPad)
+          setActionsHeight(nextActionsHeight)
         })
       }
-      measureSlot()
+      measureSlot(false)
       // rAF-coalesced for the same reason the row's observer below is: a
       // ResizeObserver fires on every frame of a transition, and each callback
       // here does a getComputedStyle plus two offset reads.
       let slotFrame = 0
       const observer = new ResizeObserver(() => {
         cancelAnimationFrame(slotFrame)
-        slotFrame = requestAnimationFrame(measureSlot)
+        slotFrame = requestAnimationFrame(() => measureSlot(true))
       })
       observer.observe(slot)
       onCleanup(() => {
@@ -224,11 +234,17 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
       const padProbeEl = document.createElement('div')
       padProbeEl.style.cssText = 'position:absolute;visibility:hidden;width:100%;padding-left:var(--editor-left-pad);'
       row.appendChild(padProbeEl)
-      const measureRow = () => {
-        setRowWidth(row.clientWidth)
-        setCollapsedLeftPad(Number.parseFloat(getComputedStyle(padProbeEl).paddingLeft) || 0)
+      const measureRow = (notify: boolean) => {
+        const nextRowWidth = row.clientWidth
+        const nextLeftPad = Number.parseFloat(getComputedStyle(padProbeEl).paddingLeft) || 0
+        if (notify && (nextRowWidth !== untrack(rowWidth) || nextLeftPad !== untrack(collapsedLeftPad)))
+          refs.onBeforeLayoutUpdate?.()
+        batch(() => {
+          setRowWidth(nextRowWidth)
+          setCollapsedLeftPad(nextLeftPad)
+        })
       }
-      measureRow()
+      measureRow(false)
       // Coalesce to one measurement per frame. The observed row carries the
       // animated `padding-bottom` that the expand/collapse switch drives, and a
       // ResizeObserver fires on every frame of that transition -- so an
@@ -237,7 +253,7 @@ export function createEditorLayout(refs: EditorLayoutRefs): EditorLayout {
       let rafId = 0
       const observer = new ResizeObserver(() => {
         cancelAnimationFrame(rafId)
-        rafId = requestAnimationFrame(measureRow)
+        rafId = requestAnimationFrame(() => measureRow(true))
       })
       observer.observe(row)
       onCleanup(() => {

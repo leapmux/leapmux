@@ -1,5 +1,6 @@
 import { createRoot } from 'solid-js'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { createEditorLayout } from './editorLayout'
 
 /**
@@ -243,5 +244,78 @@ describe('createEditorLayout', () => {
     dispose()
     expect(root.childElementCount).toBe(0)
     expect(row.childElementCount).toBe(0)
+  })
+
+  it('notifies onBeforeLayoutUpdate only on post-mount ResizeObserver dimension changes before signals update', async () => {
+    installControllableResizeObserver()
+    document.body.replaceChildren()
+    const root = stubbedRoot()
+    let currentRowWidth = 600
+    const row = document.createElement('div')
+    Object.defineProperty(row, 'clientWidth', {
+      get: () => currentRowWidth,
+      configurable: true,
+    })
+    let currentSlotHeight = 32
+    const actionSlot = stubbedActionSlot(100)
+    Object.defineProperty(actionSlot, 'offsetHeight', {
+      get: () => currentSlotHeight,
+      configurable: true,
+    })
+    document.body.append(root, row, actionSlot)
+
+    const seenActionsHeights: number[] = []
+    let layout!: ReturnType<typeof createEditorLayout>
+    const onBeforeLayoutUpdate = vi.fn(() => {
+      seenActionsHeights.push(layout.actionsHeight())
+    })
+
+    const dispose = createRoot((d) => {
+      layout = createEditorLayout({
+        editorRoot: () => root,
+        row: () => row,
+        actionSlot: () => actionSlot,
+        firstBlock: () => undefined,
+        onBeforeLayoutUpdate,
+      })
+      layout.observe()
+      return d
+    })
+
+    // Initial synchronous observe() measurements must not notify.
+    expect(onBeforeLayoutUpdate).not.toHaveBeenCalled()
+    expect(layout.actionsHeight()).toBe(32)
+
+    // A ResizeObserver tick with unchanged dimensions must not notify either.
+    await triggerResizeObserverFor(actionSlot)
+    expect(onBeforeLayoutUpdate).not.toHaveBeenCalled()
+
+    // When the action slot changes height (e.g. control actions wrapping/unwrapping),
+    // onBeforeLayoutUpdate runs before setActionsHeight writes the new value.
+    currentSlotHeight = 64
+    await triggerResizeObserverFor(actionSlot)
+    expect(onBeforeLayoutUpdate).toHaveBeenCalledTimes(1)
+    expect(seenActionsHeights).toEqual([32])
+    expect(layout.actionsHeight()).toBe(64)
+
+    // A row width change notifies once too, and an unchanged row width does not.
+    await triggerResizeObserverFor(row)
+    expect(onBeforeLayoutUpdate).toHaveBeenCalledTimes(1)
+    currentRowWidth = 480
+    await triggerResizeObserverFor(row)
+    expect(onBeforeLayoutUpdate).toHaveBeenCalledTimes(2)
+
+    // An action slot width change notifies before rightPad updates.
+    const seenRightPads: number[] = []
+    onBeforeLayoutUpdate.mockImplementationOnce(() => {
+      seenRightPads.push(layout.rightPad())
+    })
+    actionSlot.textContent = 'x'.repeat(14)
+    await triggerResizeObserverFor(actionSlot)
+    expect(onBeforeLayoutUpdate).toHaveBeenCalledTimes(3)
+    expect(seenRightPads).toEqual([100])
+    expect(layout.rightPad()).toBe(140)
+
+    dispose()
   })
 })

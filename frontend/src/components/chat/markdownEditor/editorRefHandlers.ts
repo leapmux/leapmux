@@ -10,6 +10,8 @@ export interface EditorRefHandlersOptions {
   editor: Editor
   /** Reports the document after a programmatic `set`: see `EditorSetupOptions`. */
   onDocument: (markdown: string) => void
+  /** Runs right after `replaceAll` updates ProseMirror DOM, before `onDocument`. */
+  onDocumentReplaced?: () => void
   sendRef?: (send: () => void | Promise<void>) => void
   focusRef?: (focus: () => void) => void
   contentRef?: (get: () => string, set: (text: string) => boolean) => void
@@ -62,6 +64,7 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
             }
           }
         })
+        opts.onDocumentReplaced?.()
         // Report what the DOCUMENT now holds, not the argument that seeded it.
         // The two can differ: the round trip through ProseMirror turns an
         // indented code block into a fenced one and renumbers an ordered list.
