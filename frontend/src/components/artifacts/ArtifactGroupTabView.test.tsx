@@ -335,7 +335,9 @@ describe('ArtifactGroupTabView', () => {
       expect(treeItem('desktop')).toHaveAttribute('aria-selected', 'true')
       expect(onOpenGroupInTab).not.toHaveBeenCalled()
 
-      fireEvent.click(within(rootTab()).getAllByText('Open Group in Tab').find(element => element.closest('header'))!)
+      const headerOpen = within(rootTab()).getAllByRole('button', { name: 'Open Group in Tab' }).find(element => element.closest('header'))!
+      expect(headerOpen).toHaveTextContent('')
+      fireEvent.click(headerOpen)
       expect(onOpenGroupInTab).toHaveBeenCalledWith(groupAddress('desktop'), 'desktop')
       fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
       expect(folderCard('desktop')).toBeInTheDocument()
@@ -695,6 +697,7 @@ describe('ArtifactGroupTabView', () => {
       renderTab({ backToMessage })
       await overview()
       const button = screen.getByRole('button', { name: 'Back to Message' })
+      expect(button).toHaveTextContent('Message')
       fireEvent.click(button)
       await waitFor(() => expect(backToMessage).toHaveBeenCalledWith(workerId, 'agent-1', 7n, 'agent-1:7', expect.any(AbortSignal)))
       expect(screen.queryByText(/^The source message is unavailable/u)).not.toBeInTheDocument()
@@ -709,7 +712,9 @@ describe('ArtifactGroupTabView', () => {
       await overview()
       expect(screen.queryByRole('button', { name: 'Back to Message' })).not.toBeInTheDocument()
       fireEvent.click(folderCard('desktop'))
-      fireEvent.click(screen.getByRole('button', { name: 'Copy Group Link' }))
+      const copyButton = screen.getByRole('button', { name: 'Copy Group Link' })
+      expect(copyButton).toHaveTextContent('')
+      fireEvent.click(copyButton)
       await waitFor(() => expect(copy).toHaveBeenCalled())
       expect(parseArtifactGroupLinkHash(new URL(copy.mock.calls[0]![0]).hash)).toEqual({
         workspaceId: 'workspace-1',
@@ -728,6 +733,7 @@ describe('ArtifactGroupTabView', () => {
       renderTab()
       await overview()
       const button = screen.getByRole('button', { name: 'Download Archive' })
+      expect(button).toHaveTextContent('')
       fireEvent.click(button)
       expect(button).toBeDisabled()
       expect(download).toHaveBeenCalledExactlyOnceWith(workerId, groupAddress(), expect.any(AbortSignal))
@@ -968,12 +974,13 @@ describe('ArtifactGroupTabView', () => {
       expect(viewer()?.dataset.artifactRevision).toBe('desktop-cart-png-v2')
     })
 
-    it('keeps the actions of the group in the bar', async () => {
-      fakeArtifactGroupWorker({ files: FILES })
-      renderTab()
+    it('keeps the actions of the group as icon buttons in the bar', async () => {
+      fakeArtifactGroupWorker({ files: FILES, origin: { agentId: 'agent-1', messageId: 'agent-1:7', messageSeq: 7n } })
+      renderTab({ backToMessage: vi.fn().mockResolvedValue(true) })
       await overview()
-      expect(screen.getByRole('button', { name: 'Download Archive' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Copy Group Link' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Back to Message' })).toHaveTextContent('')
+      expect(screen.getByRole('button', { name: 'Download Archive' })).toHaveTextContent('')
+      expect(screen.getByRole('button', { name: 'Copy Group Link' })).toHaveTextContent('')
       expect(rootTab().querySelector('header')).toBeNull()
     })
 

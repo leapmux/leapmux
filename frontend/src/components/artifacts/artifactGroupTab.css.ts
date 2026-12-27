@@ -193,34 +193,6 @@ export const detailPane = style({
   outline: 'none',
 })
 
-export const overviewHeader = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  flexShrink: 0,
-  minHeight: '40px',
-  minWidth: 0,
-  padding: 'var(--space-1) var(--space-3)',
-  borderBottom: '1px solid var(--border)',
-})
-
-export const overviewHeaderLeading = style({
-  display: 'flex',
-  flex: '1 1 10rem',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const overviewHeaderActions = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  flexShrink: 0,
-})
-
 export const breadcrumbNav = style({
   display: 'flex',
   minWidth: 0,

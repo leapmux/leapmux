@@ -700,7 +700,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               />
             </Show>
             <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
-              <HeaderLinkButton
+              <ArtifactHeaderLinkButton
                 compact={compact()}
                 icon={Globe}
                 label="Browser"
@@ -716,7 +716,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               />
             </Show>
             <Show when={origin()?.agentId && props.backToMessage}>
-              <HeaderLinkButton
+              <ArtifactHeaderLinkButton
                 compact={compact()}
                 icon={CornerUpLeft}
                 label="Message"
@@ -883,7 +883,7 @@ export function ArtifactSteppingControls(props: { stepping: ArtifactStepping }) 
   )
 }
 
-function HeaderLinkButton(props: {
+export function ArtifactHeaderLinkButton(props: {
   compact: boolean
   icon: LucideIcon
   label: string

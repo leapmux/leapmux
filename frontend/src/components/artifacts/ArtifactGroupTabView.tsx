@@ -14,7 +14,7 @@ import PanelLeft from 'lucide-solid/icons/panel-left'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
-import { IconButton } from '~/components/common/IconButton'
+import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
@@ -35,8 +35,14 @@ import { artifactGroupTabState, rootGroupSelection } from './artifactGroupTabSta
 import { ArtifactGroupTreePane, readArtifactGroupTreeWidth } from './ArtifactGroupTreePane'
 import { ancestorFolders, createArtifactGroupTreeState, findFolder, findLeaf, leafArtifactId } from './artifactGroupTreeState'
 import { artifactGroupAddressLink, copyArtifactGroupLink } from './artifactLinks'
-import { artifactActionOutline, artifactGroupFolderIcon } from './artifacts.css'
-import { ArtifactTabView } from './ArtifactTabView'
+import {
+  artifactActionOutline,
+  artifactGroupFolderIcon,
+  artifactHeaderControls,
+  artifactHeaderLeading,
+  artifactReaderHeader,
+} from './artifacts.css'
+import { ArtifactHeaderLinkButton, ArtifactTabView } from './ArtifactTabView'
 import { createBackToMessage } from './createBackToMessage'
 import { createGroupArchiveDownload } from './createGroupArchiveDownload'
 
@@ -381,6 +387,7 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   const headerActions: readonly ArtifactGroupHeaderAction[] = [
     {
       label: 'Back to Message',
+      textLabel: 'Message',
       icon: CornerUpLeft,
       visible: () => Boolean(actionGroup()?.origin?.agentId && props.backToMessage),
       onClick: () => void backToMessage(),
@@ -516,26 +523,42 @@ function ArtifactGroupReader(props: ArtifactGroupTabViewProps): JSX.Element {
   )
 
   const OverviewHeader = (header: { group: ArtifactGroupSummary }) => (
-    <header class={styles.overviewHeader}>
-      <div class={styles.overviewHeaderLeading}>
+    <header class={artifactReaderHeader}>
+      <div class={artifactHeaderLeading}>
         <Show when={!isNested()} fallback={breadcrumb()}>
           {showTreeButton()}
           <Icon icon={Folder} size="sm" class={artifactGroupFolderIcon} />
           <h2 class={styles.breadcrumbCurrent}><ClippedText text={header.group.title} focusWhenClipped /></h2>
         </Show>
       </div>
-      <div class={styles.overviewHeaderActions}>
+      <div class={artifactHeaderControls}>
         <For each={headerActions}>
           {action => (
             <Show when={action.visible()}>
-              <button
-                type="button"
-                class={artifactActionOutline}
-                disabled={action.busy?.()}
-                onClick={action.onClick}
+              <Show
+                when={action.textLabel}
+                fallback={(
+                  <IconButton
+                    icon={action.icon}
+                    size="lg"
+                    title={action.label}
+                    state={action.busy?.()
+                      ? IconButtonState.Loading
+                      : IconButtonState.Enabled}
+                    onClick={action.onClick}
+                  />
+                )}
               >
-                {action.label}
-              </button>
+                {textLabel => (
+                  <ArtifactHeaderLinkButton
+                    compact={false}
+                    icon={action.icon}
+                    label={textLabel()}
+                    tooltip={action.label}
+                    onClick={action.onClick}
+                  />
+                )}
+              </Show>
             </Show>
           )}
         </For>

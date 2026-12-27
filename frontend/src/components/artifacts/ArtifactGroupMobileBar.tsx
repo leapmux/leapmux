@@ -25,10 +25,12 @@ import {
   selectionNodeKey,
 } from './artifactGroupTreeState'
 import { artifactKindIcon } from './artifactKind'
-import { artifactActionOutline, artifactGroupFolderIcon } from './artifacts.css'
+import { artifactActionOutline, artifactGroupFolderIcon, artifactHeaderControls } from './artifacts.css'
 
 export interface ArtifactGroupHeaderAction {
   label: string
+  /** Short visible label rendered beside the icon on desktop headers, matching `ArtifactTabView`. */
+  textLabel?: string
   icon: LucideIcon
   visible: () => boolean
   busy?: () => boolean
@@ -139,7 +141,7 @@ export function ArtifactGroupMobileBar(props: ArtifactGroupMobileBarProps): JSX.
         <Show
           when={props.stepping}
           fallback={(
-            <span class={styles.overviewHeaderActions}>
+            <span class={artifactHeaderControls}>
               <For each={props.actions}>
                 {action => (
                   <Show when={action.visible()}>
@@ -159,7 +161,7 @@ export function ArtifactGroupMobileBar(props: ArtifactGroupMobileBarProps): JSX.
           )}
         >
           {place => (
-            <span class={styles.overviewHeaderActions}>
+            <span class={artifactHeaderControls}>
               <Tooltip text="Previous Item" ariaLabel>
                 <button type="button" class={artifactActionOutline} disabled={!place().hasPrev} onClick={() => props.onStep(-1)}>Prev</button>
               </Tooltip>
