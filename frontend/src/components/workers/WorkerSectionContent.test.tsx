@@ -2630,6 +2630,62 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       expect(onRename).not.toHaveBeenCalled()
       expect(screen.getByTestId('worker-rename-input')).toBeInTheDocument()
     })
+
+    it('registers editing, ignores bare blur, supports touch double-tap, and cancels on mobile drawer close', () => {
+      const onRename = vi.fn().mockResolvedValue(undefined)
+      const online = create(WorkerSchema, { id: 'w-touch', online: true })
+      const localTunnelStore = createTunnelStore(authState.scope!)
+      const [drawerOpen, setDrawerOpen] = createSignal(true)
+      let isEditingCheck: (() => boolean) | undefined
+
+      render(() => (
+        <TunnelProvider store={localTunnelStore}>
+          <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+            <TestSection
+              workers={[online]}
+              workerInfo={() => ({ ...defaultWorkerInfo, name: 'Touch Box' })}
+              onAddTunnel={vi.fn()}
+              onDeregister={vi.fn()}
+              onRename={onRename}
+              registerEditing={(fn) => {
+                isEditingCheck = fn
+                return () => {
+                  if (isEditingCheck === fn)
+                    isEditingCheck = undefined
+                }
+              }}
+              mobileDrawerOpen={drawerOpen()}
+            />
+          </TabTunnelProvider>
+        </TunnelProvider>
+      ))
+
+      const row = screen.getByTestId('worker-row')
+      expect(isEditingCheck?.()).toBe(false)
+
+      const touchTap = () => {
+        row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
+        row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
+        fireEvent.click(row, { detail: 1, clientX: 20, clientY: 20 })
+      }
+
+      touchTap()
+      touchTap()
+      const input = screen.getByTestId('worker-rename-input') as HTMLInputElement
+      expect(isEditingCheck?.()).toBe(true)
+
+      fireEvent.input(input, { target: { value: 'Edited Box' } })
+      // Bare blur must not commit prematurely.
+      fireEvent.blur(input)
+      expect(onRename).not.toHaveBeenCalled()
+      expect(screen.getByTestId('worker-rename-input')).toBe(input)
+
+      // Closing the mobile drawer cancels inline rename without committing.
+      setDrawerOpen(false)
+      expect(screen.queryByTestId('worker-rename-input')).not.toBeInTheDocument()
+      expect(onRename).not.toHaveBeenCalled()
+      expect(isEditingCheck?.()).toBe(false)
+    })
   })
 
   describe('version mismatch indicators', () => {

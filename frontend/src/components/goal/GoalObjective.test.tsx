@@ -1,11 +1,16 @@
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerFile } from '~/api/workerRpc'
 import { MARKDOWN_LINK_ICON_ATTRIBUTE } from '~/components/chat/markdownLinkIcons'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { dismissActiveTooltip, SHOW_DELAY_MS } from '~/components/common/Tooltip'
+import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { LOCAL_LINK_ATTRIBUTE, LOCAL_LINKS_ACTIVE_ATTRIBUTE } from '~/lib/localLinks'
+import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { pngBase64 } from '~/test-support/pngFixture'
 import { installControllableResizeObserver, triggerResizeObserversSync } from '~/test-support/resizeObserverStub'
 import { GoalObjective } from './GoalObjective'
 import * as styles from './GoalObjective.css'
@@ -298,5 +303,75 @@ describe('GoalObjective', () => {
       expect(tip.querySelectorAll('button')).toHaveLength(0)
       expect(tip.querySelector('[role="radiogroup"]')).toBeNull()
     })
+  })
+
+  it('revalidates overwritten local Markdown images when the objective changes', async () => {
+    _resetLocalMarkdownImageCacheForTest()
+    const bytesV1 = Uint8Array.from(atob(pngBase64(16, 16)), ch => ch.charCodeAt(0))
+    const bytesV2 = Uint8Array.from(atob(pngBase64(40, 20)), ch => ch.charCodeAt(0))
+    let current = {
+      bytes: bytesV1,
+      modTime: '2026-12-27T13:00:00.000000000Z',
+    }
+    let nextUrl = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:goal-img-${++nextUrl}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockImplementation(async (_workerId, req) =>
+      create(ReadFileResponseSchema, {
+        path: req.path ?? '/repo/chart.png',
+        content: current.bytes,
+        totalSize: BigInt(current.bytes.length),
+        modTime: current.modTime,
+      }),
+    )
+    const statFileSpy = vi.spyOn(workerFile, 'statFile').mockImplementation(async (_workerId, req) =>
+      create(StatFileResponseSchema, {
+        info: create(FileInfoSchema, {
+          name: 'chart.png',
+          path: req.path ?? '/repo/chart.png',
+          size: BigInt(current.bytes.length),
+          modTime: current.modTime,
+        }),
+        canonicalPath: req.path ?? '/repo/chart.png',
+      }),
+    )
+
+    const [objective, setObjective] = createSignal('Goal v1 ![Chart](./chart.png)')
+    try {
+      const { container } = render(() => (
+        <MarkdownLocalLinkProvider
+          value={{
+            workerId: 'w-1',
+            baseDir: '/repo',
+            workingDir: '/repo',
+            homeDir: '/home/alice',
+            flavor: 'posix',
+            onActivate: () => {},
+          }}
+        >
+          <GoalObjective objective={objective()} />
+        </MarkdownLocalLinkProvider>
+      ))
+      await settleWorkerReplies()
+
+      await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:goal-img-1'))
+      expect(readFileSpy).toHaveBeenCalledTimes(1)
+      expect(statFileSpy).toHaveBeenCalledTimes(0)
+
+      current = {
+        bytes: bytesV2,
+        modTime: '2026-12-27T13:01:00.000000000Z',
+      }
+      setObjective('Goal v2 ![Chart](./chart.png)')
+      await settleWorkerReplies()
+
+      await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:goal-img-2'))
+      expect(statFileSpy).toHaveBeenCalledTimes(1)
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      _resetLocalMarkdownImageCacheForTest()
+      vi.restoreAllMocks()
+    }
   })
 })

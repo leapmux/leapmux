@@ -1,8 +1,9 @@
 import type { ControlRequest } from '~/stores/control.store'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
-import { controlAcceptsComposerText, controlEditorPurpose, controlPromptSurface } from './controlResponseState'
+import { controlAcceptsComposerText, controlEditorPurpose, controlPromptSurface, controlStateStorageKey, savedControlCurrentPage } from './controlResponseState'
 
 function req(overrides: Partial<ControlRequest>): ControlRequest {
   return testControlRequest({ agentId: 'a1', requestId: 'r1', ...overrides })
@@ -194,5 +195,55 @@ describe('controlEditorPurpose and controlPromptSurface', () => {
     expect(controlEditorPurpose(q1, [q1, q2], 0)).toBe('none')
     expect(controlEditorPurpose(q1, [q1, q2], 1)).toBe('answer')
     expect(controlEditorPurpose(q1, [q1, q2])).toBe('answer')
+  })
+})
+
+describe('savedControlCurrentPage', () => {
+  beforeEach(() => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('u-1')
+  })
+
+  afterEach(() => {
+    resetBrowserStorageForTests()
+  })
+
+  it('reads a valid persisted currentPage synchronously and rejects out-of-range or grouped entries', () => {
+    const request = req({
+      requestId: 'q-multi',
+      claimToken: 'tok-1',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Page 1?', options: [{ label: 'A' }] },
+          { question: 'Page 2?', options: [{ label: 'B' }], allowCustomText: false },
+        ],
+      },
+    })
+    const sibling = req({
+      requestId: 'q-sibling',
+      claimToken: 'tok-2',
+      nonBlocking: true,
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Sibling?', options: [{ label: 'C' }] }],
+      },
+    })
+
+    expect(savedControlCurrentPage(request)).toBeUndefined()
+    expect(controlAcceptsComposerText(request, [], savedControlCurrentPage(request))).toBe(true)
+
+    localStorageSet(controlStateStorageKey(request), { currentPage: 1 })
+    expect(savedControlCurrentPage(request)).toBe(1)
+    expect(controlAcceptsComposerText(request, [], savedControlCurrentPage(request))).toBe(false)
+
+    // Multi-request non-blocking groups do not persist a cross-request page index.
+    expect(savedControlCurrentPage(request, [request, sibling])).toBeUndefined()
+
+    // Out-of-range persisted pages are ignored.
+    localStorageSet(controlStateStorageKey(request), { currentPage: 5 })
+    expect(savedControlCurrentPage(request)).toBeUndefined()
   })
 })

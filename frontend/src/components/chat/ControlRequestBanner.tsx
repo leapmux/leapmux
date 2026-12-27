@@ -6,7 +6,7 @@ import Braces from 'lucide-solid/icons/braces'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Square from 'lucide-solid/icons/square'
-import { createMemo, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createMemo, createUniqueId, Match, onCleanup, Show, Switch } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { IconButton } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
@@ -20,7 +20,7 @@ import { AskUserQuestionActions, AskUserQuestionContent } from './controls/AskUs
 import { actionButtonClass, ControlActionRow } from './controls/ControlActionRow'
 import { cancelQuestionDecision, questionDecision } from './controls/controlDecision'
 import { invokeControlAction } from './controls/controlResponseError'
-import { canAnswerControlRequest, controlPayloadFaultNotice, controlResponseNotice, isPeerAnsweringControlRequest } from './controls/controlResponseState'
+import { canAnswerControlRequest, controlPayloadFaultNotice, controlRequestImageScope, controlResponseNotice, isPeerAnsweringControlRequest } from './controls/controlResponseState'
 import { DialogRequestActions, DialogRequestContent } from './controls/DialogRequestControl'
 import { ElicitationActions, ElicitationContent } from './controls/ElicitationControl'
 import { ExitPlanModeActions } from './controls/ExitPlanModeControl'
@@ -97,6 +97,12 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
   return (
     <Show when={props.request}>
       {(request) => {
+        const fallbackScopeId = createUniqueId()
+        const planContext = {
+          get imageScope() {
+            return controlRequestImageScope(request(), fallbackScopeId)
+          },
+        }
         const responseNotice = createMemo(() =>
           controlResponseNotice(request().responseState, {
             originClientId: request().originClientId,
@@ -234,6 +240,7 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
                             toolName="Plan"
                             title="Proposed plan"
                             planText={text()}
+                            context={planContext}
                           />
                         )}
                       </Show>

@@ -439,17 +439,12 @@ describe('workers section header actions', () => {
       getWorkspacesForGroup: () => [],
       activeWorkspaceId: null,
       wsOps: {
-        startRename: vi.fn(),
+        renameWorkspace: vi.fn(),
         moveWorkspace: vi.fn(),
         archiveWorkspace: vi.fn(),
         unarchiveWorkspace: vi.fn(),
         deleteWorkspace: vi.fn(),
         isWorkspaceArchived: () => false,
-        renamingWorkspaceId: () => null,
-        renameValue: () => '',
-        onRenameInput: vi.fn(),
-        commitRename: vi.fn(),
-        cancelRename: vi.fn(),
         isWorkspaceLoading: () => false,
       } as unknown as SectionDefContext['wsOps'],
       workers: [

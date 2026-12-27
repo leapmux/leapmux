@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { createEffect, createSignal, createUniqueId, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, Show } from 'solid-js'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { CollapsibleToggle } from '~/components/common/CollapsibleToggle'
@@ -49,6 +49,15 @@ export const GoalObjective: Component<GoalObjectiveProps> = (props) => {
   const [expanded, setExpanded] = createSignal(false)
   // The clamped box, so the disclosure can point at what it opens.
   const bodyId = createUniqueId()
+  const objectiveGeneration = createMemo(
+    on(() => props.objective, (_input, _prevInput, prev: number | undefined) => (prev ?? 0) + 1),
+    0,
+  )
+  const markdownContext = {
+    get imageScope() {
+      return `goal:${bodyId}:${objectiveGeneration()}`
+    },
+  }
   const [overflows, setOverflows] = createSignal(false)
   let boxEl: HTMLDivElement | undefined
   let contentEl: HTMLDivElement | undefined
@@ -136,7 +145,7 @@ export const GoalObjective: Component<GoalObjectiveProps> = (props) => {
           {/* The measured element. It exists so the ResizeObserver has
               something that actually changes size -- see `onMount`. */}
           <div ref={contentEl}>
-            <MarkdownText text={props.objective} disableLinkTooltips={overflows() && !expanded()} />
+            <MarkdownText text={props.objective} context={markdownContext} disableLinkTooltips={overflows() && !expanded()} />
           </div>
         </div>
       </Tooltip>

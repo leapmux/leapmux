@@ -71,9 +71,6 @@ interface MoveTarget {
 export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   const store = props.sectionStore
 
-  const [renamingWorkspaceId, setRenamingWorkspaceId] = createSignal<string | null>(null)
-  const [renameValue, setRenameValue] = createSignal('')
-
   // Per-workspace loading state (ref-counted to handle concurrent operations).
   const [loadingCounts, setLoadingCounts] = createSignal<Map<string, number>>(new Map())
 
@@ -162,53 +159,17 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   /**
-   * Open the inline rename input for one workspace row.
+   * Persist a workspace rename after cleaning the raw title.
    *
-   * It refuses an ARCHIVED workspace, because the hub does: `RenameWorkspace`
-   * answers FailedPrecondition there. Hiding the menu item is not enough -- the
-   * row's own double-click reaches this directly, so a user could open the
-   * input, type a name, and collect a "Failed to rename workspace" toast for a
-   * control the app offered. `WorkspaceTabTree.startEditing` guards the sibling
-   * tab operation the same way, for the same reason.
+   * Refuses an ARCHIVED workspace, because the hub answers `RenameWorkspace`
+   * with FailedPrecondition there (and a row can be dragged onto Archived while
+   * its inline input is still open). Uses `cleanName` rather than
+   * `sanitizeName` so over-limit titles are trimmed to the hub limit instead of
+   * forwarded raw and rejected.
    */
-  const startRename = (workspace: Workspace) => {
-    if (isWorkspaceArchived(workspace.id))
-      return
-    setRenamingWorkspaceId(workspace.id)
-    setRenameValue(workspace.title || 'Untitled')
-  }
-
-  const cancelRename = () => {
-    setRenamingWorkspaceId(null)
-    setRenameValue('')
-  }
-
-  const commitRename = async () => {
-    const id = renamingWorkspaceId()
-    // Send the CLEANED and CUT title, not the raw one: the hub applies this rule
-    // to whatever arrives, so the raw text left the sidebar showing one name
-    // while the hub stored another until the next refresh overwrote it. An
-    // empty result means nothing survived the clean, which is the same answer
-    // an empty input gets.
-    //
-    // `cleanName`, not `sanitizeName`. The two differ on LENGTH: `sanitizeName`
-    // REPORTS an over-limit title in its `error` and still returns the full
-    // over-limit value, so reading `.value` alone forwarded a title the hub then
-    // refused -- the user got a generic "Failed to rename workspace" for a
-    // condition the client had already computed. `cleanName` cuts to the same
-    // limit the hub enforces and never refuses, which is what the sibling
-    // `renameTab` uses for exactly this reason.
-    const title = cleanName(renameValue())
-    // Consume the edit before blur can submit it again. The reply must
-    // leave any editor opened during the request alone.
-    cancelRename()
-    if (!id || !title)
-      return
-    // Archived between opening the input and committing it. `startRename`
-    // refuses an archived workspace, but the row's grip stays draggable while
-    // the input is open, so a user can drag the row onto Archived and the blur
-    // then commits into a rename the hub answers with FailedPrecondition.
-    if (isWorkspaceArchived(id))
+  const renameWorkspace = async (id: string, rawTitle: string) => {
+    const title = cleanName(rawTitle)
+    if (!id || !title || isWorkspaceArchived(id))
       return
     const done = startWorkspaceLoading(id)
     try {
@@ -663,17 +624,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   return {
-    // Signals
-    renamingWorkspaceId,
-    renameValue,
-
     // Grouping
     buildSectionGroups,
 
     // Operations
-    startRename,
-    cancelRename,
-    commitRename,
+    renameWorkspace,
     moveWorkspace,
     archiveWorkspace,
     unarchiveWorkspace,
@@ -685,7 +640,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     canAddToSection,
     isWorkspaceArchived,
     isWorkspaceLoading,
-    onRenameInput: (v: string) => setRenameValue(v),
 
     // DnD
     handleWorkspaceDragEnd,

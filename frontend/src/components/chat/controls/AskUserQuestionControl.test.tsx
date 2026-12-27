@@ -3,14 +3,20 @@ import type { FileAttachment } from '../attachments'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState, ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { workerFile } from '~/api/workerRpc'
+import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
+import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import { testAttachment } from '~/test-support/attachments'
 import { decisionValue } from '~/test-support/controlDecisions'
 import { ControlRequestActions } from '~/test-support/controlRequestBanner'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { pngBase64 } from '~/test-support/pngFixture'
 import { AskUserQuestionActions, AskUserQuestionContent, submitBlockedReason, trySubmitAskUserQuestion } from './AskUserQuestionControl'
 import { createControlAnswerState } from './types'
 
@@ -1055,5 +1061,97 @@ describe('AskUserQuestionControl attachments', () => {
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
     expect(clearPageAttachments).not.toHaveBeenCalled()
     expect(state.customTexts()[0] ?? '').toBe('')
+  })
+
+  it('revalidates overwritten local Markdown images when a new control request replaces the previous one in place', async () => {
+    _resetLocalMarkdownImageCacheForTest()
+    const bytesV1 = Uint8Array.from(atob(pngBase64(16, 16)), ch => ch.charCodeAt(0))
+    const bytesV2 = Uint8Array.from(atob(pngBase64(32, 24)), ch => ch.charCodeAt(0))
+    let current = {
+      bytes: bytesV1,
+      modTime: '2026-12-27T13:00:00.000000000Z',
+    }
+    let nextUrl = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:question-img-${++nextUrl}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockImplementation(async (_workerId, req) =>
+      create(ReadFileResponseSchema, {
+        path: req.path ?? '/repo/mockup.png',
+        content: current.bytes,
+        totalSize: BigInt(current.bytes.length),
+        modTime: current.modTime,
+      }),
+    )
+    const statFileSpy = vi.spyOn(workerFile, 'statFile').mockImplementation(async (_workerId, req) =>
+      create(StatFileResponseSchema, {
+        info: create(FileInfoSchema, {
+          name: 'mockup.png',
+          path: req.path ?? '/repo/mockup.png',
+          size: BigInt(current.bytes.length),
+          modTime: current.modTime,
+        }),
+        canonicalPath: req.path ?? '/repo/mockup.png',
+      }),
+    )
+
+    const questions: ControlQuestion[] = [
+      {
+        question: 'Pick a mockup',
+        options: [
+          { label: 'Option A', preview: '![Mockup](./mockup.png)' },
+        ],
+      },
+    ]
+    const [request, setRequest] = createSignal(questionRequest('req-1', questions))
+
+    try {
+      const { container } = render(() => (
+        <MarkdownLocalLinkProvider
+          value={{
+            workerId: 'w-1',
+            baseDir: '/repo',
+            workingDir: '/repo',
+            homeDir: '/home/alice',
+            flavor: 'posix',
+            onActivate: () => {},
+          }}
+        >
+          <AskUserQuestionContent
+            request={request()}
+            answerState={createControlAnswerState()}
+            questions={questions}
+            message="![Mockup](./mockup.png)"
+          />
+        </MarkdownLocalLinkProvider>
+      ))
+      await settleWorkerReplies()
+
+      await waitFor(() => {
+        const imgs = [...container.querySelectorAll('img')]
+        expect(imgs).toHaveLength(2)
+        expect(imgs.every(img => img.getAttribute('src') === 'blob:question-img-1')).toBe(true)
+      })
+      expect(readFileSpy).toHaveBeenCalledTimes(1)
+      expect(statFileSpy).toHaveBeenCalledTimes(0)
+
+      current = {
+        bytes: bytesV2,
+        modTime: '2026-12-27T13:01:00.000000000Z',
+      }
+      setRequest(questionRequest('req-2', questions))
+      await settleWorkerReplies()
+
+      await waitFor(() => {
+        const imgs = [...container.querySelectorAll('img')]
+        expect(imgs).toHaveLength(2)
+        expect(imgs.every(img => img.getAttribute('src') === 'blob:question-img-2')).toBe(true)
+      })
+      expect(statFileSpy).toHaveBeenCalledTimes(1)
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      _resetLocalMarkdownImageCacheForTest()
+      vi.restoreAllMocks()
+    }
   })
 })

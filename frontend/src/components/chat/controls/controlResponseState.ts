@@ -1,6 +1,10 @@
 import type { ControlPayloadFault, ControlPrompt } from '~/components/chat/model/controlPrompt'
+import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { ControlRequest } from '~/stores/control.store'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { localStorageGet, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
+import { isObject } from '~/lib/jsonPick'
+import { requestInstanceId } from '~/stores/control.store'
 
 export function canAnswerControlRequest(request: ControlRequest | null | undefined): boolean {
   return request?.responseState === undefined || request.responseState === ControlResponseState.READY
@@ -77,18 +81,63 @@ export function controlEditorPurpose(
 }
 
 /**
+ * Storage key for one control request instance's saved answer state (selections,
+ * custom text, current page, switches, and choices).
+ */
+export function controlStateStorageKey(request: ControlRequest): SyncLocalKey {
+  return `${PREFIX_CONTROL_STATE}${request.agentId}:${requestInstanceId(request)}`
+}
+
+/**
+ * Synchronously read the persisted `currentPage` of a single-request question
+ * when valid for its question count. Returns `undefined` when no saved page
+ * applies (non-question request, multi-request group, missing/corrupt entry).
+ */
+export function savedControlCurrentPage(
+  request: ControlRequest | null,
+  questionGroup: readonly ControlRequest[] = [],
+): number | undefined {
+  if (!request || !request.agentId || questionGroup.length > 1 || request.prompt.kind !== 'question')
+    return undefined
+  let stored: unknown
+  try {
+    stored = localStorageGet<unknown>(controlStateStorageKey(request))
+  }
+  catch {
+    return undefined
+  }
+  if (!isObject(stored))
+    return undefined
+  const page = stored.currentPage
+  if (typeof page === 'number' && Number.isInteger(page) && page >= 0 && page < request.prompt.questions.length)
+    return page
+  return undefined
+}
+
+/**
  * Whether the composer can accept text for the active control request (or
  * grouped non-blocking questions). Returns true when no request is shown,
  * because the ordinary chat composer is active.
  *
- * A multi-page question returns true when at least one page allows custom text;
- * `AgentEditorPanel` decides per page once it restores the saved page.
+ * When `currentPage` is supplied (such as from `savedControlCurrentPage` for an
+ * unmounted tab), checks that specific page; otherwise a multi-page question
+ * returns true when at least one page allows custom text.
  */
 export function controlAcceptsComposerText(
   request: ControlRequest | null,
   questionGroup: readonly ControlRequest[] = [],
+  currentPage?: number,
 ): boolean {
-  return controlEditorPurpose(request, questionGroup) !== 'none'
+  return controlEditorPurpose(request, questionGroup, currentPage) !== 'none'
+}
+
+/**
+ * Local Markdown image cache scope for a control request.
+ * Isolates requests across agents and reused provider request IDs while
+ * sharing one scope across fields and pages of the same request instance.
+ */
+export function controlRequestImageScope(request: ControlRequest, fallbackScopeId: string): string {
+  return `control:${request.agentId}:${requestInstanceId(request) || fallbackScopeId}`
 }
 
 /**

@@ -20,6 +20,7 @@ import {
 } from '~/lib/linkFragments'
 import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { deferred } from '~/test-support/async'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { pngBytes } from '~/test-support/imageBytes'
 import { createManualFrames } from '~/test-support/manualFrames'
@@ -843,6 +844,130 @@ describe('MarkdownFileView floating table of contents', () => {
       expect(readFileSpy).toHaveBeenCalledTimes(2)
     }
     finally {
+      _resetLocalMarkdownImageCacheForTest()
+    }
+  })
+
+  it('revalidates embedded local images silently in place on tab and document visibility re-entry without changing Markdown bytes', async () => {
+    _resetLocalMarkdownImageCacheForTest()
+    const bytesV1 = new Uint8Array(pngBytes(16, 16))
+    const bytesV2 = new Uint8Array(pngBytes(48, 32))
+    const bytesV3 = new Uint8Array(pngBytes(64, 48))
+    let current = {
+      bytes: bytesV1,
+      modTime: '2026-12-27T13:00:00.000000000Z',
+    }
+    let nextUrl = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:mdfile-vis-${++nextUrl}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockImplementation(async (_workerId, req) =>
+      create(ReadFileResponseSchema, {
+        path: req.path ?? '/repo/chart.png',
+        content: current.bytes,
+        totalSize: BigInt(current.bytes.length),
+        modTime: current.modTime,
+      }),
+    )
+    let statGate: ReturnType<typeof deferred<void>> | null = null
+    const statFileSpy = vi.spyOn(workerFile, 'statFile').mockImplementation(async (_workerId, req) => {
+      if (statGate)
+        await statGate.promise
+      return create(StatFileResponseSchema, {
+        info: create(FileInfoSchema, {
+          name: 'chart.png',
+          path: req.path ?? '/repo/chart.png',
+          size: BigInt(current.bytes.length),
+          modTime: current.modTime,
+        }),
+        canonicalPath: req.path ?? '/repo/chart.png',
+      })
+    })
+
+    const content = new TextEncoder().encode('![Chart](./chart.png)')
+    const [visible, setVisible] = createSignal(true)
+    const localCtx = {
+      workerId: 'w-1',
+      baseDir: '/repo',
+      workingDir: '/repo',
+      homeDir: '/home/alice',
+      flavor: 'posix' as const,
+      onActivate: () => {},
+    }
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+
+    try {
+      const view = render(() => (
+        <MarkdownLocalLinkProvider value={localCtx}>
+          <MarkdownFileView
+            content={content}
+            filePath="/repo/README.md"
+            totalSize={content.length}
+            mode="render"
+            visible={visible()}
+          />
+        </MarkdownLocalLinkProvider>
+      ))
+      await settleWorkerReplies()
+
+      const initialImg = await waitFor(() => {
+        const img = view.container.querySelector('img')
+        expect(img?.getAttribute('src')).toBe('blob:mdfile-vis-1')
+        return img!
+      })
+      expect(readFileSpy).toHaveBeenCalledTimes(1)
+      expect(statFileSpy).toHaveBeenCalledTimes(0)
+
+      // Overwrite the image on disk without changing the .md bytes, then hide and re-show the tab.
+      current = {
+        bytes: bytesV2,
+        modTime: '2026-12-27T13:01:00.000000000Z',
+      }
+      statGate = deferred<void>()
+      setVisible(false)
+      setVisible(true)
+
+      // While statFile is in flight, the previous <img> stays mounted (no fallback flash).
+      await waitFor(() => expect(statFileSpy).toHaveBeenCalledTimes(1))
+      expect(view.container.querySelector('img')).toBe(initialImg)
+      expect(view.container.querySelector('img')?.getAttribute('src')).toBe('blob:mdfile-vis-1')
+
+      statGate.resolve()
+      statGate = null
+      const v2Img = await waitFor(() => {
+        const img = view.container.querySelector('img')
+        expect(img?.getAttribute('src')).toBe('blob:mdfile-vis-2')
+        return img!
+      })
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+
+      // Re-entering visibility when the image did not change reuses the exact <img> DOM node with zero readFile.
+      setVisible(false)
+      setVisible(true)
+      await waitFor(() => expect(statFileSpy).toHaveBeenCalledTimes(2))
+      await settleWorkerReplies()
+      expect(view.container.querySelector('img')).toBe(v2Img)
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+
+      // Document visibility re-entry also revalidates silently in place.
+      current = {
+        bytes: bytesV3,
+        modTime: '2026-12-27T13:02:00.000000000Z',
+      }
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+
+      await waitFor(() => expect(view.container.querySelector('img')?.getAttribute('src')).toBe('blob:mdfile-vis-3'))
+      expect(statFileSpy).toHaveBeenCalledTimes(3)
+      expect(readFileSpy).toHaveBeenCalledTimes(3)
+    }
+    finally {
+      if (visibilityDescriptor)
+        Object.defineProperty(document, 'visibilityState', visibilityDescriptor)
+      else
+        Reflect.deleteProperty(document, 'visibilityState')
+      document.dispatchEvent(new Event('visibilitychange'))
       _resetLocalMarkdownImageCacheForTest()
     }
   })

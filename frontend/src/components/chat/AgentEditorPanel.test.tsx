@@ -16,7 +16,7 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
-import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
+import { flushStorageWrites, localStorageGet, localStorageSet, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
@@ -897,12 +897,12 @@ describe('AgentEditorPanel', () => {
     // for it. The cleanup derives the page count from the request, so it must
     // leave this key alone rather than sweep a guessed range of page indices.
     saveDraft('a1-ctrl-plan-1-q-3', 'not a key this request can write', 0)
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:plan-1`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:plan-1`, {
       selections: {
         0: ['Postgres'],
       },
     })
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:bash-1`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:bash-1`, {
       selections: {
         0: ['MySQL'],
       },
@@ -914,9 +914,9 @@ describe('AgentEditorPanel', () => {
 
     await vi.waitFor(async () => expect((await loadDraft('a1-ctrl-plan-1')).content).toBe(''))
     expect((await loadDraft('a1-ctrl-plan-1-q-3')).content).toBe('not a key this request can write')
-    expect(await localStorageLoad(`${PREFIX_CONTROL_STATE}a1:plan-1`)).toBeUndefined()
+    expect(localStorageGet(`${PREFIX_CONTROL_STATE}a1:plan-1`)).toBeUndefined()
     expect((await loadDraft('a1-ctrl-bash-1')).content).toBe('queued sibling reason')
-    expect(await localStorageLoad(`${PREFIX_CONTROL_STATE}a1:bash-1`)).toEqual({
+    expect(localStorageGet(`${PREFIX_CONTROL_STATE}a1:bash-1`)).toEqual({
       selections: {
         0: ['MySQL'],
       },
@@ -941,13 +941,14 @@ describe('AgentEditorPanel', () => {
     saveDraft('a1-ctrl-ask-1-q-0', 'note for the first question', 0)
     saveDraft('a1-ctrl-ask-1-q-1', 'note for the second question', 0)
     saveDraft('a1-ctrl-bash-1', 'queued sibling reason', 0)
-    expect(await localStorageStore(`${PREFIX_CONTROL_STATE}a1:ask-1`, {
+    await flushStorageWrites()
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:ask-1`, {
       selections: {
         0: ['Postgres'],
         1: ['Bun'],
       },
       currentPage: 1,
-    }).durable).toBe(true)
+    })
     renderPanel({ controlStore, onControlAnswer })
 
     await waitForControlActionsReady()
@@ -1109,7 +1110,7 @@ describe('AgentEditorPanel', () => {
     await waitFor(() => expect(bypassRadio()).toBeChecked())
   })
 
-  it('blocks plan approval until the saved permission choice restores', async () => {
+  it('restores the saved permission choice synchronously so plan approval uses it immediately', async () => {
     const controlStore = createControlStore()
     const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
     addControlRequest(controlStore, {
@@ -1117,10 +1118,10 @@ describe('AgentEditorPanel', () => {
       ...planRequest(),
       claimToken: 'claim-1',
     })
-    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1`
-    expect(await localStorageStore(key, {
+    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1` as const
+    localStorageSet(key, {
       choices: { 'control-permissions-pill': 'bypass' },
-    }).durable).toBe(true)
+    })
 
     renderPanel({
       controlStore,
@@ -1132,11 +1133,7 @@ describe('AgentEditorPanel', () => {
     })
 
     const approve = screen.getByTestId('plan-approve-btn')
-    expect(approve).toBeDisabled()
-    fireEvent.click(approve)
-    expect(onControlAnswer).not.toHaveBeenCalled()
-
-    await waitFor(() => expect(within(screen.getByRole('radiogroup', { name: 'Permissions' })).getByRole('radio', { name: 'Bypass' })).toBeChecked())
+    expect(within(screen.getByRole('radiogroup', { name: 'Permissions' })).getByRole('radio', { name: 'Bypass' })).toBeChecked()
     expect(approve).not.toBeDisabled()
     fireEvent.click(approve)
 
@@ -1218,18 +1215,18 @@ describe('AgentEditorPanel', () => {
       claimToken: 'claim-1',
     })
     renderPanel({ controlStore, onControlAnswer })
-    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1`
+    const key = `${PREFIX_CONTROL_STATE}a1:plan-1:claim-1` as const
 
     await waitForControlActionsReady()
     fireEvent.click(screen.getByTestId('plan-clear-context-checkbox').querySelector('input[type="checkbox"]')!)
-    await waitFor(async () => {
-      expect((await localStorageLoad<{ switches?: Record<string, boolean> }>(key))?.switches)
+    await waitFor(() => {
+      expect((localStorageGet<{ switches?: Record<string, boolean> }>(key))?.switches)
         .toEqual({ 'plan-clear-context-checkbox': true })
     })
 
     fireEvent.click(screen.getByTestId('plan-approve-btn'))
 
-    await vi.waitFor(async () => expect(await localStorageLoad(key)).toBeUndefined())
+    await vi.waitFor(() => expect(localStorageGet(key)).toBeUndefined())
     // The choice still reached the decision; only the saved copy is gone.
     const [, answer] = onControlAnswer.mock.calls[0] ?? []
     expect(submittedDecision(answer, 'plan')).toMatchObject({ approve: true, clearContext: true })
@@ -1288,13 +1285,13 @@ describe('AgentEditorPanel', () => {
       ...questionRequest(),
       claimToken: 'claim-1',
     })
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-1`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-1`, {
       selections: {
         0: ['MySQL'],
       },
       currentPage: 1,
     })
-    localStorageStore(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-2`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:ask-1:claim-2`, {
       selections: {
         0: ['Postgres'],
       },
@@ -1949,7 +1946,7 @@ describe('agent editor panel', () => {
       },
     })
     controlStore.addRequest('a1', request)
-    await localStorageStore(`${PREFIX_CONTROL_STATE}a1:q-pages:tok-pages`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:q-pages:tok-pages`, {
       selections: {},
       customTexts: {},
       currentPage: 1,
@@ -1983,7 +1980,7 @@ describe('agent editor panel', () => {
       },
     })
     controlStore.addRequest('a1', request)
-    await localStorageStore(`${PREFIX_CONTROL_STATE}a1:q-mixed:tok-mixed`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}a1:q-mixed:tok-mixed`, {
       selections: {},
       customTexts: {},
       currentPage: 1,
@@ -4065,12 +4062,6 @@ describe('agent editor panel control request attachments', () => {
         await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
         fireEvent.click(screen.getByTestId('send-button'))
         await waitFor(() => expect(screen.getByTestId('file-input')).toBeDisabled())
-      },
-    },
-    {
-      reason: 'Loading your saved answer…',
-      refuse: async ({ controlStore }) => {
-        addControlRequest(controlStore, { requestId: 'r1', claimToken: 'tok-r1', editorRole: 'feedback', ...permissionRequest() })
       },
     },
     {

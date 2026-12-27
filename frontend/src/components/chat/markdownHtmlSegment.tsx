@@ -347,9 +347,11 @@ function renderPremeasureImageBox(span: HTMLElement, width: number, height: numb
 }
 
 interface ActiveImageEntry {
+  identityKey: string
   controller: AbortController
   spans: HTMLElement[]
   lease?: LocalMarkdownImageLease | undefined
+  previousLease?: LocalMarkdownImageLease | undefined
   errorReason?: string | undefined
   dims?: { width: number, height: number } | null | undefined
   endReadiness?: (() => void) | undefined
@@ -384,6 +386,8 @@ function disposeImageEntry(entry: ActiveImageEntry): void {
   entry.endReadiness = undefined
   entry.lease?.release()
   entry.lease = undefined
+  entry.previousLease?.release()
+  entry.previousLease = undefined
 }
 
 function useLocalMarkdownImageHydration(opts: {
@@ -459,10 +463,22 @@ function useLocalMarkdownImageHydration(opts: {
     }
 
     // Group spans by full request key so duplicate occurrences and streaming chunks
-    // share one live entry and one in-flight RPC.
-    const grouped = new Map<string, { rawSrc: string, spans: HTMLElement[] }>()
+    // share one live entry and one in-flight RPC. Track the scope-free identity key
+    // alongside it so scope-only revalidation can keep the current <img> mounted
+    // until the replacement probe settles.
+    const grouped = new Map<string, { identityKey: string, rawSrc: string, spans: HTMLElement[] }>()
+    const groupedIdentities = new Set<string>()
     for (const span of spans) {
       const rawSrc = span.getAttribute(LOCAL_IMAGE_ATTRIBUTE) ?? ''
+      const identityKey = JSON.stringify([
+        mode,
+        workerId,
+        baseDir,
+        workingDir,
+        homeDir,
+        flavor,
+        rawSrc,
+      ])
       const key = JSON.stringify([
         mode,
         workerId,
@@ -473,23 +489,42 @@ function useLocalMarkdownImageHydration(opts: {
         imageScope,
         rawSrc,
       ])
-      getOrCreate(grouped, key, () => ({ rawSrc, spans: [] })).spans.push(span)
+      groupedIdentities.add(identityKey)
+      getOrCreate(grouped, key, () => ({ identityKey, rawSrc, spans: [] })).spans.push(span)
     }
 
     // Dispose any prior entries no longer used by the current HTML, mode, or context.
+    // When an entry changes only by `imageScope` in full mode, transfer its rendered
+    // lease to the replacement entry so the user sees no fallback flash while
+    // revalidation runs.
+    const priorLeaseByIdentity = new Map<string, LocalMarkdownImageLease>()
     for (const [key, entry] of activeImages) {
       if (!grouped.has(key)) {
+        if (mode === 'full' && groupedIdentities.has(entry.identityKey) && !priorLeaseByIdentity.has(entry.identityKey)) {
+          const reusable = entry.lease ?? entry.previousLease
+          if (reusable && reusable.result.kind === 'ok') {
+            if (entry.lease === reusable)
+              entry.lease = undefined
+            else
+              entry.previousLease = undefined
+            priorLeaseByIdentity.set(entry.identityKey, reusable)
+          }
+        }
         disposeImageEntry(entry)
         activeImages.delete(key)
       }
     }
 
-    for (const [key, { rawSrc, spans: keySpans }] of grouped) {
+    for (const [key, { identityKey, rawSrc, spans: keySpans }] of grouped) {
       const existing = activeImages.get(key)
       if (existing) {
         existing.spans = keySpans
         if (existing.lease) {
           applyImageLeaseToSpans(keySpans, existing.lease)
+          continue
+        }
+        if (existing.previousLease) {
+          applyImageLeaseToSpans(keySpans, existing.previousLease)
           continue
         }
         if (existing.errorReason !== undefined) {
@@ -507,6 +542,10 @@ function useLocalMarkdownImageHydration(opts: {
         continue
       }
 
+      const inheritedLease = priorLeaseByIdentity.get(identityKey)
+      if (inheritedLease)
+        priorLeaseByIdentity.delete(identityKey)
+
       const req = {
         workerId,
         rawSrc,
@@ -522,6 +561,7 @@ function useLocalMarkdownImageHydration(opts: {
       const hit = peekLocalMarkdownImage(req)
       if (hit) {
         const entry: ActiveImageEntry = {
+          identityKey,
           controller: new AbortController(),
           spans: keySpans,
           lease: hit,
@@ -529,31 +569,43 @@ function useLocalMarkdownImageHydration(opts: {
         }
         activeImages.set(key, entry)
         applyImageLeaseToSpans(keySpans, hit)
+        inheritedLease?.release()
         continue
       }
 
       if (mode === 'defer') {
+        inheritedLease?.release()
         for (const span of keySpans)
           renderLocalImageFallback(span)
         continue
       }
 
       const entry: ActiveImageEntry = {
+        identityKey,
         controller: new AbortController(),
         spans: keySpans,
+        ...(inheritedLease
+          ? { previousLease: inheritedLease }
+          : {}),
         disposed: false,
       }
       activeImages.set(key, entry)
 
-      for (const span of keySpans)
-        renderLocalImageFallback(span)
+      let finishReadiness = () => {}
+      if (inheritedLease) {
+        applyImageLeaseToSpans(keySpans, inheritedLease)
+      }
+      else {
+        for (const span of keySpans)
+          renderLocalImageFallback(span)
 
-      const endRequest = imageReadiness.begin()
-      entry.endReadiness = endRequest
-      const finishReadiness = () => {
-        if (entry.endReadiness === endRequest)
-          entry.endReadiness = undefined
-        endRequest()
+        const endRequest = imageReadiness.begin()
+        entry.endReadiness = endRequest
+        finishReadiness = () => {
+          if (entry.endReadiness === endRequest)
+            entry.endReadiness = undefined
+          endRequest()
+        }
       }
 
       if (mode === 'premeasure') {
@@ -576,6 +628,8 @@ function useLocalMarkdownImageHydration(opts: {
               lease.release()
               return
             }
+            const prevLease = entry.previousLease
+            entry.previousLease = undefined
             if (lease.result.kind === 'ok') {
               entry.lease = lease
               applyImageLeaseToSpans(entry.spans, lease)
@@ -585,6 +639,7 @@ function useLocalMarkdownImageHydration(opts: {
               lease.release()
               applyImageLeaseToSpans(entry.spans, lease)
             }
+            prevLease?.release()
           })
           .catch(() => {
             // acquireLocalMarkdownImage converts failures into `{ kind: 'error' }`.
@@ -592,6 +647,9 @@ function useLocalMarkdownImageHydration(opts: {
           .finally(finishReadiness)
       }
     }
+
+    for (const leftover of priorLeaseByIdentity.values())
+      leftover.release()
   })
 }
 

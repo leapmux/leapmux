@@ -5,13 +5,12 @@ import type { ControlPrompt } from './model/controlPrompt'
 import type { ControlQuestion } from './model/question'
 import type { ProviderSettingChangeHandler } from './providerSettings'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { AsyncLocalKey } from '~/lib/browserStorage'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { ControlRequest } from '~/stores/control.store'
-import { createEffect, createMemo, on } from 'solid-js'
+import { batch, createEffect, createMemo, on } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
 import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
-import { localStorageDrop, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
+import { localStorageGet, localStorageRemove, localStorageSet } from '~/lib/browserStorage'
 import { clearDraft } from '~/lib/editor/draftPersistence'
 import { isObject } from '~/lib/jsonPick'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
@@ -21,7 +20,7 @@ import { clearAttachments, getAttachments as getCachedAttachments, hasPendingAtt
 import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
 import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
-import { canAnswerControlRequest, canSendControlResponse, controlEditorPurpose } from './controls/controlResponseState'
+import { canAnswerControlRequest, canSendControlResponse, controlEditorPurpose, controlStateStorageKey } from './controls/controlResponseState'
 import { decidePlanModeToggle } from './planModeToggle'
 import { pluginFor } from './providers/registry'
 import './providers'
@@ -353,11 +352,14 @@ export function useControlResponseHandling(
   const showInterrupt = () =>
     activityInterruptsWork(props.agentActivity ?? AgentActivityState.IDLE) && (props.canInterrupt ?? true)
 
-  // The saved answer of ONE request instance -- its selections, its typed notes,
-  // its page and its switches. `requestInstanceId` states why a request id alone
-  // is not enough.
-  const answerKey = (request: ControlRequest): AsyncLocalKey =>
-    `${PREFIX_CONTROL_STATE}${request.agentId}:${requestInstanceId(request)}`
+  const readSavedControlState = (request: ControlRequest): unknown => {
+    try {
+      return localStorageGet<unknown>(controlStateStorageKey(request))
+    }
+    catch {
+      return undefined
+    }
+  }
 
   // The request whose answer `answerState` holds right now (when not in a
   // non-blocking question group). The restore effect below assigns it; the
@@ -370,22 +372,10 @@ export function useControlResponseHandling(
   let groupOwner: ControlRequest[] = []
   let groupPageKeys: string[] = []
 
-  // The request a restore is currently READING for, or null when none is. The
-  // persist effect skips ONE write while it is set; see both effects for why.
-  let restoringFor: ControlRequest | null = null
-
-  // Instance IDs of grouped requests whose persisted answers are currently
-  // being read asynchronously, so the persist effect does not overwrite them
-  // with blanks while sibling pages change.
-  const restoringGroupIds = new Set<string>()
   // Instance IDs of grouped requests whose drafts were just cleaned up after
   // answering/skipping, so the deferred persist effect does not re-create their
   // storage keys before the remap effect drops them from `groupOwner`.
   const cleanedGroupIds = new Set<string>()
-
-  // Bumped per restore, so a read that resolves after a newer one started
-  // neither applies its answers nor clears the newer run's `restoringFor`.
-  let restoreToken = 0
 
   const pageKeysForGroup = (group: readonly ControlRequest[]): string[] => {
     const keys: string[] = []
@@ -498,133 +488,92 @@ export function useControlResponseHandling(
           }
           const addedRequests = group.filter(req => !prevIds.has(requestInstanceId(req)))
           answerOwner = null
-          restoringFor = null
           groupOwner = group
           groupPageKeys = nextPageKeys
-          answerState.setResponseError('')
-          answerState.setSelections(nextSelections)
-          answerState.setCustomTexts(nextCustomTexts)
-          answerState.setCurrentPage(nextPage)
-          answerState.setReady(true)
-
           if (addedRequests.length > 0 && props.agentId) {
-            const token = ++restoreToken
-            for (const req of addedRequests)
-              restoringGroupIds.add(requestInstanceId(req))
-            void Promise.all(
-              addedRequests.map(req => localStorageLoad<unknown>(answerKey(req)).catch(() => undefined)),
-            ).then((storedList) => {
-              for (const req of addedRequests)
-                restoringGroupIds.delete(requestInstanceId(req))
-              if (token !== restoreToken)
-                return
-              const curSelections = answerState.selections()
-              const curCustomTexts = answerState.customTexts()
-              let mergedSelections = curSelections
-              let mergedCustomTexts = curCustomTexts
-              addedRequests.forEach((req, idx) => {
-                const stored = storedList[idx]
-                if (!stored)
-                  return
-                const reqQuestions = questionFor(req)?.questions
-                const saved = normalizedSavedAnswer(stored, reqQuestions)
-                const inst = requestInstanceId(req)
-                const count = reqQuestions?.length ?? 0
-                for (let q = 0; q < count; q++) {
-                  const flatIdx = groupPageKeys.indexOf(`${inst}:${q}`)
-                  if (flatIdx < 0)
-                    continue
-                  const hasMemSel = (curSelections[flatIdx]?.length ?? 0) > 0
-                  const hasMemText = (curCustomTexts[flatIdx]?.length ?? 0) > 0
-                  if (!hasMemSel && !hasMemText) {
-                    const savedSel = saved.selections?.[q]
-                    if (savedSel) {
-                      if (mergedSelections === curSelections)
-                        mergedSelections = { ...curSelections }
-                      mergedSelections[flatIdx] = savedSel
-                    }
-                    const savedText = saved.customTexts?.[q]
-                    if (savedText) {
-                      if (mergedCustomTexts === curCustomTexts)
-                        mergedCustomTexts = { ...curCustomTexts }
-                      mergedCustomTexts[flatIdx] = savedText
-                    }
-                  }
+            for (const req of addedRequests) {
+              const stored = readSavedControlState(req)
+              if (!stored)
+                continue
+              const reqQuestions = questionFor(req)?.questions
+              const saved = normalizedSavedAnswer(stored, reqQuestions)
+              const inst = requestInstanceId(req)
+              const count = reqQuestions?.length ?? 0
+              for (let q = 0; q < count; q++) {
+                const flatIdx = groupPageKeys.indexOf(`${inst}:${q}`)
+                if (flatIdx < 0)
+                  continue
+                const hasMemSel = (nextSelections[flatIdx]?.length ?? 0) > 0
+                const hasMemText = (nextCustomTexts[flatIdx]?.length ?? 0) > 0
+                if (!hasMemSel && !hasMemText) {
+                  const savedSel = saved.selections?.[q]
+                  if (savedSel)
+                    nextSelections[flatIdx] = savedSel
+                  const savedText = saved.customTexts?.[q]
+                  if (savedText)
+                    nextCustomTexts[flatIdx] = savedText
                 }
-              })
-              if (mergedSelections !== curSelections)
-                answerState.setSelections(mergedSelections)
-              if (mergedCustomTexts !== curCustomTexts)
-                answerState.setCustomTexts(mergedCustomTexts)
-              applyGroupQuestionDefaults(groupOwner)
-            })
+              }
+            }
           }
-          else {
+          batch(() => {
+            answerState.setResponseError('')
+            answerState.setSelections(nextSelections)
+            answerState.setCustomTexts(nextCustomTexts)
+            answerState.setCurrentPage(nextPage)
             applyGroupQuestionDefaults(group)
-          }
+            answerState.setReady(true)
+          })
           return
         }
 
         // Entering a non-blocking question group from null or from a blocking request.
         answerOwner = null
-        restoringFor = null
         groupOwner = group
         groupPageKeys = nextPageKeys
-        answerState.setResponsePending(false)
-        answerState.setResponseError('')
-        answerState.setReady(!props.agentId)
-        const token = ++restoreToken
-        restoringGroupIds.clear()
         cleanedGroupIds.clear()
-        for (const req of group)
-          restoringGroupIds.add(requestInstanceId(req))
-        if (prev !== undefined) {
-          answerState.setSelections({})
-          answerState.setCustomTexts({})
-          answerState.setCurrentPage(0)
-          answerState.setSwitches({})
-          answerState.setChoices({})
-          answerState.setSecrets({})
-        }
-        if (!props.agentId) {
-          restoringGroupIds.clear()
-          return
-        }
-        void Promise.all(
-          group.map(req => localStorageLoad<unknown>(answerKey(req)).catch(() => undefined)),
-        ).then((storedList) => {
-          if (token !== restoreToken)
-            return
-          restoringGroupIds.clear()
-          if (isBlankAnswer(currentAnswer())) {
-            const restoredSelections: Record<number, string[]> = {}
-            const restoredCustomTexts: Record<number, string> = {}
-            let restoredPage = 0
-            let offset = 0
-            group.forEach((req, reqIdx) => {
-              const reqQuestions = questionFor(req)?.questions
-              const count = reqQuestions?.length ?? 0
-              const stored = storedList[reqIdx]
-              if (stored) {
-                const saved = normalizedSavedAnswer(stored, reqQuestions)
-                for (let q = 0; q < count; q++) {
-                  const savedSel = saved.selections?.[q]
-                  if (savedSel)
-                    restoredSelections[offset + q] = savedSel
-                  const savedText = saved.customTexts?.[q]
-                  if (savedText)
-                    restoredCustomTexts[offset + q] = savedText
-                }
-                if (group.length === 1 && saved.currentPage !== undefined)
-                  restoredPage = saved.currentPage
-              }
-              offset += count
-            })
-            answerState.setSelections(restoredSelections)
-            answerState.setCustomTexts(restoredCustomTexts)
-            answerState.setCurrentPage(restoredPage)
+        batch(() => {
+          answerState.setResponsePending(false)
+          answerState.setResponseError('')
+          if (prev !== undefined) {
+            answerState.setSelections({})
+            answerState.setCustomTexts({})
+            answerState.setCurrentPage(0)
+            answerState.setSwitches({})
+            answerState.setChoices({})
+            answerState.setSecrets({})
           }
-          applyGroupQuestionDefaults(group)
+          if (props.agentId) {
+            if (isBlankAnswer(currentAnswer())) {
+              const restoredSelections: Record<number, string[]> = {}
+              const restoredCustomTexts: Record<number, string> = {}
+              let restoredPage = 0
+              let offset = 0
+              for (const req of group) {
+                const reqQuestions = questionFor(req)?.questions
+                const count = reqQuestions?.length ?? 0
+                const stored = readSavedControlState(req)
+                if (stored) {
+                  const saved = normalizedSavedAnswer(stored, reqQuestions)
+                  for (let q = 0; q < count; q++) {
+                    const savedSel = saved.selections?.[q]
+                    if (savedSel)
+                      restoredSelections[offset + q] = savedSel
+                    const savedText = saved.customTexts?.[q]
+                    if (savedText)
+                      restoredCustomTexts[offset + q] = savedText
+                  }
+                  if (group.length === 1 && saved.currentPage !== undefined)
+                    restoredPage = saved.currentPage
+                }
+                offset += count
+              }
+              answerState.setSelections(restoredSelections)
+              answerState.setCustomTexts(restoredCustomTexts)
+              answerState.setCurrentPage(restoredPage)
+            }
+            applyGroupQuestionDefaults(group)
+          }
           answerState.setReady(true)
         })
         return
@@ -633,45 +582,31 @@ export function useControlResponseHandling(
       // Single-request path (blocking control requests, or non-groupable head).
       groupOwner = []
       groupPageKeys = []
-      restoringGroupIds.clear()
       cleanedGroupIds.clear()
       answerOwner = request
-      answerState.setResponsePending(false)
-      answerState.setResponseError('')
-      answerState.setReady(!request || !props.agentId)
-      const token = ++restoreToken
-      restoringFor = request
-      if (prev !== undefined) {
-        answerState.setSelections({})
-        answerState.setCustomTexts({})
-        answerState.setCurrentPage(0)
-        answerState.setSwitches({})
-        answerState.setChoices({})
-        answerState.setSecrets({})
-      }
-      if (!request || !props.agentId) {
-        restoringFor = null
-        return
-      }
-      void localStorageLoad<unknown>(answerKey(request)).then((stored) => {
-        if (token !== restoreToken)
-          return
-        restoringFor = null
-        if (stored && isBlankAnswer(currentAnswer())) {
-          const saved = normalizedSavedAnswer(stored, questionFor(request)?.questions)
-          answerState.setSelections(saved.selections ?? {})
-          answerState.setCustomTexts(saved.customTexts ?? {})
-          answerState.setCurrentPage(saved.currentPage ?? 0)
-          answerState.setSwitches(saved.switches ?? {})
-          answerState.setChoices(saved.choices ?? {})
+      batch(() => {
+        answerState.setResponsePending(false)
+        answerState.setResponseError('')
+        if (prev !== undefined) {
+          answerState.setSelections({})
+          answerState.setCustomTexts({})
+          answerState.setCurrentPage(0)
+          answerState.setSwitches({})
+          answerState.setChoices({})
+          answerState.setSecrets({})
         }
-        applyQuestionDefaults(request)
-        answerState.setReady(true)
-      }).catch(() => {
-        if (token !== restoreToken)
-          return
-        restoringFor = null
-        applyQuestionDefaults(request)
+        if (request && props.agentId) {
+          const stored = readSavedControlState(request)
+          if (stored && isBlankAnswer(currentAnswer())) {
+            const saved = normalizedSavedAnswer(stored, questionFor(request)?.questions)
+            answerState.setSelections(saved.selections ?? {})
+            answerState.setCustomTexts(saved.customTexts ?? {})
+            answerState.setCurrentPage(saved.currentPage ?? 0)
+            answerState.setSwitches(saved.switches ?? {})
+            answerState.setChoices(saved.choices ?? {})
+          }
+          applyQuestionDefaults(request)
+        }
         answerState.setReady(true)
       })
     },
@@ -681,13 +616,13 @@ export function useControlResponseHandling(
   createEffect(() => {
     const group = activeQuestionGroup()
     if (group.length > 0) {
-      if (!answerState.ready() || restoringGroupIds.size > 0)
+      if (!answerState.ready())
         return
       applyGroupQuestionDefaults(group)
       return
     }
     const request = activeControlRequest()
-    if (!request || !answerState.ready() || restoringFor === request)
+    if (!request || !answerState.ready())
       return
     applyQuestionDefaults(request)
   })
@@ -724,18 +659,20 @@ export function useControlResponseHandling(
         const inst = requestInstanceId(req)
         if (cleanedGroupIds.has(inst))
           continue
-        if (restoringGroupIds.has(inst) && isBlankAnswer(seed))
+        const key = controlStateStorageKey(req)
+        if (isBlankAnswer(seed) && localStorageGet(key) === undefined)
           continue
-        localStorageStore(answerKey(req), seed)
+        localStorageSet(key, seed)
       }
       return
     }
     const owner = answerOwner
     if (!owner)
       return
-    if (restoringFor === owner && isBlankAnswer(value))
+    const key = controlStateStorageKey(owner)
+    if (isBlankAnswer(value) && localStorageGet(key) === undefined)
       return
-    localStorageStore(answerKey(owner), value)
+    localStorageSet(key, value)
   })
 
   // Discards the stored drafts of ONE answered request: its editor text on every page, and
@@ -748,7 +685,7 @@ export function useControlResponseHandling(
     const pages = questionFor(request)?.questions.length ?? 0
     for (let page = 0; page < pages; page++)
       clearDraft(controlDraftKey(request.agentId, request, page))
-    localStorageDrop(answerKey(request))
+    localStorageRemove(controlStateStorageKey(request))
     if (answerOwner === request)
       answerOwner = null
     if (groupOwner.includes(request))

@@ -83,17 +83,31 @@ func TestRunningToolElapsedLifecycleAndReplay(t *testing.T) {
 	assert.Equal(t, "span-b", runningSnap[contracts.RunningToolFieldSpanId])
 	assert.EqualValues(t, 20000, runningSnap[contracts.RunningToolFieldElapsedMs])
 
-	// When a permission check is also active, SessionInfoSnapshot exposes the
-	// permission check while SessionInfoReplayEvents still replays both.
+	// When a permission check is also active on a running tool, SessionInfoSnapshot
+	// preserves both permission_check and elapsed_ms while SessionInfoReplayEvents
+	// still replays both frames.
 	sink.BroadcastSessionInfo(permissionCheckInfo("sess-1", "span-b", true))
 	snapshot = svc.Output.SessionInfoSnapshot("agent-elapsed")
-	checkRaw, ok := snapshot[contracts.SessionInfoKeyRunningTool].(json.RawMessage)
-	require.True(t, ok)
+	rawSnap, err := json.Marshal(snapshot[contracts.SessionInfoKeyRunningTool])
+	require.NoError(t, err)
 	var checkSnap map[string]any
-	require.NoError(t, json.Unmarshal(checkRaw, &checkSnap))
+	require.NoError(t, json.Unmarshal(rawSnap, &checkSnap))
 	assert.Equal(t, true, checkSnap[contracts.RunningToolFieldPermissionCheck])
+	assert.EqualValues(t, 20000, checkSnap[contracts.RunningToolFieldElapsedMs])
 	require.Len(t, replayedRunningTools(t, svc, "agent-elapsed"), 2)
 	sink.BroadcastSessionInfo(permissionCheckInfo("sess-1", "span-b", nil))
+
+	// A permission check on a span without a recorded running start keeps
+	// permission_check without inventing elapsed_ms.
+	sink.BroadcastSessionInfo(permissionCheckInfo("sess-1", "span-check-only", true))
+	snapshot = svc.Output.SessionInfoSnapshot("agent-elapsed")
+	rawSnap, err = json.Marshal(snapshot[contracts.SessionInfoKeyRunningTool])
+	require.NoError(t, err)
+	var checkOnlySnap map[string]any
+	require.NoError(t, json.Unmarshal(rawSnap, &checkOnlySnap))
+	assert.Equal(t, true, checkOnlySnap[contracts.RunningToolFieldPermissionCheck])
+	assert.NotContains(t, checkOnlySnap, contracts.RunningToolFieldElapsedMs)
+	sink.BroadcastSessionInfo(permissionCheckInfo("sess-1", "span-check-only", nil))
 
 	// Closing the NoSpan spawn drops its running tool entry.
 	require.NoError(t, sink.PersistMessage(

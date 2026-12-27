@@ -13,6 +13,7 @@ import { MarkdownText } from '../MarkdownText'
 import { CollapsibleList } from './CollapsibleList'
 import { actionButtonClass, ControlActionRow } from './ControlActionRow'
 import { selectedOptions, typedWithOptions } from './controlDecision'
+import { controlRequestImageScope } from './controlResponseState'
 import { QuestionOptionItem } from './QuestionOptionItem'
 import { questionOptionValue } from './types'
 
@@ -222,6 +223,13 @@ export const AskUserQuestionContent: Component<{
   const questions = () => props.questions
   const currentPage = () => props.answerState.currentPage()
   const currentQuestion = () => questions()[currentPage()]
+  const fallbackScopeId = createUniqueId()
+  const imageScope = () => controlRequestImageScope(props.request, fallbackScopeId)
+  const markdownContext = {
+    get imageScope() {
+      return imageScope()
+    },
+  }
 
   return (
     <>
@@ -229,7 +237,7 @@ export const AskUserQuestionContent: Component<{
       <Show when={props.message}>
         {message => (
           <div data-testid="control-question-message">
-            <MarkdownText text={message()} />
+            <MarkdownText text={message()} context={markdownContext} />
           </div>
         )}
       </Show>
@@ -260,7 +268,7 @@ export const AskUserQuestionContent: Component<{
               <Show when={q().context}>
                 {context => (
                   <div class={styles.questionContext} data-testid="control-question-context">
-                    <MarkdownText text={context()} />
+                    <MarkdownText text={context()} context={markdownContext} />
                   </div>
                 )}
               </Show>
@@ -297,6 +305,7 @@ export const AskUserQuestionContent: Component<{
                               name={radioName}
                               checked={selected()[0] === questionOptionValue(opt)}
                               onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), false, questions().length)}
+                              imageScope={imageScope()}
                               {...(props.optionsDisabled === undefined
                                 ? {}
                                 : { disabled: props.optionsDisabled })}
@@ -317,6 +326,7 @@ export const AskUserQuestionContent: Component<{
                         type="checkbox"
                         checked={selected().includes(questionOptionValue(opt))}
                         onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), true, questions().length)}
+                        imageScope={imageScope()}
                         disabled={props.optionsDisabled === true || (maxed() && !selected().includes(questionOptionValue(opt)))}
                       />
                     )}

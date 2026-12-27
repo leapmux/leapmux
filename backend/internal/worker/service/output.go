@@ -2875,6 +2875,48 @@ func (s *agentOutputSink) runningToolSnapshots() []map[string]any {
 	return snapshots
 }
 
+// snapshotRunningTool returns the single running_tool object for
+// SessionInfoSnapshot. An active permission_check wins over plain running
+// tools and includes elapsed_ms when that same span has a live start instant.
+func (s *agentOutputSink) snapshotRunningTool() any {
+	s.sessionInfoMu.Lock()
+	defer s.sessionInfoMu.Unlock()
+	if len(s.activeToolSpans) == 0 {
+		return nil
+	}
+	retired := s.processOutputRetired.Load()
+	var (
+		hasCheck   bool
+		checkEntry activeToolSpan
+		hasRunning bool
+		runKey     runningToolSpanKey
+		runEntry   activeToolSpan
+	)
+	for _, key := range s.sortedActiveToolSpanKeysLocked() {
+		entry := s.activeToolSpans[key]
+		if len(entry.permissionCheck) > 0 {
+			hasCheck, checkEntry = true, entry
+		}
+		if !retired && entry.hasStartedAt {
+			hasRunning, runKey, runEntry = true, key, entry
+		}
+	}
+	if hasCheck {
+		if !retired && checkEntry.hasStartedAt {
+			var merged map[string]any
+			if json.Unmarshal(checkEntry.permissionCheck, &merged) == nil && merged != nil {
+				merged[contracts.RunningToolFieldElapsedMs] = max(int64(0), s.now().Sub(checkEntry.startedAt).Milliseconds())
+				return merged
+			}
+		}
+		return checkEntry.permissionCheck
+	}
+	if hasRunning {
+		return runningToolStartPayload(runKey.sessionID, runKey.spanID, s.now().Sub(runEntry.startedAt).Milliseconds())
+	}
+	return nil
+}
+
 // sessionInfoSnapshot returns the last value this sink broadcast for every
 // CACHED key, as the JSON bytes it shipped. json.RawMessage re-marshals those
 // bytes unchanged, so the replayed frame carries the exact encoding the live
@@ -3652,10 +3694,8 @@ func (h *OutputHandler) SessionInfoSnapshot(agentID string) map[string]any {
 		return nil
 	}
 	info := sink.mergedSessionInfo()
-	if checks := sink.permissionCheckSnapshots(); len(checks) > 0 {
-		info[contracts.SessionInfoKeyRunningTool] = checks[len(checks)-1]
-	} else if running := sink.runningToolSnapshots(); len(running) > 0 {
-		info[contracts.SessionInfoKeyRunningTool] = running[len(running)-1]
+	if runningTool := sink.snapshotRunningTool(); runningTool != nil {
+		info[contracts.SessionInfoKeyRunningTool] = runningTool
 	}
 	return info
 }

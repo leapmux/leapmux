@@ -24,6 +24,7 @@ import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, A
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { localStorageSet, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { getLayoutBridge, planTabClose, setLayoutBridge } from '~/lib/layout'
@@ -1103,6 +1104,30 @@ describe('TileRenderer selection destinations', () => {
       },
     }))
     expect(viewer).toHaveAttribute('data-selection-destination', 'Blocked agent')
+
+    // An unmounted multi-page question whose persisted currentPage sits on a choices-only
+    // page is skipped immediately instead of activating the tab and dropping the quote.
+    controlStore.removeRequest('matching', 'nb-no-text', 'tok-nb-no-text')
+    controlStore.removeRequest('matching', 'nb-with-text', 'tok-nb-with-text')
+    localStorageSet(`${PREFIX_CONTROL_STATE}matching:q-mixed-saved:tok-mixed-saved`, {
+      selections: {},
+      customTexts: {},
+      currentPage: 1,
+    })
+    controlStore.addRequest('matching', testControlRequest({
+      agentId: 'matching',
+      requestId: 'q-mixed-saved',
+      claimToken: 'tok-mixed-saved',
+      editorRole: 'answer',
+      prompt: {
+        kind: 'question',
+        questions: [
+          { question: 'Explain?', options: [{ label: 'A' }] },
+          { question: 'Pick only', options: [{ label: 'B' }], allowCustomText: false },
+        ],
+      },
+    }))
+    expect(viewer).toHaveAttribute('data-selection-destination', 'Fallback agent')
   })
 })
 

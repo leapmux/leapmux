@@ -3,7 +3,7 @@ import type { ArtifactBody } from './artifactData'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { ZoomMode } from '~/components/common/panZoomMath'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
-import { createMemo, Match, Show, Switch } from 'solid-js'
+import { createMemo, createUniqueId, Match, Show, Switch } from 'solid-js'
 import { createMarkdownLocalLinkWorkingDir, MarkdownLocalLinkProvider, useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
@@ -113,6 +113,7 @@ export function ArtifactDocument(props: {
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
   const artifactId = () => props.body.revision.ref?.artifactId ?? ''
+  const fallbackScopeId = createUniqueId()
   const view = () => artifactViewState(props.workerId, revisionId())
   const familyView = () => {
     const id = artifactId()
@@ -203,7 +204,7 @@ export function ArtifactDocument(props: {
                 blockKeyPrefix: 'document:',
                 imageScope: revisionId()
                   ? `artifact:${revisionId()}`
-                  : undefined,
+                  : `artifact-instance:${fallbackScopeId}`,
                 getBlockUiState: key => view().getMarkdownBlockState(key),
                 setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
                 readiness: props.readiness,

@@ -4,10 +4,10 @@ import type { ControlResponseHandlingProps } from './controlResponseHandling'
 import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler } from './controls/types'
 import type { ControlQuestion } from './model/question'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import type { AsyncLocalKey } from '~/lib/browserStorage'
+import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
-import { batch, createRenderEffect, createRoot, createSignal, untrack } from 'solid-js'
+import { batch, createEffect, createRenderEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
@@ -16,7 +16,7 @@ import { GROK_MODE } from '~/generated/contracts/grok-protocol'
 import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentActivityState, AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as browserStorage from '~/lib/browserStorage'
-import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
+import { flushStorageWrites, localStorageGet, localStorageSet, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { deferred, inRoot } from '~/test-support/async'
 import { testAttachment } from '~/test-support/attachments'
@@ -178,17 +178,17 @@ describe('questions with selected answers only', () => {
       { value: '1', label: 'Beta' },
     ])
     if (draft !== undefined) {
-      localStorageStore(`${PREFIX_CONTROL_STATE}${request.agentId}:${request.requestId}:${request.claimToken}`, {
+      localStorageSet(`${PREFIX_CONTROL_STATE}${request.agentId}:${request.requestId}:${request.claimToken}`, {
         selections: { 0: draft },
       })
-      await flushStorageWrites()
     }
     const state = createControlAnswerState()
     const failedRead = readFailure
-      ? vi.spyOn(browserStorage, 'localStorageLoad').mockRejectedValueOnce(new Error('The stored answer is unavailable.'))
+      ? vi.spyOn(browserStorage, 'localStorageGet').mockImplementationOnce(() => {
+          throw new Error('The stored answer is unavailable.')
+        })
       : undefined
     const readySelections: Array<Record<number, string[]>> = []
-    let restoring = false
     const { dispose } = createRoot((dispose) => {
       useControlResponseHandling({
         agentId: request.agentId,
@@ -196,12 +196,8 @@ describe('questions with selected answers only', () => {
         questionsOpen: true,
         onSendMessage: vi.fn(),
       }, state, () => undefined, vi.fn())
-      createRenderEffect(() => {
-        if (!state.ready()) {
-          restoring = true
-          return
-        }
-        if (restoring) {
+      createEffect(() => {
+        if (state.ready()) {
           readySelections.push({
             ...untrack(state.selections),
           })
@@ -238,14 +234,13 @@ describe('questions with selected answers only', () => {
 
   it('restores a selected answer without hidden custom text', async () => {
     const request = questionRequest('restored', selectOnly, { claimToken: 'restored-token', agentProvider: AgentProvider.GROK_BUILD })
-    localStorageStore(`${PREFIX_CONTROL_STATE}test-agent:restored:restored-token`, {
+    localStorageSet(`${PREFIX_CONTROL_STATE}test-agent:restored:restored-token`, {
       selections: {
         0: ['first'],
       },
       customTexts: { 0: 'An old draft' },
       currentPage: 0,
     })
-    await flushStorageWrites()
     const state = createControlAnswerState()
     const { handling, dispose } = createRoot(dispose => ({
       dispose,
@@ -466,7 +461,7 @@ describe('restoring saved answers', () => {
     return questionRequest(requestId, questions, { claimToken })
   }
 
-  function answerKey(request: ControlRequest): AsyncLocalKey {
+  function answerKey(request: ControlRequest): SyncLocalKey {
     return `${PREFIX_CONTROL_STATE}test-agent:${request.requestId}:${request.claimToken}`
   }
 
@@ -485,14 +480,13 @@ describe('restoring saved answers', () => {
         ],
       },
     ])
-    localStorageStore(answerKey(request), {
+    localStorageSet(answerKey(request), {
       selections: {
         0: ['Build'],
       },
       customTexts: { 1: 'A custom answer.' },
       currentPage: 1,
     })
-    await flushStorageWrites()
     const state = createControlAnswerState()
     const dispose = createRoot((dispose) => {
       useControlResponseHandling({
@@ -517,14 +511,13 @@ describe('restoring saved answers', () => {
 
   it('rejects malformed stored fields while preserving valid falsy values', async () => {
     const request = askRequest('malformed-fields', 'fields-token')
-    localStorageStore(answerKey(request), {
+    localStorageSet(answerKey(request), {
       selections: { 0: 1 },
       customTexts: { 0: false },
       currentPage: {},
       switches: { valid: false, invalid: 'false' },
       choices: { valid: '', invalid: 0 },
     })
-    await flushStorageWrites()
     const state = createControlAnswerState()
     const dispose = createRoot((dispose) => {
       useControlResponseHandling({
@@ -556,14 +549,13 @@ describe('restoring saved answers', () => {
     false,
   ])('restores the first question for invalid saved page %s', async (currentPage) => {
     const request = askRequest('invalid-page', 'page-token')
-    localStorageStore(answerKey(request), {
+    localStorageSet(answerKey(request), {
       selections: {
         0: ['Test'],
       },
       currentPage,
       customTexts: {},
     })
-    await flushStorageWrites()
     const state = createControlAnswerState()
     const { handling, dispose } = createRoot(dispose => ({
       dispose,
@@ -590,7 +582,7 @@ describe('restoring saved answers', () => {
 
   it('fills the state in from the saved answers of the active request', async () => {
     const request = askRequest('ask-1', 'tok-1')
-    localStorageStore(answerKey(request), {
+    localStorageSet(answerKey(request), {
       selections: {
         0: ['Test'],
       },
@@ -598,7 +590,6 @@ describe('restoring saved answers', () => {
       customTexts: {},
       switches: {},
     })
-    await flushStorageWrites()
 
     const answerState = createControlAnswerState()
     const dispose = createRoot((disposeRoot) => {
@@ -625,10 +616,9 @@ describe('restoring saved answers', () => {
     // A record carrying nothing but a pill selection is not blank: the restore
     // must land it, or a reload would silently reset the user's preset pick.
     const request = askRequest('ask-3', 'tok-3')
-    localStorageStore(answerKey(request), {
+    localStorageSet(answerKey(request), {
       choices: { 'control-permissions-pill': 'bypass' },
     })
-    await flushStorageWrites()
 
     const answerState = createControlAnswerState()
     const dispose = createRoot((disposeRoot) => {
@@ -657,7 +647,7 @@ describe('restoring saved answers', () => {
   it('lands the newer request\'s answers when two swaps arrive together', async () => {
     const first = askRequest('ask-1', 'tok-1')
     const second = askRequest('ask-2', 'tok-2')
-    localStorageStore(answerKey(first), {
+    localStorageSet(answerKey(first), {
       selections: {
         0: ['Build'],
       },
@@ -665,7 +655,7 @@ describe('restoring saved answers', () => {
       customTexts: {},
       switches: {},
     })
-    localStorageStore(answerKey(second), {
+    localStorageSet(answerKey(second), {
       selections: {
         0: ['Test'],
       },
@@ -673,7 +663,6 @@ describe('restoring saved answers', () => {
       customTexts: {},
       switches: {},
     })
-    await flushStorageWrites()
 
     const answerState = createControlAnswerState()
     const [requests, setRequests] = createSignal<ControlRequest[]>([first])
@@ -709,7 +698,7 @@ describe('restoring saved answers', () => {
     // The outgoing request's answers are still on disk: a swap is not an
     // answer, so nothing may overwrite them with the blank state the restore
     // installs on its way in.
-    expect(await localStorageLoad(answerKey(first)))
+    expect(localStorageGet(answerKey(first)))
       .toMatchObject({
         selections: {
           0: ['Build'],
@@ -774,14 +763,14 @@ describe('handleControlSend', () => {
       agentProvider: AgentProvider.CLAUDE_CODE,
     }
     const second: ControlRequest = { ...first, agentId: 'agent-B' }
-    const firstKey: AsyncLocalKey = `${PREFIX_CONTROL_STATE}agent-A:request:token`
-    const secondKey: AsyncLocalKey = `${PREFIX_CONTROL_STATE}agent-B:request:token`
-    await localStorageStore(firstKey, {
+    const firstKey: SyncLocalKey = `${PREFIX_CONTROL_STATE}agent-A:request:token`
+    const secondKey: SyncLocalKey = `${PREFIX_CONTROL_STATE}agent-B:request:token`
+    localStorageSet(firstKey, {
       choices: { scope: 'once' },
-    }).durable
-    await localStorageStore(secondKey, {
+    })
+    localStorageSet(secondKey, {
       choices: { scope: 'session' },
-    }).durable
+    })
     const [agentId, setAgentId] = createSignal('agent-A')
     const [requests, setRequests] = createSignal([first])
     const state = createControlAnswerState()
@@ -806,8 +795,8 @@ describe('handleControlSend', () => {
       finish()
       await sending
       await flushStorageWrites()
-      expect(await localStorageLoad(firstKey)).toBeUndefined()
-      expect(await localStorageLoad(secondKey)).toMatchObject({
+      expect(localStorageGet(firstKey)).toBeUndefined()
+      expect(localStorageGet(secondKey)).toMatchObject({
         choices: { scope: 'session' },
       })
       expect(reset).not.toHaveBeenCalled()
@@ -838,7 +827,7 @@ describe('handleControlSend', () => {
         },
       },
     })
-    const key: AsyncLocalKey = `${PREFIX_CONTROL_STATE}test-agent:pending:token`
+    const key: SyncLocalKey = `${PREFIX_CONTROL_STATE}test-agent:pending:token`
     const state = createControlAnswerState()
     const reset = vi.fn()
     const { result, dispose } = createRoot(dispose => ({
@@ -856,7 +845,7 @@ describe('handleControlSend', () => {
       await flushStorageWrites()
       const sending = Promise.resolve(result.handleControlSend('Use a safer command')).catch(() => {})
       await flushStorageWrites()
-      expect(await localStorageLoad(key)).toMatchObject({
+      expect(localStorageGet(key)).toMatchObject({
         choices: { scope: 'once' },
       })
       expect(reset).not.toHaveBeenCalled()
@@ -864,12 +853,12 @@ describe('handleControlSend', () => {
       await sending
       state.setChoices({ scope: 'session' })
       await flushStorageWrites()
-      expect(await localStorageLoad(key)).toMatchObject({
+      expect(localStorageGet(key)).toMatchObject({
         choices: { scope: 'session' },
       })
       await result.handleControlSend('Use a safer command')
       await flushStorageWrites()
-      expect(await localStorageLoad(key)).toBeUndefined()
+      expect(localStorageGet(key)).toBeUndefined()
       expect(reset).toHaveBeenCalledOnce()
     }
     finally {
@@ -894,7 +883,7 @@ describe('handleControlSend', () => {
       },
     })
     const onControlAnswer = answerHandler()
-    const key = `${PREFIX_CONTROL_STATE}test-agent:ask-1:tok-1`
+    const key: SyncLocalKey = `${PREFIX_CONTROL_STATE}test-agent:ask-1:tok-1`
     const props: ControlResponseHandlingProps = {
       agentId: 'test-agent',
       agent: { agentProvider: AgentProvider.CLAUDE_CODE },
@@ -923,13 +912,13 @@ describe('handleControlSend', () => {
     answerState.setSelections({
       0: ['Build'],
     })
-    expect(await localStorageLoad(key)).toBeDefined()
+    expect(localStorageGet(key)).toBeDefined()
     await vi.waitFor(() => expect(answerState.ready()).toBe(true))
 
     await batch(() => result.handleControlSend(''))
 
     expect(onControlAnswer).toHaveBeenCalledOnce()
-    expect(await localStorageLoad(key)).toBeUndefined()
+    expect(localStorageGet(key)).toBeUndefined()
 
     dispose()
   })
@@ -2291,7 +2280,7 @@ describe('a typed secret', () => {
       answerState.setSecrets({ 'dialog-text': 'hunter2-not-stored' })
       answerState.setChoices({ 'dialog-other': 'kept' })
       await flushStorageWrites()
-      const stored = await localStorageLoad<unknown>(`${PREFIX_CONTROL_STATE}test-agent:secret-1:secret-token-1`)
+      const stored = localStorageGet<unknown>(`${PREFIX_CONTROL_STATE}test-agent:secret-1:secret-token-1`)
       expect(stored).toMatchObject({
         choices: { 'dialog-other': 'kept' },
       })
@@ -2556,7 +2545,9 @@ describe('control request attachments', () => {
     })
 
     it('answers with the file when the stored answer cannot be read and the default applies', async () => {
-      const failedRead = vi.spyOn(browserStorage, 'localStorageLoad').mockRejectedValueOnce(new Error('The stored answer is unavailable.'))
+      const failedRead = vi.spyOn(browserStorage, 'localStorageGet').mockImplementationOnce(() => {
+        throw new Error('The stored answer is unavailable.')
+      })
       const request = questionRequest('q1', withDefault(['0']), { claimToken: 'tok-q1' })
       setAttachments(controlDraftKey(AGENT, request, 0), [testAttachment({ filename: 'schema.sql' })])
       const onControlAnswer = answerHandler()

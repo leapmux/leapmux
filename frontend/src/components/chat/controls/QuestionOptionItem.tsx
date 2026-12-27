@@ -13,11 +13,17 @@ export const QuestionOptionItem: Component<{
   name?: string
   checked: boolean
   disabled?: boolean
+  imageScope?: string | undefined
   onChange: () => void
 }> = (props) => {
   const preview = () => typeof props.option.preview === 'string' && props.option.preview.trim()
     ? props.option.preview
     : undefined
+  const markdownContext = {
+    get imageScope() {
+      return props.imageScope
+    },
+  }
   return (
     <div class={questionOption}>
       <label class={styles.optionItem} data-testid={`question-option-${props.option.label}`}>
@@ -32,7 +38,7 @@ export const QuestionOptionItem: Component<{
       <Show when={preview()}>
         {text => (
           <div class={questionPreview} data-question-preview role="region" aria-label={`${props.option.label} preview`} tabIndex={0}>
-            <MarkdownText text={text()} />
+            <MarkdownText text={text()} context={markdownContext} />
           </div>
         )}
       </Show>

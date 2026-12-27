@@ -1763,6 +1763,96 @@ describe('MessageBubble local Markdown images', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('isolates image scopes for distinct MessageBubble mounts whose message id is empty', async () => {
+    _resetLocalMarkdownImageCacheForTest()
+    const bytesV1 = Uint8Array.from(atob(pngBase64(16, 16)), ch => ch.charCodeAt(0))
+    const bytesV2 = Uint8Array.from(atob(pngBase64(48, 32)), ch => ch.charCodeAt(0))
+    let current = {
+      bytes: bytesV1,
+      modTime: '2026-12-27T13:00:00.000000000Z',
+    }
+    let nextUrl = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:idless-img-${++nextUrl}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockImplementation(async (_workerId, req) =>
+      create(ReadFileResponseSchema, {
+        path: req.path ?? '/repo/out.png',
+        content: current.bytes,
+        totalSize: BigInt(current.bytes.length),
+        modTime: current.modTime,
+      }),
+    )
+    const statFileSpy = vi.spyOn(workerFile, 'statFile').mockImplementation(async (_workerId, req) =>
+      create(StatFileResponseSchema, {
+        info: create(FileInfoSchema, {
+          name: 'out.png',
+          path: req.path ?? '/repo/out.png',
+          size: BigInt(current.bytes.length),
+          modTime: current.modTime,
+        }),
+        canonicalPath: req.path ?? '/repo/out.png',
+      }),
+    )
+    const makeIdlessMsg = (seq: bigint) => makeMsg({
+      id: '',
+      seq,
+      source: MessageSource.AGENT,
+      content: rawContent({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'text', text: '![Shot](./out.png)' }],
+        },
+      }),
+    })
+    const localCtx = {
+      workerId: 'w-1',
+      baseDir: '/repo',
+      workingDir: '/repo',
+      homeDir: '/home/alice',
+      flavor: 'posix' as const,
+      onActivate: () => {},
+    }
+
+    try {
+      const [items, setItems] = createSignal([makeIdlessMsg(1n)])
+      const { container } = render(() => (
+        <PreferencesProvider>
+          <MarkdownLocalLinkProvider value={localCtx}>
+            <For each={items()}>
+              {msg => (
+                <div data-test-seq={String(msg.seq)}>
+                  <MessageBubble message={msg} />
+                </div>
+              )}
+            </For>
+          </MarkdownLocalLinkProvider>
+        </PreferencesProvider>
+      ))
+      await settleWorkerReplies()
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-test-seq="1"] img')?.getAttribute('src')).toBe('blob:idless-img-1'),
+      )
+
+      current = {
+        bytes: bytesV2,
+        modTime: '2026-12-27T13:01:00.000000000Z',
+      }
+      setItems(prev => [...prev, makeIdlessMsg(2n)])
+      await settleWorkerReplies()
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-test-seq="2"] img')?.getAttribute('src')).toBe('blob:idless-img-2'),
+      )
+      expect(statFileSpy).toHaveBeenCalledTimes(1)
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      _resetLocalMarkdownImageCacheForTest()
+      vi.restoreAllMocks()
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

@@ -287,16 +287,11 @@ export function buildSectionDef(
           sectionName={liveSection().name}
           activeWorkspaceId={ctx.activeWorkspaceId}
           onSelect={ctx.onSelectWorkspace}
-          onRename={ctx.wsOps.startRename}
+          onRename={ctx.wsOps.renameWorkspace}
           onArchive={ctx.wsOps.archiveWorkspace}
           onUnarchive={ctx.wsOps.unarchiveWorkspace}
           onDelete={ctx.wsOps.deleteWorkspace}
           isArchived={ctx.wsOps.isWorkspaceArchived}
-          renamingWorkspaceId={ctx.wsOps.renamingWorkspaceId()}
-          renameValue={ctx.wsOps.renameValue()}
-          onRenameInput={ctx.wsOps.onRenameInput}
-          onRenameCommit={ctx.wsOps.commitRename}
-          onRenameCancel={ctx.wsOps.cancelRename}
           isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
           getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
           displayedTabKey={ctx.displayedTabKey ?? null}
@@ -694,6 +689,8 @@ export function buildSectionDef(
           onRegisterWorker={ctx.onRegisterWorker}
           workerReconnect={ctx.workerReconnect}
           sshHostActions={ctx.sshHostActions}
+          registerEditing={ctx.tabItemOps?.registerEditing}
+          mobileDrawerOpen={ctx.tabItemOps?.mobileDrawerOpen}
         />
       ),
     }

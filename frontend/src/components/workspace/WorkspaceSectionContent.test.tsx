@@ -3,9 +3,9 @@ import type { CurrentTabRevealOptions } from './revealCurrentTabOnLoad'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
-import type { Tab } from '~/stores/tab.types'
+import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { render, screen, within } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -64,7 +64,9 @@ interface RenderOptions {
   pins?: CheckoutPinsStore
   isWorkspaceLoading?: () => boolean
   onSelect?: (workspaceId: string) => void
-  renamingWorkspaceId?: string | null
+  onRename?: (workspaceId: string, title: string) => void
+  isArchived?: (workspaceId: string) => boolean
+  tabItemOps?: TabItemOps
   workspaceIds?: readonly string[]
   activeWorkspaceId?: () => string | null
   replaceOnAccountChange?: boolean
@@ -92,20 +94,18 @@ function renderContent(options: RenderOptions = {}) {
       sectionName="Workspaces"
       activeWorkspaceId={activeWorkspaceId()}
       onSelect={options.onSelect ?? noop}
-      onRename={noop}
+      onRename={options.onRename ?? noop}
       onArchive={noop}
       onUnarchive={noop}
       onDelete={noop}
-      isArchived={() => false}
-      renamingWorkspaceId={options.renamingWorkspaceId ?? null}
-      renameValue="Renamed workspace"
-      onRenameInput={noop}
-      onRenameCommit={noop}
-      onRenameCancel={noop}
+      isArchived={options.isArchived ?? (() => false)}
       isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
       displayedTabKey={options.displayedTabKey ?? null}
       isSynced={options.isSynced?.() ?? true}
+      {...(options.tabItemOps !== undefined
+        ? { tabItemOps: options.tabItemOps }
+        : {})}
       {...(options.resolvePendingReason !== undefined
         ? { resolvePendingReason: options.resolvePendingReason }
         : {})}
@@ -326,19 +326,94 @@ describe('WorkspaceSectionContent', () => {
 
   it('keeps the drag grip after the rename input', () => {
     renderContent({
-      renamingWorkspaceId: 'ws-1',
       getTabsForWorkspace: id => [
         agentTab('a', id),
       ],
     })
 
     const row = screen.getByTestId('workspace-item-ws-1')
+    fireEvent.dblClick(row)
     const chevron = within(row).getByTestId('workspace-chevron-ws-1')
     const input = within(row).getByRole('textbox')
     const grip = within(row).getByTestId('workspace-drag-handle')
 
     expect(chevron.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     expect(input.compareDocumentPosition(grip) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  })
+
+  it('registers editing, ignores bare blur, and commits inline workspace rename on Enter or outside pointerdown', () => {
+    const onRename = vi.fn()
+    let registeredCheck: (() => boolean) | undefined
+    renderContent({
+      onRename,
+      tabItemOps: {
+        registerEditing: (fn: () => boolean) => {
+          registeredCheck = fn
+          return () => {
+            if (registeredCheck === fn)
+              registeredCheck = undefined
+          }
+        },
+      } as unknown as TabItemOps,
+    })
+
+    const row = screen.getByTestId('workspace-item-ws-1')
+    expect(registeredCheck?.()).toBe(false)
+    fireEvent.dblClick(row)
+    const input = within(row).getByRole('textbox') as HTMLInputElement
+    expect(registeredCheck?.()).toBe(true)
+
+    fireEvent.input(input, { target: { value: 'Renamed One' } })
+    // Bare blur (e.g. automatic terminal/composer focus steal) must not commit early.
+    fireEvent.blur(input)
+    expect(onRename).not.toHaveBeenCalled()
+    expect(within(row).getByRole('textbox')).toBe(input)
+
+    // Outside user gesture commits cleanly.
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(onRename).toHaveBeenCalledExactlyOnceWith('ws-1', 'Renamed One')
+    expect(registeredCheck?.()).toBe(false)
+  })
+
+  it('defers single tap in the mobile drawer so touch double-tap opens rename without selecting, and cancels on drawer close', () => {
+    vi.useFakeTimers()
+    const onSelect = vi.fn()
+    const [drawerOpen, setDrawerOpen] = createSignal(true)
+    const tabItemOps = {
+      get mobileDrawerOpen() { return drawerOpen() },
+    } as unknown as TabItemOps
+
+    try {
+      renderContent({ onSelect, tabItemOps })
+      const row = screen.getByTestId('workspace-item-ws-1')
+
+      const touchTap = () => {
+        row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
+        row.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 20, isPrimary: true }))
+        fireEvent.click(row, { detail: 1, clientX: 20, clientY: 20 })
+      }
+
+      touchTap()
+      expect(onSelect).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(100)
+      touchTap()
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(within(row).getByRole('textbox')).toBeInTheDocument()
+
+      // Closing the mobile drawer cancels inline rename.
+      setDrawerOpen(false)
+      expect(within(row).queryByRole('textbox')).toBeNull()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refuses inline rename for archived workspaces', () => {
+    renderContent({ isArchived: () => true })
+    const row = screen.getByTestId('workspace-item-ws-1')
+    fireEvent.dblClick(row)
+    expect(within(row).queryByRole('textbox')).toBeNull()
   })
 })
 

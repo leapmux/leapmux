@@ -14,6 +14,7 @@ import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownT
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import {
   activateMarkdownAnchorTarget,
@@ -184,9 +185,19 @@ export function MarkdownFileView(props: {
   }
 
   const viewInstanceId = createUniqueId()
+  const pageVisible = useDocumentVisibility()
+  const isViewVisible = createMemo(() => props.visible !== false && pageVisible())
+  const [visibilityReentryGeneration, setVisibilityReentryGeneration] = createSignal(0)
+  // Bump the image cache scope when the tab or document becomes visible again so
+  // embedded local images revalidate silently in place even when `.md` bytes are
+  // unchanged; mode toggles keep `isViewVisible()` steady and issue zero RPCs.
+  createEffect(on(isViewVisible, (visible) => {
+    if (visible)
+      setVisibilityReentryGeneration(n => n + 1)
+  }, { defer: true }))
   const contentGeneration = createMemo(
     on(
-      [() => props.filePath, () => props.content],
+      [() => props.filePath, () => props.content, visibilityReentryGeneration],
       (_inputs, _prevInputs, prev: number | undefined) => (prev ?? 0) + 1,
     ),
     0,

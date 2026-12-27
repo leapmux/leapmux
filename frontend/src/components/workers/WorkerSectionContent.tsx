@@ -15,7 +15,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
-import { batch, createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSelector, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import { canonicalRouteForWorker } from '~/api/devtools'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { ClippedText } from '~/components/common/ClippedText'
@@ -23,6 +23,7 @@ import { compactControl } from '~/components/common/CompactControl.css'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
+import { InlineRenameInput } from '~/components/common/InlineRenameInput'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -41,7 +42,7 @@ import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { buildNoticeLabels, formatBuildLabel, workerBuildNotice } from '~/lib/buildComparison'
 import { formatErrorMessage } from '~/lib/errors'
-import { isImeKeyEvent } from '~/lib/imeKeyEvent'
+import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { formatHostPort } from '~/lib/ipAddress'
 import {
   deriveSshGatewayWorkers,
@@ -52,6 +53,7 @@ import {
   sshRefreshTargets,
 } from '~/lib/sshGateways'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
+import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { cleanName } from '~/lib/validate'
 import { errorText, srOnly } from '~/styles/shared.css'
 import { iconSize } from '~/styles/tokens'
@@ -91,6 +93,8 @@ export interface WorkerSectionContentProps {
   onRegisterWorker?: () => void
   onOpenVersionMismatch?: ((workerId: string) => void) | undefined
   sshHostActions?: SshHostActions | undefined
+  registerEditing?: ((isEditing: () => boolean) => (() => void) | void) | undefined
+  mobileDrawerOpen?: boolean | undefined
 }
 
 /**
@@ -254,91 +258,6 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   // The tunnels that processes in tabs opened, in the browser and the desktop
   // app alike.
   const tabTunnels = useTabTunnels()
-  const [renamingKey, setRenamingKey] = createSignal<string | null>(null)
-  const isRenamingRow = createSelector(renamingKey)
-  const [renameValue, setRenameValue] = createSignal('')
-  let renameInitial = ''
-
-  function startInlineRename(key: string, currentName: string): void {
-    renameInitial = currentName
-    batch(() => {
-      setRenameValue(currentName)
-      setRenamingKey(key)
-    })
-  }
-
-  function cancelInlineRename(): void {
-    renameInitial = ''
-    batch(() => {
-      setRenamingKey(null)
-      setRenameValue('')
-    })
-  }
-
-  function commitInlineRename(key: string, buildTarget: (name: string) => WorkerRenameTarget): void {
-    if (renamingKey() !== key)
-      return
-    const cleaned = cleanName(renameValue())
-    const initial = renameInitial
-    cancelInlineRename()
-    if (!cleaned || cleaned === initial || !props.onRename)
-      return
-    void props.onRename(buildTarget(cleaned))
-  }
-
-  function renderRenameInput(key: string, onCommit: () => void) {
-    return (
-      <input
-        ref={(el) => {
-          queueMicrotask(() => {
-            if (renamingKey() === key && el.isConnected) {
-              el.focus()
-              el.select()
-            }
-          })
-        }}
-        type="text"
-        class={listStyles.itemRenameInput}
-        data-testid="worker-rename-input"
-        aria-label="Worker name"
-        maxLength={128}
-        value={renameValue()}
-        onClick={e => e.stopPropagation()}
-        onDblClick={e => e.stopPropagation()}
-        onInput={e => setRenameValue(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (isImeKeyEvent(e))
-            return
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            onCommit()
-          }
-          else if (e.key === 'Escape') {
-            e.preventDefault()
-            cancelInlineRename()
-          }
-        }}
-        onBlur={onCommit}
-      />
-    )
-  }
-
-  function renderTitleOrRename(key: string, label: () => string, testId: string, onCommit: () => void) {
-    return (
-      <Show
-        when={isRenamingRow(key)}
-        fallback={(
-          <ClippedText
-            text={label()}
-            class={listStyles.itemTitle}
-            testId={testId}
-          />
-        )}
-      >
-        {renderRenameInput(key, onCommit)}
-      </Show>
-    )
-  }
   const deletion = createTrustScopedConfirm<DeleteSelection>({
     run: async (target) => {
       if (target.kind === 'one')
@@ -404,6 +323,127 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
       byKey.set(managedSshHostKey(entry.gatewayWorkerId, entry.host.id), entry)
     return byKey
   })
+
+  type WorkerRenameItem
+    = | { kind: 'worker', key: string, workerId: string }
+      | { kind: 'sshHost', key: string, hostKey: string }
+
+  const workerDisplayName = (workerId: string): string => {
+    const linked = reconnect.linkedHost(workerId)
+    return linked?.host.config?.displayName
+      || props.workerInfo(workerId)?.name
+      || props.workerName?.(workerId)
+      || linked?.host.config?.target
+      || ''
+  }
+
+  const canRenameItem = (item: WorkerRenameItem): boolean => {
+    if (!props.onRename)
+      return false
+    if (item.kind === 'worker') {
+      const worker = workersById().get(item.workerId)
+      if (!worker)
+        return false
+      const linked = reconnect.linkedHost(item.workerId)
+      if (linked)
+        return Boolean(props.sshHostActions) && !reconnect.gatewayUnavailableReason(linked.gatewayWorkerId)
+      return worker.online
+    }
+    const entry = unlinkedHostByKey().get(item.hostKey)
+    return Boolean(entry && props.sshHostActions && !reconnect.gatewayUnavailableReason(entry.gatewayWorkerId))
+  }
+
+  const renameLabelOf = (item: WorkerRenameItem): string => {
+    if (item.kind === 'worker')
+      return workerDisplayName(item.workerId)
+    const entry = unlinkedHostByKey().get(item.hostKey)
+    return entry
+      ? (entry.host.config?.displayName || sshHostDisplayName(entry.host))
+      : ''
+  }
+
+  const lookupRenameItem = (key: string): WorkerRenameItem | undefined => {
+    if (key.startsWith('worker:')) {
+      const workerId = key.slice('worker:'.length)
+      return workersById().has(workerId)
+        ? { kind: 'worker', key, workerId }
+        : undefined
+    }
+    if (key.startsWith('ssh:')) {
+      const hostKey = key.slice('ssh:'.length)
+      return unlinkedHostByKey().has(hostKey)
+        ? { kind: 'sshHost', key, hostKey }
+        : undefined
+    }
+    return undefined
+  }
+
+  const renameSession = createInlineRenameSession<WorkerRenameItem>({
+    keyOf: item => item.key,
+    labelOf: renameLabelOf,
+    lookup: lookupRenameItem,
+    canRename: canRenameItem,
+    onCommit: (item, nextTitle) => {
+      const cleaned = cleanName(nextTitle)
+      if (!cleaned || cleaned === renameLabelOf(item) || !props.onRename)
+        return
+      if (item.kind === 'worker') {
+        const currentWorker = workersById().get(item.workerId)
+        if (!currentWorker)
+          return
+        void props.onRename({
+          kind: 'worker',
+          worker: currentWorker,
+          name: cleaned,
+          sshHost: reconnect.linkedHost(item.workerId),
+        })
+        return
+      }
+      const currentHost = unlinkedHostByKey().get(item.hostKey)
+      if (!currentHost)
+        return
+      void props.onRename({
+        kind: 'sshHost',
+        sshHost: currentHost,
+        name: cleaned,
+      })
+    },
+    registerEditing: isEditing => props.registerEditing?.(isEditing),
+  })
+  const isRenamingRow = createSelector(renameSession.editingKey)
+
+  const tapController = createTabTapController()
+  onCleanup(() => tapController.dispose())
+  createEffect(on(() => Boolean(props.mobileDrawerOpen), (open, prevOpen) => {
+    if (prevOpen && !open) {
+      tapController.cancelPending()
+      renameSession.cancelEdit()
+    }
+  }))
+
+  function renderTitleOrRename(item: WorkerRenameItem, label: () => string, testId: string) {
+    return (
+      <Show
+        when={isRenamingRow(item.key)}
+        fallback={(
+          <ClippedText
+            text={label()}
+            class={listStyles.itemTitle}
+            testId={testId}
+          />
+        )}
+      >
+        <InlineRenameInput
+          session={renameSession}
+          item={item}
+          class={listStyles.itemRenameInput}
+          testId="worker-rename-input"
+          ariaLabel="Worker name"
+          maxLength={128}
+        />
+      </Show>
+    )
+  }
 
   const unlinkedHostKeys = createMemo(
     () => unlinkedSshHosts().map(entry => managedSshHostKey(entry.gatewayWorkerId, entry.host.id)),
@@ -858,28 +898,10 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               || linkedSsh()?.host.config?.target,
             )
             const renameRowKey = `worker:${workerId}`
-            const canRename = () => {
-              if (!props.onRename)
-                return false
-              const linked = linkedSsh()
-              if (linked)
-                return Boolean(props.sshHostActions) && !reconnect.gatewayUnavailableReason(linked.gatewayWorkerId)
-              return worker().online
-            }
+            const renameItem: WorkerRenameItem = { kind: 'worker', key: renameRowKey, workerId }
+            const canRename = () => renameSession.canRename(renameItem)
             const beginRename = () => {
-              if (!canRename())
-                return
-              startInlineRename(renameRowKey, workerName() || '')
-            }
-            const commitWorkerRename = () => {
-              const currentWorker = worker()
-              const currentSsh = linkedSsh()
-              commitInlineRename(renameRowKey, name => ({
-                kind: 'worker',
-                worker: currentWorker,
-                name,
-                sshHost: currentSsh,
-              }))
+              renameSession.startEditing(renameItem)
             }
             const status = (): WorkerPresence => (worker().online
               ? 'connected'
@@ -912,6 +934,15 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             // The row element, for its right-click / long-press menu.
             const [rowEl, setRowEl] = createContextMenuAnchor()
             preserveRowFocus(rowEl, menuTrigger)
+            const tapHandlers = bindTabRowTapHandlers(tapController, {
+              key: () => renameRowKey,
+              canRename,
+              deferSingleTap: () => false,
+              rowEl: () => rowEl(),
+              shouldSuppressClick: () => isRenamingRow(renameRowKey),
+              activate: () => toggleWorkerCollapsed(workerId),
+              onDoubleTap: () => renameSession.startEditing(renameItem, { focusSync: true }),
+            })
             return (
               <>
                 <div
@@ -924,18 +955,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     : 'false'}
                   data-ssh-host-key={linkedHostKey()}
                   data-ssh-host-id={linkedSsh()?.host.id}
-                  onClick={() => {
-                    if (!isRenamingRow(renameRowKey))
-                      toggleWorkerCollapsed(workerId)
-                  }}
-                  onDblClick={(e) => {
-                    if (!canRename() || isRenamingRow(renameRowKey))
-                      return
-                    if ((e.target as HTMLElement).closest('button, [role="menu"], input'))
-                      return
-                    e.stopPropagation()
-                    beginRename()
-                  }}
+                  {...tapHandlers}
                 >
                   <ChevronRight
                     size={iconSize.sm}
@@ -964,7 +984,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Tooltip>
                     )}
                   </Show>
-                  {renderTitleOrRename(renameRowKey, () => workerName() || '\u2014', 'worker-name', commitWorkerRename)}
+                  {renderTitleOrRename(renameItem, () => workerName() || '\u2014', 'worker-name')}
                   <Show when={linkedSsh()}>
                     <span class="badge compact" data-variant="secondary" data-testid="worker-ssh-badge">SSH</span>
                   </Show>
@@ -1136,20 +1156,10 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const entry = createMemo<ManagedSshHost>(prev => currentEntry() ?? prev!, untrack(currentEntry)!)
             const label = () => sshHostDisplayName(entry().host)
             const renameRowKey = `ssh:${hostKey}`
-            const canRename = () =>
-              Boolean(props.onRename && props.sshHostActions && !reconnect.gatewayUnavailableReason(entry().gatewayWorkerId))
+            const renameItem: WorkerRenameItem = { kind: 'sshHost', key: renameRowKey, hostKey }
+            const canRename = () => renameSession.canRename(renameItem)
             const beginRename = () => {
-              if (!canRename())
-                return
-              startInlineRename(renameRowKey, entry().host.config?.displayName || label())
-            }
-            const commitSshRename = () => {
-              const currentHost = entry()
-              commitInlineRename(renameRowKey, name => ({
-                kind: 'sshHost',
-                sshHost: currentHost,
-                name,
-              }))
+              renameSession.startEditing(renameItem)
             }
             const menuTrigger = () => rowMenuTrigger('data-ssh-host-key', hostKey)
             const sshAction = createMemo(() => props.sshHostActions && reconnect.sshAction(entry()))
@@ -1171,6 +1181,16 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                 props.sshHostActions?.onConnect(current)
             }
 
+            const tapHandlers = bindTabRowTapHandlers(tapController, {
+              key: () => renameRowKey,
+              canRename,
+              deferSingleTap: () => false,
+              rowEl: () => rowEl(),
+              shouldSuppressClick: () => isRenamingRow(renameRowKey),
+              activate: handleRowClick,
+              onDoubleTap: () => renameSession.startEditing(renameItem, { focusSync: true }),
+            })
+
             return (
               <>
                 <div
@@ -1179,10 +1199,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   data-testid="ssh-host-row"
                   data-ssh-host-key={hostKey}
                   data-ssh-host-id={entry().host.id}
-                  onClick={() => {
-                    if (!isRenamingRow(renameRowKey))
-                      handleRowClick()
-                  }}
+                  {...tapHandlers}
                 >
                   <span
                     class={styles.chevronSpacer}
@@ -1198,7 +1215,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       : {})}
                     size="sm"
                   />
-                  {renderTitleOrRename(renameRowKey, label, 'ssh-host-name', commitSshRename)}
+                  {renderTitleOrRename(renameItem, label, 'ssh-host-name')}
                   <span class="badge compact" data-variant="secondary" data-testid="worker-ssh-badge">SSH</span>
                   <div class={sidebarActionsSlot}>
                     <div class={actionSlot}>

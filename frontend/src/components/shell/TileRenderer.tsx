@@ -68,7 +68,7 @@ import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { ChatView } from '~/components/chat/ChatView'
-import { controlAcceptsComposerText } from '~/components/chat/controls/controlResponseState'
+import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
 import { pluginFor } from '~/components/chat/providers/registry'
@@ -99,6 +99,7 @@ import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
+import { getEditorRef } from '~/stores/editorRef.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
@@ -611,10 +612,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     ...mruEditorDeps,
     mruTabs: selectionTabs,
     isArchived: isActiveWorkspaceArchived,
-    acceptsComposerText: agentId => controlAcceptsComposerText(
-      controlStore.shownRequest(agentId),
-      controlStore.shownQuestionGroup(agentId),
-    ),
+    acceptsComposerText: (agentId) => {
+      const request = controlStore.shownRequest(agentId)
+      const group = controlStore.shownQuestionGroup(agentId)
+      const currentPage = getEditorRef(agentId)
+        ? undefined
+        : savedControlCurrentPage(request, group)
+      return controlAcceptsComposerText(request, group, currentPage)
+    },
     visibleAgentIds,
     checkout: source => tabGitToplevelForKey(source, repoGitStore),
     homeDir: workerInfoStore.getHomeDir,
