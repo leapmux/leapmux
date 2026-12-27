@@ -7,7 +7,7 @@
 
 type ChangeHandler = (e: { matches: boolean }) => void
 
-export function stubMatchMedia() {
+export function stubMatchMedia(matchesQuery?: (query: string) => boolean) {
   const original = window.matchMedia
   const handlers = new Map<string, Set<ChangeHandler>>()
 
@@ -19,11 +19,14 @@ export function stubMatchMedia() {
     }
     const listenerSet = set
     return {
-      matches: false,
+      matches: matchesQuery ? matchesQuery(query) : false,
+      media: query,
+      onchange: null,
       addListener: (cb: ChangeHandler) => listenerSet.add(cb),
       removeListener: (cb: ChangeHandler) => listenerSet.delete(cb),
       addEventListener: (_type: string, cb: ChangeHandler) => listenerSet.add(cb),
       removeEventListener: (_type: string, cb: ChangeHandler) => listenerSet.delete(cb),
+      dispatchEvent: () => false,
     }
   }) as unknown as typeof window.matchMedia
 

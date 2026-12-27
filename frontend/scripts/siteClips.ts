@@ -1856,7 +1856,15 @@ export async function captureUsageDashboardClip(
         await waitFor('usage overview loaded for clip', async () => {
           const hero = await usageView.getByTestId('usage-hero-value').textContent().catch(() => '')
           const hasLimits = await usageView.getByTestId('usage-tightest-limits-strip').isVisible().catch(() => false)
-          return Boolean(hero && hero.trim() !== '' && hero.trim() !== '—' && hero.trim() !== '0' && hasLimits)
+          const chartSvg = usageView.getByTestId('usage-chart-svg')
+          const hasChart = await chartSvg.isVisible().catch(() => false)
+          const motionState = hasChart ? await chartSvg.getAttribute('data-ts-motion-state').catch(() => null) : 'running'
+          return Boolean(
+            hero && hero.trim() !== '' && hero.trim() !== '—' && hero.trim() !== '0'
+            && hasLimits
+            && hasChart
+            && motionState !== 'running',
+          )
         }, 15_000)
 
         const outputs = clipOutputs('usage-dashboard', theme)

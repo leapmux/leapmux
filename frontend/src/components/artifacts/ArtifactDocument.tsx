@@ -104,6 +104,7 @@ export function ArtifactDocument(props: {
   visible: boolean
   dataOnly?: boolean
   inline?: boolean | undefined
+  premeasureMode?: boolean | undefined
   readiness?: RenderReadiness | undefined
   onStaticMount?: ((element: HTMLElement | undefined) => void) | undefined
   onFragmentNavigation?: (() => void) | undefined
@@ -168,7 +169,19 @@ export function ArtifactDocument(props: {
     <Show when={props.document !== undefined} fallback={<p role="status">The saved artifact could not be read.</p>}>
       <Switch>
         <Match when={chartDocument()}>
-          {chart => <ChartResultBody source={chart()} sectionTitle={props.body.revision.title} dataOnly={props.dataOnly} />}
+          {chart => (
+            <ChartResultBody
+              source={chart()}
+              sectionTitle={props.body.revision.title}
+              dataOnly={props.dataOnly}
+              animationKey={props.inline && revisionId()
+                ? `${props.workerId}:${revisionId()}`
+                : undefined}
+              premeasureMode={props.premeasureMode}
+              visible={props.visible}
+              readiness={props.readiness}
+            />
+          )}
         </Match>
         <Match when={tableDocument()}>
           {table => (

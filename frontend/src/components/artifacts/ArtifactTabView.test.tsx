@@ -3,9 +3,10 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as platformBridge from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
+import { loadChartRuntime } from '~/components/charts/chartRuntime'
 import { stubElementBox, stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import * as toast from '~/components/common/Toast'
 import {
@@ -36,6 +37,10 @@ import { parseArtifactLinkHash } from './artifactLinks'
 import { artifactDocumentContent, artifactPanZoomTab } from './artifacts.css'
 import { ArtifactTabView } from './ArtifactTabView'
 import { artifactFamilyViewState, peekArtifactFamilyViewState } from './artifactViewState'
+
+beforeAll(async () => {
+  await loadChartRuntime()
+})
 
 function selectArtifactText(element: HTMLElement) {
   const textNode = element.firstChild!

@@ -1,6 +1,6 @@
-import { globalStyle, style } from '@vanilla-extract/css'
+import { style, styleVariants } from '@vanilla-extract/css'
+import { floatingCardSurface } from '~/styles/popover.css'
 import { controlReset, overlineProperties } from '~/styles/shared.css'
-import { motion } from '~/styles/tokens'
 
 export const usageContainer = 'usage-dashboard'
 
@@ -16,25 +16,6 @@ export const usageRoot = style({
   overflow: 'hidden',
   backgroundColor: 'var(--background)',
   color: 'var(--foreground)',
-  vars: {
-    '--usage-series-input': '#0f766e',
-    '--usage-series-cache-read': '#94a3b8',
-    '--usage-series-cache-write': '#d97706',
-    '--usage-series-output': '#2563eb',
-    '--usage-series-reasoning': '#7c3aed',
-    '--usage-pace-tick': 'var(--foreground)',
-  },
-})
-
-globalStyle(`[data-theme="dark"] .${usageRoot}`, {
-  vars: {
-    '--usage-series-input': '#14b8a6',
-    '--usage-series-cache-read': '#64748b',
-    '--usage-series-cache-write': '#f59e0b',
-    '--usage-series-output': '#60a5fa',
-    '--usage-series-reasoning': '#a78bfa',
-    '--usage-pace-tick': 'var(--foreground)',
-  },
 })
 
 export const scrollBody = style({
@@ -694,52 +675,80 @@ export const chartStage = style({
   marginTop: 'var(--space-2)',
 })
 
-// A bar segment of the usage chart. Its transform carries its height (see segmentTransform in
-// UsageStackedChart), so this transition animates the grow-in, a series toggle, and a rescale.
-export const chartSegment = style({
-  'transition': `transform ${motion.medium}ms ${motion.easingPanel}`,
-  '@media': {
-    '(prefers-reduced-motion: reduce)': {
-      transition: 'none',
-    },
-  },
-})
+export const USAGE_CHART_HEIGHT_PX = 220
 
-export const chartSvg = style({
-  display: 'block',
+export const usageChartHost = style({
   width: '100%',
-  height: '220px',
+  height: `${USAGE_CHART_HEIGHT_PX}px`,
 })
 
-export const chartHitOverlay = style({
-  position: 'absolute',
-  top: '18px',
-  left: '7%',
-  right: '2%',
-  bottom: '34px',
-  display: 'grid',
-  alignItems: 'stretch',
+export const usageChartError = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 'var(--space-2)',
+  height: `${USAGE_CHART_HEIGHT_PX}px`,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
 })
 
-export const chartHitCol = style([
-  controlReset,
+export const usageTooltipCard = style([
+  floatingCardSurface,
   {
-    display: 'block',
-    width: '100%',
-    height: '100%',
-    cursor: 'pointer',
-    borderRadius: 'var(--radius-small)',
-    selectors: {
-      '&:hover': {
-        backgroundColor: 'var(--hover-veil)',
-      },
-      '&:focus-visible': {
-        outline: '2px solid var(--ring)',
-        outlineOffset: '-2px',
-      },
-    },
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-1)',
+    minWidth: '180px',
+    maxWidth: '280px',
+    fontSize: 'var(--text-section-header)',
+    color: 'var(--foreground)',
+    fontVariantNumeric: 'tabular-nums',
   },
 ])
+
+export const usageTooltipHeader = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  justifyContent: 'space-between',
+  gap: 'var(--space-3)',
+  fontWeight: 'var(--font-semibold)',
+  color: 'var(--foreground)',
+})
+
+export const usageTooltipMeta = style({
+  color: 'var(--muted-foreground)',
+  fontWeight: 'var(--font-medium)',
+})
+
+export const usageTooltipRows = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '2px',
+  paddingTop: 'var(--space-1)',
+  borderTop: '1px solid var(--border)',
+})
+
+export const usageTooltipRow = style({
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+})
+
+export const usageTooltipRowHidden = style({
+  opacity: 0.45,
+})
+
+export const usageTooltipLabel = style({
+  color: 'var(--muted-foreground)',
+})
+
+export const usageTooltipValue = style({
+  color: 'var(--foreground)',
+  fontWeight: 'var(--font-medium)',
+  textAlign: 'right',
+  whiteSpace: 'nowrap',
+})
 
 export const legendChips = style({
   display: 'flex',
@@ -971,6 +980,81 @@ export const heatmapGridRow = style({
   alignItems: 'flex-start',
   flexWrap: 'wrap',
   gap: 'var(--space-4)',
+})
+
+export const heatmapLayout = style({
+  display: 'inline-flex',
+  alignItems: 'flex-start',
+  gap: 'var(--space-2)',
+})
+
+export const heatmapWeekdays = style({
+  display: 'grid',
+  gridTemplateRows: 'repeat(7, 12px)',
+  rowGap: '3px',
+  alignItems: 'center',
+  fontSize: '9px',
+  lineHeight: 1,
+  color: 'var(--muted-foreground)',
+  userSelect: 'none',
+})
+
+export const heatmapGrid = style({
+  display: 'grid',
+  gridTemplateColumns: 'repeat(8, 12px)',
+  gridTemplateRows: 'repeat(7, 12px)',
+  gridAutoFlow: 'column',
+  gap: '3px',
+})
+
+export const heatmapCell = style([
+  controlReset,
+  {
+    'width': '12px',
+    'height': '12px',
+    'borderRadius': 'var(--radius-small)',
+    'boxSizing': 'border-box',
+    'cursor': 'pointer',
+    'transition': 'background-color var(--transition-fast)',
+    '@media': {
+      '(prefers-reduced-motion: reduce)': {
+        transition: 'none',
+      },
+    },
+    'selectors': {
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '1px',
+      },
+    },
+  },
+])
+
+export const heatmapCellByState = styleVariants({
+  'active': [heatmapCell, { backgroundColor: 'var(--primary)' }],
+  'zero': [heatmapCell, { backgroundColor: 'var(--secondary)' }],
+  'no-data': [
+    heatmapCell,
+    {
+      backgroundColor: 'transparent',
+      border: '1px solid var(--border)',
+      backgroundImage: 'linear-gradient(135deg, transparent 45%, var(--muted-foreground) 45%, var(--muted-foreground) 55%, transparent 55%)',
+    },
+  ],
+  'future': [
+    heatmapCell,
+    {
+      backgroundColor: 'transparent',
+      border: '1px dashed var(--border)',
+    },
+  ],
+})
+
+export const heatmapActiveTier = styleVariants({
+  1: { backgroundColor: 'color-mix(in srgb, var(--primary) 30%, transparent)' },
+  2: { backgroundColor: 'color-mix(in srgb, var(--primary) 55%, transparent)' },
+  3: { backgroundColor: 'color-mix(in srgb, var(--primary) 78%, transparent)' },
+  4: { backgroundColor: 'var(--primary)' },
 })
 
 export const heatmapStats = style({

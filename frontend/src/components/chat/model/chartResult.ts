@@ -83,6 +83,40 @@ export function chartSeriesName(series: ChartSeries, index: number): string {
   return series.label || `Series ${index + 1}`
 }
 
+/** The label of one category or slice index, falling back to `#N` when absent. */
+export function chartCategoryLabel(source: ChartResult, index: number): string {
+  return source.labels[index] ?? `#${index + 1}`
+}
+
+/** The shapes drawn on an x/y plane. */
+export const CARTESIAN_CHART_SHAPES: ReadonlySet<ChartShape> = new Set([
+  'bar',
+  'line',
+  'area',
+  'scatter',
+  'bubble',
+])
+
+/** Circular wedge shapes drawn from a single series. */
+export const CIRCULAR_CHART_SHAPES: ReadonlySet<ChartShape> = new Set(['pie', 'doughnut'])
+
+/** Slice-colored shapes whose legend labels come from `source.labels`. */
+export const SLICE_CHART_SHAPES: ReadonlySet<ChartShape> = new Set(['pie', 'doughnut', 'polarArea'])
+
+/**
+ * The shape one series draws: its own when it states one inside the chart's
+ * own family, else the chart's.
+ */
+export function chartShapeOf(source: ChartResult, series: ChartSeries): ChartShape {
+  if (series.shape === undefined || series.shape === source.shape)
+    return source.shape
+  if (CARTESIAN_CHART_SHAPES.has(source.shape) && CARTESIAN_CHART_SHAPES.has(series.shape))
+    return series.shape
+  if (CIRCULAR_CHART_SHAPES.has(source.shape) && CIRCULAR_CHART_SHAPES.has(series.shape))
+    return series.shape
+  return source.shape
+}
+
 /** One chart, after its provider read the config it was handed. */
 export interface ChartResult {
   shape: ChartShape

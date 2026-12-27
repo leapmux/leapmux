@@ -23,6 +23,7 @@ import {
   WARNING_TEXT_EXPR,
 } from '~/generated/contracts/design-tokens'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
+import { chartSeriesVarsFromDiagramVars, USAGE_CHART_SERIES_VARS } from '~/styles/chartPalette'
 import { blendedCodeTint, blendedTint, CODE_BLOCK_TINT_PERCENT, CODE_CARD_TINT_PERCENT, opaqueCodeTint } from '~/styles/codePalette'
 import { DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
 import { DIFF_TINT } from '~/styles/diffTint'
@@ -282,6 +283,14 @@ const DARK_ELEVATION_VARS = {
   '--overlay-shadow': 'var(--shadow-medium), var(--overlay-sheen)',
 } as const
 
+function diagramAndChartVars(variant: ThemeVariant): Record<string, string> {
+  const diagramVars = diagramVarsForVariant(variant)
+  return {
+    ...diagramVars,
+    ...chartSeriesVarsFromDiagramVars(diagramVars, variant),
+  }
+}
+
 globalStyle('html', {
   // Narrowed from Oat's `light dark`, and for the same reason the palette is
   // stated here: until the effect writes `data-theme`, the app IS light, and
@@ -317,10 +326,11 @@ globalStyle('html', {
     // Warm light-mode elevation (dark variants switch to pure black below).
     ...LIGHT_ELEVATION_VARS,
 
-    // Pele diagram tokens derived for the default light palette.
+    // Pele diagram and shared chart tokens derived for the default light palette.
     ...DIAGRAM_ROOT_STATIC_VARS,
     ...DIAGRAM_SURFACE_VARS,
-    ...diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
+    ...USAGE_CHART_SERIES_VARS,
+    ...diagramAndChartVars(resolveVariant(defaultTheme, undefined, 'light')),
     ...keyMaterialVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
     ...sidebarVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
     ...workerPaletteVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
@@ -384,7 +394,8 @@ for (const variant of LIGHT_VARIANTS) {
         ...DERIVED_COLOR_VARS,
         ...LIGHT_ELEVATION_VARS,
         ...DIAGRAM_SURFACE_VARS,
-        ...diagramVarsForVariant(variant),
+        ...USAGE_CHART_SERIES_VARS,
+        ...diagramAndChartVars(variant),
         ...keyMaterialVarsForVariant(variant),
         ...sidebarVarsForVariant(variant),
         ...workerPaletteVarsForVariant(variant),
@@ -402,7 +413,8 @@ for (const variant of DARK_VARIANTS) {
         ...DERIVED_COLOR_VARS,
         ...DARK_ELEVATION_VARS,
         ...DIAGRAM_SURFACE_VARS,
-        ...diagramVarsForVariant(variant),
+        ...USAGE_CHART_SERIES_VARS,
+        ...diagramAndChartVars(variant),
         ...keyMaterialVarsForVariant(variant),
         ...sidebarVarsForVariant(variant),
         ...workerPaletteVarsForVariant(variant),
