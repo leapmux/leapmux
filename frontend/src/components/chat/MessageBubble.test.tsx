@@ -4,7 +4,7 @@ import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, For } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerFile } from '~/api/workerRpc'
 import { codeCopyHostClass } from '~/components/chat/markdownEditor/markdownContent.css'
@@ -24,7 +24,7 @@ import { MESSAGE_METADATA_FIELD, MESSAGE_SUPPLEMENT_FIELD, TOOL_OUTCOME } from '
 import { ZCODE_TOOL } from '~/generated/contracts/zcode-protocol'
 import { ControlDecisionSchema, ControlPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentProvider, AvailableOptionGroupSchema, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ReadFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { KEY_BROWSER_PREFS, localStorageSet } from '~/lib/browserStorage'
 import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
 import { clearSettingsLabelCache, updateSettingsLabelCache } from '~/lib/settingsLabelCache'
@@ -1636,6 +1636,132 @@ describe('MessageBubble copy buttons', () => {
       expect(mermaidPre?.querySelector('.copy-code-button')).toBeNull()
       expect(carouselPre?.querySelector('.copy-code-button')).not.toBeNull()
     })
+  })
+})
+
+describe('MessageBubble local Markdown images', () => {
+  it('reloads overwritten carousel images in a later message while keeping the earlier message snapshot and reusing unchanged files', async () => {
+    _resetLocalMarkdownImageCacheForTest()
+    const bytesV1 = Uint8Array.from(atob(pngBase64(16, 16)), ch => ch.charCodeAt(0))
+    const bytesV2 = Uint8Array.from(atob(pngBase64(48, 32)), ch => ch.charCodeAt(0))
+    let current = {
+      bytes: bytesV1,
+      modTime: '2026-12-27T13:00:00.000000000Z',
+    }
+    let nextUrl = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:carousel-img-${++nextUrl}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockImplementation(async (_workerId, req) =>
+      create(ReadFileResponseSchema, {
+        path: req.path ?? '/repo/out.png',
+        content: current.bytes,
+        totalSize: BigInt(current.bytes.length),
+        modTime: current.modTime,
+      }),
+    )
+    const statFileSpy = vi.spyOn(workerFile, 'statFile').mockImplementation(async (_workerId, req) =>
+      create(StatFileResponseSchema, {
+        info: create(FileInfoSchema, {
+          name: 'out.png',
+          path: req.path ?? '/repo/out.png',
+          size: BigInt(current.bytes.length),
+          modTime: current.modTime,
+        }),
+        canonicalPath: req.path ?? '/repo/out.png',
+      }),
+    )
+
+    const carouselText = [
+      '````carousel',
+      '![Rendered shot](./out.png)',
+      '<!-- slide -->',
+      'Slide two prose',
+      '````',
+    ].join('\n')
+    const makeCarouselMsg = (id: string, seq: bigint) => makeMsg({
+      id,
+      seq,
+      source: MessageSource.AGENT,
+      content: rawContent({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'text', text: carouselText }],
+        },
+      }),
+    })
+    const localCtx = {
+      workerId: 'w-1',
+      baseDir: '/repo',
+      workingDir: '/repo',
+      homeDir: '/home/alice',
+      flavor: 'posix' as const,
+      onActivate: () => {},
+    }
+
+    try {
+      const [messages, setMessages] = createSignal([makeCarouselMsg('msg-carousel-1', 1n)])
+      const { container } = render(() => (
+        <PreferencesProvider>
+          <MarkdownLocalLinkProvider value={localCtx}>
+            <div>
+              <For each={messages()}>
+                {msg => (
+                  <div data-test-msg={msg.id}>
+                    <MessageBubble message={msg} />
+                  </div>
+                )}
+              </For>
+            </div>
+          </MarkdownLocalLinkProvider>
+        </PreferencesProvider>
+      ))
+      await settleWorkerReplies()
+
+      const firstImg = await waitFor(() => {
+        const img = container.querySelector('[data-test-msg="msg-carousel-1"] [data-carousel-slide="0"] img') as HTMLImageElement | null
+        expect(img).not.toBeNull()
+        return img!
+      })
+      expect(firstImg.getAttribute('src')).toBe('blob:carousel-img-1')
+      expect(firstImg.getAttribute('width')).toBe('16')
+
+      // Overwrite the image file on disk before the agent emits the second carousel.
+      current = {
+        bytes: bytesV2,
+        modTime: '2026-12-27T13:01:00.000000000Z',
+      }
+      setMessages(prev => [...prev, makeCarouselMsg('msg-carousel-2', 2n)])
+      await settleWorkerReplies()
+
+      const secondImg = await waitFor(() => {
+        const img = container.querySelector('[data-test-msg="msg-carousel-2"] [data-carousel-slide="0"] img') as HTMLImageElement | null
+        expect(img).not.toBeNull()
+        return img!
+      })
+      expect(secondImg.getAttribute('src')).toBe('blob:carousel-img-2')
+      expect(secondImg.getAttribute('width')).toBe('48')
+      // The first carousel keeps its v1 snapshot while cached.
+      expect(firstImg.getAttribute('src')).toBe('blob:carousel-img-1')
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+      expect(statFileSpy).toHaveBeenCalledTimes(1)
+
+      // A third carousel emitted without overwriting the file reuses v2 via statFile without another readFile.
+      setMessages(prev => [...prev, makeCarouselMsg('msg-carousel-3', 3n)])
+      await settleWorkerReplies()
+
+      const thirdImg = await waitFor(() => {
+        const img = container.querySelector('[data-test-msg="msg-carousel-3"] [data-carousel-slide="0"] img') as HTMLImageElement | null
+        expect(img).not.toBeNull()
+        return img!
+      })
+      expect(thirdImg.getAttribute('src')).toBe('blob:carousel-img-2')
+      expect(readFileSpy).toHaveBeenCalledTimes(2)
+      expect(statFileSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      _resetLocalMarkdownImageCacheForTest()
+      vi.restoreAllMocks()
+    }
   })
 })
 

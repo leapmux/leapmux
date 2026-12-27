@@ -651,6 +651,11 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
         : jsonCopied
     },
     get createdAt() { return props.message.createdAt },
+    get imageScope() {
+      return props.message.id
+        ? `message:${props.message.id}`
+        : undefined
+    },
     get expandAgentThoughts() { return prefs.expandAgentThoughts() },
     // Resolve the row's expand-toggle UI key ONCE here (kind + provider), so the
     // thinking-style renderers read the same key ChatView resolved -- see

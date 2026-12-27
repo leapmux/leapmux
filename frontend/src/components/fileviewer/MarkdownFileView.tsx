@@ -7,7 +7,7 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
@@ -183,9 +183,25 @@ export function MarkdownFileView(props: {
     appliedLineHighlight = { range, revision }
   }
 
+  const viewInstanceId = createUniqueId()
+  let contentGeneration = 0
+  let lastScopedContent: Uint8Array | undefined
+  let lastScopedPath: string | undefined
+  const imageScope = createMemo(() => {
+    const path = props.filePath
+    const content = props.content
+    if (path !== lastScopedPath || content !== lastScopedContent) {
+      lastScopedPath = path
+      lastScopedContent = content
+      contentGeneration++
+    }
+    return `file:${viewInstanceId}:${contentGeneration}`
+  })
+
   const renderedContext: MarkdownRenderContext = {
     keepPreviousWhileRendering: true,
     get readiness() { return props.viewerReadiness },
+    get imageScope() { return imageScope() },
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
     get anchorScrollClearancePx() { return topClearancePx() },

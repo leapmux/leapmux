@@ -415,6 +415,7 @@ function useLocalMarkdownImageHydration(opts: {
     const active = opts.localLinksActive()
     const premeasure = opts.isPremeasure()
     const mode = opts.hydrationMode()
+    const imageScope = opts.context()?.imageScope ?? ''
     const localLinks = opts.localLinks
     const workerId = active && localLinks
       ? localLinks.workerId
@@ -469,6 +470,7 @@ function useLocalMarkdownImageHydration(opts: {
         workingDir,
         homeDir,
         flavor,
+        imageScope,
         rawSrc,
       ])
       getOrCreate(grouped, key, () => ({ rawSrc, spans: [] })).spans.push(span)
@@ -512,6 +514,9 @@ function useLocalMarkdownImageHydration(opts: {
         workingDir,
         homeDir,
         flavor,
+        ...(imageScope
+          ? { scope: imageScope }
+          : {}),
       }
 
       const hit = peekLocalMarkdownImage(req)

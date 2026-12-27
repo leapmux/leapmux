@@ -201,6 +201,9 @@ export function ArtifactDocument(props: {
               text={markdownDocument() ?? ''}
               context={{
                 blockKeyPrefix: 'document:',
+                imageScope: revisionId()
+                  ? `artifact:${revisionId()}`
+                  : undefined,
                 getBlockUiState: key => view().getMarkdownBlockState(key),
                 setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
                 readiness: props.readiness,
