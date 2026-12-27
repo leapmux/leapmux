@@ -3500,6 +3500,7 @@ export const AppShell: Component = () => {
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
+      registerEditing: tabOps.setIsTabEditing,
       get closingKeys() { return tabOps.closingTabKeys() },
     },
     // Tile order for sidebar leaf ordering. No active/inactive fork: every

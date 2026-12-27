@@ -14,7 +14,9 @@ import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import { onStorageAccountChange, setStorageAccountForTests } from '~/lib/browserStorage'
+import { DOUBLE_TAP_DELAY_MS } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -425,6 +427,255 @@ describe('WorkspaceTabTree interactions', () => {
     await fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
 
     expect(screen.queryByDisplayValue('readme.md')).not.toBeInTheDocument()
+  })
+
+  it('registers editing state with tabItemOps.registerEditing, survives bare blur, and commits on outside pointerdown', () => {
+    const onRename = vi.fn()
+    let registeredReader: (() => boolean) | undefined
+    const deregister = vi.fn(() => {
+      registeredReader = undefined
+    })
+    const view = renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[makeTab(TabType.AGENT, 'a1', 'Agent 1')]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{
+          onRename,
+          registerEditing: (_id, fn) => {
+            registeredReader = fn
+            return deregister
+          },
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+
+    expect(registeredReader?.()).toBe(false)
+    fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
+    expect(registeredReader?.()).toBe(true)
+
+    const input = screen.getByDisplayValue('Agent 1') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'Kept Across Blur' } })
+    // Programmatic blur from a tab switch must not commit or close the rename.
+    fireEvent.blur(input)
+    expect(screen.getByDisplayValue('Kept Across Blur')).toBeInTheDocument()
+    expect(onRename).not.toHaveBeenCalled()
+    expect(registeredReader?.()).toBe(true)
+
+    // A user gesture outside the input commits and clears the editing state.
+    fireEvent.pointerDown(document.body)
+    expect(onRename).toHaveBeenCalledOnce()
+    expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), 'Kept Across Blur')
+    expect(registeredReader?.()).toBe(false)
+
+    view.unmount()
+    expect(deregister).toHaveBeenCalledOnce()
+  })
+
+  it('opens inline rename on a touch double-tap in desktop layout without synthesizing dblclick', () => {
+    vi.useFakeTimers()
+    try {
+      const onTabClick = vi.fn()
+      const onRename = vi.fn()
+      renderTree(() => (
+        <WorkspaceTabTree
+          repoGitStore={repoGitStore}
+          tabs={[makeTab(TabType.AGENT, 'a1', 'Agent 1')]}
+          activeTabKey={null}
+          onTabClick={onTabClick}
+          tabItemOps={{ onRename }}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+          workspaceId="ws-1"
+        />
+      ))
+
+      const leaf = screen.getByTestId('tab-tree-leaf')
+      const tap = (pointerId: number) => {
+        leaf.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true,
+          isPrimary: true,
+          button: 0,
+          pointerId,
+          pointerType: 'touch',
+          clientX: 40,
+          clientY: 20,
+        }))
+        vi.advanceTimersByTime(30)
+        leaf.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true,
+          isPrimary: true,
+          button: 0,
+          pointerId,
+          pointerType: 'touch',
+          clientX: 40,
+          clientY: 20,
+        }))
+        leaf.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 40, clientY: 20 }))
+      }
+
+      tap(1)
+      expect(onTabClick).toHaveBeenCalledTimes(1)
+      expect(screen.queryByDisplayValue('Agent 1')).not.toBeInTheDocument()
+
+      vi.advanceTimersByTime(140)
+      tap(2)
+      expect(onTabClick).toHaveBeenCalledTimes(1)
+      expect(screen.getByDisplayValue('Agent 1')).toBeInTheDocument()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('defers single-tap selection in mobile layout so a touch double-tap renames without switching tabs', () => {
+    vi.useFakeTimers()
+    const mobileSpy = vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => true)
+    try {
+      const onTabClick = vi.fn()
+      const onRename = vi.fn()
+      renderTree(() => (
+        <WorkspaceTabTree
+          repoGitStore={repoGitStore}
+          tabs={[
+            makeTab(TabType.AGENT, 'a1', 'Agent 1'),
+            makeTab(TabType.FILE, 'f1', 'readme.md'),
+          ]}
+          activeTabKey={null}
+          onTabClick={onTabClick}
+          tabItemOps={{ onRename }}
+          isLocalWorkerFn={() => false}
+          isWorkerStreamOnline={() => true}
+          workspaceId="ws-1"
+        />
+      ))
+
+      const leaves = screen.getAllByTestId('tab-tree-leaf')
+      const agentLeaf = leaves.find(el => el.dataset.tabId === 'a1')!
+      const fileLeaf = leaves.find(el => el.dataset.tabId === 'f1')!
+
+      const touchTap = (el: HTMLElement, pointerId: number) => {
+        el.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true,
+          isPrimary: true,
+          button: 0,
+          pointerId,
+          pointerType: 'touch',
+          clientX: 40,
+          clientY: 20,
+        }))
+        vi.advanceTimersByTime(30)
+        el.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true,
+          isPrimary: true,
+          button: 0,
+          pointerId,
+          pointerType: 'touch',
+          clientX: 40,
+          clientY: 20,
+        }))
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 40, clientY: 20 }))
+      }
+
+      // Single tap on a non-renamable file tab activates immediately.
+      touchTap(fileLeaf, 1)
+      expect(onTabClick).toHaveBeenCalledExactlyOnceWith(TabType.FILE, 'f1')
+
+      // Double tap on a renamable agent tab cancels the deferred switch and renames in place.
+      touchTap(agentLeaf, 2)
+      expect(onTabClick).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(150)
+      touchTap(agentLeaf, 3)
+      expect(onTabClick).toHaveBeenCalledTimes(1)
+      const input = screen.getByDisplayValue('Agent 1')
+      expect(input).toBeInTheDocument()
+
+      fireEvent.input(input, { target: { value: 'Mobile Renamed' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }), 'Mobile Renamed')
+
+      // Single tap on a renamable agent tab switches once DOUBLE_TAP_DELAY_MS passes.
+      touchTap(agentLeaf, 4)
+      expect(onTabClick).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(DOUBLE_TAP_DELAY_MS)
+      expect(onTabClick).toHaveBeenCalledTimes(2)
+      expect(onTabClick).toHaveBeenLastCalledWith(TabType.AGENT, 'a1')
+
+      // Keyboard activation stays immediate in mobile layout.
+      fireEvent.keyDown(agentLeaf, { key: 'Enter' })
+      expect(onTabClick).toHaveBeenCalledTimes(3)
+      expect(onTabClick).toHaveBeenLastCalledWith(TabType.AGENT, 'a1')
+    }
+    finally {
+      mobileSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores a browser dblclick on a sidebar tab after closing a sibling tab slides it under the pointer', () => {
+    const onRename = vi.fn()
+    const onClose = vi.fn()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          makeTab(TabType.AGENT, 'a1', 'Alpha'),
+          makeTab(TabType.AGENT, 'a2', 'Beta'),
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{ onRename, onClose }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+
+    const leaves = screen.getAllByTestId('tab-tree-leaf')
+    const alpha = leaves.find(el => el.dataset.tabId === 'a1')!
+    const beta = leaves.find(el => el.dataset.tabId === 'a2')!
+
+    fireEvent.click(within(alpha).getByTestId('workspace-tab-close'))
+    expect(onClose).toHaveBeenCalledOnce()
+    fireEvent.click(beta)
+    fireEvent.dblClick(beta)
+    expect(screen.queryByDisplayValue('Beta')).not.toBeInTheDocument()
+  })
+
+  it('ignores a browser dblclick whose preceding click landed on a different sidebar tab', () => {
+    const onRename = vi.fn()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          makeTab(TabType.AGENT, 'a1', 'Alpha'),
+          makeTab(TabType.AGENT, 'a2', 'Beta'),
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{ onRename }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+
+    const leaves = screen.getAllByTestId('tab-tree-leaf')
+    const alpha = leaves.find(el => el.dataset.tabId === 'a1')!
+    const beta = leaves.find(el => el.dataset.tabId === 'a2')!
+
+    fireEvent.click(alpha)
+    fireEvent.click(beta)
+    fireEvent.dblClick(beta)
+    expect(screen.queryByDisplayValue('Beta')).not.toBeInTheDocument()
+
+    fireEvent.click(beta)
+    fireEvent.dblClick(beta)
+    expect(screen.getByDisplayValue('Beta')).toBeInTheDocument()
   })
 
   // ----- BranchContextMenu integration -----------------------------------

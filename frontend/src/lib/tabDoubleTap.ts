@@ -1,0 +1,391 @@
+import { CLICK_AFTER_RELEASE_GRACE_MS, PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
+import { monotonicNow } from '~/lib/monotonicNow'
+import { MULTI_TAP_RADIUS_PX } from '~/lib/tapSelect'
+import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
+import { motion } from '~/styles/tokens'
+
+/**
+ * How long a dismissing mobile overlay waits after Tap 1 before activating a
+ * renamable tab row. Measuring from Tap 1 release to Tap 2 `pointerdown`
+ * keeps single-tap latency short while catching normal finger double-taps.
+ */
+export const DOUBLE_TAP_DELAY_MS = 250
+
+/**
+ * Maximum inter-tap gap on non-deferred surfaces (where Tap 1 activates
+ * immediately and costs zero latency) for a touch double-tap to trigger rename.
+ */
+export const TOUCH_DOUBLE_TAP_MS = 320
+
+/**
+ * Maximum press duration for a touch press to count as a tap rather than a
+ * long-press context menu gesture. Matches `tapSelect.ts` and `contextMenuGesture.ts`.
+ */
+export const TAP_MAX_MS = motion.longPress
+
+/** Maximum finger travel during one tap press, matching `contextMenuGesture.ts`. */
+export const TAP_SLOP_PX = PRESS_SLOP_PX
+
+/** Maximum distance between two touch taps of a double-tap, matching `tapSelect.ts`. */
+export const DOUBLE_TAP_RADIUS_PX = MULTI_TAP_RADIUS_PX
+
+/**
+ * Embedded controls inside a tab row whose presses belong to that control
+ * rather than to the row's tap/double-tap gesture. Matches `dragActivators.ts`:
+ * a row's primary `<button role="tab" data-drag-row-body="">` stays part of
+ * the row body, while close buttons, disclosure chevrons, drag grips, inline
+ * inputs, and open menu popovers are excluded.
+ */
+const ROW_EMBEDDED_CONTROL_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], select, button:not([data-drag-row-body]), [data-tooltip-box], [data-drag-handle]`
+
+function isEmbeddedRowControl(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(ROW_EMBEDDED_CONTROL_SELECTOR))
+}
+
+interface ActivePress {
+  key: string
+  pointerId: number
+  pointerType: string
+  startX: number
+  startY: number
+  downAt: number
+  moved: boolean
+  pairedWithPending: boolean
+  pairedWithTouchTap: boolean
+}
+
+interface CompletedPress {
+  key: string
+  pointerType: string
+  x: number
+  y: number
+  at: number
+  pairedWithPending: boolean
+  pairedWithTouchTap: boolean
+}
+
+interface PendingActivation {
+  key: string
+  x: number
+  y: number
+  rowEl: HTMLElement | undefined
+  timer: ReturnType<typeof setTimeout>
+  activate: () => void
+  disarmDocumentCancel: () => void
+}
+
+interface LastTouchTap {
+  key: string
+  x: number
+  y: number
+  at: number
+}
+
+export interface TabRowClickOptions {
+  key: string
+  canRename: boolean
+  /**
+   * Defer single-tap/click activation so a second tap can land before a
+   * dismissing overlay (mobile sidebar drawer or mobile tab sheet) closes.
+   */
+  deferSingleTap: boolean
+  rowEl?: HTMLElement | undefined
+  activate: () => void
+  onDoubleTap: (opts: { focusSync: boolean }) => void
+}
+
+export interface TabRowDblClickOptions {
+  key: string
+  canRename: boolean
+  onDoubleTap: (opts: { focusSync: boolean }) => void
+}
+
+export interface TabTapController {
+  onRowPointerDown: (e: PointerEvent, key: string) => void
+  onRowPointerMove: (e: PointerEvent) => void
+  onRowPointerUp: (e: PointerEvent, key: string) => void
+  onRowPointerCancel: (e: PointerEvent) => void
+  onRowClick: (e: MouseEvent, opts: TabRowClickOptions) => void
+  onRowDblClick: (e: MouseEvent, opts: TabRowDblClickOptions) => void
+  /**
+   * Record a click on a non-row control (such as a close button or disclosure
+   * button) so cross-target rapid clicks never synthesize a rename and any
+   * pending deferred tap is cancelled.
+   */
+  recordExternalClick: (tag: string) => void
+  cancelPending: () => void
+  dispose: () => void
+}
+
+/**
+ * Coordinates single-tap/click activation and double-tap/click rename for a
+ * list of tab rows (the desktop strip, mobile tab sheet, or sidebar tab tree).
+ *
+ * Handles:
+ * - Touch double-tap recognition via pointer events on browsers (such as iOS
+ *   WebKit) that do not synthesize `dblclick` from touch taps.
+ * - Deferred single-tap activation in dismissing mobile overlays so a second
+ *   tap can cancel the switch/close and open inline rename in place.
+ * - Immediate activation for keyboard (`Enter`/`Space`), programmatic clicks,
+ *   non-renamable rows, and non-dismissing desktop surfaces.
+ * - Cross-tab rapid-click filtering so a neighbor sliding under the pointer
+ *   after a close or scroll never triggers an unintended rename.
+ */
+export function createTabTapController(opts?: { now?: () => number }): TabTapController {
+  const now = opts?.now ?? monotonicNow
+
+  let activePress: ActivePress | null = null
+  let lastCompletedPress: CompletedPress | null = null
+  let pending: PendingActivation | null = null
+  let lastTouchTap: LastTouchTap | null = null
+  let prevClickKey: string | null = null
+  let lastClickKey: string | null = null
+  let suppressNativeDblClickKey: string | null = null
+
+  const cancelPending = () => {
+    if (!pending)
+      return
+    const current = pending
+    pending = null
+    clearTimeout(current.timer)
+    current.disarmDocumentCancel()
+  }
+
+  const armPending = (
+    key: string,
+    x: number,
+    y: number,
+    rowEl: HTMLElement | undefined,
+    activate: () => void,
+  ) => {
+    cancelPending()
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (!event.isPrimary || event.button !== 0)
+        return
+      const target = event.target
+      if (!rowEl || !(target instanceof Node) || !rowEl.contains(target) || isEmbeddedRowControl(target))
+        cancelPending()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape')
+        cancelPending()
+    }
+    document.addEventListener('pointerdown', onOutsidePointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    const disarmDocumentCancel = () => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+    const timer = setTimeout(() => {
+      if (!pending || pending.timer !== timer)
+        return
+      const run = pending.activate
+      cancelPending()
+      run()
+    }, DOUBLE_TAP_DELAY_MS)
+    pending = {
+      key,
+      x,
+      y,
+      rowEl,
+      timer,
+      activate,
+      disarmDocumentCancel,
+    }
+  }
+
+  const onRowPointerDown = (e: PointerEvent, key: string) => {
+    if (!e.isPrimary || e.button !== 0)
+      return
+    if (isEmbeddedRowControl(e.target)) {
+      cancelPending()
+      lastTouchTap = null
+      return
+    }
+    suppressNativeDblClickKey = null
+
+    let pairedWithPending = false
+    if (pending !== null) {
+      const sameKey = pending.key === key
+      const withinRadius = e.pointerType !== 'touch'
+        || Math.hypot(e.clientX - pending.x, e.clientY - pending.y) <= DOUBLE_TAP_RADIUS_PX
+      // Cancel the pending single-tap timer immediately so the overlay cannot
+      // close while the second press is in flight (or if it turns into a scroll
+      // or long press).
+      cancelPending()
+      pairedWithPending = sameKey && withinRadius
+    }
+
+    let pairedWithTouchTap = false
+    if (!pairedWithPending && e.pointerType === 'touch' && lastTouchTap !== null) {
+      const elapsed = now() - lastTouchTap.at
+      const distance = Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y)
+      if (lastTouchTap.key === key && elapsed <= TOUCH_DOUBLE_TAP_MS && distance <= DOUBLE_TAP_RADIUS_PX)
+        pairedWithTouchTap = true
+      lastTouchTap = null
+    }
+    else if (e.pointerType !== 'touch') {
+      lastTouchTap = null
+    }
+
+    activePress = {
+      key,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      downAt: now(),
+      moved: false,
+      pairedWithPending,
+      pairedWithTouchTap,
+    }
+  }
+
+  const onRowPointerMove = (e: PointerEvent) => {
+    if (!activePress || e.pointerId !== activePress.pointerId)
+      return
+    if (Math.hypot(e.clientX - activePress.startX, e.clientY - activePress.startY) > TAP_SLOP_PX)
+      activePress.moved = true
+  }
+
+  const onRowPointerUp = (e: PointerEvent, key: string) => {
+    if (!activePress || e.pointerId !== activePress.pointerId)
+      return
+    const press = activePress
+    activePress = null
+    const releasedAt = now()
+    const drift = Math.hypot(e.clientX - press.startX, e.clientY - press.startY)
+    const duration = releasedAt - press.downAt
+    const validTouchTap = press.pointerType !== 'touch' || duration < TAP_MAX_MS
+    if (press.key === key && !press.moved && drift <= TAP_SLOP_PX && validTouchTap) {
+      lastCompletedPress = {
+        key,
+        pointerType: press.pointerType,
+        x: e.clientX,
+        y: e.clientY,
+        at: releasedAt,
+        pairedWithPending: press.pairedWithPending,
+        pairedWithTouchTap: press.pairedWithTouchTap,
+      }
+    }
+    else {
+      lastCompletedPress = null
+    }
+  }
+
+  const onRowPointerCancel = (e: PointerEvent) => {
+    if (!activePress || e.pointerId !== activePress.pointerId)
+      return
+    activePress = null
+    lastCompletedPress = null
+  }
+
+  const onRowClick = (e: MouseEvent, clickOpts: TabRowClickOptions) => {
+    const { key, canRename, deferSingleTap, rowEl, activate, onDoubleTap } = clickOpts
+    const currentNow = now()
+    const completed = lastCompletedPress
+      && lastCompletedPress.key === key
+      && currentNow - lastCompletedPress.at <= CLICK_AFTER_RELEASE_GRACE_MS
+      ? lastCompletedPress
+      : null
+    lastCompletedPress = null
+
+    prevClickKey = lastClickKey
+    lastClickKey = key
+
+    // Double-tap / double-click recognized from pointer tracking.
+    if (completed && (completed.pairedWithPending || completed.pairedWithTouchTap)) {
+      cancelPending()
+      lastTouchTap = null
+      if (canRename) {
+        suppressNativeDblClickKey = key
+        onDoubleTap({ focusSync: true })
+      }
+      else {
+        activate()
+      }
+      return
+    }
+
+    // Synthetic second click while a deferred click on the same row is pending
+    // (for example, mouse click events without pointer events).
+    if (pending !== null && pending.key === key) {
+      cancelPending()
+      lastTouchTap = null
+      if (canRename) {
+        suppressNativeDblClickKey = key
+        onDoubleTap({ focusSync: true })
+      }
+      else {
+        activate()
+      }
+      return
+    }
+
+    cancelPending()
+
+    const isKeyboardOrProgrammatic = e.detail === 0 && !completed
+    if (deferSingleTap && canRename && !isKeyboardOrProgrammatic) {
+      const x = completed?.x ?? e.clientX
+      const y = completed?.y ?? e.clientY
+      armPending(key, x, y, rowEl, activate)
+      return
+    }
+
+    if (completed?.pointerType === 'touch' && canRename) {
+      lastTouchTap = {
+        key,
+        x: completed.x,
+        y: completed.y,
+        at: completed.at,
+      }
+    }
+    else {
+      lastTouchTap = null
+    }
+    activate()
+  }
+
+  const onRowDblClick = (e: MouseEvent, dblOpts: TabRowDblClickOptions) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (suppressNativeDblClickKey === dblOpts.key) {
+      suppressNativeDblClickKey = null
+      return
+    }
+    cancelPending()
+    lastTouchTap = null
+    if (prevClickKey !== null && prevClickKey !== dblOpts.key)
+      return
+    if (dblOpts.canRename)
+      dblOpts.onDoubleTap({ focusSync: true })
+  }
+
+  const recordExternalClick = (tag: string) => {
+    cancelPending()
+    lastTouchTap = null
+    suppressNativeDblClickKey = null
+    prevClickKey = lastClickKey
+    lastClickKey = tag
+  }
+
+  const dispose = () => {
+    cancelPending()
+    activePress = null
+    lastCompletedPress = null
+    lastTouchTap = null
+    suppressNativeDblClickKey = null
+  }
+
+  return {
+    onRowPointerDown,
+    onRowPointerMove,
+    onRowPointerUp,
+    onRowPointerCancel,
+    onRowClick,
+    onRowDblClick,
+    recordExternalClick,
+    cancelPending,
+    dispose,
+  }
+}

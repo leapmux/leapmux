@@ -6,6 +6,7 @@ import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
+import type { StartInlineRenameOptions } from '~/lib/inlineRenameSession'
 import type { StripItem } from '~/stores/draftStrip'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
@@ -19,7 +20,7 @@ import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { TabRefIcons } from '~/components/common/EntityRef'
@@ -37,9 +38,11 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
+import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
+import { createTabTapController } from '~/lib/tabDoubleTap'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
@@ -171,25 +174,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const browserDisabledReason = () => browserUnavailableReason(props.newTab.browserInfo)
   const moreMenuLoading = () => Boolean(props.newTab.newShellLoading || props.newTab.newAgentLoadingProvider)
 
-  const [editingTabKey, setEditingTabKey] = createSignal<string | null>(null)
-  const [editingValue, setEditingValue] = createSignal('')
-  /**
-   * Whether the rename input has held the caret since this rename opened.
-   *
-   * A FOCUS change counts as the user leaving only after this. The gesture that
-   * OPENS a rename moves the focus itself: the Rename item sits in a popover,
-   * and closing that popover hands the focus back to the tab. So a guard that
-   * armed the moment the rename opened read its own opening gesture as a
-   * departure, committed at once, and the input never appeared -- the tab bar's
-   * context-menu Rename did nothing at all.
-   *
-   * A POINTERDOWN carries no such ambiguity, so that half needs no wait.
-   * Nothing but the user presses a pointer, and the app never synthesizes one;
-   * a focus change is the opposite, which is the whole reason this guard exists
-   * instead of a bare `blur` handler.
-   */
-  const [renameHeldCaret, setRenameHeldCaret] = createSignal(false)
-
   // Cross-tile drag context (may not be available on mobile single-tile layout)
   let crossTileDrag: ReturnType<typeof useTabDrag> | undefined
   try {
@@ -205,27 +189,13 @@ export const TabBar: Component<TabBarProps> = (props) => {
     return overTile === props.tileId && srcTile !== props.tileId
   }
 
-  // Expose editing state to parent so it can avoid stealing focus during rename.
-  // This is intentionally called once during setup (not reactive).
-  // oxlint-disable-next-line solid/reactivity
-  const deregisterEditing = props.isEditingRef?.(() => editingTabKey() !== null)
-  // Deregister on the way out. Without this a closed tile leaves an accessor
-  // over a disposed signal, which keeps answering whatever it last held -- and
-  // a tile closed mid-rename would suppress every automatic focus from then on.
-  onCleanup(() => deregisterEditing?.())
-
   let tabListRef: HTMLDivElement | undefined
-  // Blink synthesizes `dblclick` on the second click's target whenever two
-  // clicks land close in time and viewport coordinates, even if the strip
-  // scrolled or resized between them and the first click hit another tab.
-  // Track the last two strip click targets so `onDblClick` ignores cross-tab
-  // rapid clicks while still allowing direct synthetic `dblclick` events.
-  let prevStripClickTarget: string | null = null
-  let lastStripClickTarget: string | null = null
-  const recordStripClick = (target: string) => {
-    prevStripClickTarget = lastStripClickTarget
-    lastStripClickTarget = target
-  }
+  const tapController = createTabTapController()
+  onCleanup(() => tapController.dispose())
+  createEffect(() => {
+    if (props.mobile?.overlay() !== 'sheet')
+      tapController.cancelPending()
+  })
 
   const realSelection = () => props.tabs.find(tab => tabKey(tab) === props.activeTabKey)
   const displayed = createMemo(() => props.launcher?.drafts.displayedItem(props.tileId, realSelection(), props.tabs))
@@ -237,32 +207,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   }
   const hasPending = () => (props.launcher?.drafts.pending().length ?? 0) > 0
 
-  const startEditing = (tab: Tab) => {
-    setEditingTabKey(tabKey(tab))
-    setEditingValue(tabDisplayLabel(tab))
-    setRenameHeldCaret(false)
-  }
-
-  const commitEdit = (tab: Tab) => {
-    if (editingTabKey() !== tabKey(tab))
-      return
-    setEditingTabKey(null)
-    const value = editingValue().trim()
-    if (value && value !== tabDisplayLabel(tab)) {
-      props.onRename(tab, value)
-    }
-  }
-
-  const cancelEdit = () => setEditingTabKey(null)
-
-  /**
-   * The element the rename is being typed into, while one is open.
-   *
-   * Held so the document-level listeners below can ask whether a gesture landed
-   * inside it. Cleared with the edit, so a stale node can never answer.
-   */
-  let renameInputEl: HTMLInputElement | undefined
-
   /**
    * Rows keyed on TAB KEYS, not on the `Tab` objects -- see {@link createKeyedRows}.
    *
@@ -271,6 +215,19 @@ export const TabBar: Component<TabBarProps> = (props) => {
    * typing into, and it holds `createSortable`'s drag handle.
    */
   const { keys: ids, byKey: tabByKey } = createKeyedRows(() => props.tabs, tabKey)
+
+  const renameSession = createInlineRenameSession<Tab>({
+    keyOf: tabKey,
+    labelOf: tabDisplayLabel,
+    lookup: key => tabByKey().get(key),
+    canRename: tab => canRenameTab(props.archived, tab),
+    onCommit: (tab, value) => props.onRename(tab, value),
+    registerEditing: fn => props.isEditingRef?.(fn),
+  })
+  const startEditing = (tab: Tab, startOpts?: StartInlineRenameOptions) => {
+    tapController.cancelPending()
+    renameSession.startEditing(tab, startOpts)
+  }
   const items = createMemo<StripItem[]>(() => props.launcher?.drafts.stripForTile(props.tileId, props.tabs) ?? props.tabs.map(tab => ({ kind: 'crdt', tab })))
   const keyOf = (item: StripItem) => item.kind === 'draft'
     ? `draft:${item.draft.id}`
@@ -360,57 +317,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
   }
 
-  /**
-   * Commit on a USER GESTURE outside the input, never on a bare blur.
-   *
-   * A blur says the input lost the keyboard; it does not say the user finished.
-   * The shell focuses things on its own -- a terminal after a layout change, the
-   * composer after a new agent or a closed dialog, the editor after its draft
-   * loads -- and committing on any of those ends the rename mid-typing and sends
-   * the next keystrokes somewhere else. Every one of those paths had to learn
-   * about renames to avoid it, and the newest of them lives in a component that
-   * has no business knowing what a tab is.
-   *
-   * `relatedTarget` cannot tell the two apart: it names the element RECEIVING
-   * focus for a programmatic `focus()` exactly as for a click. So the question
-   * is asked of the GESTURE instead. A pointerdown, or a focus change a gesture
-   * caused, is the user leaving; a focus the app took leaves the rename open,
-   * and the user gets the caret back by clicking it.
-   *
-   * Capture phase, so a handler that stops propagation cannot swallow it.
-   */
-  createEffect(() => {
-    if (editingTabKey() === null)
-      return
-    const leaveIfOutside = (event: Event): void => {
-      const target = event.target
-      if (renameInputEl && target instanceof Node && renameInputEl.contains(target))
-        return
-      // The rename has not had the caret yet, so this focus change belongs to
-      // the gesture that OPENED it -- see `renameHeldCaret`. There is nothing
-      // to leave until the input holds the caret.
-      if (event.type === 'focusin' && !renameHeldCaret())
-        return
-      // Resolved at GESTURE time, not at setup: the strip can re-key its rows
-      // while the rename is open, and the tab to rename is whichever one the
-      // edit still names.
-      const tab = untrack(() => {
-        const key = editingTabKey()
-        return key === null
-          ? undefined
-          : tabByKey().get(key)
-      })
-      if (tab)
-        commitEdit(tab)
-    }
-    document.addEventListener('pointerdown', leaveIfOutside, true)
-    document.addEventListener('focusin', leaveIfOutside, true)
-    onCleanup(() => {
-      document.removeEventListener('pointerdown', leaveIfOutside, true)
-      document.removeEventListener('focusin', leaveIfOutside, true)
-    })
-  })
-
   const handleTabChange = (value: string) => {
     const tab = props.tabs.find(t => tabKey(t) === value)
     if (tab)
@@ -447,34 +353,22 @@ export const TabBar: Component<TabBarProps> = (props) => {
       class={styles.tabEditInput}
       data-testid="tab-rename-input"
       type="text"
-      value={editingValue()}
-      onInput={e => setEditingValue(e.currentTarget.value)}
+      value={renameSession.editingValue()}
+      onInput={e => renameSession.setEditingValue(e.currentTarget.value)}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key === 'Enter') {
           e.preventDefault()
-          commitEdit(renameProps.tab())
+          renameSession.commitEdit(renameProps.tab())
         }
         else if (e.key === 'Escape') {
-          cancelEdit()
+          renameSession.cancelEdit()
         }
       }}
       onClick={e => e.stopPropagation()}
-      // Arms the focus half of the guard above. On the input's OWN focus, so it
-      // covers the programmatic focus below and a user who clicks straight into
-      // the field.
-      onFocus={() => setRenameHeldCaret(true)}
-      ref={(el) => {
-        renameInputEl = el
-        onCleanup(() => {
-          if (renameInputEl === el)
-            renameInputEl = undefined
-        })
-        requestAnimationFrame(() => {
-          el.focus()
-          el.select()
-        })
-      }}
+      onDblClick={e => e.stopPropagation()}
+      onFocus={() => renameSession.onInputFocus()}
+      ref={el => renameSession.bindInput(el)}
     />
   )
 
@@ -569,9 +463,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
     renderLabel: () => JSX.Element
     /** What a click or Enter does: select the tab, and on the sheet close it too. */
     activate: () => void
-    /** The strip's mouse conveniences; the sheet has none of them. */
+    /** Defer pointer activation on renamable rows so a second tap lands before the sheet closes. */
+    deferSingleTap: boolean
+    /** Middle-click close on the desktop strip; the sheet has no middle-click. */
     onAuxClick?: (e: MouseEvent) => void
-    onDblClick?: (e: MouseEvent) => void
   }
 
   // `tab` is an ACCESSOR, not a value: the row outlives any single `Tab` object
@@ -581,18 +476,22 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const renderTabRow = (tab: () => Tab, dnd: TabRowDnd | undefined, surface: TabRowSurface) => {
     const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
     const row = dnd?.row
+    let rowDiv: HTMLDivElement | undefined
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
     // Suppress the click that fires on pointerup after a drag: dropping a row
     // back on itself must not also select it (and on the sheet, close it).
     let wasDragging = false
     createEffect(() => {
-      if (row?.isActiveDraggable)
+      if (row?.isActiveDraggable) {
         wasDragging = true
+        tapController.cancelPending()
+      }
     })
     return (
       <div
         ref={(el) => {
+          rowDiv = el
           dnd?.setRowEl(el)
           // Node registration only — activation is on the guarded body and
           // the grip above, never attached wholesale: a touch press on the
@@ -616,20 +515,39 @@ export const TabBar: Component<TabBarProps> = (props) => {
           ? 'true'
           : undefined}
         data-terminal-status={terminalDisplayStatus(tab(), props.isWorkerStreamOnline)}
-        onClick={() => {
+        onPointerDown={e => tapController.onRowPointerDown(e, tabKey(tab()))}
+        onPointerMove={e => tapController.onRowPointerMove(e)}
+        onPointerUp={e => tapController.onRowPointerUp(e, tabKey(tab()))}
+        onPointerCancel={e => tapController.onRowPointerCancel(e)}
+        onClick={(e) => {
           if (wasDragging) {
             wasDragging = false
+            tapController.cancelPending()
             return
           }
-          recordStripClick(tabKey(tab()))
-          surface.activate()
+          const current = tab()
+          tapController.onRowClick(e, {
+            key: tabKey(current),
+            canRename: canRename(),
+            deferSingleTap: surface.deferSingleTap,
+            rowEl: rowDiv,
+            activate: surface.activate,
+            onDoubleTap: opts => startEditing(current, opts),
+          })
         }}
         onAuxClick={surface.onAuxClick}
-        onDblClick={surface.onDblClick}
+        onDblClick={(e) => {
+          const current = tab()
+          tapController.onRowDblClick(e, {
+            key: tabKey(current),
+            canRename: canRename(),
+            onDoubleTap: opts => startEditing(current, opts),
+          })
+        }}
       >
         <DragHandle visibility={surface.gripVisibility} activators={() => row?.gripActivators()} testId={surface.gripTestId} />
         <Show
-          when={editingTabKey() === tabKey(tab())}
+          when={renameSession.editingKey() === tabKey(tab())}
           fallback={(
             <button
               type="button"
@@ -688,7 +606,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 onPointerDown={e => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
-                  recordStripClick('__close__')
+                  tapController.recordExternalClick('__close__')
                   if (isClosing())
                     return
                   void closeReal(e.currentTarget, tab())
@@ -757,6 +675,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       />
     ),
     activate: () => handleTabChange(tabKey(tab())),
+    deferSingleTap: false,
     onAuxClick: (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault()
@@ -764,15 +683,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
           return
         void props.onClose(tab())
       }
-    },
-    onDblClick: (e: MouseEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
-      const current = tab()
-      if (prevStripClickTarget !== null && prevStripClickTarget !== tabKey(current))
-        return
-      if (canRenameTab(props.archived, current))
-        startEditing(current)
     },
   })
 
@@ -788,6 +698,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       handleTabChange(tabKey(tab()))
       props.mobile?.onCloseSheet()
     },
+    deferSingleTap: true,
   })
 
   const renderItem = (item: () => StripItem, axis: DragAxis, dnd?: TabRowDnd) => {
@@ -853,7 +764,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           onFocus={() => setRoving(key)}
           onKeyDown={event => moveFocus(event, key, () => close(event.currentTarget))}
           onClick={() => {
-            recordStripClick(key)
+            tapController.recordExternalClick(key)
             props.launcher?.drafts.selectDraft(d.id)
             props.mobile?.onCloseSheet()
           }}
@@ -877,7 +788,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           onPointerDown={e => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
-            recordStripClick('__close__')
+            tapController.recordExternalClick('__close__')
             close(e.currentTarget)
           }}
         />
