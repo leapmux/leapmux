@@ -176,7 +176,7 @@ Read the whole request with `leapmux agent requests <agent>` first. Answer only 
 | See which files several agents edit | `leapmux worktree overlap --path 'src/**'` | [Worktree coordination](references/worktree-coordination.md) |
 | Look at a worktree, its processes, and its pull request checks | `leapmux worktree inspect <path> --verbose` | [Worktree coordination](references/worktree-coordination.md) |
 | Combine branches and test the result before a merge | `leapmux worktree preview`, then `leapmux worktree verify --snapshot <snapshot>` | [Integration verification](references/integration-verification.md) |
-| Run one program on another Worker | `leapmux worker exec <worker> -- <program>` | [Remote execution and transfer](references/remote-execution.md) |
+| Run one program on another Worker | `leapmux worker exec [worker] -- <program>` | [Remote execution and transfer](references/remote-execution.md) |
 | Copy a file or a directory | `leapmux file put` and `leapmux file get` | [Remote execution and transfer](references/remote-execution.md) |
 
 Read the reference before you use one of these commands. `leapmux guide <reference>` prints it also. [Command details](references/command-details.md) has the rarer commands and target forms.

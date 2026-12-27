@@ -53,7 +53,7 @@ func (m *Manager) UploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 }
 
 func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.UploadFilesRequest, budget int64, publish func(context.Context, *pb.TransferOptions, io.Reader) (int64, error)) (*pb.UploadFilesResponse, error) {
-	limit := chunkLimit(budget)
+	limit := chunkLimit(budget, MaxChunk)
 	if limit == 0 || len(r.Chunk) > int(limit) {
 		return nil, errors.New("invalid upload chunk size")
 	}
@@ -180,7 +180,7 @@ func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.Tran
 }
 
 func (m *Manager) DownloadFiles(ctx context.Context, c channel.Caller, r *pb.DownloadFilesRequest, budget int64) (*pb.DownloadFilesResponse, error) {
-	limit := chunkLimit(budget)
+	limit := chunkLimit(budget, MaxChunk)
 	if limit == 0 {
 		return nil, errors.New("message budget too small")
 	}

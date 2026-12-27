@@ -386,7 +386,7 @@ func (r *watcherRegistry) broadcast(
 			}
 			wire = payload
 		}
-		sendErr := w.sender.SendStream(&leapmuxv1.InnerStreamMessage{
+		sendErr := w.sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{
 			Payload: wire,
 		})
 		if sendErr == nil {

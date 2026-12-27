@@ -89,7 +89,7 @@ func TestStreamOverflowReportsAnErrorBeforeCancellationEndsTheStream(t *testing.
 	continueBinding := sync.OnceFunc(func() { close(bind) })
 	t.Cleanup(continueBinding)
 	dispatcher.Handle("stream", Registration{Streaming: true}, func(ctx context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, writer ResponseWriter) {
-		controller.onCancel = func() { _ = writer.SendStream(&leapmuxv1.InnerStreamMessage{End: true}) }
+		controller.onCancel = func() { _ = writer.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true}) }
 		close(ready)
 		<-bind
 		release, ok := writer.BindStream(controller)

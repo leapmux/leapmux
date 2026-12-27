@@ -1934,7 +1934,7 @@ func TestSendStream_ReportsAGoneTransportAtDebug(t *testing.T) {
 		method:    leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure,
 	}
 
-	require.Error(t, sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+	require.Error(t, sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true}))
 
 	out := buf.String()
 	assert.NotContains(t, out, "level=WARN")
@@ -2038,12 +2038,31 @@ func TestBoundSenderLogsTheErrorOfAReply(t *testing.T) {
 
 	t.Run("an error stream frame", func(t *testing.T) {
 		buf := testutil.CaptureDefaultLogger(t)
-		require.NoError(t, newSender().SendStream(channelwire.NewStreamError(13, "broken")))
+		require.NoError(t, newSender().SendStream(context.Background(), channelwire.NewStreamError(13, "broken")))
 		out := buf.String()
 		assert.Contains(t, out, "end=true")
 		assert.Contains(t, out, "is_error=true")
 		assert.Contains(t, out, "error_code=13")
 		assert.Contains(t, out, "error_message=broken")
+	})
+
+	// A metadata-only method keeps its diagnostic out of the log. The dispatcher
+	// turns each error of a streaming method into a stream frame, so the test
+	// sends through the same writer.
+	t.Run("an error stream frame of a metadata-only method", func(t *testing.T) {
+		const diagnostic = "private-program"
+		buf := testutil.CaptureDefaultLogger(t)
+		sender := newSender()
+		sender.method = leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure
+		require.NoError(t, withReplyShape(sender, true).SendError(5, diagnostic))
+		out := buf.String()
+		assert.Contains(t, out, `msg="sending inner stream message"`)
+		assert.Contains(t, out, "method="+sender.method)
+		assert.Contains(t, out, "end=true")
+		assert.Contains(t, out, "is_error=true")
+		assert.Contains(t, out, "error_code=5")
+		assert.NotContains(t, out, "error_message")
+		assert.NotContains(t, out, diagnostic)
 	})
 
 	t.Run("a successful response", func(t *testing.T) {
@@ -2422,7 +2441,7 @@ func (w *queueTrackingWriter) SendErrorWithDetails(int32, string, leapmuxv1.RpcE
 	w.sent.Add(1)
 	return nil
 }
-func (w *queueTrackingWriter) SendStream(*leapmuxv1.InnerStreamMessage) error {
+func (w *queueTrackingWriter) SendStream(context.Context, *leapmuxv1.InnerStreamMessage) error {
 	w.sent.Add(1)
 	return nil
 }
@@ -2540,6 +2559,8 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 	t.Parallel()
 
 	mgr, kp, sender := setupTestManager(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mgr.now = func() time.Time { return now }
 	initiator := performHandshake(t, mgr, kp, "ch-rekey", "user-rekey")
 
 	mgr.mu.RLock()
@@ -2589,14 +2610,13 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	kind, retryMs, _ := decryptOutcome(msgs[len(msgs)-1])
 	assert.Equal(t, "reject", kind)
-	assert.InDelta(t, contracts.MinRekeyInterval.Milliseconds(), retryMs,
-		float64(2*time.Second.Milliseconds()),
-		"fresh handshake Reject should advertise ~MinRekeyInterval")
+	assert.Equal(t, contracts.MinRekeyInterval.Milliseconds(), retryMs,
+		"fresh handshake Reject should advertise exact MinRekeyInterval")
 	// Receive advanced by the Request decrypt only; Rekey did not reset it.
 	assert.Equal(t, recvBeforeReject+1, sess.Session.Receive.Nonce())
 
 	// Age past MinRekeyInterval → Ack and both sides can continue.
-	sess.lastRekeyAt = time.Now().Add(-contracts.MinRekeyInterval - time.Second)
+	now = now.Add(contracts.MinRekeyInterval + time.Second)
 	msgsBefore = len(sender.messages())
 	ri := sendRekey(101)
 	msgs = sender.waitForMessages(msgsBefore + 1)
@@ -3208,7 +3228,7 @@ func TestCloseSendsNothingFromAStreamThatEndsWithTheChannel(t *testing.T) {
 					ctrl := &streamRequestRecordingController{}
 					switch when {
 					case fromOnCancel:
-						ctrl.onCancelHook = func() { sendErr <- w.SendStream(end) }
+						ctrl.onCancelHook = func() { sendErr <- w.SendStream(context.Background(), end) }
 					case fromTheGoroutineThatOnCancelWakes:
 						ctrl.onCancelHook = func() {
 							endStream()
@@ -3228,11 +3248,11 @@ func TestCloseSendsNothingFromAStreamThatEndsWithTheChannel(t *testing.T) {
 						<-ctx.Done()
 					case fromTheGoroutineThatOnCancelWakes:
 						<-streamCtx.Done()
-						sendErr <- w.SendStream(end)
+						sendErr <- w.SendStream(context.Background(), end)
 						close(sent)
 					case afterTheSessionContextEnds:
 						<-ctx.Done()
-						sendErr <- w.SendStream(end)
+						sendErr <- w.SendStream(context.Background(), end)
 					}
 				})
 				mgr.SetDispatcher(dispatcher)
@@ -3392,8 +3412,8 @@ func TestBoundSenderRefusesCanceledStreamPayloadBeforeItsFirstFrame(t *testing.T
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	require.ErrorIs(t, sender.SendStreamContext(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("sample")}), context.Canceled)
+	require.ErrorIs(t, sender.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("sample")}), context.Canceled)
 	assert.Zero(t, emitted)
-	require.NoError(t, sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+	require.NoError(t, sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true}))
 	assert.Equal(t, 1, emitted)
 }

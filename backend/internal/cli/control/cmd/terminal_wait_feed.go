@@ -194,7 +194,7 @@ func (f *screenFeed) subscribeOnce(ctx context.Context, onSubscribed func()) (bo
 	case <-streamCtx.Done():
 		return delivered.Load(), nil
 	case <-sub.Done():
-		err := sub.EndErr()
+		err := inBandError(sub.EndErr())
 		if err == nil {
 			err = errWatchEnded
 		}

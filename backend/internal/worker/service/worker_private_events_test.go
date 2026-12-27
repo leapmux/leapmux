@@ -1562,7 +1562,7 @@ type failingFirstPayloadWriter struct {
 	failErr  error
 }
 
-func (w *failingFirstPayloadWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+func (w *failingFirstPayloadWriter) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	if len(msg.GetPayload()) > 0 {
 		var triggered bool
 		w.failOnce.Do(func() { triggered = true })
@@ -1570,7 +1570,7 @@ func (w *failingFirstPayloadWriter) SendStream(msg *leapmuxv1.InnerStreamMessage
 			return w.failErr
 		}
 	}
-	return w.testResponseWriter.SendStream(msg)
+	return w.testResponseWriter.SendStream(ctx, msg)
 }
 
 func TestWatchWorkerPrivateEvents_SnapshotErrorSkipsBootstrapComplete(t *testing.T) {

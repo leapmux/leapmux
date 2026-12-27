@@ -53,6 +53,7 @@ type scopeTargetFlag struct {
 // a resolve.Kind.
 var scopeTargetFlags = []scopeTargetFlag{
 	{name: "hub"},
+	{name: "ssh"},
 	{name: "workspace", kind: resolve.KindWorkspace, hasKind: true},
 	{name: "worker", kind: resolve.KindWorker, hasKind: true},
 	{name: "tile", kind: resolve.KindTile, hasKind: true},
@@ -78,12 +79,12 @@ func configureControlTree(cmd *cobra.Command) {
 	}
 	registerScopeCompletions(cmd)
 	if validate := cmd.Args; validate != nil {
-		specs := cli.ParseArgSpecs(cmd.Use)
+		preSpecs, _, hasDash := cli.SplitArgSpecs(cmd.Use)
 		cmd.Args = func(cmd *cobra.Command, args []string) error {
 			if err := validate(cmd, args); err != nil {
 				return err
 			}
-			return rejectBlankTargets(cmd, specs, args)
+			return rejectBlankTargets(cmd, preSpecs, hasDash, args)
 		}
 	}
 	for _, child := range cmd.Commands() {
@@ -93,13 +94,23 @@ func configureControlTree(cmd *cobra.Command) {
 
 // An omitted selector can have a contextual default. A supplied blank value
 // must fail before any request, even if another selector comes first.
-func rejectBlankTargets(cmd *cobra.Command, specs []cli.ArgSpec, args []string) error {
-	for i, value := range args {
-		// The argument count was validated. Extra values belong to the last
-		// argument, which is variadic in that case.
-		spec := specs[min(i, len(specs)-1)]
-		if isTargetArgument(spec.Name) && strings.TrimSpace(value) == "" {
-			return cli.Usagef("the %s is empty", spec.Name)
+func rejectBlankTargets(cmd *cobra.Command, specs []cli.ArgSpec, hasDash bool, args []string) error {
+	positional := args
+	// Only a command that declares "--" gives the values after it to a program.
+	// In every other command, a value after "--" can still be a target.
+	if hasDash {
+		if dash := cli.ArgsLenAtDash(cmd); dash >= 0 {
+			positional = args[:min(dash, len(args))]
+		}
+	}
+	if len(specs) > 0 {
+		for i, value := range positional {
+			// The argument count was validated. Extra values belong to the last
+			// argument, which is variadic in that case.
+			spec := specs[min(i, len(specs)-1)]
+			if isTargetArgument(spec.Name) && strings.TrimSpace(value) == "" {
+				return cli.Usagef("the %s is empty", spec.Name)
+			}
 		}
 	}
 	for _, entry := range scopeTargetFlags {

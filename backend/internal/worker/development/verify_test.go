@@ -63,7 +63,7 @@ func TestIntegration(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(b, "shared"), []byte("other"), 0600))
 	require.Equal(t, "stale", inspectSnap(&pb.InspectIntegrationRequest{Id: s.Id}).Freshness)
 	require.Empty(t, preview().Id)
-	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, SnapshotSelector: s.Id, Source: "source", Targets: []string{"dest"}, RequestId: "req", Command: &pb.ProcessSpec{Argv: []string{"git", "rev-parse", "HEAD"}}}}
+	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, SnapshotSelector: s.Id, Source: "source", Targets: []string{"dest"}, RequestId: "req", Command: &pb.VerifyCommand{Argv: []string{"git", "rev-parse", "HEAD"}}}}
 	verify := func(m *Manager, r *pb.VerifyIntegrationRequest) *pb.VerifyIntegrationResponse {
 		t.Helper()
 		res, err := m.VerifyIntegration(ctx, who, r, 16384)
@@ -156,7 +156,7 @@ func TestIntegrationExpiry(t *testing.T) {
 	defer m.Close()
 	c := channel.LocalAgentCaller(userid.MustNew("user"))
 	id := "r_" + strings.Repeat("a", 26)
-	r := &pb.VerifyIntegrationRequest{Id: id, Action: "prepare", Run: &pb.VerificationRun{Id: id, Command: &pb.ProcessSpec{Argv: []string{"git"}}, ObjectFormat: "sha1", Size: 1, Candidate: strings.Repeat("a", 40), Expires: clock.Now().Add(time.Minute).Unix()}}
+	r := &pb.VerifyIntegrationRequest{Id: id, Action: "prepare", Run: &pb.VerificationRun{Id: id, Command: &pb.VerifyCommand{Argv: []string{"git"}}, ObjectFormat: "sha1", Size: 1, Candidate: strings.Repeat("a", 40), Expires: clock.Now().Add(time.Minute).Unix()}}
 	_, err := m.VerifyIntegration(ctx, c, r, 16384)
 	require.NoError(t, err)
 	clock.Advance(time.Minute).MustWait(ctx)
@@ -174,7 +174,7 @@ func TestIntegrationInterruptedPreparation(t *testing.T) {
 	defer m.Close()
 	c := channel.LocalIPCCaller(userid.MustNew("user"))
 	id := "r_" + strings.Repeat("x", 26)
-	run := &pb.VerificationRun{Id: id, Command: &pb.ProcessSpec{Argv: []string{"git", "version"}}, ObjectFormat: "sha1", Size: 1, Candidate: strings.Repeat("a", 40), Expires: clock.Now().Add(time.Minute).Unix()}
+	run := &pb.VerificationRun{Id: id, Command: &pb.VerifyCommand{Argv: []string{"git", "version"}}, ObjectFormat: "sha1", Size: 1, Candidate: strings.Repeat("a", 40), Expires: clock.Now().Add(time.Minute).Unix()}
 	op := func(action string) (*pb.VerifyIntegrationResponse, error) {
 		return m.VerifyIntegration(ctx, c, &pb.VerifyIntegrationRequest{Id: id, Run: run, Action: action, Offset: -1}, 16384)
 	}
@@ -201,7 +201,7 @@ func TestIntegrationUncommittedChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, s.Id)
 	require.NoError(t, os.WriteFile(filepath.Join(a, "shared"), []byte("newer"), 0600))
-	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, SnapshotSelector: s.Id, Source: "source", Targets: []string{"source"}, RequestId: "one", RequireCurrent: true, Command: &pb.ProcessSpec{Argv: []string{"git", "version"}}}}
+	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, SnapshotSelector: s.Id, Source: "source", Targets: []string{"source"}, RequestId: "one", RequireCurrent: true, Command: &pb.VerifyCommand{Argv: []string{"git", "version"}}}}
 	_, err = m.VerifyIntegration(ctx, c, req, 16384)
 	require.ErrorIs(t, err, ErrRefused)
 	req.Run.RequireCurrent = false
@@ -222,7 +222,7 @@ func TestIntegrationReplayAfterRestart(t *testing.T) {
 	m := New(root, root, clock)
 	c := channel.LocalAgentCaller(userid.MustNew("user"))
 	id := "r_" + strings.Repeat("b", 26)
-	run := &pb.VerificationRun{Id: id, Command: &pb.ProcessSpec{Argv: []string{"git", "version"}}, ObjectFormat: "sha1", Size: 1, Candidate: strings.Repeat("a", 40), Expires: clock.Now().Add(launchWindow).Unix()}
+	run := &pb.VerificationRun{Id: id, Command: &pb.VerifyCommand{Argv: []string{"git", "version"}}, ObjectFormat: "sha1", Size: 1, Candidate: strings.Repeat("a", 40), Expires: clock.Now().Add(launchWindow).Unix()}
 	first, err := m.VerifyIntegration(ctx, c, &pb.VerifyIntegrationRequest{Action: "prepare", Run: run, Id: id}, 16384)
 	require.NoError(t, err)
 	// Model a worker restart just after persisting its running state.

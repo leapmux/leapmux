@@ -75,6 +75,18 @@ func TestCommandArgs(t *testing.T) {
 		CommandArgs("/bin/csh", true, "inner"))
 	assert.Equal(t, []string{"-Login", "-Command", "inner"},
 		CommandArgs("/usr/bin/pwsh", true, "inner"))
+	assert.Equal(t, []string{"-Command", "inner"},
+		CommandArgs(`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, false, "inner"))
+	assert.Equal(t, []string{"-Command", "inner"},
+		CommandArgs(`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, true, "inner"))
+	assert.Equal(t, []string{"/D", "/C", "dir"},
+		CommandArgs(`C:\Windows\System32\cmd.exe`, false, "dir"))
+	assert.Equal(t, []string{"/D", "/C", "dir"},
+		CommandArgs(`C:\Windows\System32\cmd.exe`, true, "dir"))
+	assert.Equal(t, []string{"/D", "/C", "dir"},
+		CommandArgs(`C:\Windows\System32\CMD.EXE`, false, "dir"))
+	assert.Equal(t, []string{"/D", "/C", "dir"},
+		CommandArgs("cmd", false, "dir"))
 	assert.Equal(t, []string{"-i", "-c", "inner"},
 		CommandArgs("/usr/bin/elvish", true, "inner"))
 	assert.Equal(t, []string{"-c", "inner"},

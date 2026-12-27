@@ -783,7 +783,7 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 				UpdateAck: &leapmuxv1.WatchUpdateAck{UpdateId: watchReq.GetUpdateId()},
 			},
 		})
-		_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: ack})
+		_ = rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: ack})
 		<-ctx.Done()
 	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
 		var watchReq leapmuxv1.WatchWorkerPrivateEventsRequest
@@ -802,7 +802,7 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 						}},
 					}},
 				})
-				_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: frame})
+				_ = rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: frame})
 			}
 		}
 		d.mu.Unlock()
@@ -814,7 +814,7 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 				}},
 			}},
 		})
-		_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: boot})
+		_ = rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: boot})
 		<-ctx.Done()
 	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 		var in leapmuxv1.OpenAgentRequest

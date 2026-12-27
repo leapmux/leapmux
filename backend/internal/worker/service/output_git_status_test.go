@@ -32,7 +32,7 @@ func (m *agentEventCapturingWriter) SendError(_ int32, _ string) error { return 
 func (m *agentEventCapturingWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
 	return nil
 }
-func (m *agentEventCapturingWriter) SendStream(_ *leapmuxv1.InnerStreamMessage) error {
+func (m *agentEventCapturingWriter) SendStream(_ context.Context, _ *leapmuxv1.InnerStreamMessage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.streamCnt++

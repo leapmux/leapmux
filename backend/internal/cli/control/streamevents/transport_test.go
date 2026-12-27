@@ -64,18 +64,17 @@ func recordAttrs(r slog.Record) map[string]any {
 	return out
 }
 
-// fakeChannel is a minimal channelLike that captures the stream callback so a
-// test can invoke it deterministically (standing in for the channel demux
+// fakeChannel is a minimal innerstream.Channel that captures stream handlers so
+// a test can invoke them deterministically (standing in for the channel demux
 // goroutine), and exposes a cancellable Context().
 type fakeChannel struct {
+	mu           sync.Mutex
 	cb           func(*leapmuxv1.InnerStreamMessage)
+	onClosed     func(error)
 	streamOnSend *leapmuxv1.InnerStreamMessage
 	// method is the procedure that the opening SendRPCNoWait specified.
-	method  string
-	payload []byte
-	// respCh receives the response handler, so a test can deliver the terminal
-	// error envelope a server sends instead of a stream frame.
-	respCh           chan<- *leapmuxv1.InnerRpcResponse
+	method           string
+	payload          []byte
 	ctx              context.Context
 	streamRequests   []streamRequestRecord
 	cancelledStreams []uint64
@@ -87,21 +86,50 @@ type streamRequestRecord struct {
 }
 
 func (f *fakeChannel) SendRPCNoWait(_ context.Context, method string, payload []byte, handlers tunnel.RPCHandlers) (uint64, error) {
+	f.mu.Lock()
 	f.method = method
 	f.payload = append([]byte(nil), payload...)
 	f.cb = handlers.Stream
-	f.respCh = handlers.Response
-	if f.streamOnSend != nil {
-		f.cb(f.streamOnSend)
+	f.onClosed = handlers.StreamClosed
+	streamOnSend := f.streamOnSend
+	chCtx := f.ctx
+	f.mu.Unlock()
+	if chCtx != nil {
+		context.AfterFunc(chCtx, func() {
+			if handlers.StreamClosed != nil {
+				handlers.StreamClosed(context.Cause(chCtx))
+			}
+		})
+	}
+	if streamOnSend != nil {
+		handlers.Stream(streamOnSend)
 	}
 	return 1, nil
 }
+
+// deliverResponse mimics tunnel.Channel.routeResponse when Response is omitted:
+// an error response arrives as a stream error frame, and a clean end arrives as
+// an End: true stream frame.
+func (f *fakeChannel) deliverResponse(resp *leapmuxv1.InnerRpcResponse) {
+	if rpcErr := resp.GetError(); rpcErr != nil {
+		f.cb(channelwire.NewStreamErrorWithDetails(
+			rpcErr.GetCode(), rpcErr.GetMessage(), rpcErr.GetDomain(), rpcErr.GetReason(),
+		))
+		return
+	}
+	f.cb(&leapmuxv1.InnerStreamMessage{Payload: resp.GetPayload(), End: true})
+}
+
 func (f *fakeChannel) SendStreamRequest(_ context.Context, reqID uint64, payload []byte) error {
+	f.mu.Lock()
 	f.streamRequests = append(f.streamRequests, streamRequestRecord{reqID: reqID, payload: payload})
+	f.mu.Unlock()
 	return nil
 }
 func (f *fakeChannel) CancelStream(_ context.Context, reqID uint64) error {
+	f.mu.Lock()
 	f.cancelledStreams = append(f.cancelledStreams, reqID)
+	f.mu.Unlock()
 	return nil
 }
 func (f *fakeChannel) UnregisterStream(_ uint64)  {}
@@ -204,10 +232,10 @@ func TestChannelTransport_LogsEndingErrorEnvelope(t *testing.T) {
 
 	handle, err := tr.OpenWatchEvents(context.Background(), &leapmuxv1.WatchEventsRequest{}, func(*leapmuxv1.WatchEventsResponse) {})
 	require.NoError(t, err)
-	require.NotNil(t, fc.respCh)
+	require.NotNil(t, fc.cb)
 
 	// The worker rejects the subscription instead of streaming.
-	fc.respCh <- channelwire.NewErrorResponse(7, "only the worker owner can watch events")
+	fc.deliverResponse(channelwire.NewErrorResponse(7, "only the worker owner can watch events"))
 
 	select {
 	case <-handle.Done():
@@ -279,9 +307,9 @@ func TestChannelTransport_CleanEndingResponseIsNotLoggedAsError(t *testing.T) {
 
 	handle, err := tr.OpenWatchEvents(context.Background(), &leapmuxv1.WatchEventsRequest{}, func(*leapmuxv1.WatchEventsResponse) {})
 	require.NoError(t, err)
-	require.NotNil(t, fc.respCh)
+	require.NotNil(t, fc.cb)
 
-	fc.respCh <- &leapmuxv1.InnerRpcResponse{}
+	fc.deliverResponse(&leapmuxv1.InnerRpcResponse{})
 
 	select {
 	case <-handle.Done():
@@ -348,9 +376,12 @@ func TestChannelTransport_CancelAfterParentCancelled(t *testing.T) {
 
 	cancelParent()
 	handle.Cancel()
-	require.Equal(t, []uint64{1}, fc.cancelledStreams,
-		"CancelStream must still fire after the parent context is cancelled")
 	<-handle.Done()
+	fc.mu.Lock()
+	cancelled := append([]uint64(nil), fc.cancelledStreams...)
+	fc.mu.Unlock()
+	require.Equal(t, []uint64{1}, cancelled,
+		"CancelStream must still fire after the parent context is cancelled")
 }
 
 func TestChannelTransport_LogsMalformedFrame(t *testing.T) {
@@ -767,7 +798,7 @@ func (echoStreamDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, 
 	defer release()
 	sendAck := func(updateID uint64) bool {
 		payload, err := proto.Marshal(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_UpdateAck{UpdateAck: &leapmuxv1.WatchUpdateAck{UpdateId: updateID}}})
-		return err == nil && w.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload}) == nil
+		return err == nil && w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: payload}) == nil
 	}
 	if !sendAck(1) {
 		return
@@ -896,7 +927,7 @@ func TestChannelTransport_EndErrReportsWhyTheStreamEnded(t *testing.T) {
 	t.Run("an error response", func(t *testing.T) {
 		fc := &fakeChannel{ctx: context.Background()}
 		handle := open(t, fc)
-		fc.respCh <- channelwire.NewErrorResponse(14, "the worker is shutting down")
+		fc.deliverResponse(channelwire.NewErrorResponse(14, "the worker is shutting down"))
 		waitDone(t, handle)
 		var refusal *channelwire.RPCError
 		require.ErrorAs(t, handle.EndErr(), &refusal)
@@ -916,7 +947,7 @@ func TestChannelTransport_EndErrReportsWhyTheStreamEnded(t *testing.T) {
 	t.Run("a clean end", func(t *testing.T) {
 		fc := &fakeChannel{ctx: context.Background()}
 		handle := open(t, fc)
-		fc.respCh <- &leapmuxv1.InnerRpcResponse{}
+		fc.deliverResponse(&leapmuxv1.InnerRpcResponse{})
 		waitDone(t, handle)
 		assert.NoError(t, handle.EndErr())
 	})
@@ -1107,7 +1138,7 @@ func TestChannelTransport_UpdateAfterRemoteStreamEndReturnsError(t *testing.T) {
 	handle, err := NewChannelTransport(fc, nil).OpenWatchEvents(t.Context(), &leapmuxv1.WatchEventsRequest{}, func(*leapmuxv1.WatchEventsResponse) {})
 	require.NoError(t, err)
 
-	fc.respCh <- &leapmuxv1.InnerRpcResponse{}
+	fc.deliverResponse(&leapmuxv1.InnerRpcResponse{})
 	waitDone(t, handle)
 
 	assert.ErrorIs(t, handle.Update(&leapmuxv1.WatchEventsRequest{}), errHandleClosed)

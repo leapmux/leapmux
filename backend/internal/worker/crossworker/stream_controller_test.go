@@ -7,11 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/generated/contracts"
 )
 
 func TestStreamControllerCancellationDoesNotWaitForTheSender(t *testing.T) {
-	controller := &crossWorkerStreamCtrl{
+	controller := &coalescingStreamCtrl{
 		wake: make(chan struct{}, 1), done: make(chan struct{}), closed: true,
 	}
 	// The sender observed closure but still holds its final transport operation.
@@ -72,7 +76,7 @@ func TestStreamControllerSendsTheLastRevisionBeforeCancel(t *testing.T) {
 			if failWrites {
 				transport.writeErr = errors.New("send failed")
 			}
-			controller := newCrossWorkerStreamCtrl(transport, 7)
+			controller := newCoalescingStreamCtrl(transport, 7)
 			controller.OnClientFrame([]byte("first"))
 			<-transport.started
 			controller.OnClientFrame([]byte("superseded"))
@@ -111,7 +115,7 @@ func TestStreamControllerPreservesEmptyRevisionsAndStopsWithTheChannel(t *testin
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
-			controller := newCrossWorkerStreamCtrl(transport, 0)
+			controller := newCoalescingStreamCtrl(transport, 0)
 			controller.OnClientFrame(nil)
 			select {
 			case <-transport.started:
@@ -139,4 +143,188 @@ func TestStreamControllerPreservesEmptyRevisionsAndStopsWithTheChannel(t *testin
 			}
 		})
 	}
+}
+
+func TestStreamControllerOrderedFIFOAndCaps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("strict FIFO order", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
+		errCh := make(chan error, 1)
+		controller := newOrderedStreamCtrl(transport, 11, func(err error) {
+			errCh <- err
+		})
+
+		controller.OnClientFrame([]byte("a"))
+		<-transport.started
+		controller.OnClientFrame([]byte("b"))
+		controller.OnClientFrame([]byte("c"))
+
+		close(transport.proceed)
+		require.Eventually(t, func() bool {
+			transport.mu.Lock()
+			defer transport.mu.Unlock()
+			return len(transport.frames) == 3
+		}, time.Second, 5*time.Millisecond)
+		controller.OnCancel()
+		select {
+		case <-controller.done:
+		case <-time.After(time.Second):
+			t.Fatal("ordered controller did not stop after OnCancel")
+		}
+		transport.mu.Lock()
+		assert.Equal(t, []string{"update:a", "update:b", "update:c", "cancel"}, transport.frames)
+		assert.Equal(t, []uint64{11, 11, 11, 11}, transport.ids)
+		transport.mu.Unlock()
+		assert.Empty(t, errCh)
+	})
+
+	t.Run("frame count cap overflows without blocking", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
+		errCh := make(chan error, 1)
+		controller := newOrderedStreamCtrl(transport, 12, func(err error) {
+			errCh <- err
+		})
+
+		controller.OnClientFrame([]byte("inflight"))
+		<-transport.started
+		for range channelwire.ExecMaxOrderedRelayFrames {
+			controller.OnClientFrame([]byte("q"))
+		}
+		assert.Empty(t, errCh)
+
+		controller.OnClientFrame([]byte("overflow"))
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, errStreamQueueOverflow)
+		case <-time.After(time.Second):
+			t.Fatal("overflow did not invoke onError")
+		}
+
+		close(transport.proceed)
+		select {
+		case <-controller.done:
+		case <-time.After(time.Second):
+			t.Fatal("ordered controller did not stop after overflow")
+		}
+		transport.mu.Lock()
+		assert.Equal(t, []string{"update:inflight", "cancel"}, transport.frames)
+		transport.mu.Unlock()
+	})
+
+	t.Run("byte size cap overflows without blocking", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
+		errCh := make(chan error, 1)
+		controller := newOrderedStreamCtrl(transport, 13, func(err error) {
+			errCh <- err
+		})
+
+		controller.OnClientFrame([]byte("inflight"))
+		<-transport.started
+		half := make([]byte, contracts.MaxMessageSize/2+1)
+		controller.OnClientFrame(half)
+		assert.Empty(t, errCh)
+		controller.OnClientFrame(half)
+
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, errStreamQueueOverflow)
+		case <-time.After(time.Second):
+			t.Fatal("byte overflow did not invoke onError")
+		}
+
+		close(transport.proceed)
+		select {
+		case <-controller.done:
+		case <-time.After(time.Second):
+			t.Fatal("ordered controller did not stop after byte overflow")
+		}
+		transport.mu.Lock()
+		assert.Equal(t, []string{"update:inflight", "cancel"}, transport.frames)
+		transport.mu.Unlock()
+	})
+}
+
+func TestStreamControllerOrderedSendErrorInvokesOnError(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sendErr := errors.New("transport write failed")
+	transport := &heldStreamChannel{
+		ctx:      ctx,
+		started:  make(chan struct{}),
+		proceed:  make(chan struct{}),
+		writeErr: sendErr,
+	}
+	errCh := make(chan error, 1)
+	var controller *orderedStreamCtrl
+	controller = newOrderedStreamCtrl(transport, 14, func(err error) {
+		// Calling OnCancel from inside onError verifies controller.mu is not held.
+		controller.OnCancel()
+		errCh <- err
+	})
+
+	controller.OnClientFrame([]byte("first"))
+	<-transport.started
+	controller.OnClientFrame([]byte("second"))
+	close(transport.proceed)
+
+	select {
+	case err := <-errCh:
+		require.ErrorIs(t, err, sendErr)
+	case <-time.After(time.Second):
+		t.Fatal("SendStreamRequest error did not invoke onError")
+	}
+	select {
+	case <-controller.done:
+	case <-time.After(time.Second):
+		t.Fatal("ordered controller did not exit after send error")
+	}
+	transport.mu.Lock()
+	assert.Equal(t, []string{"update:first"}, transport.frames)
+	transport.mu.Unlock()
+}
+
+func TestStreamControllerOrderedCancelDiscardsQueue(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	transport := &heldStreamChannel{ctx: ctx, started: make(chan struct{}), proceed: make(chan struct{})}
+	controller := newOrderedStreamCtrl(transport, 15, nil)
+
+	controller.OnClientFrame([]byte("first"))
+	<-transport.started
+	controller.OnClientFrame([]byte("stale-1"))
+	controller.OnClientFrame([]byte("stale-2"))
+
+	returned := make(chan struct{})
+	go func() {
+		controller.OnCancel()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("OnCancel blocked waiting on transport write")
+	}
+
+	close(transport.proceed)
+	select {
+	case <-controller.done:
+	case <-time.After(time.Second):
+		t.Fatal("ordered controller did not stop after cancel")
+	}
+	transport.mu.Lock()
+	assert.Equal(t, []string{"update:first", "cancel"}, transport.frames)
+	assert.Equal(t, []uint64{15, 15}, transport.ids)
+	transport.mu.Unlock()
 }

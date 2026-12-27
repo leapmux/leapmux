@@ -2,6 +2,7 @@ package development
 
 import (
 	"bytes"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -61,14 +62,21 @@ func TestIntegrationConcurrentReserve(t *testing.T) {
 }
 
 func TestIntegrationProcessFixture(t *testing.T) {
-	switch os.Getenv("LM_VERIFY_FIXTURE") {
+	args := flag.Args()
+	if len(args) == 0 {
+		return
+	}
+	switch args[0] {
 	case "log":
 		if _, err := os.Stdout.Write(bytes.Repeat([]byte{0, 255, 15}, 400000)); err != nil {
 			os.Exit(22)
 		}
 		os.Exit(7)
 	case "block":
-		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp4", os.Getenv("LM_VERIFY_READY"))
+		if len(args) < 2 {
+			os.Exit(23)
+		}
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp4", args[1])
 		if err != nil {
 			os.Exit(23)
 		}
@@ -76,7 +84,10 @@ func TestIntegrationProcessFixture(t *testing.T) {
 		_ = conn.Close()
 		os.Exit(0)
 	case "marker":
-		f, err := os.OpenFile(os.Getenv("LM_VERIFY_MARKER"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if len(args) < 2 {
+			os.Exit(24)
+		}
+		f, err := os.OpenFile(args[1], os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
 			os.Exit(24)
 		}
@@ -100,20 +111,20 @@ func TestIntegrationCommandLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	for _, state := range []string{"failed", "cancelled", "timed_out", "passed"} {
 		t.Run(state, func(t *testing.T) {
-			cmd := &pb.ProcessSpec{Argv: []string{exe, "-test.run=^TestIntegrationProcessFixture$"}}
+			cmd := &pb.VerifyCommand{Argv: []string{exe, "-test.run=^TestIntegrationProcessFixture$"}}
 			var listener net.Listener
 			marker := filepath.Join(t.TempDir(), "external-marker")
 			switch state {
 			case "failed":
-				cmd.Env = []string{"LM_VERIFY_FIXTURE=log"}
+				cmd.Argv = append(cmd.Argv, "--", "log")
 			case "passed":
-				cmd.Env = []string{"LM_VERIFY_FIXTURE=marker", "LM_VERIFY_MARKER=" + marker}
+				cmd.Argv = append(cmd.Argv, "--", "marker", marker)
 			default:
 				lc := net.ListenConfig{}
 				listener, err = lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = listener.Close() })
-				cmd.Env = []string{"LM_VERIFY_FIXTURE=block", "LM_VERIFY_READY=" + listener.Addr().String()}
+				cmd.Argv = append(cmd.Argv, "--", "block", listener.Addr().String())
 				if state == "timed_out" {
 					cmd.TimeoutMs = 2000
 				}
@@ -220,9 +231,8 @@ func TestIntegrationPackPagesAndBadSecondTarget(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "external-marker")
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	req.Run.Command = &pb.ProcessSpec{
-		Argv: []string{exe, "-test.run=^TestIntegrationProcessFixture$"},
-		Env:  []string{"LM_VERIFY_FIXTURE=marker", "LM_VERIFY_MARKER=" + outside},
+	req.Run.Command = &pb.VerifyCommand{
+		Argv: []string{exe, "-test.run=^TestIntegrationProcessFixture$", "--", "marker", outside},
 	}
 	reserved, err := m.VerifyIntegration(t.Context(), caller, req, verificationBudget)
 	require.NoError(t, err)
@@ -334,7 +344,7 @@ func TestIntegrationUnobservedOutput(t *testing.T) {
 	defer m.Close()
 	job := &pb.VerifyIntegrationResponse{Directory: filepath.Join(root, "checkout"), Run: isolatedVerificationRun("a", clock.Now())}
 	require.NoError(t, os.Mkdir(job.Directory, 0700))
-	job.Run.Command = &pb.ProcessSpec{Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"}, Env: []string{"LM_EXEC_LIFETIME=parent-with-writer"}}
+	job.Run.Command = &pb.VerifyCommand{Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$", "--", "parent-with-writer"}}
 	_, err := m.launch(root, job, verificationBudget)
 	require.NoError(t, err)
 	m.jobs.Wait()
@@ -360,7 +370,7 @@ func TestIntegrationDetachedChild(t *testing.T) {
 	defer m.Close()
 	job := &pb.VerifyIntegrationResponse{Directory: filepath.Join(root, "checkout"), Run: isolatedVerificationRun("a", clock.Now()), Cleanup: "pending"}
 	require.NoError(t, os.Mkdir(job.Directory, 0700))
-	job.Run.Command = &pb.ProcessSpec{Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"}, Env: []string{"LM_EXEC_LIFETIME=parent-detached"}}
+	job.Run.Command = &pb.VerifyCommand{Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$", "--", "parent-detached"}}
 	_, err := m.launch(root, job, verificationBudget)
 	require.NoError(t, err)
 	// No clock tick or EOF handoff lets the Worker observe this descendant.

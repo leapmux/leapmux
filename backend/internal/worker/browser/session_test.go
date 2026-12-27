@@ -599,16 +599,7 @@ func TestSessionCallsWaitForTheReopen(t *testing.T) {
 // goroutineParkedIn reports whether a goroutine whose state starts with state,
 // such as "[select", runs the function fn.
 func goroutineParkedIn(fn, state string) bool {
-	stacks := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(stacks, true)
-		if n < len(stacks) {
-			stacks = stacks[:n]
-			break
-		}
-		stacks = make([]byte, 2*len(stacks))
-	}
-	for goroutine := range strings.SplitSeq(string(stacks), "\n\n") {
+	for goroutine := range strings.SplitSeq(testutil.AllGoroutineStacks(), "\n\n") {
 		header, _, _ := strings.Cut(goroutine, "\n")
 		if strings.Contains(header, " "+state) && strings.Contains(goroutine, fn) {
 			return true

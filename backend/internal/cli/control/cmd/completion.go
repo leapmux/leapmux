@@ -86,8 +86,8 @@ func completeSectionFlag(cmd *cobra.Command, _ []string, word string) ([]string,
 	return completeSections(cmd, cli.ArgSpec{Name: "section"}, word)
 }
 
-func completeShellFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
-	return completeWorkerShells(cmd, word)
+func completeShellFlag(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+	return completeWorkerShells(cmd, args, word)
 }
 
 func completeGitBranchFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
@@ -252,13 +252,21 @@ func withCompletionWorker(
 	cmd *cobra.Command,
 	fn func(ctx context.Context, c control.Peer, workerID string) []string,
 ) ([]string, cobra.ShellCompDirective) {
+	return withCompletionWorkerArgs(cmd, nil, fn)
+}
+
+func withCompletionWorkerArgs(
+	cmd *cobra.Command,
+	args []string,
+	fn func(ctx context.Context, c control.Peer, workerID string) []string,
+) ([]string, cobra.ShellCompDirective) {
 	c, err := controlClientForCompletion(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	ctx, cancel := completionContext(cmd)
 	defer cancel()
-	workerID, err := completionWorkerID(ctx, cmd, c)
+	workerID, err := completionWorkerIDForArgs(ctx, cmd, args, c)
 	if err != nil || workerID == "" {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -343,7 +351,11 @@ func completeWindows(cmd *cobra.Command, _ cli.ArgSpec, toComplete string) ([]st
 }
 
 func completionWorkerID(ctx context.Context, cmd *cobra.Command, c control.Peer) (string, error) {
-	s := newCompletionSession(ctx, cmd, c)
+	return completionWorkerIDForArgs(ctx, cmd, nil, c)
+}
+
+func completionWorkerIDForArgs(ctx context.Context, cmd *cobra.Command, args []string, c control.Peer) (string, error) {
+	s := newCompletionSession(ctx, cmd, args, c)
 	return s.resolveWorkerTargetCtx(ctx, workerTargetCompletion)
 }
 
@@ -384,8 +396,8 @@ func completionGitDir(cmd *cobra.Command, c control.Peer, workerID string) strin
 	return ""
 }
 
-func completeWorkerShells(cmd *cobra.Command, word string) ([]string, cobra.ShellCompDirective) {
-	return withCompletionWorker(cmd, func(ctx context.Context, c control.Peer, workerID string) []string {
+func completeWorkerShells(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+	return withCompletionWorkerArgs(cmd, args, func(ctx context.Context, c control.Peer, workerID string) []string {
 		var resp leapmuxv1.ListAvailableShellsResponse
 		if err := callInnerRPC(ctx, c, workerID, leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure, &leapmuxv1.ListAvailableShellsRequest{}, &resp); err != nil {
 			return nil
@@ -533,7 +545,7 @@ func resolveCompletionAgent(ctx context.Context, cmd *cobra.Command, c control.P
 	if strings.TrimSpace(agentArg) == "" {
 		return "", "", false
 	}
-	got, err := newCompletionSession(ctx, cmd, c).resolveTab(resolve.KindAgent, agentArg, resolve.Need{WorkerID: true})
+	got, err := newCompletionSession(ctx, cmd, nil, c).resolveTab(resolve.KindAgent, agentArg, resolve.Need{WorkerID: true})
 	if err != nil || got.WorkerID == "" {
 		return "", "", false
 	}

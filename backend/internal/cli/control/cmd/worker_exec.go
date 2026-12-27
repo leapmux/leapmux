@@ -12,29 +12,38 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/leapmux/leapmux/channelwire"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
+
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/util/atomicfile"
-	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 const execCleanupScope = "On Unix, cleanup covers only the command and its observed descendants."
 
+// execStartTimeout caps how long worker exec waits for ProcessStarted after
+// initiating the stream. Package tests may lower it to verify the timeout path.
+var execStartTimeout = defaultInnerRPCTimeout
+
+var errExecStartTimeout = errors.New("timed out waiting for process to start")
+
 func newWorkerExecCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
-		Use: "exec <worker> [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
+		Use: "exec [worker] [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
 		Long: `Run one program on a Worker without a terminal, and exit with its exit status.
 
-Select the Worker with the first argument or with --ssh. Write the program and
-its arguments after "--". The Worker starts the program directly. For shell
-syntax, start a shell: "leapmux worker exec self -- sh -c 'cd web && npm test'".
-Your own shell handles a redirection of the output, on this machine.
+Select the Worker with the optional first argument, with --ssh, or omit it to use
+the default Worker. Write the program and its arguments after "--". By default,
+the Worker starts the program directly. Pass --shell (or --shell=<shell>) with a
+single command string after "--" to evaluate shell syntax on the Worker. Your own
+shell handles a redirection of the output on this machine.
 
 The text output passes both output streams through as they are. With --json, the
 command prints records: each output record holds base64 data, and exit_code of
@@ -44,50 +53,65 @@ the last record is the exit status of the program. The command itself then exits
 A LeapMux failure also exits with a status, such as 7. To tell it from the exit
 status of the program, pass --status-file and read the file.
 
-` + execCleanupScope + ` When the connection breaks during
-the start, the Worker stops the program after 60 seconds. Check the Worker
+` + execCleanupScope + ` When the connection breaks or you
+cancel the command, the Worker stops the program right away. Check the Worker
 before you run the command again.`,
 		Mutates: true, QuietUnsupported: true,
 		Examples: []cli.Example{
+			{Command: "leapmux worker exec -- uname -m"},
 			{Command: "leapmux worker exec self -- uname -m"},
+			{Command: "leapmux worker exec --shell -- 'cd web && npm test'"},
 			{Command: "leapmux worker exec name:build --stdin -- gzip -c < data > data.gz"},
 			{Command: "leapmux worker exec --ssh build -- uname -m"},
 		},
 		Flags: func(f *pflag.FlagSet) {
-			f.String("dir", "", "absolute path of the working directory on the Worker (default: the home directory of its user)")
+			f.String("dir", "", "working directory on the Worker: "+workerPathForms+" (default: the home directory of its user)")
 			f.StringArray("env", nil, "set an environment variable of the program, as KEY=VALUE")
+			f.String("shell", "", "run the command string in a shell on the Worker (pass --shell for the Worker's default shell, or --shell=<shell> to pick one)")
+			f.Lookup("shell").NoOptDefVal = "default"
 			f.BoolP("stdin", "i", false, "forward standard input and close it at EOF")
 			f.String("status-file", "", "write the result of the program, or the LeapMux failure, to this new local file")
 			f.Duration("timeout", 0, "stop the program after this long, at most 24h; 0 sets no limit")
-		}, Complete: completeTargets, Run: runWorkerExec})
-	// An explicit SSH host supplies the required target. Cobra counts
-	// program arguments after -- together with the positional Worker.
-	validate := cmd.Args
+		},
+		Complete:     completeTargets,
+		FlagComplete: map[string]cobra.CompletionFunc{"shell": completeShellFlag},
+		Run:          runWorkerExec,
+	})
+	defaultArgs := cmd.Args
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
-		targets := cmd.ArgsLenAtDash()
-		host, _ := explicitSsh(cmd)
-		if targets > 1 || targets == 0 && host == "" {
-			return cli.Usagef("select one Worker or pass --ssh")
+		if err := defaultArgs(cmd, args); err != nil {
+			return err
 		}
-		if targets == 0 {
-			args = append([]string{host}, args...)
+		dash := cli.ArgsLenAtDash(cmd)
+		post := args[dash:]
+		if post[0] == "" {
+			return cli.Usagef("put -- before the program and its arguments")
 		}
-		return validate(cmd, args)
+		if cmd.Flags().Changed("shell") {
+			shellVal, _ := cmd.Flags().GetString("shell")
+			if strings.TrimSpace(shellVal) == "" {
+				return cli.Usagef("--shell is empty")
+			}
+			if len(post) != 1 {
+				return cli.Usagef("pass one shell command string after -- when using --shell")
+			}
+		}
+		return nil
 	}
 	cli.DisallowInheritedFlags(cmd, "fields", "wide", "no-header")
 	return withSshPolicy(cmd, commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 func splitCommand(inv *cli.Invocation) ([]string, []string, error) {
-	i := inv.Command.ArgsLenAtDash()
-	if i < 0 || i >= len(inv.Args) || inv.Args[i] == "" {
+	dash := cli.ArgsLenAtDash(inv.Command)
+	if dash < 0 || dash >= len(inv.Args) || inv.Args[dash] == "" {
 		return nil, nil, cli.Usagef("put -- before the program and its arguments")
 	}
 	timeout := inv.Duration("timeout")
 	if timeout < 0 || timeout > 24*time.Hour || timeout > 0 && timeout < time.Millisecond {
 		return nil, nil, cli.Usagef("use a timeout between 1ms and 24h or zero")
 	}
-	return inv.Args[:i], inv.Args[i:], nil
+	return inv.Args[:dash], inv.Args[dash:], nil
 }
 
 type workerExecResult struct {
@@ -104,21 +128,50 @@ type workerExecResult struct {
 	Diagnostics string          `json:"diagnostics,omitempty"`
 }
 
+type execStartedRecord struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+type execOutputRecord struct {
+	Kind  string `json:"kind"`
+	Bytes []byte `json:"bytes"`
+}
+
 func runWorkerExec(inv *cli.Invocation) (any, error) {
-	targets, argv, err := splitCommand(inv)
+	_, argv, err := splitCommand(inv)
 	if err != nil {
 		return nil, err
 	}
-	inv.Args = targets
+	workerSelector := inv.Arg("worker")
 	status := stringFlag(inv, "status-file")
 	if inv.Printer.Format == cli.FormatTSV || inv.Changed("status-file") && (status == "" || inv.Printer.Format != cli.FormatText) {
 		return nil, cli.Usagef("use text output with --status-file or use --json alone")
 	}
-	spec := &pb.ProcessSpec{Argv: argv, Dir: stringFlag(inv, "dir"), Env: inv.StringArray("env"), Stdin: boolFlag(inv, "stdin"), TimeoutMs: inv.Duration("timeout").Milliseconds()}
-	if status != "" {
-		return nil, runWorkerExecWithReceipt(inv, status, spec)
+	shellVal := stringFlag(inv, "shell")
+	useShell := inv.Changed("shell")
+	if shellVal == "default" {
+		shellVal = ""
 	}
-	result, code, err := executeWorkerProcess(inv, spec)
+	spec := &pb.ProcessSpec{
+		Dir:       stringFlag(inv, "dir"),
+		Env:       inv.StringArray("env"),
+		Stdin:     boolFlag(inv, "stdin"),
+		TimeoutMs: inv.Duration("timeout").Milliseconds(),
+	}
+	if useShell {
+		spec.Launch = &pb.ProcessSpec_Shell{
+			Shell: &pb.ShellProcessCommand{Command: argv[0], Shell: shellVal},
+		}
+	} else {
+		spec.Launch = &pb.ProcessSpec_Direct{
+			Direct: &pb.DirectProcessCommand{Argv: argv},
+		}
+	}
+	if status != "" {
+		return nil, runWorkerExecWithReceipt(inv, workerSelector, status, spec)
+	}
+	result, code, err := executeWorkerProcess(inv, workerSelector, spec)
 	if inv.Printer.Format != cli.FormatText {
 		result.Kind = "result"
 		if printErr := inv.Printer.Record(result); printErr != nil {
@@ -153,7 +206,7 @@ func (d *execDiagnostics) text() string {
 	return strings.TrimSuffix(d.buf.String(), "\n")
 }
 
-func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.ProcessSpec) error {
+func runWorkerExecWithReceipt(inv *cli.Invocation, workerSelector, status string, spec *pb.ProcessSpec) error {
 	lock, err := lockControlOutput(status, false)
 	if err != nil {
 		return err
@@ -173,7 +226,7 @@ func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.Proce
 		printer.NoticeOut = &diagnostics
 		receiptInv.Printer = &printer
 		receiptInv.Context = logging.WithLogger(inv.Context, slog.New(slog.NewTextHandler(&diagnostics, &slog.HandlerOptions{Level: logging.Level})))
-		result, exitCode, runErr := executeWorkerProcess(&receiptInv, spec)
+		result, exitCode, runErr := executeWorkerProcess(&receiptInv, workerSelector, spec)
 		observed = result
 		code = exitCode
 		result.Diagnostics = diagnostics.text()
@@ -201,13 +254,13 @@ func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.Proce
 	return nil
 }
 
-func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExecResult, int, error) {
-	var last pb.ExecuteProcessResponse
+func executeWorkerProcess(inv *cli.Invocation, workerSelector string, spec *pb.ProcessSpec) (workerExecResult, int, error) {
+	var last pb.ProcessExited
 	s, err := openStreamSession(inv)
 	if err == nil {
 		defer s.Close()
 		var worker string
-		worker, err = s.resolveOptionalWorker(inv.Arg("worker"))
+		worker, err = s.resolveOptionalWorker(workerSelector)
 		if err == nil {
 			err = withWorkerChannel(s.ctx, s.c, worker, func(w workerCall) error { return streamProcess(s.ctx, inv, w, spec, &last) })
 		}
@@ -230,6 +283,9 @@ func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExec
 	result := workerExecResult{Origin: "child", Outcome: "exited", Message: execCleanupScope, ExitCode: last.ExitCode, Signal: last.Signal}
 	code := int(last.GetExitCode())
 	if err != nil {
+		if cli.Interrupted(inv.Context) {
+			err = cli.ErrInterrupted
+		}
 		problem := cli.FromError(err)
 		code = problem.ExitCode()
 		if cli.Interrupted(inv.Context) {
@@ -244,37 +300,101 @@ func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExec
 	return result, code, err
 }
 
-func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec *pb.ProcessSpec, last *pb.ExecuteProcessResponse) error {
-	const method = rpc.WorkerDevelopmentServiceExecuteProcessProcedure
-	var first pb.ExecuteProcessResponse
-	if err := w.Call(ctx, method, &pb.ExecuteProcessRequest{Start: spec}, &first); err != nil {
-		return err
+func writeExecOutput(inv *cli.Invocation, kind string, data []byte) error {
+	if len(data) == 0 {
+		return nil
 	}
-	if first.Id == "" || first.ChunkLimit <= 0 || first.ChunkLimit > channelwire.MaxDevelopmentChunk {
-		return errors.New("invalid process session")
+	if inv.Printer.Format != cli.FormatText {
+		return inv.Printer.Record(execOutputRecord{Kind: kind, Bytes: data})
 	}
+	out := invocationOutWriter(inv)
+	if kind == "stderr" {
+		out = invocationErrWriter(inv)
+	}
+	_, err := out.Write(data)
+	return err
+}
+
+func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec *pb.ProcessSpec, last *pb.ProcessExited) error {
+	// The stream and the input goroutine share this context, so its cause
+	// states what ended the command early: an interrupt or an input failure.
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	// streamError returns the error to report after a stream operation failed
+	// with err. A canceled stream fails with a plain cancellation, so the cause
+	// of the cancellation replaces it.
+	streamError := func(err error) error {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		return w.withVersion(ctx, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, err)
+	}
+
+	// Bound both stream open (e.g. Connect StreamInner waiting for response
+	// headers) and the wait for ProcessStarted, without capping the lifetime of
+	// the running process once ProcessStarted arrives.
+	var startedOnce atomic.Bool
+	startTimer := time.AfterFunc(execStartTimeout, func() {
+		if startedOnce.CompareAndSwap(false, true) {
+			cancel(errExecStartTimeout)
+		}
+	})
+	defer startTimer.Stop()
+
+	stream, err := openExecProcessStream(ctx, w, &pb.ExecuteProcessRequest{Spec: spec})
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errExecStartTimeout) {
+			return cli.Newf(cli.CodeTimeout, "%s", errExecStartTimeout.Error())
+		}
+		return streamError(err)
+	}
+	exited := false
 	defer func() {
-		if last.ExitCode == nil && !last.TimedOut && last.Failure == "" {
-			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer stop()
-			_ = w.Call(cleanup, method, &pb.ExecuteProcessRequest{Id: first.Id, Cancel: true}, &pb.ExecuteProcessResponse{})
+		if !exited {
+			stream.Cancel()
 		}
 	}()
+
+	firstEvent, err := stream.Next(ctx)
+	if startedOnce.CompareAndSwap(false, true) {
+		startTimer.Stop()
+	} else if err == nil {
+		return cli.Newf(cli.CodeTimeout, "%s", errExecStartTimeout.Error())
+	}
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errExecStartTimeout) {
+			return cli.Newf(cli.CodeTimeout, "%s", errExecStartTimeout.Error())
+		}
+		if errors.Is(err, io.EOF) {
+			err = errors.New("process stream ended before start")
+		}
+		return streamError(err)
+	}
+	started := firstEvent.GetStarted()
+	if started == nil {
+		return errors.New("invalid process session")
+	}
 	if inv.Printer.Format != cli.FormatText {
-		if err := inv.Printer.Record(map[string]string{"kind": "started", "id": first.Id}); err != nil {
+		if err := inv.Printer.Record(execStartedRecord{Kind: "started", ID: started.Id}); err != nil {
 			return err
 		}
 	}
+
 	if spec.Stdin {
 		input, release := commandInput(ctx, inv.Stdin)
 		finished := make(chan struct{})
-		defer func() { cancel(nil); <-finished; release() }()
+		defer func() {
+			cancel(nil)
+			<-finished
+			release()
+		}()
 		go func() {
 			defer close(finished)
-			buf := make([]byte, first.ChunkLimit)
+			buf := make([]byte, started.ChunkLimit)
 			for ctx.Err() == nil {
+				if stream.InputEnded() {
+					return
+				}
 				n, readErr := input.Read(buf)
 				if n == 0 && readErr != io.EOF {
 					if readErr != nil {
@@ -286,12 +406,9 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 				if ctx.Err() != nil {
 					return
 				}
-				req := &pb.ExecuteProcessRequest{Id: first.Id, Input: buf[:n], Eof: readErr == io.EOF}
-				var ack pb.ExecuteProcessResponse
-				if err := w.Call(ctx, method, req, &ack); err != nil {
-					// Reading the final frame retires the session. A late
-					// input call can see that before the final frame arrives.
-					if cli.FromError(err).Code != cli.CodeNotFound {
+				eof := readErr == io.EOF
+				if err := stream.SendInput(ctx, buf[:n], eof); err != nil {
+					if !errors.Is(err, errExecInputClosed) && ctx.Err() == nil {
 						cancel(err)
 					}
 					return
@@ -300,41 +417,46 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 					cancel(readErr)
 					return
 				}
-				if readErr == io.EOF || ack.Failure != "" {
+				if eof {
 					return
 				}
 			}
 		}()
 	}
-	read := &pb.ExecuteProcessRequest{Id: first.Id}
+
 	for {
-		last.Reset()
-		if err := w.Call(ctx, method, read, last); err != nil {
-			if cause := context.Cause(ctx); cause != nil {
-				return cause
+		ev, err := stream.Next(ctx)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = errors.New("process stream ended before exit")
 			}
-			return err
+			return streamError(err)
 		}
-		if last.ExitCode != nil || last.TimedOut || last.Failure != "" {
-			return nil
-		}
-		if last.NextReadToken == "" || last.NextReadToken == read.ReadToken {
-			return errors.New("invalid process output token")
-		}
-		read.ReadToken = last.NextReadToken
-		data, out, kind := last.Stdout, invocationOutWriter(inv), "stdout"
-		if len(last.Stderr) > 0 {
-			data, out, kind = last.Stderr, invocationErrWriter(inv), "stderr"
-		}
-		if len(data) == 0 {
-			continue
-		}
-		if inv.Printer.Format != cli.FormatText {
-			if err := inv.Printer.Record(map[string]any{"kind": kind, "bytes": data}); err != nil {
+		switch kind := ev.Event.(type) {
+		case *pb.ExecuteProcessEvent_Stdout:
+			if err := writeExecOutput(inv, "stdout", kind.Stdout); err != nil {
 				return err
 			}
-		} else if _, err := out.Write(data); err != nil {
-			return err
+			if err := stream.AckOutput(ctx); err != nil {
+				return streamError(err)
+			}
+		case *pb.ExecuteProcessEvent_Stderr:
+			if err := writeExecOutput(inv, "stderr", kind.Stderr); err != nil {
+				return err
+			}
+			if err := stream.AckOutput(ctx); err != nil {
+				return streamError(err)
+			}
+		case *pb.ExecuteProcessEvent_Exited:
+			if err := ctx.Err(); err != nil {
+				return streamError(err)
+			}
+			proto.Reset(last)
+			proto.Merge(last, kind.Exited)
+			exited = true
+			return nil
+		default:
+			return errors.New("unexpected process stream event")
 		}
 	}
 }

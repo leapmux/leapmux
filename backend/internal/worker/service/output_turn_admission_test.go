@@ -268,8 +268,8 @@ type turnAdmissionWatchingWriter struct {
 	onEvent func(*leapmuxv1.AgentEvent)
 }
 
-func (writer *turnAdmissionWatchingWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	if err := writer.testResponseWriter.SendStream(message); err != nil {
+func (writer *turnAdmissionWatchingWriter) SendStream(ctx context.Context, message *leapmuxv1.InnerStreamMessage) error {
+	if err := writer.testResponseWriter.SendStream(ctx, message); err != nil {
 		return err
 	}
 	var response leapmuxv1.WatchEventsResponse

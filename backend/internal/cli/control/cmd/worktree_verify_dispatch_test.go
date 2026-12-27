@@ -171,7 +171,7 @@ func TestVerifyDispatchFreshnessBeforeStart(t *testing.T) {
 	for _, freshness := range []string{"stale", "unknown"} {
 		t.Run(freshness, func(t *testing.T) {
 			f := newVerifyDispatchFixture(t, verifyWorkerB)
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			ready, resume := make(chan string, 1), make(chan struct{})
 			var starts atomic.Int32
 			f.verifyHook = func(ctx context.Context, worker string, in *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
@@ -214,7 +214,7 @@ func TestVerifyDispatchFreshnessBeforeStart(t *testing.T) {
 
 func TestVerifyDispatchInterruptedUploadCleansStaging(t *testing.T) {
 	f := newVerifyDispatchFixture(t, verifyWorkerB, verifyWorkerC)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	uploaded := make(chan string, 1)
 	f.verifyHook = func(ctx context.Context, worker string, in *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
 		res, err := next()
@@ -259,7 +259,7 @@ func TestVerifyDispatchLostStartAndPartialReport(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f := newVerifyDispatchFixture(t, verifyWorkerB, verifyWorkerC)
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			var started, ready atomic.Int32
 			var acceptedID atomic.Pointer[string]
 			var offline, acceptedCancelled atomic.Bool

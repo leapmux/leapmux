@@ -978,8 +978,8 @@ type cancelOnEventWriter struct {
 	cancelled atomic.Bool
 }
 
-func (w *cancelOnEventWriter) SendStream(m *leapmuxv1.InnerStreamMessage) error {
-	err := w.testResponseWriter.SendStream(m)
+func (w *cancelOnEventWriter) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
+	err := w.testResponseWriter.SendStream(ctx, m)
 	var resp leapmuxv1.WatchEventsResponse
 	if proto.Unmarshal(m.GetPayload(), &resp) == nil && w.cancelAt(&resp) && w.cancelled.CompareAndSwap(false, true) {
 		w.deliverStreamRequest(nil, true)
@@ -1805,13 +1805,13 @@ type parkingStreamWriter struct {
 	parked  chan struct{}
 }
 
-func (w *parkingStreamWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+func (w *parkingStreamWriter) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
 	if msg.GetEnd() {
 		close(w.parked)
 		<-w.release
 		return nil
 	}
-	return w.testResponseWriter.SendStream(msg)
+	return w.testResponseWriter.SendStream(ctx, msg)
 }
 
 // A watch session applies replay inside its handler and reads the database.

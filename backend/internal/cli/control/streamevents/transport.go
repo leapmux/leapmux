@@ -4,19 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/tunnel"
+	"github.com/leapmux/leapmux/internal/cli/control/innerstream"
 )
 
 // errHandleClosed is returned by a Handle method invoked after the stream has
@@ -137,10 +133,9 @@ type PrivateTransport interface {
 // some backend." Two production wirings exist:
 //
 //   - hub-bound: open an E2EE channel via `*control.Client.OpenE2EEChannel`,
-//     then `SendRPCNoWait` with atomically registered response and stream handlers.
-//   - local-IPC: call `ControlIPCService.StreamInner` with method
-//     `"worker." + WorkerWatchServiceWatchEventsProcedure` over the per-agent
-//     socket.
+//     then `innerstream.OpenChannel`.
+//   - local-IPC: call `ControlIPCService.StreamInner` via `innerstream.OpenLocalIPC`
+//     over the per-agent socket.
 //
 // Both flows decode the same `WatchEventsResponse` payload off the
 // wire. Its callers -- `agent messages --follow`, `agent wait`, and `agent send
@@ -155,21 +150,46 @@ type Transport interface {
 		onFrame func(*leapmuxv1.WatchEventsResponse)) (Handle, error)
 }
 
-// channelLike is the subset of `*tunnel.Channel` Transport needs.
-// Pulled into an interface so tests don't need a real Noise_NK
-// responder; production wires it to *tunnel.Channel directly.
-//
-// Close() is deliberately absent: the transport does NOT own the channel's
-// lifecycle (see ChannelTransport's doc), so exposing Close here would invite a
-// future teardown edit to close a channel a caller still expects to reuse. The
-// interface is exactly the subset the transport calls, no more.
-type channelLike interface {
-	SendRPCNoWait(ctx context.Context, method string, payload []byte, handlers tunnel.RPCHandlers) (uint64, error)
-	SendStreamRequest(ctx context.Context, reqID uint64, payload []byte) error
-	CancelStream(ctx context.Context, reqID uint64) error
-	UnregisterStream(reqID uint64)
-	UnregisterPending(reqID uint64)
-	Context() context.Context
+type streamHandle struct {
+	*endReason
+	stream *innerstream.Stream
+}
+
+func (h *streamHandle) Update(req *leapmuxv1.WatchEventsRequest) error {
+	// Guard against a trailing Update that races Cancel/Done: once closed,
+	// the worker has retired the stream ID and silently drops frames, so surface
+	// errHandleClosed instead of letting the caller advance local interest.
+	if h.stream.Closed() {
+		return errHandleClosed
+	}
+	payload, err := proto.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("marshal WatchEventsRequest: %w", err)
+	}
+	if err := h.stream.Send(h.stream.Context(), payload); err != nil {
+		if errors.Is(err, innerstream.ErrClosed) {
+			return errHandleClosed
+		}
+		return err
+	}
+	return nil
+}
+
+func (h *streamHandle) Cancel()               { h.stream.Cancel() }
+func (h *streamHandle) Done() <-chan struct{} { return h.stream.Done() }
+
+func frameHandler(logger *slog.Logger, transportName string, reason *endReason, deliver func([]byte)) func(*leapmuxv1.InnerStreamMessage) bool {
+	return func(msg *leapmuxv1.InnerStreamMessage) bool {
+		if rpcErr := msg.GetError(); rpcErr != nil {
+			logEndingStreamError(logger, transportName, rpcErr)
+			reason.record(channelwire.ErrorOf(rpcErr))
+			return true
+		}
+		if len(msg.GetPayload()) > 0 {
+			deliver(msg.GetPayload())
+		}
+		return msg.GetEnd()
+	}
 }
 
 // ChannelTransport runs a WatchEvents subscription over an existing
@@ -181,69 +201,38 @@ type channelLike interface {
 // worker (e.g. on snapshot eviction). Multiple revisions on one
 // stream are sent via Handle.Update; CancelStream retires it.
 type ChannelTransport struct {
-	channel channelLike
+	channel innerstream.Channel
 	logger  *slog.Logger
 }
 
 // NewChannelTransport wraps ch. A nil logger falls back to slog.Default() so the
 // transport never nil-derefs when surfacing a malformed frame.
-func NewChannelTransport(ch channelLike, logger *slog.Logger) *ChannelTransport {
+func NewChannelTransport(ch innerstream.Channel, logger *slog.Logger) *ChannelTransport {
 	return &ChannelTransport{channel: ch, logger: transportLogger(logger)}
 }
 
-type channelHandle struct {
-	*endReason
-	ch         channelLike
-	reqID      uint64
-	ctx        context.Context
-	cancel     context.CancelFunc
-	done       <-chan struct{}
-	cancelled  atomic.Bool
-	cancelSent atomic.Bool
-}
-
-func (h *channelHandle) sendCancelStream() {
-	if h.cancelSent.Swap(true) {
-		return
-	}
-	// Detach from the stream ctx so a Done-raced cancel still reaches the worker.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 5*time.Second)
-	defer cancel()
-	if err := h.ch.CancelStream(ctx, h.reqID); err != nil {
-		slog.Debug("channelHandle: CancelStream failed", "error", err)
-	}
-}
-
-func (h *channelHandle) Update(req *leapmuxv1.WatchEventsRequest) error {
-	// A trailing Update after Cancel/Done silently drops on the wire; surface
-	// it so the caller knows the revision did not land (see localIPCHandle).
-	if h.cancelled.Load() {
-		return errHandleClosed
-	}
-	select {
-	case <-h.done:
-		return errHandleClosed
-	default:
-	}
-	payload, err := proto.Marshal(req)
+func (t *ChannelTransport) open(parentCtx context.Context, method string, payload []byte, deliver func([]byte)) (*streamHandle, error) {
+	reason := &endReason{}
+	stream, err := innerstream.OpenChannel(parentCtx, t.channel, method, payload, innerstream.Callbacks{
+		OnFrame: frameHandler(t.logger, "channel", reason, deliver),
+		OnRejected: func(rejErr error) {
+			if rpcErr, ok := errors.AsType[*channelwire.RPCError](rejErr); ok {
+				logEndingStreamError(t.logger, "channel", &leapmuxv1.RpcError{Code: rpcErr.Code, Message: rpcErr.Message})
+			}
+			reason.record(rejErr)
+		},
+		OnClosed: func(closeErr error) {
+			if closeErr == nil {
+				closeErr = context.Cause(t.channel.Context())
+			}
+			reason.record(fmt.Errorf("%w: %w", errChannelClosed, closeErr))
+		},
+	})
 	if err != nil {
-		return fmt.Errorf("marshal WatchEventsRequest: %w", err)
+		return nil, err
 	}
-	return h.ch.SendStreamRequest(h.ctx, h.reqID, payload)
+	return &streamHandle{endReason: reason, stream: stream}, nil
 }
-
-func (h *channelHandle) Cancel() {
-	if h.cancelled.Swap(true) {
-		return
-	}
-	// Stop the local stream before the remote cancellation runs, so a
-	// concurrent Update fails immediately and teardown does not wait for
-	// CancelStream's round trip.
-	h.cancel()
-	h.sendCancelStream()
-}
-
-func (h *channelHandle) Done() <-chan struct{} { return h.done }
 
 // OpenWatchEvents implements Transport.
 func (t *ChannelTransport) OpenWatchEvents(parentCtx context.Context, req *leapmuxv1.WatchEventsRequest,
@@ -256,68 +245,11 @@ func (t *ChannelTransport) OpenWatchEvents(parentCtx context.Context, req *leapm
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(parentCtx)
-	// `closed` lets a frame already in flight when teardown runs observe that the
-	// subscription has ended and drop itself: the channel demux invokes this cb from
-	// its OWN goroutine and releases the channel lock before calling it, so a frame
-	// can race teardown.
-	var closed atomic.Bool
-	reason := &endReason{}
-	respCh := make(chan *leapmuxv1.InnerRpcResponse, 1)
-	reqID, err := t.channel.SendRPCNoWait(ctx, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, payload, tunnel.RPCHandlers{
-		Response: respCh,
-		Stream: func(msg *leapmuxv1.InnerStreamMessage) {
-			if closed.Load() {
-				return
-			}
-			if rpcErr := msg.GetError(); rpcErr != nil {
-				logEndingStreamError(t.logger, "channel", rpcErr)
-				reason.record(channelwire.ErrorOf(rpcErr))
-				cancel()
-				return
-			}
-			if len(msg.GetPayload()) == 0 {
-				if msg.GetEnd() {
-					cancel()
-				}
-				return
-			}
-			resp, ok := decodeWatchFrame(t.logger, "channel", msg.GetPayload())
-			if ok {
-				onFrame(resp)
-			}
-			if msg.GetEnd() {
-				cancel()
-			}
-		},
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	done := make(chan struct{})
-	handle := &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}
-	go func() {
-		defer close(done)
-		select {
-		case <-ctx.Done():
-			if parentCtx.Err() != nil {
-				handle.sendCancelStream()
-			}
-		case <-t.channel.Context().Done():
-			reason.record(fmt.Errorf("%w: %w", errChannelClosed, context.Cause(t.channel.Context())))
-		case resp := <-respCh:
-			if rpcErr := resp.GetError(); rpcErr != nil {
-				logEndingStreamError(t.logger, "channel", rpcErr)
-				reason.record(channelwire.ErrorOf(rpcErr))
-			}
+	return t.open(parentCtx, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, payload, func(raw []byte) {
+		if resp, ok := decodeWatchFrame(t.logger, "channel", raw); ok {
+			onFrame(resp)
 		}
-		closed.Store(true)
-		t.channel.UnregisterStream(reqID)
-		t.channel.UnregisterPending(reqID)
-		cancel()
-	}()
-	return handle, nil
+	})
 }
 
 // OpenWorkerPrivateEvents implements PrivateTransport over an E2EE channel.
@@ -334,63 +266,11 @@ func (t *ChannelTransport) OpenWorkerPrivateEvents(parentCtx context.Context, re
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(parentCtx)
-	var closed atomic.Bool
-	reason := &endReason{}
-	respCh := make(chan *leapmuxv1.InnerRpcResponse, 1)
-	reqID, err := t.channel.SendRPCNoWait(ctx, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, payload, tunnel.RPCHandlers{
-		Response: respCh,
-		Stream: func(msg *leapmuxv1.InnerStreamMessage) {
-			if closed.Load() {
-				return
-			}
-			if rpcErr := msg.GetError(); rpcErr != nil {
-				logEndingStreamError(t.logger, "channel", rpcErr)
-				reason.record(channelwire.ErrorOf(rpcErr))
-				cancel()
-				return
-			}
-			if len(msg.GetPayload()) == 0 {
-				if msg.GetEnd() {
-					cancel()
-				}
-				return
-			}
-			if evt, ok := decodePrivateFrame(t.logger, "channel", msg.GetPayload()); ok && onEvent != nil {
-				onEvent(evt)
-			}
-			if msg.GetEnd() {
-				cancel()
-			}
-		},
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	done := make(chan struct{})
-	handle := &channelHandle{endReason: reason, ch: t.channel, reqID: reqID, ctx: ctx, cancel: cancel, done: done}
-	go func() {
-		defer close(done)
-		select {
-		case <-ctx.Done():
-			if parentCtx.Err() != nil {
-				handle.sendCancelStream()
-			}
-		case <-t.channel.Context().Done():
-			reason.record(fmt.Errorf("%w: %w", errChannelClosed, context.Cause(t.channel.Context())))
-		case resp := <-respCh:
-			if rpcErr := resp.GetError(); rpcErr != nil {
-				logEndingStreamError(t.logger, "channel", rpcErr)
-				reason.record(channelwire.ErrorOf(rpcErr))
-			}
+	return t.open(parentCtx, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, payload, func(raw []byte) {
+		if evt, ok := decodePrivateFrame(t.logger, "channel", raw); ok && onEvent != nil {
+			onEvent(evt)
 		}
-		closed.Store(true)
-		t.channel.UnregisterStream(reqID)
-		t.channel.UnregisterPending(reqID)
-		cancel()
-	}()
-	return handle, nil
+	})
 }
 
 // errChannelClosed is the end reason of a subscription whose E2EE channel
@@ -417,60 +297,23 @@ func NewLocalIPCTransport(client leapmuxv1connect.ControlIPCServiceClient, targe
 	return &LocalIPCTransport{client: client, targetWorkerID: targetWorkerID, logger: transportLogger(logger)}
 }
 
-type localIPCHandle struct {
-	*endReason
-	client      leapmuxv1connect.ControlIPCServiceClient
-	clientReqID string
-	ctx         context.Context
-	cancel      context.CancelFunc
-	done        <-chan struct{}
-	cancelled   atomic.Bool
-}
-
-func (h *localIPCHandle) Update(req *leapmuxv1.WatchEventsRequest) error {
-	// Guard against a trailing Update that races Cancel/Done: once cancelled
-	// the worker side has retired the clientReqID and the router silently drops
-	// the frame while returning nil — so without this the caller would advance
-	// its local interest believing the revision landed, and never re-state it.
-	// Return a non-nil error so the caller treats the revision as unsent.
-	if h.cancelled.Load() {
-		return errHandleClosed
-	}
-	select {
-	case <-h.done:
-		return errHandleClosed
-	default:
-	}
-	payload, err := proto.Marshal(req)
-	if err != nil {
-		return fmt.Errorf("marshal WatchEventsRequest: %w", err)
-	}
-	_, err = h.client.UpdateStream(h.ctx, &leapmuxv1.UpdateStreamRequest{
-		ClientRequestId: h.clientReqID,
-		Action:          &leapmuxv1.UpdateStreamRequest_Payload{Payload: payload},
+func (t *LocalIPCTransport) open(parentCtx context.Context, method string, payload []byte, transportErrMsg string, deliver func([]byte)) (*streamHandle, error) {
+	reason := &endReason{}
+	stream, err := innerstream.OpenLocalIPC(parentCtx, t.client, t.targetWorkerID, method, payload, innerstream.Callbacks{
+		OnFrame: frameHandler(t.logger, "local-ipc", reason, deliver),
+		OnClosed: func(recvErr error) {
+			if recvErr == nil {
+				return
+			}
+			t.logger.Error(transportErrMsg, "transport", "local-ipc", "error", recvErr)
+			reason.record(recvErr)
+		},
 	})
-	return err
-}
-
-func (h *localIPCHandle) Cancel() {
-	if h.cancelled.Swap(true) {
-		return
+	if err != nil {
+		return nil, err
 	}
-	// Stop the local stream before the remote cancellation can end it. Its
-	// receive loop must recognize this shutdown even while cleanup waits.
-	h.cancel()
-	// Detach from ctx so a cancelled stream still retires the worker stream.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), 5*time.Second)
-	defer cancel()
-	if _, err := h.client.UpdateStream(ctx, &leapmuxv1.UpdateStreamRequest{
-		ClientRequestId: h.clientReqID,
-		Action:          &leapmuxv1.UpdateStreamRequest_Cancel{Cancel: &leapmuxv1.StreamCancel{}},
-	}); err != nil {
-		slog.Debug("localIPCHandle.Cancel failed", "error", err)
-	}
+	return &streamHandle{endReason: reason, stream: stream}, nil
 }
-
-func (h *localIPCHandle) Done() <-chan struct{} { return h.done }
 
 // OpenWatchEvents implements Transport.
 func (t *LocalIPCTransport) OpenWatchEvents(parentCtx context.Context, req *leapmuxv1.WatchEventsRequest,
@@ -483,69 +326,13 @@ func (t *LocalIPCTransport) OpenWatchEvents(parentCtx context.Context, req *leap
 	if err != nil {
 		return nil, err
 	}
-	// Unique across processes, not only within this one: every CLI process that
-	// runs under one agent or terminal shares the router of that tab's control
-	// socket, which keys a stream by this id, and a reused id would retire
-	// another process's stream.
-	clientReqID := id.Generate()
-	ctx, cancel := context.WithCancel(parentCtx)
-	stream, err := t.client.StreamInner(ctx, &leapmuxv1.StreamInnerRequest{
-		Method:          "worker." + leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure,
-		Payload:         payload,
-		TargetWorkerId:  t.targetWorkerID,
-		ClientRequestId: clientReqID,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	reason := &endReason{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer cancel()
-		defer func() { _ = stream.Close() }()
-		for {
-			msg, err := stream.Receive()
-			if err != nil {
-				if errors.Is(err, io.EOF) || ctx.Err() != nil {
-					break
-				}
-				t.logger.Error("streamevents: subscription ended with a transport error",
-					"transport", "local-ipc", "error", err)
-				reason.record(err)
-				return
+	return t.open(parentCtx, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, payload,
+		"streamevents: subscription ended with a transport error",
+		func(raw []byte) {
+			if resp, ok := decodeWatchFrame(t.logger, "local-ipc", raw); ok {
+				onFrame(resp)
 			}
-			env := msg
-			if rpcErr := env.GetError(); rpcErr != nil {
-				logEndingStreamError(t.logger, "local-ipc", rpcErr)
-				reason.record(channelwire.ErrorOf(rpcErr))
-				return
-			}
-			if len(env.GetPayload()) == 0 {
-				if env.GetEnd() {
-					return
-				}
-				continue
-			}
-			resp, ok := decodeWatchFrame(t.logger, "local-ipc", env.GetPayload())
-			if !ok {
-				continue
-			}
-			onFrame(resp)
-			if env.GetEnd() {
-				return
-			}
-		}
-	}()
-	return &localIPCHandle{
-		endReason:   reason,
-		client:      t.client,
-		clientReqID: clientReqID,
-		ctx:         ctx,
-		cancel:      cancel,
-		done:        done,
-	}, nil
+		})
 }
 
 // OpenWorkerPrivateEvents implements PrivateTransport over local control IPC.
@@ -562,60 +349,11 @@ func (t *LocalIPCTransport) OpenWorkerPrivateEvents(parentCtx context.Context, r
 	if err != nil {
 		return nil, err
 	}
-	clientReqID := id.Generate()
-	ctx, cancel := context.WithCancel(parentCtx)
-	stream, err := t.client.StreamInner(ctx, &leapmuxv1.StreamInnerRequest{
-		Method:          "worker." + leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
-		Payload:         payload,
-		TargetWorkerId:  t.targetWorkerID,
-		ClientRequestId: clientReqID,
-	})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	reason := &endReason{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer cancel()
-		defer func() { _ = stream.Close() }()
-		for {
-			msg, err := stream.Receive()
-			if err != nil {
-				if errors.Is(err, io.EOF) || ctx.Err() != nil {
-					break
-				}
-				t.logger.Error("streamevents: private stream ended with a transport error",
-					"transport", "local-ipc", "error", err)
-				reason.record(err)
-				return
-			}
-			if rpcErr := msg.GetError(); rpcErr != nil {
-				logEndingStreamError(t.logger, "local-ipc", rpcErr)
-				reason.record(channelwire.ErrorOf(rpcErr))
-				return
-			}
-			if len(msg.GetPayload()) == 0 {
-				if msg.GetEnd() {
-					return
-				}
-				continue
-			}
-			if evt, ok := decodePrivateFrame(t.logger, "local-ipc", msg.GetPayload()); ok && onEvent != nil {
+	return t.open(parentCtx, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, payload,
+		"streamevents: private stream ended with a transport error",
+		func(raw []byte) {
+			if evt, ok := decodePrivateFrame(t.logger, "local-ipc", raw); ok && onEvent != nil {
 				onEvent(evt)
 			}
-			if msg.GetEnd() {
-				return
-			}
-		}
-	}()
-	return &localIPCHandle{
-		endReason:   reason,
-		client:      t.client,
-		clientReqID: clientReqID,
-		ctx:         ctx,
-		cancel:      cancel,
-		done:        done,
-	}, nil
+		})
 }

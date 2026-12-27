@@ -15,12 +15,12 @@ An authorization covers only the commands and the Workers that the user named. I
 
 ```sh
 leapmux worker exec name:build --dir /srv/app --timeout 10m -- npm test
-leapmux worker exec name:build --env CI=true -- sh -c 'pwd && git status'
+leapmux worker exec name:build --dir '~/app' --env CI=true --shell -- 'pwd && git status'
 leapmux worker exec name:build --stdin -- gzip -c < input.bin > output.gz
 ```
 
-- Write the flags of LeapMux before `--`, and the program with its arguments after it. The Worker starts the program directly. Start `sh -c` when you need shell syntax.
-- `--dir` is an absolute path on the Worker. The default is the home directory of its user.
+- Write the flags of LeapMux before `--`, and the program with its arguments after it. Omit the Worker target to use the default Worker. The Worker starts the program directly. Pass `--shell` (or `--shell=<shell>`) with one command string after `--` when you need shell syntax.
+- `--dir` takes an absolute path on the Worker, or a quoted path that starts with `~/` so the Worker expands it. The default is the home directory of its user.
 - Your own shell handles `<` and `>`, on your machine. `--stdin` sends your input to the program. Without it, the program gets no input.
 - `--timeout` stops the program, at most after 24 hours. Without it, the program has no limit.
 - Do not start a background service with this command. On Unix, the Worker stops the program and the child processes that it observed. A process that detached itself can continue.
@@ -34,7 +34,7 @@ leapmux worker exec name:build --dir /srv/app --status-file "$LEAPMUX_DIR/tmp/bu
 
 The file holds the result of the program, or the failure of LeapMux. When the file is missing, the outcome is unknown. In place of `--status-file`, `--json` prints records with base64 output, and the last record holds `exit_code`. The command itself then exits `1` for every failure of the program.
 
-**When the connection breaks:** the Worker stops a program whose start was not confirmed after 60 seconds. Look at the Worker before you run the command again.
+**When the connection breaks:** the Worker stops the program immediately, and the outcome is unknown. Look at the Worker before you run the command again.
 
 ## Copy files
 

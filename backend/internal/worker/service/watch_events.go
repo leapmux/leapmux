@@ -116,7 +116,7 @@ func broadcastWatchEvent(sender channel.ResponseWriter, resp *leapmuxv1.WatchEve
 	if err != nil {
 		return err
 	}
-	return sender.SendStream(&leapmuxv1.InnerStreamMessage{
+	return sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{
 		Payload: payload,
 	})
 }

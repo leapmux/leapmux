@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,9 +14,10 @@ import (
 
 // ArgSpec is one positional argument that a Use line declares.
 type ArgSpec struct {
-	Name     string `json:"name"`
-	Required bool   `json:"required"`
-	Variadic bool   `json:"variadic"`
+	Name      string `json:"name"`
+	Required  bool   `json:"required"`
+	Variadic  bool   `json:"variadic"`
+	AfterDash bool   `json:"after_dash,omitempty"`
 	// Help is one sentence about the values that the argument accepts, from
 	// Leaf.Args or DescribeArgs. ParseArgSpecs leaves it empty.
 	Help string `json:"help,omitempty"`
@@ -35,19 +37,27 @@ func (s ArgSpec) Usage() string {
 }
 
 // ParseArgSpecs reads the positional arguments that a Use line declares.
+// Arguments declared after "--" have AfterDash set to true.
 func ParseArgSpecs(use string) []ArgSpec {
-	fields := strings.Fields(use)
-	if len(fields) < 2 {
-		return nil
+	pre, post, _ := SplitArgSpecs(use)
+	if len(post) == 0 {
+		return pre
 	}
+	out := make([]ArgSpec, 0, len(pre)+len(post))
+	out = append(out, pre...)
+	out = append(out, post...)
+	return out
+}
+
+func parseArgSpecFields(fields []string, afterDash bool) []ArgSpec {
 	var out []ArgSpec
-	for _, f := range fields[1:] {
+	for _, f := range fields {
 		// Cobra appends [flags] after the child arguments unless Use places it
 		// explicitly before the delimiter. It is never a positional argument.
 		if f == "[flags]" {
 			continue
 		}
-		spec := ArgSpec{}
+		spec := ArgSpec{AfterDash: afterDash}
 		// The repetition mark stands outside the brackets ("<agent>...") or
 		// inside them ("[text...]"); both forms are common.
 		if strings.HasSuffix(f, "...") {
@@ -72,6 +82,22 @@ func ParseArgSpecs(use string) []ArgSpec {
 	return out
 }
 
+// SplitArgSpecs partitions the positional arguments declared by use into the
+// ones before "--" and the ones after it. Each post-dash ArgSpec has AfterDash
+// set to true. When use does not declare "--", hasDash is false, pre equals
+// ParseArgSpecs(use), and post is nil.
+func SplitArgSpecs(use string) (pre, post []ArgSpec, hasDash bool) {
+	fields := strings.Fields(use)
+	if len(fields) < 2 {
+		return nil, nil, false
+	}
+	dash := slices.Index(fields[1:], "--")
+	if dash < 0 {
+		return parseArgSpecFields(fields[1:], false), nil, false
+	}
+	return parseArgSpecFields(fields[1:1+dash], false), parseArgSpecFields(fields[2+dash:], true), true
+}
+
 // specAt returns the declaration of the positional argument at index i.
 func specAt(specs []ArgSpec, i int) (ArgSpec, bool) {
 	if i < len(specs) {
@@ -83,9 +109,8 @@ func specAt(specs []ArgSpec, i int) (ArgSpec, bool) {
 	return ArgSpec{}, false
 }
 
-// argsValidator checks the count of positional arguments against specs.
-func argsValidator(specs []ArgSpec) cobra.PositionalArgs {
-	minArgs, maxArgs := 0, len(specs)
+func specArity(specs []ArgSpec) (minArgs, maxArgs int) {
+	maxArgs = len(specs)
 	for _, s := range specs {
 		if s.Required {
 			minArgs++
@@ -94,69 +119,142 @@ func argsValidator(specs []ArgSpec) cobra.PositionalArgs {
 			maxArgs = -1
 		}
 	}
+	return minArgs, maxArgs
+}
+
+func validateSpecGroup(cmd *cobra.Command, specs []ArgSpec, minArgs, maxArgs int, args []string) error {
+	if len(args) < minArgs {
+		return Usagef("missing argument <%s>", specs[len(args)].Name).
+			WithHint(`run "%s --help" for usage`, cmd.CommandPath())
+	}
+	if maxArgs >= 0 && len(args) > maxArgs {
+		return Usagef("unexpected argument %q", args[maxArgs]).
+			WithHint(`run "%s --help" for usage`, cmd.CommandPath())
+	}
+	return nil
+}
+
+// argsValidator checks the count of positional arguments against pre and post.
+// When hasDash is true, arguments before "--" validate against pre and
+// arguments after "--" validate against post.
+func argsValidator(pre, post []ArgSpec, hasDash bool) cobra.PositionalArgs {
+	preMin, preMax := specArity(pre)
+	if !hasDash {
+		return func(cmd *cobra.Command, args []string) error {
+			return validateSpecGroup(cmd, pre, preMin, preMax, args)
+		}
+	}
+	postMin, postMax := specArity(post)
 	return func(cmd *cobra.Command, args []string) error {
-		if len(args) < minArgs {
-			return Usagef("missing argument <%s>", specs[len(args)].Name).
-				WithHint(`run "%s --help" for usage`, cmd.CommandPath())
+		dash := ArgsLenAtDash(cmd)
+		if dash < 0 {
+			if err := validateSpecGroup(cmd, pre, preMin, preMax, args); err != nil {
+				return err
+			}
+			if postMin > 0 {
+				return Usagef("missing -- and <%s>", post[0].Name).
+					WithHint(`run "%s --help" for usage`, cmd.CommandPath())
+			}
+			return nil
 		}
-		if maxArgs >= 0 && len(args) > maxArgs {
-			return Usagef("unexpected argument %q", args[maxArgs]).
-				WithHint(`run "%s --help" for usage`, cmd.CommandPath())
+		split := min(dash, len(args))
+		if err := validateSpecGroup(cmd, pre, preMin, preMax, args[:split]); err != nil {
+			return err
 		}
-		return nil
+		return validateSpecGroup(cmd, post, postMin, postMax, args[split:])
 	}
 }
 
 // Invocation is what a leaf's Run receives.
 type Invocation struct {
-	Context context.Context
-	Command *cobra.Command
-	Args    []string
-	Printer *Printer
-	Stdin   io.Reader
-	specs   []ArgSpec
+	Context   context.Context
+	Command   *cobra.Command
+	Args      []string
+	Printer   *Printer
+	Stdin     io.Reader
+	specs     []ArgSpec
+	preSpecs  []ArgSpec
+	postSpecs []ArgSpec
+	hasDash   bool
+}
+
+func (inv *Invocation) segmentArgs(afterDash bool) []string {
+	if !inv.hasDash {
+		return inv.Args
+	}
+	dash := ArgsLenAtDash(inv.Command)
+	if dash < 0 {
+		if afterDash {
+			return nil
+		}
+		return inv.Args
+	}
+	split := min(dash, len(inv.Args))
+	if afterDash {
+		return inv.Args[split:]
+	}
+	return inv.Args[:split]
+}
+
+func (inv *Invocation) lookupSpec(name string) (spec ArgSpec, idx int, seg []string, ok bool) {
+	if !inv.hasDash {
+		for i, s := range inv.specs {
+			if s.Name == name {
+				return s, i, inv.Args, true
+			}
+		}
+		return ArgSpec{}, 0, nil, false
+	}
+	for i, s := range inv.preSpecs {
+		if s.Name == name {
+			return s, i, inv.segmentArgs(false), true
+		}
+	}
+	for i, s := range inv.postSpecs {
+		if s.Name == name {
+			return s, i, inv.segmentArgs(true), true
+		}
+	}
+	return ArgSpec{}, 0, nil, false
 }
 
 // Arg returns the positional argument that the Use line declares as name,
 // or "" when the command line omitted it. For a variadic argument it
 // returns the first value; use Variadic for all of them.
 func (inv *Invocation) Arg(name string) string {
-	for i, spec := range inv.specs {
-		if spec.Name == name {
-			if i < len(inv.Args) {
-				return inv.Args[i]
-			}
-			return ""
-		}
+	_, i, seg, ok := inv.lookupSpec(name)
+	if !ok {
+		panic(fmt.Sprintf("cli: %s declares no argument %q", inv.Command.CommandPath(), name))
 	}
-	panic(fmt.Sprintf("cli: %s declares no argument %q", inv.Command.CommandPath(), name))
+	if i < len(seg) {
+		return seg[i]
+	}
+	return ""
 }
 
 // HasArg reports whether the command line supplied the positional argument
 // name.
 func (inv *Invocation) HasArg(name string) bool {
-	for i, spec := range inv.specs {
-		if spec.Name == name {
-			return i < len(inv.Args)
-		}
+	_, i, seg, ok := inv.lookupSpec(name)
+	if !ok {
+		panic(fmt.Sprintf("cli: %s declares no argument %q", inv.Command.CommandPath(), name))
 	}
-	panic(fmt.Sprintf("cli: %s declares no argument %q", inv.Command.CommandPath(), name))
+	return i < len(seg)
 }
 
 // Variadic returns every value of the variadic argument name.
 func (inv *Invocation) Variadic(name string) []string {
-	for i, spec := range inv.specs {
-		if spec.Name == name {
-			if !spec.Variadic {
-				panic(fmt.Sprintf("cli: argument %q of %s is not variadic", name, inv.Command.CommandPath()))
-			}
-			if i < len(inv.Args) {
-				return inv.Args[i:]
-			}
-			return nil
-		}
+	spec, i, seg, ok := inv.lookupSpec(name)
+	if !ok {
+		panic(fmt.Sprintf("cli: %s declares no argument %q", inv.Command.CommandPath(), name))
 	}
-	panic(fmt.Sprintf("cli: %s declares no argument %q", inv.Command.CommandPath(), name))
+	if !spec.Variadic {
+		panic(fmt.Sprintf("cli: argument %q of %s is not variadic", name, inv.Command.CommandPath()))
+	}
+	if i < len(seg) {
+		return seg[i:]
+	}
+	return nil
 }
 
 // Changed reports whether the command line set the flag name.

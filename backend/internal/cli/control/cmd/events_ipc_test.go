@@ -333,9 +333,9 @@ func (w *eventsWorker) serveWatch(ctx context.Context, payload []byte,
 func (w *eventsWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
 	case leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure:
-		w.serveWatch(ctx, req.GetPayload(), rw.SendStream, rw.BindStream)
+		w.serveWatch(ctx, req.GetPayload(), func(msg *leapmuxv1.InnerStreamMessage) error { return rw.SendStream(ctx, msg) }, rw.BindStream)
 	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
-		w.servePrivate(ctx, req.GetPayload(), rw.SendStream)
+		w.servePrivate(ctx, req.GetPayload(), func(msg *leapmuxv1.InnerStreamMessage) error { return rw.SendStream(ctx, msg) })
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		writeProtoResponse(rw, w.listAgents(req.GetPayload()))
 	default:

@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"context"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,14 +285,7 @@ const periodicLoopFrame = "periodic.start"
 // goroutinesRunning reports whether any goroutine's stack holds a frame whose
 // function name contains frame.
 func goroutinesRunning(frame string) bool {
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return strings.Contains(string(buf[:n]), frame)
-		}
-		buf = make([]byte, 2*len(buf))
-	}
+	return strings.Contains(testutil.AllGoroutineStacks(), frame)
 }
 
 // When the Hub refuses the Worker's keys, Run returns while its context is still

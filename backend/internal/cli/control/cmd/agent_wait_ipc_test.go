@@ -281,7 +281,7 @@ func sendWatchFrame(rw channel.ResponseWriter, resp *leapmuxv1.WatchEventsRespon
 	if err != nil {
 		panic(err)
 	}
-	_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
+	_ = rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: payload})
 }
 
 func sendPrivateFrame(rw channel.ResponseWriter, evt *leapmuxv1.WorkerPrivateEvent) {
@@ -289,7 +289,7 @@ func sendPrivateFrame(rw channel.ResponseWriter, evt *leapmuxv1.WorkerPrivateEve
 	if err != nil {
 		panic(err)
 	}
-	_ = rw.SendStream(&leapmuxv1.InnerStreamMessage{Payload: payload})
+	_ = rw.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: payload})
 }
 
 // setState changes the published state of agentID and pushes the change on

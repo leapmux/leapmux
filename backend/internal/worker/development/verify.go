@@ -99,16 +99,20 @@ func lookupRun(dir string, run *pb.VerificationRun, budget int64) (*pb.VerifyInt
 	return &pb.VerifyIntegrationResponse{State: "missing"}, nil
 }
 
+func validateVerifyCommand(spec *pb.VerifyCommand) bool {
+	return spec != nil && len(spec.Argv) > 0
+}
+
 func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
 	reply, err := existingReservation(dir, req, budget)
 	if err != nil || reply.Run != nil {
 		return reply, err
 	}
 	run := proto.CloneOf(req.Run)
-	if len(run.Targets) == 0 || run.Command == nil || run.Command.Dir != "" || run.Command.Stdin {
+	if len(run.Targets) == 0 || !validateVerifyCommand(run.Command) {
 		return nil, errors.New("incomplete verification request")
 	}
-	if _, err = command(ctx, run.Command, dir); err != nil {
+	if _, err = verifyCommand(ctx, run.Command, dir); err != nil {
 		return nil, err
 	}
 	path, err := resolveRecord(dir, run.SnapshotId)
@@ -371,13 +375,13 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 	err = load(path, job)
 	if errors.Is(err, fs.ErrNotExist) && (r.Action == "prepare" || r.Action == "cancel") {
 		run := r.Run
-		if run == nil || r.Id != run.Id || run.Size <= 0 || run.Size > transfer.MaxBytes || len(run.GetCommand().GetArgv()) == 0 || run.Command.Dir != "" || run.Command.Stdin {
+		if run == nil || r.Id != run.Id || run.Size <= 0 || run.Size > transfer.MaxBytes || !validateVerifyCommand(run.GetCommand()) {
 			return nil, errors.New("invalid candidate or launch parameters")
 		}
 		if !validCandidateID(run.Candidate, run.ObjectFormat) {
 			return nil, errors.New("candidate ID does not match a supported Git object format")
 		}
-		if _, err = command(ctx, run.Command, path); err != nil {
+		if _, err = verifyCommand(ctx, run.Command, path); err != nil {
 			return nil, err
 		}
 		if run.Expires > m.clock.Now().Add(launchWindow+skew).Unix() || r.Action == "prepare" && run.Expires <= m.clock.Now().Unix() {
@@ -737,7 +741,7 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 	}
 	ctx, expire := context.WithCancelCause(ctx)
 	stop := m.processDeadline(duration, expire)
-	cmd, err := command(ctx, job.Run.Command, job.Directory)
+	cmd, err := verifyCommand(ctx, job.Run.Command, job.Directory)
 	if err != nil {
 		cancel()
 		stop()
@@ -758,7 +762,7 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 		stop()
 		return nil, err
 	}
-	owned, err := startTrackedCommand(cmd, m.clock, log, log)
+	owned, err := m.startCommand(cmd, m.clock, log, log)
 	if err != nil {
 		cancel()
 		stop()

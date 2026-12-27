@@ -7,10 +7,12 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
@@ -248,6 +250,21 @@ func TestScreenFeed_FailsWhenTheWorkerRefusesAReopenForGood(t *testing.T) {
 	assert.Nil(t, item.event)
 	assert.Nil(t, item.rejected)
 	assert.ErrorIs(t, item.err, cause)
+}
+
+// A Worker answers a refusal in-band. The command must report the code of that
+// answer, whichever transport carried it.
+func TestScreenFeed_ReportsTheCodeOfAnInBandRefusal(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	tr := newFakeWatchTransport()
+	items := startTestScreenFeed(t, ctx, tr, testutil.NewQuartzMock(t), 0)
+	receive(t, ctx, tr.opened)
+
+	tr.endStreamWithErr(&channelwire.RPCError{Code: int32(connect.CodeUnimplemented), Message: "unknown method"})
+	problem := cli.FromError(receive(t, ctx, items).err)
+	assert.Equal(t, cli.CodeVersionMismatch, problem.Code)
+	assert.Equal(t, "unknown method", problem.Message)
 }
 
 func TestTerminalRejection_MapsEachReason(t *testing.T) {

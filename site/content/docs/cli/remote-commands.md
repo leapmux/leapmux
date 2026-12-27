@@ -21,14 +21,15 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 You see the output while the program runs. When the program ends, `leapmux worker exec` exits with the same exit code, so a script fails when the tests fail.
 
-- Put all flags of `leapmux` before `--`. Everything after it is the program with its arguments.
-- `--dir` takes the full path of a folder on the Worker. Without it, the program starts in your home folder there.
+- Put all flags of `leapmux` before `--`. Everything after it is the program with its arguments. You can omit the Worker name to use the default Worker.
+- `--dir` takes a full path on the Worker, or a path that starts with `~/` in quotes so the Worker expands it (`--dir '~/app'`). Without it, the program starts in your home folder there.
 - `--timeout 20m` stops the program after 20 minutes, and the command exits with 6. Without it, no limit applies. The largest value is 24 hours.
 - `--env NAME=value` sets a variable, and `--stdin` sends your standard input to the program.
 
-LeapMux starts the program directly, without a shell. To use `&&`, a pipe, or `*`, start a shell yourself. Do the same when the Worker does not find a program such as `npm`, because `bash -l` reads the profile of your account:
+LeapMux starts the program directly, without a shell. To use `&&`, a pipe, or `*`, pass `--shell` (or `--shell=<shell>`) with one command string after `--`. When the Worker does not find a program such as `npm`, start a login shell such as `bash -lc` directly so it reads the profile of your account:
 
 ```sh
+leapmux worker exec name:build-box --dir '~/app' --shell -- 'npm ci && npm test'
 leapmux worker exec name:build-box --dir /srv/app -- bash -lc 'npm ci && npm test'
 ```
 
@@ -121,7 +122,7 @@ Other commands, such as `tree`, `workspace`, `tab`, or `agent open` without `--w
 
 ## If something goes wrong
 
-- **The connection ends during `worker exec`:** You do not know if the program is complete. Look at the machine before you run a command again that changes something. If LeapMux loses the connection right at the start, the Worker stops the program after 60 seconds.
+- **The connection ends during `worker exec`:** The Worker stops the program right away, and you do not know if the program finished. Look at the machine before you run a command again that changes something.
 - **A program continues to run after the command ended or after `Ctrl+C`:** LeapMux stops the program and the programs that it started. On macOS and Linux, a program that detaches itself, such as a background service, can stay. Do not start services in this way.
 - **A copy ends without a result:** Look at the destination before you repeat the command.
 - **`--ssh` fails because your Hub does not answer:** After a sign-in, the command always uses that Hub. To work [without a Hub](#without-a-hub) for one command, set `LEAPMUX_CONTROL_CONFIG_DIR` to a new, empty folder.

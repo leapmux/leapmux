@@ -49,11 +49,11 @@ func (w *accountIPCWorker) DispatchWith(ctx context.Context, _ channel.Caller, r
 		return
 	}
 	if len(cursors) == 0 && w.notFoundOnOpen.Swap(false) {
-		_ = writer.SendStream(channelwire.NewStreamError(int32(codes.NotFound), "Worker absent at admission"))
+		_ = writer.SendStream(context.Background(), channelwire.NewStreamError(int32(codes.NotFound), "Worker absent at admission"))
 		return
 	}
 	if string(cursors) == "one" && w.offlineOnResume.Swap(false) {
-		_ = writer.SendStream(channelwire.NewStreamError(int32(codes.Unavailable), "Worker disconnected"))
+		_ = writer.SendStream(context.Background(), channelwire.NewStreamError(int32(codes.Unavailable), "Worker disconnected"))
 		return
 	}
 	var after, high int64
@@ -77,7 +77,7 @@ func (w *accountIPCWorker) DispatchWith(ctx context.Context, _ channel.Caller, r
 	}
 	for _, frame := range frames {
 		raw, err := proto.Marshal(frame)
-		if err != nil || writer.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw}) != nil {
+		if err != nil || writer.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: raw}) != nil {
 			return
 		}
 	}
@@ -520,7 +520,7 @@ func TestAccountCheckpointStaysConnectedWithoutReopeningWhenUncontended(t *testi
 					if err != nil {
 						return err
 					}
-					return w.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw})
+					return w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: raw})
 				}
 				if err := send(&leapmuxv1.WatchWorkerSemanticEventsResponse{
 					Event: &leapmuxv1.WatchWorkerSemanticEventsResponse_Ready{

@@ -1258,7 +1258,7 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 	for {
 		select {
 		case <-streamCtx.Done():
-			_ = sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
+			_ = sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 			return
 		case <-changes:
 			if !sendBrowserEvent(sender, &leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_State{State: call.session.State()}}) {
@@ -1284,7 +1284,7 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 		case frame, open := <-frames:
 			if !open {
 				// The session closed: its tab is gone.
-				_ = sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
+				_ = sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 				return
 			}
 			raw, err := proto.Marshal(&leapmuxv1.BrowserEvent{Event: &leapmuxv1.BrowserEvent_Frame{Frame: frame}})
@@ -1303,7 +1303,7 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 			// An acknowledgement can arrive before SendStream returns.
 			lastSent = frame.GetSeq()
 			w.rememberSentFrame(lastSent)
-			if sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw}) != nil {
+			if sender.SendStream(streamCtx, &leapmuxv1.InnerStreamMessage{Payload: raw}) != nil {
 				return
 			}
 		}
@@ -1315,12 +1315,12 @@ func (svc *Service) handleWatchBrowser(ctx context.Context, caller channel.Calle
 func sendBrowserEvent(sender channel.ResponseWriter, event *leapmuxv1.BrowserEvent) bool {
 	raw, err := proto.Marshal(event)
 	if err != nil {
-		_ = sender.SendStream(channelwire.NewStreamDomainError(
+		_ = sender.SendStream(context.Background(), channelwire.NewStreamDomainError(
 			int32(codes.Internal),
 			"could not encode a browser event",
 			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER,
 		))
 		return false
 	}
-	return sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: raw}) == nil
+	return sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: raw}) == nil
 }

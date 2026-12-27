@@ -679,11 +679,11 @@ type syncBroadcastInspectWriter struct {
 	onStream func(*leapmuxv1.InnerStreamMessage)
 }
 
-func (w *syncBroadcastInspectWriter) SendStream(m *leapmuxv1.InnerStreamMessage) error {
+func (w *syncBroadcastInspectWriter) SendStream(ctx context.Context, m *leapmuxv1.InnerStreamMessage) error {
 	if w.onStream != nil {
 		w.onStream(m)
 	}
-	return w.testResponseWriter.SendStream(m)
+	return w.testResponseWriter.SendStream(ctx, m)
 }
 
 func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testing.T) {

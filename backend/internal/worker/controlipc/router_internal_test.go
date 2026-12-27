@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -47,7 +50,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		ctx := t.Context()
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return nil })
 
-		require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{
+		require.NoError(t, c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{
 			Error: &leapmuxv1.RpcError{Code: 5, Message: "not found"},
 		}))
 
@@ -75,7 +78,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return sendErr })
 
 		// The handler still learns of it via the return value...
-		require.Error(t, c.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+		require.Error(t, c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{End: true}))
 
 		waited := make(chan struct{})
 		go func() { defer close(waited); c.wait() }()
@@ -93,7 +96,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		ctx := t.Context()
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return nil })
 
-		require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
+		require.NoError(t, c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{End: true}))
 
 		waited := make(chan struct{})
 		go func() { defer close(waited); c.wait() }()
@@ -109,7 +112,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		ctx := t.Context()
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return nil })
 
-		require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("event")}))
+		require.NoError(t, c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("event")}))
 
 		select {
 		case <-c.done:
@@ -130,7 +133,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		})
 
 		frame := channelwire.NewStreamError(7, "denied")
-		require.NoError(t, c.SendStream(frame))
+		require.NoError(t, c.SendStream(ctx, frame))
 
 		assert.Same(t, frame, forwarded)
 		requireSettled(t, c)
@@ -147,7 +150,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		sendErr := errors.New("connect stream send failed")
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return sendErr })
 
-		require.ErrorIs(t, c.SendStream(channelwire.NewStreamError(5, "not found")), sendErr,
+		require.ErrorIs(t, c.SendStream(ctx, channelwire.NewStreamError(5, "not found")), sendErr,
 			"the handler still learns that the frame was not delivered")
 
 		requireSettled(t, c)
@@ -225,6 +228,24 @@ func TestRelayError(t *testing.T) {
 			code:    connect.CodeInternal,
 			message: "boom",
 		},
+		{
+			name:    "network op error",
+			err:     &net.OpError{Op: "read", Net: "tcp", Err: net.ErrClosed},
+			code:    connect.CodeUnavailable,
+			message: "read tcp: use of closed network connection",
+		},
+		{
+			name:    "unexpected EOF",
+			err:     fmt.Errorf("stream read: %w", io.ErrUnexpectedEOF),
+			code:    connect.CodeUnavailable,
+			message: "stream read: unexpected EOF",
+		},
+		{
+			name:    "websocket close error",
+			err:     websocket.CloseError{Code: websocket.StatusGoingAway, Reason: "restarting"},
+			code:    connect.CodeUnavailable,
+			message: `status = StatusGoingAway and reason = "restarting"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			relayed := relayError(tc.err)
@@ -261,7 +282,7 @@ func TestStreamCollector_ForwardsOneFrameAtATime(t *testing.T) {
 	for range 8 {
 		senders.Go(func() {
 			for range 200 {
-				_ = c.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("x")})
+				_ = c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("x")})
 			}
 		})
 	}
@@ -282,7 +303,7 @@ func TestStreamCollector_HoldsTheSendLockWhileItForwardsAFrame(t *testing.T) {
 		return nil
 	})
 	sent := make(chan error, 1)
-	go func() { sent <- c.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("late")}) }()
+	go func() { sent <- c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("late")}) }()
 	<-entered
 
 	locked := c.sendMu.TryLock()
@@ -302,7 +323,7 @@ type retainingDispatcher struct {
 
 func (d retainingDispatcher) DispatchWith(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 	d.writers <- w
-	_ = w.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
+	_ = w.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 }
 
 // The HTTP handler closes the stream once streamLocal returns, so streamLocal
@@ -332,7 +353,7 @@ func TestRouter_StreamLocalClosesTheCollectorBeforeItReturns(t *testing.T) {
 	closed := collector.closed
 	collector.sendMu.Unlock()
 	assert.True(t, closed, "streamLocal closes the collector before it returns")
-	require.Error(t, collector.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("late")}))
+	require.Error(t, collector.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{Payload: []byte("late")}))
 	assert.Zero(t, lateFrames.Load(), "no frame reaches a stream after streamLocal returned")
 }
 
@@ -345,10 +366,10 @@ func TestStreamCollector_RefusesEveryFrameAfterClose(t *testing.T) {
 		sent++
 		return nil
 	})
-	require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("before")}))
+	require.NoError(t, c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("before")}))
 	c.close()
 
-	require.ErrorIs(t, c.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("after")}), errStreamClosed)
+	require.ErrorIs(t, c.SendStream(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("after")}), errStreamClosed)
 	require.NoError(t, c.SendResponse(&leapmuxv1.InnerRpcResponse{Result: &leapmuxv1.InnerRpcResponse_Payload{Payload: []byte("final")}}))
 	requireSettled(t, c)
 	require.ErrorIs(t, c.outcome(), errStreamClosed, "a final payload that could not reach the stream is the outcome")

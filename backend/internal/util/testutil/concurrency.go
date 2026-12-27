@@ -1,6 +1,9 @@
 package testutil
 
-import "sync/atomic"
+import (
+	"runtime"
+	"sync/atomic"
+)
 
 // TrackPeak records one entry into a concurrent section and returns the exit.
 //
@@ -25,4 +28,17 @@ func TrackPeak(inFlight, peak *atomic.Int32) func() {
 		}
 	}
 	return func() { inFlight.Add(-1) }
+}
+
+// AllGoroutineStacks returns the formatted stack traces of all live goroutines,
+// growing the capture buffer until the full dump fits.
+func AllGoroutineStacks() string {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return string(buf[:n])
+		}
+		buf = make([]byte, 2*len(buf))
+	}
 }

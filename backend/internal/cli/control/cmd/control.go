@@ -851,10 +851,17 @@ func positionalArg(inv *cli.Invocation, name string) (string, bool) {
 	if inv == nil || inv.Command == nil || len(inv.Args) == 0 {
 		return "", false
 	}
-	for i, spec := range cli.ParseArgSpecs(inv.Command.Use) {
+	pre, _, hasDash := cli.SplitArgSpecs(inv.Command.Use)
+	args := inv.Args
+	if hasDash {
+		if dash := cli.ArgsLenAtDash(inv.Command); dash >= 0 && dash <= len(args) {
+			args = args[:dash]
+		}
+	}
+	for i, spec := range pre {
 		if spec.Name == name {
-			if i < len(inv.Args) {
-				return inv.Args[i], true
+			if i < len(args) {
+				return args[i], true
 			}
 			return "", false
 		}
@@ -1360,10 +1367,10 @@ func openSession(inv *cli.Invocation) (*session, error) {
 // newCompletionSession wraps an already-opened peer and deadline-limited
 // context in a session so shell completion can reuse session resolution
 // helpers without re-dialing.
-func newCompletionSession(ctx context.Context, cmd *cobra.Command, c control.Peer) *session {
+func newCompletionSession(ctx context.Context, cmd *cobra.Command, args []string, c control.Peer) *session {
 	var inv *cli.Invocation
 	if cmd != nil {
-		inv = &cli.Invocation{Command: cmd, Context: ctx}
+		inv = &cli.Invocation{Command: cmd, Args: args, Context: ctx}
 	}
 	return &session{
 		inv:                inv,

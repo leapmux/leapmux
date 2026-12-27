@@ -34,6 +34,123 @@ func TestParseArgSpecs(t *testing.T) {
 	assert.Nil(t, ParseArgSpecs("list plain-word"), "only <x> and [x] declare an argument")
 }
 
+func TestSplitArgSpecs(t *testing.T) {
+	t.Parallel()
+	pre, post, hasDash := SplitArgSpecs("exec [worker] [flags] -- <program> [arg...]")
+	assert.True(t, hasDash)
+	assert.Equal(t, []ArgSpec{{Name: "worker"}}, pre)
+	assert.Equal(t, []ArgSpec{
+		{Name: "program", Required: true, AfterDash: true},
+		{Name: "arg", Variadic: true, AfterDash: true},
+	}, post)
+	assert.Equal(t, append(pre, post...), ParseArgSpecs("exec [worker] [flags] -- <program> [arg...]"))
+
+	pre, post, hasDash = SplitArgSpecs("run -- <arg>")
+	assert.True(t, hasDash)
+	assert.Empty(t, pre)
+	assert.Equal(t, []ArgSpec{{Name: "arg", Required: true, AfterDash: true}}, post)
+
+	pre, post, hasDash = SplitArgSpecs("interrupt <agent>...")
+	assert.False(t, hasDash)
+	assert.Equal(t, []ArgSpec{{Name: "agent", Required: true, Variadic: true}}, pre)
+	assert.Nil(t, post)
+
+	_, _, hasDash = SplitArgSpecs("list --all")
+	assert.False(t, hasDash, "a flag is not the separator")
+
+	pre, post, hasDash = SplitArgSpecs("")
+	assert.False(t, hasDash)
+	assert.Nil(t, pre)
+	assert.Nil(t, post)
+}
+
+func TestNewLeaf_DashAwareValidationAndInvocation(t *testing.T) {
+	t.Parallel()
+	var gotWorker, gotProgram string
+	var gotHasWorker bool
+	var gotArgs []string
+	newExec := func() *cobra.Command {
+		return NewLeaf(Leaf{
+			Use:   "exec [worker] [flags] -- <program> [arg...]",
+			Short: "Run",
+			Run: func(inv *Invocation) (any, error) {
+				gotWorker = inv.Arg("worker")
+				gotHasWorker = inv.HasArg("worker")
+				gotProgram = inv.Arg("program")
+				gotArgs = inv.Variadic("arg")
+				return nil, nil
+			},
+		})
+	}
+
+	// Missing "--" with required post-dash spec fails validation.
+	cmd := newExec()
+	require.NoError(t, cmd.ParseFlags([]string{"worker-A"}))
+	err := cmd.ValidateArgs(cmd.Flags().Args())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing -- and <program>")
+
+	// Too many pre-dash args fails validation even with "--".
+	cmd = newExec()
+	require.NoError(t, cmd.ParseFlags([]string{"a", "b", "--", "uname"}))
+	err = cmd.ValidateArgs(cmd.Flags().Args())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unexpected argument "b"`)
+
+	// Missing post-dash required arg after "--" fails validation.
+	cmd = newExec()
+	require.NoError(t, cmd.ParseFlags([]string{"worker-A", "--"}))
+	err = cmd.ValidateArgs(cmd.Flags().Args())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing argument <program>")
+
+	// Omitted optional pre-dash worker resolves worker="" and program/arg from after "--".
+	cmd = newExec()
+	cmd.SetArgs([]string{"--", "uname", "-m"})
+	require.NoError(t, cmd.Execute())
+	assert.False(t, gotHasWorker)
+	assert.Empty(t, gotWorker)
+	assert.Equal(t, "uname", gotProgram)
+	assert.Equal(t, []string{"-m"}, gotArgs)
+
+	// Supplied pre-dash worker resolves both sides cleanly.
+	cmd = newExec()
+	cmd.SetArgs([]string{"self", "--", "echo", "hi", "there"})
+	require.NoError(t, cmd.Execute())
+	assert.True(t, gotHasWorker)
+	assert.Equal(t, "self", gotWorker)
+	assert.Equal(t, "echo", gotProgram)
+	assert.Equal(t, []string{"hi", "there"}, gotArgs)
+}
+
+func TestNewLeaf_ValidArgsFunctionRespectsDash(t *testing.T) {
+	t.Parallel()
+	var seen []string
+	leaf := NewLeaf(Leaf{
+		Use:   "exec [worker] [flags] -- <program> [arg...]",
+		Short: "Run",
+		Complete: func(_ *cobra.Command, spec ArgSpec, _ string) ([]string, cobra.ShellCompDirective) {
+			seen = append(seen, spec.Name)
+			return []string{"cand-" + spec.Name}, cobra.ShellCompDirectiveNoFileComp
+		},
+		Run: func(*Invocation) (any, error) { return nil, nil },
+	})
+
+	// Before "--": index 0 completes [worker], index 1 has no pre-dash spec.
+	cands, _ := leaf.ValidArgsFunction(leaf, nil, "")
+	assert.Equal(t, []string{"cand-worker"}, cands)
+	cands, _ = leaf.ValidArgsFunction(leaf, []string{"worker-A"}, "")
+	assert.Empty(t, cands)
+
+	// After "--" with no worker before "--": ArgsLenAtDash() == 0 -> <program>, then [arg...].
+	require.NoError(t, leaf.ParseFlags([]string{"--"}))
+	cands, _ = leaf.ValidArgsFunction(leaf, nil, "")
+	assert.Equal(t, []string{"cand-program"}, cands)
+	cands, _ = leaf.ValidArgsFunction(leaf, []string{"uname"}, "")
+	assert.Equal(t, []string{"cand-arg"}, cands)
+	assert.Equal(t, []string{"worker", "program", "arg"}, seen)
+}
+
 func TestNewLeaf_RefusesTheDescriptionOfAnUndeclaredArgument(t *testing.T) {
 	assert.PanicsWithValue(t, `cli: "get [tab]" describes the argument "agent", which its Use line does not declare`, func() {
 		NewLeaf(Leaf{Use: "get [tab]", Short: "x", Args: map[string]string{"agent": "An agent."}, Run: func(*Invocation) (any, error) { return nil, nil }})

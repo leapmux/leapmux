@@ -5,6 +5,7 @@ package clitest
 
 import (
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,8 +31,9 @@ type TreeRules struct {
 	// Targets lists the argument names that select an existing object, such
 	// as "tab". A command that changes state takes such an argument as a
 	// REQUIRED one: an optional one defaults to the caller's own object, so
-	// a bare invocation would act on the tab that runs it. Each such
-	// argument also states its forms in the help.
+	// a bare invocation would act on the tab that runs it.
+	// OptionalMutatingTargets lists the exceptions. Each such argument also
+	// states its forms in the help.
 	Targets []string
 	// RequireCompleteTargets requires every leaf that declares an argument in
 	// Targets to register a positional completion function (Leaf.Complete).
@@ -40,6 +42,9 @@ type TreeRules struct {
 	// local flags to organize them into named sections via cli.SetFlagGroup.
 	// Zero disables the check.
 	RequireFlagGroupsAt int
+	// OptionalMutatingTargets maps a full command path (such as "leapmux worker exec")
+	// to target argument names permitted to be optional even when Mutates is true.
+	OptionalMutatingTargets map[string][]string
 }
 
 // CheckTree checks every leaf under root that cli.NewLeaf built. root is the
@@ -47,12 +52,13 @@ type TreeRules struct {
 func CheckTree(t TestingT, root *cobra.Command, rules TreeRules) {
 	t.Helper()
 	leaves := 0
+	matchedOptional := map[string]map[string]bool{}
 	walkLeaves(root, func(leaf *cobra.Command) {
 		leaves++
 		path := leaf.CommandPath()
 		checkSummary(t, path, leaf.Short)
 		checkFlags(t, leaf, rules)
-		checkTargets(t, leaf, rules)
+		checkTargets(t, leaf, rules, matchedOptional)
 		examples := cli.ExamplesOf(leaf)
 		assert.NotEmptyf(t, examples, "%s has no example", path)
 		for _, ex := range examples {
@@ -60,6 +66,12 @@ func CheckTree(t TestingT, root *cobra.Command, rules TreeRules) {
 		}
 	})
 	assert.NotZero(t, leaves, "the walk must find the leaves of the tree")
+	for _, path := range slices.Sorted(maps.Keys(rules.OptionalMutatingTargets)) {
+		for _, arg := range rules.OptionalMutatingTargets[path] {
+			assert.Truef(t, matchedOptional[path][arg],
+				"OptionalMutatingTargets entry %q (%s) does not match any optional target on a mutating leaf", path, arg)
+		}
+	}
 }
 
 // walkLeaves calls fn for each runnable public command of the tree.
@@ -136,22 +148,32 @@ func startsWithCapitalizedWord(text string) bool {
 }
 
 // checkTargets checks the arguments that select an existing object.
-func checkTargets(t TestingT, leaf *cobra.Command, rules TreeRules) {
+func checkTargets(t TestingT, leaf *cobra.Command, rules TreeRules, matchedOptional map[string]map[string]bool) {
 	t.Helper()
+	path := leaf.CommandPath()
 	hasTarget := false
 	for _, spec := range cli.ArgsOf(leaf) {
 		if !slices.Contains(rules.Targets, spec.Name) {
 			continue
 		}
 		hasTarget = true
-		assert.NotEmptyf(t, spec.Help, "<%s> of %s states no forms", spec.Name, leaf.CommandPath())
+		assert.NotEmptyf(t, spec.Help, "<%s> of %s states no forms", spec.Name, path)
 		if cli.IsMutating(leaf) {
-			assert.Truef(t, spec.Required,
-				"%s changes state, so its <%s> must be required: an optional one acts on the caller's own object", leaf.CommandPath(), spec.Name)
+			if slices.Contains(rules.OptionalMutatingTargets[path], spec.Name) {
+				if !spec.Required {
+					if matchedOptional[path] == nil {
+						matchedOptional[path] = map[string]bool{}
+					}
+					matchedOptional[path][spec.Name] = true
+				}
+			} else {
+				assert.Truef(t, spec.Required,
+					"%s changes state, so its <%s> must be required: an optional one acts on the caller's own object", path, spec.Name)
+			}
 		}
 	}
 	if hasTarget && rules.RequireCompleteTargets {
-		assert.NotNilf(t, leaf.ValidArgsFunction, "%s takes a target argument and must register Complete", leaf.CommandPath())
+		assert.NotNilf(t, leaf.ValidArgsFunction, "%s takes a target argument and must register Complete", path)
 	}
 }
 
@@ -179,15 +201,16 @@ func checkExample(t TestingT, root, leaf *cobra.Command, ex cli.Example) {
 	if !assert.Truef(t, reached, "an example of %s does not run it with full command names: %s", path, ex.Command) {
 		return
 	}
-	// Find leaves the flags and the arguments in rest. Clone the allowed flag
-	// specs into a fresh set with throwaway values so parsing an example never
-	// mutates the live flags attached to the command tree.
-	flags := CloneCommandFlags(leaf, false)
-	if !assert.NoErrorf(t, flags.Parse(rest), "an example of %s does not parse: %s", path, ex.Command) {
+	// Find leaves the flags and the arguments in rest. Parse them on a throwaway
+	// command carrying cloned flag specs so parsing never mutates the live tree
+	// while leaf.Args still sees Parsed(), Changed(), Get*, and ArgsLenAtDash().
+	parsed := &cobra.Command{Use: leaf.Use}
+	parsed.Flags().AddFlagSet(CloneCommandFlags(leaf, false))
+	if !assert.NoErrorf(t, parsed.ParseFlags(rest), "an example of %s does not parse: %s", path, ex.Command) {
 		return
 	}
 	if leaf.Args != nil {
-		assert.NoErrorf(t, leaf.Args(leaf, flags.Args()), "an example of %s has the wrong arguments: %s", path, ex.Command)
+		assert.NoErrorf(t, leaf.Args(parsed, parsed.Flags().Args()), "an example of %s has the wrong arguments: %s", path, ex.Command)
 	}
 }
 

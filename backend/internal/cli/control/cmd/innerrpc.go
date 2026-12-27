@@ -256,8 +256,7 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 		return w.openErr
 	}
 	if w.ipc != nil {
-		untimed := w.untimedIPC || channelwire.IsProcessInputWrite(method, payload)
-		return localIPCCallInnerBest(ctx, w.ipc, untimed, w.workerID, method, payload, out)
+		return localIPCCallInnerBest(ctx, w.ipc, w.untimedIPC, w.workerID, method, payload, out)
 	}
 	if w.ch == nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
@@ -401,15 +400,8 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, unti
 		}
 		return &codedRPCError{Code: stageRPCFailed, Cause: err}
 	}
-	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
-		if resp.GetError().GetReason() == leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED {
-			return &codedRPCError{Code: stageRPCFailed, Cause: inBandError(err)}
-		}
-		// The worker answers a refusal in-band, with its code: the local
-		// worker through dispatchLocal, and a sibling worker through
-		// Router.CallInner, which keeps the sibling's in-band error. Report
-		// the error with that code so callers can classify it.
-		return &codedRPCError{Code: stageRPCError, Cause: inBandError(err)}
+	if rpcErr := inBandRPCError(resp.GetError()); rpcErr != nil {
+		return rpcErr
 	}
 	if out != nil && len(resp.GetPayload()) > 0 {
 		if err := proto.Unmarshal(resp.GetPayload(), out); err != nil {
@@ -417,6 +409,22 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, unti
 		}
 	}
 	return nil
+}
+
+// inBandRPCError classifies an in-band RpcError returned by a Worker or a
+// sibling relay. A RELAY_DISCONNECTED reason reports a transport failure
+// (stageRPCFailed); every other in-band error keeps its Worker refusal code
+// (stageRPCError).
+func inBandRPCError(rpcErr *leapmuxv1.RpcError) *codedRPCError {
+	err := channelwire.ErrorOf(rpcErr)
+	if err == nil {
+		return nil
+	}
+	code := stageRPCError
+	if rpcErr.GetReason() == leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED {
+		code = stageRPCFailed
+	}
+	return &codedRPCError{Code: code, Cause: inBandError(err)}
 }
 
 // inBandError returns err as the error that the CLI reports when err holds a

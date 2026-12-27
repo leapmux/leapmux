@@ -142,6 +142,7 @@ type Leaf struct {
 
 // NewLeaf builds the cobra command for l.
 func NewLeaf(l Leaf) *cobra.Command {
+	preSpecs, postSpecs, hasDash := SplitArgSpecs(l.Use)
 	specs := ParseArgSpecs(l.Use)
 	for name := range l.Args {
 		if !slices.ContainsFunc(specs, func(s ArgSpec) bool { return s.Name == name }) {
@@ -154,7 +155,7 @@ func NewLeaf(l Leaf) *cobra.Command {
 		Short:   l.Short,
 		Long:    l.Long,
 		Example: formatExamples(l.Examples),
-		Args:    argsValidator(specs),
+		Args:    argsValidator(preSpecs, postSpecs, hasDash),
 	}
 	editCommandMeta(cmd, func(m *commandMeta) {
 		m.leaf = true
@@ -210,12 +211,15 @@ func NewLeaf(l Leaf) *cobra.Command {
 			defer stop()
 		}
 		inv := &Invocation{
-			Context: ctx,
-			Command: cmd,
-			Args:    args,
-			Printer: printer,
-			Stdin:   cmd.InOrStdin(),
-			specs:   specs,
+			Context:   ctx,
+			Command:   cmd,
+			Args:      args,
+			Printer:   printer,
+			Stdin:     cmd.InOrStdin(),
+			specs:     specs,
+			preSpecs:  preSpecs,
+			postSpecs: postSpecs,
+			hasDash:   hasDash,
 		}
 		result, err := l.Run(inv)
 		if err != nil {
@@ -231,7 +235,17 @@ func NewLeaf(l Leaf) *cobra.Command {
 	}
 	if l.Complete != nil {
 		cmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-			spec, ok := specAt(specs, len(args))
+			var spec ArgSpec
+			var ok bool
+			if hasDash {
+				if dash := ArgsLenAtDash(cmd); dash >= 0 {
+					spec, ok = specAt(postSpecs, len(args)-dash)
+				} else {
+					spec, ok = specAt(preSpecs, len(args))
+				}
+			} else {
+				spec, ok = specAt(specs, len(args))
+			}
 			if !ok {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
@@ -239,6 +253,22 @@ func NewLeaf(l Leaf) *cobra.Command {
 		}
 	}
 	return cmd
+}
+
+type completionDashKey struct{}
+
+// ArgsLenAtDash returns the index of "--" in cmd's parsed arguments, or -1 when
+// the command line has no "--". Relying on cmd.ArgsLenAtDash() alone fails
+// under Cobra's __complete because getCompletions probes
+// ParseFlags(append(args, "--")) and pflag.FlagSet.Parse never resets
+// argsLenAtDash back to -1 on the follow-up ParseFlags(args).
+func ArgsLenAtDash(cmd *cobra.Command) int {
+	if cmdCtx := cmd.Context(); cmdCtx != nil {
+		if hasDash, ok := cmdCtx.Value(completionDashKey{}).(bool); ok && !hasDash {
+			return -1
+		}
+	}
+	return cmd.ArgsLenAtDash()
 }
 
 // Group builds a command that only holds other commands. Run alone, it

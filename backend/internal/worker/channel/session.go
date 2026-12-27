@@ -107,6 +107,7 @@ type channelSession struct {
 	// time.Now(); Go embeds a monotonic reading so MinRekeyInterval checks
 	// via Before/Sub are immune to NTP wall-clock steps within the process.
 	lastRekeyAt time.Time
+	now         func() time.Time
 	// rekeyDecapsulationKey is set only on post-quantum channels.
 	rekeyDecapsulationKey *mlkem.DecapsulationKey1024
 	// streams maps live server-stream correlation ids to their controllers so
@@ -173,6 +174,7 @@ type Manager struct {
 	// clear every open-channel ref in one shot.
 	onReleasedAllMaxMessageSizes func()
 	responderHandshake           func(*noiseutil.CompositeKeypair, string, leapmuxv1.EncryptionMode, []byte) ([]byte, *noiseutil.Session, error)
+	now                          func() time.Time // defaults to time.Now; overridden in tests for deterministic rekey checks
 	// refuseRelays is guarded by mu. SetRefuseRelays changes it, also while
 	// channels are open.
 	refuseRelays bool
@@ -183,6 +185,13 @@ type Manager struct {
 type OpenAttempt struct {
 	channelID  string
 	generation uint64
+}
+
+func (m *Manager) currentTime() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
 }
 
 // NewManager creates a new channel Manager.
@@ -565,7 +574,8 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 		lifetime:              NewChannelLifetime(ctx),
 		stopSends:             stopSends,
 		reassembly:            newReassembler(reassembledMax, m.maxIncompleteChunked),
-		lastRekeyAt:           time.Now(),
+		lastRekeyAt:           m.currentTime(),
+		now:                   m.now,
 		encryptionMode:        m.encryptionMode,
 		rekeyDecapsulationKey: m.compositeKey.MlkemDecapsulationKey,
 	}
@@ -750,6 +760,13 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 	}
 }
 
+func (sess *channelSession) currentTime() time.Time {
+	if sess.now != nil {
+		return sess.now()
+	}
+	return time.Now()
+}
+
 // handleRekeyRequest reports whether the session can stay open. A valid
 // request can be rejected by rate policy. An accepted request rotates receive
 // before the Ack and rotates send under the same frame permit as the Ack.
@@ -779,7 +796,7 @@ func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.
 		return false
 	}
 
-	now := time.Now()
+	now := sess.currentTime()
 	soft := sess.Session.Receive.NeedsRekey() || sess.sender.peekSendNeedsRekey()
 	if !channelwire.AllowRekey(now, sess.lastRekeyAt, soft) {
 		retryAfter := channelwire.RejectRetryAfter(now, sess.lastRekeyAt)
@@ -867,7 +884,7 @@ func (sess *channelSession) handleRekeyRequest(requestID uint64, req *leapmuxv1.
 		noiseutil.Zero(pqForSend)
 		return false
 	}
-	sess.lastRekeyAt = time.Now()
+	sess.lastRekeyAt = sess.currentTime()
 	return true
 }
 
@@ -1384,23 +1401,25 @@ func (b *boundSender) QueueStreamError(code int32, message string) {
 	b.sender.queueError(errorSend{requestID: b.requestID, method: b.method, code: code, message: message, stream: true})
 }
 
-func (b *boundSender) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
-	return b.SendStreamContext(context.Background(), msg)
-}
-
-// SendStreamContext allows a canceled caller to withdraw a stream message
+// SendStream allows a canceled caller to withdraw a stream message
 // that has yet to start sending. An in-progress message sends every chunk.
-func (b *boundSender) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
-	slog.Debug("sending inner stream message",
-		"channel_id", b.sender.channelID,
-		"correlation_id", b.requestID,
-		"method", b.method,
-		"end", msg.GetEnd(),
-		"is_error", msg.GetError() != nil,
-		"error_code", msg.GetError().GetCode(),
-		"error_message", msg.GetError().GetMessage(),
-		"payload_len", len(msg.GetPayload()),
-	)
+func (b *boundSender) SendStream(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+	if slog.Default().Enabled(ctx, slog.LevelDebug) {
+		attrs := make([]any, 0, 16)
+		attrs = append(attrs,
+			"channel_id", b.sender.channelID,
+			"correlation_id", b.requestID,
+			"method", b.method,
+			"end", msg.GetEnd(),
+			"is_error", msg.GetError() != nil,
+			"error_code", msg.GetError().GetCode(),
+			"payload_len", len(msg.GetPayload()),
+		)
+		if !rpcaccess.MetadataOnlyLogging(b.method) {
+			attrs = append(attrs, "error_message", msg.GetError().GetMessage())
+		}
+		slog.Debug("sending inner stream message", attrs...)
+	}
 	if err := b.sender.sendEncryptedContext(ctx, b.requestID, &leapmuxv1.InnerMessage{
 		Kind: &leapmuxv1.InnerMessage_Stream{Stream: msg},
 	}, nil); err != nil {

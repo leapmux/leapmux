@@ -161,14 +161,14 @@ type restartQueuePublication struct {
 	onSnapshot func(*leapmuxv1.AgentInputQueueSnapshot)
 }
 
-func (w *restartQueuePublication) SendStream(stream *leapmuxv1.InnerStreamMessage) error {
+func (w *restartQueuePublication) SendStream(ctx context.Context, stream *leapmuxv1.InnerStreamMessage) error {
 	var response leapmuxv1.WatchEventsResponse
 	if proto.Unmarshal(stream.GetPayload(), &response) == nil {
 		if snapshot := response.GetAgentEvent().GetInputQueueChanged().GetSnapshot(); snapshot != nil {
 			w.onSnapshot(snapshot)
 		}
 	}
-	return w.testResponseWriter.SendStream(stream)
+	return w.testResponseWriter.SendStream(ctx, stream)
 }
 
 func TestRestartAgentReplacementExitDuringSettlement(t *testing.T) {

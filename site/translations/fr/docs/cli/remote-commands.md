@@ -3,7 +3,7 @@ title: "Exécuter des commandes sur une autre machine"
 description: "Exécutez un programme sur une autre machine, obtenez sa sortie et son code de sortie, échangez des fichiers et utilisez une machine joignable en SSH seulement."
 type: docs
 weight: 4
-source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
+source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
 ---
 
 Vous pouvez exécuter un programme sur chacune de vos machines depuis un seul shell. Les commandes de cette page ne nécessitent ni port ouvert ni ouverture de session sur l’autre machine, car elles utilisent la même connexion chiffrée que l’application. Une machine qui exécute des agents pour vous s’appelle un Worker.
@@ -18,14 +18,15 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 Vous voyez la sortie pendant que le programme s’exécute. Lorsque le programme prend fin, `leapmux worker exec` se termine avec le même code de sortie : un script échoue donc lorsque les tests échouent.
 
-- Placez toutes les options de `leapmux` avant `--`. Tout ce qui suit constitue le programme et ses arguments.
-- `--dir` attend le chemin complet d’un dossier du Worker. Sans cette option, le programme démarre dans votre dossier personnel sur le Worker.
+- Placez toutes les options de `leapmux` avant `--`. Tout ce qui suit constitue le programme et ses arguments. Vous pouvez omettre le nom du Worker pour utiliser le Worker par défaut.
+- `--dir` attend un chemin complet sur le Worker, ou un chemin commençant par `~/` entre guillemets afin que le Worker le développe (`--dir '~/app'`). Sans cette option, le programme démarre dans votre dossier personnel sur le Worker.
 - `--timeout 20m` arrête le programme au bout de 20 minutes, et la commande se termine avec le code 6. Sans cette option, aucune limite ne s’applique. La valeur maximale est de 24 heures.
 - `--env NAME=value` définit une variable, et `--stdin` envoie votre entrée standard au programme.
 
-LeapMux démarre directement le programme, sans shell. Pour utiliser `&&`, un pipe ou `*`, démarrez vous-même un shell. Procédez de même lorsque le Worker ne trouve pas un programme comme `npm`, car `bash -l` lit le profil de votre compte :
+LeapMux démarre directement le programme, sans shell. Pour utiliser `&&`, un pipe ou `*`, passez `--shell` (ou `--shell=<shell>`) avec une seule chaîne de commande après `--`. Lorsque le Worker ne trouve pas un programme comme `npm`, démarrez directement un shell de connexion tel que `bash -lc` afin qu’il lise le profil de votre compte :
 
 ```sh
+leapmux worker exec name:build-box --dir '~/app' --shell -- 'npm ci && npm test'
 leapmux worker exec name:build-box --dir /srv/app -- bash -lc 'npm ci && npm test'
 ```
 
@@ -114,7 +115,7 @@ Les autres commandes, comme `tree`, `workspace`, `tab` ou `agent open` sans `--w
 
 ## En cas de problème {#if-something-goes-wrong}
 
-- **La connexion est coupée pendant `worker exec` :** vous ne savez pas si le programme est allé jusqu’au bout. Vérifiez l’état de la machine avant d’exécuter de nouveau une commande qui modifie quelque chose. Si LeapMux perd la connexion dès le début, le Worker arrête le programme au bout de 60 secondes.
+- **La connexion est coupée pendant `worker exec` :** le Worker arrête le programme immédiatement, et vous ne savez pas si le programme est allé jusqu’au bout. Vérifiez l’état de la machine avant d’exécuter de nouveau une commande qui modifie quelque chose.
 - **Un programme continue de s’exécuter après la fin de la commande ou après `Ctrl+C` :** LeapMux arrête le programme et les programmes que celui-ci a démarrés. Sous macOS et Linux, un programme qui se détache, comme un service en arrière-plan, peut subsister. Ne démarrez pas de services de cette façon.
 - **Une copie prend fin sans résultat :** examinez la destination avant de répéter la commande.
 - **`--ssh` échoue parce que votre Hub ne répond pas :** après une authentification, la commande utilise toujours ce Hub. Pour travailler [sans Hub](#without-a-hub) le temps d’une commande, attribuez à `LEAPMUX_CONTROL_CONFIG_DIR` le chemin d’un nouveau dossier vide.

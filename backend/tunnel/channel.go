@@ -198,6 +198,10 @@ type RPCHandlers struct {
 	Response       chan<- *leapmuxv1.InnerRpcResponse
 	Stream         func(*leapmuxv1.InnerStreamMessage)
 	StreamRejected func(error)
+	// StreamClosed runs on the stream's dispatcher goroutine after the channel
+	// closes and every already-queued Stream/StreamRejected delivery has run.
+	// Explicit UnregisterStream stops the dispatcher without calling StreamClosed.
+	StreamClosed func(error)
 }
 
 // streamDelivery is one entry of a stream handler's queue: a frame that the
@@ -212,40 +216,71 @@ type streamDelivery struct {
 type streamCallback struct {
 	onMessage  func(*leapmuxv1.InnerStreamMessage)
 	onRejected func(error)
+	onClosed   func(error)
 	deliveries chan streamDelivery
 	done       chan struct{}
+	chClosed   chan struct{}
 	// chDone is the owning channel's lifetime Done channel. enqueue selects on
 	// it so that a channel-wide cancel (a peer write failure calling ch.cancel,
 	// or Close) unblocks recvLoop even when a saturated stream consumer has
 	// stalled the dispatcher -- otherwise recvLoop would wedge forever with the
 	// channel reporting healthy, leaking the channel and its goroutines.
-	chDone   <-chan struct{}
-	stopOnce sync.Once
+	chDone       <-chan struct{}
+	closeErr     error
+	stopOnce     sync.Once
+	chClosedOnce sync.Once
 }
 
 func newStreamCallback(onMessage func(*leapmuxv1.InnerStreamMessage), onRejected func(error), chDone <-chan struct{}) *streamCallback {
+	return newStreamCallbackWithClose(onMessage, onRejected, nil, chDone)
+}
+
+func newStreamCallbackWithClose(onMessage func(*leapmuxv1.InnerStreamMessage), onRejected func(error), onClosed func(error), chDone <-chan struct{}) *streamCallback {
 	stream := &streamCallback{
 		onMessage:  onMessage,
 		onRejected: onRejected,
+		onClosed:   onClosed,
 		deliveries: make(chan streamDelivery, streamCallbackQueueSize),
 		done:       make(chan struct{}),
+		chClosed:   make(chan struct{}),
 		chDone:     chDone,
 	}
 	go stream.run()
 	return stream
 }
 
+func (s *streamCallback) deliverOne(delivery streamDelivery) {
+	if delivery.rejected != nil {
+		s.onRejected(delivery.rejected)
+	} else {
+		s.onMessage(delivery.message)
+	}
+}
+
 func (s *streamCallback) run() {
 	for {
 		select {
 		case delivery := <-s.deliveries:
-			if delivery.rejected != nil {
-				s.onRejected(delivery.rejected)
-			} else {
-				s.onMessage(delivery.message)
-			}
+			s.deliverOne(delivery)
 		case <-s.done:
 			return
+		case <-s.chClosed:
+			for {
+				select {
+				case <-s.done:
+					return
+				default:
+				}
+				select {
+				case delivery := <-s.deliveries:
+					s.deliverOne(delivery)
+				default:
+					if s.onClosed != nil {
+						s.onClosed(s.closeErr)
+					}
+					return
+				}
+			}
 		}
 	}
 }
@@ -282,6 +317,13 @@ func (s *streamCallback) enqueue(delivery streamDelivery) {
 
 func (s *streamCallback) stop() {
 	s.stopOnce.Do(func() { close(s.done) })
+}
+
+func (s *streamCallback) closeChannel(err error) {
+	s.chClosedOnce.Do(func() {
+		s.closeErr = err
+		close(s.chClosed)
+	})
 }
 
 // OpenChannelOptions configures how OpenChannel connects to the Hub.
@@ -716,9 +758,10 @@ func (ch *Channel) transportCloseErr() error {
 	return ch.closeErr
 }
 
-// closedErr returns the recorded transport close error when present, falling
-// back to ch.ctx.Err().
-func (ch *Channel) closedErr() error {
+// ClosedErr returns the recorded transport close error when present, falling
+// back to ch.ctx.Err(). Streaming callers use it after <-ch.Context().Done()
+// to distinguish a transport drop (*TransportClosedError) from local closure.
+func (ch *Channel) ClosedErr() error {
 	if err := ch.transportCloseErr(); err != nil {
 		return err
 	}
@@ -755,8 +798,9 @@ func (ch *Channel) Close() {
 		ch.streamCbs = make(map[uint64]*streamCallback)
 		ch.reassembly = make(map[uint64]*channelwire.ChunkBuffer)
 		ch.mu.Unlock()
+		closeErr := ch.ClosedErr()
 		for _, stream := range streams {
-			stream.stop()
+			stream.closeChannel(closeErr)
 		}
 	}
 }
@@ -776,8 +820,7 @@ func (ch *Channel) CloseDone() <-chan struct{} {
 // ensureRekeyed before the wait starts. CallRequest preserves an explicit
 // caller deadline (including budgets longer than 30s, such as SSH bootstrap)
 // and applies defaultCallRPCTimeout (30s) to ordinary calls with no deadline.
-// A process input write waits for acknowledgement, caller cancellation, or
-// channel closure. The rekey Ack wait uses the channel lifetime and Ack timer.
+// The rekey Ack wait uses the channel lifetime and Ack timer.
 func (ch *Channel) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
 	return ch.CallRequest(ctx, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload})
 }
@@ -798,12 +841,12 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
-	return ch.waitForRPCResponse(ctx, respCh, channelwire.IsProcessInputWrite(req.GetMethod(), req.GetPayload()))
+	return ch.waitForRPCResponse(ctx, respCh)
 }
 
-func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmuxv1.InnerRpcResponse, processInputWrite bool) (*leapmuxv1.InnerRpcResponse, error) {
+func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
 	var fallbackCh <-chan time.Time
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline && !processInputWrite {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
 		defer fallbackTimer.Stop(callRequestTimeoutTag)
 		fallbackCh = fallbackTimer.C
@@ -824,7 +867,7 @@ func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmu
 		select {
 		case resp = <-respCh:
 		default:
-			return nil, ch.closedErr()
+			return nil, ch.ClosedErr()
 		}
 	}
 	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
@@ -851,7 +894,7 @@ func (ch *Channel) SendRequestNoWait(ctx context.Context, req *leapmuxv1.InnerRp
 		return 0, err
 	}
 	if err := ch.ctx.Err(); err != nil {
-		return 0, fmt.Errorf("channel closed: %w", ch.closedErr())
+		return 0, fmt.Errorf("channel closed: %w", ch.ClosedErr())
 	}
 	// deliverResponse delivers with a non-blocking send so one slow caller can
 	// never wedge the sole receive goroutine, which makes buffering the caller's
@@ -871,9 +914,12 @@ func (ch *Channel) SendRequestNoWait(ctx context.Context, req *leapmuxv1.InnerRp
 	if handlers.Stream == nil && handlers.StreamRejected != nil {
 		return 0, errors.New("rpc StreamRejected handler requires a Stream handler")
 	}
+	if handlers.Stream == nil && handlers.StreamClosed != nil {
+		return 0, errors.New("rpc StreamClosed handler requires a Stream handler")
+	}
 	var stream *streamCallback
 	if handlers.Stream != nil {
-		stream = newStreamCallback(handlers.Stream, handlers.StreamRejected, ch.ctx.Done())
+		stream = newStreamCallbackWithClose(handlers.Stream, handlers.StreamRejected, handlers.StreamClosed, ch.ctx.Done())
 	}
 	ch.mu.Lock()
 	if ch.closed.Load() {
@@ -946,7 +992,7 @@ func (ch *Channel) sendStreamAction(ctx context.Context, reqID uint64, request *
 		return err
 	}
 	if err := ch.ctx.Err(); err != nil {
-		return fmt.Errorf("channel closed: %w", ch.closedErr())
+		return fmt.Errorf("channel closed: %w", ch.ClosedErr())
 	}
 	inner := &leapmuxv1.InnerMessage{
 		Kind: &leapmuxv1.InnerMessage_StreamRequest{StreamRequest: request},
@@ -1092,7 +1138,7 @@ func (ch *Channel) sendInnerRaw(ctx context.Context, correlationID uint64, msg *
 		return err
 	}
 	if err := ch.ctx.Err(); err != nil {
-		return fmt.Errorf("channel closed: %w", ch.closedErr())
+		return fmt.Errorf("channel closed: %w", ch.ClosedErr())
 	}
 	// Write under the channel's LIFETIME context, not the caller's ctx:
 	// coder/websocket registers context.AfterFunc(ctx, c.close) for any

@@ -575,12 +575,7 @@ type backpressuredStreamWriter struct {
 	unblock chan struct{}
 }
 
-func (w *backpressuredStreamWriter) SendStream(*leapmuxv1.InnerStreamMessage) error {
-	<-w.unblock
-	return nil
-}
-
-func (w *backpressuredStreamWriter) SendStreamContext(ctx context.Context, _ *leapmuxv1.InnerStreamMessage) error {
+func (w *backpressuredStreamWriter) SendStream(ctx context.Context, _ *leapmuxv1.InnerStreamMessage) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -604,7 +599,7 @@ func TestBrowserWatchSender_FinalEndDoesNotBlockOnBackpressuredChannel(t *testin
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = sender.SendStream(&leapmuxv1.InnerStreamMessage{End: true})
+		_ = sender.SendStream(context.Background(), &leapmuxv1.InnerStreamMessage{End: true})
 	}()
 	select {
 	case <-done:

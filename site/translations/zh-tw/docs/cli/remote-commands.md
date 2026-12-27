@@ -3,7 +3,7 @@ title: "在另一台機器上執行命令"
 description: "在另一台機器上執行程式並取得輸出與結束代碼、與該機器互相複製檔案，以及使用只能透過 SSH 連線的機器。"
 type: docs
 weight: 4
-source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
+source_blob: 1093a92ce2ee59ca7da3a9cdcaecdebb64326148
 ---
 
 您可以從單一 shell 在每台機器上執行程式。本頁的命令不需要開放連接埠，也不需要登入另一台機器，因為這些命令使用與應用程式相同的加密連線。為您執行代理程式的機器稱為 Worker。
@@ -18,14 +18,15 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 程式執行期間，您會看到其輸出。程式結束時，`leapmux worker exec` 會以相同的結束代碼結束，因此測試失敗時，指令碼也會失敗。
 
-- 將 `leapmux` 的所有旗標放在 `--` 之前。其後的所有內容都是程式及其引數。
-- `--dir` 接受 Worker 上資料夾的完整路徑。如果未指定，程式會從您在該機器上的家目錄啟動。
+- 將 `leapmux` 的所有旗標放在 `--` 之前。其後的所有內容都是程式及其引數。可以省略 Worker 名稱，以使用預設的 Worker。
+- `--dir` 接受 Worker 上的完整路徑，或是加上引號並以 `~/` 開頭的路徑，讓 Worker 自行展開（`--dir '~/app'`）。如果未指定，程式會從您在該機器上的家目錄啟動。
 - `--timeout 20m` 會在 20 分鐘後停止程式，命令則以結束代碼 6 結束。如果未指定，就沒有時間限制。最大值為 24 小時。
 - `--env NAME=value` 會設定變數，`--stdin` 會將您的標準輸入傳送給程式。
 
-LeapMux 會直接啟動程式，而不透過 shell。若要使用 `&&`、管線或 `*`，請自行啟動 shell。如果 Worker 找不到 `npm` 之類的程式，也請採用相同的做法，因為 `bash -l` 會讀取您帳號的 shell 設定檔：
+LeapMux 會直接啟動程式，而不透過 shell。若要使用 `&&`、管線或 `*`，請傳入 `--shell`（或 `--shell=<shell>`），並在 `--` 之後提供單一命令字串。如果 Worker 找不到 `npm` 之類的程式，請直接啟動登入 shell（例如 `bash -lc`），以讀取您帳號的 shell 設定檔：
 
 ```sh
+leapmux worker exec name:build-box --dir '~/app' --shell -- 'npm ci && npm test'
 leapmux worker exec name:build-box --dir /srv/app -- bash -lc 'npm ci && npm test'
 ```
 
@@ -114,7 +115,7 @@ leapmux file list /srv/app --ssh gpu-box
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
-- **連線在 `worker exec` 執行期間中斷：**\ 您無法得知程式是否已完成。再次執行會變更內容的命令之前，請先查看該機器。如果 LeapMux 在一開始就失去連線，Worker 會在 60 秒後停止程式。
+- **連線在 `worker exec` 執行期間中斷：**\ Worker 會立即停止程式，且您無法得知程式是否已完成。再次執行會變更內容的命令之前，請先查看該機器。
 - **程式在命令結束或按下 `Ctrl+C` 後仍繼續執行：**\ LeapMux 會停止該程式及其啟動的程式。在 macOS 與 Linux 上，自行脫離原處理程序的程式（例如背景服務）可能會繼續執行。請勿以這種方式啟動服務。
 - **複製結束但沒有結果：**\ 重複執行命令之前，請先查看目的地。
 - **`--ssh` 因您的 Hub 沒有回應而失敗：**\ 登入之後，命令一律會使用該 Hub。若要讓單一命令[不使用 Hub](#without-a-hub)，請將 `LEAPMUX_CONTROL_CONFIG_DIR` 設定為新的空資料夾。

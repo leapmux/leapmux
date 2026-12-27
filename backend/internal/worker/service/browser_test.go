@@ -1237,8 +1237,8 @@ func awaitWatchEnd(t *testing.T, done <-chan struct{}) {
 
 type refusingInitialBrowserStateWriter struct{ *testResponseWriter }
 
-func (w refusingInitialBrowserStateWriter) SendStream(message *leapmuxv1.InnerStreamMessage) error {
-	if err := w.testResponseWriter.SendStream(message); err != nil {
+func (w refusingInitialBrowserStateWriter) SendStream(ctx context.Context, message *leapmuxv1.InnerStreamMessage) error {
+	if err := w.testResponseWriter.SendStream(ctx, message); err != nil {
 		return err
 	}
 	return errors.New("the viewer disconnected")
