@@ -569,7 +569,7 @@ func TestCleanup_PurgesRemovedAgentInputsPastTheirRetention(t *testing.T) {
 	clock.Set(start.Add(inputqueue.RemovedInputRetention + time.Millisecond)).MustWait(ctx)
 	inputs := inputqueue.NewManager(store, nil, nil)
 	t.Cleanup(inputs.StopAndWait)
-	runCleanup(ctx, sqlDB, inputs, clock.Now())
+	runCleanup(ctx, sqlDB, inputs, clock.Now(), nil)
 
 	rowIDs := func(table string) []string {
 		rows, err := sqlDB.QueryContext(ctx, `SELECT id FROM `+table+` ORDER BY id`)
@@ -681,12 +681,12 @@ func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
 				require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
 				return &response
 			}
-			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now())
+			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now(), nil)
 			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetOutcome())
 			require.DirExists(t, checkout.WorkingDir)
 
 			finish()
-			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now())
+			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now(), nil)
 			if test.kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
 				_, err = svc.Queries.GetAgentByID(ctx, test.id)
 			} else {

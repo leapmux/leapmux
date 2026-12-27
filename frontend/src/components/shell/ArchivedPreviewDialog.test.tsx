@@ -4,6 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
+import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import {
   ArtifactAddressSchema,
   ArtifactKind,
@@ -12,6 +13,7 @@ import {
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
+import { fakeArtifactGroupWorker, fakeArtifactId, fakeGroupId } from '~/test-support/artifactGroupTree'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 
 const capturedFileViewerProps: Array<Parameters<typeof FileViewer>[0]> = []
@@ -236,5 +238,24 @@ describe('ArchivedPreviewDialog', () => {
     // Successful origin reveal closes the preview dialog.
     fireEvent.click(screen.getByRole('button', { name: 'Back to Message' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  })
+
+  it('shows the gallery of an artifact group, or the artifact that the user clicked', async () => {
+    fakeArtifactGroupWorker({ files: { 'notes.md': { kind: ArtifactKind.MARKDOWN }, 'desktop/cart.png': { kind: ArtifactKind.IMAGE } } })
+    const preview = {
+      kind: 'artifactGroup' as const,
+      workerId: 'w-1',
+      workspaceId: 'ws-arch',
+      address: artifactGroupAddress(fakeGroupId(''), { case: 'library', value: true }),
+      title: 'Verification',
+    }
+    const view = render(() => <ArchivedPreviewDialog preview={preview} onClose={vi.fn()} />)
+    expect(screen.getByTestId('artifact-preview-dialog')).toHaveTextContent('Verification')
+    expect(await screen.findByTestId('artifact-group-overview')).toBeInTheDocument()
+    view.unmount()
+
+    const initialSelection = { artifactId: fakeArtifactId('desktop/cart.png'), revisionId: 'desktop-cart-png-v1', relativePath: 'desktop/cart.png' }
+    render(() => <ArchivedPreviewDialog preview={{ ...preview, initialSelection }} onClose={vi.fn()} />)
+    await waitFor(() => expect(document.querySelector('[data-artifact-revision="desktop-cart-png-v1"]')).not.toBeNull())
   })
 })

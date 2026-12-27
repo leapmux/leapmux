@@ -229,7 +229,7 @@ describe('tabOps', () => {
             closedArtifactPlacements: { 'art-1': placement },
           }),
         })
-        const committed = await removeArtifactTabConfirmed('art-1')
+        const committed = await removeArtifactTabConfirmed(TabType.ARTIFACT, 'art-1')
         expect(committed?.closedArtifactPlacements['art-1']?.tileId).toBe(harness.rootTileId)
 
         harness.onCommit = () => ({
@@ -239,14 +239,14 @@ describe('tabOps', () => {
             message: 'already closed',
           }),
         })
-        await expect(removeArtifactTabConfirmed('art-1')).resolves.toBeUndefined()
+        await expect(removeArtifactTabConfirmed(TabType.ARTIFACT, 'art-1')).resolves.toBeUndefined()
 
         harness.onCommit = () => ({ kind: 'unknown', idempotencyKey: 'k-1' })
-        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('Failed to close the artifact viewer.')
+        await expect(removeArtifactTabConfirmed(TabType.ARTIFACT, 'art-1')).rejects.toThrow('Failed to close the artifact viewer.')
 
         const refusal = new ConnectError('The test refused this viewer close.', Code.PermissionDenied)
         harness.onCommit = () => ({ kind: 'rejected', reason: refusal })
-        await expect(removeArtifactTabConfirmed('art-1')).rejects.toBe(refusal)
+        await expect(removeArtifactTabConfirmed(TabType.ARTIFACT, 'art-1')).rejects.toBe(refusal)
 
         harness.onCommit = () => ({
           kind: 'rejected',
@@ -255,7 +255,23 @@ describe('tabOps', () => {
             message: 'forbidden workspace',
           }),
         })
-        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('You do not have permission to edit this workspace.')
+        await expect(removeArtifactTabConfirmed(TabType.ARTIFACT, 'art-1')).rejects.toThrow('You do not have permission to edit this workspace.')
+      })
+    })
+  })
+
+  it('closes a group tab with its own type in removeArtifactTabConfirmed', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      const placement = create(LayoutTabPlacementSchema, { workspaceId: harness.workspaceId, workerId: 'w-1', tileId: harness.rootTileId })
+      harness.onCommit = () => ({
+        kind: 'committed',
+        value: create(LayoutCommandCommittedSchema, { rev: 7n, closedArtifactPlacements: { 'group-1': placement } }),
+      })
+      const committed = await removeArtifactTabConfirmed(TabType.ARTIFACT_GROUP, 'group-1')
+      expect(committed?.closedArtifactPlacements['group-1']?.workerId).toBe('w-1')
+      expect(harness.submittedCommands.at(-1)?.kind).toMatchObject({
+        case: 'closeTabs',
+        value: { tabs: [{ tabType: TabType.ARTIFACT_GROUP, tabId: 'group-1' }] },
       })
     })
   })
@@ -1102,7 +1118,7 @@ describe('removeArtifactTabConfirmed', () => {
         reason: new ConnectError('hub unreachable', Code.Unavailable),
       }))
 
-      await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('hub unreachable')
+      await expect(removeArtifactTabConfirmed(TabType.ARTIFACT, 'art-1')).rejects.toThrow('hub unreachable')
     })
   })
 })

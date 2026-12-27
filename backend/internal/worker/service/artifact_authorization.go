@@ -37,44 +37,12 @@ func (svc *Service) authorizeArtifactViewerCreation(ctx context.Context, q *db.Q
 	return err
 }
 
-func checkArtifactViewerWorkspace(ctx context.Context, q *db.Queries, owner userid.UserID, address *leapmuxv1.ArtifactAddress) error {
-	ownerID, ok := userid.OwnerFilter(owner)
-	if !ok {
+func (svc *Service) authorizeArtifactGroupViewerCreation(ctx context.Context, q *db.Queries, caller channel.Caller, address *leapmuxv1.ArtifactGroupAddress) error {
+	if !canWriteArtifactViewer(caller) {
 		return errArtifactAccess
 	}
-	source := address.GetSource()
-	switch path := source.GetReference().(type) {
-	case *leapmuxv1.ArtifactSource_Library:
-		if !path.Library {
-			return errArtifactAccess
-		}
-		return nil
-	case *leapmuxv1.ArtifactSource_TabId:
-		if path.TabId == "" {
-			return errArtifactAccess
-		}
-		payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: path.TabId})
-		if err != nil {
-			return artifactNotFoundOrErr(err)
-		}
-		if payload.WorkspaceArchived {
-			return errArtifactAccess
-		}
-		return nil
-	case *leapmuxv1.ArtifactSource_MessageId:
-		if path.MessageId == "" {
-			return errArtifactAccess
-		}
-		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: ownerID, ArtifactID: address.GetRef().GetArtifactId(), MessageID: path.MessageId,
-		})
-		if err != nil {
-			return artifactNotFoundOrErr(err)
-		}
-		return checkArtifactMessageWorkspaceNotArchived(ctx, q, row.AgentID)
-	default:
-		return errArtifactAccess
-	}
+	_, err := svc.authorizeArtifactGroupAddress(ctx, q, caller, address, artifactLaunch{}, true)
+	return err
 }
 
 func checkArtifactMessageWorkspaceNotArchived(ctx context.Context, q *db.Queries, agentID string) error {
@@ -167,24 +135,59 @@ func verifyLocalArtifactCallerNotArchived(ctx context.Context, q *db.Queries, la
 	}
 }
 
-func verifyArtifactFamilyNotArchived(ctx context.Context, q *db.Queries, family db.ArtifactFamily) error {
-	if family.AuthorAgentID != "" {
-		row, err := q.GetAgentID(ctx, family.AuthorAgentID)
+// isRevisionOriginArchived reports whether the workspace of the tab that wrote a
+// revision is archived. A revision without an author came from the owner
+// directly, and a deleted tab has no archived workspace, so neither counts.
+func isRevisionOriginArchived(ctx context.Context, q *db.Queries, authorAgentID, authorTerminalID string) (bool, error) {
+	if authorAgentID != "" {
+		row, err := q.GetAgentID(ctx, authorAgentID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return false, err
 		}
 		if err == nil && row.WorkspaceArchived {
-			return errArtifactAccess
+			return true, nil
 		}
 	}
-	if family.AuthorTerminalID != "" {
-		row, err := q.GetTerminalID(ctx, family.AuthorTerminalID)
+	if authorTerminalID != "" {
+		row, err := q.GetTerminalID(ctx, authorTerminalID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return false, err
 		}
 		if err == nil && row.WorkspaceArchived {
-			return errArtifactAccess
+			return true, nil
 		}
+	}
+	return false, nil
+}
+
+// verifyArtifactRevisionNotArchived refuses one revision whose own origin is
+// archived, also when another tab still contributes to the family.
+func verifyArtifactRevisionNotArchived(ctx context.Context, q *db.Queries, revision db.ArtifactRevision) error {
+	archived, err := isRevisionOriginArchived(ctx, q, revision.AuthorAgentID, revision.AuthorTerminalID)
+	if err != nil {
+		return err
+	}
+	if archived {
+		return errArtifactAccess
+	}
+	return nil
+}
+
+// verifyArtifactFamilyNotArchived allows a family while at least one of its
+// revisions has an origin that is not archived.
+func verifyArtifactFamilyNotArchived(ctx context.Context, q *db.Queries, family db.ArtifactFamily) error {
+	owner, ok := userid.New(family.OwnerUserID)
+	if !ok {
+		return errArtifactAccess
+	}
+	active, err := q.CountActiveArtifactContributors(ctx, db.CountActiveArtifactContributorsParams{
+		OwnerUserID: owner.String(), ArtifactID: family.ID,
+	})
+	if err != nil {
+		return err
+	}
+	if active == 0 {
+		return errArtifactAccess
 	}
 	return nil
 }
@@ -203,11 +206,13 @@ func (svc *Service) authorizeArtifactAddressFor(
 }
 
 // authorizeArtifactAddressWithOptions authorizes an ArtifactAddress across
-// Library, MessageId, and TabId sources. When requireRevision is false,
+// Library, MessageId, TabId, GroupTabId, and GroupMessageId sources. When requireRevision is false,
 // ref.RevisionId may be empty (used by revision-less ListArtifactRevisions
 // head/history lookups). When requireUnarchivedSource is true, direct callers
 // must also reference a non-archived MessageId/TabId workspace (used when
-// creating viewer pins so authorization and archive checks run in one pass).
+// creating viewer pins so authorization and archive checks run in one pass). A
+// local-control caller needs an origin that is not archived for the family, and
+// also for the revision when requireRevision is true.
 func (svc *Service) authorizeArtifactAddressWithOptions(
 	ctx context.Context,
 	q *db.Queries,
@@ -234,83 +239,104 @@ func (svc *Service) authorizeArtifactAddressWithOptions(
 	if !ok {
 		return errArtifactAccess
 	}
+	if err := authorizeArtifactSource(ctx, q, caller.UserID, ref, source, requireUnarchivedSource || !direct); err != nil {
+		return err
+	}
+	if direct {
+		return nil
+	}
+	family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{OwnerUserID: ownerID, ID: ref.GetArtifactId()})
+	if err != nil {
+		return artifactNotFoundOrErr(err)
+	}
+	if err := verifyArtifactFamilyNotArchived(ctx, q, family); err != nil {
+		return err
+	}
+	if !requireRevision {
+		return nil
+	}
+	// The check of the family passes while any revision has an active origin, so
+	// the requested revision needs a check of its own.
+	row, err := loadArtifactRevisionMetadata(ctx, q, caller.UserID, ref)
+	if err != nil {
+		return err
+	}
+	return verifyArtifactRevisionNotArchived(ctx, q, row.ArtifactRevision)
+}
+
+// authorizeArtifactSource verifies that the source gives access to the artifact.
+// With requireUnarchived, the workspace of a tab or message source must not be
+// archived.
+func authorizeArtifactSource(
+	ctx context.Context,
+	q *db.Queries,
+	owner userid.UserID,
+	ref *leapmuxv1.ArtifactRef,
+	source *leapmuxv1.ArtifactSource,
+	requireUnarchived bool,
+) error {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return errArtifactAccess
+	}
 	switch path := source.GetReference().(type) {
 	case *leapmuxv1.ArtifactSource_Library:
 		if !path.Library {
 			return errArtifactAccess
 		}
-		family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-			OwnerUserID: ownerID, ID: ref.ArtifactId,
+		_, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
+			OwnerUserID: ownerID, ID: ref.GetArtifactId(),
 		})
-		if err != nil {
-			return artifactNotFoundOrErr(err)
-		}
-		if !direct {
-			return verifyArtifactFamilyNotArchived(ctx, q, family)
-		}
-		return nil
+		return artifactNotFoundOrErr(err)
 	case *leapmuxv1.ArtifactSource_MessageId:
 		if path.MessageId == "" {
 			return errArtifactAccess
 		}
 		row, err := q.GetArtifactMessageAccess(ctx, db.GetArtifactMessageAccessParams{
-			OwnerUserID: ownerID, ArtifactID: ref.ArtifactId, MessageID: path.MessageId,
+			OwnerUserID: ownerID, ArtifactID: ref.GetArtifactId(), MessageID: path.MessageId,
 		})
 		if err != nil {
 			return artifactNotFoundOrErr(err)
 		}
-		if requireUnarchivedSource {
-			if err := checkArtifactMessageWorkspaceNotArchived(ctx, q, row.AgentID); err != nil {
-				return err
-			}
-		}
-		if !direct {
-			if agentRow, err := q.GetAgentID(ctx, row.AgentID); err == nil && agentRow.WorkspaceArchived {
-				return errArtifactAccess
-			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-				OwnerUserID: ownerID, ID: ref.ArtifactId,
-			})
-			if err != nil {
-				return artifactNotFoundOrErr(err)
-			}
-			return verifyArtifactFamilyNotArchived(ctx, q, family)
+		if requireUnarchived {
+			return checkArtifactMessageWorkspaceNotArchived(ctx, q, row.AgentID)
 		}
 		return nil
 	case *leapmuxv1.ArtifactSource_TabId:
 		if path.TabId == "" {
 			return errArtifactAccess
 		}
-		_, err := q.GetArtifactTabAccess(ctx, db.GetArtifactTabAccessParams{
-			UserID: ownerID, ArtifactID: ref.ArtifactId, TabID: path.TabId,
-		})
-		if err != nil {
+		if _, err := q.GetArtifactTabAccess(ctx, db.GetArtifactTabAccessParams{
+			UserID: ownerID, ArtifactID: ref.GetArtifactId(), TabID: path.TabId,
+		}); err != nil {
 			return artifactNotFoundOrErr(err)
 		}
-		if requireUnarchivedSource || !direct {
-			payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: path.TabId})
-			if err != nil {
-				return artifactNotFoundOrErr(err)
-			}
-			if payload.WorkspaceArchived {
-				return errArtifactAccess
-			}
-		}
-		if !direct {
-			family, err := q.GetArtifactFamilyOwner(ctx, db.GetArtifactFamilyOwnerParams{
-				OwnerUserID: ownerID, ID: ref.ArtifactId,
-			})
-			if err != nil {
-				return artifactNotFoundOrErr(err)
-			}
-			return verifyArtifactFamilyNotArchived(ctx, q, family)
+		if requireUnarchived {
+			return checkArtifactViewerTabNotArchived(ctx, q, owner, path.TabId)
 		}
 		return nil
+	case *leapmuxv1.ArtifactSource_GroupTabId:
+		return authorizeGroupedArtifact(ctx, q, owner, ref.GetArtifactId(), path.GroupTabId, requireUnarchived, authorizeThroughGroupTab)
+	case *leapmuxv1.ArtifactSource_GroupMessageId:
+		return authorizeGroupedArtifact(ctx, q, owner, ref.GetArtifactId(), path.GroupMessageId, requireUnarchived, authorizeThroughGroupMessage)
 	default:
 		return errArtifactAccess
 	}
+}
+
+func checkArtifactViewerTabNotArchived(ctx context.Context, q *db.Queries, owner userid.UserID, tabID string) error {
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return errArtifactAccess
+	}
+	payload, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: tabID})
+	if err != nil {
+		return artifactNotFoundOrErr(err)
+	}
+	if payload.WorkspaceArchived {
+		return errArtifactAccess
+	}
+	return nil
 }
 
 func artifactNotFoundOrErr(err error) error {
@@ -387,9 +413,10 @@ func (svc *Service) readDirectUserArtifactBytes(
 			return nil, nil, err
 		}
 	}
-	// Enforce the archive boundary using the family already joined by
-	// GetArtifactRevision instead of running redundant artifact_families queries.
-	if err := verifyArtifactFamilyNotArchived(ctx, svc.Queries, row.ArtifactFamily); err != nil {
+	// The bytes go to a browser page or an agent, so the revision itself must come
+	// from a workspace that is not archived. Another active contributor of the
+	// family does not make this revision available.
+	if err := verifyArtifactRevisionNotArchived(ctx, svc.Queries, row.ArtifactRevision); err != nil {
 		return nil, nil, err
 	}
 	snap := row.ArtifactSnapshot
@@ -409,22 +436,5 @@ func (svc *Service) readDirectUserArtifactBytes(
 	if err != nil {
 		return nil, nil, err
 	}
-	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
-		captureKind:      row.CaptureKind,
-		browserTabID:     row.BrowserTabID,
-		pageID:           row.PageID,
-		sanitizedURL:     row.SanitizedUrl,
-		pageTitle:        row.PageTitle,
-		viewportWidth:    row.ViewportWidth,
-		viewportHeight:   row.ViewportHeight,
-		elementLabel:     row.ElementLabel,
-		capturedAtUnixMs: row.CapturedAtUnixMs,
-		imageWidth:       row.ImageWidth,
-		imageHeight:      row.ImageHeight,
-	})
-	rev := revisionMeta(
-		row.ArtifactRevision, snap.Kind, snap.SchemaVersion,
-		snap.MediaType, snap.FileName, snap.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID, prov,
-	)
-	return data, rev, nil
+	return data, artifactRevisionFromGetRow(row, true), nil
 }

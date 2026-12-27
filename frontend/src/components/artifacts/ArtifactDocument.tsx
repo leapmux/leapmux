@@ -4,6 +4,7 @@ import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { ZoomMode } from '~/components/common/panZoomMath'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { createMemo, Match, Show, Switch } from 'solid-js'
+import { createMarkdownLocalLinkWorkingDir, MarkdownLocalLinkProvider, useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { readArtifactChart } from '~/components/chat/model/artifactChart'
 import { chartHasData } from '~/components/chat/model/chartResult'
@@ -165,103 +166,111 @@ export function ArtifactDocument(props: {
       ? current.value
       : undefined
   }
+  const documentLocalLinks = createMarkdownLocalLinkWorkingDir(
+    useMarkdownLocalLinks(),
+    () => props.body.revision.workingDir,
+  )
   return (
     <Show when={props.document !== undefined} fallback={<p role="status">The saved artifact could not be read.</p>}>
-      <Switch>
-        <Match when={chartDocument()}>
-          {chart => (
-            <ChartResultBody
-              source={chart()}
-              sectionTitle={props.body.revision.title}
-              dataOnly={props.dataOnly}
-              animationKey={props.inline && revisionId()
-                ? `${props.workerId}:${revisionId()}`
-                : undefined}
-              premeasureMode={props.premeasureMode}
+      {/* The relative links of a version belong to the checkout that it came from,
+          both in a standalone viewer tab and when rendered inline in a chat card. */}
+      <MarkdownLocalLinkProvider value={documentLocalLinks}>
+        <Switch>
+          <Match when={chartDocument()}>
+            {chart => (
+              <ChartResultBody
+                source={chart()}
+                sectionTitle={props.body.revision.title}
+                dataOnly={props.dataOnly}
+                animationKey={props.inline && revisionId()
+                  ? `${props.workerId}:${revisionId()}`
+                  : undefined}
+                premeasureMode={props.premeasureMode}
+                visible={props.visible}
+                readiness={props.readiness}
+              />
+            )}
+          </Match>
+          <Match when={tableDocument()}>
+            {table => (
+              <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} inline={props.inline} />
+            )}
+          </Match>
+          <Match when={markdownDocument() !== undefined}>
+            <MarkdownText
+              text={markdownDocument() ?? ''}
+              context={{
+                blockKeyPrefix: 'document:',
+                getBlockUiState: key => view().getMarkdownBlockState(key),
+                setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
+                readiness: props.readiness,
+                sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
+                keepPreviousWhileRendering: props.inline !== true,
+                onAnchorJump: props.onFragmentNavigation
+                  ? () => props.onFragmentNavigation?.()
+                  : undefined,
+              }}
+            />
+          </Match>
+          <Match when={props.document?.kind === 'html'}>
+            <ArtifactHtmlPreview
+              bytes={props.body.bytes}
               visible={props.visible}
               readiness={props.readiness}
+              onStaticMount={props.onStaticMount}
+              onFragmentNavigation={props.onFragmentNavigation}
+              onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
             />
-          )}
-        </Match>
-        <Match when={tableDocument()}>
-          {table => (
-            <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} inline={props.inline} />
-          )}
-        </Match>
-        <Match when={markdownDocument() !== undefined}>
-          <MarkdownText
-            text={markdownDocument() ?? ''}
-            context={{
-              blockKeyPrefix: 'document:',
-              getBlockUiState: key => view().getMarkdownBlockState(key),
-              setBlockUiState: (key, value) => view().setMarkdownBlockState(key, value),
-              readiness: props.readiness,
-              sourceViewInParent: props.body.revision.kind === ArtifactKind.MERMAID,
-              keepPreviousWhileRendering: props.inline !== true,
-              onAnchorJump: props.onFragmentNavigation
-                ? () => props.onFragmentNavigation?.()
-                : undefined,
-            }}
-          />
-        </Match>
-        <Match when={props.document?.kind === 'html'}>
-          <ArtifactHtmlPreview
-            bytes={props.body.bytes}
-            visible={props.visible}
-            readiness={props.readiness}
-            onStaticMount={props.onStaticMount}
-            onFragmentNavigation={props.onFragmentNavigation}
-            onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
-          />
-        </Match>
-        <Match when={props.document?.kind === 'image'}>
-          <ArtifactRaster
-            source={raster()}
-            title={props.body.revision.title}
-            visible={props.visible}
-            inline={props.inline}
-            view={rasterView()}
-            readiness={props.readiness}
-          />
-        </Match>
-        <Match when={props.document?.kind === 'svg'}>
-          <PanZoomImage
-            panState={(familyView() ?? view()).previewPan}
-            content={props.body.bytes}
-            mimeType="image/svg+xml"
-            name={props.body.revision.title}
-            zoom={(familyView() ?? view()).state.rasterZoom}
-            onZoomChange={setRasterZoom}
-            inline={props.inline}
-            class={props.inline
-              ? artifactPanZoomInline
-              : artifactPanZoomTab}
-          />
-        </Match>
-        <Match when={props.document?.kind === 'pdf'}>
-          <ArtifactPdf
-            bytes={props.body.bytes}
-            title={props.body.revision.title}
-            visible={props.visible}
-            view={props.inline
-              ? undefined
-              : (familyView() ?? view())}
-          />
-        </Match>
-        <Match when={props.document?.kind === 'binary'}>
-          <p>
-            {props.body.revision.fileName || props.body.revision.title}
-            {' '}
-            ·
-            {' '}
-            {props.body.revision.mediaType}
-            {' '}
-            ·
-            {' '}
-            {formatBytes(props.body.bytes.byteLength)}
-          </p>
-        </Match>
-      </Switch>
+          </Match>
+          <Match when={props.document?.kind === 'image'}>
+            <ArtifactRaster
+              source={raster()}
+              title={props.body.revision.title}
+              visible={props.visible}
+              inline={props.inline}
+              view={rasterView()}
+              readiness={props.readiness}
+            />
+          </Match>
+          <Match when={props.document?.kind === 'svg'}>
+            <PanZoomImage
+              panState={(familyView() ?? view()).previewPan}
+              content={props.body.bytes}
+              mimeType="image/svg+xml"
+              name={props.body.revision.title}
+              zoom={(familyView() ?? view()).state.rasterZoom}
+              onZoomChange={setRasterZoom}
+              inline={props.inline}
+              class={props.inline
+                ? artifactPanZoomInline
+                : artifactPanZoomTab}
+            />
+          </Match>
+          <Match when={props.document?.kind === 'pdf'}>
+            <ArtifactPdf
+              bytes={props.body.bytes}
+              title={props.body.revision.title}
+              visible={props.visible}
+              view={props.inline
+                ? undefined
+                : (familyView() ?? view())}
+            />
+          </Match>
+          <Match when={props.document?.kind === 'binary'}>
+            <p>
+              {props.body.revision.fileName || props.body.revision.title}
+              {' '}
+              ·
+              {' '}
+              {props.body.revision.mediaType}
+              {' '}
+              ·
+              {' '}
+              {formatBytes(props.body.bytes.byteLength)}
+            </p>
+          </Match>
+        </Switch>
+      </MarkdownLocalLinkProvider>
     </Show>
   )
 }

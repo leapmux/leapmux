@@ -16,6 +16,7 @@ import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
 import { ConnectError } from '@connectrpc/connect'
 import { batch, createEffect, on, onCleanup } from 'solid-js'
+import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { draftAttachmentKey, setAttachments } from '~/components/chat/attachments'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
@@ -23,7 +24,7 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
+import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
@@ -31,7 +32,7 @@ import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeDisplayMode, encodeFileDiffBase, encodeFileViewMode } from '~/stores/tabPresentation'
 import { openSubagentTab } from './openSubagentTab'
 import { focusTile } from './tileLifecycle'
-import { normalizedFilePath, patchCommittedArtifactMetadata } from './usePayloadTabOpen'
+import { normalizedFilePath, patchCommittedArtifactGroupMetadata, patchCommittedArtifactMetadata } from './usePayloadTabOpen'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
 const UNDO_TOAST_MS = 5000
@@ -380,6 +381,18 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       )
       return true
     }
+    if (item.kind === 'artifactGroup') {
+      const existing = opts.view.forWorkspace(workspaceId).find(
+        tab => tab.type === TabType.ARTIFACT_GROUP
+          && tab.workerId === item.workerId
+          && tab.artifactGroupAddress?.ref?.groupId === item.groupId
+          && (tab.parentTabId ?? '') === (parentTabId ?? ''),
+      )
+      if (!existing)
+        return false
+      focusExistingTab(existing, select)
+      return true
+    }
     if (item.kind === 'artifacts') {
       const existing = opts.view.forWorkspace(workspaceId).find(
         tab => tab.type === TabType.ARTIFACTS,
@@ -563,6 +576,20 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
           },
           request: {
             payload: artifactTabPayload(libraryAddress),
+          },
+        })
+        break
+      }
+      case 'artifactGroup': {
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          onCommitted: (publication, isCurrent) => {
+            const newTabId = publication.tab?.tabId
+            if (isCurrent() && newTabId)
+              patchCommittedArtifactGroupMetadata(opts.metadata, newTabId, item.groupId)
+          },
+          request: {
+            payload: artifactGroupTabPayload(artifactGroupAddress(item.groupId, { case: 'library', value: true })),
           },
         })
         break

@@ -6,6 +6,7 @@ import { BROWSER_PROVIDED_BYTES_MAX, BROWSER_PROVIDED_FILES_MAX } from '~/genera
 import { ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema, ArtifactSummarySchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { BrowserFileChooserSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { motion } from '~/styles/tokens'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { flush } from '~/test-support/async'
 
 const rpc = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ const {
 
 beforeEach(() => {
   rpc.provideBrowserFiles.mockResolvedValue({})
-  rpc.listArtifacts.mockResolvedValue({ artifacts: [], nextCursor: '' })
+  rpc.listArtifacts.mockResolvedValue({ entries: [], nextCursor: '' })
 })
 
 afterEach(() => {
@@ -328,10 +329,10 @@ describe('BrowserFileChooserDialog', () => {
     expect(refusalOfArtifacts([hugeArt], true)).toContain('15.0 MiB')
     expect(refusalOfArtifacts([imgArt, mdArt], false)).toBe('The page takes one file. Choose one.')
 
-    rpc.listArtifacts.mockResolvedValue({
+    rpc.listArtifacts.mockResolvedValue(artifactListPage({
       artifacts: [imgArt, mdArt, hugeArt],
       nextCursor: '',
-    })
+    }))
     renderDialog()
     // Switching to From Artifacts lazily loads the Worker catalog.
     expect(rpc.listArtifacts).not.toHaveBeenCalled()
@@ -389,10 +390,10 @@ describe('BrowserFileChooserDialog', () => {
         }),
       })
     const nine = Array.from({ length: 9 }, (_, i) => mkSummary(`art-${i}`, `rev-${i}`, `shot-${i}.png`, 512n))
-    rpc.listArtifacts.mockResolvedValue({
+    rpc.listArtifacts.mockResolvedValue(artifactListPage({
       artifacts: nine,
       nextCursor: '',
-    })
+    }))
 
     const { unmount } = render(() => (
       <BrowserFileChooserDialog
@@ -438,7 +439,7 @@ describe('BrowserFileChooserDialog', () => {
       })
     const artA = mkSummary('art-a', 'rev-a', 'alpha.png', 1024n)
     const artB = mkSummary('art-b', 'rev-b', 'beta.png', 2048n)
-    rpc.listArtifacts.mockImplementation(async (_workerId: string, req: { query?: string }) => ({
+    rpc.listArtifacts.mockImplementation(async (_workerId: string, req: { query?: string }) => artifactListPage({
       artifacts: req.query === 'beta'
         ? [artB]
         : [artA],
@@ -470,7 +471,7 @@ describe('BrowserFileChooserDialog', () => {
 
   it('fetches artifacts immediately on open and debounces subsequent search input by 150 ms', async () => {
     vi.useFakeTimers()
-    rpc.listArtifacts.mockResolvedValue({ artifacts: [], nextCursor: '' })
+    rpc.listArtifacts.mockResolvedValue({ entries: [], nextCursor: '' })
     renderDialog()
 
     fireEvent.click(screen.getByRole('radio', { name: 'From Artifacts' }))
@@ -503,7 +504,7 @@ describe('BrowserFileChooserDialog', () => {
   })
 
   it('gives the artifact search input and listbox accessible names', async () => {
-    rpc.listArtifacts.mockResolvedValue({ artifacts: [], nextCursor: '' })
+    rpc.listArtifacts.mockResolvedValue({ entries: [], nextCursor: '' })
     renderDialog()
     fireEvent.click(screen.getByRole('radio', { name: 'From Artifacts' }))
     await flush()
@@ -526,10 +527,10 @@ describe('BrowserFileChooserDialog', () => {
       }),
     })
     rpc.listArtifacts
-      .mockResolvedValueOnce({
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [item],
         nextCursor: '',
-      })
+      }))
       .mockRejectedValueOnce(new Error('search backend down'))
 
     renderDialog()
@@ -549,7 +550,7 @@ describe('BrowserFileChooserDialog', () => {
   })
 
   it('switches between From Artifacts and From this device via the Upload source radio group', async () => {
-    rpc.listArtifacts.mockResolvedValue({ artifacts: [], nextCursor: '' })
+    rpc.listArtifacts.mockResolvedValue({ entries: [], nextCursor: '' })
     renderDialog()
     expect(screen.getByRole('radio', { name: 'From this device' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByTestId('browser-file-chooser-artifacts-pane')).toBeNull()

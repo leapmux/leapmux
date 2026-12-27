@@ -28,15 +28,16 @@ import (
 // type given" rather than as an error.
 func TestTabTypeName_AllValues(t *testing.T) {
 	cases := map[leapmuxv1.TabType]string{
-		leapmuxv1.TabType_TAB_TYPE_AGENT:       "agent",
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL:    "terminal",
-		leapmuxv1.TabType_TAB_TYPE_FILE:        "file",
-		leapmuxv1.TabType_TAB_TYPE_IMAGE:       "image",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT:    "artifact",
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:   "artifacts",
-		leapmuxv1.TabType_TAB_TYPE_BROWSER:     "browser",
-		leapmuxv1.TabType_TAB_TYPE_USAGE:       "usage",
-		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED: "",
+		leapmuxv1.TabType_TAB_TYPE_AGENT:          "agent",
+		leapmuxv1.TabType_TAB_TYPE_TERMINAL:       "terminal",
+		leapmuxv1.TabType_TAB_TYPE_FILE:           "file",
+		leapmuxv1.TabType_TAB_TYPE_IMAGE:          "image",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT:       "artifact",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:      "artifacts",
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP: "artifact-group",
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:        "browser",
+		leapmuxv1.TabType_TAB_TYPE_USAGE:          "usage",
+		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:    "",
 	}
 	for in, want := range cases {
 		assert.Equal(t, want, resolve.TabTypeWireName(in), "resolve.TabTypeWireName(%v)", in)
@@ -92,6 +93,21 @@ func TestEnumTokenMatchesTheTabTypeContract(t *testing.T) {
 	for value := range leapmuxv1.TabType_name {
 		tt := leapmuxv1.TabType(value)
 		assert.Equal(t, resolve.TabTypeWireName(tt), enumToken(tt), "%v", tt)
+	}
+	tokens := tabTypeTokens()
+	assert.Contains(t, tokens, "artifact-group")
+	assert.NotContains(t, tokens, "artifact_group")
+	for _, token := range tokens {
+		tt, ok := resolve.ParseTabType(token)
+		require.True(t, ok, "tabTypeTokens() token %q must parse via resolve.ParseTabType", token)
+		assert.Equal(t, token, resolve.TabTypeWireName(tt))
+		n, ok := parseEnumToken(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, token)
+		require.True(t, ok, "parseEnumToken must accept TabType token %q", token)
+		assert.Equal(t, tt, leapmuxv1.TabType(n))
+	}
+	for _, bad := range []string{"", "unspecified", "artifact_group"} {
+		_, ok := parseEnumToken(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, bad)
+		assert.False(t, ok, "parseEnumToken must reject invalid TabType token %q", bad)
 	}
 }
 

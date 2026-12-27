@@ -141,7 +141,7 @@ func (s *eventStream) onTabPayloadRegistered(fs *feedState, reg *leapmuxv1.TabPa
 	if fs != nil && tab.WorkerID != fs.workerID {
 		return nil
 	}
-	title, known := viewerTabTitle(tab.Type, reg.GetPayload(), reg.GetArtifactDetails())
+	title, known := viewerTabTitle(tab.Type, reg)
 	if !known {
 		return nil
 	}

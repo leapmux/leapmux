@@ -17,6 +17,7 @@ export const MESSAGE_UI_KEY = {
   THINKING: 'thinking',
   PLAN_EXECUTION: 'plan-execution',
   UNRECOGNIZED_ROW: 'unrecognized-row',
+  ARTIFACT_GROUP_CONTENTS: 'artifact-group-contents',
 } as const
 
 export type MessageUiKey = typeof MESSAGE_UI_KEY[keyof typeof MESSAGE_UI_KEY]
@@ -49,6 +50,7 @@ export const MESSAGE_UI_DEFAULTS: Record<MessageUiKey, (ctx: MessageUiDefaultCon
   [MESSAGE_UI_KEY.PLAN_EXECUTION]: () => false,
   // A frame no renderer claimed is nearly always one the transcript has no use for.
   [MESSAGE_UI_KEY.UNRECOGNIZED_ROW]: () => false,
+  [MESSAGE_UI_KEY.ARTIFACT_GROUP_CONTENTS]: () => false,
 }
 
 /** Resolve a per-message UI key's default expanded value (see MESSAGE_UI_DEFAULTS). */

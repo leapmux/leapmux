@@ -31,7 +31,12 @@ var extraTargetArguments = map[string]struct{}{
 	"tile-b":     {},
 	"window":     {},
 	"section":    {},
+	"group":      {},
 }
+
+// noTargetCompletion marks a flag that shares its name with an entry of
+// scopeTargetFlags but selects another kind of object.
+const noTargetCompletion = "leapmux_no_target_completion"
 
 func isTargetArgument(name string) bool {
 	if _, ok := targetArguments[name]; ok {

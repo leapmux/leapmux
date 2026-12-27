@@ -571,8 +571,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           sourcePath: path,
           limit: 1,
         }, { signal: controller.signal })
-        if (current)
-          setMatchedFamily(resp?.artifacts?.[0])
+        if (current) {
+          const first = resp?.entries?.[0]?.item
+          setMatchedFamily(first?.case === 'artifact'
+            ? first.value
+            : undefined)
+        }
       }
       catch {
         if (current)

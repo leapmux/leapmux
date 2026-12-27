@@ -740,6 +740,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
     return retryPayloadOpen(TabType.ARTIFACT, input)
   }
 
+  function retryArtifactGroupOpen(input: Pick<TabCreationOrigin, 'viewIdentity' | 'onError' | 'onObserved' | 'onParentInvalid'>): Promise<boolean> {
+    return retryPayloadOpen(TabType.ARTIFACT_GROUP, input)
+  }
+
   function getOperation(input: {
     origin: TabCreationOrigin
     frame: CreationFrame
@@ -1079,7 +1083,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           request.creation = prepared.creation
           // Artifact requests carry the caller's source. The Worker's payload
           // supplies the saved tab's own source for reading the revision.
-          if (payload.kind !== 'artifact') {
+          if (payload.kind !== 'artifact' && payload.kind !== 'artifactGroup') {
             options.metadata.patchPayload(prepared.creation.tabId, {
               ...tabPayloadMetadata(payload),
               ...(payload.kind === 'file'
@@ -1145,6 +1149,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     hasUnresolvedFileOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.FILE, 'payload-open', identity)),
     retryArtifactOpen,
     hasUnresolvedArtifactOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.ARTIFACT, 'payload-open', identity)),
+    retryArtifactGroupOpen,
+    hasUnresolvedArtifactGroupOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.ARTIFACT_GROUP, 'payload-open', identity)),
   }
 }
 

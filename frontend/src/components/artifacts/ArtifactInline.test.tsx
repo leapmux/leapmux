@@ -6,6 +6,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { loadChartRuntime } from '~/components/charts/chartRuntime'
+import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { stubElementBoxAndResize } from '~/components/chat/markdownToc/markdownToc.test-support'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ArtifactKind, ArtifactRepresentation, ArtifactTableDataSchema, GetArtifactResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -836,6 +837,71 @@ describe('ArtifactInline', () => {
     finally {
       globalThis.ResizeObserver = originalObserver
     }
+  })
+
+  it('resolves relative Markdown links in an inline card against the artifact revision workingDir', async () => {
+    const content = new TextEncoder().encode('Open [handler](src/handler.ts) for details.')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: { artifactId: 'md-inline', revisionId: 'rev-1' },
+          title: 'Notes',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          sourceSize: BigInt(content.length),
+          workingDir: '/repo/sub-worktree',
+        },
+        source: {
+          reference: { case: 'messageId', value: 'message-1' },
+        },
+      },
+      chunk: content,
+      totalSize: BigInt(content.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const onActivate = vi.fn()
+    render(() => {
+      const links = createMarkdownLocalLinkContext({
+        workerId: () => 'worker-1',
+        baseDir: () => '/repo/chat-host',
+        workingDir: () => '/repo/chat-host',
+        homeDir: () => '/home/alice',
+        workerOs: () => 'linux',
+        getOnActivate: () => onActivate,
+      })
+      return (
+        <MarkdownLocalLinkProvider value={links}>
+          <ArtifactInline
+            publication={{
+              ...publication,
+              artifactId: 'md-inline',
+              revisionId: 'rev-1',
+              artifactKind: ArtifactKind.MARKDOWN,
+              title: 'Notes',
+              mediaType: 'text/markdown',
+              fileName: 'notes.md',
+              inline: true,
+            }}
+            context={{
+              workerId: 'worker-1',
+              workspaceId: 'workspace-1',
+              messageId: 'message-1',
+              messageSeq: 1n,
+              lookup: () => undefined,
+              failed: () => false,
+              retry: vi.fn(),
+              visible: () => true,
+            }}
+          />
+        </MarkdownLocalLinkProvider>
+      )
+    })
+    const link = await screen.findByText('handler')
+    fireEvent.click(link)
+    expect(onActivate).toHaveBeenCalledWith('src/handler.ts', expect.objectContaining({
+      workingDir: '/repo/sub-worktree',
+      baseDir: '/repo/sub-worktree',
+    }))
   })
 })
 

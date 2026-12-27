@@ -889,7 +889,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
                 const selected = childMenu()
                 setChildMenu(undefined)
                 if (selected?.target.isConnected)
-                  localLinks?.onActivate(selected.rawHref, 'child')
+                  localLinks?.onActivate(selected.rawHref, { placement: 'child' })
               }}
             >
               Open as Child Tab…

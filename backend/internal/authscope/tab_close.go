@@ -7,7 +7,7 @@ func TabCloseScope(tabType leapmuxv1.TabType) leapmuxv1.Scope {
 	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:
 		return leapmuxv1.Scope_SCOPE_AGENT_WRITE
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_WRITE

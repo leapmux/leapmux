@@ -646,6 +646,29 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     stop()
   })
 
+  it('hands over an artifact group payload with its own details', async () => {
+    const onTabPayloadRegistered = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onTabPayloadRegistered })
+    await tick(0)
+    const group = {
+      ref: { groupId: 'g1' },
+      source: { reference: { case: 'tabId' as const, value: 'viewer' } },
+    }
+    streams[0]!.emitMessage(stateUpdateEvent({
+      case: 'tabPayloadRegistered',
+      value: {
+        tabId: 'viewer',
+        payload: { kind: { case: 'artifactGroup', value: group } },
+        artifactGroupDetails: { title: 'Checkout', itemCount: 6, originAgentId: 'agent-1' },
+      },
+    }))
+    expect(onTabPayloadRegistered.mock.calls[0]![0]).toMatchObject({
+      tabId: 'viewer',
+      payload: { kind: 'artifactGroup', address: group, details: { title: 'Checkout', itemCount: 6 } },
+    })
+    stop()
+  })
+
   it('surfaces a reveal command', async () => {
     const onTabRevealCommand = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
@@ -1028,7 +1051,15 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     }, { rev: 12n, ackedClientSeq: 3n }))
     s.emitMessage(liveCommandEvent({
       case: 'artifactRevisionsChanged',
-      value: { artifactId: 'art-1' },
+      value: { artifactIds: ['art-1'], groupId: 'group-1' },
+    }, { rev: 13n, ackedClientSeq: 3n }))
+    s.emitMessage(liveCommandEvent({
+      case: 'artifactRevisionsChanged',
+      value: { groupId: 'group-1' },
+    }, { rev: 13n, ackedClientSeq: 3n }))
+    s.emitMessage(liveCommandEvent({
+      case: 'artifactRevisionsChanged',
+      value: {},
     }, { rev: 13n, ackedClientSeq: 3n }))
     s.emitMessage(liveCommandEvent({
       case: 'agentTurnEnd',
@@ -1062,7 +1093,11 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
         { rev: 10n, ackedClientSeq: 2n },
       ],
       [
-        'art-1',
+        { artifactIds: ['art-1'], groupId: 'group-1' },
+        { rev: 13n, ackedClientSeq: 3n },
+      ],
+      [
+        { artifactIds: [], groupId: 'group-1' },
         { rev: 13n, ackedClientSeq: 3n },
       ],
     ])
@@ -1071,7 +1106,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     expect(onAgentTurnEnd).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 14n, ackedClientSeq: 3n })
     expect(onAgentInputReplyChanged).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 15n, ackedClientSeq: 3n })
     expect(onTerminalSignal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't2', isQuake: false }), { rev: 16n, ackedClientSeq: 3n })
-    expect(onEventMeta).toHaveBeenCalledTimes(16)
+    expect(onEventMeta).toHaveBeenCalledTimes(18)
     stop()
   })
 

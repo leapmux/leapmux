@@ -529,16 +529,20 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 			listReqs = append(listReqs, req)
 			mu.Unlock()
 			writeProtoResponse(writer, &leapmuxv1.ListArtifactsResponse{
-				Artifacts: []*leapmuxv1.ArtifactSummary{{
-					Latest: &leapmuxv1.ArtifactRevisionView{
-						Revision: &leapmuxv1.ArtifactRevision{
-							Ref: &leapmuxv1.ArtifactRef{ArtifactId: "art-9", RevisionId: "rev-3"}, Ordinal: 3,
-							Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Architecture Plan", SourceSize: 128,
-							CreatedAt: "2026-01-01T00:00:00Z",
+				Entries: []*leapmuxv1.ArtifactCatalogEntry{{
+					Item: &leapmuxv1.ArtifactCatalogEntry_Artifact{
+						Artifact: &leapmuxv1.ArtifactSummary{
+							Latest: &leapmuxv1.ArtifactRevisionView{
+								Revision: &leapmuxv1.ArtifactRevision{
+									Ref: &leapmuxv1.ArtifactRef{ArtifactId: "art-9", RevisionId: "rev-3"}, Ordinal: 3,
+									Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, Title: "Architecture Plan", SourceSize: 128,
+									CreatedAt: "2026-01-01T00:00:00Z",
+								},
+								Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+							},
+							RevisionCount: 3, SourcePath: "/repo/plan.md",
 						},
-						Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
 					},
-					RevisionCount: 3, SourcePath: "/repo/plan.md",
 				}},
 				NextCursor: "cur-2",
 			})
@@ -594,6 +598,104 @@ func TestArtifactCLIListAndHide(t *testing.T) {
 	assert.False(t, listReqs[1].GetIncludeHidden())
 	assert.Equal(t, "art-9", hiddenID)
 	assert.Equal(t, "art-9", unhiddenID)
+}
+
+func TestArtifactCLIReviseDefaultInPlaceAndFork(t *testing.T) {
+	var published []*leapmuxv1.PublishArtifactRequest
+	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
+		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure: answerRPC(func(req *leapmuxv1.PublishArtifactRequest) (proto.Message, error) {
+			published = append(published, req)
+			return fakeArtifactView("a1", "r2", 2, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "text/markdown", "", "", 1, nil), nil
+		}),
+		leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure: func([]byte) (proto.Message, error) {
+			return &leapmuxv1.ListArtifactRevisionsResponse{Revisions: []*leapmuxv1.ArtifactRevisionView{
+				fakeArtifactView("a1", "r1", 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "text/markdown", "", "", 1, nil),
+			}}, nil
+		},
+	}}
+	startRPCIPC(t, &rpcHub{}, w)
+	file := filepath.Join(t.TempDir(), "plan.md")
+	require.NoError(t, os.WriteFile(file, []byte("# Plan"), 0o600))
+
+	for _, tc := range []struct {
+		name                 string
+		args                 []string
+		fork, noCard         bool
+		groupID, groupedPath string
+	}{
+		{name: "revise in place", args: []string{"revise", "a1", file}},
+		{name: "revise as a fork", args: []string{"revise", "a1", file, "--fork"}, fork: true},
+		{name: "publish into a group", args: []string{"publish", file, "--group", "g1"}, groupID: "g1"},
+		{name: "publish under a name in a group", args: []string{"publish", file, "--group", "g1", "--group-path", "final.md", "--no-card"}, groupID: "g1", groupedPath: "final.md", noCard: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			published = nil
+			result := runControlText(t, append([]string{"artifact"}, tc.args...)...)
+			require.Zero(t, result.Code, result.Stderr)
+			require.Len(t, published, 1)
+			assert.Equal(t, tc.args[0] == "revise", published[0].GetBase() != nil)
+			assert.Equal(t, tc.fork, published[0].GetFork())
+			assert.Equal(t, tc.noCard, published[0].GetSuppressCard())
+			assert.Equal(t, tc.groupID, published[0].GetParentGroupId())
+			assert.Equal(t, tc.groupedPath, published[0].GetGroupRelativePath())
+		})
+	}
+	published = nil
+	for name, args := range map[string][]string{
+		"a group path without a group": {"publish", file, "--group-path", "a.md"},
+		"a nested group path":          {"publish", file, "--group", "g1", "--group-path", "a/b.md"},
+		"an empty group path":          {"publish", file, "--group", "g1", "--group-path", ""},
+		"an empty group":               {"publish", file, "--group", ""},
+	} {
+		result := runControlText(t, append([]string{"artifact"}, args...)...)
+		assert.Equal(t, int(cli.ExitUsage), result.Code, name)
+	}
+	assert.Empty(t, published)
+}
+
+func TestArtifactCLIListShowsGroupsUnlessFlat(t *testing.T) {
+	plan := &leapmuxv1.ArtifactSummary{
+		Latest:        fakeArtifactView("a1", "r3", 3, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN, "", "Plan", "", 128, nil),
+		RevisionCount: 3,
+	}
+	var requests []*leapmuxv1.ListArtifactsRequest
+	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
+		leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure: answerRPC(func(req *leapmuxv1.ListArtifactsRequest) (proto.Message, error) {
+			requests = append(requests, req)
+			if req.GetMode() == leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY {
+				return &leapmuxv1.ListArtifactsResponse{Entries: []*leapmuxv1.ArtifactCatalogEntry{
+					{Item: &leapmuxv1.ArtifactCatalogEntry_Artifact{Artifact: plan}},
+				}}, nil
+			}
+			return &leapmuxv1.ListArtifactsResponse{Entries: []*leapmuxv1.ArtifactCatalogEntry{
+				{Item: &leapmuxv1.ArtifactCatalogEntry_Group{Group: &leapmuxv1.ArtifactGroupSummary{GroupId: "g1", Title: "Checkout", ItemCount: 6, SubgroupCount: 2, TotalSize: 900, Hidden: true}}},
+				{Item: &leapmuxv1.ArtifactCatalogEntry_Artifact{Artifact: plan}},
+			}}, nil
+		}),
+	}}
+	startRPCIPC(t, &rpcHub{}, w)
+
+	grouped := runControlText(t, "artifact", "list")
+	require.Zero(t, grouped.Code, grouped.Stderr)
+	assert.Equal(t, "ID  KIND       VER  SIZE   TITLE\n"+
+		"g1  group (6)  —    900 B  Checkout [hidden]\n"+
+		"a1  markdown   v3   128 B  Plan\n", grouped.Stdout)
+	assert.Equal(t, "g1\na1\n", runControlText(t, "artifact", "list", "--quiet").Stdout)
+	rows := runControl(t, "artifact", "list").Data(t)["artifacts"].([]any)
+	require.Len(t, rows, 2)
+	group := rows[0].(map[string]any)
+	assert.Equal(t, "group", group["kind"])
+	assert.Equal(t, "g1", group["groupId"])
+	assert.Equal(t, float64(6), group["itemCount"])
+	assert.NotContains(t, group, "artifactId")
+	assert.NotContains(t, rows[1], "groupId")
+
+	flat := runControlText(t, "artifact", "list", "--flat")
+	require.Zero(t, flat.Code, flat.Stderr)
+	assert.Equal(t, "ID  KIND      VER  SIZE   TITLE\na1  markdown  v3   128 B  Plan\n", flat.Stdout)
+	require.Len(t, requests, 4)
+	assert.Equal(t, leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ALL, requests[0].GetMode())
+	assert.Equal(t, leapmuxv1.ArtifactListMode_ARTIFACT_LIST_MODE_ARTIFACTS_ONLY, requests[3].GetMode())
 }
 
 func TestArtifactHintErrorGating(t *testing.T) {

@@ -198,11 +198,11 @@ LeapMux renders GitHub-flavored Markdown and the forms below wherever it shows t
 | --- | --- |
 | The chat: a reply, a plan, a question, a permission prompt, or the result of a subagent | Your working directory |
 | A Markdown file (`.md`, `.markdown`, `.mdx`) in the file viewer | The directory of the file |
-| A Markdown artifact | The working directory of the agent that published it |
+| A Markdown artifact | The working directory of the tab that published the version |
 
 Write an absolute path in text that moves between the chat, a file, and an artifact. Keep a relative path in a file that people also read on GitHub: from `docs/design.md`, write `[src/auth.ts:42](../src/auth.ts#L42)`.
 
-To publish an artifact, use the **leapmux-artifacts** skill.
+To publish an artifact or an artifact group, use **leapmux-artifacts**.
 
 ### Link files, lines, and images
 

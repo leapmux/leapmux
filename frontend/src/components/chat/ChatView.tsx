@@ -11,9 +11,10 @@ import type { EpisodeHeaderNavigation } from './timeline/EpisodeHeader'
 import type { ReadPositionDeps, StoredReadPosition } from './timeline/readPosition'
 import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrollResult } from './useChatScroll'
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
+import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TodoItem } from '~/models/todo'
 import type { LiveGenerationProgress, LiveModelAPIRetry } from '~/stores/agentSession.store'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
@@ -243,6 +244,8 @@ interface ChatViewProps {
   artifactWorkerId?: string | undefined
   onOpenArtifact?: ((address: ArtifactAddress, mode?: ArtifactViewMode) => void) | undefined
   onOpenArtifactAsChild?: ((address: ArtifactAddress, title?: string, mode?: ArtifactViewMode) => void) | undefined
+  onOpenArtifactGroup?: ((address: ArtifactGroupAddress, initialSelection?: ArtifactGroupLeafSelection) => void) | undefined
+  onOpenArtifactGroupAsChild?: ((address: ArtifactGroupAddress, title?: string) => void) | undefined
   /**
    * Stable agent id. Forwarded to ThinkingIndicator so the random
    * spinner verb persists across re-mounts caused by layout-tree
@@ -930,6 +933,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         retry: () => offerArtifact(entry, false, true),
         open: props.onOpenArtifact,
         openAsChild: props.onOpenArtifactAsChild,
+        openGroup: props.onOpenArtifactGroup,
+        openGroupAsChild: props.onOpenArtifactGroupAsChild,
         visible: artifactVisible,
         mounted: artifactMounted,
         contentWidthPx: () => rowWidth.held(),

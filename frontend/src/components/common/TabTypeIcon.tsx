@@ -5,6 +5,7 @@ import BarChart3 from 'lucide-solid/icons/chart-column'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import FileText from 'lucide-solid/icons/file-text'
+import Folder from 'lucide-solid/icons/folder'
 import Globe from 'lucide-solid/icons/globe'
 import ImageIcon from 'lucide-solid/icons/image'
 import Library from 'lucide-solid/icons/library'
@@ -103,6 +104,9 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
       </Match>
       <Match when={props.tab.type === TabType.ARTIFACT}>
         <Icon icon={FileChartColumn} size={tokenSize()} {...classProps()} />
+      </Match>
+      <Match when={props.tab.type === TabType.ARTIFACT_GROUP}>
+        <Icon icon={Folder} size={tokenSize()} {...classProps()} />
       </Match>
       <Match when={props.tab.type === TabType.ARTIFACTS}>
         <Icon icon={Library} size={tokenSize()} {...classProps()} />

@@ -225,6 +225,17 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Groups bind the Worker clock for their creation, their change, and the hide.
+	require.NoError(t, queries.CreateArtifactGroup(ctx, gendb.CreateArtifactGroupParams{
+		ID: "group-1", OwnerUserID: "user-1", RootGroupID: "group-1", Title: "Results",
+		CreatedAt: sqltime.NewSQLiteTime(now),
+	}))
+	hiddenRows, err = queries.HideArtifactGroup(ctx, gendb.HideArtifactGroupParams{
+		HiddenFromLibraryAt: sqltime.SQLiteNullTimeOf(now), OwnerUserID: "user-1", ID: "group-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), hiddenRows)
+
 	// tab_creations.created_at uses the table default during atomic creation.
 	require.NoError(t, queries.InsertTabCreation(ctx, gendb.InsertTabCreationParams{
 		UserID: "user-1", WorkerID: "worker-1", TabID: "creation-1",

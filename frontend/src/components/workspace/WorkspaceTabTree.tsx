@@ -1664,7 +1664,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     sourceAgentOf: (tab) => {
       const agentId = isImageTab(tab)
         ? tab.imageAgentId
-        : tab.type === CommonTabType.ARTIFACT
+        : tab.type === CommonTabType.ARTIFACT || tab.type === CommonTabType.ARTIFACT_GROUP
           ? tab.artifactOriginAgentId
           : undefined
       if (!agentId)

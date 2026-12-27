@@ -5,6 +5,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -32,7 +33,7 @@ func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel
 			if tabID == "" {
 				continue
 			}
-			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+			if tabcreation.IsArtifactViewerTabType(tab.GetTabType()) {
 				// Inventory and workspace cleanup provide no artifact close proof.
 				continue
 			}

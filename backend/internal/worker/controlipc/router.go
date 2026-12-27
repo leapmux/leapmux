@@ -134,7 +134,10 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 		if r.selectsThisWorker(targetWorkerID) {
 			return r.dispatchLocal(ctx, info, bare, payload), nil
 		}
-		if bare == leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure {
+		switch bare {
+		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
+			leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure,
+			leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure:
 			return channelwire.NewDomainErrorResponse(int32(codes.PermissionDenied), "artifact publication requires a local agent or workspace terminal launch", leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT), nil
 		}
 		if r.CrossWorker == nil {

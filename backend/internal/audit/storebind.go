@@ -136,6 +136,9 @@ var unscopedOwnerKeyedQueries = map[string]string{
 	"DeleteWorktreeTabsByWorktreeID": "the worktree row is gone, so every owner's link to it must go with it",
 	// The artifact expiry sweep walks every owner's families on purpose.
 	"DeleteExpiredArtifactFamilies": "the expiry sweep walks every owner's families; its artifact_tab_refs EXISTS can only keep a referenced revision alive, never select or delete another owner's row",
+	// The group sweeps walk every owner's trees for the same reason.
+	"DeleteExpiredArtifactGroups": "the expiry sweep walks every owner's group trees; its tab-reference EXISTS checks can only keep a pinned tree alive, never select or delete another owner's row",
+	"DeleteUnpinnedEmptySubgroup": "the DELETE binds owner_user_id on artifact_groups; only its artifact_group_tab_refs check is owner-blind, and that check can only keep a pinned subgroup",
 	// Worker lifecycle impact inspection must see open terminal creations for
 	// every owner so a foreign-owned or incomplete terminal blocks shutdown.
 	"ListLifecycleTerminalOwners": "lifecycle impact inspection reads open terminal creation owners across all users on purpose so any foreign, blank-owner, or uncommitted terminal fails closed",

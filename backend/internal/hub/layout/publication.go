@@ -209,7 +209,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return layoutTxResult{}, err
 		}
 
-		if captured.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if tabcreation.IsArtifactViewerTabType(captured.GetTabType()) {
 			if err := tx.ArtifactViewerLifetimes().Create(ctx, owner, store.ArtifactViewerLifetime{
 				TabID:       tabID,
 				WorkerID:    workerID,
@@ -485,7 +485,7 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 		if published.GetTabId() != tabID || published.GetTabType() != captured.GetTabType() {
 			return layoutTxResult{}, errors.New("the stored publication does not match its creation")
 		}
-		artifact := captured.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT
+		artifact := tabcreation.IsArtifactViewerTabType(captured.GetTabType())
 
 		current, err := tx.Layout().GetTab(ctx, owner, tabID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -1006,7 +1006,7 @@ func (e *Engine) CloseArtifactViewer(ctx context.Context, owner userid.UserID, w
 		if err != nil {
 			return layoutTxResult{}, err
 		}
-		if tab.TabType != leapmuxv1.TabType_TAB_TYPE_ARTIFACT || tab.WorkerID != workerID {
+		if !tabcreation.IsArtifactViewerTabType(tab.TabType) || tab.WorkerID != workerID {
 			return layoutTxResult{}, ErrArtifactViewerDenied
 		}
 

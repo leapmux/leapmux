@@ -116,8 +116,12 @@ export function createLibraryPosition(options: {
       if (focus && document.activeElement === document.body) {
         const { key, action } = focus
         const target = rows.get(key)
-        const control = target?.querySelector<HTMLElement>(`[data-artifact-row-action="${CSS.escape(action)}"]`)
-          ?? target?.querySelector<HTMLElement>('[data-artifact-row-action="open-title"]')
+        const selector = `[data-artifact-row-action="${CSS.escape(action)}"]`
+        // A row of the table takes the focus itself while the arrow keys move it.
+        const control = (target?.matches(selector)
+          ? target
+          : target?.querySelector<HTMLElement>(selector))
+        ?? target?.querySelector<HTMLElement>('[data-artifact-row-action="open-title"]')
         control?.focus({ preventScroll: true })
       }
     })

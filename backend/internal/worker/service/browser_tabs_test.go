@@ -1845,7 +1845,7 @@ func TestOfflineDocumentTabCreation(t *testing.T) {
 	seedUploadingAgent(t, svc, "arch-agent-off")
 	_, err = svc.DB.ExecContext(t.Context(), "UPDATE agents SET workspace_archived = 1 WHERE id = ?", "arch-agent-off")
 	require.NoError(t, err)
-	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET author_agent_id = ? WHERE id = ?", "arch-agent-off", htmlView.GetRevision().GetRef().GetArtifactId())
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET author_agent_id = ? WHERE id = ?", "arch-agent-off", htmlView.GetRevision().GetRef().GetRevisionId())
 	require.NoError(t, err)
 	w := newTestWriter()
 	dispatchBrowserCaller(d, direct, regProc, registerBrowserRequest("b-off-arch", &leapmuxv1.TabPayload{
@@ -1855,7 +1855,7 @@ func TestOfflineDocumentTabCreation(t *testing.T) {
 		}},
 	}), w)
 	requireRejection(t, w, codes.PermissionDenied)
-	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_families SET author_agent_id = '' WHERE id = ?", htmlView.GetRevision().GetRef().GetArtifactId())
+	_, err = svc.DB.ExecContext(t.Context(), "UPDATE artifact_revisions SET author_agent_id = '' WHERE id = ?", htmlView.GetRevision().GetRef().GetRevisionId())
 	require.NoError(t, err)
 
 	// 3. WaitReady Unavailable error maps cleanly (not Internal).

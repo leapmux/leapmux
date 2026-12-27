@@ -1,9 +1,10 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { ArtifactTabDetailsSchema, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { ArtifactGroupTabDetailsSchema, ArtifactTabDetailsSchema, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import {
+  artifactGroupTabPayload,
   artifactLibraryTabPayload,
   artifactTabPayload,
   browserTabPayload,
@@ -34,6 +35,27 @@ describe('tabPayloadView', () => {
       title: 'Read',
       workingDir: '',
     })
+  })
+
+  it('decodes an artifact group with its details, and refuses one without a source', () => {
+    const address = create(ArtifactGroupAddressSchema, {
+      ref: { groupId: 'g1' },
+      source: { reference: { case: 'tabId', value: 'tab-1' } },
+    })
+    const payload = create(TabPayloadSchema, artifactGroupTabPayload(address))
+    const view = tabPayloadView(payload)
+    expect(view).toEqual({ kind: 'artifactGroup', workingDir: '', address })
+    expect(tabPayloadTypeForView(view!)).toBe(TabType.ARTIFACT_GROUP)
+
+    const details = create(ArtifactGroupTabDetailsSchema, { title: 'Checkout', itemCount: 6, originAgentId: 'agent-1' })
+    expect(tabPayloadView(payload, undefined, details)).toEqual({ kind: 'artifactGroup', workingDir: '', address, details })
+    for (const incomplete of [
+      create(ArtifactGroupAddressSchema, { ref: { groupId: 'g1' } }),
+      create(ArtifactGroupAddressSchema, { ref: { groupId: 'g1' }, source: { reference: { case: 'library', value: false } } }),
+      create(ArtifactGroupAddressSchema, { source: { reference: { case: 'library', value: true } } }),
+    ]) {
+      expect(tabPayloadView(create(TabPayloadSchema, artifactGroupTabPayload(incomplete)))).toBeNull()
+    }
   })
 
   it('decodes library-sourced artifact payloads and artifactLibrary payloads', () => {

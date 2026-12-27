@@ -101,6 +101,230 @@ export const artifactCardStatus = style({
   flexWrap: 'wrap',
 })
 
+export const artifactGroupHeader = style({
+  alignItems: 'flex-start',
+  background: 'var(--faint)',
+})
+
+export const artifactGroupMeta = style({
+  alignItems: 'flex-start',
+})
+
+export const artifactGroupBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  width: '30px',
+  height: '30px',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--primary-subtle)',
+  color: 'var(--primary)',
+})
+
+export const artifactGroupDescription = style({
+  margin: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--foreground)',
+  overflowWrap: 'anywhere',
+})
+
+/** One row of thumbnails. The tiles shrink on a narrow card, so the row never wraps or scrolls. */
+export const artifactThumbnailStrip = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  margin: 0,
+  padding: '10px var(--space-3)',
+  listStyle: 'none',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--background)',
+  minWidth: 0,
+})
+
+export const artifactThumbnailSlot = style({
+  flex: '0 1 112px',
+  minWidth: 0,
+  height: '64px',
+  margin: 0,
+})
+
+export const artifactThumbnailMoreSlot = style({
+  flexShrink: 0,
+  height: '64px',
+  margin: 0,
+})
+
+export const artifactThumbnailTile = style([
+  controlReset,
+  {
+    'display': 'flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    'boxSizing': 'border-box',
+    'width': '100%',
+    'height': '100%',
+    'padding': '3px',
+    'overflow': 'hidden',
+    'color': 'var(--muted-foreground)',
+    'backgroundColor': 'var(--faint)',
+    'border': '1px solid var(--border)',
+    'borderRadius': 'var(--radius-medium)',
+    'cursor': 'pointer',
+    'transition': 'border-color var(--transition-fast)',
+    ':hover': {
+      borderColor: 'var(--primary)',
+    },
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '2px',
+    },
+  },
+])
+
+export const artifactThumbnailMore = style([
+  artifactThumbnailTile,
+  {
+    flexDirection: 'column',
+    gap: '2px',
+    minWidth: '78px',
+    padding: '0 var(--space-3)',
+    fontSize: 'var(--text-8)',
+    fontWeight: 600,
+    lineHeight: 1.2,
+    whiteSpace: 'nowrap',
+    borderStyle: 'dashed',
+  },
+])
+
+/** The mat of a thumbnail shows around the image, because a screenshot is never cropped. */
+export const artifactThumbnailImage = style({
+  display: 'block',
+  width: '100%',
+  height: '100%',
+  objectFit: 'contain',
+})
+
+export const artifactGroupDisclosure = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: '3px var(--space-3) 3px var(--space-1)',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--background)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})
+
+export const artifactGroupHint = style({
+  display: 'flex',
+  minWidth: 0,
+})
+
+export const artifactGroupTree = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1px',
+  margin: 0,
+  padding: '6px 6px var(--space-2)',
+  listStyle: 'none',
+  borderTop: '1px solid var(--border)',
+  backgroundColor: 'var(--background)',
+})
+
+export const artifactGroupSubtree = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1px',
+  margin: 0,
+  padding: 0,
+  listStyle: 'none',
+})
+
+export const artifactGroupTreeItem = style({
+  margin: 0,
+  minWidth: 0,
+})
+
+export const artifactGroupTreeRow = style({
+  'display': 'flex',
+  'alignItems': 'center',
+  'minHeight': '26px',
+  'minWidth': 0,
+  'paddingRight': 'var(--space-1)',
+  'borderRadius': 'var(--radius-pill)',
+  ':hover': {
+    backgroundColor: 'var(--sidebar-hover)',
+  },
+  ':focus-within': {
+    backgroundColor: 'var(--sidebar-hover)',
+  },
+})
+
+export const artifactGroupTreeMain = style([
+  controlReset,
+  {
+    'display': 'flex',
+    'flex': '1 1 auto',
+    'alignItems': 'center',
+    'gap': '6px',
+    'minWidth': 0,
+    'minHeight': '26px',
+    'padding': '2px var(--space-1)',
+    'borderRadius': 'var(--radius-pill)',
+    'fontSize': 'var(--text-7)',
+    'color': 'var(--foreground)',
+    'textAlign': 'left',
+    'cursor': 'pointer',
+    ':focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
+  },
+])
+
+export const artifactGroupTreeName = style({
+  flex: '1 1 auto',
+})
+
+export const artifactGroupTreeDetail = style({
+  flexShrink: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+})
+
+export const artifactGroupFolderIcon = style({
+  color: 'var(--primary)',
+})
+
+/** The second action of a row. It keeps its space, so that showing it never moves the row. */
+export const artifactGroupTreeAction = style({
+  'flexShrink': 0,
+  '@media': {
+    '(hover: hover)': {
+      opacity: 0,
+      selectors: {
+        [`${artifactGroupTreeRow}:hover &`]: { opacity: 1 },
+        [`${artifactGroupTreeRow}:focus-within &`]: { opacity: 1 },
+      },
+    },
+  },
+})
+
+export const artifactGroupTreeNote = style({
+  margin: 0,
+  padding: '2px var(--space-2) 2px 44px',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})
+
+export const artifactGroupTreeFooter = style({
+  margin: 0,
+  paddingLeft: '18px',
+})
+
 export const artifactActionPrimary = style([
   controlReset,
   {
@@ -335,6 +559,17 @@ export const artifactHeaderDivider = style({
   background: 'var(--border)',
   marginInline: 'var(--space-1)',
   flexShrink: 0,
+})
+
+export const artifactStepping = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
 })
 
 export const artifactHeaderTextButton = style([

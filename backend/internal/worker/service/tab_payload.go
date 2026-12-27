@@ -57,7 +57,7 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	if err != nil {
 		return fmt.Errorf("register tab payload: %w: %w", ErrInvalidTabPayload, err)
 	}
-	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+	if tabcreation.IsArtifactViewerTabType(tabType) {
 		return fmt.Errorf("artifact viewers require transactional creation: %w", ErrInvalidTabPayload)
 	}
 	stored := proto.Clone(p.Payload).(*leapmuxv1.TabPayload)
@@ -88,12 +88,13 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 		defer unlock()
 	}
 	if err := s.q.UpsertWorkerTabPayload(ctx, db.UpsertWorkerTabPayloadParams{
-		UserID:          owner.String(),
-		TabID:           p.TabID,
-		TabType:         int64(tabType),
-		Payload:         blob,
-		WorkingDir:      sqlWorkingDir,
-		ArtifactTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
+		UserID:               owner.String(),
+		TabID:                p.TabID,
+		TabType:              int64(tabType),
+		Payload:              blob,
+		WorkingDir:           sqlWorkingDir,
+		ArtifactTabType:      int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
+		ArtifactGroupTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP),
 	}); err != nil {
 		return fmt.Errorf("upsert worker_tab_payload: %w", err)
 	}
@@ -101,7 +102,7 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	if err != nil {
 		return err
 	}
-	if actual == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+	if tabcreation.IsArtifactViewerTabType(actual) {
 		return fmt.Errorf("the tab ID belongs to an artifact viewer: %w", ErrInvalidTabPayload)
 	}
 	// Link the tab to its worktree (if any) BEFORE publishing the
@@ -125,18 +126,74 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 
 // publishRegistered uses the store's configured bus after persistence commits.
 //
-// A failure to read the details of an ARTIFACT payload does not hold back the
+// A failure to read the details of an artifact viewer does not hold back the
 // event, because a client opens the tab from the payload alone. The next
 // bootstrap reads the details again.
 func (s *TabPayloadStore) publishRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload) {
 	if s.events == nil {
 		return
 	}
-	details, err := s.artifactDetails(bgCtx(), owner, payload)
+	details, err := s.viewerDetails(bgCtx(), owner, payload)
 	if err != nil {
 		slog.Warn("tab payload: read the artifact details of an event", "tab_id", tabID, "error", err)
 	}
-	s.events.PublishTabPayloadRegistered(owner, tabID, payload, details[artifactRevisionID(payload)])
+	s.events.PublishTabPayloadRegistered(owner, tabID, payload, details.artifact(payload), details.group(payload))
+}
+
+// tabViewerDetails labels the artifact viewer tabs among some payloads.
+type tabViewerDetails struct {
+	artifacts map[string]*leapmuxv1.ArtifactTabDetails
+	groups    map[string]*leapmuxv1.ArtifactGroupTabDetails
+}
+
+// artifact returns the details of an ARTIFACT payload, and nil for every other one.
+func (d tabViewerDetails) artifact(payload *leapmuxv1.TabPayload) *leapmuxv1.ArtifactTabDetails {
+	return d.artifacts[artifactRevisionID(payload)]
+}
+
+// group returns the details of an ARTIFACT_GROUP payload, and nil for every other
+// one.
+func (d tabViewerDetails) group(payload *leapmuxv1.TabPayload) *leapmuxv1.ArtifactGroupTabDetails {
+	return d.groups[payload.GetArtifactGroup().GetRef().GetGroupId()]
+}
+
+func (s *TabPayloadStore) viewerDetails(ctx context.Context, owner userid.UserID, payloads ...*leapmuxv1.TabPayload) (tabViewerDetails, error) {
+	artifacts, artifactErr := s.artifactDetails(ctx, owner, payloads...)
+	groups, groupErr := s.artifactGroupDetails(ctx, owner, payloads...)
+	return tabViewerDetails{artifacts: artifacts, groups: groups}, errors.Join(artifactErr, groupErr)
+}
+
+// artifactGroupDetails reads what labels the ARTIFACT_GROUP tabs among payloads,
+// keyed by group ID. It sends no query when none of them is such a payload.
+func (s *TabPayloadStore) artifactGroupDetails(ctx context.Context, owner userid.UserID, payloads ...*leapmuxv1.TabPayload) (map[string]*leapmuxv1.ArtifactGroupTabDetails, error) {
+	groupIDs := make([]string, 0, len(payloads))
+	for _, payload := range payloads {
+		groupIDs = append(groupIDs, payload.GetArtifactGroup().GetRef().GetGroupId())
+	}
+	groupIDs = deduplicateNonEmpty(groupIDs)
+	if len(groupIDs) == 0 {
+		return nil, nil
+	}
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, errArtifactAccess
+	}
+	rows, err := s.q.ListArtifactGroupLabels(ctx, db.ListArtifactGroupLabelsParams{OwnerUserID: ownerID, GroupIds: groupIDs})
+	if err != nil {
+		return nil, fmt.Errorf("list the labels of artifact groups: %w", err)
+	}
+	origins, err := batchArtifactGroupOrigins(ctx, s.q, owner, groupIDs, "", true)
+	if err != nil {
+		return nil, fmt.Errorf("list the origins of artifact groups: %w", err)
+	}
+	details := make(map[string]*leapmuxv1.ArtifactGroupTabDetails, len(rows))
+	for _, row := range rows {
+		details[row.ID] = &leapmuxv1.ArtifactGroupTabDetails{
+			Title: row.Title, ItemCount: uint32(row.ItemCount), SubgroupCount: uint32(row.SubgroupCount),
+			OriginAgentId: origins[row.ID].GetAgentId(),
+		}
+	}
+	return details, nil
 }
 
 // artifactRevisionID is the revision that an ARTIFACT payload shows, and "" for
@@ -167,7 +224,7 @@ func (s *TabPayloadStore) artifactDetails(ctx context.Context, owner userid.User
 	if err != nil {
 		return nil, fmt.Errorf("list the labels of artifact revisions: %w", err)
 	}
-	origins, err := batchArtifactOrigins(ctx, s.q, owner, revisionIDs, nil)
+	origins, err := batchArtifactOrigins(ctx, s.q, owner, revisionIDs, nil, true)
 	if err != nil {
 		return nil, fmt.Errorf("list the origins of artifact revisions: %w", err)
 	}
@@ -226,10 +283,18 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 		ref := kind.Artifact.GetRef()
 		source := kind.Artifact.GetSource()
 		if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" ||
-			(source.GetMessageId() == "" && source.GetTabId() == "" && !source.GetLibrary()) {
+			(source.GetMessageId() == "" && source.GetTabId() == "" && !source.GetLibrary() &&
+				source.GetGroupTabId() == "" && source.GetGroupMessageId() == "") {
 			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("artifact viewer requires a revision and an authorized source")
 		}
 		return leapmuxv1.TabType_TAB_TYPE_ARTIFACT, nil
+	case *leapmuxv1.TabPayload_ArtifactGroup:
+		source := kind.ArtifactGroup.GetSource()
+		if kind.ArtifactGroup.GetRef().GetGroupId() == "" ||
+			(source.GetMessageId() == "" && source.GetTabId() == "" && !source.GetLibrary()) {
+			return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("artifact group viewer requires a group and an authorized source")
+		}
+		return leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, nil
 	case *leapmuxv1.TabPayload_ArtifactLibrary:
 		return leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, nil
 	case *leapmuxv1.TabPayload_Usage:
@@ -261,6 +326,7 @@ func isPayloadTabType(t leapmuxv1.TabType) bool {
 	case leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		leapmuxv1.TabType_TAB_TYPE_USAGE:
@@ -298,7 +364,7 @@ func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
 // so they always store "". FILE tabs normalize the caller's working dir with
 // the file's own directory as fallback.
 func resolveTabPayloadWorkingDir(payload *leapmuxv1.TabPayload) (string, error) {
-	if payload.GetArtifact() != nil || payload.GetImage() != nil || payload.GetUsage() != nil {
+	if payload.GetArtifact() != nil || payload.GetArtifactGroup() != nil || payload.GetImage() != nil || payload.GetUsage() != nil {
 		return "", nil
 	}
 	raw := payload.GetWorkingDir()
@@ -518,13 +584,13 @@ func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.Use
 		tabIDs = append(tabIDs, r.TabID)
 		payloads = append(payloads, payload)
 	}
-	details, err := s.artifactDetails(ctx, owner, payloads...)
+	details, err := s.viewerDetails(ctx, owner, payloads...)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]*leapmuxv1.WorkerStateUpdate, len(payloads))
 	for i, payload := range payloads {
-		out[i] = tabPayloadRegisteredUpdate(tabIDs[i], payload, details[artifactRevisionID(payload)])
+		out[i] = tabPayloadRegisteredUpdate(tabIDs[i], payload, details.artifact(payload), details.group(payload))
 	}
 	return out, nil
 }

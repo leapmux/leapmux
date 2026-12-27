@@ -21,7 +21,17 @@
     "maxArtifactProvenancePageIdChars",
     "maxArtifactProvenanceUrlChars",
     "maxArtifactProvenancePageTitleChars",
-    "maxArtifactProvenanceElementLabelChars"
+    "maxArtifactProvenanceElementLabelChars",
+    "maxArtifactGroupDepth",
+    "maxArtifactGroupItems",
+    "maxArtifactGroupSubgroups",
+    "maxArtifactGroupTotalBytes",
+    "maxArtifactGroupBatchBytes",
+    "maxArtifactGroupPreviewItems",
+    "maxArtifactGroupPathChars",
+    "maxArtifactThumbnailDimension",
+    "maxArtifactThumbnailBytes",
+    "maxArtifactGroupThumbnailStrip"
   ],
   "properties": {
     "_readme": {
@@ -89,6 +99,46 @@
       "minimum": 1
     },
     "maxArtifactProvenanceElementLabelChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupDepth": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupItems": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupSubgroups": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupTotalBytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupBatchBytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupPreviewItems": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupPathChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactThumbnailDimension": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactThumbnailBytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactGroupThumbnailStrip": {
       "type": "integer",
       "minimum": 1
     }

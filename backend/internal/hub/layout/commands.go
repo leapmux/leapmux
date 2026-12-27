@@ -11,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
 )
@@ -287,7 +288,7 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 		}
 		for _, t := range tabs {
 			addWS(t.WorkspaceID)
-			if t.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+			if tabcreation.IsArtifactViewerTabType(t.TabType) {
 				artifactTabSet[t.TabID] = struct{}{}
 			}
 		}
@@ -308,7 +309,7 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 				return nil, nil, fmt.Errorf("list workspace tabs for artifact locks: %w", err)
 			}
 			for _, t := range tabs {
-				if t.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+				if tabcreation.IsArtifactViewerTabType(t.TabType) {
 					artifactTabSet[t.TabID] = struct{}{}
 				}
 			}
@@ -1057,7 +1058,7 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		}
 	}
 
-	if crossWorkspace && tabRow.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+	if crossWorkspace && tabcreation.IsArtifactViewerTabType(tabRow.TabType) {
 		if err := c.moveArtifactViewerInTx(ctx, tabRow.TabID, targetNode.WorkspaceID); err != nil {
 			if errors.Is(err, ErrArtifactViewerDenied) {
 				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, err.Error()), nil
@@ -1545,7 +1546,7 @@ func (c *batchExecContext) validateTabClose(ctx context.Context, spec tabCloseSp
 		if c.input.TabCloseScopeAllowed != nil && !c.input.TabCloseScopeAllowed(t.TabType) {
 			return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF, "caller lacks tab close scope", nil
 		}
-		if t.TabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if tabcreation.IsArtifactViewerTabType(t.TabType) {
 			if !c.input.CanCloseArtifactViewers {
 				return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, "artifact viewer close is not authorized", nil
 			}

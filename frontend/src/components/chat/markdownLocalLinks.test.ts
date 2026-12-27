@@ -1,7 +1,7 @@
 import type { MarkdownLocalLinkActivationSource } from './markdownLocalLinks'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { createMarkdownLocalLinkContext, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
+import { createMarkdownLocalLinkContext, createMarkdownLocalLinkWorkingDir, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 
 describe('createMarkdownLocalLinkContext', () => {
   it('memoizes each scalar field so unrelated metadata changes do not notify subscribers', () => {
@@ -139,6 +139,54 @@ describe('createMarkdownLocalLinkContext', () => {
       finally {
         dispose()
       }
+    })
+  })
+})
+
+describe('createMarkdownLocalLinkWorkingDir', () => {
+  function links(getWorkingDir: () => string) {
+    const onActivate = vi.fn<(href: string, source: MarkdownLocalLinkActivationSource) => void>()
+    const parent = createMarkdownLocalLinkContext({
+      workerId: () => 'w-1',
+      baseDir: () => '/fallback/docs',
+      workingDir: () => '/fallback',
+      homeDir: () => '/home/alice',
+      workerOs: () => 'linux',
+      getOnActivate: () => onActivate,
+      canOpenChild: () => true,
+    })
+    return { onActivate, parent, wrapped: createMarkdownLocalLinkWorkingDir(parent, getWorkingDir)! }
+  }
+
+  it('resolves links and clicks against the current directory, and falls back to the parent', () => {
+    createRoot((dispose) => {
+      const [dir, setDir] = createSignal('/repo')
+      const { onActivate, wrapped } = links(dir)
+      expect([wrapped.baseDir, wrapped.workingDir, wrapped.workerId, wrapped.canOpenChild]).toEqual(['/repo', '/repo', 'w-1', true])
+      wrapped.onActivate('a.md')
+      expect(onActivate.mock.lastCall?.[1]).toMatchObject({ baseDir: '/repo', workingDir: '/repo', homeDir: '/home/alice' })
+      expect(onActivate.mock.lastCall?.[1]).not.toHaveProperty('placement')
+
+      setDir('')
+      expect([wrapped.baseDir, wrapped.workingDir]).toEqual(['/fallback/docs', '/fallback'])
+      wrapped.onActivate('a.md', { placement: 'child' })
+      expect(onActivate.mock.lastCall?.[1]).toMatchObject({ baseDir: '/fallback/docs', workingDir: '/fallback', placement: 'child' })
+      dispose()
+    })
+  })
+
+  it('keeps its directory below another wrapper, and yields to a wrapper inside it', () => {
+    createRoot((dispose) => {
+      const { onActivate, wrapped } = links(() => '/repo')
+      const before = vi.fn()
+      withMarkdownLocalLinkBeforeActivate(wrapped, before)!.onActivate('a.md')
+      expect(before).toHaveBeenCalledOnce()
+      expect(onActivate.mock.lastCall?.[1]).toMatchObject({ workingDir: '/repo' })
+
+      createMarkdownLocalLinkWorkingDir(withMarkdownLocalLinkBeforeActivate(wrapped, before), () => '/inner')!.onActivate('a.md')
+      expect(onActivate.mock.lastCall?.[1]).toMatchObject({ workingDir: '/inner' })
+      expect(createMarkdownLocalLinkWorkingDir(undefined, () => '/repo')).toBeUndefined()
+      dispose()
     })
   })
 })

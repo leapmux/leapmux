@@ -9,11 +9,11 @@ import {
   ArtifactKind,
   ArtifactRevisionViewSchema,
   ArtifactSummarySchema,
-  ListArtifactsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { FileInfoSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import * as readGitBlobModule from '~/lib/readGitBlob'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
@@ -100,7 +100,7 @@ function makePublishResponse(id: string, revId: string, ordinal: bigint, title: 
 describe('FileViewer artifact promotion', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
       artifacts: [],
       nextCursor: '',
     }))
@@ -150,7 +150,7 @@ describe('FileViewer artifact promotion', () => {
 
   it('clears a match immediately on a Worker change with the same path', async () => {
     const [worker, move] = createSignal('one')
-    vi.mocked(workerArtifact.listArtifacts).mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValueOnce(artifactListPage({
       artifacts: [
         makeSummary('art-1', 'Architecture Plan', 2n, '/repo/docs/notes.md'),
       ],
@@ -166,7 +166,7 @@ describe('FileViewer artifact promotion', () => {
   })
 
   it('offers Save as v(N+1) when an existing family matches sourcePath', async () => {
-    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
       artifacts: [
         makeSummary('art-1', 'Architecture Plan', 2n, '/repo/docs/notes.md'),
       ],
@@ -213,7 +213,7 @@ describe('FileViewer artifact promotion', () => {
 
   it('opens ArtifactRevisionPicker on Add as Version… and publishes with the chosen base', async () => {
     const family = makeSummary('art-9', 'Spec Draft', 1n, '/repo/docs/notes.md')
-    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
       artifacts: [family],
       nextCursor: '',
     }))
@@ -444,7 +444,7 @@ describe('FileViewer artifact promotion', () => {
     expect(workerArtifact.listArtifacts).not.toHaveBeenCalled()
     hiddenView.unmount()
 
-    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(artifactListPage({
       artifacts: [
         makeSummary('fam-target', 'Architecture Spec', 2n, '/repo/docs/spec.md'),
       ],

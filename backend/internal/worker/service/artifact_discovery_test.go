@@ -259,13 +259,13 @@ func TestArtifactDiscoveryCommitRetainsSlotAfterIdleTimeout(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(finish)
-	clock.Advance(artifactDiscoveryIdleTimeout).MustWait(t.Context())
-	for range maxArtifactDiscoveryTransfers - 1 {
+	clock.Advance(stagedUploadIdleTimeout).MustWait(t.Context())
+	for range maxStagedUploads - 1 {
 		_, err := svc.stageArtifactDiscovery(t.Context(), caller, start, nil)
 		require.NoError(t, err)
 	}
 	_, err = svc.stageArtifactDiscovery(t.Context(), caller, start, nil)
-	assert.ErrorContains(t, err, "too many discovery transfers")
+	assert.ErrorContains(t, err, "too many artifact discovery transfers")
 	finish()
 	_, err = svc.stageArtifactDiscovery(t.Context(), caller, start, nil)
 	require.NoError(t, err)
@@ -560,7 +560,7 @@ func TestArtifactDiscoveryStageCancelExpiryDigestAndReplay(t *testing.T) {
 	}
 
 	var stages []string
-	for range maxArtifactDiscoveryTransfers {
+	for range maxStagedUploads {
 		stages = append(stages, start(digest[:]))
 	}
 	assertRefused(callArtifactRPC(t, dispatcher, caller, stageProcedure, &leapmuxv1.StageArtifactDiscoveryRequest{
@@ -570,7 +570,7 @@ func TestArtifactDiscoveryStageCancelExpiryDigestAndReplay(t *testing.T) {
 	cancel(stages[0])
 	assertRefused(callArtifactRPC(t, dispatcher, caller, stageProcedure, appendRequest(stages[0]), nil), codes.PermissionDenied)
 	assertRefused(commit(stages[1], nil), codes.InvalidArgument)
-	clock.Advance(artifactDiscoveryIdleTimeout).MustWait(t.Context())
+	clock.Advance(stagedUploadIdleTimeout).MustWait(t.Context())
 	assertRefused(commit(stages[1], nil), codes.PermissionDenied)
 
 	forged := start(bytes.Repeat([]byte{9}, sha256.Size))

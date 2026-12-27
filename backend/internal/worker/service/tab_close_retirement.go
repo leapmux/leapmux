@@ -10,6 +10,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -90,8 +91,8 @@ func (svc *Service) retireTabResource(ctx context.Context, q *db.Queries, key ow
 		retired, err := rowsAffected(q.CloseTerminal(ctx, key.tabID))
 		retirement.RetiredLiveRow = retired
 		return retirement, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
-		kind, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID, key.tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
+		kind, err := revokeTabPayloadRow(ctx, q, key.userID, key.tabID, tabcreation.IsArtifactViewerTabType(key.tabType))
 		retirement.PayloadKind = kind
 		retirement.RetiredLiveRow = kind != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED
 		retirement.PayloadRevoked = retirement.RetiredLiveRow
@@ -184,7 +185,8 @@ func revokeTabPayloadRow(ctx context.Context, q *db.Queries, userID, tabID strin
 		artifactAllowed = 1
 	}
 	kind, err := q.DeleteWorkerTabPayloadForClose(ctx, db.DeleteWorkerTabPayloadForCloseParams{
-		UserID: owner.String(), TabID: tabID, AllowArtifact: artifactAllowed, ArtifactTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
+		UserID: owner.String(), TabID: tabID, AllowArtifact: artifactAllowed,
+		ArtifactTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), ArtifactGroupTabType: int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return unspecified, nil
@@ -443,7 +445,7 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		result = svc.closeTerminalTabCommon(userID, tabID, choice, waitForProcess)
 	case tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		result = svc.closePayloadTabWithLifetimeLock(userID, tabID, tabType, choice, browserWorkingDir, browserUnlock)
-	case isPayloadTabType(tabType) && tabType != leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+	case isPayloadTabType(tabType) && !tabcreation.IsArtifactViewerTabType(tabType):
 		result = svc.closePayloadTabCommon(userID, tabID, tabType, choice)
 	default:
 		return teardownResult(teardownFailed, "The tab type cannot retire a resource"), retirementExcluded, nil

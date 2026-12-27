@@ -804,6 +804,8 @@ export function tabDisplayLabel(tab: Tab): string {
     return tab.cachedTitle || 'Image'
   if (tab.type === TabType.ARTIFACT)
     return tab.cachedTitle || 'Artifact'
+  if (tab.type === TabType.ARTIFACT_GROUP)
+    return tab.cachedTitle || 'Artifact Group'
   if (tab.type === TabType.ARTIFACTS)
     return 'Artifacts Library'
   if (tab.type === TabType.USAGE)

@@ -3,7 +3,7 @@ import type { ArtifactCatalogWorkerTarget } from './artifactCatalog'
 import { createMemo } from 'solid-js'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ARTIFACT_FILTER_KINDS, artifactKindLabel } from './artifactCatalog'
+import { ARTIFACT_FILTER_KINDS, artifactKindLabel } from './artifactKind'
 
 interface ArtifactFilterOption<T> {
   value: T

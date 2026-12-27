@@ -469,7 +469,15 @@ export function buildSectionDef(
                   e.stopPropagation()
                   e.preventDefault()
                   const t = target()
-                  revealing(() => ctx.artifactsSectionHandle()?.locateArtifact(t.workerId, t.artifactId))()
+                  revealing(() => {
+                    const handle = ctx.artifactsSectionHandle()
+                    if (!handle)
+                      return
+                    if (t.kind !== undefined)
+                      handle.locateArtifact(t.workerId, t.artifactId, t.kind)
+                    else
+                      handle.locateArtifact(t.workerId, t.artifactId)
+                  })()
                 }}
               />
             )}
@@ -521,6 +529,8 @@ export function buildSectionDef(
             openArtifacts={ctx.openArtifacts}
             onOpenArtifact={ctx.onOpenArtifact}
             onOpenArtifactAsChild={ctx.onOpenArtifactAsChild}
+            onOpenArtifactGroup={ctx.onOpenArtifactGroup}
+            onOpenArtifactGroupAsChild={ctx.onOpenArtifactGroupAsChild}
             onRevealOrigin={ctx.onRevealArtifactOrigin}
             onCountChange={ctx.setArtifactsCount}
             ref={ctx.setArtifactsSectionHandle}

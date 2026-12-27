@@ -56,7 +56,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	prepare := func(id string) (preparedArtifactPublication, *providerTurnAdmission) {
 		t.Helper()
 		request := &leapmuxv1.PublishArtifactRequest{RequestId: id, Base: testArtifactAddress(&initial), Title: id, Source: []byte(id)}
-		in, err := svc.readInlinePublicationInput(publisher, request, "agent:"+publisher.SourceTabID)
+		in, err := svc.readInlinePublicationInput(t.Context(), publisher, request, "agent:"+publisher.SourceTabID)
 		require.NoError(t, err)
 		turn := svc.Output.captureArtifactTurn(publisher.SourceTabID)
 		require.NotNil(t, turn)
@@ -69,8 +69,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	require.EqualValues(t, 2, first.envelope.Ordinal)
 	require.EqualValues(t, 2, second.envelope.Ordinal)
 	type outcome struct {
-		receipt   *leapmuxv1.ArtifactRevisionView
-		committed bool
+		published publishedArtifact
 		err       error
 	}
 	admission := testutil.DeadlineContext(t)
@@ -78,8 +77,8 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 		t.Helper()
 		result := make(chan outcome, 1)
 		go func() {
-			receipt, committed, err := svc.commitAgentArtifactPublication(admission, publisher, turn, prepared)
-			result <- outcome{receipt: receipt, committed: committed, err: err}
+			published, err := svc.commitAgentArtifactPublication(admission, publisher, turn, prepared)
+			result <- outcome{published: published, err: err}
 		}()
 		return result
 	}
@@ -92,18 +91,18 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 
 	accepted := testutil.Receive(t, winner, "the revision that commits first")
 	require.NoError(t, accepted.err)
-	require.True(t, accepted.committed)
-	require.EqualValues(t, 2, accepted.receipt.GetRevision().GetOrdinal())
+	require.True(t, accepted.published.committed)
+	require.EqualValues(t, 2, accepted.published.view.GetRevision().GetOrdinal())
 	refused := testutil.Receive(t, loser, "the stale successor")
 	var requestError *rpcStatusError
 	require.ErrorAs(t, refused.err, &requestError)
 	assert.Equal(t, codes.Aborted, requestError.code)
-	assert.False(t, refused.committed)
-	assert.Nil(t, refused.receipt)
+	assert.False(t, refused.published.committed)
+	assert.Nil(t, refused.published.view)
 	svc.Watchers.DrainAgentEvents(publisher.SourceTabID)
 	events := decodeAgentEvents(watch)
 	require.Len(t, events, 1)
-	assert.Equal(t, accepted.receipt.GetOrigin().GetMessageId(), events[0].GetAgentMessage().GetId())
+	assert.Equal(t, accepted.published.view.GetOrigin().GetMessageId(), events[0].GetAgentMessage().GetId())
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 2, "messages": 2, "artifact_publication_receipts": 2})
 }
 

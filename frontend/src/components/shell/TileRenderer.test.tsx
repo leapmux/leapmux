@@ -13,11 +13,12 @@ import { DragDropProvider } from '@thisbeyond/solid-dnd'
 import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
+import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -39,6 +40,7 @@ import { emitSetTabPinned, setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
+import { fakeArtifactGroupWorker, fakeGroupId } from '~/test-support/artifactGroupTree'
 import { deferred } from '~/test-support/async'
 import { reportChatViewportSize } from '~/test-support/chatViewRows'
 import { testControlRequest } from '~/test-support/controlRequests'
@@ -367,6 +369,7 @@ interface RenderRendererOptions {
   account?: () => { userId: string, signal: AbortSignal }
   launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
+  onOpenArtifactGroup?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifactGroup']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
   onOpenBrowserTab?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenBrowserTab']>
   handleTabSelect?: (tab: Tab) => void
@@ -479,6 +482,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         tasksForRoot: () => [],
       }),
       queueClientId: () => 'test-client',
+      ...(options.onOpenArtifactGroup
+        ? { onOpenArtifactGroup: options.onOpenArtifactGroup }
+        : {}),
       ...(options.onOpenArtifact
         ? { onOpenArtifact: options.onOpenArtifact }
         : {}),
@@ -3135,16 +3141,66 @@ describe('MarkdownLocalLinkProvider wiring', () => {
       title: 'Artifact',
       originAgentId: 'a2',
       ordinal: 1n,
+      workingDir: '',
     })
     expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/worktree-b')
     expect(localLinkCaptures.artifact?.baseDir).toBe('/repo/worktree-b')
     expect(localLinkCaptures.artifactMounts).toBe(1)
 
+    // The directory of the version itself takes priority over the one of its agent.
+    artifactViewState.props?.onRevisionMeta?.({ title: 'Artifact', originAgentId: 'a2', ordinal: 2n, workingDir: '/repo/version' })
+    expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/version')
+
     localLinkCaptures.artifact?.onActivate('./src/app.ts#L42')
     expect(onActivateLocalLink).toHaveBeenCalledWith('./src/app.ts#L42', expect.objectContaining({
       workerId: 'worker-1',
-      workingDir: '/repo/worktree-b',
+      workingDir: '/repo/version',
     }))
+  })
+
+  it('shows an artifact group in its tab, and opens a subgroup and an artifact from there', async () => {
+    const { getTree } = fakeArtifactGroupWorker({
+      files: { 'notes.md': { kind: ArtifactKind.MARKDOWN, title: 'Notes' }, 'desktop/cart.png': { kind: ArtifactKind.IMAGE } },
+      origin: { agentId: 'a1', messageId: 'a1:3', messageSeq: 3n },
+    })
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    s.metadata.patch('a1', { workingDir: '/repo/workspace' })
+    addTestTab({ type: TabType.ARTIFACT_GROUP, id: 'group-tab', tileId, position: 'b', workerId: 'worker-1' })
+    s.selection.setActiveById(TabType.ARTIFACT_GROUP, 'group-tab')
+    const onOpenArtifact = vi.fn()
+    const onOpenArtifactGroup = vi.fn()
+    renderRenderer(s, tileId, { onOpenArtifact, onOpenArtifactGroup, onActivateLocalLink: vi.fn() })
+    expect(screen.getByText('Loading artifact group…')).toBeInTheDocument()
+
+    const source = { case: 'tabId' as const, value: 'group-tab' }
+    s.metadata.patch('group-tab', { hydrated: true, artifactGroupAddress: artifactGroupAddress(fakeGroupId(''), source) })
+    await screen.findByTestId('artifact-group-overview')
+    expect(s.metadata.get('group-tab')?.title).toBe('Checkout Flow Verification')
+    expect(s.metadata.get('group-tab')?.artifactOriginAgentId).toBe('a1')
+    // A change of the tab builds the props of the view again, and must not read the tree again.
+    const shownOverview = screen.getByTestId('artifact-group-overview')
+    s.metadata.patch('group-tab', { workingDir: '/repo/other' })
+    expect(screen.getByTestId('artifact-group-overview')).toBe(shownOverview)
+    expect(getTree).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(within(screen.getByRole('treeitem', { name: 'desktop' })).getByRole('button', { name: 'Open Group in Tab' }))
+    expect(onOpenArtifactGroup).toHaveBeenCalledExactlyOnceWith(
+      artifactGroupAddress(fakeGroupId('desktop'), source),
+      { workerId: 'worker-1', workspaceId: s.workspaceId, tileId, title: 'desktop' },
+    )
+
+    fireEvent.click(document.querySelector('[data-artifact-group-leaf="notes-md"]')!)
+    await screen.findByTestId('artifact-reader')
+    const shown = artifactViewState.props!
+    expect(shown.address.source?.reference).toEqual({ case: 'groupTabId', value: 'group-tab' })
+    shown.onOpenStandaloneTab!(shown.address, 'Notes')
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(shown.address, { workerId: 'worker-1', workspaceId: s.workspaceId, tileId, title: 'Notes' })
+    // The title of the tab stays the title of the group while the tab shows an artifact.
+    shown.onRevisionMeta!({ title: 'Notes', originAgentId: 'a1', ordinal: 1n, workingDir: '/repo/version' })
+    expect(localLinkCaptures.artifact?.workingDir).toBe('/repo/version')
+    expect(s.metadata.get('group-tab')?.title).toBe('Checkout Flow Verification')
   })
 
   it('provides reactive contexts across agent, editor, file, and terminal panes with OS flavor and activateSource', () => {
@@ -4523,7 +4579,7 @@ describe('browser and artifact integration wiring', () => {
     )
 
     // Revision metadata sets originAgentId/ordinal; switching revision clears stale ordinal/origin, and empty originAgentId clears metadata.
-    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v1', originAgentId: 'agent-a', ordinal: 1n })
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v1', originAgentId: 'agent-a', ordinal: 1n, workingDir: '' })
     expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('agent-a')
     expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBe(1n)
 
@@ -4534,8 +4590,8 @@ describe('browser and artifact integration wiring', () => {
     expect(s.metadata.get('art-1')?.artifactRevisionOrdinal).toBeUndefined()
     expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBeUndefined()
 
-    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: 'agent-a', ordinal: 2n })
-    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: '', ordinal: 2n })
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: 'agent-a', ordinal: 2n, workingDir: '' })
+    artifactViewState.props!.onRevisionMeta!({ title: 'Spec v2', originAgentId: '', ordinal: 2n, workingDir: '' })
     expect(s.metadata.get('art-1')?.artifactOriginAgentId).toBe('')
 
     // Promoting/opening a revision in a different artifact family also routes through onOpenArtifact with targetTabId.

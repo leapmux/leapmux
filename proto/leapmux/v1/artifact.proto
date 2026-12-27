@@ -9,6 +9,27 @@ service WorkerArtifactService {
   rpc PublishArtifact(PublishArtifactRequest) returns (ArtifactRevisionView) {
     option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
+  rpc StageArtifactGroupUpload(StageArtifactGroupUploadRequest) returns (ArtifactGroupUploadProgress) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
+  rpc PublishArtifactGroup(PublishArtifactGroupRequest) returns (PublishArtifactGroupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
+  rpc GetArtifactGroupTree(GetArtifactGroupTreeRequest) returns (GetArtifactGroupTreeResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
+  }
+  rpc GetArtifactGroupArchive(GetArtifactGroupArchiveRequest) returns (GetArtifactGroupArchiveResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
+  }
+  rpc UpdateArtifactGroup(UpdateArtifactGroupRequest) returns (ArtifactGroupSummary) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
+  rpc HideArtifactGroup(HideArtifactGroupRequest) returns (HideArtifactGroupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
+  rpc UnhideArtifactGroup(UnhideArtifactGroupRequest) returns (UnhideArtifactGroupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
+  }
   rpc DiscoverArtifacts(DiscoverArtifactsRequest) returns (DiscoverArtifactsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_WRITE };
   }
@@ -102,9 +123,27 @@ message ArtifactBrowserCapture {
 
 message ArtifactRef { string artifact_id = 1; string revision_id = 2; }
 message ArtifactSource {
-  oneof reference { string message_id = 1; string tab_id = 2; bool library = 3; }
+  oneof reference {
+    string message_id = 1;
+    string tab_id = 2;
+    bool library = 3;
+    string group_tab_id = 4;
+    string group_message_id = 5;
+  }
 }
 message ArtifactAddress { ArtifactRef ref = 1; ArtifactSource source = 2; }
+message ArtifactGroupRef { string group_id = 1; }
+message ArtifactGroupSource {
+  oneof reference {
+    string message_id = 1;
+    string tab_id = 2;
+    bool library = 3;
+  }
+}
+message ArtifactGroupAddress {
+  ArtifactGroupRef ref = 1;
+  ArtifactGroupSource source = 2;
+}
 // Metadata that stays fixed for a saved revision.
 message ArtifactRevision {
   ArtifactRef ref = 1;
@@ -119,6 +158,9 @@ message ArtifactRevision {
   string file_name = 10;
   uint64 source_size = 11;
   ArtifactProvenance provenance = 12;
+  string working_dir = 13;
+  string author_agent_id = 14;
+  string author_terminal_id = 15;
 }
 message ArtifactOrigin {
   string agent_id = 1;
@@ -157,6 +199,15 @@ message PublishArtifactRequest {
   // sibling Worker. Mutually exclusive with `browser_capture`; requires
   // SCOPE_BROWSER_READ and is sanitized by the publishing Worker.
   ArtifactBrowserProvenance browser_provenance = 12;
+  // When true with `base` set, creates a new derived artifact family at version 1
+  // instead of appending in place. Rejected when `base` is unset.
+  bool fork = 13;
+  // Optional parent artifact group ID to attach a new artifact into.
+  string parent_group_id = 14;
+  // Optional POSIX relative path inside the group when `parent_group_id` is set.
+  string group_relative_path = 15;
+  // When true during an agent turn, publishes without emitting an inline chat card.
+  bool suppress_card = 16;
 }
 message DiscoveredArtifact {
   string block_locator = 1;
@@ -215,6 +266,10 @@ enum ArtifactRepresentation {
   ARTIFACT_REPRESENTATION_DELIMITED_TABLE = 2;
   // The representation that the saved kind uses for its preview.
   ARTIFACT_REPRESENTATION_PREVIEW = 3;
+  // Capped downscaled raster thumbnail (<= maxArtifactThumbnailDimension px,
+  // <= maxArtifactThumbnailBytes). Small rasters and size-capped SVGs may return
+  // ARTIFACT_REPRESENTATION_SOURCE instead of re-encoding.
+  ARTIFACT_REPRESENTATION_THUMBNAIL = 4;
 }
 message GetArtifactRequest {
   ArtifactAddress address = 1;
@@ -229,6 +284,10 @@ message GetArtifactResponse {
   // The returned representation. A preview request can return SOURCE or DELIMITED_TABLE.
   ArtifactRepresentation representation = 3;
   bytes chunk = 4;
+  // Media type of `chunk` when `representation` differs from `SOURCE`
+  // (for example `image/png` or `image/jpeg` for `THUMBNAIL`). Empty when
+  // callers should use `view.revision.media_type`.
+  string media_type = 5;
 }
 message ListArtifactRevisionsRequest {
   ArtifactAddress address = 1;
@@ -264,11 +323,20 @@ message ArtifactSummary {
   string source_path = 5;
   string working_dir = 6;
   bool hidden = 7;
+  string parent_group_id = 8;
+  string root_group_id = 9;
+  string group_relative_path = 10;
 }
 enum ArtifactListScope {
   ARTIFACT_LIST_SCOPE_UNSPECIFIED = 0;
   ARTIFACT_LIST_SCOPE_ALL = 1;
   ARTIFACT_LIST_SCOPE_SCOPED = 2;
+}
+enum ArtifactListMode {
+  ARTIFACT_LIST_MODE_UNSPECIFIED = 0;
+  ARTIFACT_LIST_MODE_ARTIFACTS_ONLY = 1;
+  ARTIFACT_LIST_MODE_ALL = 2;
+  ARTIFACT_LIST_MODE_GROUPS_ONLY = 3;
 }
 message ListArtifactsRequest {
   repeated ArtifactKind kinds = 1;
@@ -281,9 +349,15 @@ message ListArtifactsRequest {
   uint32 limit = 8;
   ArtifactListScope scope = 9;
   repeated string artifact_ids = 10;
+  // Selects which catalog entries to include. UNSPECIFIED defaults to
+  // ARTIFACTS_ONLY (flat listing of all artifacts, including grouped ones).
+  ArtifactListMode mode = 11;
+  // Open TAB_TYPE_ARTIFACT_GROUP IDs pinned into SCOPED workspace listings
+  // (mirroring artifact_ids for TAB_TYPE_ARTIFACT).
+  repeated string group_ids = 12;
 }
 message ListArtifactsResponse {
-  repeated ArtifactSummary artifacts = 1;
+  repeated ArtifactCatalogEntry entries = 1;
   string next_cursor = 2;
 }
 message HideArtifactRequest {
@@ -301,6 +375,165 @@ message UpdateArtifactTabRevisionRequest {
 message UpdateArtifactTabRevisionResponse {
   ArtifactAddress address = 1;
 }
+message ArtifactKindCount {
+  ArtifactKind kind = 1;
+  uint32 count = 2;
+}
+message ArtifactGroupSummary {
+  string group_id = 1;
+  string parent_group_id = 2;
+  string root_group_id = 3;
+  uint32 depth = 4;
+  string relative_path = 5;
+  string title = 6;
+  string summary = 7;
+  uint32 item_count = 8;
+  uint32 subgroup_count = 9;
+  uint64 total_size = 10;
+  repeated ArtifactKindCount kind_counts = 11;
+  string author_agent_id = 12;
+  string author_terminal_id = 13;
+  string working_dir = 14;
+  bool hidden = 15;
+  string created_at = 16;
+  string updated_at = 17;
+  ArtifactGroupSource source = 18;
+  ArtifactOrigin origin = 19;
+}
+message ArtifactGroupNode {
+  uint32 sort_order = 1;
+  string relative_path = 2;
+  oneof entry {
+    ArtifactGroupSummary group = 3;
+    ArtifactSummary artifact = 4;
+  }
+  repeated ArtifactGroupNode children = 5;
+}
+message ArtifactCatalogEntry {
+  oneof item {
+    ArtifactSummary artifact = 1;
+    ArtifactGroupSummary group = 2;
+  }
+  repeated ArtifactGroupNode matching_nodes = 3;
+  bool matching_nodes_truncated = 4;
+}
+message ArtifactGroupSubgroupInput {
+  string relative_path = 1;
+  string title = 2;
+  string summary = 3;
+}
+message ArtifactGroupItemInput {
+  string relative_path = 1;
+  ArtifactKind kind = 2;
+  string title = 3;
+  string summary = 4;
+  bytes source = 5;
+  string media_type = 6;
+  string file_name = 7;
+  string source_path = 8;
+  ArtifactBrowserProvenance browser_provenance = 9;
+  string existing_artifact_id = 10;
+}
+message ArtifactGroupBatch {
+  string request_id = 1;
+  string title = 2;
+  string summary = 3;
+  string working_dir = 4;
+  string parent_group_id = 5;
+  // Single POSIX path segment for a new nested subgroup when `parent_group_id`
+  // is set; derived deterministically from `title` when empty. Rejected when
+  // `parent_group_id` is empty.
+  string subgroup_path = 6;
+  string target_group_id = 7;
+  bool prune_missing = 8;
+  // Permits creating a group or nested subgroup with zero items and zero
+  // subgroups (used by `leapmux artifact group create`). Rejected when
+  // `target_group_id` is set.
+  bool allow_empty = 9;
+  bool suppress_card = 10;
+  repeated ArtifactGroupSubgroupInput subgroups = 11;
+  repeated ArtifactGroupItemInput items = 12;
+}
+message StartArtifactGroupUpload {
+  uint64 size = 1;
+  bytes sha256 = 2;
+}
+message AppendArtifactGroupUpload {
+  string transfer_id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+message StageArtifactGroupUploadRequest {
+  oneof action {
+    StartArtifactGroupUpload start = 1;
+    AppendArtifactGroupUpload append = 2;
+    string cancel_transfer_id = 3;
+  }
+}
+message ArtifactGroupUploadProgress {
+  string transfer_id = 1;
+  uint64 received = 2;
+}
+message PublishArtifactGroupRequest {
+  oneof input {
+    ArtifactGroupBatch batch = 1;
+    string staged_transfer_id = 2;
+  }
+}
+message PublishedArtifactGroupItem {
+  string relative_path = 1;
+  ArtifactRevisionView view = 2;
+}
+message PublishArtifactGroupResponse {
+  ArtifactGroupSummary group = 1;
+  repeated PublishedArtifactGroupItem items = 2;
+  uint32 created_count = 3;
+  uint32 revised_count = 4;
+  uint32 unchanged_count = 5;
+  // True when `items` was capped before commit to stay within the channel
+  // payload budget; callers can fetch the full tree via GetArtifactGroupTree.
+  bool items_truncated = 6;
+}
+message GetArtifactGroupTreeRequest {
+  ArtifactGroupAddress address = 1;
+  uint32 max_depth = 2;
+  bool include_hidden = 3;
+}
+message GetArtifactGroupTreeResponse {
+  ArtifactGroupSummary group = 1;
+  repeated ArtifactGroupNode nodes = 2;
+  bool truncated = 3;
+  // True when the payload budget forced omitting one or more direct children
+  // of `group` (not merely deeper nested descendants).
+  bool direct_children_truncated = 4;
+}
+message GetArtifactGroupArchiveRequest {
+  ArtifactGroupAddress address = 1;
+  uint64 offset = 2;
+  uint32 limit = 3;
+  // Optional etag returned by chunk 0; when non-empty and mismatched, returns
+  // `codes.Aborted` so clients retry cleanly from offset 0.
+  string expected_archive_etag = 4;
+}
+message GetArtifactGroupArchiveResponse {
+  string file_name = 1;
+  uint64 total_size = 2;
+  bytes chunk = 3;
+  string archive_etag = 4;
+}
+message UpdateArtifactGroupRequest {
+  string group_id = 1;
+  optional string title = 2;
+  optional string summary = 3;
+}
+message HideArtifactGroupRequest {
+  string group_id = 1;
+}
+message HideArtifactGroupResponse {}
+message UnhideArtifactGroupRequest {
+  string group_id = 1;
+}
+message UnhideArtifactGroupResponse {}
 
 message ArtifactTableRow {
   string id = 1;

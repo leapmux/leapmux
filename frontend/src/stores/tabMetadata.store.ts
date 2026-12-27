@@ -1,6 +1,7 @@
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind, UsageViewMode } from './tab.types'
+import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { AgentActivityState, AgentGoalSnapshot, AgentStartupPrompt, AvailableOptionGroup, BackgroundTaskStatus, PermissionPreset, PermissionPresetKind, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { AgentStateLevel, TabAttentionState, TerminalStateLevel } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -12,7 +13,7 @@ import { equals, isMessage } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentGoalSnapshotSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType as TabTypeEnum } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -313,6 +314,12 @@ export interface UsageMeta {
   usageModeTarget?: UsageModeRequest | null | undefined
 }
 
+export interface ArtifactGroupLeafTarget {
+  selection: ArtifactGroupLeafSelection
+  /** Distinguishes two requests for the same artifact, such as two clicks on one thumbnail. */
+  nonce: number
+}
+
 /**
  * Everything about a tab the CRDT does not carry. The intersection is what
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
@@ -320,6 +327,13 @@ export interface UsageMeta {
  */
 export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & {
   artifactAddress?: ArtifactAddress | undefined
+  artifactGroupAddress?: ArtifactGroupAddress | undefined
+  /**
+   * Client-local pending leaf selection target with a monotonic nonce (`null` clears).
+   * Read directly from metadata by `TileRenderer` (never by `tabView.assemble`)
+   * so updating it does not re-run the O(all-tabs) join or remount `ArtifactGroupTabView`.
+   */
+  artifactGroupLeafTarget?: ArtifactGroupLeafTarget | null | undefined
   artifactViewMode?: ArtifactViewMode | undefined
   artifactOriginAgentId?: string | undefined
   artifactRevisionOrdinal?: bigint | undefined
@@ -336,8 +350,8 @@ export type { FileDiffBase, FileViewMode }
  * artifact link refers to -- and they must agree field for field, because each
  * marks the tab `hydrated` and whichever runs last is what the tab keeps.
  *
- * An ARTIFACT payload is only an address. Its title, version number, and source
- * agent come from the details that the Worker sends beside it. Without details,
+ * An ARTIFACT or an ARTIFACT_GROUP payload is only an address. Its title, its version
+ * number, and its source agent come from the details that the Worker sends beside it. Without details,
  * the patch says nothing about them.
  *
  * Empty proto strings of a FILE or an IMAGE payload map to ABSENCE (via
@@ -354,6 +368,13 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       if (payload.details) {
         shared.title = payload.details.title
         shared.artifactRevisionOrdinal = payload.details.ordinal
+        shared.artifactOriginAgentId = payload.details.originAgentId
+      }
+      return shared
+    case 'artifactGroup':
+      shared.artifactGroupAddress = payload.address
+      if (payload.details) {
+        shared.title = payload.details.title
         shared.artifactOriginAgentId = payload.details.originAgentId
       }
       return shared
@@ -504,6 +525,8 @@ function sameStoredValue(prev: unknown, next: unknown): boolean {
     return equals(AgentGoalSnapshotSchema, prev, next)
   if (isMessage(prev, ArtifactAddressSchema) && isMessage(next, ArtifactAddressSchema))
     return equals(ArtifactAddressSchema, prev, next)
+  if (isMessage(prev, ArtifactGroupAddressSchema) && isMessage(next, ArtifactGroupAddressSchema))
+    return equals(ArtifactGroupAddressSchema, prev, next)
   return shallowEqual(prev, next)
 }
 

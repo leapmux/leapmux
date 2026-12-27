@@ -19,6 +19,7 @@ Tabs sit in tiles. A tile is a rectangular area of the window with its own tab b
 | File | [A file or its Git diff, read-only](/docs/workspace/files-and-diffs/) |
 | Image | An image from the answer of an agent |
 | Artifact | [One version of a report, a diagram, or a file](/docs/workspace/artifacts/) |
+| Artifact Group | [A folder of related artifacts](/docs/workspace/artifact-groups/) |
 | Artifacts Library | [All your artifacts](/docs/workspace/artifacts/) |
 | Usage | [Tokens, costs, and limits](/docs/agents/usage/). A workspace has at most one. |
 
@@ -111,6 +112,7 @@ Do this again to reopen the tab that you closed before it. Each browser keeps it
 | Terminal | A new shell in the same folder, without the old output |
 | Browser | The same address |
 | File, image, or artifact | The same view |
+| Artifact group | The gallery of the group |
 | Parent with its child tabs | All of them, in the same group |
 
 LeapMux cannot reopen a tab while its machine is offline. The list does not hold a tab whose worktree you deleted with it.

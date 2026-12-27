@@ -343,6 +343,20 @@ describe('BranchStatusInfo', () => {
     expect(screen.getByText('1 agent and 2 terminals will be stopped, 1 file, 1 image and 2 browsers will be closed.')).toBeInTheDocument()
   })
 
+  it('counts artifact and artifact group tabs as closed viewers', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch()}
+        affectedTabs={affectedTabs({
+          [TabType.ARTIFACT]: 1,
+          [TabType.ARTIFACT_GROUP]: 2,
+        })}
+      />
+    ))
+    expect(screen.getByText('1 artifact and 2 artifact groups will be closed.')).toBeInTheDocument()
+    expect(screen.queryByText(/will be stopped/)).toBeNull()
+  })
+
   it('hides the clean message when gitState is undefined (fast-path skipped)', () => {
     // The fast path that skips the snapshot leaves the field ABSENT rather
     // than writing undefined -- the component's Show reads either the same.

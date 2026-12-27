@@ -380,6 +380,29 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
           : {}),
       }
     }
+    case 'artifactGroup': {
+      const originalTabId = optionalNonEmptyString(raw.originalTabId)
+      const workerId = optionalNonEmptyString(raw.workerId)
+      const groupId = optionalNonEmptyString(raw.groupId)
+      if (!originalTabId || !workerId || !groupId)
+        return undefined
+      const label = optionalNonEmptyString(raw.label) ?? 'Artifact Group'
+      const parentTabId = optionalNonEmptyString(raw.parentTabId)
+      const tileId = optionalNonEmptyString(raw.tileId)
+      return {
+        kind: 'artifactGroup',
+        originalTabId,
+        label,
+        workerId,
+        groupId,
+        ...(parentTabId !== undefined
+          ? { parentTabId }
+          : {}),
+        ...(tileId !== undefined
+          ? { tileId }
+          : {}),
+      }
+    }
     case 'artifacts': {
       const originalTabId = optionalNonEmptyString(raw.originalTabId)
       const workerId = optionalNonEmptyString(raw.workerId)

@@ -10,6 +10,7 @@
 // transparently.
 
 import type { Message } from '@bufbuild/protobuf'
+import type { ArtifactHistoryTarget } from '~/components/artifacts/artifactHistory'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { UsageLiveActivityLevel, UsageQuotaStateLevel } from '~/generated/proto/leapmux/v1/usage_pb'
@@ -151,7 +152,11 @@ export interface OpenWorkerPrivateEventStreamOpts {
    * until projection retirement, including tabs reassigned to another Worker.
    */
   onTabPayloadRevoked?: (evt: { tabId: string, tabType: TabType }, meta: WorkerPrivateEventMeta) => void
-  onArtifactHistoryChanged?: (artifactId?: string, meta?: WorkerPrivateEventMeta) => void
+  /**
+   * Artifacts or a group changed. An undefined target means that events can be
+   * missing, so every reader of the Worker refreshes.
+   */
+  onArtifactHistoryChanged?: (target?: ArtifactHistoryTarget, meta?: WorkerPrivateEventMeta) => void
   /**
    * The Control CLI asked this account's frontends to show or hide one working
    * DIRECTORY's quake panel on this worker.
@@ -450,7 +455,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                       // peer registered -- is dropped rather than half-applied:
                       // patching a partial shape would leave a tab claiming to be
                       // a FILE with no path.
-                      const payload = tabPayloadView(r.payload, r.artifactDetails)
+                      const payload = tabPayloadView(r.payload, r.artifactDetails, r.artifactGroupDetails)
                       if (payload)
                         opts.onTabPayloadRegistered?.({ tabId: r.tabId, payload }, meta)
                       break
@@ -539,9 +544,11 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                       break
                     }
                     case 'artifactRevisionsChanged': {
-                      const artifactId = c.value.artifactId
-                      if (artifactId)
-                        opts.onArtifactHistoryChanged?.(artifactId, meta)
+                      // An empty event says nothing. It must not turn into the
+                      // undefined target, which refreshes every artifact.
+                      const { artifactIds, groupId } = c.value
+                      if (artifactIds.length > 0 || groupId)
+                        opts.onArtifactHistoryChanged?.({ artifactIds, groupId }, meta)
                       break
                     }
                     case 'agentTurnEnd':

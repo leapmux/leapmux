@@ -207,6 +207,33 @@ func TestBuildTabSync_ReportsBrowserTabs(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, sync.GetTabs()[0].GetTabType())
 }
 
+// The Hub tombstones every owned tab that the report omits. The list of types in
+// BuildTabSync is a slice literal, which no linter checks, so this test compares
+// the report with the payload types that the database accepts.
+func TestBuildTabSync_ReportsEveryPayloadTabType(t *testing.T) {
+	t.Parallel()
+	queries := setupTestDB(t)
+	want := map[string]leapmuxv1.TabType{}
+	for ordinal := range leapmuxv1.TabType_name {
+		tabType := leapmuxv1.TabType(ordinal)
+		if tabType <= leapmuxv1.TabType_TAB_TYPE_TERMINAL {
+			continue
+		}
+		want[tabType.String()] = tabType
+		require.NoError(t, queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
+			UserID: "user-1", TabID: tabType.String(), TabType: int64(tabType), Payload: []byte{},
+		}))
+	}
+	require.Contains(t, want, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP.String())
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
+	require.NoError(t, err)
+	got := map[string]leapmuxv1.TabType{}
+	for _, tab := range sync.GetTabs() {
+		got[tab.GetTabId()] = tab.GetTabType()
+	}
+	assert.Equal(t, want, got)
+}
+
 func TestBuildTabSync_TerminalsFromDB(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx := context.Background()

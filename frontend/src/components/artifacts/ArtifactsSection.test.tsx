@@ -1,7 +1,8 @@
-import type { ArtifactTab } from '~/stores/tab.types'
+import type { OpenArtifactTabInfo } from './artifactCatalog'
+import type { ArtifactGroupTab, ArtifactTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
@@ -9,11 +10,13 @@ import * as toast from '~/components/common/Toast'
 import { menuTrigger, sidebarActions, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import {
   ArtifactAddressSchema,
+  ArtifactGroupSummarySchema,
   ArtifactKind,
+  ArtifactListMode,
   ArtifactListScope,
   ArtifactSummarySchema,
+  HideArtifactGroupResponseSchema,
   HideArtifactResponseSchema,
-  ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -21,10 +24,13 @@ import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { artifactEntryKey } from './artifactCatalog'
+import * as groupData from './artifactGroupData'
 import { invalidateArtifactHistory } from './artifactHistory'
+import { parseArtifactGroupLinkHash } from './artifactLinks'
 import { ArtifactsSection } from './ArtifactsSection'
 
 afterEach(() => {
@@ -33,7 +39,7 @@ afterEach(() => {
 
 describe('ArtifactsSection', () => {
   it('lists artifacts, filters by kind/scope, opens, copies link, reveals origin, and hides with Undo toast', async () => {
-    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [
         create(ArtifactSummarySchema, {
           latest: {
@@ -111,12 +117,12 @@ describe('ArtifactsSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
-    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
+    await waitFor(() => expect(hideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }))
     await waitFor(() => expect(notifSpy).toHaveBeenCalledOnce())
 
     // Trigger Undo from the toast and verify UnhideArtifact fires.
     notifSpy.mock.calls[0]![0].destination!.run()
-    await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
+    await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }))
 
     // Switch scope to All.
     fireEvent.click(screen.getByRole('radio', { name: 'All' }))
@@ -125,6 +131,73 @@ describe('ArtifactsSection', () => {
       expect(last?.agentIds).toEqual([])
       expect(last?.workingDirs).toEqual([])
     })
+  })
+
+  it('shows a group as one row with its own actions', async () => {
+    const group = create(ArtifactGroupSummarySchema, {
+      groupId: 'g1',
+      rootGroupId: 'g1',
+      title: 'Checkout',
+      itemCount: 6,
+      updatedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+      origin: { agentId: 'ag-1', messageId: 'm-1', messageSeq: 4n },
+    })
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({ entries: [{ item: { case: 'group', value: group } }] }))
+    const hide = vi.spyOn(workerArtifact, 'hideArtifactGroup').mockResolvedValue(create(HideArtifactGroupResponseSchema))
+    vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    vi.spyOn(toast, 'showInfoToast').mockImplementation(() => () => {})
+    vi.spyOn(systemInfo, 'browserLinkOrigin').mockReturnValue('https://hub.example.test')
+    const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    const archive = vi.spyOn(groupData, 'downloadArtifactGroupArchive').mockResolvedValue()
+    const onOpenArtifactGroup = vi.fn()
+    const onOpenArtifactGroupAsChild = vi.fn()
+    const onRevealOrigin = vi.fn()
+    const groupTab = {
+      id: 'group-tab',
+      type: TabType.ARTIFACT_GROUP,
+      workspaceId: 'ws-1',
+      workerId: 'worker-1',
+      artifactGroupAddress: groupData.artifactGroupAddress('g1', { case: 'tabId', value: 'group-tab' }),
+    } as ArtifactGroupTab
+    const [openArtifacts, setOpenArtifacts] = createSignal<ReadonlyMap<string, OpenArtifactTabInfo>>(new Map())
+    render(() => (
+      <ArtifactsSection
+        workers={[{ workerId: 'worker-1', agentIds: ['ag-1'] }]}
+        workspaceId="ws-1"
+        openArtifacts={openArtifacts()}
+        onOpenArtifact={vi.fn()}
+        onOpenArtifactGroup={onOpenArtifactGroup}
+        onOpenArtifactGroupAsChild={onOpenArtifactGroupAsChild}
+        onRevealOrigin={onRevealOrigin}
+      />
+    ))
+    const row = await screen.findByRole('button', { name: /^Checkout/u })
+    expect(row).toHaveTextContent(/Group · 6 items · 2m/u)
+    expect(row).not.toHaveTextContent('Open')
+    fireEvent.click(row)
+    const address = expect.objectContaining({ ref: expect.objectContaining({ groupId: 'g1' }), source: expect.objectContaining({ reference: { case: 'library', value: true } }) })
+    expect(onOpenArtifactGroup).toHaveBeenCalledExactlyOnceWith('worker-1', address, 'Checkout')
+
+    const act = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Actions for Checkout' }))
+      fireEvent.click(screen.getByRole('menuitem', { name }))
+    }
+    act('Open as Child Tab…')
+    expect(onOpenArtifactGroupAsChild).toHaveBeenCalledWith('worker-1', address, 'Checkout')
+    act('Back to Message')
+    expect(onRevealOrigin).toHaveBeenCalledWith('worker-1', 'ag-1', 4n, 'm-1')
+    act('Copy Group Link')
+    await waitFor(() => expect(copy).toHaveBeenCalledOnce())
+    expect(parseArtifactGroupLinkHash(new URL(copy.mock.calls[0]![0]).hash)).toMatchObject({ groupId: 'g1', sourceKind: 'library' })
+    act('Download Archive')
+    expect(archive).toHaveBeenCalledExactlyOnceWith('worker-1', address)
+    act('Hide')
+    await waitFor(() => expect(hide).toHaveBeenCalledExactlyOnceWith('worker-1', { groupId: 'g1' }))
+
+    setOpenArtifacts(new Map([[artifactEntryKey('worker-1', 'g1'), { tabs: [groupTab], activeTab: groupTab, tabForRevision: () => undefined }]]))
+    expect(within(row).getByText('Open')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Checkout' }))
+    expect(screen.getByRole('menuitem', { name: 'Focus Open Tab' })).toBeInTheDocument()
   })
 
   it('handles search, kind dropdown menu, cursor Load more, error Retry, empty workspace scope, and archived mode', async () => {
@@ -161,15 +234,15 @@ describe('ArtifactsSection', () => {
 
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [firstItem],
         nextCursor: 'cursor-2',
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [secondItem],
         nextCursor: '',
       }))
-      .mockResolvedValue(create(ListArtifactsResponseSchema, {
+      .mockResolvedValue(artifactListPage({
         artifacts: [],
         nextCursor: '',
       }))
@@ -237,7 +310,7 @@ describe('ArtifactsSection', () => {
   })
 
   it('sends explicit SCOPED list request when Workspace scope has no agents or directories', async () => {
-    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [],
       nextCursor: '',
     }))
@@ -300,7 +373,7 @@ describe('ArtifactsSection', () => {
       },
       revisionCount: 1n,
     })
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [openSummary, closedSummary],
       nextCursor: '',
     }))
@@ -358,7 +431,7 @@ describe('ArtifactsSection', () => {
   })
 
   it('resets count to zero on unmount, clears missing locate requests after refresh, and counts workerFilter in empty state', async () => {
-    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [],
       nextCursor: '',
     }))
@@ -417,12 +490,12 @@ describe('ArtifactsSection', () => {
     })
     vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_wId, req) => {
       if (req.scope === ArtifactListScope.ALL) {
-        return create(ListArtifactsResponseSchema, {
+        return artifactListPage({
           artifacts: [targetSummary],
           nextCursor: '',
         })
       }
-      return create(ListArtifactsResponseSchema, {
+      return artifactListPage({
         artifacts: [],
         nextCursor: '',
       })
@@ -468,7 +541,7 @@ describe('ArtifactsSection', () => {
     const [changed, update] = createSignal(false)
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
     const onCountChange = vi.fn()
-    const result = create(ListArtifactsResponseSchema, {
+    const result = artifactListPage({
       artifacts: [
         {
           latest: {
@@ -483,7 +556,7 @@ describe('ArtifactsSection', () => {
     const pending = deferred<typeof result>()
     const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => request.artifactIds?.includes('deep')
       ? pending.promise
-      : create(ListArtifactsResponseSchema))
+      : artifactListPage())
     let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
     render(() => (
       <ArtifactsSection
@@ -527,7 +600,7 @@ describe('ArtifactsSection', () => {
   })
 
   function resultFor(...ids: string[]) {
-    return create(ListArtifactsResponseSchema, {
+    return artifactListPage({
       artifacts: ids.map(id => ({
         latest: {
           revision: {
@@ -790,8 +863,11 @@ describe('ArtifactsSection', () => {
       if (!listed && !request.artifactIds?.includes('deep'))
         return resultFor('top')
       const response = resultFor('deep')
-      response.artifacts[0]!.latest!.revision!.ref!.revisionId = revision
-      response.artifacts[0]!.latest!.revision!.title = `Revision ${revision}`
+      const first = response.entries[0]!.item
+      if (first.case === 'artifact') {
+        first.value.latest!.revision!.ref!.revisionId = revision
+        first.value.latest!.revision!.title = `Revision ${revision}`
+      }
       return response
     })
     let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
@@ -1121,12 +1197,12 @@ describe('ArtifactsSection', () => {
     })
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_wId, req) => {
       if (req.artifactIds?.includes('a-deep')) {
-        return create(ListArtifactsResponseSchema, {
+        return artifactListPage({
           artifacts: [deepSummary],
           nextCursor: '',
         })
       }
-      return create(ListArtifactsResponseSchema, {
+      return artifactListPage({
         artifacts: [],
         nextCursor: '',
       })
@@ -1175,7 +1251,7 @@ describe('ArtifactsSection', () => {
 
   it('shows a tooltip on hover only when a sidebar artifact title is truncated', async () => {
     const title = 'Very long architecture specification title that truncates in the sidebar'
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [
         create(ArtifactSummarySchema, {
           latest: {
@@ -1244,7 +1320,7 @@ describe('ArtifactsSection', () => {
       },
       revisionCount: 1n,
     })
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [summary],
       nextCursor: '',
     }))
@@ -1265,5 +1341,41 @@ describe('ArtifactsSection', () => {
     fireEvent.contextMenu(row)
     expect(await screen.findByRole('menuitem', { name: 'Download' })).toBeVisible()
     expect(onOpenArtifact).not.toHaveBeenCalled()
+  })
+
+  it('pins an out-of-page artifact group when locateArtifact is called with kind group', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => {
+      if (request.groupIds?.includes('deep-group')) {
+        return artifactListPage({
+          entries: [{
+            item: {
+              case: 'group',
+              value: create(ArtifactGroupSummarySchema, {
+                groupId: 'deep-group',
+                rootGroupId: 'deep-group',
+                title: 'Pinned Group',
+                itemCount: 2,
+                updatedAt: '2026-01-01T00:00:00Z',
+              }),
+            },
+          }],
+        })
+      }
+      return artifactListPage()
+    })
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workspaceId="ws"
+        workers={[{ workerId: 'A' }]}
+        ref={value => handle = value}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('A', 'deep-group', 'group')
+    expect(await screen.findByText('Pinned Group')).toBeInTheDocument()
+    expect(list.mock.calls.some(([, req]) => req.mode === ArtifactListMode.GROUPS_ONLY && req.groupIds?.includes('deep-group'))).toBe(true)
+    expect(scroll).toHaveBeenCalled()
   })
 })

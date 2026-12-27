@@ -89,7 +89,7 @@ func TestArtifactGatesRefuseZeroAndForeignIdentities(t *testing.T) {
 			name:  "direct commit",
 			owner: directArtifactOwner,
 			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
-				_, _, err := f.svc.directArtifactPrincipal().commit(t.Context(), caller, preparedArtifactPublication{})
+				_, err := f.svc.directArtifactPrincipal().commit(t.Context(), caller, preparedArtifactPublication{})
 				return err
 			},
 			control: publishArtifactForIdentityControl,
@@ -103,7 +103,7 @@ func TestArtifactGatesRefuseZeroAndForeignIdentities(t *testing.T) {
 			},
 			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
 				principal := f.svc.terminalArtifactPrincipal(artifactLaunch{terminalID: caller.SourceTabID})
-				_, _, err := principal.commit(t.Context(), caller, preparedArtifactPublication{})
+				_, err := principal.commit(t.Context(), caller, preparedArtifactPublication{})
 				return err
 			},
 			control: publishArtifactForIdentityControl,
@@ -114,7 +114,7 @@ func TestArtifactGatesRefuseZeroAndForeignIdentities(t *testing.T) {
 			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
 				turn := f.svc.Output.captureArtifactTurn(caller.SourceTabID)
 				require.NotNil(t, turn, "the fixture keeps the agent turn active")
-				_, _, err := f.svc.commitAgentArtifactPublication(t.Context(), caller, turn, preparedArtifactPublication{})
+				_, err := f.svc.commitAgentArtifactPublication(t.Context(), caller, turn, preparedArtifactPublication{})
 				return err
 			},
 			control: publishArtifactForIdentityControl,
@@ -135,6 +135,46 @@ func TestArtifactGatesRefuseZeroAndForeignIdentities(t *testing.T) {
 				_, err := f.svc.listMessageArtifacts(t.Context(), caller, &leapmuxv1.ListMessageArtifactsRequest{
 					MessageIds: []string{f.message.ID},
 				}, nil)
+				return err
+			},
+		},
+		{
+			name:  "group upload staging",
+			owner: directArtifactOwner,
+			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
+				_, err := f.svc.stageArtifactGroupUpload(t.Context(), caller, &leapmuxv1.StageArtifactGroupUploadRequest{
+					Action: &leapmuxv1.StageArtifactGroupUploadRequest_Start{Start: &leapmuxv1.StartArtifactGroupUpload{Size: 1, Sha256: make([]byte, 32)}},
+				}, nil)
+				return err
+			},
+		},
+		{
+			name:  "group publication",
+			owner: directArtifactOwner,
+			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
+				_, err := f.svc.publishArtifactGroup(t.Context(), caller, emptyGroupRequest("identity-group"), nil)
+				return err
+			},
+		},
+		{
+			name:  "group publication of an agent",
+			owner: func(_ *testing.T, f artifactIdentityFixture) channel.Caller { return f.publisher },
+			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
+				_, err := f.svc.publishArtifactGroup(t.Context(), caller, emptyGroupRequest("identity-agent-group"), nil)
+				return err
+			},
+		},
+		{
+			name:  "group change",
+			owner: directArtifactOwner,
+			refuse: func(t *testing.T, f artifactIdentityFixture, caller channel.Caller) error {
+				group, err := f.svc.publishArtifactGroup(t.Context(), f.publisher, emptyGroupRequest("identity-target"), nil)
+				if err != nil {
+					// The gate under test refuses before it reads the group, so a
+					// Worker without an owner needs none.
+					group = &leapmuxv1.PublishArtifactGroupResponse{Group: &leapmuxv1.ArtifactGroupSummary{GroupId: "absent"}}
+				}
+				_, err = f.svc.hideArtifactGroup(t.Context(), caller, &leapmuxv1.HideArtifactGroupRequest{GroupId: group.GetGroup().GetGroupId()}, nil)
 				return err
 			},
 		},
@@ -184,30 +224,63 @@ func TestArtifactGatesRefuseZeroAndForeignIdentities(t *testing.T) {
 	}
 }
 
-// A staged discovery transfer belongs to the caller that started it. A zero
-// id on either side must find no stage, so an unnamed caller cannot append to
-// or commit another caller's transfer.
+// A staged upload belongs to the caller that started it. A zero ID on either side
+// must find no upload, so an unnamed caller cannot append to or commit the upload of
+// another caller. A direct caller owns it through its channel, and a local-control
+// caller through the launch of its tab.
 func TestArtifactDiscoveryStageRefusesZeroAndForeignOwners(t *testing.T) {
 	t.Parallel()
 	lifetime := channel.NewChannelLifetime(t.Context())
 	owner := userid.MustNew("stage-owner")
-	stages := &artifactDiscoveryTransfers{stages: map[string]*artifactDiscoveryTransfer{
-		"owned":   {id: "owned", owner: owner, lifetime: lifetime},
-		"unowned": {id: "unowned", lifetime: lifetime},
+	launch := artifactLaunch{agentID: "agent"}
+	manager := &stagedUploadManager{uploads: map[string]*stagedTransfer{
+		"direct":         {id: "direct", principal: stagedUploadPrincipal{owner: owner, lifetime: lifetime}},
+		"direct-unowned": {id: "direct-unowned", principal: stagedUploadPrincipal{lifetime: lifetime}},
+		"local":          {id: "local", principal: stagedUploadPrincipal{owner: owner, launch: launch, launchID: "launch"}},
+		"local-unowned":  {id: "local-unowned", principal: stagedUploadPrincipal{launch: launch, launchID: "launch"}},
+		"without-launch": {id: "without-launch", principal: stagedUploadPrincipal{owner: owner}},
 	}}
-	caller := func(id userid.UserID) channel.Caller {
+	direct := func(id userid.UserID) channel.Caller {
 		c := channel.NewCaller(id, authscope.EveryGrantableScope())
 		c.ChannelLifetime = lifetime
 		return c
 	}
-	stages.mu.Lock()
-	defer stages.mu.Unlock()
-	require.Nil(t, stages.authorizedStageLocked(caller(userid.UserID{}), "owned"))
-	require.Nil(t, stages.authorizedStageLocked(caller(userid.MustNew("stage-stranger")), "owned"))
-	require.Nil(t, stages.authorizedStageLocked(caller(userid.UserID{}), "unowned"))
-	require.Nil(t, stages.authorizedStageLocked(caller(owner), "unowned"))
-	// Control: the owner on the same channel finds its own stage.
-	require.Same(t, stages.stages["owned"], stages.authorizedStageLocked(caller(owner), "owned"))
+	local := func(id userid.UserID, launchID string) channel.Caller {
+		c := channel.LocalIPCCaller(id)
+		c.ControlLaunchID = launchID
+		return c
+	}
+	stranger := userid.MustNew("stage-stranger")
+	otherChannel := direct(owner)
+	otherChannel.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	for name, refused := range map[string]struct {
+		caller channel.Caller
+		launch artifactLaunch
+		upload string
+	}{
+		"zero direct caller":                  {direct(userid.UserID{}), artifactLaunch{}, "direct"},
+		"foreign direct caller":               {direct(stranger), artifactLaunch{}, "direct"},
+		"zero caller and zero owner":          {direct(userid.UserID{}), artifactLaunch{}, "direct-unowned"},
+		"owner on an unowned upload":          {direct(owner), artifactLaunch{}, "direct-unowned"},
+		"owner on another channel":            {otherChannel, artifactLaunch{}, "direct"},
+		"zero local caller":                   {local(userid.UserID{}, "launch"), launch, "local"},
+		"foreign local caller":                {local(stranger, "launch"), launch, "local"},
+		"zero local caller and zero owner":    {local(userid.UserID{}, "launch"), launch, "local-unowned"},
+		"another launch of the same tab":      {local(owner, "relaunched"), launch, "local"},
+		"a blank launch":                      {local(owner, ""), launch, "local"},
+		"another tab with the same launch ID": {local(owner, "launch"), artifactLaunch{terminalID: "terminal"}, "local"},
+		"a retired launch":                    {local(owner, "launch"), artifactLaunch{}, "local"},
+		"an upload without a launch":          {local(owner, ""), artifactLaunch{}, "without-launch"},
+		"a local caller on a direct upload":   {local(owner, "launch"), launch, "direct"},
+		"a direct caller on a local upload":   {direct(owner), artifactLaunch{}, "local"},
+	} {
+		require.Nil(t, manager.authorizedUploadLocked(refused.caller, refused.launch, refused.upload), name)
+	}
+	// Control: each owner finds its own upload.
+	require.Same(t, manager.uploads["direct"], manager.authorizedUploadLocked(direct(owner), artifactLaunch{}, "direct"))
+	require.Same(t, manager.uploads["local"], manager.authorizedUploadLocked(local(owner, "launch"), launch, "local"))
 }
 
 // A revocation proof names the owner that the Hub checked. A zero id on either
@@ -248,7 +321,7 @@ func TestArtifactViewerProofRefusesZeroAndForeignOwners(t *testing.T) {
 			if tc.blankWorkerOwner {
 				svc.owner.Store(&workerOwner{})
 			}
-			err := svc.applyArtifactViewerProofs(t.Context(), svc.owner.Load(), proof, []string{viewerID})
+			err := svc.applyArtifactViewerProofs(t.Context(), svc.owner.Load(), proof, map[string]leapmuxv1.TabType{viewerID: leapmuxv1.TabType_TAB_TYPE_ARTIFACT})
 			svc.owner.Store(stored)
 			read := &leapmuxv1.GetArtifactRequest{Address: address, Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE}
 			_, readErr := svc.getArtifact(t.Context(), owner, read, nil)
@@ -285,15 +358,15 @@ func TestArtifactOwnerFilteredReadsRefuseZeroOwner(t *testing.T) {
 			return err
 		},
 		"findArtifactOrigin": func(owner userid.UserID) error {
-			_, err := findArtifactOrigin(ctx, q, owner, ref, address.GetSource())
+			_, err := findArtifactOrigin(ctx, q, owner, ref, address.GetSource(), true)
 			return err
 		},
 		"batchArtifactOrigins": func(owner userid.UserID) error {
-			_, err := batchArtifactOrigins(ctx, q, owner, []string{ref.GetRevisionId()}, address.GetSource())
+			_, err := batchArtifactOrigins(ctx, q, owner, []string{ref.GetRevisionId()}, address.GetSource(), true)
 			return err
 		},
-		"checkArtifactViewerWorkspace": func(owner userid.UserID) error {
-			return checkArtifactViewerWorkspace(ctx, q, owner, address)
+		"authorizeArtifactSource": func(owner userid.UserID) error {
+			return authorizeArtifactSource(ctx, q, owner, address.GetRef(), address.GetSource(), true)
 		},
 		"loadLinkCandidateOccurrence": func(owner userid.UserID) error {
 			_, _, err := loadLinkCandidateOccurrence(ctx, q, owner, &leapmuxv1.LinkArtifactRevisionRequest{
@@ -302,7 +375,7 @@ func TestArtifactOwnerFilteredReadsRefuseZeroOwner(t *testing.T) {
 			return err
 		},
 		"loadArtifactPublication": func(owner userid.UserID) error {
-			_, err := loadArtifactPublication(ctx, q, owner, "user:"+publisher.UserID.String(), "absent-request", make([]byte, 32))
+			_, err := loadArtifactPublication(ctx, q, owner, true, "user:"+publisher.UserID.String(), "absent-request", make([]byte, 32))
 			return err
 		},
 	} {
@@ -338,4 +411,10 @@ func TestArtifactOwnerFilteredWritesRefuseZeroOwner(t *testing.T) {
 	assertArtifactTableCounts(t, svc, map[string]int{
 		"artifact_families": 1, "artifact_revisions": 1, "artifact_publication_receipts": 1,
 	})
+}
+
+func emptyGroupRequest(requestID string) *leapmuxv1.PublishArtifactGroupRequest {
+	return &leapmuxv1.PublishArtifactGroupRequest{Input: &leapmuxv1.PublishArtifactGroupRequest_Batch{
+		Batch: &leapmuxv1.ArtifactGroupBatch{RequestId: requestID, Title: "Group", AllowEmpty: true},
+	}}
 }

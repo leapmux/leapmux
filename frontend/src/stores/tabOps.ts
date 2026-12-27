@@ -1,4 +1,4 @@
-import type { ArtifactViewMode, BaseTab, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
+import type { ArtifactViewerTabType, ArtifactViewMode, BaseTab, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
 import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.store'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -66,7 +66,7 @@ export function emitRemoveTab(type: TabType, id: string): number {
   return emitRemoveTabs(type, [id])
 }
 
-export async function removeArtifactTabConfirmed(id: string): Promise<LayoutCommandCommitted | undefined> {
+export async function removeArtifactTabConfirmed(tabType: ArtifactViewerTabType, id: string): Promise<LayoutCommandCommitted | undefined> {
   const bridge = getLayoutBridge()
   if (!bridge)
     return undefined
@@ -75,7 +75,7 @@ export async function removeArtifactTabConfirmed(id: string): Promise<LayoutComm
       case: 'closeTabs',
       value: create(CloseTabsCommandSchema, {
         tabs: [
-          create(TabIdentSchema, { tabType: TabType.ARTIFACT, tabId: id }),
+          create(TabIdentSchema, { tabType, tabId: id }),
         ],
       }),
     },

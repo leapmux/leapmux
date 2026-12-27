@@ -67,6 +67,7 @@ export type DrawnRowKind = ChatRow['kind'] | 'unrecognized'
 
 export const ROW_KIND_FOR_CATEGORY: Record<MessageCategory['kind'], DrawnRowKind> = {
   artifact_publication: 'artifactPublication',
+  artifact_group_publication: 'artifactGroupPublication',
   hidden: 'hidden',
   notification: 'notification',
   tool_use: 'tool',
@@ -144,6 +145,27 @@ export const ROW_KIND_CASES: RowKindCase[] = [
       },
     },
     category: 'artifact_publication',
+  },
+  {
+    provider: Provider.CODEX,
+    source: MessageSource.LEAPMUX,
+    name: 'saved artifact group publication',
+    payload: {
+      artifactGroupPublication: {
+        groupId: 'group-1',
+        title: 'Checkout steps',
+        summary: '',
+        itemCount: 1,
+        subgroupCount: 0,
+        totalSize: 42,
+        kindCounts: [{ kind: 'markdown', count: 1 }],
+        previewItems: [
+          { relativePath: 'summary.md', title: 'Summary', kind: 'markdown', isGroup: false, artifactId: 'artifact-1', revisionId: 'revision-1', ordinal: 1 },
+        ],
+        mediaPreviews: [],
+      },
+    },
+    category: 'artifact_group_publication',
   },
   {
     provider: Provider.COMMAND_CODE,

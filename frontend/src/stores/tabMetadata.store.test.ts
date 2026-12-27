@@ -5,11 +5,11 @@ import { batch, createEffect, createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentGoalSnapshotSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, BackgroundTaskStatus, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalProgressSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
-import { AgentStateLevelSchema, ArtifactTabDetailsSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { AgentStateLevelSchema, ArtifactGroupTabDetailsSchema, ArtifactTabDetailsSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { inRoot } from '~/test-support/async'
@@ -1839,6 +1839,21 @@ describe('tabPayloadMetadata', () => {
       m.patchPayload('viewer', tabPayloadMetadata({ kind: 'artifact', workingDir: '', address }))
       expect(m.get('viewer')).toEqual({ hydrated: true, artifactAddress: address, title: 'Rollout plan' })
     })
+  })
+
+  it('maps an artifact group payload to its address and to what the Worker says about it', () => {
+    const address = create(ArtifactGroupAddressSchema, { ref: { groupId: 'g1' }, source: { reference: { case: 'tabId', value: 'viewer' } } })
+    expect(tabPayloadMetadata({
+      kind: 'artifactGroup',
+      workingDir: '',
+      address,
+      details: create(ArtifactGroupTabDetailsSchema, { title: 'Checkout', originAgentId: 'agent-1' }),
+    })).toEqual({ hydrated: true, artifactGroupAddress: address, title: 'Checkout', artifactOriginAgentId: 'agent-1' })
+
+    const m = createTabMetadataStore()
+    m.patch('viewer', { title: 'Checkout' })
+    m.patchPayload('viewer', tabPayloadMetadata({ kind: 'artifactGroup', workingDir: '', address }))
+    expect(m.get('viewer')).toEqual({ hydrated: true, artifactGroupAddress: address, title: 'Checkout' })
   })
 
   it('maps an image payload to its reference and its title', () => {

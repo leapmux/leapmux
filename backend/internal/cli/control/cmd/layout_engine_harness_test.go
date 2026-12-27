@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -233,7 +234,7 @@ func validateCommandsAgainstSnapshot(t *testing.T, state *leapmuxv1.LayoutStateS
 				RootAgentID: rootID,
 			}))
 		}
-		if tab.GetTab().GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if tabcreation.IsArtifactViewerTabType(tab.GetTab().GetTabType()) {
 			require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
 				return tx.ArtifactViewerLifetimes().Create(ctx, owner, store.ArtifactViewerLifetime{
 					TabID:       tab.GetTab().GetTabId(),

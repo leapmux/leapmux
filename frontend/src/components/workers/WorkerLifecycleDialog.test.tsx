@@ -9,7 +9,7 @@ import { SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerLifecycleAction as Action, GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, ReviewWorkerLifecycleResponseSchema, SshWorkerLifecycleTargetSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { WorkerLifecycleDialog } from './WorkerLifecycleDialog'
 
-function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView['phase'] = 'review', candidate?: string, includeTarget = true) {
+function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView['phase'] = 'review', candidate?: string, includeTarget = true, tabType = TabType.AGENT) {
   const controller = new AbortController()
   const scope = {
     userId: 'owner',
@@ -91,8 +91,8 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
       tabs: [
         {
           activity: AgentActivityState.WORKING,
-          type: TabType.AGENT,
-          live: true,
+          type: tabType,
+          live: tabType === TabType.AGENT,
           workspaceId: 'ws',
           workspace: 'Atlas',
           key: '1:a',
@@ -158,6 +158,12 @@ describe('WorkerLifecycleDialog', () => {
     expect(name.nextElementSibling).toBe(id)
     expect(screen.queryByText('Foreground')).toBeNull()
     expect(id).toBeVisible()
+  })
+
+  it('describes a saved artifact group in words', () => {
+    mount(Kind.FOREGROUND, 'restart', 'review', undefined, true, TabType.ARTIFACT_GROUP)
+    screen.getByText('View Affected Tabs').click()
+    expect(screen.getByText('Artifact group · Saved')).toBeInTheDocument()
   })
 
   it('discloses active work and restores focus to Cancel without tab exclusions', async () => {

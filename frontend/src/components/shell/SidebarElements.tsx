@@ -9,7 +9,7 @@ import type {
 } from './sidebarProps'
 import type { TabContext } from './tabContext'
 import type { useTerminalOperations } from './useTerminalOperations'
-import { mergeProps } from 'solid-js'
+import { mergeProps, splitProps } from 'solid-js'
 import { LeftSidebar } from '~/components/shell/LeftSidebar'
 import { RightSidebar } from '~/components/shell/RightSidebar'
 
@@ -75,7 +75,12 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
   // Captured rather than returned inline so `solid/reactivity` can see what the
   // merged object is and check its use; returning the call directly leaves the
   // rule unable to analyse it.
-  const commonProps = mergeProps(opts, {
+  //
+  // mergeProps skips an undefined value and answers from the earlier source, so a
+  // derived getter cannot withdraw a prop that `opts` also holds. The merge
+  // therefore leaves that prop out of `opts`.
+  const [, passThrough] = splitProps(opts, ['onFileOpenAsChild', 'onOpenArtifactAsChild', 'onOpenArtifactGroupAsChild'])
+  const commonProps = mergeProps(passThrough, {
     get isCollapsed() { return display?.isCollapsed() ?? false },
     onExpand: display?.onExpand ?? (() => {}),
     ...(display?.initialOpenSections !== undefined
@@ -97,6 +102,9 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
       return opts.isActiveWorkspaceArchived || opts.inspectingDraft
         ? undefined
         : opts.onFileOpenAsChild
+    },
+    get onOpenArtifactGroupAsChild() {
+      return opts.isActiveWorkspaceArchived ? undefined : opts.onOpenArtifactGroupAsChild
     },
     get onOpenArtifactAsChild() {
       return opts.isActiveWorkspaceArchived ? undefined : opts.onOpenArtifactAsChild

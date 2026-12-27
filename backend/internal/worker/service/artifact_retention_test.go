@@ -49,14 +49,14 @@ func TestArtifactRetentionUsesTheSamePassAsTranscriptRetention(t *testing.T) {
 		MessageID: row.ID, BlockLocator: "published", RevisionID: "revision-old",
 	}))
 
-	runCleanup(ctx, svc.DB, svc.InputQueue, closed.ClosedAt.Time.Add(cleanupRetention-time.Millisecond))
+	runCleanup(ctx, svc.DB, svc.InputQueue, closed.ClosedAt.Time.Add(cleanupRetention-time.Millisecond), nil)
 	request := db.GetArtifactRevisionParams{OwnerUserID: svc.RegisteredBy().String(), ID: "revision-old"}
 	_, err = svc.Queries.GetArtifactRevision(ctx, request)
 	require.NoError(t, err, "a resumable transcript still protects the old artifact")
 	_, err = svc.Queries.GetMessageByAgentAndID(ctx, db.GetMessageByAgentAndIDParams{AgentID: row.AgentID, ID: row.ID})
 	require.NoError(t, err)
 
-	runCleanup(ctx, svc.DB, svc.InputQueue, closed.ClosedAt.Time.Add(cleanupRetention+time.Millisecond))
+	runCleanup(ctx, svc.DB, svc.InputQueue, closed.ClosedAt.Time.Add(cleanupRetention+time.Millisecond), nil)
 	_, err = svc.Queries.GetMessageByAgentAndID(ctx, db.GetMessageByAgentAndIDParams{AgentID: row.AgentID, ID: row.ID})
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	_, err = svc.Queries.GetArtifactRevision(ctx, request)
@@ -111,7 +111,7 @@ func collectDuringArtifactRequest(t *testing.T, svc *Service, cutoff sqltime.SQL
 		}
 		startRequest()
 		testutil.Receive(t, atPublish, "the local transaction to commit before Hub publication")
-		runCleanup(ctx, svc.DB, svc.InputQueue, now)
+		runCleanup(ctx, svc.DB, svc.InputQueue, now, nil)
 		release()
 	} else {
 		// Hold the transcript cleanup's write transaction before launching the
@@ -129,7 +129,7 @@ func collectDuringArtifactRequest(t *testing.T, svc *Service, cutoff sqltime.SQL
 		require.NoError(t, err)
 		require.Positive(t, count, "the collector removes the retained source inside its transaction")
 		require.NoError(t, tx.Commit())
-		runCleanup(ctx, svc.DB, svc.InputQueue, now)
+		runCleanup(ctx, svc.DB, svc.InputQueue, now, nil)
 	}
 	return testutil.Receive(t, finished, "the concurrent artifact request to finish")
 }
@@ -246,10 +246,10 @@ func TestArtifactRetentionUsesNewestRevisionAgeInFamily(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.DB.ExecContext(t.Context(), "DELETE FROM messages")
 	require.NoError(t, err)
-	_, err = removeExpiredArtifacts(t.Context(), svc.DB, svc.Queries, sqltime.NewSQLiteTime(atCutoff))
+	_, err = removeExpiredArtifacts(t.Context(), svc.DB, svc.Queries, sqltime.NewSQLiteTime(atCutoff), nil)
 	require.NoError(t, err)
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_families": 1, "artifact_revisions": 2, "artifact_snapshots": 2})
-	_, err = removeExpiredArtifacts(t.Context(), svc.DB, svc.Queries, sqltime.NewSQLiteTime(atCutoff.Add(time.Millisecond)))
+	_, err = removeExpiredArtifacts(t.Context(), svc.DB, svc.Queries, sqltime.NewSQLiteTime(atCutoff.Add(time.Millisecond)), nil)
 	require.NoError(t, err)
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_families": 0, "artifact_revisions": 0, "artifact_snapshots": 0})
 }

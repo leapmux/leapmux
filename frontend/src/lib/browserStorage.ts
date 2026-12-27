@@ -128,6 +128,8 @@ export type { KeyInvalidationChange, StorageWrite } from './browserStorageDb'
 export const KEY_BROWSER_PREFS = 'browser-prefs'
 export const KEY_MRU_AGENT_PROVIDERS = 'mru-agent-providers'
 export const KEY_MRU_LAUNCHER_MODELS = 'mru-launcher-models'
+/** The width of the tree pane in an artifact group tab, in pixels. */
+export const KEY_ARTIFACT_GROUP_TREE_WIDTH = 'artifact-group-tree-width'
 export const KEY_KEY_PINS = 'key-pins'
 /**
  * The key pin store's removal revision: a counter that every pin removal
@@ -393,6 +395,14 @@ export const LOCAL_KEY_SPECS = {
   },
   // `sync`: read inside `LauncherModelPicker` when opening the model menu.
   [KEY_MRU_LAUNCHER_MODELS]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  // `sync`: read while an artifact group tab mounts, so that the tree pane opens at
+  // its width and does not move the gallery after the first paint.
+  [KEY_ARTIFACT_GROUP_TREE_WIDTH]: {
     match: 'exact',
     scope: 'account',
     ttlMs: YEAR_MS,

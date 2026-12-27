@@ -100,7 +100,10 @@ type Service struct {
 	creations           *tabCreationCoordinator
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
-	artifactTransfers   artifactDiscoveryTransfers
+	discoveryUploads    stagedUploadManager
+	groupUploads        stagedUploadManager
+	thumbnailCache      *artifactThumbnailCache
+	archiveCache        *artifactArchiveCache
 	skillsMu            sync.Mutex
 	identityWriteMu     sync.Mutex
 	identityMu          sync.RWMutex
@@ -951,6 +954,10 @@ func New(cfg Config) *Service {
 	}
 	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
 	svc.browserTabs = newBrowserTabState()
+	svc.discoveryUploads.label = "artifact discovery"
+	svc.groupUploads.label = "artifact group upload"
+	svc.thumbnailCache = newArtifactThumbnailCache()
+	svc.archiveCache = newArtifactArchiveCache()
 	svc.startedAt = cfg.Clock.Now()
 	svc.devServers = svc.newDevServerLister(cfg.Clock, machineDevServerSources())
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)

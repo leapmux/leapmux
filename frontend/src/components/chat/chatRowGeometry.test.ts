@@ -20,6 +20,7 @@ import { kindScopedLayoutKey, messageBandKind } from './chatRowGeometry'
  */
 const BAND_BY_KIND: Record<MessageCategory['kind'], MessageBandKind | undefined> = {
   artifact_publication: undefined,
+  artifact_group_publication: undefined,
   assistant_text: 'text',
   assistant_thinking: 'thought',
   assistant_plan: undefined,
@@ -45,6 +46,7 @@ const SCOPED_KEY_BY_KIND: Record<MessageCategory['kind'], string> = {
   assistant_thinking: '|t:1',
   assistant_plan: '',
   artifact_publication: '',
+  artifact_group_publication: '',
   assistant_text: '',
   control_response: '',
   hidden: '',

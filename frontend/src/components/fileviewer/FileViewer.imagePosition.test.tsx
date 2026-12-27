@@ -21,7 +21,7 @@ vi.mock('~/api/workerRpc', () => ({
     statFile: vi.fn(),
   },
   workerArtifact: {
-    listArtifacts: vi.fn().mockResolvedValue({ artifacts: [] }),
+    listArtifacts: vi.fn().mockResolvedValue({ entries: [] }),
   },
 }))
 

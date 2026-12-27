@@ -19,6 +19,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/semanticevents"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
@@ -1395,14 +1396,15 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendNotFoundError(sender, "tab payload not found")
 			return
 		}
-		details, err := svc.TabPayloads.artifactDetails(ctx, caller.UserID, payload)
+		details, err := svc.TabPayloads.viewerDetails(ctx, caller.UserID, payload)
 		if err != nil {
 			sendInternalError(sender, err.Error())
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.GetTabPayloadResponse{
-			Payload:         payload,
-			ArtifactDetails: details[artifactRevisionID(payload)],
+			Payload:              payload,
+			ArtifactDetails:      details.artifact(payload),
+			ArtifactGroupDetails: details.group(payload),
 		})
 	})
 
@@ -5265,7 +5267,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 // carries, and whether a scope applies.
 //
 // Every real TabType has an explicit scope: AGENT and IMAGE use agent:read,
-// ARTIFACT and ARTIFACTS use artifact:read, TERMINAL uses terminal:read,
+// ARTIFACT, ARTIFACT_GROUP, and ARTIFACTS use artifact:read, TERMINAL uses terminal:read,
 // BROWSER uses browser:read, and FILE uses file:read. TAB_TYPE_UNSPECIFIED
 // returns (_, false) and callerReadsTabType fails closed on it.
 //
@@ -5276,7 +5278,7 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_USAGE:
 		return leapmuxv1.Scope_SCOPE_AGENT_READ, true
-	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
@@ -5293,7 +5295,7 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 // callerReadsTabType reports whether this caller may learn the facts a tab of
 // this kind carries. Fails closed on TAB_TYPE_UNSPECIFIED.
 func callerReadsTabType(caller channel.Caller, tabType leapmuxv1.TabType) bool {
-	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !isDirectArtifactCaller(caller) {
+	if tabcreation.IsArtifactViewerTabType(tabType) && !isDirectArtifactCaller(caller) {
 		return false
 	}
 	scope, governed := tabTypeReadScope(tabType)

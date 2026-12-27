@@ -23,7 +23,7 @@ import { cmpStr } from '~/lib/sync/id'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { hasDiffStats, repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
-import { isAgentTab, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
+import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import {
   branchKey,
@@ -67,7 +67,7 @@ export function formatCheckoutLabel(shortRepo: string, branchName: string | null
 }
 
 function isViewerPlaceTab(tab: Tab): boolean {
-  return tab.type === TabType.ARTIFACT
+  return isArtifactViewerTabType(tab.type)
     || tab.type === TabType.IMAGE
     || tab.type === TabType.ARTIFACTS
     || tab.type === TabType.USAGE
@@ -79,7 +79,7 @@ function isViewerPlaceTab(tab: Tab): boolean {
  *
  * Terminals use `shellStartDir || workingDir` so interactive `cd` never moves
  * a terminal out of its folder Place. Files fall back to their parent directory.
- * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACTS`, `USAGE`) have no directory.
+ * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACT_GROUP`, `ARTIFACTS`, `USAGE`) have no directory.
  */
 export function effectiveTabDirectory(tab: Tab): string {
   if (isViewerPlaceTab(tab))

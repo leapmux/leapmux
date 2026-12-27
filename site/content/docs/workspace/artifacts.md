@@ -113,6 +113,10 @@ LeapMux deletes old artifacts to free space. It never deletes one that a message
 - **An artifact that an agent published:** LeapMux can delete it 7 days after its last version.
 - **An artifact that you saved, or that a terminal published:** It stays until you hide it. LeapMux can delete it 7 days after you hide it.
 
+## Artifact groups
+
+An **artifact group** holds related artifacts, such as the screenshots and the report of one test run. It shows as one card in the chat and as one row in the **Artifacts Library**, and it opens as a gallery. Each artifact in it keeps its own versions. See [Artifact Groups](/docs/workspace/artifact-groups/).
+
 ## HTML artifacts
 
 {{< tip-of-the-day >}}
@@ -158,8 +162,10 @@ An agent uses these commands during its turn, and you can use them in a terminal
 Three rules are useful in a script:
 
 - **Title:** An HTML page, an image, or a binary file supplies no title. Give one with `--title`, also for each new version. Without it, the title is the name of the file.
-- **Author:** Only the agent or the terminal that published an artifact can add a version to it. When another one runs `revise`, LeapMux creates a new artifact with version 1.
+- **Another writer:** Each agent and each terminal tab of your account can add a version to an artifact, also when another one published it. Pass `--fork` to keep the original as it is. The command then creates a new artifact with version 1.
 - **Two writers:** Pass `--base-revision` with the `revisionId` of the last answer. The command then fails when somebody else published a version after yours.
+
+To publish a whole folder at once, see [Publish a folder from a command](/docs/workspace/artifact-groups/#publish-a-folder-from-a-command).
 
 To read from standard input, use `--input -` and give the kind with `--kind`. To get the bytes of an artifact, run `leapmux artifact get <artifact> --output <file>`. The [artifact command reference](/docs/reference/commands/artifacts/) lists every flag.
 
@@ -170,9 +176,13 @@ To read from standard input, use `--input -` and give the kind with `--kind`. To
 | Size of one artifact | 10 MiB |
 | CSV or TSV table | 2,000 rows, 128 columns, and 20,000 cells |
 | PNG, JPEG, GIF, or WebP image | 8,192 pixels on each side, and 16,777,216 pixels in total |
+| Artifact group | 200 artifacts and 100 MiB, in at most 64 subgroups and 8 levels |
+| One command that publishes a group | 50 MiB |
+| Picture in a card or in the gallery | 480 pixels on the longer side. An SVG above 512 KiB shows an icon |
 
 ## Related
 
+- [Artifact Groups](/docs/workspace/artifact-groups/): a gallery of related artifacts.
 - [Fix Artifact Problems](/docs/troubleshooting/artifacts/): a failed publication, table, link, or HTML preview.
 - [Files and Diffs](/docs/workspace/files-and-diffs/): open and save a file.
 - [Trust Model](/docs/security/trust-model/): where the content is, and who can read it.

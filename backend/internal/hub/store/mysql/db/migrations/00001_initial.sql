@@ -424,7 +424,7 @@ CREATE TABLE layout_tabs (
     tab_id             VARCHAR(255) NOT NULL CHECK (tab_id <> ''),
     workspace_id       VARCHAR(255) NOT NULL,
     tile_id            VARCHAR(255) NOT NULL,
-    tab_type           INT NOT NULL CHECK (tab_type BETWEEN 1 AND 8),
+    tab_type           INT NOT NULL CHECK (tab_type BETWEEN 1 AND 9),
     worker_id          VARCHAR(255) NOT NULL DEFAULT '',
     position           TEXT NOT NULL,
     parent_tab_id      VARCHAR(255) NOT NULL DEFAULT '',

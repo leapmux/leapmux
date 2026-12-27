@@ -28,6 +28,7 @@ test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 | An animation, an interactive chart, or a report with its own layout | Write one self-contained `.html` file, and publish it |
 | A screenshot, an image, an SVG, or a PDF | Publish the file |
 | A data table, or a file to download | Publish the `.csv`, the `.tsv`, or any other file |
+| Two or more related files, such as the screenshots and the report of one test run | Publish them as one [artifact group](#4-publish) |
 | A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
 
 Publish each plan and each report that you write for the user, also when you saved it as a file in the workspace. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
@@ -59,11 +60,21 @@ leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --j
 - **Scratch files:** write a source that the user does not need in the workspace under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 - **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
 
-Keep the `artifactId` of the receipt. Tell the user that the artifact exists only after the receipt arrives. When the command fails, put the useful content into the reply, and state the error.
+Publish two or more related files as one artifact group, with one command. The chat then shows one card for all of them, and the user steps through them in one tab:
+
+```sh
+leapmux artifact group publish "$LEAPMUX_DIR/tmp/checkout" --title 'Checkout verification' \
+  --summary 'Six screenshots, a report, and the timings' --json
+```
+
+- **Subgroups:** each directory inside the given one becomes a subgroup, such as `desktop/` and `mobile/`. Give the files short names, because the user sees them.
+- **What to leave out:** `--exclude '*.log'` skips the files that the user does not need.
+
+Keep the `artifactId` or the `groupId` of the receipt. Tell the user that the artifact exists only after the receipt arrives. When the command fails, put the useful content into the reply, and state the error.
 
 ## 5. Revise
 
-When you change something that you published, publish a new version of it, not a new artifact. The user can then compare the versions in one tab:
+When you change something that is already an artifact, publish a new version of it, not a new artifact. This also applies to the artifact of another agent or terminal. The user can then compare the versions in one tab:
 
 ```sh
 leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
@@ -72,8 +83,17 @@ leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
 
 - `revise` keeps the kind, but not the title and the summary. Pass `--title` again when the document does not supply it.
 - `leapmux browser screenshot --revise "$ARTIFACT_ID" --json` captures the page again as the next version.
-- You can add a version only to an artifact that you published. For the artifact of another agent or terminal, the command creates a new artifact. Use the `artifactId` of the new receipt from then on.
+- To keep the original as it is, such as for an alternative design, pass `--fork`. The command then creates a new artifact at version 1. Use the `artifactId` of the new receipt from then on.
+- When the command says that the source or the revision is unavailable, it cannot use that revision as its base. One reason is that its tab is in an archived workspace. Publish a new artifact instead.
 - Without `--base-revision`, the command appends to the newest version. Pass `--base-revision <revisionId>` when it must fail after somebody else published a version. You do not need the `--source-*` flags, because the command finds the artifact in the library.
+
+For a group, give the same directory again. The command compares the files by their paths in the group, publishes a new version of each file that changed, and adds the new files:
+
+```sh
+leapmux artifact group revise "$GROUP_ID" "$LEAPMUX_DIR/tmp/checkout" --json
+```
+
+A file that is no longer in the directory stays in the group. Pass `--prune` only when the directory holds the whole group, because it removes every artifact that the directory does not hold.
 
 ## 6. Find, read, and hide
 
@@ -81,6 +101,10 @@ leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
 leapmux artifact list --kind markdown,svg --query design --json
 leapmux artifact get "$ARTIFACT_ID" --output design.md
 leapmux artifact hide "$ARTIFACT_ID"
+leapmux artifact group list --query checkout --json
+leapmux artifact group get "$GROUP_ID" --json
+leapmux artifact group get "$GROUP_ID" --output checkout.zip
+leapmux artifact group hide "$GROUP_ID"
 ```
 
-`get` always writes the raw bytes of the artifact, also with `--json`, so give `--output`. To see the newest version number, use `list`. `hide` takes an old artifact out of the library, and the cards in chats still open it. `leapmux artifact hide "$ARTIFACT_ID" --undo` brings it back.
+`get` always writes the raw bytes of the artifact, also with `--json`, so give `--output`. To see the newest version number, use `list`. `hide` takes an old artifact out of the library, and the cards in chats still open it. `leapmux artifact hide "$ARTIFACT_ID" --undo` brings it back. The commands for a group work the same way, but `group get` lists the content of the group without `--output`, and writes a ZIP file with it.

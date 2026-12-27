@@ -13,7 +13,7 @@ import type { WorkspaceStartActions } from '~/components/workspace/workspaceStar
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { PendingPlaceActions } from '~/components/workspace/WorkspaceTabTree'
 import type { PendingReason } from '~/components/workspace/workspaceTabTree.model'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -107,10 +107,12 @@ export interface SidebarSharedOptionalProps {
   // Artifacts section
   artifactWorkers?: readonly ArtifactCatalogWorkerTarget[] | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
-  activeArtifactTarget?: { workerId: string, artifactId: string } | undefined
+  activeArtifactTarget?: { workerId: string, artifactId: string, kind?: 'artifact' | 'group' | undefined } | undefined
   workspaceArchived?: boolean | undefined
   onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
+  onOpenArtifactGroup?: ((workerId: string, address: ArtifactGroupAddress, title?: string) => void) | undefined
+  onOpenArtifactGroupAsChild?: ((workerId: string, address: ArtifactGroupAddress, title?: string) => void) | undefined
   onOpenArtifactsLibrary?: ((workerId: string, workingDir: string) => void) | undefined
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => void | Promise<boolean>) | undefined
   /** Cached display-name lookup for Workers before full `WorkerInfo` hydrates. */

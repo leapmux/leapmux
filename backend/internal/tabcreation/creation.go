@@ -114,9 +114,18 @@ func TabTypeParticipatesInGit(tt leapmuxv1.TabType) bool {
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_USAGE:
 		return false
 	}
 	return false
+}
+
+// IsArtifactViewerTabType reports whether a tab of this kind shows saved artifact
+// data through a pin. The Hub records the lifetime of such a tab, and the Worker
+// releases its pin only after a positive proof that the Hub closed the tab. An
+// inventory that omits the tab is no proof.
+func IsArtifactViewerTabType(tt leapmuxv1.TabType) bool {
+	return tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT || tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP
 }

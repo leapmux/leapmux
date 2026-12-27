@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -920,6 +921,63 @@ func TestBrowserScreenshot_PublishLocalWorkerAndRevise(t *testing.T) {
 	assert.Contains(t, artifactFail.Message, "subagents cannot publish artifacts")
 	require.NotEmpty(t, artifactFail.Hints)
 	assert.Contains(t, artifactFail.Hints[0], "quake terminals are not supported")
+}
+
+func TestBrowserArtifactPublishSupportsForkAndGroup(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var published []*leapmuxv1.PublishArtifactRequest
+	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
+		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure: answerRPC(func(req *leapmuxv1.PublishArtifactRequest) (proto.Message, error) {
+			published = append(published, req)
+			return fakeArtifactView("a1", "r1", 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, "image/png", "", "", 1, nil), nil
+		}),
+		leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure: func([]byte) (proto.Message, error) {
+			return &leapmuxv1.ListArtifactRevisionsResponse{Revisions: []*leapmuxv1.ArtifactRevisionView{
+				fakeArtifactView("a1", "r1", 1, leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, "image/png", "", "", 1, nil),
+			}}, nil
+		},
+	}}
+	startBrowserIPC(t, &recordingHub{}, w)
+
+	for name, command := range map[string]struct{ capture, publish []string }{
+		"screenshot": {[]string{"screenshot"}, []string{"--publish"}},
+		"downloads":  {[]string{"downloads", "--save", "d1complete000000"}, []string{"--publish"}},
+		"report":     {[]string{"report"}, []string{"--publish"}},
+		"picks":      {[]string{"picks", "--publish-crop", "pick-1"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := func(args ...string) cliOutcome {
+				published = nil
+				return runControl(t, slices.Concat([]string{"browser"}, command.capture, args)...)
+			}
+			run(append(command.publish, "--group", "g1", "--group-path", "shot.png", "--no-card")...).Data(t)
+			require.Len(t, published, 1)
+			assert.Equal(t, "g1", published[0].GetParentGroupId())
+			assert.Equal(t, "shot.png", published[0].GetGroupRelativePath())
+			assert.True(t, published[0].GetSuppressCard())
+			assert.False(t, published[0].GetFork())
+
+			run("--revise", "a1", "--fork", "--group", "g1").Data(t)
+			require.Len(t, published, 1)
+			assert.True(t, published[0].GetFork())
+			assert.Equal(t, "g1", published[0].GetParentGroupId())
+			assert.Equal(t, "a1", published[0].GetBase().GetRef().GetArtifactId())
+
+			for _, args := range [][]string{
+				append(command.publish, "--fork"),
+				append(command.publish, "--group-path", "x.png"),
+				append(command.publish, "--group", "g1", "--group-path", "x/y.png"),
+				{"--revise", "a1", "--group", "g1"},
+			} {
+				run(args...).requireFailure(t, cli.CodeUsage)
+				assert.Empty(t, published, "%v", args)
+			}
+		})
+	}
+	for _, flag := range []string{"--fork", "--no-card", "--group=g1", "--group-path=x"} {
+		runControl(t, "browser", "screenshot", flag).requireFailure(t, cli.CodeUsage)
+		runControl(t, "browser", "picks", flag).requireFailure(t, cli.CodeUsage)
+	}
 }
 
 func TestBrowserScreenshot_PublishCrossWorkerFallback(t *testing.T) {

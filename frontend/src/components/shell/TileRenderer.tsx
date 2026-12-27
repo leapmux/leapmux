@@ -12,6 +12,8 @@ import type { PayloadOpenOrigin } from './useTabCreation'
 import type { BrowserOpen, StructuralClose } from './useTabOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
+import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
+import type { ArtifactRevisionMeta, ArtifactViewerHandlers } from '~/components/artifacts/ArtifactTabView'
 import type { LibraryFocus } from '~/components/artifacts/libraryPosition'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -24,7 +26,7 @@ import type { StoredReadPosition } from '~/components/chat/timeline/readPosition
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ArtifactAddress, ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactAddressSchema, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { SetTabParentCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -43,7 +45,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab, UsageTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab, UsageTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -53,6 +55,7 @@ import { createComputed, createEffect, createMemo, createSignal, For, mapArray, 
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
+import { ArtifactGroupTabView } from '~/components/artifacts/ArtifactGroupTabView'
 import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { focusedLibraryAction } from '~/components/artifacts/libraryPosition'
@@ -240,6 +243,8 @@ interface TileRendererOpts {
   onGoalAction?: (agentId: string, action: GoalAction) => void
   onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined, title?: string | undefined, targetTabId?: string | undefined }, mode?: ArtifactViewMode) => void
   onOpenArtifactAsChild?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, title?: string, mode?: ArtifactViewMode) => void
+  onOpenArtifactGroup?: (address: ArtifactGroupAddress, origin: { workerId: string, tileId: string, workspaceId: string, title?: string | undefined }, initialSelection?: ArtifactGroupLeafSelection) => void
+  onOpenArtifactGroupAsChild?: (address: ArtifactGroupAddress, origin: { workerId: string, tileId: string, workspaceId: string }, title?: string) => void
   onOpenBrowserTab?: (open: BrowserOpen, origin?: PayloadOpenOrigin) => void
   originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
   onRevealArtifactOrigin?: (tab: Tab) => void
@@ -491,7 +496,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       finishArtifactOriginSeek(current && outcome === 'found')
       if (current && outcome === 'missing') {
         const viewer = seek.viewerId
-          ? (view.getArtifactTab(seek.viewerId) ?? view.getArtifactsTab(seek.viewerId))
+          ? (view.getArtifactTab(seek.viewerId) ?? view.getArtifactGroupTab(seek.viewerId) ?? view.getArtifactsTab(seek.viewerId))
           : undefined
         if (viewer && opts.onRevealArtifactOrigin)
           opts.onRevealArtifactOrigin(viewer)
@@ -1380,6 +1385,93 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : {}),
       })
     }
+    const openTileArtifactGroup = (workerId: string, workspaceId: string, address: ArtifactGroupAddress, title?: string) =>
+      opts.onOpenArtifactGroup?.(address, { workerId, workspaceId, tileId, title })
+    /**
+     * What an artifact viewer needs from its tab. A tab of one artifact and a tab of a
+     * group share it, because both show one artifact version at a time.
+     */
+    const createArtifactViewerHost = (viewerTabId: string, viewerTab: () => ArtifactTab | ArtifactGroupTab | undefined) => {
+      const [meta, setMeta] = createSignal<ArtifactRevisionMeta>()
+      const workingDir = () => {
+        const shown = meta()
+        // The version knows its own directory. The directories after it are guesses
+        // for a version that has none, or whose source this caller may not see.
+        if (shown?.workingDir)
+          return shown.workingDir
+        const originDir = shown?.originAgentId
+          ? view.getAgentTab(shown.originAgentId)?.workingDir
+          : undefined
+        if (originDir)
+          return originDir
+        const current = viewerTab()
+        if (current?.workingDir)
+          return current.workingDir
+        if (current?.workspaceId && current.workerId) {
+          return view.forWorkspace(current.workspaceId).find(
+            candidate => candidate.workerId === current.workerId && candidate.workingDir,
+          )?.workingDir ?? ''
+        }
+        return ''
+      }
+      const localLinkContext = buildLocalLinkContext({
+        workerId: () => viewerTab()?.workerId ?? '',
+        baseDir: workingDir,
+        workingDir,
+        homeDir: () => workerInfoStore.getHomeDir(viewerTab()?.workerId ?? ''),
+        activateSource: () => activateTabSource(viewerTab()),
+      })
+      const viewer: ArtifactViewerHandlers = {
+        backToMessage: (...source) => backToArtifactMessage(viewerTabId, ...source),
+        onOpenProvenanceInBrowser: (prov) => {
+          const existing = prov.tabId
+            ? view.getBrowserTab(prov.tabId)
+            : undefined
+          if (existing) {
+            revealTab(existing)
+            return
+          }
+          if (isSyntheticOfflineDocumentUrl(prov.sanitizedUrl)) {
+            showWarnToast(
+              'Cannot reopen offline preview',
+              'The originating offline preview tab is closed.',
+            )
+            return
+          }
+          const current = viewerTab()
+          if (current?.workerId) {
+            openBrowserTab?.({
+              hostWorkerId: current.workerId,
+              workingDir: workingDir(),
+              ...(prov.sanitizedUrl
+                ? { url: prov.sanitizedUrl }
+                : {}),
+            })
+          }
+        },
+        onOpenInOfflineBrowserTab: (info) => {
+          const current = viewerTab()
+          if (current?.workerId)
+            openOfflineArtifactTab(current.workerId, workingDir(), info.address, info.title)
+        },
+        selectionDestination: (agentId) => {
+          const source = viewerTab()
+          const dir = workingDir()
+          return source?.workerId
+            ? resolveSelectionDestination({
+                workerId: source.workerId,
+                ...(agentId
+                  ? { agentId }
+                  : {}),
+                ...(dir
+                  ? { workingDir: dir }
+                  : {}),
+              })
+            : undefined
+        },
+      }
+      return { localLinkContext, viewer, onRevisionMeta: setMeta }
+    }
     const terminalTab = () => {
       const t = tab()
       return t?.type === TabType.TERMINAL
@@ -1430,6 +1522,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const file: FileTab[] = []
       const image: ImageTab[] = []
       const artifact: ArtifactTab[] = []
+      const artifactGroup: ArtifactGroupTab[] = []
       const artifacts: ArtifactsTab[] = []
       const terminal: TerminalTab[] = []
       const browser: BrowserTab[] = []
@@ -1443,6 +1536,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           image.push(t)
         else if (t.type === TabType.ARTIFACT)
           artifact.push(t)
+        else if (t.type === TabType.ARTIFACT_GROUP)
+          artifactGroup.push(t)
         else if (t.type === TabType.ARTIFACTS)
           artifacts.push(t)
         else if (t.type === TabType.TERMINAL)
@@ -1457,6 +1552,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         file,
         image,
         artifact,
+        artifactGroup,
         artifacts,
         terminal,
         browser,
@@ -1483,6 +1579,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileFileTabIds = createStableKeys(() => tabsByType().file, t => t.id)
     const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
     const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
+    const tileArtifactGroupTabIds = createStableKeys(() => tabsByType().artifactGroup, t => t.id)
     const tileArtifactsTabIds = createStableKeys(() => tabsByType().artifacts, t => t.id)
     const tileBrowserTabIds = createStableKeys(() => tabsByType().browser, t => t.id)
     const tileUsageTabIds = createStableKeys(() => tabsByType().usage, t => t.id)
@@ -1826,6 +1923,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                                 opts.onOpenArtifactAsChild?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, title, mode)
                             }
                           : undefined}
+                        onOpenArtifactGroup={(address, initialSelection) => {
+                          const origin = agent()
+                          if (origin?.workerId)
+                            opts.onOpenArtifactGroup?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, initialSelection)
+                        }}
+                        onOpenArtifactGroupAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactGroupAsChild
+                          ? (address, title) => {
+                              const origin = agent()
+                              if (origin?.workerId)
+                                opts.onOpenArtifactGroupAsChild?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, title)
+                            }
+                          : undefined}
                         isChildTranscript={isSubagentTab(agent())}
                         messages={chatStore.getMessages(agentId)}
                         messageVersion={chatStore.getMessageVersion(agentId)}
@@ -2069,31 +2178,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             {(artifactTabId) => {
               const artifact = () => view.getArtifactTab(artifactTabId)
               const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
-              const [originAgentId, setOriginAgentId] = createSignal('')
-              const artifactWorkingDir = () => {
-                const origin = originAgentId()
-                if (origin) {
-                  const dir = view.getAgentTab(origin)?.workingDir
-                  if (dir)
-                    return dir
-                }
-                const current = artifact()
-                if (current?.workingDir)
-                  return current.workingDir
-                if (current?.workspaceId && current.workerId) {
-                  return view.forWorkspace(current.workspaceId).find(
-                    candidate => candidate.workerId === current.workerId && candidate.workingDir,
-                  )?.workingDir ?? ''
-                }
-                return ''
-              }
-              const artifactLocalLinkContext = buildLocalLinkContext({
-                workerId: () => artifact()?.workerId ?? '',
-                baseDir: artifactWorkingDir,
-                workingDir: artifactWorkingDir,
-                homeDir: () => workerInfoStore.getHomeDir(artifact()?.workerId ?? ''),
-                activateSource: () => activateTabSource(artifact()),
-              })
+              const host = createArtifactViewerHost(artifactTabId, artifact)
               return (
                 <div role="tabpanel" id={`panel-${artifactTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
                   <Show
@@ -2107,7 +2192,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     )}
                   >
                     {address => (
-                      <MarkdownLocalLinkProvider value={artifactLocalLinkContext}>
+                      <MarkdownLocalLinkProvider value={host.localLinkContext}>
                         <ArtifactTabView
                           workerId={artifact()?.workerId ?? ''}
                           workspaceId={artifact()?.workspaceId ?? ''}
@@ -2122,7 +2207,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                               emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
                           }}
                           onRevisionMeta={(meta) => {
-                            setOriginAgentId(meta.originAgentId)
+                            host.onRevisionMeta(meta)
                             metadata.patch(artifactTabId, {
                               title: meta.title,
                               artifactOriginAgentId: meta.originAgentId,
@@ -2140,55 +2225,64 @@ export function createTileRenderer(opts: TileRendererOpts) {
                               targetTabId: origin.id,
                             })
                           }}
-                          backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
-                          onOpenProvenanceInBrowser={(prov) => {
-                            const existing = prov.tabId
-                              ? view.getBrowserTab(prov.tabId)
-                              : undefined
-                            if (existing) {
-                              revealTab(existing)
-                              return
-                            }
-                            if (isSyntheticOfflineDocumentUrl(prov.sanitizedUrl)) {
-                              showWarnToast(
-                                'Cannot reopen offline preview',
-                                'The originating offline preview tab is closed.',
-                              )
-                              return
-                            }
-                            const current = artifact()
-                            if (current?.workerId) {
-                              openBrowserTab?.({
-                                hostWorkerId: current.workerId,
-                                workingDir: artifactWorkingDir(),
-                                ...(prov.sanitizedUrl
-                                  ? { url: prov.sanitizedUrl }
-                                  : {}),
-                              })
-                            }
-                          }}
-                          onOpenInOfflineBrowserTab={(info) => {
-                            const current = artifact()
-                            const address = info?.address ?? current?.artifactAddress
-                            if (current?.workerId && address)
-                              openOfflineArtifactTab(current.workerId, artifactWorkingDir(), address, info?.title)
-                          }}
+                          {...host.viewer}
                           closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
-                          selectionDestination={(agentId) => {
-                            const source = artifact()
-                            const workingDir = artifactWorkingDir()
-                            return source?.workerId
-                              ? resolveSelectionDestination({
-                                  workerId: source.workerId,
-                                  ...(agentId
-                                    ? { agentId }
-                                    : {}),
-                                  ...(workingDir
-                                    ? { workingDir }
-                                    : {}),
-                                })
-                              : undefined
+                        />
+                      </MarkdownLocalLinkProvider>
+                    )}
+                  </Show>
+                </div>
+              )
+            }}
+          </For>
+
+          <For each={tileArtifactGroupTabIds()}>
+            {(groupTabId) => {
+              const groupTab = () => view.getArtifactGroupTab(groupTabId)
+              const visible = () => tab()?.type === TabType.ARTIFACT_GROUP && tab()?.id === groupTabId
+              const host = createArtifactViewerHost(groupTabId, groupTab)
+              return (
+                <div role="tabpanel" id={`panel-${groupTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                  <Show
+                    when={groupTab()?.artifactGroupAddress}
+                    fallback={(
+                      <div class={styles.placeholder}>
+                        {metadata.get(groupTabId)?.hydrated
+                          ? 'The saved artifact group reference is unavailable.'
+                          : 'Loading artifact group…'}
+                      </div>
+                    )}
+                  >
+                    {address => (
+                      <MarkdownLocalLinkProvider value={host.localLinkContext}>
+                        <ArtifactGroupTabView
+                          tabId={groupTabId}
+                          workerId={groupTab()?.workerId ?? ''}
+                          workspaceId={groupTab()?.workspaceId ?? ''}
+                          workspaceArchived={isActiveWorkspaceArchived()}
+                          address={address()}
+                          visible={visible()}
+                          leafTarget={metadata.get(groupTabId)?.artifactGroupLeafTarget}
+                          onLeafTargetConsumed={(nonce) => {
+                            if (metadata.get(groupTabId)?.artifactGroupLeafTarget?.nonce === nonce)
+                              metadata.patch(groupTabId, { artifactGroupLeafTarget: null })
                           }}
+                          onGroupMeta={meta => metadata.patch(groupTabId, {
+                            title: meta.title,
+                            artifactOriginAgentId: meta.originAgentId,
+                          })}
+                          onRevisionMeta={host.onRevisionMeta}
+                          onOpenGroupInTab={(next, title) => {
+                            const current = groupTab()
+                            if (current?.workerId)
+                              openTileArtifactGroup(current.workerId, current.workspaceId, next, title)
+                          }}
+                          onOpenStandaloneTab={(next, title) => {
+                            const current = groupTab()
+                            if (current?.workerId)
+                              openTileArtifact(current.workerId, current.workspaceId, next, { title })
+                          }}
+                          {...host.viewer}
                         />
                       </MarkdownLocalLinkProvider>
                     )}
@@ -2263,6 +2357,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           const current = libraryTab()
                           if (current?.workspaceId && workerId)
                             opts.onOpenArtifactAsChild?.(address, { workerId, workspaceId: current.workspaceId, tileId }, title)
+                        }
+                      : undefined}
+                    onOpenArtifactGroup={(workerId, address, title) => {
+                      const current = libraryTab()
+                      if (current?.workspaceId && workerId)
+                        openTileArtifactGroup(workerId, current.workspaceId, address, title)
+                    }}
+                    onOpenArtifactGroupAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactGroupAsChild
+                      ? (workerId, address, title) => {
+                          const current = libraryTab()
+                          if (current?.workspaceId && workerId)
+                            opts.onOpenArtifactGroupAsChild?.(address, { workerId, workspaceId: current.workspaceId, tileId }, title)
                         }
                       : undefined}
                     onRevealOrigin={(wId, agentId, messageSeq, messageId) =>

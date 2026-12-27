@@ -5,7 +5,7 @@ type: docs
 weight: 6
 ---
 
-Each heading is a problem that you see. For normal use, see [Artifacts](/docs/workspace/artifacts/).
+Each heading is a problem that you see. For normal use, see [Artifacts](/docs/workspace/artifacts/) and [Artifact Groups](/docs/workspace/artifact-groups/).
 
 ## An agent or a terminal cannot publish an artifact
 
@@ -32,6 +32,30 @@ Each heading is a problem that you see. For normal use, see [Artifacts](/docs/wo
 2. When the turn of the agent ended, send a message that asks the agent to publish the file.
 3. When the agent has no permission to use the socket, allow the command in its approval prompt. You can also change the sandbox settings of the agent.
 4. When the message asks for `--kind`, add the kind, such as `--kind markdown`. `leapmux artifact publish --help` lists all kinds.
+
+## An artifact group is too large to publish
+
+`leapmux artifact group publish` or `leapmux artifact group revise` fails, and the message gives a limit.
+
+**Cause:** One of these conditions holds:
+
+- The group has more than 200 artifacts, more than 64 subgroups, or more than 8 levels of folders.
+- One command publishes more than 50 MiB, or the whole group holds more than 100 MiB.
+- One file is empty or larger than 10 MiB.
+
+**Fix:**
+
+1. Leave out the files that you do not need, such as with `--exclude "*.log"`.
+2. For the limit of one command, publish a part of the files first. Add the others with `leapmux artifact group revise <group> <folder>`.
+3. When the group is still too large, publish several groups.
+
+## A new version is refused because the source is unavailable
+
+`leapmux artifact revise` fails with **artifact source or revision is unavailable**.
+
+**Cause:** The workspace of the tab that published this version is archived. A command in another tab cannot use that version, with or without `--fork`. LeapMux can also have deleted the artifact.
+
+**Fix:** Unarchive the workspace, and run the command again. Or publish the file as a new artifact with `leapmux artifact publish`.
 
 ## A table shows an error instead of rows
 

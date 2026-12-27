@@ -67,7 +67,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 	tabType := r.GetTab().GetTabType()
 	closeScope := authscope.TabCloseScope(tabType)
 	if closeScope == leapmuxv1.Scope_SCOPE_NEVER {
-		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACTS or BROWSER")
+		sendInvalidArgument(sender, "tab.tab_type must be AGENT, TERMINAL, FILE, IMAGE, ARTIFACT, ARTIFACT_GROUP, ARTIFACTS, USAGE or BROWSER")
 		return
 	}
 	// A BROWSER close removes directories named by the tab id, and the id
@@ -145,7 +145,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		if found {
 			effectiveType = storedType
 		}
-		if effectiveType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT || tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if tabcreation.IsArtifactViewerTabType(effectiveType) || tabcreation.IsArtifactViewerTabType(tabType) {
 			if browserUnlock != nil {
 				browserUnlock()
 			}
@@ -157,7 +157,7 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 				sendInvalidArgument(sender, "artifact viewer close does not remove a worktree")
 				return
 			}
-			if err := svc.revokeArtifactViewerLocked(bgCtx(), caller.UserID, tabID); err != nil {
+			if err := svc.revokeArtifactViewerLocked(bgCtx(), caller.UserID, tabType, tabID); err != nil {
 				sendInternalError(sender, "artifact viewer close failed")
 				return
 			}
@@ -265,14 +265,14 @@ func (svc *Service) runTabClose(caller channel.Caller, tab *leapmuxv1.TabIdent, 
 // that may only close agent tabs, or only read files, could delete a worktree
 // and its branch. The escalation happens here, at the action, so that a KEEP
 // close keeps needing only closeScope. Tabs that do not participate in Git
-// (IMAGE, ARTIFACT, ARTIFACTS) skip git:write escalation so their payload
+// (such as IMAGE and ARTIFACT) skip git:write escalation so their payload
 // lookup and InvalidArgument refusal run in order.
 func requireCloseScopes(sender channel.ResponseWriter, caller channel.Caller, tabType leapmuxv1.TabType, closeScope leapmuxv1.Scope, action leapmuxv1.WorktreeAction) bool {
 	// The refusal uses the words of the registrar's method-level check.
 	if refuseUngranted(sender, caller, closeScope) {
 		return false
 	}
-	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+	if tabcreation.IsArtifactViewerTabType(tabType) && !canWriteArtifactViewer(caller) {
 		sendPermissionDenied(sender, "artifact viewer close requires its exact tab kind and direct owner access")
 		return false
 	}
@@ -298,7 +298,7 @@ func callerMaySeeCloseOutcome(caller channel.Caller, finished *leapmuxv1.TabClos
 	if closeScope == leapmuxv1.Scope_SCOPE_UNSPECIFIED || closeScope == leapmuxv1.Scope_SCOPE_NEVER || !caller.Allows(closeScope) {
 		return false
 	}
-	if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+	if tabcreation.IsArtifactViewerTabType(tabType) && !canWriteArtifactViewer(caller) {
 		return false
 	}
 	if finished.GetOutcome().GetWorktreeRemoval() != leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_UNSPECIFIED &&
@@ -943,6 +943,8 @@ func dbCloseFailureMessage(tabType leapmuxv1.TabType) string {
 		return "Failed to close image"
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		return "Failed to close artifact"
+	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP:
+		return "Failed to close artifact group"
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return "Failed to close artifacts tab"
 	case leapmuxv1.TabType_TAB_TYPE_BROWSER:

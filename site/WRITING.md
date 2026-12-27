@@ -79,6 +79,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | The folder in which a new tab starts | `workspace/tabs.md` |
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
+| Artifact groups, the gallery, and how to publish a folder | `workspace/artifact-groups.md` |
 | Default shortcuts and send keys | `preferences/keyboard-shortcuts.md` |
 | Tunnels | `machines/tunnels.md` |
 | Registration of a Worker by its user, and what to do when it fails | `machines/outbound-worker.md` |

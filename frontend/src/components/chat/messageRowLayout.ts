@@ -14,6 +14,7 @@ function sourceStyle(source: MessageSource): string {
 
 const META_KINDS = new Set<MessageCategory['kind']>([
   'artifact_publication',
+  'artifact_group_publication',
   'hidden',
   'result_divider',
   'tool_use',

@@ -36,6 +36,10 @@
     "TAB_TYPE_USAGE": {
       "wireToken": "usage",
       "parseAliases": []
+    },
+    "TAB_TYPE_ARTIFACT_GROUP": {
+      "wireToken": "artifact-group",
+      "parseAliases": []
     }
   }
 }

@@ -390,6 +390,29 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, func() proto.Message {
 			return &leapmuxv1.PublishArtifactRequest{RequestId: "unauthorized", Source: []byte("source")}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure, leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure, func() proto.Message {
+			return &leapmuxv1.StageArtifactGroupUploadRequest{Action: &leapmuxv1.StageArtifactGroupUploadRequest_CancelTransferId{CancelTransferId: "transfer-1"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure, leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure, func() proto.Message {
+			return &leapmuxv1.PublishArtifactGroupRequest{Input: &leapmuxv1.PublishArtifactGroupRequest_Batch{
+				Batch: &leapmuxv1.ArtifactGroupBatch{RequestId: "unauthorized", Title: "Group", AllowEmpty: true},
+			}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, func() proto.Message {
+			return &leapmuxv1.GetArtifactGroupTreeRequest{Address: &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: "group-1"}, Source: artifactGroupLibrarySource()}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupArchiveProcedure, leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupArchiveProcedure, func() proto.Message {
+			return &leapmuxv1.GetArtifactGroupArchiveRequest{Address: &leapmuxv1.ArtifactGroupAddress{Ref: &leapmuxv1.ArtifactGroupRef{GroupId: "group-1"}, Source: artifactGroupLibrarySource()}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, leapmuxv1connect.WorkerArtifactServiceUpdateArtifactGroupProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateArtifactGroupRequest{GroupId: "group-1", Title: new("Renamed")}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, leapmuxv1connect.WorkerArtifactServiceHideArtifactGroupProcedure, func() proto.Message {
+			return &leapmuxv1.HideArtifactGroupRequest{GroupId: "group-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure, leapmuxv1connect.WorkerArtifactServiceUnhideArtifactGroupProcedure, func() proto.Message {
+			return &leapmuxv1.UnhideArtifactGroupRequest{GroupId: "group-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure, func() proto.Message {
 			return &leapmuxv1.DiscoverArtifactsRequest{Input: &leapmuxv1.DiscoverArtifactsRequest_Batch{
 				Batch: &leapmuxv1.ArtifactDiscoveryBatch{MessageId: "message-1"},

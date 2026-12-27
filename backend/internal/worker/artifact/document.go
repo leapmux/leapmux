@@ -372,6 +372,13 @@ func normalizeFilename(value string) (string, error) {
 }
 
 func inspectRaster(data []byte) (string, error) {
+	_, mediaType, err := decodeRasterConfig(data)
+	return mediaType, err
+}
+
+// decodeRasterConfig reads the header of a raster image and refuses dimensions
+// that would need too much memory. Call it before you decode any pixels.
+func decodeRasterConfig(data []byte) (image.Config, string, error) {
 	var config image.Config
 	var mediaType string
 	var err error
@@ -390,15 +397,15 @@ func inspectRaster(data []byte) (string, error) {
 		mediaType = "image/webp"
 		config, err = webp.DecodeConfig(stream)
 	default:
-		return "", invalid("artifact image must be PNG, JPEG, GIF, or WebP")
+		return image.Config{}, "", invalid("artifact image must be PNG, JPEG, GIF, or WebP")
 	}
 	if err != nil {
-		return "", invalid("invalid %s image header: %v", mediaType, err)
+		return image.Config{}, "", invalid("invalid %s image header: %v", mediaType, err)
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > contracts.MaxArtifactRasterDimension ||
 		config.Height > contracts.MaxArtifactRasterDimension || config.Width*config.Height > contracts.MaxArtifactRasterPixels {
-		return "", invalid("artifact image dimensions must fit %d pixels per side and %d total pixels",
+		return image.Config{}, "", invalid("artifact image dimensions must fit %d pixels per side and %d total pixels",
 			contracts.MaxArtifactRasterDimension, contracts.MaxArtifactRasterPixels)
 	}
-	return mediaType, nil
+	return config, mediaType, nil
 }

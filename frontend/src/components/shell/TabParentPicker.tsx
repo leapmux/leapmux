@@ -38,6 +38,7 @@ const tabTypes = {
   [TabType.FILE]: 'File',
   [TabType.IMAGE]: 'Image',
   [TabType.ARTIFACT]: 'Artifact',
+  [TabType.ARTIFACT_GROUP]: 'Artifact Group',
   [TabType.ARTIFACTS]: 'Artifacts Library',
   [TabType.BROWSER]: 'Browser',
   [TabType.USAGE]: 'Usage',

@@ -15,7 +15,7 @@ import { bandRow, bandRowThought, bleedRow } from './messageStyles.css'
 import { prepareMessage } from './rowPreparation'
 import { COL_SPACING, CONTAINER_PAD_RIGHT, ROW_BLEED_LEFT_VAR, rowBleedLeftStyle, spanLinesReservedWidth } from './widgets/SpanLines.geometry'
 
-type PremeasureCategory = Exclude<MessageCategory, { kind: 'notification' | 'control_response' | 'artifact_publication' }>
+type PremeasureCategory = Exclude<MessageCategory, { kind: 'notification' | 'control_response' | 'artifact_publication' | 'artifact_group_publication' }>
 
 function entryWithSpanLines(
   lineCount: number,

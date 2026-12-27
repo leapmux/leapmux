@@ -127,6 +127,11 @@ func cloneAgentTranscript(ctx context.Context, queries *db.Queries, sourceID, ta
 	}); err != nil {
 		return fmt.Errorf("copy artifact references: %w", err)
 	}
+	if _, err := queries.CloneArtifactGroupMessageRefs(ctx, db.CloneArtifactGroupMessageRefsParams{
+		TargetAgentID: targetID, SourceAgentID: sourceID,
+	}); err != nil {
+		return fmt.Errorf("copy artifact group references: %w", err)
+	}
 	if err := queries.CloneAgentTurnEndsForResume(ctx, db.CloneAgentTurnEndsForResumeParams{
 		TargetAgentID: targetID, SourceAgentID: sourceID,
 	}); err != nil {

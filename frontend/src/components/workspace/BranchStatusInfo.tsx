@@ -57,6 +57,8 @@ const PROCESS_TAB_LABELS: ReadonlyArray<readonly [TabType, string]> = [
 const VIEWER_TAB_LABELS: ReadonlyArray<readonly [TabType, string]> = [
   [TabType.FILE, 'file'],
   [TabType.IMAGE, 'image'],
+  [TabType.ARTIFACT, 'artifact'],
+  [TabType.ARTIFACT_GROUP, 'artifact group'],
   [TabType.BROWSER, 'browser'],
 ]
 

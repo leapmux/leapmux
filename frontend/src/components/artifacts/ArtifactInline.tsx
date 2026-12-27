@@ -4,15 +4,7 @@ import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPublication'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { create } from '@bufbuild/protobuf'
-import ChartColumn from 'lucide-solid/icons/chart-column'
-import Code from 'lucide-solid/icons/code'
-import File from 'lucide-solid/icons/file'
-import FileText from 'lucide-solid/icons/file-text'
-import GitBranch from 'lucide-solid/icons/git-branch'
 import Globe from 'lucide-solid/icons/globe'
-import Image from 'lucide-solid/icons/image'
-import Layers from 'lucide-solid/icons/layers'
-import Table from 'lucide-solid/icons/table'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
 import { useRequestReadiness } from '~/components/chat/renderReadiness'
@@ -28,6 +20,7 @@ import { ArtifactActions } from './ArtifactActions'
 import { peekCachedArtifactBody, readArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName } from './artifactExport'
+import { artifactKindIcon } from './artifactKind'
 import {
   artifactCard,
   artifactCardBody,
@@ -43,31 +36,6 @@ import {
 } from './artifacts.css'
 import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
-
-function kindIcon(kind: ArtifactKind) {
-  switch (kind) {
-    case ArtifactKind.HTML:
-      return Code
-    case ArtifactKind.MARKDOWN:
-    case ArtifactKind.PDF:
-      return FileText
-    case ArtifactKind.IMAGE:
-    case ArtifactKind.SVG:
-      return Image
-    case ArtifactKind.CHART:
-      return ChartColumn
-    case ArtifactKind.MERMAID:
-      return GitBranch
-    case ArtifactKind.CAROUSEL:
-      return Layers
-    case ArtifactKind.TABLE:
-    case ArtifactKind.CSV:
-    case ArtifactKind.TSV:
-      return Table
-    default:
-      return File
-  }
-}
 
 export function ArtifactInline(props: {
   publication: ArtifactPublicationRow
@@ -254,7 +222,7 @@ export function ArtifactInline(props: {
             data-variant="secondary"
             aria-hidden="true"
           >
-            <Icon icon={kindIcon(props.publication.artifactKind)} size="sm" />
+            <Icon icon={artifactKindIcon(props.publication.artifactKind)} size="sm" />
           </span>
           <div class={artifactCardText}>
             <h3 class={artifactCardTitle}>

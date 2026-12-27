@@ -3,25 +3,28 @@ import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { PayloadOpenObserver } from './ChildTabDialogs'
 import type { TabContext } from './tabContext'
 import type { PayloadOpenOrigin, PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
+import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab, UsageViewMode } from '~/stores/tab.types'
+import type { ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab, UsageViewMode } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
-import { batch } from 'solid-js'
+import { batch, onCleanup } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { onStorageAccountChange } from '~/lib/browserStorage'
 import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
-import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
+import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
@@ -72,6 +75,20 @@ export function patchCommittedArtifactMetadata(
   }
   if (extraPatch && Object.keys(extraPatch).length > 0)
     metadata.patch(tabId, extraPatch)
+}
+
+/** Give a new group tab the address that reads through its own pin, unless the Worker already sent it. */
+export function patchCommittedArtifactGroupMetadata(
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>,
+  tabId: string,
+  groupId: string,
+): void {
+  if (!metadata.get(tabId)?.artifactGroupAddress) {
+    metadata.patch(tabId, {
+      hydrated: true,
+      artifactGroupAddress: artifactGroupAddress(groupId, { case: 'tabId', value: tabId }),
+    })
+  }
 }
 
 export function normalizedFilePath(path: string): string {
@@ -136,9 +153,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
   let fileNavNonce = 0
   let usageModeNonce = 0
+  let groupLeafNonce = 0
   const pendingRevisionSwitches = new Map<string, PendingRevisionSwitch>()
   const pendingArtifactCreates = new Set<PendingArtifactCreate>()
   const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
+  onCleanup(onStorageAccountChange(() => payloadOpenPatches.clear()))
   const pendingPayloadOpens = new Map<string, {
     attempt: PendingPayloadAttempt
     observers: PayloadOpenObserver[]
@@ -172,6 +191,12 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     if (patch && Object.keys(patch).length > 0)
       metadata.patch(tabId, patch)
   }
+
+  const groupLeafTargetPatch = (selection: ArtifactGroupLeafSelection | undefined): Partial<TabMetadata> => ({
+    artifactGroupLeafTarget: selection
+      ? { selection, nonce: ++groupLeafNonce }
+      : null,
+  })
 
   // Repeated pending clicks share one attempt. Unknown results remain retryable
   // in the AppShell coordinator with the original request and placement, while
@@ -314,10 +339,13 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       },
       onCommitted: (publication, isCurrent) => {
         if (isCurrent() && publication.tab?.tabId) {
-          attempt.committedTabId = publication.tab.tabId
-          attempt.committedIsCurrent = isCurrent
-          if (attempt.switchToWorkingView && !(workspaceId && isWorkspaceArchived?.(workspaceId))) {
-            attempt.switchToWorkingView = false
+          // A retry reuses the callbacks of the first attempt, while later clicks read
+          // the attempt that is pending now.
+          const live = pendingPayloadOpens.get(key)?.attempt ?? attempt
+          live.committedTabId = publication.tab.tabId
+          live.committedIsCurrent = isCurrent
+          if (live.switchToWorkingView && !(workspaceId && isWorkspaceArchived?.(workspaceId))) {
+            live.switchToWorkingView = false
             emitSetTabPresentation(TabType.FILE, publication.tab.tabId, { fileViewMode: 'working' })
           }
           const patch = payloadOpenPatches.get(key)
@@ -327,6 +355,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
               patchCommittedArtifactMetadata(metadata, publication.tab.tabId, ref.artifactId, ref.revisionId, patch)
               return
             }
+          }
+          if (open.payload.kind?.case === 'artifactGroup') {
+            const groupId = open.payload.kind.value.ref?.groupId
+            if (groupId)
+              patchCommittedArtifactGroupMetadata(metadata, publication.tab.tabId, groupId)
           }
           applyPayloadPatch(publication.tab.tabId, patch)
         }
@@ -668,6 +701,74 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       })
     }
     return completion
+  }
+
+  const findArtifactGroupTab = (
+    groupId: string,
+    workerId: string,
+    workspaceId: string,
+    parentTabId?: string,
+  ): ArtifactGroupTab | undefined => {
+    if (!groupId || !workerId || !workspaceId)
+      return undefined
+    const candidates = view.forWorkspace(workspaceId).filter((tab): tab is ArtifactGroupTab =>
+      tab.type === TabType.ARTIFACT_GROUP
+      && tab.workerId === workerId
+      && tab.artifactGroupAddress?.ref?.groupId === groupId
+      && (parentTabId === undefined || (tab.parentTabId ?? '') === parentTabId))
+    const activeId = selection.activeTabForWorkspace(workspaceId)?.id
+    return candidates.find(tab => tab.id === activeId)
+      ?? candidates.find(tab => !tab.parentTabId)
+      ?? candidates[0]
+  }
+
+  /**
+   * Open a group in a tab, or focus the tab that shows it already. With
+   * `initialSelection`, the tab shows that artifact instead of the overview.
+   */
+  const handleArtifactGroupOpen = (
+    address: ArtifactGroupAddress,
+    at: {
+      workerId: string
+      tileId?: string | undefined
+      workspaceId: string
+      parentTabId?: string | undefined
+      title?: string | undefined
+    },
+    initialSelection?: ArtifactGroupLeafSelection,
+    observer?: PayloadOpenObserver,
+  ): Promise<boolean> => {
+    const groupId = address.ref?.groupId
+    if (!groupId || !at.workerId || !at.workspaceId)
+      return Promise.resolve(false)
+    const existing = findArtifactGroupTab(groupId, at.workerId, at.workspaceId, at.parentTabId)
+    if (existing) {
+      focusExistingTab(existing, groupLeafTargetPatch(initialSelection))
+      observer?.onObserved?.(existing)
+      return Promise.resolve(true)
+    }
+    if (tryOpenArchivedPreview(at.workspaceId, {
+      kind: 'artifactGroup',
+      workerId: at.workerId,
+      workspaceId: at.workspaceId,
+      address,
+      title: at.title,
+      initialSelection,
+    }, observer)) {
+      return Promise.resolve(true)
+    }
+    if (!at.tileId)
+      return Promise.resolve(false)
+    return persistPayloadTab({
+      key: groupId,
+      workerId: at.workerId,
+      parentTabId: at.parentTabId,
+      payload: artifactGroupTabPayload(address),
+      label: 'Cannot open the artifact group',
+      metadataPatch: groupLeafTargetPatch(initialSelection),
+      observer,
+      origin: { workspaceId: at.workspaceId, tileId: at.tileId },
+    })
   }
 
   const handleOpenArtifactsLibrary = (
@@ -1075,6 +1176,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     persistPayloadTab,
     findArtifactTab,
     handleArtifactOpen,
+    findArtifactGroupTab,
+    handleArtifactGroupOpen,
     handleOpenArtifactsLibrary,
     handleOpenUsageTab,
     handleFileOpen,

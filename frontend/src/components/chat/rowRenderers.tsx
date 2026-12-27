@@ -1,10 +1,14 @@
 import type { JSX } from 'solid-js'
+import type { ArtifactGroupPublicationRow } from './model/artifactGroupPublication'
 import type { ChatRow } from './model/row'
 import type { RowRenderContext } from './renderContext'
 import type { ChatRowExtraction } from './rowExtraction'
 import CircleExclamationPoint from 'lucide-solid/icons/circle-exclamation-point'
+import { createMemo, createSignal } from 'solid-js'
+import { ArtifactGroupInline } from '~/components/artifacts/ArtifactGroupInline'
 import { ArtifactInline } from '~/components/artifacts/ArtifactInline'
 import { assertNever } from '~/lib/assertNever'
+import { setWith, setWithout } from '~/lib/immutableCollections'
 import { completionMarker } from './assembledMessage'
 import { MarkdownText } from './MarkdownText'
 import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
@@ -14,7 +18,9 @@ import {
   ThinkingMessage,
   UnrecognizedMessage,
   UserContentMessage,
+  useSharedExpandedState,
 } from './messageRenderers'
+import { MESSAGE_UI_KEY } from './messageUiKeys'
 import { rowDrawsResult } from './model/derivations'
 import { toolCallStatusOutcome } from './model/toolCallStatus'
 import { flattenNotificationEntries } from './notificationEntries'
@@ -26,6 +32,44 @@ import { toolOutcomeLabel } from './results/toolOutcomeLabel'
 import { ToolStatusHeader } from './results/ToolStatusHeader'
 import { toolOutcomeNote } from './toolOutcome'
 import { MarkdownPlanLayout } from './widgets/MarkdownPlanLayout'
+
+/** The key of the block state that lists the open subgroups of a group card. */
+const OPEN_SUBGROUPS_KEY = 'artifact-group-open-subgroups'
+
+/**
+ * A group card, whose open parts live in the state of the message. The card therefore
+ * keeps its height when the list unmounts it and mounts it again, and the hidden
+ * measurement of the row sees the same open parts.
+ */
+function ArtifactGroupRow(props: {
+  row: ArtifactGroupPublicationRow
+  context: RowRenderContext | undefined
+}): JSX.Element {
+  const [expanded, setExpanded] = useSharedExpandedState(() => props.context, MESSAGE_UI_KEY.ARTIFACT_GROUP_CONTENTS)
+  const [localOpen, setLocalOpen] = createSignal('')
+  const openSubgroups = createMemo(() =>
+    new Set((props.context?.getBlockUiState?.(OPEN_SUBGROUPS_KEY) ?? localOpen()).split(' ').filter(Boolean)))
+  const toggleSubgroup = (groupId: string) => {
+    const next = [...(openSubgroups().has(groupId)
+      ? setWithout(openSubgroups(), groupId)
+      : setWith(openSubgroups(), groupId))].join(' ')
+    if (props.context?.setBlockUiState)
+      props.context.setBlockUiState(OPEN_SUBGROUPS_KEY, next)
+    else
+      setLocalOpen(next)
+  }
+  return (
+    <ArtifactGroupInline
+      publication={props.row}
+      context={props.context?.artifact}
+      measure={props.context?.premeasureMode}
+      expanded={expanded()}
+      onToggleExpanded={() => setExpanded(open => !open)}
+      openSubgroups={openSubgroups()}
+      onToggleSubgroup={toggleSubgroup}
+    />
+  )
+}
 
 /**
  * Draw one row from the shared model.
@@ -65,6 +109,8 @@ export function renderRowContent(
           readiness={context?.readiness}
         />
       )
+    case 'artifactGroupPublication':
+      return <ArtifactGroupRow row={row} context={context} />
     case 'assistant-text': {
       // Define `artifactBlocks` as a getter on a stable overlay object so
       // reactive `context.artifact` changes do not allocate a new context object

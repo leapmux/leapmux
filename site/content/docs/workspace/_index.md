@@ -20,6 +20,7 @@ A workspace holds the tabs of one piece of work: your agents, terminals, files, 
   {{< card link="/docs/workspace/terminals/" title="Terminals" icon="terminal" subtitle="Open a shell in a tab, or in a panel above your tabs." >}}
   {{< card link="/docs/workspace/browser/" title="Browser Tabs" icon="globe-alt" subtitle="Use a live web page together with your agents." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="View, quote, and keep the reports and diagrams of your agents." >}}
+  {{< card link="/docs/workspace/artifact-groups/" title="Artifact Groups" icon="photograph" subtitle="Step through related screenshots and reports, and publish a folder." >}}
 {{< /cards >}}
 
 To start and direct an agent, see [Agents](/docs/agents/).

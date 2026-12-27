@@ -1,4 +1,6 @@
-import type { ArtifactTab } from '~/stores/tab.types'
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ArtifactCatalogEntrySchema, ArtifactGroupNode } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactGroupTab, ArtifactTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -7,17 +9,25 @@ import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
   ArtifactAddressSchema,
+  ArtifactGroupAddressSchema,
+  ArtifactGroupNodeSchema,
+  ArtifactGroupSummarySchema,
   ArtifactKind,
   ArtifactSummarySchema,
+  GetArtifactGroupArchiveResponseSchema,
+  GetArtifactGroupTreeResponseSchema,
+  HideArtifactGroupResponseSchema,
   HideArtifactResponseSchema,
-  ListArtifactsResponseSchema,
+  UnhideArtifactGroupResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as clipboard from '~/lib/clipboard'
+import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
 import { tabKey } from '~/stores/tab.helpers'
+import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { createManualFrames } from '~/test-support/manualFrames'
@@ -86,7 +96,7 @@ describe('ArtifactsLibraryTabView', () => {
   it.each([true, false])('retains a clipped row across unequal heights with mobile=%s', async (mobile) => {
     vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => mobile)
     const ids = ['d', 'c', 'b', 'a']
-    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => create(ListArtifactsResponseSchema, {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => artifactListPage({
       artifacts: ids.map(id => item(id)),
     }))
     const view = render(() => <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />)
@@ -132,7 +142,7 @@ describe('ArtifactsLibraryTabView', () => {
 
   it('keeps the clipped row while the only Worker is offline and reconnecting', async () => {
     const [offline, disconnect] = createSignal(false)
-    const rows = (ids: string[]) => create(ListArtifactsResponseSchema, {
+    const rows = (ids: string[]) => artifactListPage({
       artifacts: ids.map(id => item(id)),
     })
     const pending = deferred<ReturnType<typeof rows>>()
@@ -192,7 +202,7 @@ describe('ArtifactsLibraryTabView', () => {
       workerId: 'A',
       artifactAddress: create(ArtifactAddressSchema, { ref: selected.latest!.revision!.ref }),
     }
-    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async worker => create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async worker => artifactListPage({
       artifacts: worker === 'A'
         ? [selected, second]
         : [other],
@@ -239,7 +249,7 @@ describe('ArtifactsLibraryTabView', () => {
     const [mobile, narrow] = createSignal(false)
     // oxlint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
     vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [
         item('family'),
       ],
@@ -274,7 +284,7 @@ describe('ArtifactsLibraryTabView', () => {
     const frames = createManualFrames()
     vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(frames.requestFrame)
     vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(frames.cancelFrame)
-    const reply = deferred<ReturnType<typeof create<typeof ListArtifactsResponseSchema>>>()
+    const reply = deferred<ReturnType<typeof artifactListPage>>()
     vi.spyOn(workerArtifact, 'listArtifacts').mockReturnValue(reply.promise)
     const [visible, show] = createSignal(true)
     const view = render(() => (
@@ -302,7 +312,7 @@ describe('ArtifactsLibraryTabView', () => {
       show(false)
       show(true)
     }
-    reply.resolve(create(ListArtifactsResponseSchema, {
+    reply.resolve(artifactListPage({
       artifacts: [
         item(action === 'missing'
           ? 'different'
@@ -320,7 +330,7 @@ describe('ArtifactsLibraryTabView', () => {
   })
 
   it('keeps the current selection when a refresh finishes after a checkbox change', async () => {
-    const result = create(ListArtifactsResponseSchema, {
+    const result = artifactListPage({
       artifacts: [
         item('first'),
         item('second'),
@@ -354,7 +364,7 @@ describe('ArtifactsLibraryTabView', () => {
         document.dispatchEvent(new Event('visibilitychange'))
       }
     }
-    const page = (...ids: string[]) => create(ListArtifactsResponseSchema, {
+    const page = (...ids: string[]) => artifactListPage({
       artifacts: ids.map(id => item(id)),
     })
     const held = deferred<ReturnType<typeof page>>()
@@ -398,7 +408,7 @@ describe('ArtifactsLibraryTabView', () => {
       item('b'),
       item('a'),
     ]
-    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => create(ListArtifactsResponseSchema, { artifacts }))
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => artifactListPage({ artifacts }))
     const unhide = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema))
     const hide = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
     const view = render(() => (
@@ -422,14 +432,14 @@ describe('ArtifactsLibraryTabView', () => {
     expect(screen.getByLabelText('Select c')).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
     await settle()
-    expect(unhide).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'c' }, undefined)
+    expect(unhide).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'c' })
     expect(hide).not.toHaveBeenCalled()
     expect(screen.queryByText('1 selected')).toBeNull()
   })
 
   it('keeps a selected offline Worker filter available for clearing', async () => {
     const [offline, disconnect] = createSignal(false)
-    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => artifactListPage({
       artifacts: [
         item(id),
       ],
@@ -462,7 +472,7 @@ describe('ArtifactsLibraryTabView', () => {
     const notification = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
     vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
     let finished = false
-    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => artifactListPage({
       artifacts: finished && id === 'B'
         ? []
         : [
@@ -518,7 +528,7 @@ describe('ArtifactsLibraryTabView', () => {
       expect(undo?.label).toBe('Undo')
       undo!.run()
       await screen.findByLabelText('Select B')
-      expect(unhide).toHaveBeenCalledExactlyOnceWith('B', { artifactId: 'B' }, undefined)
+      expect(unhide).toHaveBeenCalledExactlyOnceWith('B', { artifactId: 'B' })
       expect(list.mock.calls.map(([id]) => id)).toEqual(['B', 'B'])
       expect(screen.getByLabelText('Select A')).toBeChecked()
       expect(screen.getByLabelText('Select B')).not.toBeChecked()
@@ -562,7 +572,7 @@ describe('ArtifactsLibraryTabView', () => {
         // Converting to Number would round this up to the half-tenth boundary.
         size: (1n << 62n) + 3n * (1024n ** 4n) / 4n - 1n,
       })
-      const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async workerId => create(ListArtifactsResponseSchema, {
+      const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async workerId => artifactListPage({
         artifacts: workerId === 'w1'
           ? [dated, missing]
           : [invalid],
@@ -659,15 +669,15 @@ describe('ArtifactsLibraryTabView', () => {
       sourcePath: '/repo/a-spec.pdf',
     })
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [alpha, betaHidden],
         nextCursor: 'next-1',
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [gamma],
         nextCursor: '',
       }))
-      .mockResolvedValue(create(ListArtifactsResponseSchema, {
+      .mockResolvedValue(artifactListPage({
         artifacts: [alpha, betaHidden, gamma],
         nextCursor: '',
       }))
@@ -783,7 +793,7 @@ describe('ArtifactsLibraryTabView', () => {
     expect(screen.getByText('3 selected')).toBeVisible()
     // Batch Restore selected for hidden Beta Diagram (a2) clears selection when done.
     fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
-    await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a2' }, undefined))
+    await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a2' }))
     await waitFor(() => expect(screen.queryByText('3 selected')).toBeNull())
 
     // Re-select all 3 rows and batch Hide selected for non-hidden (a1, a3).
@@ -812,7 +822,7 @@ describe('ArtifactsLibraryTabView', () => {
       const lastCall = listSpy.mock.calls.at(-1)?.[1]
       expect(lastCall?.query).toBe('Spec')
     })
-    listSpy.mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [], nextCursor: '' }))
+    listSpy.mockResolvedValueOnce(artifactListPage({ artifacts: [], nextCursor: '' }))
     fireEvent.click(screen.getByRole('button', { name: 'Filter by kind' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'PDF' }))
     await waitFor(() => {
@@ -834,13 +844,13 @@ describe('ArtifactsLibraryTabView', () => {
   it('shows error state, Retry recovery, empty-library state, and hides mutating controls when workspaceArchived', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      .mockResolvedValueOnce(artifactListPage({
         artifacts: [
           summary({ id: 'a-arch', title: 'Archived Doc', kind: ArtifactKind.MARKDOWN }),
         ],
         nextCursor: '',
       }))
-      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, { artifacts: [], nextCursor: '' }))
+      .mockResolvedValueOnce(artifactListPage({ artifacts: [], nextCursor: '' }))
 
     render(() => (
       <ArtifactsLibraryTabView
@@ -871,7 +881,7 @@ describe('ArtifactsLibraryTabView', () => {
     vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => true)
     const laptopItem = summary({ id: 'a-mob', title: 'Mobile Plan', kind: ArtifactKind.MARKDOWN })
     const serverItem = summary({ id: 'a-srv', title: 'Server Trace', kind: ArtifactKind.MARKDOWN })
-    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async workerId => create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async workerId => artifactListPage({
       artifacts: [
         workerId === 'w-1'
           ? laptopItem
@@ -936,7 +946,7 @@ describe('ArtifactsLibraryTabView', () => {
         },
       },
     }
-    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
       artifacts: [item],
       nextCursor: '',
     }))
@@ -953,5 +963,324 @@ describe('ArtifactsLibraryTabView', () => {
     ))
 
     expect(await screen.findByText('Browser · localhost:5173')).toBeVisible()
+  })
+})
+
+describe('ArtifactsLibraryTabView groups', () => {
+  const groupSummary = (id: string, relativePath: string, itemCount: number, extra: { hidden?: boolean, title?: string } = {}) => create(ArtifactGroupSummarySchema, {
+    groupId: id,
+    rootGroupId: 'g1',
+    title: extra.title ?? `Title ${id}`,
+    relativePath,
+    itemCount,
+    totalSize: 2048n,
+    updatedAt: '2026-01-02T00:00:00Z',
+    hidden: extra.hidden ?? false,
+  })
+  const folder = (id: string, relativePath: string, itemCount: number, children: MessageInitShape<typeof ArtifactGroupNodeSchema>[] = []) => create(ArtifactGroupNodeSchema, {
+    relativePath,
+    entry: { case: 'group', value: groupSummary(id, relativePath, itemCount) },
+    children,
+  })
+  const leaf = (id: string, relativePath: string, ordinal = 2n) => create(ArtifactGroupNodeSchema, {
+    relativePath,
+    entry: { case: 'artifact', value: summary({ id, title: `Title ${id}`, kind: ArtifactKind.MARKDOWN, ordinal }) },
+  })
+  const root = groupSummary('g1', '', 3, { title: 'Checkout' })
+  const trees: Record<string, ArtifactGroupNode[]> = {
+    g1: [leaf('summary', 'summary.md'), folder('desktop', 'desktop', 2)],
+    desktop: [leaf('step-1', 'desktop/step-1.md')],
+  }
+
+  function setup(options: {
+    mobile?: boolean
+    entries?: MessageInitShape<typeof ArtifactCatalogEntrySchema>[]
+    workspaceArchived?: boolean
+    openTabs?: ArtifactGroupTab[]
+  } = {}) {
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => options.mobile ?? false)
+    const entries = { current: options.entries ?? [
+      { item: { case: 'group' as const, value: root } },
+      { item: { case: 'artifact' as const, value: summary({ id: 'plan', title: 'Plan', kind: ArtifactKind.MARKDOWN, ordinal: 3n }) } },
+    ] }
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => artifactListPage({ entries: entries.current }))
+    const tree = vi.spyOn(workerArtifact, 'getArtifactGroupTree').mockImplementation(async (_, request) => {
+      const groupId = request.address!.ref!.groupId!
+      return create(GetArtifactGroupTreeResponseSchema, { group: { groupId }, nodes: trees[groupId]! })
+    })
+    const handlers = { onOpenArtifact: vi.fn(), onOpenArtifactGroup: vi.fn(), onOpenArtifactGroupAsChild: vi.fn() }
+    const view = render(() => {
+      const openArtifacts = createOpenArtifactTabsIndex(() => options.openTabs ?? [], () => null)
+      return (
+        <ArtifactsLibraryTabView
+          visible
+          workers={[{ workerId: 'A' }]}
+          workspaceId="ws"
+          workspaceArchived={options.workspaceArchived}
+          openArtifacts={openArtifacts()}
+          {...handlers}
+        />
+      )
+    })
+    return { ...handlers, view, list, tree, entries }
+  }
+  const row = (id: string) => document.querySelector<HTMLElement>(`[data-artifact-row="${id}"]`)!
+  const rowIds = () => [...document.querySelectorAll<HTMLElement>('[data-artifact-row]')].map(element => element.dataset.artifactRow)
+  const expand = (id: string) => fireEvent.click(within(row(id)).getByRole('button', { name: 'Expand Group' }))
+
+  it('opens a group in place, one level at a time', async () => {
+    const { tree, onOpenArtifact, onOpenArtifactGroup } = setup()
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'plan']))
+    expect(row('g1')).toHaveTextContent('Group (3)')
+    expect(row('g1')).toHaveTextContent('—')
+    expect(row('g1')).toHaveAttribute('aria-expanded', 'false')
+    expect(row('g1')).toHaveAttribute('aria-level', '1')
+    expect(row('plan')).not.toHaveAttribute('aria-expanded')
+
+    expand('g1')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'summary', 'desktop', 'plan']))
+    expect(tree.mock.calls[0]![1]).toMatchObject({ maxDepth: 1, includeHidden: false, address: { source: { reference: { case: 'library', value: true } } } })
+    expect(row('g1')).toHaveAttribute('aria-expanded', 'true')
+    expect(row('summary')).toHaveAttribute('aria-level', '2')
+    expect(row('summary')).toHaveTextContent('summary.md')
+    expect(within(row('summary')).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Checkout: 2 entries loaded.')
+
+    expand('desktop')
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'summary', 'desktop', 'step-1', 'plan']))
+    expect(row('step-1')).toHaveAttribute('aria-level', '3')
+    expect(onOpenArtifactGroup).not.toHaveBeenCalled()
+
+    fireEvent.click(within(row('step-1')).getByRole('button', { name: 'step-1.md' }))
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith('A', expect.objectContaining({ ref: expect.objectContaining({ artifactId: 'step-1' }) }), 'step-1.md')
+    fireEvent.click(within(row('desktop')).getByRole('button', { name: 'desktop' }))
+    expect(onOpenArtifactGroup).toHaveBeenCalledExactlyOnceWith('A', expect.objectContaining({ ref: expect.objectContaining({ groupId: 'desktop' }) }), 'desktop')
+
+    fireEvent.click(within(row('g1')).getByRole('button', { name: 'Collapse Group' }))
+    expect(rowIds()).toEqual(['g1', 'plan'])
+  })
+
+  it('moves the focus with the arrow keys, and selects only with Space', async () => {
+    const { onOpenArtifactGroup } = setup()
+    await waitFor(() => expect(rowIds()).toHaveLength(2))
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key })
+    expect(row('g1')).toHaveAttribute('tabindex', '0')
+    expect(row('plan')).toHaveAttribute('tabindex', '-1')
+    row('g1').focus()
+    press('ArrowRight')
+    await waitFor(() => expect(rowIds()).toHaveLength(4))
+    press('ArrowRight')
+    expect(row('summary')).toHaveFocus()
+    press('ArrowDown')
+    expect(row('desktop')).toHaveFocus()
+    expect(row('desktop')).toHaveAttribute('tabindex', '0')
+    expect(row('g1')).toHaveAttribute('tabindex', '-1')
+    press(' ')
+    expect(screen.queryByRole('region', { name: 'Selection actions' })).not.toBeInTheDocument()
+    press('ArrowLeft')
+    expect(row('g1')).toHaveFocus()
+    press('End')
+    expect(row('plan')).toHaveFocus()
+    press('ArrowDown')
+    expect(row('plan')).toHaveFocus()
+    press('Home')
+    press(' ')
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    press('Enter')
+    expect(onOpenArtifactGroup).toHaveBeenCalledOnce()
+    press('ArrowLeft')
+    expect(rowIds()).toEqual(['g1', 'plan'])
+
+    // A key on a control inside the row belongs to that control.
+    const checkbox = within(row('g1')).getByRole('checkbox')
+    checkbox.focus()
+    fireEvent.keyDown(checkbox, { key: 'ArrowDown' })
+    expect(checkbox).toHaveFocus()
+  })
+
+  it('shows the matches of a search at once, and closes them without a request', async () => {
+    const { tree } = setup({
+      entries: [
+        {
+          item: { case: 'group', value: root },
+          matchingNodes: [folder('desktop', 'desktop', 2, [leaf('step-1', 'desktop/step-1.md')])],
+          matchingNodesTruncated: true,
+        },
+      ],
+    })
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'desktop', 'step-1']))
+    expect(screen.getByText(/This group has more entries/u)).toBeInTheDocument()
+    fireEvent.click(within(row('desktop')).getByRole('button', { name: 'Collapse Group' }))
+    expect(rowIds()).toEqual(['g1', 'desktop'])
+    expect(tree).not.toHaveBeenCalled()
+  })
+
+  it('keeps an open group open when the library refreshes, and loads its entries again', async () => {
+    const { tree, entries } = setup()
+    await waitFor(() => expect(rowIds()).toHaveLength(2))
+    expand('g1')
+    await waitFor(() => expect(rowIds()).toHaveLength(4))
+    const kept = row('desktop')
+    entries.current = [{ item: { case: 'group', value: create(ArtifactGroupSummarySchema, { ...root, itemCount: 4 }) } }]
+    tree.mockImplementation(async () => create(GetArtifactGroupTreeResponseSchema, {
+      group: { groupId: 'g1' },
+      nodes: [leaf('summary', 'summary.md', 3n), folder('desktop', 'desktop', 2), leaf('new', 'new.md', 1n)],
+    }))
+    invalidateArtifactHistory('A', { groupId: 'g1' })
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'summary', 'desktop', 'new']))
+    expect(row('g1')).toHaveTextContent('Group (4)')
+    expect(row('summary')).toHaveTextContent('v3')
+    // An entry that did not change keeps its element, and with it the focus.
+    expect(row('desktop')).toBe(kept)
+  })
+
+  it('reloads expanded groups on manual refresh, prunes removed groups, and invalidates collapsed caches', async () => {
+    const { list, tree, entries } = setup()
+    await waitFor(() => expect(rowIds()).toHaveLength(2))
+    expand('g1')
+    await waitFor(() => expect(rowIds()).toHaveLength(4))
+    expect(tree).toHaveBeenCalledTimes(1)
+
+    // Manual Refresh reloads expanded groups via onWorkerRefresh.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Artifacts' }))
+    await waitFor(() => expect(tree).toHaveBeenCalledTimes(2))
+
+    // Collapse g1, then trigger a library refresh: its cached tree must clear so re-expanding fetches fresh data.
+    fireEvent.click(within(row('g1')).getByRole('button', { name: 'Collapse Group' }))
+    expect(rowIds()).toEqual(['g1', 'plan'])
+    tree.mockImplementation(async () => create(GetArtifactGroupTreeResponseSchema, {
+      group: { groupId: 'g1' },
+      nodes: [leaf('fresh', 'fresh.md', 4n)],
+    }))
+    const listCallsBefore = list.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Artifacts' }))
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(listCallsBefore))
+    await settle()
+    expect(tree).toHaveBeenCalledTimes(2)
+    expand('g1')
+    await waitFor(() => expect(rowIds()).toEqual(['g1', 'fresh', 'plan']))
+    expect(tree).toHaveBeenCalledTimes(3)
+
+    // Remove g1 from the library listing: later history invalidations must not poll g1 again.
+    entries.current = [{ item: { case: 'artifact', value: summary({ id: 'plan', title: 'Plan', kind: ArtifactKind.MARKDOWN, ordinal: 3n }) } }]
+    invalidateArtifactHistory('A')
+    await waitFor(() => expect(rowIds()).toEqual(['plan']))
+    await settle()
+    const callsAfterRemoval = tree.mock.calls.length
+    invalidateArtifactHistory('A', { groupId: 'g1' })
+    await settle()
+    expect(tree).toHaveBeenCalledTimes(callsAfterRemoval)
+  })
+
+  it('offers a retry for a group that does not load, and labels an empty one', async () => {
+    const { tree } = setup()
+    tree.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(create(GetArtifactGroupTreeResponseSchema, { group: { groupId: 'g1' } }))
+    await waitFor(() => expect(rowIds()).toHaveLength(2))
+    expand('g1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('This group is empty.')).toBeInTheDocument()
+  })
+
+  it('hides and restores artifacts and groups together', async () => {
+    const hideArtifact = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
+    const hideGroup = vi.spyOn(workerArtifact, 'hideArtifactGroup').mockResolvedValue(create(HideArtifactGroupResponseSchema))
+    const unhideArtifact = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema))
+    const unhideGroup = vi.spyOn(workerArtifact, 'unhideArtifactGroup').mockResolvedValue(create(UnhideArtifactGroupResponseSchema))
+    const showToast = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    const { entries } = setup()
+    await waitFor(() => expect(rowIds()).toHaveLength(2))
+    for (const id of ['g1', 'plan'])
+      fireEvent.click(within(row(id)).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Selected' }))
+    await waitFor(() => expect(hideGroup).toHaveBeenCalledExactlyOnceWith('A', { groupId: 'g1' }))
+    expect(hideArtifact).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'plan' })
+
+    // Undo from the hide toast restores both the group and the artifact.
+    await waitFor(() => expect(showToast).toHaveBeenCalledOnce())
+    showToast.mock.calls[0]![0].destination!.run()
+    await waitFor(() => expect(unhideGroup).toHaveBeenCalledExactlyOnceWith('A', { groupId: 'g1' }))
+    expect(unhideArtifact).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'plan' })
+
+    // Batch Restore Selected on hidden entries also restores both groups and artifacts.
+    unhideGroup.mockClear()
+    unhideArtifact.mockClear()
+    entries.current = [
+      { item: { case: 'group', value: groupSummary('g1', '', 3, { title: 'Checkout', hidden: true }) } },
+      { item: { case: 'artifact', value: summary({ id: 'plan', title: 'Plan', kind: ArtifactKind.MARKDOWN, ordinal: 3n, hidden: true }) } },
+    ]
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden' }))
+    await waitFor(() => expect(row('g1')).toHaveTextContent('Hidden'))
+    for (const id of ['g1', 'plan'])
+      fireEvent.click(within(row(id)).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
+    await waitFor(() => expect(unhideGroup).toHaveBeenCalledExactlyOnceWith('A', { groupId: 'g1' }))
+    expect(unhideArtifact).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'plan' })
+  })
+
+  it('shows a group as a card with its entries on a narrow screen', async () => {
+    const { onOpenArtifact, onOpenArtifactGroup } = setup({ mobile: true })
+    const card = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-artifact-mobile-row="g1"]')
+      expect(element).not.toBeNull()
+      return element!
+    })
+    expect(card).toHaveTextContent('Group (3)')
+    // A touch screen cannot hover over an icon, so the two main actions of a group show their names.
+    expect(within(card).getByRole('button', { name: 'Download Archive' })).toHaveTextContent('Download Archive')
+    fireEvent.click(within(card).getByRole('button', { name: 'Open in Tab' }))
+    expect(onOpenArtifactGroup).toHaveBeenCalledOnce()
+    onOpenArtifactGroup.mockClear()
+    // An artifact keeps its row of icons.
+    const plan = document.querySelector<HTMLElement>('[data-artifact-mobile-row="plan"]')!
+    expect(within(plan).queryByRole('button', { name: 'Open in Tab' })).not.toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Expand' }))
+    const contents = await within(card).findByRole('list', { name: 'Contents of Checkout' })
+    await waitFor(() => expect(within(contents).getAllByRole('listitem')).toHaveLength(2))
+    fireEvent.click(within(contents).getByRole('button', { name: 'desktop (2)' }))
+    expect(await within(contents).findByRole('button', { name: 'step-1.md' })).toBeInTheDocument()
+    expect(onOpenArtifactGroup).not.toHaveBeenCalled()
+    fireEvent.click(within(contents).getByRole('button', { name: 'Open desktop' }))
+    expect(onOpenArtifactGroup).toHaveBeenCalledOnce()
+    fireEvent.click(within(contents).getByRole('button', { name: 'summary.md' }))
+    expect(onOpenArtifact).toHaveBeenCalledOnce()
+    fireEvent.click(within(card).getByRole('button', { name: 'Collapse' }))
+    expect(within(card).queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { name: 'Preview', options: { workspaceArchived: true } },
+    {
+      name: 'Focus Open Tab',
+      options: {
+        openTabs: [{
+          type: TabType.ARTIFACT_GROUP,
+          id: 'viewer',
+          tileId: 'tile',
+          workerId: 'A',
+          artifactGroupAddress: create(ArtifactGroupAddressSchema, { ref: { groupId: 'g1' } }),
+        } as ArtifactGroupTab],
+      },
+    },
+  ])('states the action "$name" on the card of a group', async ({ name, options }) => {
+    const { onOpenArtifactGroup } = setup({ mobile: true, ...options })
+    fireEvent.click(await screen.findByRole('button', { name }))
+    expect(onOpenArtifactGroup).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: 'Open in Tab' })).not.toBeInTheDocument()
+  })
+
+  it.each([true, false])('downloads the archive of a group with mobile=%s', async (mobile) => {
+    const save = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(undefined as never)
+    const archive = vi.spyOn(workerArtifact, 'getArtifactGroupArchive').mockResolvedValue(create(GetArtifactGroupArchiveResponseSchema, {
+      fileName: 'Checkout.zip',
+      totalSize: 2n,
+      archiveEtag: 'etag',
+      chunk: new Uint8Array([1, 2]),
+    }))
+    setup({ mobile })
+    fireEvent.click(await screen.findByRole('button', { name: mobile ? 'Download Archive' : 'Download Archive of Checkout' }))
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(new Uint8Array([1, 2]), 'Checkout.zip', 'application/zip', 'dialog'))
+    expect(archive.mock.calls[0]![1].address).toMatchObject({ ref: { groupId: 'g1' }, source: { reference: { case: 'library', value: true } } })
   })
 })

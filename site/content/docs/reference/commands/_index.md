@@ -42,7 +42,7 @@ Every command takes the output flags in this table, with these exceptions:
 
 A command that contacts a Hub also takes `--hub`, `--ssh`, and `--via-worker`, with these exceptions:
 
-- `browser` commands inside a tab in LeapMux refuse `--hub`. `artifact publish` and `artifact revise` refuse all three. They act as the tab that runs them.
+- `browser` commands inside a tab in LeapMux refuse `--hub`. `artifact publish`, `artifact revise`, `artifact group publish`, `artifact group revise`, and `artifact group create` refuse all three. They act as the tab that runs them.
 - The `ssh` commands take the host as an argument, so they refuse `--ssh`.
 - `setup` selects a Worker with `--worker`, so it refuses `--ssh` and `--via-worker`.
 - `context use` and `ssh bridge` refuse `--via-worker`.

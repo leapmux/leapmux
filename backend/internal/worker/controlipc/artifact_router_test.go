@@ -67,3 +67,29 @@ func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, local.gotCaller.SourceTabType)
 	assert.Empty(t, local.gotCaller.ControlLaunchID)
 }
+
+func TestRouterRefusesCrossWorkerGroupPublicationAndStaging(t *testing.T) {
+	t.Parallel()
+	owner := userid.MustNew("owner")
+	local := &fakeLocalDispatcher{respPayload: []byte{1}}
+	sibling := &fakeCrossWorker{}
+	router := &controlipc.Router{
+		WorkerID: "local", UserID: owner, LocalDispatcher: local, CrossWorker: sibling, Streams: &fakeStreams{},
+	}
+	token := controlipc.TokenInfo{
+		UserID: owner, WorkerID: "local", TabID: "agent", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, ControlLaunchID: "launch",
+	}
+	for _, procedure := range []string{
+		leapmuxv1connect.WorkerArtifactServiceStageArtifactGroupUploadProcedure,
+		leapmuxv1connect.WorkerArtifactServicePublishArtifactGroupProcedure,
+	} {
+		reply, err := router.CallInner(t.Context(), token, "worker."+procedure, []byte{}, "sibling")
+		require.NoError(t, err)
+		assert.EqualValues(t, codes.PermissionDenied, reply.GetError().GetCode(), procedure)
+		assert.Empty(t, sibling.callTarget, "%s must not leave this Worker", procedure)
+
+		reply, err = router.CallInner(t.Context(), token, "worker."+procedure, []byte{}, "local")
+		require.NoError(t, err)
+		assert.Nil(t, reply.GetError(), "%s runs on the Worker of the tab", procedure)
+	}
+}

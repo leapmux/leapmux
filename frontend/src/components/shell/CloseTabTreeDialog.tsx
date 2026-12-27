@@ -18,10 +18,10 @@ import {
   worktreeRemovalCommitLoss,
   worktreeRemovalForceReasons,
 } from '~/components/workspace/ForceDeleteWarning'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { isArtifactViewerTabType } from '~/stores/tab.types'
 import * as styles from './CloseTabTreeDialog.css'
 import { PinnedTabsAlert } from './PinnedTabsAlert'
 import { TabBusyDetails } from './TabBusyDetails'
@@ -349,7 +349,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
             </ul>
           </section>
         </Show>
-        <Show when={props.review.tabs.some(tab => tab.type === TabType.ARTIFACT)}>
+        <Show when={props.review.tabs.some(tab => isArtifactViewerTabType(tab.type))}>
           <p class={styles.note} data-testid="close-tab-tree-artifact-note">
             Artifact tabs close as viewers; saved artifacts remain in the Artifacts catalog.
           </p>

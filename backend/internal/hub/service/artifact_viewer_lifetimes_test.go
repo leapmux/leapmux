@@ -26,6 +26,20 @@ import (
 
 func TestArtifactViewerCloseProofSurvivesInventoryAndRace(t *testing.T) {
 	t.Parallel()
+	for _, artifactKind := range artifactViewerKinds {
+		t.Run(artifactKind.String(), func(t *testing.T) {
+			t.Parallel()
+			testArtifactViewerCloseProof(t, artifactKind)
+		})
+	}
+}
+
+// artifactViewerKinds are the tab types whose lifetime the Hub records.
+var artifactViewerKinds = []leapmuxv1.TabType{
+	leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP,
+}
+
+func testArtifactViewerCloseProof(t *testing.T, artifactKind leapmuxv1.TabType) {
 	for _, mode := range []string{
 		"live", "inventory omitted",
 		"move before source deletion", "source deletion before move",
@@ -87,7 +101,6 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndRace(t *testing.T) {
 				require.NoError(t, err)
 				return result
 			}
-			const artifactKind = leapmuxv1.TabType_TAB_TYPE_ARTIFACT
 			const fileKind = leapmuxv1.TabType_TAB_TYPE_FILE
 			if !publishing {
 				require.NotNil(t, publish(worker.ID, viewerID, artifactKind).GetPublished())

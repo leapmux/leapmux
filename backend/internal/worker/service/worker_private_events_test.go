@@ -608,7 +608,7 @@ func TestPrivateEventsBus_CommandFloodCancelsSnapshotOnlyForCriticalCommands(t *
 
 		// Critical command flood past cmdBufSize cancels with errPrivateEventOverflow.
 		for i := range 4 {
-			bus.PublishArtifactRevisionsChanged(owner, fmt.Sprintf("art-%d", i))
+			bus.PublishArtifactRevisionsChanged(owner, "", fmt.Sprintf("art-%d", i))
 		}
 		synctest.Wait()
 		select {
@@ -618,6 +618,47 @@ func TestPrivateEventsBus_CommandFloodCancelsSnapshotOnlyForCriticalCommands(t *
 			t.Fatal("critical command overflow did not cancel the blocked snapshot")
 		}
 		assert.False(t, bus.HasSubscribers(owner))
+	})
+}
+
+func TestPrivateEventsBus_ArtifactChangeWithoutATargetPublishesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		bus := NewPrivateEventsBus()
+		owner := userid.MustNew("user-1")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var received []*leapmuxv1.ArtifactRevisionsChanged
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			_ = bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
+				func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+					return PrivateSnapshotResult{}, nil
+				},
+				func(_ context.Context, event *leapmuxv1.WorkerPrivateEvent) error {
+					if changed := event.GetCommand().GetArtifactRevisionsChanged(); changed != nil {
+						received = append(received, changed)
+					}
+					return nil
+				},
+			)
+		}()
+		synctest.Wait()
+
+		bus.PublishArtifactRevisionsChanged(owner, "")
+		bus.PublishArtifactRevisionsChanged(owner, "", "", "")
+		bus.PublishArtifactRevisionsChanged(owner, "group-1")
+		bus.PublishArtifactRevisionsChanged(owner, "group-1", "a1", "", "a2", "a1")
+		synctest.Wait()
+		cancel()
+		<-ended
+
+		require.Len(t, received, 2)
+		assert.Equal(t, "group-1", received[0].GetGroupId())
+		assert.Empty(t, received[0].GetArtifactIds())
+		assert.Equal(t, "group-1", received[1].GetGroupId())
+		assert.Equal(t, []string{"a1", "a2"}, received[1].GetArtifactIds())
 	})
 }
 
@@ -830,7 +871,7 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 			TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: "t1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		}},
 		"artifact_revisions_changed": {Command: &leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged{
-			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: "art-1"},
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactIds: []string{"art-1"}},
 		}},
 		"agent_turn_end": {Command: &leapmuxv1.WorkerLiveCommand_AgentTurnEnd{
 			AgentTurnEnd: &leapmuxv1.AgentTurnEndEvent{AgentId: "a1"},

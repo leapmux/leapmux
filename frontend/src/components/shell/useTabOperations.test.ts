@@ -151,6 +151,7 @@ vi.mock('~/api/workerRpc', () => ({
         file: TabType.FILE,
         image: TabType.IMAGE,
         artifact: TabType.ARTIFACT,
+        artifactGroup: TabType.ARTIFACT_GROUP,
         artifactLibrary: TabType.ARTIFACTS,
         browser: TabType.BROWSER,
         usage: TabType.USAGE,

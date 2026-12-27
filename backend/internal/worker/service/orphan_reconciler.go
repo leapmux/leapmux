@@ -7,6 +7,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/backoffutil"
 	"github.com/leapmux/leapmux/internal/util/nilcheck"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -595,7 +596,7 @@ func (r *OrphanReconciler) reconcileTabPayloads(ctx context.Context, hubByKey ma
 		// Artifact viewers require a positive close proof. An inventory
 		// omission cannot release the reference that protects their bytes.
 		tabType := leapmuxv1.TabType(row.TabType)
-		if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
+		if tabcreation.IsArtifactViewerTabType(tabType) {
 			continue
 		}
 		k := newOwnedTabKey(tabType, row.TabID, row.UserID)

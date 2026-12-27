@@ -1,14 +1,19 @@
+import type { LucideIcon } from 'lucide-solid'
 import type { Accessor } from 'solid-js'
-import type { ArtifactAddress, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { ArtifactTab, Tab } from '~/stores/tab.types'
+import type { ArtifactAddress, ArtifactGroupAddress, ArtifactGroupNode, ArtifactGroupSummary, ArtifactOrigin, ArtifactRevision, ArtifactSummary, ArtifactCatalogEntry as ProtoArtifactCatalogEntry } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactGroupTab, ArtifactTab, Tab } from '~/stores/tab.types'
 import { create, equals } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
+import Folder from 'lucide-solid/icons/folder'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
 import { showInfoToast, showNotificationToast, showWarnToast } from '~/components/common/Toast'
 import {
   ArtifactAddressSchema,
+  ArtifactGroupNodeSchema,
+  ArtifactGroupSummarySchema,
   ArtifactKind,
+  ArtifactListMode,
   ArtifactListScope,
   ArtifactRepresentation,
   ArtifactSummarySchema,
@@ -20,10 +25,13 @@ import { formatCompactAge } from '~/lib/dateFormat'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { tabKey } from '~/stores/tab.helpers'
+import { isArtifactViewerTab } from '~/stores/tab.types'
 import { readArtifactBody } from './artifactData'
 import { artifactDownloadName } from './artifactExport'
+import { artifactGroupAddress, ArtifactGroupChangedError, downloadArtifactGroupArchive } from './artifactGroupData'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from './artifactHistory'
-import { copyArtifactRevisionLink } from './artifactLinks'
+import { artifactKindIcon, artifactKindLabel } from './artifactKind'
+import { copyArtifactGroupLink, copyArtifactRevisionLink } from './artifactLinks'
 
 export interface ArtifactCatalogQuery {
   kinds?: readonly ArtifactKind[] | undefined
@@ -32,14 +40,48 @@ export interface ArtifactCatalogQuery {
   agentIds?: readonly string[] | undefined
   workingDirs?: readonly string[] | undefined
   artifactIds?: readonly string[] | undefined
+  /** Selects which catalog entries to return. Omitting defaults to ARTIFACTS_ONLY. */
+  mode?: ArtifactListMode | undefined
+  /** The groups that stay in a SCOPED listing, because a tab shows them. */
+  groupIds?: readonly string[] | undefined
   sourcePath?: string | undefined
   includeHidden?: boolean | undefined
   limit?: number | undefined
 }
 
+/** One row of the catalog: an artifact, or a group with everything in it. */
+export type ArtifactCatalogItem = {
+  /** The name inside its group. Absent for a row at the top level, which shows its title. */
+  name?: string | undefined
+} & (
+  | { kind: 'artifact', summary: ArtifactSummary }
+  | {
+    kind: 'group'
+    group: ArtifactGroupSummary
+    /** The part of the tree that matches the active search or kind filter. Empty without one. */
+    matchingNodes: readonly ArtifactGroupNode[]
+    /** The Worker shortened `matchingNodes` to fit its reply. */
+    matchingNodesTruncated: boolean
+  }
+)
+
 export interface ArtifactCatalogPage {
-  items: ArtifactSummary[]
+  entries: ArtifactCatalogItem[]
   nextCursor: string
+}
+
+/** Extract artifact summaries from raw protobuf catalog entries. */
+export function artifactSummariesFromEntries(entries: readonly ProtoArtifactCatalogEntry[]): ArtifactSummary[] {
+  return entries.flatMap(entry => entry.item.case === 'artifact'
+    ? [entry.item.value]
+    : [])
+}
+
+/** Extract artifact summaries from a fetched catalog page. */
+export function catalogPageArtifacts(page: ArtifactCatalogPage): ArtifactSummary[] {
+  return page.entries.flatMap(entry => entry.kind === 'artifact'
+    ? [entry.summary]
+    : [])
 }
 
 export type ArtifactCatalogScope = 'workspace' | 'worker'
@@ -51,18 +93,31 @@ export interface ArtifactCatalogWorkerTarget {
   agentIds?: readonly string[] | undefined
   workingDirs?: readonly string[] | undefined
   openArtifactIds?: readonly string[] | undefined
+  openGroupIds?: readonly string[] | undefined
 }
 
-export interface ArtifactCatalogEntry {
+export type ArtifactCatalogEntry = ArtifactCatalogItem & {
   workerId: string
   workerName?: string | undefined
-  summary: ArtifactSummary
 }
+export type CatalogGroupEntry = Extract<ArtifactCatalogEntry, { kind: 'group' }>
 
 const SEARCH_DEBOUNCE_MS = 150
 
-export function artifactEntryKey(workerId: string, artifactId: string): string {
-  return `${workerId}\0${artifactId}`
+/** The key of an artifact or of a group on a Worker. The Worker never gives one ID to both. */
+export function artifactEntryKey(workerId: string, id: string): string {
+  return `${workerId}\0${id}`
+}
+
+/** The ID of the artifact or of the group. */
+export function catalogItemId(item: ArtifactCatalogItem): string {
+  return item.kind === 'group'
+    ? item.group.groupId
+    : item.summary.latest?.revision?.ref?.artifactId ?? ''
+}
+
+export function catalogEntryKey(entry: ArtifactCatalogEntry): string {
+  return artifactEntryKey(entry.workerId, catalogItemId(entry))
 }
 
 export function compareIsoTimestamps(a: string, b: string): number {
@@ -95,8 +150,22 @@ export async function copyCatalogEntryLink(
   workspaceId: string,
   linkOrigin: string | undefined,
 ): Promise<void> {
+  if (!linkOrigin)
+    return
+  if (entry.kind === 'group') {
+    if (!entry.group.groupId)
+      return
+    await copyArtifactGroupLink({
+      workspaceId,
+      workerId: entry.workerId,
+      groupId: entry.group.groupId,
+      sourceKind: 'library',
+      sourceId: '',
+    }, linkOrigin)
+    return
+  }
   const ref = entry.summary.latest?.revision?.ref
-  if (!linkOrigin || !ref?.artifactId || !ref.revisionId)
+  if (!ref?.artifactId || !ref.revisionId)
     return
   await copyArtifactRevisionLink({
     workspaceId,
@@ -108,31 +177,69 @@ export async function copyCatalogEntryLink(
   }, linkOrigin)
 }
 
+/** What the user sees of a catalog row, for an artifact and for a group. */
+export interface CatalogItemDetails {
+  title: string
+  icon: LucideIcon
+  /** The kind, such as "Markdown" or "Group". */
+  kindLabel: string
+  /** The version of an artifact. A group has none, because its artifacts keep their own. */
+  ordinal: bigint | undefined
+  updatedAt: string
+  size: bigint
+  hidden: boolean
+  revision: ArtifactRevision | undefined
+  origin: ArtifactOrigin | undefined
+}
+
+export function catalogItemDetails(item: ArtifactCatalogItem): CatalogItemDetails {
+  if (item.kind === 'group') {
+    const { group } = item
+    return {
+      title: item.name || group.title || 'Artifact Group',
+      icon: Folder,
+      kindLabel: 'Group',
+      ordinal: undefined,
+      updatedAt: group.updatedAt,
+      size: group.totalSize,
+      hidden: group.hidden,
+      revision: undefined,
+      origin: group.origin,
+    }
+  }
+  const revision = item.summary.latest?.revision
+  const kind = revision?.kind ?? ArtifactKind.UNSPECIFIED
+  return {
+    title: item.name || revision?.title || 'Artifact',
+    icon: artifactKindIcon(kind),
+    kindLabel: artifactKindLabel(kind),
+    ordinal: revision?.ordinal ?? 1n,
+    updatedAt: revision?.createdAt ?? '',
+    size: revision?.sourceSize ?? 0n,
+    hidden: item.summary.hidden,
+    revision,
+    origin: item.summary.latest?.origin,
+  }
+}
+
 export function catalogEntryInfo(
   entry: ArtifactCatalogEntry,
   openArtifacts: ReadonlyMap<string, OpenArtifactTabInfo> | undefined,
 ) {
-  const rev = entry.summary.latest?.revision
-  const origin = entry.summary.latest?.origin
-  const artifactId = rev?.ref?.artifactId ?? ''
-  const revId = rev?.ref?.revisionId ?? ''
-  const key = artifactEntryKey(entry.workerId, artifactId)
+  const details = catalogItemDetails(entry)
+  const id = catalogItemId(entry)
+  const revId = details.revision?.ref?.revisionId ?? ''
+  const key = artifactEntryKey(entry.workerId, id)
   const openInfo = openArtifacts?.get(key)
-  const isActive = Boolean(openInfo?.activeTab)
-  const hasLatestOpen = Boolean(revId && openInfo?.tabForRevision(revId))
-  const openBadge = openArtifactBadgeLabel(openInfo, revId)
-  const title = rev?.title || 'Artifact'
   return {
-    rev,
-    origin,
-    artifactId,
-    revId,
+    ...details,
+    id,
     key,
-    openInfo,
-    isActive,
-    hasLatestOpen,
-    openBadge,
-    title,
+    isActive: Boolean(openInfo?.activeTab),
+    hasLatestOpen: entry.kind === 'group'
+      ? openInfo !== undefined
+      : Boolean(revId && openInfo?.tabForRevision(revId)),
+    openBadge: openArtifactBadgeLabel(openInfo, revId),
   }
 }
 
@@ -153,6 +260,8 @@ function sameWorkerTargets(
       return false
     if (!shallowEqualArrays(a.openArtifactIds ?? [], b.openArtifactIds ?? []))
       return false
+    if (!shallowEqualArrays(a.openGroupIds ?? [], b.openGroupIds ?? []))
+      return false
   }
   return true
 }
@@ -163,6 +272,7 @@ export interface WorkspaceArtifactScopeTab {
   workerId?: string | undefined
   workingDir?: string | undefined
   artifactAddress?: ArtifactAddress | undefined
+  artifactGroupAddress?: ArtifactGroupAddress | undefined
 }
 
 /**
@@ -170,8 +280,8 @@ export interface WorkspaceArtifactScopeTab {
  *
  * Collects every Worker represented by tabs in the active workspace
  * (falling back to `fallbackWorkerId` when no tab Worker is online),
- * along with per-Worker agent IDs, working directories, and open artifact IDs
- * so `SCOPED` queries preserve open viewers even after their originating agent
+ * along with per-Worker agent IDs, working directories, and the IDs of open
+ * artifacts and groups so `SCOPED` queries preserve open viewers even after their originating agent
  * or worktree closes.
  */
 export function createWorkspaceArtifactWorkers(options: {
@@ -186,6 +296,7 @@ export function createWorkspaceArtifactWorkers(options: {
       agentIds: string[]
       workingDirs: Set<string>
       openArtifactIds: Set<string>
+      openGroupIds: Set<string>
     }>()
     const ensure = (workerId: string) => {
       let bucket = byWorker.get(workerId)
@@ -194,6 +305,7 @@ export function createWorkspaceArtifactWorkers(options: {
           agentIds: [],
           workingDirs: new Set<string>(),
           openArtifactIds: new Set<string>(),
+          openGroupIds: new Set<string>(),
         }
         byWorker.set(workerId, bucket)
       }
@@ -214,6 +326,11 @@ export function createWorkspaceArtifactWorkers(options: {
         const artifactId = tab.artifactAddress?.ref?.artifactId
         if (artifactId)
           bucket.openArtifactIds.add(artifactId)
+      }
+      if (tab.type === TabType.ARTIFACT_GROUP) {
+        const groupId = tab.artifactGroupAddress?.ref?.groupId
+        if (groupId)
+          bucket.openGroupIds.add(groupId)
       }
     }
 
@@ -241,6 +358,7 @@ export function createWorkspaceArtifactWorkers(options: {
         agentIds: bucket.agentIds.toSorted(),
         workingDirs: [...bucket.workingDirs].toSorted(),
         openArtifactIds: [...bucket.openArtifactIds].toSorted(),
+        openGroupIds: [...bucket.openGroupIds].toSorted(),
       })
     }
     targets.sort((a, b) =>
@@ -250,33 +368,30 @@ export function createWorkspaceArtifactWorkers(options: {
   }, [], { equals: sameWorkerTargets })
 }
 
+type ArtifactViewerTab = ArtifactTab | ArtifactGroupTab
+
 export interface OpenArtifactTabInfo {
-  tabs: readonly ArtifactTab[]
-  activeTab?: ArtifactTab | undefined
+  tabs: readonly ArtifactViewerTab[]
+  activeTab?: ArtifactViewerTab | undefined
   tabForRevision: (revisionId: string) => ArtifactTab | undefined
 }
 
-/**
- * Reactive workspace-wide index of open `TAB_TYPE_ARTIFACT` viewer tabs keyed
- * by `artifactEntryKey(workerId, artifactId)`.
- *
- * Splits grouping (driven by `tabs`) from active-tab marking so switching
- * between non-artifact tabs never rebuilds the index map.
- */
 export function createOpenArtifactTabsIndex(
   tabs: Accessor<readonly Tab[]>,
   activeTabKey: Accessor<string | null>,
 ): Accessor<ReadonlyMap<string, OpenArtifactTabInfo>> {
   const groupedTabs = createMemo(() => {
-    const grouped = new Map<string, ArtifactTab[]>()
+    const grouped = new Map<string, ArtifactViewerTab[]>()
     for (const tab of tabs()) {
-      if (tab.type !== TabType.ARTIFACT)
+      if (!isArtifactViewerTab(tab))
         continue
-      const artifactId = tab.artifactAddress?.ref?.artifactId
+      const id = tab.type === TabType.ARTIFACT_GROUP
+        ? tab.artifactGroupAddress?.ref?.groupId
+        : tab.artifactAddress?.ref?.artifactId
       const workerId = tab.workerId
-      if (!artifactId || !workerId)
+      if (!id || !workerId)
         continue
-      const key = artifactEntryKey(workerId, artifactId)
+      const key = artifactEntryKey(workerId, id)
       const list = grouped.get(key)
       if (list)
         list.push(tab)
@@ -286,7 +401,7 @@ export function createOpenArtifactTabsIndex(
     return grouped
   })
 
-  const activeArtifact = createMemo<{ key: string, tab: ArtifactTab } | undefined>(() => {
+  const activeArtifact = createMemo<{ key: string, tab: ArtifactViewerTab } | undefined>(() => {
     const active = activeTabKey()
     if (!active)
       return undefined
@@ -311,7 +426,7 @@ export function createOpenArtifactTabsIndex(
         activeTab: active?.key === key
           ? active.tab
           : undefined,
-        tabForRevision: revisionId => list.find(t => t.artifactAddress?.ref?.revisionId === revisionId),
+        tabForRevision: revisionId => list.find((t): t is ArtifactTab => t.type === TabType.ARTIFACT && t.artifactAddress?.ref?.revisionId === revisionId),
       })
     }
     return index
@@ -322,8 +437,47 @@ function hasWorkspaceArtifactScope(target: ArtifactCatalogWorkerTarget): boolean
   return Boolean(
     (target.agentIds && target.agentIds.length > 0)
     || (target.workingDirs && target.workingDirs.length > 0)
-    || (target.openArtifactIds && target.openArtifactIds.length > 0),
+    || (target.openArtifactIds && target.openArtifactIds.length > 0)
+    || (target.openGroupIds && target.openGroupIds.length > 0),
   )
+}
+
+function scopeFiltersForTarget(target: ArtifactCatalogWorkerTarget, enabled: boolean): Pick<ArtifactCatalogQuery, 'agentIds' | 'workingDirs' | 'artifactIds' | 'groupIds'> {
+  return {
+    agentIds: enabled && target.agentIds && target.agentIds.length > 0
+      ? target.agentIds
+      : undefined,
+    workingDirs: enabled && target.workingDirs && target.workingDirs.length > 0
+      ? target.workingDirs
+      : undefined,
+    artifactIds: enabled && target.openArtifactIds && target.openArtifactIds.length > 0
+      ? target.openArtifactIds
+      : undefined,
+    groupIds: enabled && target.openGroupIds && target.openGroupIds.length > 0
+      ? target.openGroupIds
+      : undefined,
+  }
+}
+
+function listSetIncludes<T>(superset: readonly T[] | undefined, subset: readonly T[] | undefined): boolean {
+  if (!subset || subset.length === 0)
+    return true
+  const current = new Set(superset)
+  return subset.every(id => current.has(id))
+}
+
+function targetIncludesScope(target: ArtifactCatalogWorkerTarget, prior: ArtifactCatalogWorkerTarget): boolean {
+  return listSetIncludes(target.agentIds, prior.agentIds)
+    && listSetIncludes(target.workingDirs, prior.workingDirs)
+    && listSetIncludes(target.openArtifactIds, prior.openArtifactIds)
+    && listSetIncludes(target.openGroupIds, prior.openGroupIds)
+}
+
+function queryExpandsScope(next: ArtifactCatalogQuery, prior: ArtifactCatalogQuery): boolean {
+  return listSetIncludes(next.artifactIds, prior.artifactIds)
+    && listSetIncludes(next.groupIds, prior.groupIds)
+    && listSetIncludes(next.agentIds, prior.agentIds)
+    && listSetIncludes(next.workingDirs, prior.workingDirs)
 }
 
 /**
@@ -337,12 +491,6 @@ export function createWorkspaceArtifactsPresence(options: {
   openArtifacts: Accessor<ReadonlyMap<string, OpenArtifactTabInfo>>
 }): Accessor<boolean> {
   const [presentWorkerScopes, setPresentWorkerScopes] = createSignal(new Map<string, ArtifactCatalogWorkerTarget>())
-  function includesScope(target: ArtifactCatalogWorkerTarget, prior: ArtifactCatalogWorkerTarget) {
-    return (['agentIds', 'workingDirs', 'openArtifactIds'] as const).every((field) => {
-      const current = new Set(target[field])
-      return prior[field]?.every(id => current.has(id)) ?? true
-    })
-  }
   const [refreshTick, setRefreshTick] = createSignal(0)
   const triggerRefresh = () => setRefreshTick(n => n + 1)
 
@@ -407,7 +555,7 @@ export function createWorkspaceArtifactsPresence(options: {
     setPresentWorkerScopes(prior => workspaceChanged
       ? new Map()
       : new Map([...prior].filter(([id, scope]) =>
-          members.some(w => w.workerId === id && (!w.offline || includesScope(w, scope))))))
+          members.some(w => w.workerId === id && (!w.offline || targetIncludesScope(w, scope))))))
 
     abortInFlight()
     const controller = new AbortController()
@@ -431,25 +579,18 @@ export function createWorkspaceArtifactsPresence(options: {
       try {
         const result = await fetchArtifactCatalogPage(target.workerId, {
           scope: ArtifactListScope.SCOPED,
-          agentIds: target.agentIds && target.agentIds.length > 0
-            ? target.agentIds
-            : undefined,
-          workingDirs: target.workingDirs && target.workingDirs.length > 0
-            ? target.workingDirs
-            : undefined,
-          artifactIds: target.openArtifactIds && target.openArtifactIds.length > 0
-            ? target.openArtifactIds
-            : undefined,
+          ...scopeFiltersForTarget(target, true),
+          mode: ArtifactListMode.ALL,
           includeHidden: false,
           limit: 1,
         }, { signal: controller.signal })
-        applyPresence(target, result.items.length > 0)
+        applyPresence(target, result.entries.length > 0)
       }
       catch (error) {
         // Keep the section mounted while an online probe revalidates a
         // narrower scope. An inconclusive result cannot validate old rows.
         const previous = presentWorkerScopes().get(target.workerId)
-        if (permissionDenied(error) || (previous && !includesScope(target, previous)))
+        if (permissionDenied(error) || (previous && !targetIncludesScope(target, previous)))
           applyPresence(target, false)
       }
     })).then(() => {
@@ -470,6 +611,8 @@ export function openArtifactBadgeLabel(
   if (info.tabs.length > 1)
     return `${info.tabs.length} open`
   const sole = info.tabs[0]!
+  if (sole.type === TabType.ARTIFACT_GROUP)
+    return 'Open'
   if (latestRevisionId && sole.artifactAddress?.ref?.revisionId === latestRevisionId)
     return 'Open'
   if (sole.artifactRevisionOrdinal !== undefined && sole.artifactRevisionOrdinal > 0n)
@@ -500,26 +643,31 @@ export function mergeArtifactSummaries(
   return merged
 }
 
-function preserveCatalogEntryIdentity(
+function sameCatalogItem(left: ArtifactCatalogItem, right: ArtifactCatalogItem): boolean {
+  if (left.name !== right.name)
+    return false
+  if (left.kind === 'artifact')
+    return right.kind === 'artifact' && equals(ArtifactSummarySchema, left.summary, right.summary)
+  return right.kind === 'group'
+    && equals(ArtifactGroupSummarySchema, left.group, right.group)
+    && left.matchingNodesTruncated === right.matchingNodesTruncated
+    && left.matchingNodes.length === right.matchingNodes.length
+    && left.matchingNodes.every((node, index) => equals(ArtifactGroupNodeSchema, node, right.matchingNodes[index]!))
+}
+
+/** Reuse the object of each row that did not change, so that its DOM stays. */
+export function preserveCatalogEntryIdentity(
   previous: readonly ArtifactCatalogEntry[],
   next: ArtifactCatalogEntry[],
 ): ArtifactCatalogEntry[] {
   if (previous.length === 0 || next.length === 0)
     return next
-  const priorByKey = new Map<string, ArtifactCatalogEntry>()
-  for (const entry of previous) {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (id)
-      priorByKey.set(artifactEntryKey(entry.workerId, id), entry)
-  }
+  const priorByKey = new Map(previous.map(entry => [catalogEntryKey(entry), entry]))
   return next.map((entry) => {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (!id)
-      return entry
-    const prev = priorByKey.get(artifactEntryKey(entry.workerId, id))
-    if (prev && prev.workerName === entry.workerName && equals(ArtifactSummarySchema, prev.summary, entry.summary))
-      return prev
-    return entry
+    const prev = priorByKey.get(catalogEntryKey(entry))
+    return prev && prev.workerName === entry.workerName && sameCatalogItem(prev, entry)
+      ? prev
+      : entry
   })
 }
 
@@ -528,37 +676,20 @@ export function mergeCatalogEntries(
   incoming: readonly ArtifactCatalogEntry[],
 ): ArtifactCatalogEntry[] {
   const byKey = new Map<string, ArtifactCatalogEntry>()
-  for (const entry of prior) {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (id)
-      byKey.set(artifactEntryKey(entry.workerId, id), entry)
-  }
-  for (const entry of incoming) {
-    const id = entry.summary.latest?.revision?.ref?.artifactId
-    if (id)
-      byKey.set(artifactEntryKey(entry.workerId, id), entry)
+  for (const entry of [...prior, ...incoming]) {
+    if (catalogItemId(entry))
+      byKey.set(catalogEntryKey(entry), entry)
   }
   return [
     ...byKey.values(),
   ].toSorted((a, b) => {
-    const timeA = a.summary.latest?.revision?.createdAt ?? ''
-    const timeB = b.summary.latest?.revision?.createdAt ?? ''
-    const timeDiff = compareIsoTimestamps(timeB, timeA)
-    if (timeDiff !== 0)
-      return timeDiff
-    const idA = a.summary.latest?.revision?.ref?.artifactId ?? ''
-    const idB = b.summary.latest?.revision?.ref?.artifactId ?? ''
-    if (idA !== idB) {
-      return idA < idB
-        ? 1
-        : -1
-    }
-    if (a.workerId !== b.workerId) {
-      return a.workerId < b.workerId
-        ? -1
-        : 1
-    }
-    return 0
+    const left = boundary(a)
+    const right = boundary(b)
+    if (newer(left, right))
+      return -1
+    if (newer(right, left))
+      return 1
+    return a.workerId.localeCompare(b.workerId)
   })
 }
 
@@ -594,6 +725,10 @@ export async function fetchArtifactCatalogPage(
     artifactIds: q.artifactIds
       ? [...q.artifactIds]
       : [],
+    mode: q.mode ?? ArtifactListMode.UNSPECIFIED,
+    groupIds: q.groupIds
+      ? [...q.groupIds]
+      : [],
     sourcePath: q.sourcePath ?? '',
     includeHidden: Boolean(q.includeHidden),
     limit: q.limit ?? 50,
@@ -603,38 +738,62 @@ export async function fetchArtifactCatalogPage(
     : undefined)
 
   return {
-    items: mergeArtifactSummaries([], response.artifacts),
+    entries: response.entries.flatMap(({ item, matchingNodes, matchingNodesTruncated }): ArtifactCatalogItem[] => {
+      switch (item.case) {
+        case 'artifact':
+          return item.value.latest?.revision?.ref?.artifactId
+            ? [{ kind: 'artifact', summary: item.value }]
+            : []
+        case 'group':
+          return item.value.groupId
+            ? [{ kind: 'group', group: item.value, matchingNodes, matchingNodesTruncated }]
+            : []
+        default:
+          return []
+      }
+    }),
     nextCursor: response.nextCursor,
   }
 }
 
 interface CatalogBoundary {
-  createdAt: string
-  artifactId: string
+  updatedAt: string
+  isGroup: boolean
+  id: string
 }
 
-function boundary(item: ArtifactSummary): CatalogBoundary {
-  const revision = item.latest!.revision!
-  return { createdAt: revision.createdAt, artifactId: revision.ref!.artifactId }
+function boundary(item: ArtifactCatalogItem): CatalogBoundary {
+  return {
+    updatedAt: item.kind === 'group'
+      ? item.group.updatedAt
+      : item.summary.latest?.revision?.createdAt ?? '',
+    isGroup: item.kind === 'group',
+    id: catalogItemId(item),
+  }
 }
 
-// Match ListArtifactFamilies, independent of the column the reader sorts by.
+// Match the order of ListArtifacts, independent of the column the reader sorts by: the
+// newest change first, then artifacts before groups, then the ID from high to low.
 function newer(left: CatalogBoundary, right: CatalogBoundary) {
-  const time = compareIsoTimestamps(left.createdAt, right.createdAt)
-  return time > 0 || (time === 0 && left.artifactId > right.artifactId)
+  const time = compareIsoTimestamps(left.updatedAt, right.updatedAt)
+  if (time !== 0)
+    return time > 0
+  if (left.isGroup !== right.isGroup)
+    return right.isGroup
+  return left.id > right.id
 }
 
-interface WorkerCatalogPage extends ArtifactCatalogPage {
+interface WorkerCatalogPage extends Pick<ArtifactCatalogPage, 'entries' | 'nextCursor'> {
   query: ArtifactCatalogQuery
   resume?: { depth: number, oldest: CatalogBoundary } | undefined
   failure?: 'append' | 'refresh' | undefined
 }
 
 function pageExtent(page: WorkerCatalogPage) {
-  const last = page.items.at(-1)
+  const last = page.entries.at(-1)
   return last
     ? {
-        depth: page.items.length,
+        depth: page.entries.length,
         oldest: boundary(last),
       }
     : page.resume
@@ -643,7 +802,7 @@ function pageExtent(page: WorkerCatalogPage) {
 function emptyPage(query: ArtifactCatalogQuery, prior?: WorkerCatalogPage): WorkerCatalogPage {
   return {
     query,
-    items: [],
+    entries: [],
     nextCursor: '',
     resume: prior && pageExtent(prior),
   }
@@ -663,10 +822,10 @@ function permissionDenied(error: unknown) {
 async function refreshWorkerPages(workerId: string, prior: WorkerCatalogPage, append: boolean, signal: AbortSignal): Promise<WorkerCatalogPage> {
   const extent = pageExtent(prior)
   let cursor = append ? prior.nextCursor : ''
-  const items = append
-    ? [...prior.items]
+  const entries = append
+    ? [...prior.entries]
     : []
-  const seen = new Set(items.map(item => boundary(item).artifactId))
+  const seen = new Set(entries.map(catalogItemId))
   const cursors = new Set<string>()
   let priorIndex = 0
   let limit = 50
@@ -674,38 +833,38 @@ async function refreshWorkerPages(workerId: string, prior: WorkerCatalogPage, ap
     cursors.add(cursor)
     const page = await fetchArtifactCatalogPage(workerId, { ...prior.query, limit }, { cursor, signal })
     signal.throwIfAborted()
-    const before = items.length
-    for (const item of page.items) {
-      const id = boundary(item).artifactId
+    const before = entries.length
+    for (const item of page.entries) {
+      const id = catalogItemId(item)
       if (!seen.has(id)) {
         seen.add(id)
-        items.push(item)
+        entries.push(item)
       }
     }
     cursor = page.nextCursor
-    if (cursor && (cursors.has(cursor) || before === items.length))
+    if (cursor && (cursors.has(cursor) || before === entries.length))
       throw new Error('The artifact catalog page did not advance.')
     if (append || !cursor || !extent)
       break
-    if (items.length < extent.depth) {
-      limit = Math.min(50, extent.depth - items.length)
+    if (entries.length < extent.depth) {
+      limit = Math.min(50, extent.depth - entries.length)
       continue
     }
-    const last = boundary(items.at(-1)!)
+    const last = boundary(entries.at(-1)!)
     if (!newer(last, extent.oldest))
       break
     // A reconnect keeps the boundary but drops the old rows. Without
     // their order there is no estimate of how many arrivals remain.
-    if (!prior.items.length) {
+    if (!prior.entries.length) {
       limit = 50
       continue
     }
-    while (priorIndex < prior.items.length && !newer(last, boundary(prior.items[priorIndex]!)))
+    while (priorIndex < prior.entries.length && !newer(last, boundary(prior.entries[priorIndex]!)))
       priorIndex++
-    limit = Math.max(1, Math.min(50, prior.items.length - priorIndex))
+    limit = Math.max(1, Math.min(50, prior.entries.length - priorIndex))
   }
   return {
-    items,
+    entries,
     query: prior.query,
     nextCursor: cursor,
   }
@@ -746,8 +905,8 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     const rows: ArtifactCatalogEntry[] = []
     for (const [workerId, page] of pages()) {
       const workerName = labels().get(workerId)
-      for (const summary of page.items)
-        rows.push({ workerId, workerName, summary })
+      for (const item of page.entries)
+        rows.push({ workerId, workerName, ...item })
     }
     return preserveCatalogEntryIdentity(previous, mergeCatalogEntries([], rows))
   }, [])
@@ -791,15 +950,8 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
       scope: inWorkspace
         ? ArtifactListScope.SCOPED
         : ArtifactListScope.ALL,
-      agentIds: inWorkspace && target.agentIds && target.agentIds.length > 0
-        ? target.agentIds
-        : undefined,
-      workingDirs: inWorkspace && target.workingDirs && target.workingDirs.length > 0
-        ? target.workingDirs
-        : undefined,
-      artifactIds: inWorkspace && target.openArtifactIds && target.openArtifactIds.length > 0
-        ? target.openArtifactIds
-        : undefined,
+      ...scopeFiltersForTarget(target, inWorkspace),
+      mode: ArtifactListMode.ALL,
       includeHidden: showHidden(),
       limit: 50,
     }
@@ -997,7 +1149,27 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
         includeHidden: true,
         limit: 1,
       }, { signal })
-      return page.items.find(item => item.latest?.revision?.ref?.artifactId === artifactId)
+      return catalogPageArtifacts(page).find(item => item.latest?.revision?.ref?.artifactId === artifactId)
+    }
+    catch (error) {
+      if (!signal.aborted && permissionDenied(error))
+        denyWorker(workerId, request)
+      throw error
+    }
+  }
+
+  async function findExactGroup(workerId: string, groupId: string, signal: AbortSignal) {
+    const request = nextRequest()
+    try {
+      const page = await fetchArtifactCatalogPage(workerId, {
+        scope: ArtifactListScope.SCOPED,
+        mode: ArtifactListMode.GROUPS_ONLY,
+        groupIds: [groupId],
+        includeHidden: true,
+        limit: 1,
+      }, { signal })
+      return page.entries.find(entry => entry.kind === 'group' && entry.group.groupId === groupId)
+        ?? page.entries.find(entry => entry.kind === 'group')
     }
     catch (error) {
       if (!signal.aborted && permissionDenied(error))
@@ -1082,10 +1254,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
         }
         // Adding a tab can widen a scoped query. Its existing rows remain
         // eligible while the Worker fills the wider prefix.
-        const expands = old && !same && (['artifactIds', 'agentIds', 'workingDirs'] as const).every((field) => {
-          const current = new Set(query[field])
-          return old.query[field]?.every(value => current.has(value)) ?? true
-        })
+        const expands = old && !same && queryExpandsScope(query, old.query)
         next.set(id, same
           ? old
           : expands
@@ -1166,6 +1335,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
       ...pages().values(),
     ].some(page => page.resume),
     findExactArtifact,
+    findExactGroup,
     canLocateWorker,
     setWorkerFilter,
     showHidden,
@@ -1198,43 +1368,54 @@ export function catalogEntryOpenVerb(
   return 'Open'
 }
 
-export function openCatalogEntry(
-  entry: ArtifactCatalogEntry,
-  onOpenArtifact: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined,
-): void {
-  const addr = artifactSummaryAddress(entry.summary)
-  if (!addr)
-    return
-  onOpenArtifact?.(entry.workerId, addr, entry.summary.latest?.revision?.title || 'Artifact')
+/** Where a catalog row opens: an artifact and a group have different tabs. */
+export interface CatalogOpenHandlers {
+  onOpenArtifact?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
+  onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
+  onOpenArtifactGroup?: ((workerId: string, address: ArtifactGroupAddress, title?: string) => void) | undefined
+  onOpenArtifactGroupAsChild?: ((workerId: string, address: ArtifactGroupAddress, title?: string) => void) | undefined
 }
 
-export function openCatalogEntryAsChild(
-  entry: ArtifactCatalogEntry,
-  title: string,
-  onOpenArtifactAsChild: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined,
-): void {
+function libraryGroupAddress(group: ArtifactGroupSummary): ArtifactGroupAddress {
+  return artifactGroupAddress(group.groupId, { case: 'library', value: true })
+}
+
+export function openCatalogEntry(entry: ArtifactCatalogEntry, handlers: CatalogOpenHandlers): void {
+  const { title } = catalogItemDetails(entry)
+  if (entry.kind === 'group') {
+    handlers.onOpenArtifactGroup?.(entry.workerId, libraryGroupAddress(entry.group), title)
+    return
+  }
   const addr = artifactSummaryAddress(entry.summary)
   if (addr)
-    onOpenArtifactAsChild?.(entry.workerId, addr, title)
+    handlers.onOpenArtifact?.(entry.workerId, addr, title)
+}
+
+/** Tell whether the row has a place to open as a child tab. */
+export function canOpenCatalogEntryAsChild(entry: ArtifactCatalogEntry, handlers: CatalogOpenHandlers): boolean {
+  return (entry.kind === 'group'
+    ? handlers.onOpenArtifactGroupAsChild
+    : handlers.onOpenArtifactAsChild) !== undefined
+}
+
+export function openCatalogEntryAsChild(entry: ArtifactCatalogEntry, handlers: CatalogOpenHandlers): void {
+  const { title } = catalogItemDetails(entry)
+  if (entry.kind === 'group') {
+    handlers.onOpenArtifactGroupAsChild?.(entry.workerId, libraryGroupAddress(entry.group), title)
+    return
+  }
+  const addr = artifactSummaryAddress(entry.summary)
+  if (addr)
+    handlers.onOpenArtifactAsChild?.(entry.workerId, addr, title)
 }
 
 export function revealCatalogEntryOrigin(
   entry: ArtifactCatalogEntry,
-  origin: ReturnType<typeof catalogEntryInfo>['origin'],
+  origin: ArtifactOrigin | undefined,
   onRevealOrigin: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined,
 ): void {
   if (origin?.agentId)
     void onRevealOrigin?.(entry.workerId, origin.agentId, origin.messageSeq, origin.messageId)
-}
-
-export function catalogEntryHideItem(entry: ArtifactCatalogEntry): { artifactId: string, title: string } | undefined {
-  const id = entry.summary.latest?.revision?.ref?.artifactId
-  if (!id)
-    return undefined
-  return {
-    artifactId: id,
-    title: entry.summary.latest?.revision?.title ?? 'Artifact',
-  }
 }
 
 export function artifactSummaryAddress(summary: ArtifactSummary): ArtifactAddress | undefined {
@@ -1244,154 +1425,114 @@ export function artifactSummaryAddress(summary: ArtifactSummary): ArtifactAddres
   return libraryArtifactAddress(ref.artifactId, ref.revisionId)
 }
 
-export function artifactKindLabel(kind: ArtifactKind): string {
-  switch (kind) {
-    case ArtifactKind.MARKDOWN:
-      return 'Markdown'
-    case ArtifactKind.HTML:
-      return 'HTML'
-    case ArtifactKind.SVG:
-      return 'SVG'
-    case ArtifactKind.PDF:
-      return 'PDF'
-    case ArtifactKind.IMAGE:
-      return 'Image'
-    case ArtifactKind.MERMAID:
-      return 'Mermaid'
-    case ArtifactKind.CAROUSEL:
-      return 'Carousel'
-    case ArtifactKind.TABLE:
-      return 'Table'
-    case ArtifactKind.CHART:
-      return 'Chart'
-    case ArtifactKind.CSV:
-      return 'CSV'
-    case ArtifactKind.TSV:
-      return 'TSV'
-    case ArtifactKind.BINARY:
-      return 'Binary'
-    default:
-      return 'Artifact'
-  }
-}
-
-export const ARTIFACT_FILTER_KINDS: readonly ArtifactKind[] = [
-  ArtifactKind.MARKDOWN,
-  ArtifactKind.HTML,
-  ArtifactKind.SVG,
-  ArtifactKind.PDF,
-  ArtifactKind.IMAGE,
-  ArtifactKind.MERMAID,
-  ArtifactKind.CHART,
-  ArtifactKind.TABLE,
-  ArtifactKind.CSV,
-  ArtifactKind.TSV,
-  ArtifactKind.CAROUSEL,
-  ArtifactKind.BINARY,
-]
-
-export async function downloadCatalogArtifact(
-  workerId: string,
-  summary: ArtifactSummary,
-): Promise<void> {
-  const address = artifactSummaryAddress(summary)
-  if (!address)
-    return
+/** Download the original file of an artifact, or the ZIP file of a group. */
+export async function downloadCatalogEntry(entry: ArtifactCatalogEntry): Promise<void> {
   try {
-    const data = await readArtifactBody(workerId, address, ArtifactRepresentation.SOURCE)
+    if (entry.kind === 'group') {
+      await downloadArtifactGroupArchive(entry.workerId, libraryGroupAddress(entry.group))
+      return
+    }
+    const address = artifactSummaryAddress(entry.summary)
+    if (!address)
+      return
+    const data = await readArtifactBody(entry.workerId, address, ArtifactRepresentation.SOURCE)
     await saveBytesFile(data.bytes, artifactDownloadName(data.revision), 'application/octet-stream', 'dialog')
   }
   catch (err: unknown) {
-    showWarnToast('Could not download artifact.', err)
+    if (err instanceof ArtifactGroupChangedError)
+      showWarnToast(err.message)
+    else
+      showWarnToast(entry.kind === 'group' ? 'Could not download the archive.' : 'Could not download artifact.', err)
   }
 }
 
-export async function hideCatalogArtifacts(
+/** Run one change for each entry. Return the entries that changed, and throw nothing before all of them ended. */
+async function changeEntries(
+  entries: readonly ArtifactCatalogItem[],
   workerId: string,
-  items: readonly { artifactId: string, title: string }[],
-  opts: { signal?: AbortSignal | undefined } = {},
-): Promise<void> {
-  if (items.length === 0)
-    return
-  const rpcOpts = opts.signal
-    ? { signal: opts.signal }
-    : undefined
-  const results = await Promise.allSettled(
-    items.map(item => workerArtifact.hideArtifact(workerId, { artifactId: item.artifactId }, rpcOpts)),
-  )
-  const succeeded: { artifactId: string, title: string }[] = []
-  let firstError: unknown
-  let hasError = false
-  for (let i = 0; i < results.length; i++) {
-    const result = results[i]!
-    if (result.status === 'fulfilled') {
-      succeeded.push(items[i]!)
+  change: (entry: ArtifactCatalogItem) => Promise<unknown>,
+): Promise<{ changed: ArtifactCatalogItem[], failure: { reason: unknown } | undefined }> {
+  const results = await Promise.allSettled(entries.map(change))
+  const changed = entries.filter((_, index) => results[index]!.status === 'fulfilled')
+  for (const entry of changed) {
+    if (entry.kind === 'group') {
+      const groupId = entry.group.rootGroupId || entry.group.groupId
+      if (groupId)
+        invalidateArtifactHistory(workerId, { groupId })
     }
-    else if (!hasError) {
-      hasError = true
-      firstError = result.reason
+    else {
+      const artifactId = catalogItemId(entry)
+      const groupId = entry.summary.rootGroupId || undefined
+      if (artifactId)
+        invalidateArtifactHistory(workerId, { artifactIds: [artifactId], ...(groupId ? { groupId } : {}) })
+      else if (groupId)
+        invalidateArtifactHistory(workerId, { groupId })
     }
   }
-  if (succeeded.length > 0) {
-    for (const item of succeeded)
-      invalidateArtifactHistory(workerId, item.artifactId)
+  const failure = results.find(result => result.status === 'rejected')
+  return { changed, failure: failure && { reason: failure.reason } }
+}
 
-    const title = succeeded.length === 1
-      ? `Hidden "${succeeded[0]!.title || 'Artifact'}"`
-      : `Hidden ${succeeded.length} Artifacts`
+/** The noun for some entries, such as "artifact", "groups", or "items" for a mixture. */
+function entriesNoun(entries: readonly ArtifactCatalogItem[]): string {
+  const groups = entries.filter(entry => entry.kind === 'group').length
+  const noun = groups === 0
+    ? 'artifact'
+    : groups === entries.length
+      ? 'group'
+      : 'item'
+  return entries.length === 1
+    ? noun
+    : `${noun}s`
+}
+
+function hasEntryId(entry: ArtifactCatalogItem): boolean {
+  return entry.kind === 'group'
+    ? entry.group.groupId !== ''
+    : catalogItemId(entry) !== ''
+}
+
+export async function hideCatalogEntries(workerId: string, entries: readonly ArtifactCatalogItem[]): Promise<void> {
+  const valid = entries.filter(hasEntryId)
+  if (valid.length === 0)
+    return
+  const { changed, failure } = await changeEntries(valid, workerId, entry => entry.kind === 'group'
+    ? workerArtifact.hideArtifactGroup(workerId, { groupId: entry.group.groupId })
+    : workerArtifact.hideArtifact(workerId, { artifactId: catalogItemId(entry) }))
+  if (changed.length > 0) {
+    const noun = entriesNoun(changed)
     showNotificationToast({
-      title,
+      title: changed.length === 1
+        ? `Hidden "${catalogItemDetails(changed[0]!).title}"`
+        : `Hidden ${changed.length} ${noun.charAt(0).toUpperCase()}${noun.slice(1)}`,
       body: 'Hidden from the Artifacts Library. Existing chat links stay readable.',
       sourceTabTitle: undefined,
       destination: {
         label: 'Undo',
         run: () => {
-          void unhideCatalogArtifacts(workerId, succeeded.map(i => i.artifactId)).catch((err: unknown) => {
-            showWarnToast('Could not restore hidden artifacts.', err)
+          void unhideCatalogEntries(workerId, changed).catch((err: unknown) => {
+            showWarnToast(`Could not restore the hidden ${noun}.`, err)
           })
         },
       },
     })
   }
-  if (hasError)
-    throw firstError
+  if (failure)
+    throw failure.reason
 }
 
-export async function unhideCatalogArtifacts(
-  workerId: string,
-  artifactIds: readonly string[],
-  opts: { signal?: AbortSignal | undefined, announce?: boolean | undefined } = {},
-): Promise<void> {
-  if (artifactIds.length === 0)
+export async function unhideCatalogEntries(workerId: string, entries: readonly ArtifactCatalogItem[]): Promise<void> {
+  const valid = entries.filter(hasEntryId)
+  if (valid.length === 0)
     return
-  const rpcOpts = opts.signal
-    ? { signal: opts.signal }
-    : undefined
-  const results = await Promise.allSettled(
-    artifactIds.map(artifactId => workerArtifact.unhideArtifact(workerId, { artifactId }, rpcOpts)),
-  )
-  const succeeded: string[] = []
-  let firstError: unknown
-  let hasError = false
-  for (let i = 0; i < results.length; i++) {
-    const result = results[i]!
-    if (result.status === 'fulfilled') {
-      succeeded.push(artifactIds[i]!)
-    }
-    else if (!hasError) {
-      hasError = true
-      firstError = result.reason
-    }
+  const { changed, failure } = await changeEntries(valid, workerId, entry => entry.kind === 'group'
+    ? workerArtifact.unhideArtifactGroup(workerId, { groupId: entry.group.groupId })
+    : workerArtifact.unhideArtifact(workerId, { artifactId: catalogItemId(entry) }))
+  if (changed.length > 0) {
+    showInfoToast(changed.length === 1
+      ? `Restored ${entriesNoun(changed)} to the Artifacts Library.`
+      : `Restored ${changed.length} ${entriesNoun(changed)} to the Artifacts Library.`)
   }
-  if (succeeded.length > 0) {
-    for (const artifactId of succeeded)
-      invalidateArtifactHistory(workerId, artifactId)
-    if (opts.announce !== false) {
-      showInfoToast(succeeded.length === 1
-        ? 'Restored artifact to the Artifacts Library.'
-        : `Restored ${succeeded.length} artifacts to the Artifacts Library.`)
-    }
-  }
-  if (hasError)
-    throw firstError
+  if (failure)
+    throw failure.reason
 }

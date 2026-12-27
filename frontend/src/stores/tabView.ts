@@ -1,5 +1,5 @@
 import type { AgentActivityStore } from './agentActivity.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
+import type { AgentTab, ArtifactGroupTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { TabAttentionSurfacePolicy } from '~/lib/attentionPolicy'
@@ -560,6 +560,15 @@ export function createTabView(opts: CreateTabViewOpts) {
           gitToplevel: undefined,
         } satisfies Complete<ArtifactTab>
       }
+      case TabType.ARTIFACT_GROUP:
+        return {
+          ...base,
+          type: TabType.ARTIFACT_GROUP,
+          artifactGroupAddress: m.artifactGroupAddress,
+          artifactOriginAgentId: m.artifactOriginAgentId,
+          workingDir: undefined,
+          gitToplevel: undefined,
+        } satisfies Complete<ArtifactGroupTab>
       case TabType.ARTIFACTS:
         return {
           ...base,
@@ -840,6 +849,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getArtifactTab(id: string): ArtifactTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.ARTIFACT, id }))
       return t?.type === TabType.ARTIFACT
+        ? t
+        : undefined
+    },
+    getArtifactGroupTab(id: string): ArtifactGroupTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.ARTIFACT_GROUP, id }))
+      return t?.type === TabType.ARTIFACT_GROUP
         ? t
         : undefined
     },
